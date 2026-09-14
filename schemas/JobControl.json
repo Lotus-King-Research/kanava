@@ -1,0 +1,20 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "action": {
+      "enum": [
+        "pause",
+        "cancel",
+        "resume",
+        "retry"
+      ],
+      "title": "Action",
+      "type": "string"
+    }
+  },
+  "required": [
+    "action"
+  ],
+  "title": "JobControl",
+  "type": "object"
+}

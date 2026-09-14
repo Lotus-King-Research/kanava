@@ -120,10 +120,12 @@ class Translations:
             self.r.content(db, ref)
         return refs, attempt
 
-    def commit(self, request_id: str, attempt_id: str, response: TranslationResponse) -> dict:
+    def commit(self, request_id: str, attempt_id: str, response: TranslationResponse, guard=None) -> dict:
         payload = {"request_id": request_id, "attempt_id": attempt_id, "response": response.model_dump()}
         try:
             with self.r.transaction() as db:
+                if guard:
+                    guard(db)
                 request = self.r.load(db, request_id, TranslationRequest, "translation_request")
                 existing = self.r.operation(db, request.idempotency_key, payload)
                 if existing is not None:

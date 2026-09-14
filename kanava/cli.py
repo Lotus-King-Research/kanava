@@ -6,7 +6,7 @@ import os
 import shutil
 import signal
 import subprocess
-import tempfile
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -124,6 +124,28 @@ class Cli:
                 "context_evidence": "New one-shot thread; bounded whole-source prompt; no tools/compaction events; reported input/output fit the retained context budget."}
 
     @staticmethod
+    def exit_failure(exit_code: int, stdout: bytes, stderr: bytes):
+        messages = []
+        for line in stdout.decode("utf-8", "replace").splitlines():
+            try:
+                event = json.loads(line)
+                if event.get("type") in {"error", "turn.failed"}:
+                    messages.append(json.dumps(event, ensure_ascii=False))
+            except ValueError:
+                pass
+        detail = ("\n".join(messages) + "\n" + stderr.decode("utf-8", "replace")).lower()
+        cases = [
+            (("usage_limit_reached", "rate_limit_exceeded", "usage limit", "rate limit"), "RATE_LIMITED", "Codex reported a usage or rate limit. Resume this run when the account is available."),
+            (("authentication", "unauthorized", "not logged in", "token expired"), "AUTHENTICATION_REQUIRED", "Codex authentication needs attention. Sign in through Codex CLI, then resume this run."),
+            (("model_not_found", "model is not supported", "model is unavailable"), "MODEL_UNAVAILABLE", "The requested Astra model is unavailable to this CLI account. No fallback model was used."),
+            (("context_length_exceeded", "maximum context length", "context window exceeded"), "CONTEXT_TOO_LARGE", "Codex rejected the complete context. No source was shortened."),
+        ]
+        for markers, code, message in cases:
+            if any(marker in detail for marker in markers):
+                return code, message
+        return "EXECUTION_FAILED", f"Codex CLI exited with status {exit_code}. Execution logs are retained."
+
+    @staticmethod
     def stop(process: subprocess.Popen):
         if process.poll() is not None:
             return
@@ -148,7 +170,8 @@ class Cli:
             profile_ref = self.r.artifact(db, profile)
             prompt_ref = self.r.artifact(db, prompt_bytes, "application/json")
             schema_ref = self.r.artifact(db, schema_bytes, "application/schema+json")
-            self.w.audit(db, request_id, "execution.started", {"attempt_id": attempt_id, "prompt_ref": prompt_ref, "profile_ref": profile_ref})
+            self.w.audit(db, request_id, "execution.started", {"attempt_id": attempt_id, "prompt_ref": prompt_ref, "profile_ref": profile_ref,
+                "response_schema_ref": schema_ref, "operation": operation, "started_at": started})
         stdout, stderr, raw_response = b"", b"", None
         value, error, response_ref, command = None, None, None, []
         status, exit_code, verified, evidence = "failed", None, False, "Whole-context execution was not verified."
@@ -159,8 +182,10 @@ class Cli:
                 self.r.artifact(db, preflight["model_metadata"])
                 self.w.audit(db, request_id, "execution.context_checked", {"attempt_id": attempt_id,
                     "preflight_ref": self.r.artifact(db, preflight), "budget_ref": self.r.artifact(db, budget)})
-            with tempfile.TemporaryDirectory(prefix="kanava-cli-") as directory:
-                root = Path(directory)
+            root = self.r.directory / "runtime" / attempt_id
+            root.mkdir(parents=True, mode=0o700)
+            directory = str(root)
+            if root.is_dir():
                 schema_path, prompt_path, response_path = root / "response.schema.json", root / "prompt.json", root / "response.json"
                 schema_path.write_bytes(schema_bytes)
                 prompt_path.write_bytes(prompt_bytes)
@@ -173,7 +198,10 @@ class Cli:
                            "--disable", "memories", "--disable", "skill_search", "--disable", "enable_mcp_apps",
                            "--output-schema", str(schema_path), "--output-last-message", str(response_path), "--json", "--color", "never", "-"]
                 with prompt_path.open("rb") as stdin, (root / "stdout.jsonl").open("wb") as out, (root / "stderr.txt").open("wb") as err:
-                    process = subprocess.Popen(command, stdin=stdin, stdout=out, stderr=err, env=self.environment(), start_new_session=True)
+                    host_specification = root / "command.json"
+                    host_specification.write_text(json.dumps({"command": command, "parent_pid": os.getpid()}))
+                    process = subprocess.Popen([sys.executable, str(Path(__file__).with_name("cli_host.py")), str(host_specification)],
+                                               stdin=stdin, stdout=out, stderr=err, env=self.environment(), start_new_session=True)
                     deadline = time.monotonic() + profile.timeout_seconds
                     try:
                         while process.poll() is None:
@@ -203,7 +231,8 @@ class Cli:
                 if error:
                     fail(error["code"], error["message"])
                 if exit_code != 0:
-                    fail("EXECUTION_FAILED", f"Codex CLI exited with status {exit_code}. Execution logs are retained.")
+                    code, message = self.exit_failure(exit_code, stdout, stderr)
+                    fail(code, message)
                 events = self.inspect_events(stdout, budget)
                 if raw_response is None:
                     fail("EXECUTION_INCOMPLETE", "Codex CLI did not write a structured response.")
@@ -240,4 +269,46 @@ class Cli:
                                      exit_code=exit_code, status=status, started_at=started, completed_at=now())
             self.r.record(db, attempt_id, "execution", record)
             self.w.audit(db, request_id, "execution.finished", {"attempt_id": attempt_id, "status": status, "error": error})
+        root = self.r.directory / "runtime" / attempt_id
+        if root.is_dir():
+            shutil.rmtree(root)
         return Result(record, value, error)
+
+    def recover_interrupted(self) -> bool:
+        """Call only while holding the library worker lock; never duplicate a live process."""
+        with self.r.connection() as db:
+            events = [self.r.document(db, row[0]) for row in db.execute("SELECT artifact_ref FROM events WHERE kind='execution.started'")]
+            missing = [event for event in events if not db.execute("SELECT 1 FROM records WHERE id=?", (event["attempt_id"],)).fetchone()]
+        for event in missing:
+            attempt_id = event["attempt_id"]
+            root = self.r.directory / "runtime" / attempt_id
+            process_path = root / "process.json"
+            if process_path.is_file():
+                process = json.loads(process_path.read_text())
+                pid = process.get("host_pid")
+                if isinstance(pid, int):
+                    # PID plus the unique retained command path guards against PID reuse.
+                    current = subprocess.run(["ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True)
+                    if current.returncode == 0 and str(root / "command.json") in current.stdout:
+                        return False
+            with self.r.transaction() as db:
+                profile = ExecutionProfile.model_validate_json(self.r.content(db, event["profile_ref"]))
+                empty = self.r.artifact(db, b"")
+                def retained(name, media_type, attempt_root=root, empty_ref=empty):
+                    path = attempt_root / name
+                    return self.r.artifact(db, path.read_bytes(), media_type) if path.is_file() else empty_ref
+                row = db.execute("SELECT entity_id FROM events WHERE kind='execution.started' AND artifact_ref=?",
+                                 (digest(json_bytes(event)),)).fetchone()
+                record = ExecutionRecord(attempt_id=attempt_id, request_id=row[0], operation=event.get("operation", "interrupted"),
+                    transport="cli", execution_profile_ref=event["profile_ref"], prompt_ref=event["prompt_ref"],
+                    response_schema_ref=event.get("response_schema_ref", empty), stdout_ref=retained("stdout.jsonl", "application/x-ndjson"),
+                    stderr_ref=retained("stderr.txt", "text/plain"), response_ref=retained("response.json", "application/json") if (root / "response.json").is_file() else None,
+                    command=json.loads((root / "command.json").read_text())["command"] if (root / "command.json").is_file() else [],
+                    requested_model=profile.model, requested_reasoning=profile.reasoning, effective_model=None, effective_reasoning=None,
+                    context_verified=False, context_evidence="Service interrupted before the execution outcome was committed; original inputs and available logs recovered.",
+                    exit_code=None, status="interrupted", started_at=event.get("started_at", now()), completed_at=now())
+                self.r.record(db, attempt_id, "execution", record)
+                self.w.audit(db, row[0], "execution.recovered", {"attempt_id": attempt_id, "status": "interrupted"})
+            if root.is_dir():
+                shutil.rmtree(root)
+        return True

@@ -1,13 +1,16 @@
 """Loopback HTTP application. The GUI calls local domain services, never a model API."""
 from __future__ import annotations
 
+import asyncio
 import json
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Header, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import ValidationError
 
 from . import __version__, appearance
 from .annotations import Annotations
@@ -16,13 +19,20 @@ from .contracts import (
     DraftCommit,
     DraftSave,
     EditionCreate,
+    ExecutionProfile,
     FormattingInput,
+    JobControl,
+    MemoryReuse,
+    PhoneticEdit,
+    PhoneticException,
     PolicyInput,
+    ProcessInput,
     Project,
     ProjectCreate,
     ProjectUpdate,
     ProposalDecision,
     ReadyInput,
+    ResearchInput,
     SettingSave,
     SourceDerive,
     SourceEdition,
@@ -30,8 +40,11 @@ from .contracts import (
 from .domain import Workspace
 from .editing import Editor
 from .errors import KanavaError, fail
+from .memory import Memory
+from .pipeline import Pipeline
 from .policies import Policies
 from .projects import Projects
+from .research import Research
 from .storage import Repository, now
 from .translation import Translations
 
@@ -44,11 +57,26 @@ class Services:
         self.translations = Translations(self.workspace, self.policies)
         self.editor = Editor(self.workspace, self.policies, self.translations)
         self.annotations = Annotations(self.workspace)
+        self.memory = Memory(self.workspace, self.policies, self.editor)
+        self.research = Research(self)
+        self.pipeline = Pipeline(self)
+        self.phonetics = self.pipeline.phonetics
 
 
-def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=None) -> FastAPI:
-    app = FastAPI(title="Kanava", version=__version__, docs_url=None, redoc_url=None)
+def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=None, enable_workers=True) -> FastAPI:
     services = Services(directory)
+
+    @asynccontextmanager
+    async def lifecycle(_app):
+        if enable_workers:
+            services.pipeline.start()
+        try:
+            yield
+        finally:
+            if enable_workers:
+                await asyncio.to_thread(services.pipeline.stop)
+
+    app = FastAPI(title="Kanava", version=__version__, docs_url=None, redoc_url=None, lifespan=lifecycle)
     app.state.services = services
     w, r = services.workspace, services.workspace.repo
     hosts = set(allowed_hosts or ["127.0.0.1", "localhost", "::1"])
@@ -73,6 +101,7 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     async def domain_error(_request, exc):
         return JSONResponse(exc.payload(), status_code=exc.status)
 
+    @app.exception_handler(ValidationError)
     @app.exception_handler(RequestValidationError)
     async def invalid_request(_request, exc):
         return JSONResponse({"code": "SCHEMA_INVALID", "message": "The request does not match the required contract.",
@@ -80,7 +109,8 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
 
     @app.get("/api/health")
     def health():
-        return {"status": "ok", "version": __version__, "library": str(r.directory)}
+        return {"status": "ok", "version": __version__, "library": str(r.directory),
+                "worker_running": bool(services.pipeline.thread and services.pipeline.thread.is_alive()), "worker_error": services.pipeline.worker_error}
 
     @app.get("/api/projects")
     def projects():
@@ -213,6 +243,27 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     @app.put("/api/settings/{scope}/{key}")
     def save_setting(scope: str, key: str, body: SettingSave):
         data = body.data
+        if key not in {"appearance", "execution", "shared_policies", "phonetic_exceptions", "view"}:
+            fail("SCHEMA_INVALID", "This internal setting is only writable through its validated domain operation.")
+        if key == "execution":
+            if scope != "global":
+                fail("SCHEMA_INVALID", "Execution settings use the global scope.")
+            data = ExecutionProfile.model_validate(data).model_dump()
+        elif key == "phonetic_exceptions":
+            if not isinstance(data, list):
+                fail("SCHEMA_INVALID", "Phonetic exceptions must be a list.")
+            data = [PhoneticException.model_validate(item).model_dump() for item in data]
+            with r.connection() as db:
+                r.entity(db, scope, SourceEdition, "source_edition")
+        elif key == "shared_policies":
+            if not isinstance(data, list) or any(not isinstance(item, str) for item in data):
+                fail("SCHEMA_INVALID", "Shared collection selection must be a list of collection IDs.")
+            with r.connection() as db:
+                r.entity(db, scope, Project, "project")
+                for item in data:
+                    policy, _ = r.entity(db, item, kind="policy")
+                    if policy["scope"] != "global":
+                        fail("POLICY_CONFLICT", "Only global collections can be shared across projects.")
         if key == "appearance":
             if not isinstance(data, dict):
                 fail("SCHEMA_INVALID", "Appearance preferences must be an object.")
@@ -225,6 +276,91 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     def jobs(project_id: str):
         with r.connection() as db:
             return [dict(row) for row in db.execute("SELECT id,run_id,kind,state,error,created_at,updated_at FROM jobs WHERE project_id=? ORDER BY created_at DESC", (project_id,))]
+
+    @app.get("/api/jobs/{job_id}")
+    def job_detail(job_id: str):
+        return services.pipeline.detail(job_id)
+
+    @app.post("/api/jobs/{job_id}/control")
+    def control_job(job_id: str, body: JobControl):
+        return services.pipeline.control(job_id, body.action)
+
+    @app.post("/api/projects/{project_id}/process")
+    def process_project(project_id: str, body: ProcessInput, x_operation_id: str = Header()):
+        payload = {"project_id": project_id, "request": body.model_dump()}
+        with r.transaction() as db:
+            previous = r.operation(db, x_operation_id, payload)
+            if previous is not None:
+                return previous
+            source, _ = r.entity(db, body.source_edition_id, SourceEdition, "source_edition")
+            if source.project_id != project_id or len(set(body.edition_ids)) != len(body.edition_ids):
+                fail("TARGET_MISMATCH", "Choose distinct editions from this project's source edition.")
+            for eid in body.edition_ids:
+                edition = w.edition(db, eid)
+                if (edition.project_id, edition.source_edition_id, edition.text_version_id) != (project_id, source.source_edition_id, source.active_text_version_id):
+                    fail("TARGET_MISMATCH", "Requested editions do not share this exact source edition/version.")
+            result = {"job_id": services.projects._enqueue(db, project_id, body.source_edition_id, body.edition_ids)}
+            r.finish_operation(db, x_operation_id, payload, result)
+        services.pipeline.wake.set()
+        return result
+
+    @app.get("/api/execution/preflight")
+    def preflight():
+        with r.connection() as db:
+            data, _ = r.setting(db, "global", "execution", {})
+        return services.pipeline.cli.preflight(ExecutionProfile.model_validate(data))
+
+    @app.get("/api/source-editions/{source_id}/phonetics")
+    def phonetic_rows(source_id: str, after: int = 0, limit: int = 50):
+        with r.connection() as db:
+            source, _ = r.entity(db, source_id, SourceEdition, "source_edition")
+            rows = db.execute("SELECT data FROM settings WHERE scope=? AND key LIKE 'phonetic:%' "
+                "AND CAST(substr(key,10) AS INTEGER)>? ORDER BY CAST(substr(key,10) AS INTEGER) LIMIT ?",
+                (source.active_text_version_id, after, max(1, min(limit, 200)))).fetchall()
+            return [r.load(db, json.loads(row[0])["record_id"], kind="phonetic_revision") for row in rows]
+
+    @app.get("/api/source-editions/{source_id}/phonetics/{segment_id}")
+    def phonetics(source_id: str, segment_id: int):
+        with r.connection() as db:
+            source, _ = r.entity(db, source_id, SourceEdition, "source_edition")
+            current = services.phonetics.current(db, source.active_text_version_id, segment_id)
+            return {"revision": current.model_dump() if current else None}
+
+    @app.post("/api/source-editions/{source_id}/phonetics/{segment_id}/generate")
+    def generate_phonetics(source_id: str, segment_id: int):
+        return services.phonetics.generate(source_id, segment_id).model_dump()
+
+    @app.put("/api/source-editions/{source_id}/phonetics/{segment_id}")
+    def edit_phonetics(source_id: str, segment_id: int, body: PhoneticEdit):
+        return services.phonetics.edit(source_id, segment_id, body)
+
+    @app.get("/api/memory")
+    def memory(q: str, approximate: bool = False, language: str | None = None, edition_id: str | None = None, limit: int = 30, offset: int = 0):
+        return services.memory.search(q, approximate=approximate, language=language, edition_id=edition_id, limit=limit, offset=offset)
+
+    @app.get("/api/corpus")
+    def corpus(q: str, limit: int = 30, offset: int = 0):
+        return services.memory.corpus(q, limit=limit, offset=offset)
+
+    @app.post("/api/editions/{edition_id}/segments/{segment_id}/reuse")
+    def memory_reuse(edition_id: str, segment_id: int, body: MemoryReuse):
+        return services.memory.reuse(edition_id, segment_id, body)
+
+    @app.post("/api/projects/{project_id}/research")
+    def research(project_id: str, body: ResearchInput):
+        return services.research.prepare(project_id, body)
+
+    @app.get("/api/projects/{project_id}/research")
+    def research_history(project_id: str, edition_id: str | None = None, segment_id: int | None = None):
+        return services.research.list(project_id, edition_id, segment_id)
+
+    @app.get("/api/research/{result_id}")
+    def research_result(result_id: str):
+        return services.research.detail(result_id)
+
+    @app.post("/api/research/{result_id}/pin")
+    def pin_research(result_id: str):
+        return services.research.pin(result_id)
 
     @app.get("/api/artifacts/{ref}")
     def artifact(ref: str):

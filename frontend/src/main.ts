@@ -1,19 +1,22 @@
 import './style.css';
 import {Appearance} from './appearance';
+import {ResearchPane} from './research';
 import {api, button, clientId, dialog, el, field, input, notify, operation, report, select} from './client';
 import {DraftSession, pendingDrafts} from './drafts';
 import {capture, readText, renderText, type TextSelection} from './text';
-import type {Alignment, Annotation, Draft, Edition, GlossaryEntry, Pair, Policy, Project, ProjectDetail, Row, SegmentState, SourceVersion, Token} from './types';
+import type {Alignment, Annotation, Draft, Edition, GlossaryEntry, Job, Pair, Phonetic, Policy, Project, ProjectDetail, Row, RunDetail, SegmentState, SourceVersion, Token} from './types';
 
 class Workbench {
   private projects: Project[] = []; private project: ProjectDetail | null = null; private edition: Edition | null = null;
   private readonly root = document.querySelector('#app')!; private readonly sidebar = el('aside', 'library');
   private readonly main = el('main', 'workspace'); private readonly top = el('header', 'workspace-header');
   private readonly scroll = el('section', 'text-scroll'); private readonly inspector = el('aside', 'inspector');
-  private readonly inspectorBody = el('div', 'inspector-body'); private readonly inspectorTitle = el('h2');
+  private inspectorBody = el('div', 'inspector-body'); private readonly inspectorTitle = el('h2');
+  private readonly research = new ResearchPane();
   private readonly appearance = new Appearance(); private sessions = new Map<number, DraftSession>();
   private active: number | null = null; private activeState: SegmentState | null = null; private selected: TextSelection | null = null;
   private selectedSide: 'source' | 'target' = 'source'; private selectionSegment: number | null = null; private selectionEdition: string | null = null; private selectionBase = ''; private view: 'editor' | 'reader' = 'editor'; private panel = 'alignment';
+  private jobs: Job[] = []; private runDetails = new Map<string, RunDetail>(); private polling = false; private processingLabel = el('span', 'processing-label'); private phonetics = new Map<number, Phonetic>();
   private rows: Row[] = []; private nextAfter: number | null = null; private pageAfter = 0; private loadSequence = 0; private returnFocus: HTMLElement | null = null;
 
   async start() {
@@ -33,6 +36,7 @@ class Workbench {
     await this.appearance.load(); await this.reloadLibrary();
     void Promise.all([document.fonts.load('24px \"Noto Serif Tibetan\"', 'བོད་'), document.fonts.load('19px Lora', 'Translation')]).then(fonts => { if (fonts.some(f => f.length === 0)) notify('A bundled font could not load. The current display is using a fallback.', true); }).catch(report);
     const previous = localStorage.getItem('kanava-project'); if (previous && this.projects.some(p => p.project_id === previous)) await this.openProject(previous); else this.empty();
+    window.setInterval(() => void this.pollProcessing().catch(() => {}), 1500);
     const pending = await pendingDrafts(); if (pending.length) notify(`${pending.length} local draft${pending.length === 1 ? '' : 's'} available for recovery. Open the corresponding passage to review.`);
   }
   private async flush() { await Promise.all([...this.sessions.values()].map(s => s.flush())); if ([...this.sessions.values()].some(s => s.conflicted)) throw new Error('A draft has a save conflict. Its local recovery copy is retained.'); }
@@ -61,19 +65,19 @@ class Workbench {
   private async openProject(id: string) {
     await this.flush(); const sequence = ++this.loadSequence; const project = await api<ProjectDetail>(`/projects/${id}`); if (sequence !== this.loadSequence) return;
     this.project = project; this.edition = project.editions.find(e => e.source_edition_id === project.project.selected_source_edition_id && e.purpose === 'readable') ?? project.editions[0];
-    this.active = null; this.activeState = null; this.selected = null; this.pageAfter = 0; localStorage.setItem('kanava-project', id); this.renderLibrary(); this.renderHeader(); await this.loadRows();
+    this.active = null; this.activeState = null; this.selected = null; this.pageAfter = 0; this.jobs = []; this.runDetails.clear(); localStorage.setItem('kanava-project', id); this.renderLibrary(); this.renderHeader(); await this.loadRows();
   }
   private renderHeader() {
     if (!this.project || !this.edition) return; const project = this.project; const edition = this.edition; this.top.replaceChildren();
     const title = el('div', 'project-heading'); title.append(el('p', 'eyebrow', project.project.author || 'TRANSLATION PROJECT'), el('h1', '', project.project.title));
-    const actions = el('div', 'header-actions'); actions.append(button('Glossary', () => this.openPanel('glossary'), 'quiet'), button('Guidelines', () => this.openPanel('guidelines'), 'quiet'), button('Appearance', () => this.openPanel('appearance'), 'quiet'));
+    const actions = el('div', 'header-actions'); actions.append(button('Glossary', () => this.openPanel('glossary'), 'quiet'), button('Guidelines', () => this.openPanel('guidelines'), 'quiet'), button('Appearance', () => this.openPanel('appearance'), 'quiet'), button('Processing', () => this.openPanel('processing'), 'quiet'));
     const line = el('div', 'title-line'); line.append(title, actions);
     const tools = el('div', 'document-toolbar'); const editionMenu = select(project.editions.map(e => ({label: `${e.name} · ${e.target_language}`, value: e.translation_edition_id})), edition.translation_edition_id);
     editionMenu.setAttribute('aria-label', 'Translation edition'); editionMenu.onchange = () => void (async () => { await this.flush(); this.edition = project.editions.find(e => e.translation_edition_id === editionMenu.value)!; this.active = null; this.activeState = null; this.pageAfter = 0; this.renderHeader(); await this.loadRows(); })().catch(report);
     const source = project.source_editions.find(s => s.source_edition_id === edition.source_edition_id)!;
-    tools.append(editionMenu, button('+ Edition', () => this.editionDialog(), 'quiet'), el('span', 'toolbar-separator'), button(source.name, () => this.sourceDialog(), 'quiet source-switch'), el('span', 'spacer'), button(this.view === 'editor' ? 'Reader' : 'Editor', async () => { await this.flush(); this.view = this.view === 'editor' ? 'reader' : 'editor'; this.renderHeader(); await this.loadRows(); }, 'quiet'), button('Research', () => this.openPanel('research'), 'quiet'), button('Notes', () => this.openPanel('notes'), 'quiet'));
+    tools.append(editionMenu, button('+ Edition', () => this.editionDialog(), 'quiet'), el('span', 'toolbar-separator'), button(source.name, () => this.sourceDialog(), 'quiet source-switch'), el('span', 'spacer'), button(this.view === 'editor' ? 'Reader' : 'Editor', async () => { await this.flush(); this.view = this.view === 'editor' ? 'reader' : 'editor'; this.renderHeader(); await this.loadRows(); }, 'quiet'), button('Research', async () => { if (this.selectionSegment && this.selectionEdition === this.edition?.translation_edition_id) await this.activate(this.selectionSegment); await this.openPanel('research'); }, 'quiet'), button('Notes', () => this.openPanel('notes'), 'quiet'));
     const search = input('', 'Search source or translation'); search.setAttribute('aria-label', 'Search text'); search.className = 'text-search'; search.addEventListener('change', () => { this.pageAfter = 0; void this.loadRows(search.value).catch(report); }); tools.append(search);
-    this.top.append(line, tools);
+    this.processingLabel = el('span', 'processing-label'); const processing = button('', () => this.openPanel('processing'), 'quiet run-status'); processing.append(this.processingLabel); tools.append(processing); this.top.append(line, tools);
   }
   private async editionDialog() {
     if (!this.project || !this.edition) return; const project = this.project, parent = this.edition; const modal = dialog('Add translation edition'); const name = input('', 'Edition name'); const lang = input(parent.target_language); const purpose = select(['close', 'readable', 'custom'].map(x => ({label: x, value: x})), 'custom');
@@ -87,10 +91,10 @@ class Workbench {
   private async loadRows(query = '') {
     if (!this.edition) return; await this.flush(); const eid = this.edition.translation_edition_id; const sequence = ++this.loadSequence;
     const result = await api<{rows: Row[]; total: number; next_after: number | null}>(`/editions/${eid}/segments?after=${this.pageAfter}&limit=50&query=${encodeURIComponent(query)}`);
-    if (sequence !== this.loadSequence || eid !== this.edition.translation_edition_id) return; this.rows = result.rows; this.nextAfter = result.next_after; this.sessions.clear(); this.scroll.replaceChildren(); this.scroll.classList.toggle('reader-view', this.view === 'reader');
-    if (!result.rows.length) { const source = await api<SourceVersion>(`/sources/${this.edition.text_version_id}`); const box = el('div', 'source-preview'); box.append(el('p', 'eyebrow', source.segment_count ? 'NO MATCHING PASSAGES' : 'SOURCE IMPORTED'), el('p', 'muted', source.segment_count ? 'Try a different search.' : 'Automatic processing is queued. The preserved source is available below.'), el('div', 'tibetan', source.version.source_text)); this.scroll.append(box); return; }
+    if (sequence !== this.loadSequence || eid !== this.edition.translation_edition_id) return; this.rows = result.rows; this.nextAfter = result.next_after; this.sessions.clear(); this.phonetics.clear(); this.scroll.replaceChildren(); this.scroll.classList.toggle('reader-view', this.view === 'reader');
+    if (!result.rows.length) { const source = await api<SourceVersion>(`/sources/${this.edition.text_version_id}`); if (sequence !== this.loadSequence || eid !== this.edition?.translation_edition_id) return; const box = el('div', 'source-preview'); box.append(el('p', 'eyebrow', source.segment_count ? 'NO MATCHING PASSAGES' : 'SOURCE IMPORTED'), el('p', 'muted', source.segment_count ? 'Try a different search.' : 'Automatic processing is queued. The preserved source is available below.'), el('div', 'tibetan', source.version.source_text)); this.scroll.append(box); return; }
     if (this.view === 'editor') { const labels = el('div', 'column-labels'); labels.append(el('span', '', 'TIBETAN SOURCE'), el('span', '', `${this.edition.name.toUpperCase()} · ${result.total} PASSAGES`)); this.scroll.append(labels); }
-    const recoveries = await pendingDrafts();
+    const recoveries = await pendingDrafts(); if (sequence !== this.loadSequence || eid !== this.edition?.translation_edition_id) return;
     for (const row of result.rows) {
       const article = el('article', 'segment-row'); article.dataset.segment = String(row.segment.segment_id); article.dataset.kind = row.segment.type;
       const rail = el('div', 'segment-rail'); const number = button(String(row.segment.segment_id).padStart(2, '0'), () => this.activate(row.segment.segment_id), 'segment-number'); number.setAttribute('aria-label', `Inspect passage ${row.segment.segment_id}`); rail.append(number);
@@ -102,11 +106,18 @@ class Workbench {
         const session = new DraftSession(eid, row, target, status, () => { if (this.active === row.segment.segment_id) this.activeState = null; }); this.sessions.set(row.segment.segment_id, session);
         target.addEventListener('focus', () => void this.activate(row.segment.segment_id).catch(report));
         const actions = el('div', 'row-actions'); const ready = button('Mark Ready', () => this.markReady(row.segment.segment_id), 'quiet'); const map = button('Alignment', async () => { await this.activate(row.segment.segment_id); await this.openPanel('alignment'); }, 'quiet'); actions.append(status, el('span', 'spacer'), map, ready);
-        targetWrap.append(target, actions);
+        const conflict = button('Resolve save conflict', async () => {
+          const modal = dialog('Resolve saved and local text', true);
+          const local = el('div', 'translation-preview editable'); local.contentEditable = 'true'; local.role = 'textbox'; local.ariaMultiLine = 'true'; local.setAttribute('aria-label', 'Text to keep'); renderText(local, readText(target));
+          const state = await api<SegmentState>(`/editions/${eid}/segments/${row.segment.segment_id}`);
+          modal.append(el('h3', '', 'Saved text'), el('div', 'translation-preview', state.draft?.text ?? state.head?.target_text ?? ''), el('h3', '', 'Your text · edit to merge'), local,
+            button('Save this text as a new draft', async () => { session.rebase(state); renderText(target, readText(local)); session.changed(); await session.flush(); conflict.hidden = !session.conflicted; if (!session.conflicted) modal.close(); }, 'primary'));
+        }, 'recovery'); conflict.hidden = true; target.addEventListener('kanava:save-conflict', () => { conflict.hidden = false; });
+        targetWrap.append(target, actions, conflict);
         const pending = recoveries.find(p => p.editionId === eid && p.segmentId === row.segment.segment_id);
         if (pending && pending.text !== (row.draft?.text ?? row.head?.target_text ?? '')) targetWrap.append(button('Review recovered local draft', () => { const modal = dialog('Recover local draft', true); modal.append(el('h3', '', 'Current saved text'), el('div', 'translation-preview', readText(target)), el('h3', '', 'Local recovery copy'), el('div', 'translation-preview', pending.text), button('Restore as a new draft', async () => { renderText(target, pending.text); session.conflicted = false; session.changed(); await session.flush(); modal.close(); }, 'primary')); }, 'recovery'));
       } else { renderText(target, row.draft?.text ?? row.head?.target_text ?? '', row.draft?.marks ?? []); targetWrap.append(target); }
-      article.append(rail, source, targetWrap); if (row.segment.boundary_uncertain) article.title = row.segment.boundary_reason ?? 'Uncertain source boundary'; this.scroll.append(article);
+      const sourceWrap = el('div', 'source-wrap'); sourceWrap.append(source); const phoneticLine = el('div', 'phonetics'); phoneticLine.dataset.phoneticSegment = String(row.segment.segment_id); sourceWrap.append(phoneticLine); article.append(rail, sourceWrap, targetWrap); if (row.segment.boundary_uncertain) article.title = row.segment.boundary_reason ?? 'Uncertain source boundary'; this.scroll.append(article);
     }
     const pagination = el('footer', 'pagination'); if (this.pageAfter) pagination.append(button('Previous passages', async () => { this.pageAfter = Math.max(0, this.pageAfter - 50); await this.loadRows(query); }, 'quiet')); pagination.append(el('span', 'muted', `${this.rows[0].segment.segment_id}–${this.rows.at(-1)!.segment.segment_id} of ${result.total}`)); if (this.nextAfter !== null) pagination.append(button('Next passages', async () => { this.pageAfter = this.nextAfter!; await this.loadRows(query); }, 'quiet')); this.scroll.append(pagination);
   }
@@ -118,7 +129,10 @@ class Workbench {
   private async openPanel(name: string) { this.returnFocus = document.activeElement as HTMLElement; this.panel = name; this.inspector.hidden = false; await this.renderPanel(); }
   private closePanel() { this.inspector.hidden = true; this.inspector.inert = true; this.returnFocus?.focus(); }
   private async renderPanel() {
-    this.inspector.inert = false; this.inspectorTitle.textContent = ({appearance: 'Appearance', alignment: 'Alignment', history: 'Revision history', research: 'Research', notes: 'Notes & apparatus', glossary: 'Terminology', guidelines: 'Translation guidelines'} as Record<string, string>)[this.panel]; this.inspectorBody.replaceChildren();
+    const replacement = el('div', 'inspector-body'); this.inspectorBody.replaceWith(replacement); this.inspectorBody = replacement;
+    this.inspector.inert = false; this.inspectorTitle.textContent = ({processing: 'Processing', phonetics: 'Transliteration · KVP', appearance: 'Appearance', alignment: 'Alignment', history: 'Revision history', research: 'Research', notes: 'Notes & apparatus', glossary: 'Terminology', guidelines: 'Translation guidelines'} as Record<string, string>)[this.panel]; this.inspectorBody.replaceChildren();
+    if (this.panel === 'processing') { await this.processingPanel(); return; }
+    if (this.panel === 'phonetics') { await this.phoneticsPanel(); return; }
     if (this.panel === 'appearance') { this.appearance.panel(this.inspectorBody); return; }
     if (this.panel === 'glossary' || this.panel === 'guidelines') { await this.policyPanel(); return; }
     if (!this.active || !this.edition) { this.inspectorBody.append(el('p', 'muted', 'Select a passage to begin.')); return; }
@@ -130,7 +144,7 @@ class Workbench {
   private alignmentPanel() {
     const state = this.activeState; if (!state || !this.edition || !this.active) return; const eid = this.edition.translation_edition_id, id = this.active;
     const sourceIds = new Set<number>(), targetIds = new Set<number>(); let groups: Alignment[] = structuredClone(state.draft?.alignment ?? state.head?.alignment ?? []);
-    this.inspectorBody.append(el('p', 'muted', 'Select Tibetan and translation tokens, then link them. Every occurrence needs one relationship.'), button('Revision history', () => this.openPanel('history'), 'quiet'));
+    this.inspectorBody.append(button('Edit KVP phonetics', () => this.openPanel('phonetics'), 'quiet'), el('p', 'muted', 'Select Tibetan and translation tokens, then link them. Every occurrence needs one relationship.'), button('Revision history', () => this.openPanel('history'), 'quiet'));
     const banks = el('div', 'token-banks'); const relationships = el('div', 'relationships');
     const renderTokens = (tokens: Token[], chosen: Set<number>, label: string, tibetan: boolean) => { const section = el('section'); section.append(el('h3', 'eyebrow', label)); const bank = el('div', 'token-bank' + (tibetan ? ' tibetan' : ''));
       for (const token of tokens.filter(t => t.kind !== 'whitespace')) { const b = button(token.text, () => { if (chosen.has(token.token_id)) chosen.delete(token.token_id); else chosen.add(token.token_id); b.classList.toggle('selected', chosen.has(token.token_id)); b.setAttribute('aria-pressed', String(chosen.has(token.token_id))); }, 'token'); b.title = `Token ${token.token_id} · ${token.start}–${token.end}`; bank.append(b); } section.append(bank); return section; };
@@ -153,27 +167,124 @@ class Workbench {
     const mark = async (acknowledge: boolean) => { await api(`/editions/${eid}/segments/${id}/ready`, 'POST', {revision: state.head!.revision, acknowledge_findings: acknowledge, ready: !state.ready}); notify(state.ready ? 'Ready marking removed.' : 'Passage marked Ready.'); await this.activate(id); const article = this.scroll.querySelector(`[data-segment="${id}"]`); article?.querySelector('.save-status')?.replaceChildren(document.createTextNode(state.ready ? 'Review reopened' : 'Ready · reviewed by you')); };
     try { await mark(false); } catch (error) { if ((error as {code?: string}).code !== 'REVIEW_ACKNOWLEDGEMENT_REQUIRED') throw error; const modal = dialog('Review remaining findings'); modal.append(el('p', '', 'Marking Ready records that you have reviewed this exact revision and acknowledge its remaining findings.'), ...state.terminology_findings.map(f => el('p', 'finding', f.message)), ...state.reviews.flatMap(r => r.findings.map(f => el('p', 'finding', f.note))), button('Mark Ready with acknowledgement', async () => { await mark(true); modal.close(); }, 'primary')); }
   }
-  private async historyPanel() {
+  private async historyPanel(container = this.inspectorBody) {
     if (!this.edition || !this.active) return; const eid = this.edition.translation_edition_id, id = this.active; const values = await api<Pair[]>(`/editions/${eid}/segments/${id}/history`);
-    for (const pair of values) { const item = el('article', 'history-entry'); item.append(el('h3', '', `Revision ${pair.revision}`), el('small', 'muted', `${pair.origin} · ${new Date(pair.created_at).toLocaleString()}`), el('div', 'translation-preview', pair.target_text), button('Restore as a new draft', async () => { const session = this.sessions.get(id)!; await session.flush(); const draft = await api<Draft>(`/editions/${eid}/segments/${id}/restore/${pair.revision}`, 'POST', {client_id: clientId, operation_id: operation(), expected_sequence: session.sequence, expected_parent_revision: session.revision, text: '', alignment: null, marks: [], origin: 'human', provenance_ref: null}); session.replace(draft); notify('Historical text restored as a draft; accepted history is retained.'); }, 'quiet')); this.inspectorBody.append(item); }
+    for (const pair of values) { const item = el('article', 'history-entry'); item.append(el('h3', '', `Revision ${pair.revision}`), el('small', 'muted', `${pair.origin} · ${new Date(pair.created_at).toLocaleString()}`), el('div', 'translation-preview', pair.target_text), button('Restore as a new draft', async () => { const session = this.sessions.get(id)!; await session.flush(); const draft = await api<Draft>(`/editions/${eid}/segments/${id}/restore/${pair.revision}`, 'POST', {client_id: clientId, operation_id: operation(), expected_sequence: session.sequence, expected_parent_revision: session.revision, text: '', alignment: null, marks: [], origin: 'human', provenance_ref: null}); session.replace(draft); notify('Historical text restored as a draft; accepted history is retained.'); }, 'quiet')); container.append(item); }
   }
-  private researchPanel() {
-    this.inspectorBody.append(el('p', 'muted', this.selected ? 'Selected passage' : 'Select Tibetan or translation text to research it.'));
-    if (this.selected) this.inspectorBody.append(el('div', this.selectedSide === 'source' ? 'selection-preview tibetan' : 'selection-preview', this.selected.text));
-    for (const name of ['Research keyword', 'Suggest translation', 'Lookup word', 'Find examples', 'Explain grammar']) this.inspectorBody.append(button(name, () => notify('The CLI research worker is not connected yet.', true), 'research-command'));
-    if (this.activeState) this.suggestions(this.activeState, this.inspectorBody);
+  private researchPanel(container = this.inspectorBody) {
+    if (!this.project || !this.edition || !this.active) return;
+    const projectId = this.project.project.project_id, edition = this.edition, segmentId = this.active;
+    const selected = this.selected ? {...this.selected} : null, side = this.selectedSide, selectionBase = this.selectionBase;
+    const bound = this.selectionSegment === segmentId && this.selectionEdition === edition.translation_edition_id;
+    const session = this.sessions.get(segmentId);
+    this.research.mount(container, {projectId, editionId: edition.translation_edition_id, segmentId, language: edition.target_language,
+      selectedText: bound && selected ? selected.text : '', side,
+      prepare: async action => {
+        if (!bound || !selected) throw new Error('Select a passage to research.');
+        await session?.flush(); if (session?.conflicted) throw new Error('Resolve the draft conflict before researching this passage.');
+        const state = await api<SegmentState>(`/editions/${edition.translation_edition_id}/segments/${segmentId}`);
+        const text = side === 'source' ? state.segment.source_text : state.draft?.text ?? state.head?.target_text ?? '';
+        if (text !== selectionBase) throw new Error('The selected text changed. Select the passage again.');
+        const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+        const hash = Array.from(new Uint8Array(bytes), value => value.toString(16).padStart(2, '0')).join('');
+        await api(`/projects/${projectId}/research`, 'POST', {operation_id: operation(), action, translation_edition_id: edition.translation_edition_id,
+          segment_id: segmentId, side, start: selected.start, end: selected.end, selected_text: selected.text, base_text_sha256: hash,
+          expected_revision: state.head?.revision ?? 0, expected_draft_sequence: state.draft?.sequence ?? 0});
+      },
+      decide: async (proposalId, decision) => {
+        await session?.flush(); const result = await api<{draft?: Draft}>('/proposals/decide', 'POST', {operation_id: operation(), client_id: clientId, proposal_ids: [proposalId], decision});
+        if (result.draft && this.edition?.translation_edition_id === edition.translation_edition_id && this.sessions.get(segmentId) === session) session?.replace(result.draft);
+      },
+      reuse: async entry => {
+        await session?.flush(); if (session?.conflicted) throw new Error('Resolve the draft conflict first.');
+        const state = await api<SegmentState>(`/editions/${edition.translation_edition_id}/segments/${segmentId}`);
+        const draft = await api<Draft>(`/editions/${edition.translation_edition_id}/segments/${segmentId}/reuse`, 'POST', {operation_id: operation(), record_id: entry.record_id,
+          client_id: clientId, expected_sequence: state.draft?.sequence ?? 0, expected_parent_revision: state.head?.revision ?? 0});
+        if (this.edition?.translation_edition_id === edition.translation_edition_id && this.sessions.get(segmentId) === session) session?.replace(draft);
+        notify('Memory text saved as a draft. Review its alignment before accepting a revision.');
+      },
+      navigate: async entry => {
+        await this.openProject(entry.project_id);
+        const target = 'translation_edition_id' in entry ? this.project?.editions.find(e => e.translation_edition_id === entry.translation_edition_id)
+          : this.project?.editions.find(e => e.source_edition_id === entry.source_edition_id && e.text_version_id === entry.text_version_id);
+        if (!target) throw new Error('The source is retained in history but has no active editing edition.');
+        this.edition = target; this.pageAfter = Math.floor(((entry.segment_id ?? 1) - 1) / 50) * 50; this.renderHeader(); await this.loadRows();
+        if (entry.segment_id) { await this.activate(entry.segment_id); this.scroll.querySelector(`[data-segment="${entry.segment_id}"]`)?.scrollIntoView({block: 'center'}); }
+      },
+    });
   }
-  private async notesPanel() {
+  private async notesPanel(container = this.inspectorBody) {
     if (!this.project || !this.edition || !this.active) return; const project = this.project.project.project_id, edition = this.edition, id = this.active;
     const annotations = await api<Annotation[]>(`/projects/${project}/annotations?edition_id=${edition.translation_edition_id}&segment_id=${id}`);
     const type = select([{label: 'Research reference / note', value: 'research'}, {label: 'Editorial comment', value: 'editorial'}, {label: 'Pedurma apparatus', value: 'pedurma'}], 'research'); const body = el('div', 'note-editor editable'); body.contentEditable = 'true'; body.role = 'textbox'; body.ariaMultiLine = 'true'; body.dataset.placeholder = 'Write a note…';
     const lemma = input('', 'Lemma'), witness = input('', 'Witness'), reading = input('', 'Variant reading'); const variants = el('div'); variants.append(field('Lemma', lemma), field('Witness', witness), field('Reading', reading)); variants.hidden = true; type.onchange = () => { variants.hidden = type.value !== 'pedurma'; };
-    this.inspectorBody.append(field('Note type', type), body, variants, button('Save note', async () => { await this.flush(); const state = await api<SegmentState>(`/editions/${edition.translation_edition_id}/segments/${id}`); const selected = this.selected; if (selected && (this.selectionSegment !== id || this.selectionEdition !== edition.translation_edition_id || this.selectionBase !== (this.selectedSide === 'source' ? state.segment.source_text : state.draft?.text ?? state.head?.target_text ?? ''))) throw new Error('The annotation selection changed. Select the passage again.'); await api(`/projects/${project}/annotations/${operation()}`, 'PUT', {operation_id: operation(), expected_revision: 0, annotation: {type: type.value, body: readText(body), anchor_side: selected ? this.selectedSide : 'source', draft_sequence: selected && this.selectedSide === 'target' ? state.draft?.sequence ?? null : null, text_version_id: edition.text_version_id, segment_id: id, translation_edition_id: edition.translation_edition_id, revision: state.head?.revision ?? null, start: selected?.start ?? null, end: selected?.end ?? null, anchor_text: selected?.text ?? '', lemma: type.value === 'pedurma' ? lemma.value : '', variants: type.value === 'pedurma' && witness.value ? [{witness: witness.value, reading: reading.value, locator: ''}] : []}}); this.selected = null; await this.renderPanel(); }, 'primary'));
-    for (const annotation of annotations) { const card = el('article', 'annotation'); card.append(el('p', 'eyebrow', `${annotation.type} · ${annotation.anchor_status}`)); if (annotation.anchor_text) card.append(el('blockquote', '', annotation.anchor_text)); card.append(el('p', '', annotation.body)); for (const v of annotation.variants) card.append(el('p', 'tibetan', `${v.witness}: ${v.reading}`)); this.inspectorBody.append(card); }
+    container.append(field('Note type', type), body, variants, button('Save note', async () => { await this.flush(); const state = await api<SegmentState>(`/editions/${edition.translation_edition_id}/segments/${id}`); const selected = this.selected; if (selected && (this.selectionSegment !== id || this.selectionEdition !== edition.translation_edition_id || this.selectionBase !== (this.selectedSide === 'source' ? state.segment.source_text : state.draft?.text ?? state.head?.target_text ?? ''))) throw new Error('The annotation selection changed. Select the passage again.'); await api(`/projects/${project}/annotations/${operation()}`, 'PUT', {operation_id: operation(), expected_revision: 0, annotation: {type: type.value, body: readText(body), anchor_side: selected ? this.selectedSide : 'source', draft_sequence: selected && this.selectedSide === 'target' ? state.draft?.sequence ?? null : null, text_version_id: edition.text_version_id, segment_id: id, translation_edition_id: edition.translation_edition_id, revision: state.head?.revision ?? null, start: selected?.start ?? null, end: selected?.end ?? null, anchor_text: selected?.text ?? '', lemma: type.value === 'pedurma' ? lemma.value : '', variants: type.value === 'pedurma' && witness.value ? [{witness: witness.value, reading: reading.value, locator: ''}] : []}}); this.selected = null; await this.renderPanel(); }, 'primary'));
+    for (const annotation of annotations) { const card = el('article', 'annotation'); card.append(el('p', 'eyebrow', `${annotation.type} · ${annotation.anchor_status}`)); if (annotation.anchor_text) card.append(el('blockquote', '', annotation.anchor_text)); card.append(el('p', '', annotation.body)); for (const v of annotation.variants) card.append(el('p', 'tibetan', `${v.witness}: ${v.reading}`)); container.append(card); }
   }
-  private async policyPanel() {
+  private async pollProcessing() {
+    if (this.polling || !this.project || !this.edition) return;
+    this.polling = true; const projectId = this.project.project.project_id, eid = this.edition.translation_edition_id, textVersionId = this.edition.text_version_id, sourceId = this.edition.source_edition_id, pageAfter = this.pageAfter;
+    try {
+      const jobs = await api<Job[]>(`/projects/${projectId}/jobs`);
+      if (this.project?.project.project_id !== projectId || this.edition?.translation_edition_id !== eid) return;
+      const changed = jobs.some(job => this.jobs.find(old => old.id === job.id)?.updated_at !== job.updated_at);
+      this.jobs = jobs;
+      const processingJob = jobs.find(job => job.kind === 'pipeline');
+      if (processingJob) {
+        const detail = await api<RunDetail>(`/jobs/${processingJob.id}`); if (this.project?.project.project_id !== projectId || this.edition?.translation_edition_id !== eid) return; this.runDetails.set(processingJob.id, detail);
+        const run = detail.run; this.processingLabel.textContent = run ? `${run.current_stage.replaceAll('_', ' ')} · ${run.completed_segments}/${run.total_segments || '…'}` : `Processing · ${processingJob.state}`;
+        if (detail.job.state === 'blocked' || detail.job.state === 'failed') this.processingLabel.textContent = `Processing needs attention · ${run?.error?.code.toLowerCase().replaceAll('_', ' ') ?? detail.job.state}`;
+        if (this.panel === 'processing' && !this.inspector.hidden && changed) await this.renderPanel();
+      }
+      if (!this.rows.length && jobs.some(j => ['running', 'completed'].includes(j.state))) {
+        const source = await api<SourceVersion>(`/sources/${textVersionId}`);
+        if (source.segment_count && this.edition?.translation_edition_id === eid) await this.loadRows();
+      } else if (this.rows.length && (changed || jobs.some(j => j.state === 'running'))) {
+        const result = await api<{rows: Row[]}>(`/editions/${eid}/segments?after=${pageAfter}&limit=50`);
+        if (this.edition?.translation_edition_id !== eid) return;
+        for (const row of result.rows) if (row.head) this.sessions.get(row.segment.segment_id)?.acceptGenerated(row.head);
+      }
+      if (changed || this.phonetics.size < this.rows.length) {
+        const values = await api<Phonetic[]>(`/source-editions/${sourceId}/phonetics?after=${pageAfter}&limit=50`);
+        if (this.edition?.translation_edition_id !== eid) return;
+        for (const value of values) { this.phonetics.set(value.segment_id, value); const line = this.scroll.querySelector<HTMLElement>(`[data-phonetic-segment="${value.segment_id}"]`); if (line) { line.textContent = value.output_text; line.title = value.unresolved_token_ids.length ? 'Contains unresolved phonetics; correct before final publication.' : 'Khyentse Vision Project phonetics'; } }
+      }
+    } finally { this.polling = false; }
+  }
+  private async processingPanel(container = this.inspectorBody) {
+    if (!this.project || !this.edition) { container.append(el('p', 'muted', 'Open a project to view its processing runs.')); return; }
+    const projectId = this.project.project.project_id;
+    const jobs = await api<Job[]>(`/projects/${projectId}/jobs`);
+    container.append(el('p', 'muted', 'Machine stages run sequentially through Astra 6 with extra-high reasoning. Your editing and review remain available while processing runs.'));
+    container.append(button('Check CLI connection', async () => { const result = await api<{cli_version: string; authentication: string}>('/execution/preflight'); notify(`${result.cli_version} · signed in through ${result.authentication}`); }, 'quiet'));
+    for (const job of jobs) {
+      const detail = await api<RunDetail>(`/jobs/${job.id}`); const card = el('article', 'run-card');
+      card.append(el('p', 'eyebrow', `${job.kind} · ${job.state}`), el('h3', '', detail.run?.current_stage.replaceAll('_', ' ') ?? 'Queued for processing'));
+      if (detail.run) { const progress = el('progress'); progress.max = Math.max(1, detail.run.total_segments); progress.value = detail.run.completed_segments; progress.setAttribute('aria-label', 'Completed passages'); card.append(progress, el('p', 'muted', `${detail.run.completed_segments} of ${detail.run.total_segments} passages · ${detail.run.failed_segments} with failed stages`)); }
+      if (detail.run?.error) card.append(el('p', 'finding', detail.run.error.message));
+      if (detail.worker_error) card.append(el('p', 'muted', detail.worker_error));
+      const actions = el('div', 'panel-actions');
+      for (const action of (['running', 'queued'].includes(job.state) ? ['pause', 'cancel'] : ['paused', 'cancelled', 'failed', 'blocked'].includes(job.state) ? ['resume', 'cancel'] : [])) actions.append(button(action[0].toUpperCase() + action.slice(1), async () => { await api(`/jobs/${job.id}/control`, 'POST', {action}); await this.renderPanel(); }, 'quiet'));
+      card.append(actions); const steps = el('details'); steps.append(el('summary', '', 'Stage details'));
+      for (const step of detail.steps) { const item = el('div', 'step-status'); item.append(el('span', '', step.key), el('span', 'muted', step.state)); if (step.error) item.append(el('small', 'finding', step.error.message)); steps.append(item); }
+      card.append(steps); container.append(card);
+    }
+    const edition = this.edition;
+    container.append(button('Process missing translations', async () => { await api(`/projects/${projectId}/process`, 'POST', {source_edition_id: edition.source_edition_id, edition_ids: this.project!.editions.filter(e => e.source_edition_id === edition.source_edition_id).map(e => e.translation_edition_id)}); await this.renderPanel(); }, 'primary'));
+  }
+  private async phoneticsPanel(container = this.inspectorBody) {
+    if (!this.edition || !this.active) { container.append(el('p', 'muted', 'Select a passage to inspect its phonetics.')); return; }
+    const sourceId = this.edition.source_edition_id, segmentId = this.active;
+    const result = await api<{revision: Phonetic | null}>(`/source-editions/${sourceId}/phonetics/${segmentId}`);
+    if (!result.revision) { container.append(el('p', 'muted', 'Phonetics are generated after source word boundaries are available.'), button('Generate KVP phonetics', async () => { await api(`/source-editions/${sourceId}/phonetics/${segmentId}/generate`, 'POST'); await this.renderPanel(); }, 'primary')); return; }
+    const revision = result.revision; const text = el('div', 'phonetics editable phonetic-editor'); text.contentEditable = 'true'; text.role = 'textbox'; text.ariaMultiLine = 'true'; text.setAttribute('aria-label', 'KVP phonetics'); text.textContent = revision.output_text;
+    container.append(el('p', 'muted', 'Shared by translations of this source version. Corrections create a retained phonetic revision.'), text);
+    if (revision.unresolved_token_ids.length) container.append(el('p', 'finding', `${revision.unresolved_token_ids.length} source tokens need explicit phonetic correction before final publication.`));
+    const reason = input('', 'Reason for the correction'); container.append(field('Editorial explanation', reason), button('Save phonetic revision', async () => { const saved = await api<Phonetic>(`/source-editions/${sourceId}/phonetics/${segmentId}`, 'PUT', {operation_id: operation(), expected_revision: revision.revision, text: readText(text), reason: reason.value}); this.phonetics.set(segmentId, saved); const line = this.scroll.querySelector(`[data-phonetic-segment="${segmentId}"]`); if (line) line.textContent = saved.output_text; await this.renderPanel(); }, 'primary'));
+  }
+  private async policyPanel(container = this.inspectorBody) {
     const policies = await api<Policy[]>('/policies'); const projectId = this.project?.project.project_id; const relevant = policies.filter(p => p.scope === 'global' || p.scope_id === projectId || p.scope_id === this.edition?.translation_edition_id);
-    const menu = select([{label: 'New project collection', value: ''}, ...relevant.map(p => ({label: `${p.name} · ${p.scope}`, value: p.policy_id}))], relevant[0]?.policy_id ?? ''); const content = el('div'); this.inspectorBody.append(field('Collection', menu), content);
+    const menu = select([{label: 'New project collection', value: ''}, ...relevant.map(p => ({label: `${p.name} · ${p.scope}`, value: p.policy_id}))], relevant[0]?.policy_id ?? ''); const content = el('div'); container.append(field('Collection', menu), content);
     const render = () => {
       content.replaceChildren(); const old = relevant.find(p => p.policy_id === menu.value); const value: Policy = structuredClone(old ?? {policy_id: operation(), name: 'Translation policy', scope: projectId ? 'project' : 'global', scope_id: projectId ?? null, revision: 0, entries: [], guidelines: {translation: '', terminology: '', style: '', context: ''}, active: true});
       const name = input(value.name); content.append(field('Collection name', name));

@@ -1,0 +1,42 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "operation_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Operation Id",
+      "type": "string"
+    },
+    "record_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Record Id",
+      "type": "string"
+    },
+    "client_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Client Id",
+      "type": "string"
+    },
+    "expected_sequence": {
+      "minimum": 0,
+      "title": "Expected Sequence",
+      "type": "integer"
+    },
+    "expected_parent_revision": {
+      "minimum": 0,
+      "title": "Expected Parent Revision",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "operation_id",
+    "record_id",
+    "client_id",
+    "expected_sequence",
+    "expected_parent_revision"
+  ],
+  "title": "MemoryReuse",
+  "type": "object"
+}

@@ -50,15 +50,31 @@ export class DraftSession {
         this.sequence = draft.sequence; this.draft = draft; this.row.draft = draft;
         if (generation === this.generation) { this.dirty = false; await persist(this.key); this.status.textContent = 'Saved · alignment needs review'; }
         this.onSaved(draft);
-      } catch (error) { this.conflicted = true; this.status.textContent = 'Save conflict · local copy retained'; throw error; }
+      } catch (error) { this.conflicted = true; this.status.textContent = 'Save conflict · local copy retained'; this.node.dispatchEvent(new Event('kanava:save-conflict')); throw error; }
       finally { this.flight = null; }
     })();
     await this.flight; if (this.dirty && !this.conflicted) await this.flush();
   }
+  acceptGenerated(head: Pair) {
+    if (this.dirty || this.conflicted || this.draft || this.revision !== 0 || readText(this.node) || document.activeElement === this.node) return false;
+    this.head = head; this.row.head = head; this.revision = head.revision;
+    renderText(this.node, head.target_text); this.status.textContent = 'Translated · awaiting review';
+    return true;
+  }
+  rebase(state: Row) {
+    this.head = state.head; this.revision = state.head?.revision ?? 0; this.draft = state.draft;
+    this.sequence = state.draft?.sequence ?? 0; this.conflicted = false;
+  }
   replace(draft: Draft, head?: Pair) {
+    if (this.dirty || this.composing || this.conflicted) {
+      this.conflicted = true; this.status.textContent = 'Incoming edit · local copy retained';
+      this.node.dispatchEvent(new Event('kanava:save-conflict'));
+      return false;
+    }
     if (head) { this.head = head; this.revision = head.revision; }
     this.draft = draft; this.sequence = draft.sequence; this.dirty = false; this.conflicted = false;
     renderText(this.node, draft.text, draft.marks); this.status.textContent = draft.alignment_valid ? 'Saved · alignment checked' : 'Saved · alignment needs review';
     this.row.draft = draft; if (head) this.row.head = head;
+    return true;
   }
 }

@@ -32,7 +32,8 @@ class Workspace:
             self.validator_ref = repository.artifact(db, VALIDATOR)
             self.segmentation_ref = repository.artifact(db, SEGMENTATION)
             self.source_tokenizer_ref = repository.artifact(db, SOURCE_TOKENIZER)
-            self.kvp_ref = repository.artifact(db, KVP_PROFILE)
+            from .phonetics import retain_profile
+            self.kvp_ref = retain_profile(repository, db)
 
     def character(self, db, ref=None) -> CharacterProfile:
         return CharacterProfile.model_validate_json(self.repo.content(db, ref or self.character_ref))
@@ -105,6 +106,9 @@ class Workspace:
         return snapshot
 
     def latest_source_snapshot(self, db, version_id: str, segment_id: int) -> TokenSnapshot | None:
+        selection, _ = self.repo.setting(db, version_id, f"source_tokens:{segment_id}", None)
+        if selection:
+            return self.load_snapshot(db, selection["snapshot_id"], version_id, segment_id, "source")
         row = db.execute("SELECT id FROM token_index WHERE text_version_id=? AND segment_id=? AND side='source' ORDER BY rowid DESC LIMIT 1",
                          (version_id, segment_id)).fetchone()
         return self.load_snapshot(db, row[0], version_id, segment_id, "source") if row else None

@@ -1,0 +1,191 @@
+{
+  "$defs": {
+    "PhoneticUnit": {
+      "additionalProperties": false,
+      "properties": {
+        "source_token_ids": {
+          "items": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "title": "Source Token Ids",
+          "type": "array"
+        },
+        "source_start": {
+          "minimum": 0,
+          "title": "Source Start",
+          "type": "integer"
+        },
+        "source_end": {
+          "minimum": 0,
+          "title": "Source End",
+          "type": "integer"
+        },
+        "output_start": {
+          "minimum": 0,
+          "title": "Output Start",
+          "type": "integer"
+        },
+        "output_end": {
+          "minimum": 0,
+          "title": "Output End",
+          "type": "integer"
+        },
+        "output_text": {
+          "title": "Output Text",
+          "type": "string"
+        },
+        "origin": {
+          "enum": [
+            "engine",
+            "exception",
+            "punctuation",
+            "whitespace",
+            "verbatim",
+            "human"
+          ],
+          "title": "Origin",
+          "type": "string"
+        },
+        "unresolved": {
+          "title": "Unresolved",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "source_token_ids",
+        "source_start",
+        "source_end",
+        "output_start",
+        "output_end",
+        "output_text",
+        "origin",
+        "unresolved"
+      ],
+      "title": "PhoneticUnit",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "phonetic_revision_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Phonetic Revision Id",
+      "type": "string"
+    },
+    "text_version_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Text Version Id",
+      "type": "string"
+    },
+    "segment_id": {
+      "minimum": 1,
+      "title": "Segment Id",
+      "type": "integer"
+    },
+    "revision": {
+      "minimum": 1,
+      "title": "Revision",
+      "type": "integer"
+    },
+    "parent_revision": {
+      "minimum": 0,
+      "title": "Parent Revision",
+      "type": "integer"
+    },
+    "source_token_snapshot_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Source Token Snapshot Id",
+      "type": "string"
+    },
+    "source_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Source Sha256",
+      "type": "string"
+    },
+    "profile_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Profile Ref",
+      "type": "string"
+    },
+    "exceptions_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Exceptions Ref",
+      "type": "string"
+    },
+    "input_fingerprint": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Input Fingerprint",
+      "type": "string"
+    },
+    "output_text": {
+      "title": "Output Text",
+      "type": "string"
+    },
+    "units": {
+      "items": {
+        "$ref": "#/$defs/PhoneticUnit"
+      },
+      "title": "Units",
+      "type": "array"
+    },
+    "unresolved_token_ids": {
+      "items": {
+        "minimum": 1,
+        "type": "integer"
+      },
+      "title": "Unresolved Token Ids",
+      "type": "array"
+    },
+    "origin": {
+      "enum": [
+        "engine",
+        "human"
+      ],
+      "title": "Origin",
+      "type": "string"
+    },
+    "actor": {
+      "title": "Actor",
+      "type": "string"
+    },
+    "change_reason": {
+      "title": "Change Reason",
+      "type": "string"
+    },
+    "created_at": {
+      "title": "Created At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "phonetic_revision_id",
+    "text_version_id",
+    "segment_id",
+    "revision",
+    "parent_revision",
+    "source_token_snapshot_id",
+    "source_sha256",
+    "profile_ref",
+    "exceptions_ref",
+    "input_fingerprint",
+    "output_text",
+    "units",
+    "unresolved_token_ids",
+    "origin",
+    "actor",
+    "change_reason",
+    "created_at"
+  ],
+  "title": "PhoneticRevision",
+  "type": "object"
+}

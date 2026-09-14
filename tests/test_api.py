@@ -4,7 +4,7 @@ from kanava.api import create_app
 
 
 def test_local_boundary_and_typed_import_round_trip(tmp_path):
-    app = create_app(tmp_path, allowed_hosts=["testserver"], allowed_origins=["http://testserver"])
+    app = create_app(tmp_path, enable_workers=False, allowed_hosts=["testserver"], allowed_origins=["http://testserver"])
     with TestClient(app) as client:
         assert client.get("/api/health").status_code == 200
         assert client.post("/api/projects", json={"text": "བོད་"}).status_code == 403

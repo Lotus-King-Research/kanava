@@ -1,0 +1,165 @@
+{
+  "$defs": {
+    "Diagnostic": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "title": "Code",
+          "type": "string"
+        },
+        "path": {
+          "title": "Path",
+          "type": "string"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        },
+        "severity": {
+          "default": "error",
+          "enum": [
+            "error",
+            "notice"
+          ],
+          "title": "Severity",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "path",
+        "message"
+      ],
+      "title": "Diagnostic",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "pipeline_run_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Pipeline Run Id",
+      "type": "string"
+    },
+    "job_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Job Id",
+      "type": "string"
+    },
+    "project_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Project Id",
+      "type": "string"
+    },
+    "source_edition_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Source Edition Id",
+      "type": "string"
+    },
+    "text_version_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Text Version Id",
+      "type": "string"
+    },
+    "edition_ids": {
+      "items": {
+        "maxLength": 160,
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Edition Ids",
+      "type": "array"
+    },
+    "execution_profile_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Execution Profile Ref",
+      "type": "string"
+    },
+    "state": {
+      "enum": [
+        "queued",
+        "running",
+        "paused",
+        "cancelled",
+        "blocked",
+        "failed",
+        "completed"
+      ],
+      "title": "State",
+      "type": "string"
+    },
+    "current_stage": {
+      "title": "Current Stage",
+      "type": "string"
+    },
+    "current_segment": {
+      "minimum": 0,
+      "title": "Current Segment",
+      "type": "integer"
+    },
+    "total_segments": {
+      "minimum": 0,
+      "title": "Total Segments",
+      "type": "integer"
+    },
+    "completed_segments": {
+      "minimum": 0,
+      "title": "Completed Segments",
+      "type": "integer"
+    },
+    "failed_segments": {
+      "minimum": 0,
+      "title": "Failed Segments",
+      "type": "integer"
+    },
+    "error": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Diagnostic"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "created_at": {
+      "title": "Created At",
+      "type": "string"
+    },
+    "updated_at": {
+      "title": "Updated At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "pipeline_run_id",
+    "job_id",
+    "project_id",
+    "source_edition_id",
+    "text_version_id",
+    "edition_ids",
+    "execution_profile_ref",
+    "state",
+    "current_stage",
+    "current_segment",
+    "total_segments",
+    "completed_segments",
+    "failed_segments",
+    "error",
+    "created_at",
+    "updated_at"
+  ],
+  "title": "PipelineRun",
+  "type": "object"
+}

@@ -16,4 +16,13 @@ A live source-word-tokenization request completed through Codex CLI 0.154.0, aut
 
 Artifacts are retained in the local `.kanava/live-check` SQLite library, excluded from Git. This verifies the transport and one small tokenization request, not the full translation/research/publication pipeline.
 
-The adapter uses an isolated temporary working directory, read-only sandboxing, disabled model tools and a one-shot schema-constrained response. It does not repoint HOME/CODEX_HOME or use bypass flags. CLI execution policy rules remain enabled. The CLI's account credentials remain outside Kanava.
+The adapter uses an isolated owned working directory retained until terminal execution evidence is committed, read-only sandboxing, disabled model tools and a one-shot schema-constrained response. It does not repoint HOME/CODEX_HOME or use bypass flags. CLI execution policy rules remain enabled. The CLI's account credentials remain outside Kanava.
+
+
+## Live reference pipeline
+
+The owner’s Lotsawa URL was imported through the normal GUI at 12:45:50 UTC. Its 6,843-scalar source was segmented into 146 exact units. Segmentation completed at 12:57:04 UTC on the first attempt (`attempt_4cd701cbeff74cb6bdf6941a4e2a9f77`). Source reconstruction and the immutable manifest passed validation. Source SHA-256: `286de7f30b5c72e141ba39091ec36953fbdbb8c680610b0a76d897f131bba011`.
+
+At the retained 13:02:46 UTC checkpoint, the first two passages each had close/readable translation pairs, KVP phonetics and an AI review per pair. The four pairs passed token coverage and complete alignment validation. Four AI review records existed; zero human Ready marks existed. The run continued on passage 3. [Checkpoint and attempt identities](evidence/live-reference-checkpoint.json).
+
+This verifies the complete machine-stage path for those two passages. It does not certify the remaining reference text, live selection research, publication, backup/restore or the whole product. Deterministic research/browser fixtures remain explicitly distinct from live CLI evidence.

@@ -1,0 +1,31 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "heading": {
+      "minLength": 1,
+      "title": "Heading",
+      "type": "string"
+    },
+    "text": {
+      "minLength": 1,
+      "title": "Text",
+      "type": "string"
+    },
+    "reference_ids": {
+      "items": {
+        "maxLength": 160,
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Reference Ids",
+      "type": "array"
+    }
+  },
+  "required": [
+    "heading",
+    "text",
+    "reference_ids"
+  ],
+  "title": "ResearchSection",
+  "type": "object"
+}

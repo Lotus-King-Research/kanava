@@ -12,3 +12,16 @@
 @media(max-width:1200px){.inspector{position:fixed;right:0;top:0;bottom:0;z-index:10;width:min(var(--research-width),90vw);box-shadow:calc(var(--space)*-2) 0 calc(var(--space)*5) rgb(0 0 0 / var(--shadow-intensity))}.header-actions{display:none}.workspace-header{padding:calc(var(--space)*3) calc(var(--space)*2) 0}.text-scroll{padding-inline:var(--space)}}
 @media(max-width:760px){.library{width:calc(var(--sidebar-width)*.75);padding:var(--space)}.caption,.library .section-label,.library-footer small{display:none}.segment-row{display:flex;flex-direction:column;gap:var(--pair-spacing)}.column-labels{display:none}.document-toolbar .text-search,.source-switch,.toolbar-separator{display:none}.title-line h1{font-size:calc(var(--target-size)*1.35)}.new-project{font-size:calc(var(--ui-size)*.9)}.masthead{margin-bottom:var(--space)}.row-actions{opacity:1}.form-columns{grid-template-columns:1fr}}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}
+.run-status{font-size:calc(var(--ui-size)*.86);margin-left:auto}.processing-label{color:var(--muted)}.run-card{padding:var(--entry-spacing) 0;border-top:1px solid var(--border)}.run-card h3{font-size:var(--target-size)}progress{width:100%;height:calc(var(--space)*.6);accent-color:var(--accent-text);margin-bottom:var(--space)}.step-status{display:flex;justify-content:space-between;gap:var(--space);flex-wrap:wrap;padding:var(--space) 0;font-size:var(--ui-size)}.step-status small{flex-basis:100%}.phonetic-editor{border:1px solid var(--border);padding:var(--space);white-space:pre-wrap;min-height:calc(var(--phonetic-size)*var(--phonetic-leading)*3)}
+.research-commands {display:grid;grid-template-columns:1fr 1fr;gap:var(--segment-spacing)}
+.research-history {margin-top:var(--entry-spacing)}
+.research-prose {white-space:pre-wrap;font-size:var(--research-size);line-height:var(--research-leading)}
+.research-status {text-transform:capitalize;font-size:var(--ui-size);color:var(--muted)}
+.reference-entry {padding-block:var(--entry-spacing);border-bottom:1px solid var(--border)}
+.reference-source {margin-block:var(--segment-spacing)}
+.research-references {margin-block:var(--entry-spacing)}
+.research-references summary {cursor:pointer}
+.suggestion del,.suggestion ins {display:block;white-space:pre-wrap;padding:var(--segment-spacing)}
+
+.research-prose,.translation-preview {font-family:var(--target-family),serif}
+.research-history > h3 {font-size:calc(var(--research-size) * var(--h4-ratio));margin-block:var(--segment-spacing)}

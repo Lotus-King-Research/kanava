@@ -1,0 +1,27 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "source_edition_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Source Edition Id",
+      "type": "string"
+    },
+    "edition_ids": {
+      "items": {
+        "maxLength": 160,
+        "minLength": 1,
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Edition Ids",
+      "type": "array"
+    }
+  },
+  "required": [
+    "source_edition_id",
+    "edition_ids"
+  ],
+  "title": "ProcessInput",
+  "type": "object"
+}

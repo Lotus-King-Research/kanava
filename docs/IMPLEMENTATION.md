@@ -5,15 +5,15 @@ The goal is the complete application described in SPEC.md. This ledger tracks ev
 | Work package | State | Evidence and remaining work |
 | --- | --- | --- |
 | Strict schemas, Unicode/partition/alignment contracts | In progress | Typed contracts and exported JSON schemas; exact UTF-8/scalar/partition/ownership fixtures pass. Complete linguistic fixture corpus still pending. |
-| Immutable transactional storage, atomic revisions, concurrency | In progress | Immutable SQLite history; atomic two-edition acceptance, idempotency and concurrent-writer tests pass. Crash/recovery and full graph audit remain. |
-| Projects, source editions, language/translation editions, import | In progress | Paste and bounded Lotsawa extraction; exact original bytes; derived source editions and default/extra translation editions. Browser source-branch/import checks pass. Reference project must still run through the complete GUI pipeline. |
-| Durable drafts, exact suggestions, Ready/review | In progress | Durable CAS drafts, local browser recovery copies, exact scalar-range proposal batches, revision history and human Ready. Tests cover conflicts/repeated words/stale results. Complete undo/conflict recovery UX remains. |
+| Immutable transactional storage, atomic revisions, concurrency | In progress | Immutable SQLite history; atomic two-edition acceptance, idempotency and concurrent-writer tests pass. Atomic crash/checkpoint reconciliation and actual subprocess-parent-death recovery tests pass. Full library graph/restore audit remains. |
+| Projects, source editions, language/translation editions, import | In progress | Paste and bounded Lotsawa extraction; exact original bytes; derived source editions and default/extra translation editions. Browser source-branch/import checks pass. The owner’s URL imported through the normal GUI; live segmentation produced 146 exact segments. Two passages completed all machine stages at the recorded checkpoint; the rest of the run remains active. |
+| Durable drafts, exact suggestions, Ready/review | In progress | Durable CAS drafts, local browser recovery copies, exact scalar-range proposal batches, revision history and human Ready. Tests cover conflicts/repeated words/stale results. Browser tests also preserve typing that races suggestion acceptance and explicitly merge saved/local versions. Full undo, formatting-preserving recovery and cross-window gates remain. |
 | Parametric WYSIWYG workbench, alignment, keyboard/IME | In progress | Dark paired editor, inline drafts, editable token mapping, inspector and reader. Render inspected at 1500×1000. Continuous long-document virtualization and full keyboard/IME gates remain. |
 | Glossaries/guidelines, policy impact/versioning | In progress | Versioned collection editor, empty default style, explicit precedence/conflicts, per-passage impact and policy freshness. Full selection/presets/import mapping/history UI remains. |
-| AI research, Padma, corpus and translation memory | Pending | Selection UI exists; research worker and resource retrieval/indexes are not connected. |
+| AI research, Padma, corpus and translation memory | In progress | Five research operations connected; four use the retained CLI queue, Find examples uses exact local corpus/memory. Selection/policy/reference snapshots, exact proposals, note pinning and history; literal/approximate memory over draft history, accepted revisions and complete AI alternatives, with origins/readiness and explicit reuse. Backend and browser fixtures pass. Padma, large-corpus performance, complete source-version navigation, and live research acceptance remain. |
 | Research/editorial/Pedurma annotations | In progress | Revisioned notes, exact anchors, witnesses/raw apparatus, stale-target detection; full bibliography/apparatus/editorial workflow UI remains. |
-| Astra CLI and resumable pipeline | In progress | ChatGPT login, Astra xhigh catalog preflight and one live tokenization call verified ([evidence](CLI-VERIFICATION.md)); one-shot CLI adapter with schema/log/context checks, process cancellation and retained attempts. Persistent stage orchestration not connected. |
-| KVP phonetics | Pending | Pinned profile described; engine resources, exceptions and output integration remain. |
+| Astra CLI and resumable pipeline | In progress | ChatGPT login, Astra xhigh catalog preflight and one live tokenization call verified ([evidence](CLI-VERIFICATION.md)); persistent worker with library ownership, schema/log/context checks, bounded retries, pause/resume and retained checkpoints. A process guardian terminates children if the parent dies. Live GUI import, segmentation, tokenization, translation/alignment, KVP and AI review have completed for the first two reference passages; the full reference run remains active. |
+| KVP phonetics | In progress | Vendored MIT-licensed bophono KVP engine/rules pinned to 0c7872d; all resource hashes retained. Source/output coverage, multiword exceptions, explicit unresolved stacks, deterministic reuse, protected human revisions and inspector editing. Full conformance corpus, exception/candidate GUI and inline autosave remain. |
 | Reader and five HTML/DOCX/PDF publication layouts | Pending | Basic reader exists; publication contracts, renderers and verified exports remain. |
 | Backup/restore, preference migration, offline resources | In progress | Bundled fonts/licenses/hashes; global appearance persistence and preserving migration. Full library backup/restore and dictionary/phonetic offline resources remain. |
 | Full integration, visual, long-document and recovery gates | Pending | Foundation unit/integration/browser tests pass; full workflow is not yet certified. |
@@ -22,10 +22,10 @@ Architecture: Python/FastAPI; SQLite transactions and immutable content-addresse
 
 ## Current verification
 
-Latest run: 57 Python tests and 2 Playwright browser tests passed; TypeScript and the Vite production build passed.
+Latest run: 89 Python tests and 5 Playwright browser tests passed; TypeScript and the Vite production build passed.
 
 - Python tests cover Unicode/source loss, token ownership, schema strictness, frozen boundaries, source editions, atomic generation, concurrent writers, durable drafts, stale/overlapping suggestions, Ready events, policy impact, annotation anchors, local HTTP boundaries and CLI protocol failures.
-- Playwright covers inline save/reload, live and persisted Tibetan typography, source edition creation without original mutation, exact raw import and an initially empty style field.
+- Playwright covers inline save/reload, live and persisted Tibetan typography, source edition creation without original mutation, exact raw import, an initially empty style field, local examples, note pinning, literal memory search, exact research suggestion acceptance, persisted results, and concurrent typing with explicit conflict merge.
 - The inspected browser render showed legible bundled Tibetan shaping and the intended serif pairing. Low-opacity row status text was identified and corrected.
 - CLI protocol tests use explicitly identified test executables; they are separate from live execution evidence.
 
@@ -33,6 +33,37 @@ Latest run: 57 Python tests and 2 Playwright browser tests passed; TypeScript an
 
 - Reader currently shares paged editor data; publication must query the whole immutable snapshot.
 - Appearance controls currently persist globally; project/publication overrides, named presets, override indicators and exhaustive CSS/output binding checks remain.
-- A conflicting browser draft is retained, but its in-session comparison/recovery flow needs completion.
+- Conflicting browser drafts have an in-session comparison/merge flow. Rich marks in recovery, complete undo, unreliable-network retries, and full cross-window/IME coverage remain.
 - Selection capture and late responses need extended browser race/IME testing; inline source-token boundary correction and source lineage mapping remain.
-- Pipeline, research, phonetics, dictionary memory, exports and backups are required scope, not optional follow-ups.
+- Connected pipeline/research/phonetics stages still require full reference-run and recovery certification. Dictionary resources, exports, backups and performance gates remain required scope.
+- Memory search exposes its 1,000-candidate bound and pagination; indexing, corpus retrieval and ranking must still meet the largest-library performance gate. Legacy drafts without policy references are labeled by their missing reference rather than assigned invented historical policy.
+- Research and publication can include immutable references only when actually supplied/retained. Padma references are not yet available to research.
+
+## Live reference checkpoint
+
+See [the machine-readable checkpoint](evidence/live-reference-checkpoint.json) and [CLI verification](CLI-VERIFICATION.md). At 13:02:46 UTC on 14 September 2026, exact reconstruction of 6,843 source scalars and all 146 segments passed; four accepted pairs across two passages passed token/alignment validation; four AI review records and zero Ready marks existed. This is a progress checkpoint, not certification of the full text or full application.
+
+## Remaining acceptance gates
+
+| SPEC scenario | Current evidence | Remaining gate |
+| --- | --- | --- |
+| Owner’s Lotsawa URL | Normal GUI import, exact source reconstruction, live queue | Finish all 146 passages and inspect extraction/headings/notes in final workflow |
+| Exact raw paste | Unicode/BOM/punctuation contracts and browser paste | Extend the linguistic fixture corpus |
+| Automatic close/readable English | Two reference passages complete; atomic fixtures and live records | Complete reference text, inspect semantic findings, full cancellation/failure UX |
+| Additional language/English edition | Backend ownership and creation GUI | Duplication/archive UX and full independent publication/readiness scenario |
+| Original source correction | Browser branch preserves original | Complete lineage/review/resegmentation scenario |
+| Boundary/token correction | Frozen manifests, new token snapshots | Inline boundary controls, token CAS, explicit lineage/realignment UX |
+| English/alignment edits | Durable inline drafts, mapping validation | Full WYSIWYG/undo/IME/caret and long-document gates |
+| Repeated-phrase suggestions | Exact-range backend tests | Full browser repeated-phrase and multi-edition scenario |
+| Intervening edits/project switches | Stale-result tests, concurrent-typing browser merge | Broaden cross-window/project-switch and rich-text recovery tests |
+| Policy changes during generation | Retained snapshots, per-passage impact | Complete management/history/selection/import UX and live re-review scenario |
+| AI and Padma lookup | All AI operations queued; attributed fixture results | Live research acceptance, Padma acquisition/cache/filter/search implementation |
+| Unreviewed memory reuse | Historical drafts/AI alternatives searchable; lineage/fresh alignment tested | Full browser reuse-to-accepted-revision and large-history ranking gates |
+| Notes/editorial/Pedurma | Durable anchors, exact research pinning, unresolved late target notes | Bibliography, witnesses, replies, reattachment and variant application GUI |
+| Human Ready | Explicit human events, no machine Ready | Final policy/readiness integration with publication |
+| Five publication layouts | Basic reader only | Immutable snapshots; HTML/DOCX/PDF/text/Markdown and visual QA |
+| Parametric typography | Shared typed registry, live/persisted source size browser test | Project/print presets, every binding, layout/caret/scroll checks |
+| Restart while working | Guardian death/recovery, checkpoint reconciliation, local drafts | Export atomicity, real-library interrupted pipeline and complete draft recovery |
+| Portable restore | Not implemented | Consistent automatic/manual backups, validated restore to new destination |
+| Long-project responsiveness | Editor currently pages 50 rows | Continuous virtualization, measured 100-project/20,000-segment fixture |
+| Context overflow | Explicit adapter diagnostics/blocked state tests | Full GUI recovery scenario with oversized reference input |

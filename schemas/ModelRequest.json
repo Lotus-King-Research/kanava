@@ -1,0 +1,83 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "request_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Request Id",
+      "type": "string"
+    },
+    "operation": {
+      "title": "Operation",
+      "type": "string"
+    },
+    "project_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Project Id",
+      "type": "string"
+    },
+    "text_version_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Text Version Id",
+      "type": "string"
+    },
+    "segment_id": {
+      "anyOf": [
+        {
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Segment Id"
+    },
+    "context_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Context Ref",
+      "type": "string"
+    },
+    "instructions_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Instructions Ref",
+      "type": "string"
+    },
+    "execution_profile_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Execution Profile Ref",
+      "type": "string"
+    },
+    "response_schema_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Response Schema Ref",
+      "type": "string"
+    },
+    "created_at": {
+      "title": "Created At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "request_id",
+    "operation",
+    "project_id",
+    "text_version_id",
+    "segment_id",
+    "context_ref",
+    "instructions_ref",
+    "execution_profile_ref",
+    "response_schema_ref",
+    "created_at"
+  ],
+  "title": "ModelRequest",
+  "type": "object"
+}

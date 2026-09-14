@@ -1,0 +1,37 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "start": {
+      "minimum": 0,
+      "title": "Start",
+      "type": "integer"
+    },
+    "end": {
+      "minimum": 0,
+      "title": "End",
+      "type": "integer"
+    },
+    "old_text": {
+      "title": "Old Text",
+      "type": "string"
+    },
+    "new_text": {
+      "title": "New Text",
+      "type": "string"
+    },
+    "reason": {
+      "minLength": 1,
+      "title": "Reason",
+      "type": "string"
+    }
+  },
+  "required": [
+    "start",
+    "end",
+    "old_text",
+    "new_text",
+    "reason"
+  ],
+  "title": "ResearchEdit",
+  "type": "object"
+}

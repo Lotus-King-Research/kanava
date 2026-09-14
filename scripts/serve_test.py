@@ -5,7 +5,14 @@ from tempfile import TemporaryDirectory
 import uvicorn
 
 from kanava.api import create_app
-from kanava.contracts import ExecutionRecord, ProjectCreate, SegmentProposal, TranslationResponse
+from kanava.contracts import (
+    ExecutionRecord,
+    ModelRequest,
+    ProjectCreate,
+    ResearchResponse,
+    SegmentProposal,
+    TranslationResponse,
+)
 from kanava.storage import identity, now
 
 
@@ -42,6 +49,32 @@ def seed(services):
 
 if __name__ == '__main__':
     with TemporaryDirectory(prefix='kanava-browser-test-') as temp:
-        app = create_app(Path(temp), allowed_origins=['http://127.0.0.1:8754'])
+        app = create_app(Path(temp), enable_workers=False, allowed_origins=['http://127.0.0.1:8754'])
         seed(app.state.services)
+
+        @app.post('/__test/research/complete/{request_id}')
+        def complete_research_fixture(request_id: str):
+            services = app.state.services
+            r = services.workspace.repo
+            with r.transaction() as db:
+                request = r.load(db, request_id, ModelRequest, 'model_request')
+                context = r.document(db, request.context_ref)
+                span = context['allowed_target_spans'][0]
+                value = ResearchResponse.model_validate({'title': 'Browser research fixture', 'sections': [{'heading': 'Rendering',
+                    'text': 'This fixture demonstrates selection-bound suggestions. It is not live AI output.', 'reference_ids': []}],
+                    'alternatives': [], 'uncertainty': [], 'proposals': [{'start': span['start'], 'end': span['end'],
+                        'old_text': context['target_base']['text'][span['start']:span['end']], 'new_text': 'Tibetan writing.', 'reason': 'Browser acceptance fixture.'}]})
+                response_ref = r.artifact(db, value)
+                execution = ExecutionRecord(attempt_id=identity('fixture_'), request_id=request_id, operation='research', transport='fixture',
+                    execution_profile_ref=request.execution_profile_ref, prompt_ref=r.artifact(db,context), response_schema_ref=request.response_schema_ref,
+                    stdout_ref=response_ref, stderr_ref=r.artifact(db,b''), response_ref=response_ref, command=[], requested_model='fixture',
+                    requested_reasoning='fixture', effective_model=None, effective_reasoning=None, context_verified=True,
+                    context_evidence='Isolated browser fixture, not live AI.', exit_code=0, status='completed', started_at=now(), completed_at=now())
+                r.record(db,execution.attempt_id,'execution',execution)
+            result = services.research.commit(request_id,value,execution)
+            with r.transaction() as db:
+                row,_ = r.entity(db,request_id,kind='research_request')
+                db.execute("UPDATE jobs SET state='completed' WHERE id=?",(row['job_id'],))
+            return result
+
         uvicorn.run(app, host='127.0.0.1', port=8754, log_level='warning')

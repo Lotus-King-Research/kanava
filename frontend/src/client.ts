@@ -24,7 +24,7 @@ export function button(label: string, action: (event: MouseEvent) => void | Prom
   const node = el('button', className, label); node.type = 'button'; node.addEventListener('click', event => { Promise.resolve(action(event)).catch(report); }); return node;
 }
 export function field(label: string, control: HTMLElement, hint?: string) {
-  const wrap = el('label', 'field'); wrap.append(el('span', 'field-label', label), control); if (hint) wrap.append(el('small', '', hint)); return wrap;
+  const wrap = el('label', 'field'); const name = el('span', 'field-label', label); name.id = 'label-' + crypto.randomUUID(); control.setAttribute('aria-labelledby', name.id); wrap.append(name, control); if (hint) { const help = el('small', '', hint); help.id = 'hint-' + crypto.randomUUID(); control.setAttribute('aria-describedby', help.id); wrap.append(help); } return wrap;
 }
 export function input(value = '', placeholder = '') { const node = el('input'); node.value = value; node.placeholder = placeholder; return node; }
 export function select(options: {label: string; value: string}[], value: string) { const node = el('select'); for (const option of options) { const child = el('option', '', option.label); child.value = option.value; node.append(child); } node.value = value; return node; }

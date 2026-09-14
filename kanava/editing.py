@@ -98,6 +98,8 @@ class Editor:
         return [AlignmentGroup.model_validate(g) for g in head["alignment"]]
 
     def _write_draft(self, db, draft: Draft):
+        if draft.policy_snapshot_ref is None:
+            draft.policy_snapshot_ref = self.p.pin(db, self.w.edition(db, draft.translation_edition_id))
         record_id = identity("draft_")
         self.r.record(db, record_id, "draft", draft)
         db.execute("INSERT INTO drafts VALUES(?,?,?,?,?,?) ON CONFLICT(edition_id,segment_id) DO UPDATE SET "
@@ -152,7 +154,15 @@ class Editor:
             origin = self.r.document(db, draft.provenance_ref)
             if origin.get("kind") != "memory_reuse":
                 fail("ARTIFACT_MISSING", "Memory reuse requires the original translation revision.")
-            self.r.load(db, origin.get("pair_revision_id", ""), PairRevision, "pair_revision")
+            if origin.get("memory_record_id"):
+                retained = self.r.reference(db, origin["memory_record_id"])
+                if retained != origin.get("memory_record_ref"):
+                    fail("HASH_MISMATCH", "Memory origin differs from its retained translation.")
+                record = db.execute("SELECT kind FROM records WHERE id=?", (origin["memory_record_id"],)).fetchone()
+                if not record or record[0] not in {"draft", "pair_revision", "proposal"}:
+                    fail("ARTIFACT_MISSING", "Memory origin must be a retained translation.")
+            else:
+                self.r.load(db, origin.get("pair_revision_id", ""), PairRevision, "pair_revision")
         policy_ref = self.p.pin(db, edition)
         change = ChangeRecord(change_id=identity("change_"), idempotency_key=request.operation_id, actor="local-user",
                               kind=draft.origin, before_ref=self.r.reference(db, head["pair_revision_id"]) if head else None,
@@ -200,21 +210,29 @@ class Editor:
 
     def add_proposal(self, proposal: Proposal) -> dict:
         with self.r.transaction() as db:
-            edition = self.w.edition(db, proposal.translation_edition_id)
-            if (edition.project_id, edition.text_version_id) != (proposal.project_id, proposal.text_version_id):
-                fail("TARGET_MISMATCH", "Suggestion belongs to a different edition or source.")
-            self.w.segment(db, edition.text_version_id, proposal.segment_id)
-            self.r.content(db, proposal.policy_snapshot_ref)
-            if bool(proposal.request_id) != bool(proposal.attempt_id):
-                fail("SCHEMA_INVALID", "AI suggestions require both their request and execution identity.")
-            if proposal.attempt_id:
-                attempt = self.r.load(db, proposal.attempt_id, kind="execution")
-                if attempt["request_id"] != proposal.request_id:
-                    fail("RESPONSE_ENVELOPE_INVALID", "Suggestion execution has a different request identity.")
-            self.r.record(db, proposal.proposal_id, "proposal", proposal)
-            db.execute("INSERT OR IGNORE INTO proposal_state VALUES(?,?,?,?,?)",
-                       (proposal.proposal_id, proposal.translation_edition_id, proposal.segment_id, "pending", now()))
-            return proposal.model_dump()
+            return self._add_proposal(db, proposal)
+
+    def _add_proposal(self, db, proposal: Proposal) -> dict:
+        edition = self.w.edition(db, proposal.translation_edition_id)
+        if (edition.project_id, edition.text_version_id) != (proposal.project_id, proposal.text_version_id):
+            fail("TARGET_MISMATCH", "Suggestion belongs to a different edition or source.")
+        self.w.segment(db, edition.text_version_id, proposal.segment_id)
+        self.r.content(db, proposal.policy_snapshot_ref)
+        if bool(proposal.request_id) != bool(proposal.attempt_id):
+            fail("SCHEMA_INVALID", "AI suggestions require both their request and execution identity.")
+        if proposal.attempt_id:
+            attempt = self.r.load(db, proposal.attempt_id, kind="execution")
+            if attempt["request_id"] != proposal.request_id:
+                fail("RESPONSE_ENVELOPE_INVALID", "Suggestion execution has a different request identity.")
+        self.r.record(db, proposal.proposal_id, "proposal", proposal)
+        head, draft = self.w.head(db, proposal.translation_edition_id, proposal.segment_id), self.w.draft(db, proposal.translation_edition_id, proposal.segment_id)
+        text = draft["text"] if draft else head["target_text"] if head else ""
+        current = (head["revision"] if head else 0, draft["sequence"] if draft else 0, digest(text))
+        base = (proposal.base_revision, proposal.base_draft_sequence, proposal.base_text_sha256)
+        db.execute("INSERT OR IGNORE INTO proposal_state VALUES(?,?,?,?,?)",
+                   (proposal.proposal_id, proposal.translation_edition_id, proposal.segment_id, "pending" if current == base else "conflicted", now()))
+        return proposal.model_dump()
+
 
     def decide(self, request: ProposalDecision) -> dict:
         try:
@@ -310,9 +328,21 @@ class Editor:
             self.r.finish_operation(db, request.operation_id, payload, result)
             return result
 
-    def review(self, pair_id: str, response: ReviewResponse, reviewer_kind: str, execution_ref: str | None = None):
+    def review(self, pair_id: str, response: ReviewResponse, reviewer_kind: str, execution_ref: str | None = None, operation_id: str | None = None, guard=None, proposals: list[Proposal] | None = None):
+        payload = {"pair_id": pair_id, "response": response.model_dump(), "reviewer_kind": reviewer_kind, "execution_ref": execution_ref, "proposals": [p.model_dump() for p in proposals or []]}
         with self.r.transaction() as db:
-            return self._review(db, pair_id, response, reviewer_kind, execution_ref).model_dump()
+            if guard:
+                guard(db)
+            if operation_id:
+                prior = self.r.operation(db, operation_id, payload)
+                if prior is not None:
+                    return prior
+            result = self._review(db, pair_id, response, reviewer_kind, execution_ref).model_dump()
+            for proposal in proposals or []:
+                self._add_proposal(db, proposal)
+            if operation_id:
+                self.r.finish_operation(db, operation_id, payload, result)
+            return result
 
     def _review(self, db, pair_id: str, response: ReviewResponse, reviewer_kind: str, execution_ref: str | None):
         pair = self.r.load(db, pair_id, PairRevision, "pair_revision")
@@ -322,6 +352,12 @@ class Editor:
             execution = self.r.document(db, execution_ref)
             if execution.get("status") != "completed" or not execution.get("context_verified"):
                 fail("EXECUTION_INCOMPLETE", "Review execution did not verify its full context.")
+            if execution.get("response_ref") != digest(json_bytes(response)):
+                fail("RESPONSE_ENVELOPE_INVALID", "The review differs from the retained execution response.")
+            request = self.r.load(db, execution["request_id"], kind="model_request")
+            context = self.r.document(db, request["context_ref"])
+            if context.get("pair", {}).get("pair_revision_id") != pair_id:
+                fail("TARGET_MISMATCH", "The review execution belongs to another translation revision.")
         source = self.w.load_snapshot(db, pair.source_token_snapshot_id, pair.text_version_id, pair.segment_id, "source")
         source_ids = {t.token_id for t in source.tokens}
         for finding in response.findings:

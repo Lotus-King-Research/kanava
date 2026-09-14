@@ -1,0 +1,96 @@
+{
+  "schema_version": 1,
+  "repository": "https://github.com/Esukhia/bophono",
+  "commit": "0c7872d1f467f4306f4a9ee3416f2d0e85ad8e06",
+  "license": "MIT",
+  "files": [
+    {
+      "path": "BoToPinyin.py",
+      "sha256": "76e242b06f596d39bbba33d375f8327c2d8fc076b04a471dece2527f30802b9a"
+    },
+    {
+      "path": "PhonStateBDRCLenient.py",
+      "sha256": "80f45d18e6a262b16ce394af15a5936e595e8859677db1a46290552ece0e9d99"
+    },
+    {
+      "path": "PhonStateCAT.py",
+      "sha256": "a3ddc5f33424847c063fc0bf045f8faafaf785ad2a7dc7ef5c9f004045cb9b9e"
+    },
+    {
+      "path": "PhonStateKVP.py",
+      "sha256": "05f8ca6501e645e8edef87c0e68f857d9c97219555171603691295c48bd8b11e"
+    },
+    {
+      "path": "PhonStateLKT.py",
+      "sha256": "a7d275c0a004b3ccde52fc922a33e769df9542770820019927df7d2d82b4ff91"
+    },
+    {
+      "path": "PhonStateMST.py",
+      "sha256": "e02e5edcb7756d226c1e980a6ceb5b54be92d0999fb91854b166f7858c301c5a"
+    },
+    {
+      "path": "PhonStateMSTPhonology.py",
+      "sha256": "4e9d48eee43653ed0dffd4f379d097c4ebe45e2224ef3fe33185cedaafe50e04"
+    },
+    {
+      "path": "UnicodeToApi.py",
+      "sha256": "48d2d6d5089ecd036848f1876d71ec487dfc9154ab5ec9736e6646fc4da2428f"
+    },
+    {
+      "path": "__init__.py",
+      "sha256": "dd2ac1b805e05e7d9479ab81a44f7b5a5bd502307411e6eae1432e27969f3f66"
+    },
+    {
+      "path": "apitochinese.py",
+      "sha256": "11a4a870ce5c210806920e7b876d484a19a1b3cea11ac220feaf083752fef7aa"
+    },
+    {
+      "path": "data/README.md",
+      "sha256": "c7d7c4965ba61b97e0e1b21f993133179acd55a24c8c3410b55753ed91c975b6"
+    },
+    {
+      "path": "data/chinese/chinese_trad.csv",
+      "sha256": "4f99a4ca6d55583a542ae65c8669295959d713bc335eac34bc81b934b8be82d0"
+    },
+    {
+      "path": "data/chinese/exception.csv",
+      "sha256": "937d4ea84023958f4f0693661991038ebb7c89cc1bef098245cdc7a5c2a4b83a"
+    },
+    {
+      "path": "data/chinese/zhuyin.csv",
+      "sha256": "a2c8cbc7a4f64fe4c3d10b6824de9fd9deea9ea78e7ded9424def5bde83767f0"
+    },
+    {
+      "path": "data/ends.csv",
+      "sha256": "4fc74483193a5aeb59c317cf71cda2f4d2f60b0071c23c29779ad669e63f2fb6"
+    },
+    {
+      "path": "data/exceptions-kvp.csv",
+      "sha256": "59632028ef3a9df8768b44503a68f8dae8a33790fb8b0259c02f237fe0a3fbe5"
+    },
+    {
+      "path": "data/exceptions-lkt.csv",
+      "sha256": "5f7ce048280dc5836d17b908ca7289061187ff26da7fbce23de3759979b2dd9f"
+    },
+    {
+      "path": "data/exceptions.csv",
+      "sha256": "87def0bcf8839c6323daf3675e77ad65628c902a47150ec1d7f8dfc3f845b0f0"
+    },
+    {
+      "path": "data/roots.csv",
+      "sha256": "f93c71987988939d65e6d5b5fbd33256864bcbd8a66447df20dd7f40eaf7d1dc"
+    },
+    {
+      "path": "sdtrie.py",
+      "sha256": "50ab0985802adf460d5a2597db50859031c84c00c1d04347a73239690ad1ff76"
+    },
+    {
+      "path": "tibskritconv.py",
+      "sha256": "dd7e73770ca3fcabbfb7995b1201b5ec555ca717f3be6e06a55373c6606e9108"
+    },
+    {
+      "path": "LICENSE",
+      "sha256": "aa0c6da04722717de892a0ea3c30077fdd5e19f5cf3fd144b10f82b7dfe01bc1"
+    }
+  ]
+}

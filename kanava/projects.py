@@ -74,7 +74,8 @@ class Projects:
 
     def _enqueue(self, db, project_id: str, source_edition_id: str, edition_ids: list[str]):
         job_id, timestamp = identity("job_"), now()
-        payload = {"schema_version": 1, "source_edition_id": source_edition_id, "edition_ids": edition_ids}
+        source, _ = self.r.entity(db, source_edition_id, SourceEdition, "source_edition")
+        payload = {"schema_version": 1, "source_edition_id": source_edition_id, "text_version_id": source.active_text_version_id, "edition_ids": edition_ids}
         db.execute("INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?,?,?)",
                    (job_id, project_id, identity("run_"), "pipeline", json_bytes(payload).decode(), "queued", None, None, timestamp, timestamp))
         self.w.audit(db, project_id, "pipeline.queued", {"job_id": job_id, **payload})
@@ -169,25 +170,49 @@ class Projects:
             self.r.finish_operation(db, operation_id, payload, result)
             return result
 
-    def segment(self, version_id: str, proposals: list[SegmentProposal], provenance_ref: str) -> str:
+    def segment(self, version_id: str, proposals: list[SegmentProposal], provenance_ref: str, operation_id: str | None = None, guard=None) -> str:
+        payload = {"version_id": version_id, "proposals": [p.model_dump() for p in proposals], "provenance_ref": provenance_ref}
         with self.r.transaction() as db:
+            if guard:
+                guard(db)
+            if operation_id:
+                prior = self.r.operation(db, operation_id, payload)
+                if prior is not None:
+                    return prior["manifest_ref"]
             version = self.w.version(db, version_id)
             segments, parts = materialize_segments(version, proposals)
-            return self.w.freeze(db, Manifest(text_version_id=version_id, source_sha256=version.source_sha256,
+            result = self.w.freeze(db, Manifest(text_version_id=version_id, source_sha256=version.source_sha256,
                                               segmentation_profile_ref=self.w.segmentation_ref, provenance_ref=provenance_ref,
                                               segments=segments, source_parts=parts, created_at=now()))
+            if operation_id:
+                self.r.finish_operation(db, operation_id, payload, {"manifest_ref": result})
+            return result
 
     def tokenize(self, version_id: str, segment_id: int, chunks: list[str], provenance_ref: str,
-                 provider: str = "ai", profile_ref: str | None = None) -> TokenSnapshot:
+                 provider: str = "ai", profile_ref: str | None = None, operation_id: str | None = None, guard=None) -> TokenSnapshot:
+        payload = {"version_id": version_id, "segment_id": segment_id, "chunks": chunks, "provenance_ref": provenance_ref,
+                   "provider": provider, "profile_ref": profile_ref}
         with self.r.transaction() as db:
+            if guard:
+                guard(db)
+            if operation_id:
+                prior = self.r.operation(db, operation_id, payload)
+                if prior is not None:
+                    return TokenSnapshot.model_validate(prior)
             segment = self.w.segment(db, version_id, segment_id)
             _, manifest_ref = self.w.manifest(db, version_id)
+            current = self.w.latest_source_snapshot(db, version_id, segment_id)
             snapshot = TokenSnapshot(token_snapshot_id=identity("tokens_"), text_version_id=version_id,
                                      manifest_hash=manifest_ref, segment_id=segment_id, text_sha256=segment.source_sha256,
                                      side="source", language="bo", provider=provider, profile_ref=profile_ref or self.w.source_tokenizer_ref,
                                      character_profile_ref=self.w.character_ref, provenance_ref=provenance_ref,
                                      tokens=tokens_from_chunks(segment.source_text, chunks, self.w.character(db)), created_at=now())
             self.w.snapshot(db, snapshot, segment.source_text)
+            if current is None or provider == "human":
+                _, preference_version = self.r.setting(db, version_id, f"source_tokens:{segment_id}", None)
+                self.r.save_setting(db, version_id, f"source_tokens:{segment_id}", {"snapshot_id": snapshot.token_snapshot_id}, preference_version)
             self.w.audit(db, version_id, "source.tokens.created", {"snapshot_id": snapshot.token_snapshot_id,
                                                                  "segment_id": segment_id, "provider": provider})
+            if operation_id:
+                self.r.finish_operation(db, operation_id, payload, snapshot.model_dump())
             return snapshot

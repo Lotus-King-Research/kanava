@@ -402,17 +402,6 @@ class EditionCreate(Model):
     parent_edition_id: Identity | None = None
 
 
-class ResearchInput(Model):
-    operation: Literal["keyword", "suggest", "lookup", "examples", "grammar", "realign"]
-    edition_id: Identity
-    segment_id: Positive
-    selected_text: str
-    side: Literal["source", "target"] = "source"
-    start: Offset
-    end: Offset
-    draft_sequence: Offset
-
-
 class ExecutionProfile(ArtifactModel):
     transport: Literal["cli"] = "cli"
     executable: str = "codex"
@@ -489,6 +478,7 @@ class Draft(ArtifactModel):
     origin: Literal["human", "accepted_suggestion", "memory_reuse"]
     provenance_ref: Hash | None
     updated_at: str
+    policy_snapshot_ref: Hash | None = None
 
 
 class ImportRecord(ArtifactModel):
@@ -594,3 +584,169 @@ class ProjectUpdate(Model):
 class SettingSave(Model):
     expected_version: Offset
     data: dict | list
+
+
+class PhoneticUnit(Model):
+    source_token_ids: list[Positive]
+    source_start: Offset
+    source_end: Offset
+    output_start: Offset
+    output_end: Offset
+    output_text: str
+    origin: Literal["engine", "exception", "punctuation", "whitespace", "verbatim", "human"]
+    unresolved: bool
+
+
+class PhoneticRevision(ArtifactModel):
+    phonetic_revision_id: Identity
+    text_version_id: Identity
+    segment_id: Positive
+    revision: Positive
+    parent_revision: Offset
+    source_token_snapshot_id: Identity
+    source_sha256: Hash
+    profile_ref: Hash
+    exceptions_ref: Hash
+    input_fingerprint: Hash
+    output_text: str
+    units: list[PhoneticUnit]
+    unresolved_token_ids: list[Positive]
+    origin: Literal["engine", "human"]
+    actor: str
+    change_reason: str
+    created_at: str
+
+
+class PhoneticEdit(Model):
+    operation_id: Identity
+    expected_revision: Offset
+    text: Annotated[str, Field(min_length=1)]
+    reason: Annotated[str, Field(min_length=1)]
+
+
+class ModelRequest(ArtifactModel):
+    request_id: Identity
+    operation: str
+    project_id: Identity
+    text_version_id: Identity
+    segment_id: Positive | None
+    context_ref: Hash
+    instructions_ref: Hash
+    execution_profile_ref: Hash
+    response_schema_ref: Hash
+    created_at: str
+
+
+RunState = Literal["queued", "running", "paused", "cancelled", "blocked", "failed", "completed"]
+
+
+class PipelineRun(ArtifactModel):
+    pipeline_run_id: Identity
+    job_id: Identity
+    project_id: Identity
+    source_edition_id: Identity
+    text_version_id: Identity
+    edition_ids: list[Identity]
+    execution_profile_ref: Hash
+    state: RunState
+    current_stage: str
+    current_segment: Offset
+    total_segments: Offset
+    completed_segments: Offset
+    failed_segments: Offset
+    error: Diagnostic | None
+    created_at: str
+    updated_at: str
+
+
+class RunStep(ArtifactModel):
+    step_id: Identity
+    pipeline_run_id: Identity
+    key: str
+    operation: str
+    input_ref: Hash
+    request_id: Identity | None
+    state: Literal["running", "completed", "failed", "interrupted"]
+    attempt_ids: list[Identity]
+    result_ref: Hash | None
+    error: Diagnostic | None
+    created_at: str
+    updated_at: str
+
+
+class JobControl(Model):
+    action: Literal["pause", "cancel", "resume", "retry"]
+
+
+class PhoneticException(Model):
+    entry_id: Identity
+    source: Annotated[str, Field(min_length=1)]
+    phonetic: Annotated[str, Field(min_length=1)]
+
+
+class ProcessInput(Model):
+    source_edition_id: Identity
+    edition_ids: Annotated[list[Identity], Field(min_length=1)]
+
+
+class MemoryReuse(Model):
+    operation_id: Identity
+    record_id: Identity
+    client_id: Identity
+    expected_sequence: Offset
+    expected_parent_revision: Offset
+
+
+ResearchOperation = Literal['keyword', 'suggest_translation', 'lookup_word', 'find_examples', 'explain_grammar']
+
+
+class ResearchInput(Model):
+    operation_id: Identity
+    action: ResearchOperation
+    translation_edition_id: Identity
+    segment_id: Positive
+    side: Literal['source', 'target']
+    start: Offset
+    end: Offset
+    selected_text: Annotated[str, Field(min_length=1, max_length=20000)]
+    base_text_sha256: Hash
+    expected_revision: Offset
+    expected_draft_sequence: Offset
+
+
+class ResearchSection(Model):
+    heading: Annotated[str, Field(min_length=1)]
+    text: Annotated[str, Field(min_length=1)]
+    reference_ids: list[Identity]
+
+
+class ResearchEdit(Model):
+    start: Offset
+    end: Offset
+    old_text: str
+    new_text: str
+    reason: Annotated[str, Field(min_length=1)]
+
+
+class ResearchResponse(Model):
+    title: Annotated[str, Field(min_length=1)]
+    sections: Annotated[list[ResearchSection], Field(min_length=1)]
+    alternatives: list[str]
+    uncertainty: list[str]
+    proposals: list[ResearchEdit]
+
+
+class ResearchResult(ArtifactModel):
+    research_result_id: Identity
+    request_id: Identity
+    project_id: Identity
+    translation_edition_id: Identity
+    text_version_id: Identity
+    segment_id: Positive
+    action: ResearchOperation
+    context_ref: Hash
+    policy_snapshot_ref: Hash
+    execution_ref: Hash | None
+    response: ResearchResponse | None
+    proposal_ids: list[Identity]
+    created_at: str

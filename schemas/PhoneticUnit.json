@@ -1,0 +1,65 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "source_token_ids": {
+      "items": {
+        "minimum": 1,
+        "type": "integer"
+      },
+      "title": "Source Token Ids",
+      "type": "array"
+    },
+    "source_start": {
+      "minimum": 0,
+      "title": "Source Start",
+      "type": "integer"
+    },
+    "source_end": {
+      "minimum": 0,
+      "title": "Source End",
+      "type": "integer"
+    },
+    "output_start": {
+      "minimum": 0,
+      "title": "Output Start",
+      "type": "integer"
+    },
+    "output_end": {
+      "minimum": 0,
+      "title": "Output End",
+      "type": "integer"
+    },
+    "output_text": {
+      "title": "Output Text",
+      "type": "string"
+    },
+    "origin": {
+      "enum": [
+        "engine",
+        "exception",
+        "punctuation",
+        "whitespace",
+        "verbatim",
+        "human"
+      ],
+      "title": "Origin",
+      "type": "string"
+    },
+    "unresolved": {
+      "title": "Unresolved",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "source_token_ids",
+    "source_start",
+    "source_end",
+    "output_start",
+    "output_end",
+    "output_text",
+    "origin",
+    "unresolved"
+  ],
+  "title": "PhoneticUnit",
+  "type": "object"
+}

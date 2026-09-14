@@ -1,0 +1,237 @@
+{
+  "$defs": {
+    "ResearchEdit": {
+      "additionalProperties": false,
+      "properties": {
+        "start": {
+          "minimum": 0,
+          "title": "Start",
+          "type": "integer"
+        },
+        "end": {
+          "minimum": 0,
+          "title": "End",
+          "type": "integer"
+        },
+        "old_text": {
+          "title": "Old Text",
+          "type": "string"
+        },
+        "new_text": {
+          "title": "New Text",
+          "type": "string"
+        },
+        "reason": {
+          "minLength": 1,
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "start",
+        "end",
+        "old_text",
+        "new_text",
+        "reason"
+      ],
+      "title": "ResearchEdit",
+      "type": "object"
+    },
+    "ResearchResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "sections": {
+          "items": {
+            "$ref": "#/$defs/ResearchSection"
+          },
+          "minItems": 1,
+          "title": "Sections",
+          "type": "array"
+        },
+        "alternatives": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Alternatives",
+          "type": "array"
+        },
+        "uncertainty": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Uncertainty",
+          "type": "array"
+        },
+        "proposals": {
+          "items": {
+            "$ref": "#/$defs/ResearchEdit"
+          },
+          "title": "Proposals",
+          "type": "array"
+        }
+      },
+      "required": [
+        "title",
+        "sections",
+        "alternatives",
+        "uncertainty",
+        "proposals"
+      ],
+      "title": "ResearchResponse",
+      "type": "object"
+    },
+    "ResearchSection": {
+      "additionalProperties": false,
+      "properties": {
+        "heading": {
+          "minLength": 1,
+          "title": "Heading",
+          "type": "string"
+        },
+        "text": {
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        },
+        "reference_ids": {
+          "items": {
+            "maxLength": 160,
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Reference Ids",
+          "type": "array"
+        }
+      },
+      "required": [
+        "heading",
+        "text",
+        "reference_ids"
+      ],
+      "title": "ResearchSection",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "research_result_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Research Result Id",
+      "type": "string"
+    },
+    "request_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Request Id",
+      "type": "string"
+    },
+    "project_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Project Id",
+      "type": "string"
+    },
+    "translation_edition_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Translation Edition Id",
+      "type": "string"
+    },
+    "text_version_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Text Version Id",
+      "type": "string"
+    },
+    "segment_id": {
+      "minimum": 1,
+      "title": "Segment Id",
+      "type": "integer"
+    },
+    "action": {
+      "enum": [
+        "keyword",
+        "suggest_translation",
+        "lookup_word",
+        "find_examples",
+        "explain_grammar"
+      ],
+      "title": "Action",
+      "type": "string"
+    },
+    "context_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Context Ref",
+      "type": "string"
+    },
+    "policy_snapshot_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Policy Snapshot Ref",
+      "type": "string"
+    },
+    "execution_ref": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Execution Ref"
+    },
+    "response": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ResearchResponse"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "proposal_ids": {
+      "items": {
+        "maxLength": 160,
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Proposal Ids",
+      "type": "array"
+    },
+    "created_at": {
+      "title": "Created At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "research_result_id",
+    "request_id",
+    "project_id",
+    "translation_edition_id",
+    "text_version_id",
+    "segment_id",
+    "action",
+    "context_ref",
+    "policy_snapshot_ref",
+    "execution_ref",
+    "response",
+    "proposal_ids",
+    "created_at"
+  ],
+  "title": "ResearchResult",
+  "type": "object"
+}

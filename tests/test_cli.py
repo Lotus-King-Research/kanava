@@ -80,3 +80,64 @@ def test_compaction_and_missing_usage_are_never_verified():
               {'type': 'item.completed', 'item': {'type': 'compaction'}}]
     with pytest.raises(KanavaError):
         Cli.inspect_events('\n'.join(json.dumps(e) for e in events).encode(), {'input_upper_bound': 100, 'effective_context_window': 200})
+
+
+def test_service_death_terminates_child_and_recovers_durable_attempt(tmp_path, cli_process):
+    import os
+    import subprocess
+    import sys
+    import time
+    from pathlib import Path
+
+    from kanava.domain import Workspace
+    from kanava.storage import Repository
+
+    library = tmp_path / 'crash-library'
+    marker = tmp_path / 'child.pid'
+    executable = Path(cli_process['executable'])
+    executable.write_text('#!/usr/bin/env python3\nimport os,time\nfrom pathlib import Path\nPath(' + repr(str(marker)) + ').write_text(str(os.getpid()))\ntime.sleep(60)\n')
+    script = '''import json,sys
+from kanava.cli import Cli
+from kanava.contracts import ExecutionProfile,TokenizationResponse
+from kanava.domain import Workspace
+from kanava.storage import Repository
+Cli(Workspace(Repository(sys.argv[1]))).execute('crash-request','tokenization',{'source':'བོད་'},TokenizationResponse,ExecutionProfile(),preflight=json.loads(sys.argv[2]))
+'''
+    parent = subprocess.Popen([sys.executable, '-c', script, str(library), json.dumps(cli_process)], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    try:
+        deadline = time.monotonic() + 10
+        while not marker.is_file() and parent.poll() is None and time.monotonic() < deadline:
+            time.sleep(.05)
+        assert marker.is_file(), parent.stderr.read().decode() if parent.poll() is not None else 'Child did not start'
+        child_pid = int(marker.read_text())
+        assert os.kill(child_pid, 0) is None
+        parent.kill()
+        parent.wait(timeout=3)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            alive = subprocess.run(['ps', '-p', str(child_pid), '-o', 'stat='], capture_output=True, text=True)
+            if alive.returncode != 0 or alive.stdout.strip().startswith('Z'):
+                break
+            time.sleep(.05)
+        else:
+            raise AssertionError('The model process survived the death of its owner')
+        workspace = Workspace(Repository(library))
+        cli = Cli(workspace)
+        deadline = time.monotonic() + 5
+        while not cli.recover_interrupted() and time.monotonic() < deadline:
+            time.sleep(.05)
+        with workspace.repo.connection() as db:
+            rows = db.execute("SELECT id FROM records WHERE kind='execution'").fetchall()
+            assert len(rows) == 1
+            attempt = workspace.repo.load(db, rows[0][0])
+            assert attempt['status'] == 'interrupted' and not attempt['context_verified']
+            assert workspace.repo.document(db, attempt['prompt_ref'])['source'] == 'བོད་'
+    finally:
+        if parent.poll() is None:
+            parent.kill()
+            parent.wait(timeout=3)
+
+
+def test_usage_limits_are_distinct_recoverable_failures():
+    code, _ = Cli.exit_failure(1, b'{"type":"error","message":"You have hit your usage limit"}', b'')
+    assert code == 'RATE_LIMITED'

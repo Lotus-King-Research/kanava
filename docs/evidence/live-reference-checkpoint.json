@@ -1,0 +1,146 @@
+{
+  "captured_at": "2026-09-14T13:02:46.524095+00:00",
+  "source_url": "https://www.lotsawahouse.org/bo/tibetan-masters/longchen-rabjam/lama-yangtik-cloud-banks-space",
+  "source_sha256": "286de7f30b5c72e141ba39091ec36953fbdbb8c680610b0a76d897f131bba011",
+  "source_scalar_count": 6843,
+  "segmentation_manifest_ref": "e2cc3814f84d6b001be840c33fed4ab028953d9402d5c0a89167809489f44106",
+  "segment_count": 146,
+  "source_reconstruction_passed": true,
+  "checked_pairs": [
+    {
+      "pair_revision_id": "pair_9cf3f462e64042ceaaadfdd68a05046d",
+      "segment_id": 1,
+      "edition_id": "edition_6ff5024099294e338eaf23114f1a1ccc"
+    },
+    {
+      "pair_revision_id": "pair_3c0d282c9e5c4f7e82ede1d0ed864643",
+      "segment_id": 1,
+      "edition_id": "edition_cc1a0eedc6954d2db54df0535e94c37a"
+    },
+    {
+      "pair_revision_id": "pair_e3e2dd55b85146d4adeeb7c0f86cc922",
+      "segment_id": 2,
+      "edition_id": "edition_6ff5024099294e338eaf23114f1a1ccc"
+    },
+    {
+      "pair_revision_id": "pair_f8ffac96028642cfa71be576296eb51d",
+      "segment_id": 2,
+      "edition_id": "edition_cc1a0eedc6954d2db54df0535e94c37a"
+    }
+  ],
+  "ready_count": 0,
+  "review_count": 4,
+  "executions": [
+    {
+      "attempt_id": "attempt_4cd701cbeff74cb6bdf6941a4e2a9f77",
+      "operation": "segmentation",
+      "status": "completed",
+      "requested_model": "gpt-6-astra",
+      "requested_reasoning": "xhigh",
+      "context_verified": true,
+      "context_evidence": "New one-shot thread; bounded whole-source prompt; no tools/compaction events; reported input/output fit the retained context budget.",
+      "started_at": "2026-09-14T12:45:51.164Z",
+      "completed_at": "2026-09-14T12:57:04.152Z"
+    },
+    {
+      "attempt_id": "attempt_acaa53dd6c274a668accb2f58c303c37",
+      "operation": "tokenization",
+      "status": "completed",
+      "requested_model": "gpt-6-astra",
+      "requested_reasoning": "xhigh",
+      "context_verified": true,
+      "context_evidence": "New one-shot thread; bounded whole-source prompt; no tools/compaction events; reported input/output fit the retained context budget.",
+      "started_at": "2026-09-14T12:57:04.180Z",
+      "completed_at": "2026-09-14T12:57:23.652Z"
+    },
+    {
+      "attempt_id": "attempt_dcd91b87e93f48e7a04820846aac1fda",
+      "operation": "translation",
+      "status": "completed",
+      "requested_model": "gpt-6-astra",
+      "requested_reasoning": "xhigh",
+      "context_verified": true,
+      "context_evidence": "New one-shot thread; bounded whole-source prompt; no tools/compaction events; reported input/output fit the retained context budget.",
+      "started_at": "2026-09-14T12:57:23.671Z",
+      "completed_at": "2026-09-14T12:59:03.529Z"
+    },
+    {
+      "attempt_id": "attempt_aa192067968e4c249b78b2807be54054",
+      "operation": "review",
+      "status": "completed",
+      "requested_model": "gpt-6-astra",
+      "requested_reasoning": "xhigh",
+      "context_verified": true,
+      "context_evidence": "New one-shot thread; bounded whole-source prompt; no tools/compaction events; reported input/output fit the retained context budget.",
+      "started_at": "2026-09-14T12:59:03.575Z",
+      "completed_at": "2026-09-14T12:59:20.207Z"
+    },
+    {
+      "attempt_id": "attempt_958e80e896734fa38a0712ad4658c2b1",
+      "operation": "review",
+      "status": "completed",
+      "requested_model": "gpt-6-astra",
+      "requested_reasoning": "xhigh",
+      "context_verified": true,
+      "context_evidence": "New one-shot thread; bounded whole-source prompt; no tools/compaction events; reported input/output fit the retained context budget.",
+      "started_at": "2026-09-14T12:59:20.245Z",
+      "completed_at": "2026-09-14T12:59:36.282Z"
+    },
+    {
+      "attempt_id": "attempt_21aaa9723a054df18c842d1ea998e509",
+      "operation": "tokenization",
+      "status": "completed",
+      "requested_model": "gpt-6-astra",
+      "requested_reasoning": "xhigh",
+      "context_verified": true,
+      "context_evidence": "New one-shot thread; bounded whole-source prompt; no tools/compaction events; reported input/output fit the retained context budget.",
+      "started_at": "2026-09-14T12:59:36.303Z",
+      "completed_at": "2026-09-14T12:59:54.143Z"
+    },
+    {
+      "attempt_id": "attempt_6d7a4ed31233467a82d77637ffdb32a8",
+      "operation": "translation",
+      "status": "completed",
+      "requested_model": "gpt-6-astra",
+      "requested_reasoning": "xhigh",
+      "context_verified": true,
+      "context_evidence": "New one-shot thread; bounded whole-source prompt; no tools/compaction events; reported input/output fit the retained context budget.",
+      "started_at": "2026-09-14T12:59:54.165Z",
+      "completed_at": "2026-09-14T13:00:54.579Z"
+    },
+    {
+      "attempt_id": "attempt_e5b398e3f8f242068eaa627b9fba9447",
+      "operation": "review",
+      "status": "completed",
+      "requested_model": "gpt-6-astra",
+      "requested_reasoning": "xhigh",
+      "context_verified": true,
+      "context_evidence": "New one-shot thread; bounded whole-source prompt; no tools/compaction events; reported input/output fit the retained context budget.",
+      "started_at": "2026-09-14T13:00:54.616Z",
+      "completed_at": "2026-09-14T13:01:07.408Z"
+    },
+    {
+      "attempt_id": "attempt_47456a0618e44e1b82e0ec848bba3b20",
+      "operation": "review",
+      "status": "completed",
+      "requested_model": "gpt-6-astra",
+      "requested_reasoning": "xhigh",
+      "context_verified": true,
+      "context_evidence": "New one-shot thread; bounded whole-source prompt; no tools/compaction events; reported input/output fit the retained context budget.",
+      "started_at": "2026-09-14T13:01:07.437Z",
+      "completed_at": "2026-09-14T13:01:27.148Z"
+    },
+    {
+      "attempt_id": "attempt_1dc758ffb44349128a72d6201560b690",
+      "operation": "tokenization",
+      "status": "completed",
+      "requested_model": "gpt-6-astra",
+      "requested_reasoning": "xhigh",
+      "context_verified": true,
+      "context_evidence": "New one-shot thread; bounded whole-source prompt; no tools/compaction events; reported input/output fit the retained context budget.",
+      "started_at": "2026-09-14T13:01:27.171Z",
+      "completed_at": "2026-09-14T13:01:45.478Z"
+    }
+  ],
+  "limitation": "Progress checkpoint only. Remaining passages and full application acceptance gates are not complete."
+}

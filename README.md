@@ -23,7 +23,9 @@ For interface development, run `uv run kanava` and `npm run dev` in separate ter
 
 Kanava invokes the installed Codex CLI with `gpt-6-astra` and `xhigh` reasoning. It uses the CLI's existing ChatGPT login, never a model SDK or API-key integration. Source text and selected translation context are sent through that CLI when an execution runs. Model inputs, schemas, outputs, logs and validation results are retained in the local library.
 
-The CLI adapter is under integration. The persistent automatic pipeline, research workers, dictionary resources, KVP generation and publication exports remain unfinished. Imported projects currently retain their source and queue the pending pipeline.
+Import starts a persistent queue for segmentation, source words, multi-edition translation/alignment, KVP phonetics, policy checks and one AI review pass. Runs support pause, cancel and resume with retained attempts. Research commands share the queue and can run between completed translation passages. Find examples searches the local corpus and all retained translation versions without a model call.
+
+The workbench includes attributed research history, exact suggestion decisions, translation memory, source examples and correction of phonetic revisions. Padma resource installation, complete publishing, portable backups and long-document acceptance remain unfinished; see the ledger.
 
 ## Persistence
 
