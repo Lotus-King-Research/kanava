@@ -1,0 +1,226 @@
+{
+  "$defs": {
+    "AlignmentGroup": {
+      "additionalProperties": false,
+      "properties": {
+        "source_token_ids": {
+          "items": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "title": "Source Token Ids",
+          "type": "array"
+        },
+        "kind": {
+          "enum": [
+            "lexical",
+            "transliteration",
+            "target_grammar",
+            "source_implicit",
+            "punctuation"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Reason"
+        },
+        "transliteration_tag": {
+          "anyOf": [
+            {
+              "enum": [
+                "name",
+                "mantra",
+                "unknown",
+                "untranslatable"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Transliteration Tag"
+        },
+        "transliteration_profile_ref": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Transliteration Profile Ref"
+        },
+        "target_token_ids": {
+          "items": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "title": "Target Token Ids",
+          "type": "array"
+        }
+      },
+      "required": [
+        "source_token_ids",
+        "kind",
+        "reason",
+        "transliteration_tag",
+        "transliteration_profile_ref",
+        "target_token_ids"
+      ],
+      "title": "AlignmentGroup",
+      "type": "object"
+    },
+    "Mark": {
+      "additionalProperties": false,
+      "properties": {
+        "start": {
+          "minimum": 0,
+          "title": "Start",
+          "type": "integer"
+        },
+        "end": {
+          "minimum": 0,
+          "title": "End",
+          "type": "integer"
+        },
+        "kind": {
+          "enum": [
+            "bold",
+            "italic",
+            "link"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "href": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Href"
+        }
+      },
+      "required": [
+        "start",
+        "end",
+        "kind"
+      ],
+      "title": "Mark",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "client_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Client Id",
+      "type": "string"
+    },
+    "operation_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Operation Id",
+      "type": "string"
+    },
+    "expected_sequence": {
+      "minimum": 0,
+      "title": "Expected Sequence",
+      "type": "integer"
+    },
+    "expected_parent_revision": {
+      "minimum": 0,
+      "title": "Expected Parent Revision",
+      "type": "integer"
+    },
+    "text": {
+      "title": "Text",
+      "type": "string"
+    },
+    "source_token_snapshot_id": {
+      "anyOf": [
+        {
+          "maxLength": 160,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Source Token Snapshot Id"
+    },
+    "alignment": {
+      "anyOf": [
+        {
+          "items": {
+            "$ref": "#/$defs/AlignmentGroup"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Alignment"
+    },
+    "marks": {
+      "items": {
+        "$ref": "#/$defs/Mark"
+      },
+      "title": "Marks",
+      "type": "array"
+    },
+    "origin": {
+      "default": "human",
+      "enum": [
+        "human",
+        "accepted_suggestion",
+        "memory_reuse"
+      ],
+      "title": "Origin",
+      "type": "string"
+    },
+    "provenance_ref": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Provenance Ref"
+    }
+  },
+  "required": [
+    "client_id",
+    "operation_id",
+    "expected_sequence",
+    "expected_parent_revision",
+    "text"
+  ],
+  "title": "DraftSave",
+  "type": "object"
+}

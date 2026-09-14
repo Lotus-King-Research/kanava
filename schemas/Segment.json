@@ -1,0 +1,98 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "text_version_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Text Version Id",
+      "type": "string"
+    },
+    "segment_id": {
+      "minimum": 1,
+      "title": "Segment Id",
+      "type": "integer"
+    },
+    "source_start": {
+      "minimum": 0,
+      "title": "Source Start",
+      "type": "integer"
+    },
+    "source_end": {
+      "minimum": 0,
+      "title": "Source End",
+      "type": "integer"
+    },
+    "source_text": {
+      "title": "Source Text",
+      "type": "string"
+    },
+    "source_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Source Sha256",
+      "type": "string"
+    },
+    "type": {
+      "enum": [
+        "verse",
+        "prose"
+      ],
+      "title": "Type",
+      "type": "string"
+    },
+    "initial_formatting": {
+      "enum": [
+        "body",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "colophon",
+        "citation"
+      ],
+      "title": "Initial Formatting",
+      "type": "string"
+    },
+    "list_item_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "List Item Id"
+    },
+    "boundary_uncertain": {
+      "title": "Boundary Uncertain",
+      "type": "boolean"
+    },
+    "boundary_reason": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Boundary Reason"
+    }
+  },
+  "required": [
+    "text_version_id",
+    "segment_id",
+    "source_start",
+    "source_end",
+    "source_text",
+    "source_sha256",
+    "type",
+    "initial_formatting",
+    "list_item_id",
+    "boundary_uncertain",
+    "boundary_reason"
+  ],
+  "title": "Segment",
+  "type": "object"
+}

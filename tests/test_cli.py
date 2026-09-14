@@ -1,0 +1,82 @@
+import json
+import threading
+
+import pytest
+
+from kanava.cli import Cli
+from kanava.contracts import ExecutionProfile, TokenizationResponse
+from kanava.errors import KanavaError
+
+
+@pytest.fixture
+def cli_process(tmp_path):
+    script = tmp_path / 'fake-codex'
+    script.write_text('''#!/usr/bin/env python3
+import json,sys,time
+from pathlib import Path
+args=sys.argv
+prompt=json.load(sys.stdin)
+if prompt.get('sleep'): time.sleep(10)
+response={'tokens':['བོད་','ཡིག','།']}
+if prompt.get('invalid'): response={'tokens':['x'],'unexpected':True}
+text=json.dumps(response,ensure_ascii=False)
+Path(args[args.index('--output-last-message')+1]).write_text(text)
+print(json.dumps({'type':'thread.started','thread_id':'fixture-thread'}))
+print(json.dumps({'type':'turn.started'}))
+if prompt.get('tool'): print(json.dumps({'type':'item.completed','item':{'type':'command_execution','command':'unwanted'}}))
+print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':text}}))
+print(json.dumps({'type':'turn.completed','usage':{'input_tokens':100,'output_tokens':20}}))
+''')
+    script.chmod(0o755)
+    return {'schema_version': 1, 'executable': str(script), 'cli_version': 'fixture', 'authentication': 'ChatGPT',
+            'requested_model': 'gpt-6-astra', 'requested_reasoning': 'xhigh', 'context_window': 272000,
+            'effective_context_window': 258400, 'model_metadata': {'schema_version': 1, 'slug': 'gpt-6-astra'}}
+
+
+def test_cli_schema_and_logs_retained_in_one_shot(work, cli_process):
+    w, *_ = work
+    result = Cli(w).execute('req', 'tokenization', {'source': 'བོད་ ཡིག།'}, TokenizationResponse,
+                            ExecutionProfile(), preflight=cli_process)
+    assert result.value.tokens == ['བོད་', 'ཡིག', '།']
+    assert result.execution.context_verified and result.execution.status == 'completed'
+    assert result.execution.effective_model is None  # Never claim effective settings absent from CLI output.
+    with w.repo.connection() as db:
+        assert w.repo.document(db, result.execution.response_ref)['tokens'][0] == 'བོད་'
+        assert b'turn.completed' in w.repo.content(db, result.execution.stdout_ref)
+        prompt = w.repo.document(db, result.execution.prompt_ref)
+        assert prompt['source'] == 'བོད་ ཡིག།'
+    assert '--sandbox' in result.execution.command
+    assert 'read-only' in result.execution.command
+    assert not any('dangerously' in arg for arg in result.execution.command)
+
+
+@pytest.mark.parametrize('prompt,code', [({'invalid': True}, 'SCHEMA_INVALID'), ({'tool': True}, 'CONTEXT_UNVERIFIED')])
+def test_cli_never_accepts_malformed_or_tool_using_result(work, cli_process, prompt, code):
+    w, *_ = work
+    result = Cli(w).execute('req', 'tokenization', prompt, TokenizationResponse, ExecutionProfile(), preflight=cli_process)
+    assert result.value is None and result.error['code'] == code and not result.execution.context_verified
+    with w.repo.connection() as db:
+        assert w.repo.content(db, result.execution.stdout_ref)
+        assert w.repo.content(db, result.execution.response_ref)
+
+
+def test_cli_cancellation_retains_attributed_attempt(work, cli_process):
+    cancel = threading.Event()
+    cancel.set()
+    result = Cli(work[0]).execute('req', 'tokenization', {'sleep': True}, TokenizationResponse,
+                                 ExecutionProfile(), cancel=cancel, preflight=cli_process)
+    assert result.execution.status == 'cancelled'
+    assert result.error['code'] == 'EXECUTION_CANCELLED'
+
+
+def test_oversized_context_fails_before_model_invocation():
+    with pytest.raises(KanavaError) as exc:
+        Cli.budget(b'a' * 260000, b'{}', {'effective_context_window': 258400}, ExecutionProfile())
+    assert exc.value.code == 'CONTEXT_TOO_LARGE'
+
+
+def test_compaction_and_missing_usage_are_never_verified():
+    events = [{'type': 'thread.started'}, {'type': 'turn.completed', 'usage': {'input_tokens': 10, 'output_tokens': 2}},
+              {'type': 'item.completed', 'item': {'type': 'compaction'}}]
+    with pytest.raises(KanavaError):
+        Cli.inspect_events('\n'.join(json.dumps(e) for e in events).encode(), {'input_upper_bound': 100, 'effective_context_window': 200})

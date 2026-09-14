@@ -1,0 +1,43 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "expected_version": {
+      "minimum": 1,
+      "title": "Expected Version",
+      "type": "integer"
+    },
+    "title": {
+      "minLength": 1,
+      "title": "Title",
+      "type": "string"
+    },
+    "author": {
+      "title": "Author",
+      "type": "string"
+    },
+    "description": {
+      "title": "Description",
+      "type": "string"
+    },
+    "archived": {
+      "title": "Archived",
+      "type": "boolean"
+    },
+    "selected_source_edition_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Selected Source Edition Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "expected_version",
+    "title",
+    "author",
+    "description",
+    "archived",
+    "selected_source_edition_id"
+  ],
+  "title": "ProjectUpdate",
+  "type": "object"
+}

@@ -1,0 +1,150 @@
+{
+  "$defs": {
+    "Token": {
+      "additionalProperties": false,
+      "properties": {
+        "token_id": {
+          "minimum": 1,
+          "title": "Token Id",
+          "type": "integer"
+        },
+        "start": {
+          "minimum": 0,
+          "title": "Start",
+          "type": "integer"
+        },
+        "end": {
+          "minimum": 0,
+          "title": "End",
+          "type": "integer"
+        },
+        "text": {
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "lexical",
+            "punctuation",
+            "whitespace"
+          ],
+          "title": "Kind",
+          "type": "string"
+        }
+      },
+      "required": [
+        "token_id",
+        "start",
+        "end",
+        "text",
+        "kind"
+      ],
+      "title": "Token",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "token_snapshot_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Token Snapshot Id",
+      "type": "string"
+    },
+    "text_version_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Text Version Id",
+      "type": "string"
+    },
+    "manifest_hash": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Manifest Hash",
+      "type": "string"
+    },
+    "segment_id": {
+      "minimum": 1,
+      "title": "Segment Id",
+      "type": "integer"
+    },
+    "text_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Text Sha256",
+      "type": "string"
+    },
+    "side": {
+      "enum": [
+        "source",
+        "target"
+      ],
+      "title": "Side",
+      "type": "string"
+    },
+    "language": {
+      "maxLength": 63,
+      "pattern": "^[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*$",
+      "title": "Language",
+      "type": "string"
+    },
+    "provider": {
+      "enum": [
+        "ai",
+        "botok",
+        "human",
+        "unicode"
+      ],
+      "title": "Provider",
+      "type": "string"
+    },
+    "profile_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Profile Ref",
+      "type": "string"
+    },
+    "character_profile_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Character Profile Ref",
+      "type": "string"
+    },
+    "provenance_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Provenance Ref",
+      "type": "string"
+    },
+    "tokens": {
+      "items": {
+        "$ref": "#/$defs/Token"
+      },
+      "title": "Tokens",
+      "type": "array"
+    },
+    "created_at": {
+      "title": "Created At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "token_snapshot_id",
+    "text_version_id",
+    "manifest_hash",
+    "segment_id",
+    "text_sha256",
+    "side",
+    "language",
+    "provider",
+    "profile_ref",
+    "character_profile_ref",
+    "provenance_ref",
+    "tokens",
+    "created_at"
+  ],
+  "title": "TokenSnapshot",
+  "type": "object"
+}

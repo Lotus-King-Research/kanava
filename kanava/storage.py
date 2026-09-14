@@ -1,0 +1,273 @@
+"""SQLite transactions, immutable content-addressed artifacts, and revision projections."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import TypeVar
+
+from pydantic import BaseModel
+
+from .errors import fail
+from .integrity import digest, json_bytes
+
+T = TypeVar("T", bound=BaseModel)
+SCHEMA_VERSION = 1
+
+
+def identity(prefix: str = "") -> str:
+    return prefix + uuid.uuid4().hex
+
+
+def now() -> str:
+    return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS artifacts(
+ hash TEXT PRIMARY KEY, content BLOB NOT NULL, media_type TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS records(
+ id TEXT PRIMARY KEY, kind TEXT NOT NULL, artifact_ref TEXT NOT NULL REFERENCES artifacts(hash), created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS records_kind ON records(kind);
+CREATE TABLE IF NOT EXISTS entities(
+ id TEXT PRIMARY KEY, kind TEXT NOT NULL, project_id TEXT, version INTEGER NOT NULL,
+ record_id TEXT NOT NULL REFERENCES records(id), data TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS entity_project ON entities(project_id,kind);
+CREATE TABLE IF NOT EXISTS events(
+ sequence INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT NOT NULL UNIQUE,
+ entity_id TEXT NOT NULL, kind TEXT NOT NULL, artifact_ref TEXT NOT NULL REFERENCES artifacts(hash), created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS events_entity ON events(entity_id,sequence);
+CREATE TABLE IF NOT EXISTS manifests(
+ text_version_id TEXT PRIMARY KEY REFERENCES records(id), record_id TEXT NOT NULL REFERENCES records(id),
+ artifact_ref TEXT NOT NULL REFERENCES artifacts(hash), segment_count INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS segments(
+ text_version_id TEXT NOT NULL REFERENCES manifests(text_version_id), segment_id INTEGER NOT NULL,
+ source_text TEXT NOT NULL, data TEXT NOT NULL,
+ PRIMARY KEY(text_version_id,segment_id)
+);
+CREATE TABLE IF NOT EXISTS token_index(
+ id TEXT PRIMARY KEY REFERENCES records(id), text_version_id TEXT NOT NULL,
+ segment_id INTEGER NOT NULL, side TEXT NOT NULL, text_hash TEXT NOT NULL, created_at TEXT NOT NULL,
+ FOREIGN KEY(text_version_id,segment_id) REFERENCES segments(text_version_id,segment_id)
+);
+CREATE INDEX IF NOT EXISTS token_lookup ON token_index(text_version_id,segment_id,side,created_at DESC);
+CREATE TABLE IF NOT EXISTS revisions(
+ id TEXT PRIMARY KEY REFERENCES records(id), edition_id TEXT NOT NULL REFERENCES entities(id),
+ text_version_id TEXT NOT NULL, segment_id INTEGER NOT NULL, revision INTEGER NOT NULL,
+ target_text TEXT NOT NULL, policy_ref TEXT NOT NULL REFERENCES artifacts(hash), created_at TEXT NOT NULL,
+ UNIQUE(edition_id,segment_id,revision),
+ FOREIGN KEY(text_version_id,segment_id) REFERENCES segments(text_version_id,segment_id)
+);
+CREATE TABLE IF NOT EXISTS heads(
+ edition_id TEXT NOT NULL REFERENCES entities(id), segment_id INTEGER NOT NULL,
+ revision INTEGER NOT NULL, record_id TEXT NOT NULL REFERENCES revisions(id), PRIMARY KEY(edition_id,segment_id)
+);
+CREATE TABLE IF NOT EXISTS drafts(
+ edition_id TEXT NOT NULL REFERENCES entities(id), segment_id INTEGER NOT NULL, sequence INTEGER NOT NULL,
+ base_revision INTEGER NOT NULL, data TEXT NOT NULL, record_id TEXT NOT NULL REFERENCES records(id),
+ PRIMARY KEY(edition_id,segment_id)
+);
+CREATE TABLE IF NOT EXISTS operations(
+ idempotency_key TEXT PRIMARY KEY, payload_hash TEXT NOT NULL, result_ref TEXT NOT NULL REFERENCES artifacts(hash), created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ready(
+ edition_id TEXT NOT NULL, segment_id INTEGER NOT NULL, revision INTEGER NOT NULL,
+ policy_ref TEXT NOT NULL REFERENCES artifacts(hash), ready INTEGER NOT NULL, event_id TEXT NOT NULL,
+ PRIMARY KEY(edition_id,segment_id), FOREIGN KEY(edition_id,segment_id) REFERENCES heads(edition_id,segment_id)
+);
+CREATE TABLE IF NOT EXISTS proposal_state(
+ proposal_id TEXT PRIMARY KEY REFERENCES records(id), edition_id TEXT NOT NULL,
+ segment_id INTEGER NOT NULL, state TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS proposals_target ON proposal_state(edition_id,segment_id,state);
+CREATE TABLE IF NOT EXISTS jobs(
+ id TEXT PRIMARY KEY, project_id TEXT, run_id TEXT, kind TEXT NOT NULL, payload TEXT NOT NULL,
+ state TEXT NOT NULL, result_ref TEXT REFERENCES artifacts(hash), error TEXT,
+ created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS jobs_queue ON jobs(state,created_at);
+CREATE INDEX IF NOT EXISTS jobs_project ON jobs(project_id,created_at);
+CREATE TABLE IF NOT EXISTS settings(
+ scope TEXT NOT NULL, key TEXT NOT NULL, version INTEGER NOT NULL,
+ data TEXT NOT NULL, record_id TEXT NOT NULL REFERENCES records(id), PRIMARY KEY(scope,key)
+);
+"""
+_IMMUTABLE = ("artifacts", "records", "events", "manifests", "segments", "token_index", "revisions", "operations")
+
+
+class Repository:
+    def __init__(self, directory: str | Path):
+        self.directory = Path(directory).expanduser().resolve()
+        self.directory.mkdir(parents=True, exist_ok=True)
+        self.path = self.directory / "kanava.sqlite3"
+        with self.connection() as db:
+            exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='metadata'").fetchone()
+            version = db.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone() if exists else None
+            if version and version[0] != str(SCHEMA_VERSION):
+                fail("SCHEMA_INVALID", "This library uses an unsupported database schema.", 409)
+            db.executescript(_SCHEMA)
+            db.execute("INSERT OR IGNORE INTO metadata VALUES('schema_version',?)", (str(SCHEMA_VERSION),))
+            for table in _IMMUTABLE:
+                for action in ("UPDATE", "DELETE"):
+                    db.execute(f"CREATE TRIGGER IF NOT EXISTS immutable_{table}_{action} BEFORE {action} ON {table} "
+                               "BEGIN SELECT RAISE(ABORT, 'immutable history'); END")
+
+    @contextmanager
+    def connection(self) -> Iterator[sqlite3.Connection]:
+        db = sqlite3.connect(self.path, timeout=30, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("PRAGMA busy_timeout=30000")
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("PRAGMA synchronous=FULL")
+        try:
+            yield db
+        finally:
+            db.close()
+
+    @contextmanager
+    def transaction(self) -> Iterator[sqlite3.Connection]:
+        with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                yield db
+                db.commit()
+            except BaseException:
+                db.rollback()
+                raise
+
+    def artifact(self, db: sqlite3.Connection, value: bytes | str | BaseModel | dict | list,
+                 media_type: str | None = None) -> str:
+        if isinstance(value, bytes):
+            data = value
+            media_type = media_type or "application/octet-stream"
+        elif isinstance(value, str):
+            data = value.encode("utf-8", "strict")
+            media_type = media_type or "text/plain; charset=utf-8"
+        else:
+            data = json_bytes(value)
+            media_type = media_type or "application/json"
+        ref = digest(data)
+        existing = db.execute("SELECT content FROM artifacts WHERE hash=?", (ref,)).fetchone()
+        if existing:
+            if bytes(existing[0]) != data:
+                fail("HASH_MISMATCH", "A stored artifact does not match its hash.", 500)
+        else:
+            db.execute("INSERT INTO artifacts VALUES(?,?,?,?)", (ref, data, media_type, now()))
+        return ref
+
+    def content(self, db: sqlite3.Connection, ref: str) -> bytes:
+        row = db.execute("SELECT content FROM artifacts WHERE hash=?", (ref,)).fetchone()
+        if row is None:
+            fail("ARTIFACT_MISSING", f"Required artifact {ref} is missing.", 404)
+        content = bytes(row[0])
+        if digest(content) != ref:
+            fail("HASH_MISMATCH", "A retained artifact failed integrity verification.", 500)
+        return content
+
+    def document(self, db: sqlite3.Connection, ref: str) -> dict | list:
+        return json.loads(self.content(db, ref))
+
+    def record(self, db: sqlite3.Connection, record_id: str, kind: str, value: BaseModel | dict) -> str:
+        ref = self.artifact(db, value)
+        existing = db.execute("SELECT kind,artifact_ref FROM records WHERE id=?", (record_id,)).fetchone()
+        if existing:
+            if tuple(existing) != (kind, ref):
+                fail("IDEMPOTENCY_CONFLICT", "The record ID already identifies different data.", 409)
+        else:
+            db.execute("INSERT INTO records VALUES(?,?,?,?)", (record_id, kind, ref, now()))
+        return ref
+
+    def load(self, db: sqlite3.Connection, record_id: str, model: type[T] | None = None,
+             kind: str | None = None) -> T | dict:
+        row = db.execute("SELECT artifact_ref,kind FROM records WHERE id=?", (record_id,)).fetchone()
+        if row is None or (kind and row[1] != kind):
+            fail("ARTIFACT_MISSING", f"Record {record_id} was not found.", 404)
+        data = self.content(db, row[0])
+        return model.model_validate_json(data) if model else json.loads(data)
+
+    def reference(self, db: sqlite3.Connection, record_id: str) -> str:
+        row = db.execute("SELECT artifact_ref FROM records WHERE id=?", (record_id,)).fetchone()
+        if row is None:
+            fail("ARTIFACT_MISSING", f"Record {record_id} was not found.", 404)
+        return row[0]
+
+    def event(self, db: sqlite3.Connection, entity_id: str, kind: str, data: dict) -> str:
+        event_id = identity("evt_")
+        data = {"schema_version": 1, **data}
+        ref = self.artifact(db, data)
+        db.execute("INSERT INTO events(event_id,entity_id,kind,artifact_ref,created_at) VALUES(?,?,?,?,?)",
+                   (event_id, entity_id, kind, ref, now()))
+        return event_id
+
+    def entity(self, db: sqlite3.Connection, entity_id: str, model: type[T] | None = None,
+               kind: str | None = None) -> tuple[T | dict, int]:
+        row = db.execute("SELECT data,version,kind,record_id FROM entities WHERE id=?", (entity_id,)).fetchone()
+        if row is None or (kind and row[2] != kind):
+            fail("NOT_FOUND", "The requested item does not exist.", 404)
+        # Read the immutable authority, not only the mutable query projection.
+        value = self.load(db, row[3], model)
+        if json_bytes(value).decode() != row[0]:
+            fail("HASH_MISMATCH", "An entity projection does not match its retained revision.", 500)
+        return value, row[1]
+
+    def put_entity(self, db: sqlite3.Connection, entity_id: str, kind: str, value: BaseModel | dict,
+                   expected_version: int, project_id: str | None = None) -> int:
+        current = db.execute("SELECT version,kind FROM entities WHERE id=?", (entity_id,)).fetchone()
+        if (current[0] if current else 0) != expected_version or (current and current[1] != kind):
+            fail("REVISION_CONFLICT", "This item changed since it was opened.", 409)
+        version = expected_version + 1
+        snapshot_id = identity("state_")
+        self.record(db, snapshot_id, kind, value)
+        db.execute("INSERT INTO entities VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
+                   "version=excluded.version,record_id=excluded.record_id,data=excluded.data,updated_at=excluded.updated_at",
+                   (entity_id, kind, project_id, version, snapshot_id, json_bytes(value).decode(), now()))
+        self.event(db, entity_id, kind + ".saved", {"version": version, "record_id": snapshot_id})
+        return version
+
+    def entities(self, db: sqlite3.Connection, kind: str, project_id: str | None = None) -> list[dict]:
+        sql, args = "SELECT id,version,data FROM entities WHERE kind=?", [kind]
+        if project_id is not None:
+            sql += " AND project_id=?"
+            args.append(project_id)
+        sql += " ORDER BY updated_at DESC,id"
+        return [{**json.loads(row[2]), "entity_version": row[1]} for row in db.execute(sql, args)]
+
+    def operation(self, db: sqlite3.Connection, key: str, payload: BaseModel | dict) -> dict | list | None:
+        row = db.execute("SELECT payload_hash,result_ref FROM operations WHERE idempotency_key=?", (key,)).fetchone()
+        if not row:
+            return None
+        if row[0] != digest(json_bytes(payload)):
+            fail("IDEMPOTENCY_CONFLICT", "This operation ID was already used with different input.", 409)
+        return self.document(db, row[1])
+
+    def finish_operation(self, db: sqlite3.Connection, key: str, payload: BaseModel | dict, result: dict | list):
+        ref = self.artifact(db, result)
+        db.execute("INSERT INTO operations VALUES(?,?,?,?)", (key, digest(json_bytes(payload)), ref, now()))
+
+    def setting(self, db: sqlite3.Connection, scope: str, key: str, default=None):
+        row = db.execute("SELECT data,version FROM settings WHERE scope=? AND key=?", (scope, key)).fetchone()
+        return (json.loads(row[0]), row[1]) if row else (default, 0)
+
+    def save_setting(self, db: sqlite3.Connection, scope: str, key: str, data: dict | list,
+                     expected_version: int) -> int:
+        _, version = self.setting(db, scope, key)
+        if version != expected_version:
+            fail("REVISION_CONFLICT", "Settings changed in another window.", 409)
+        record_id = identity("pref_")
+        self.record(db, record_id, "settings", {"schema_version": 1, "scope": scope, "key": key, "data": data})
+        db.execute("INSERT INTO settings VALUES(?,?,?,?,?) ON CONFLICT(scope,key) DO UPDATE SET "
+                   "version=excluded.version,data=excluded.data,record_id=excluded.record_id",
+                   (scope, key, version + 1, json_bytes(data).decode(), record_id))
+        return version + 1

@@ -1,0 +1,252 @@
+{
+  "$defs": {
+    "AlignmentGroup": {
+      "additionalProperties": false,
+      "properties": {
+        "source_token_ids": {
+          "items": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "title": "Source Token Ids",
+          "type": "array"
+        },
+        "kind": {
+          "enum": [
+            "lexical",
+            "transliteration",
+            "target_grammar",
+            "source_implicit",
+            "punctuation"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Reason"
+        },
+        "transliteration_tag": {
+          "anyOf": [
+            {
+              "enum": [
+                "name",
+                "mantra",
+                "unknown",
+                "untranslatable"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Transliteration Tag"
+        },
+        "transliteration_profile_ref": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Transliteration Profile Ref"
+        },
+        "target_token_ids": {
+          "items": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "title": "Target Token Ids",
+          "type": "array"
+        }
+      },
+      "required": [
+        "source_token_ids",
+        "kind",
+        "reason",
+        "transliteration_tag",
+        "transliteration_profile_ref",
+        "target_token_ids"
+      ],
+      "title": "AlignmentGroup",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "proposal_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Proposal Id",
+      "type": "string"
+    },
+    "request_id": {
+      "anyOf": [
+        {
+          "maxLength": 160,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Request Id"
+    },
+    "attempt_id": {
+      "anyOf": [
+        {
+          "maxLength": 160,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Attempt Id"
+    },
+    "project_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Project Id",
+      "type": "string"
+    },
+    "translation_edition_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Translation Edition Id",
+      "type": "string"
+    },
+    "text_version_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Text Version Id",
+      "type": "string"
+    },
+    "segment_id": {
+      "minimum": 1,
+      "title": "Segment Id",
+      "type": "integer"
+    },
+    "base_revision": {
+      "minimum": 0,
+      "title": "Base Revision",
+      "type": "integer"
+    },
+    "base_draft_sequence": {
+      "minimum": 0,
+      "title": "Base Draft Sequence",
+      "type": "integer"
+    },
+    "base_text_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Base Text Sha256",
+      "type": "string"
+    },
+    "target_field": {
+      "const": "target_text",
+      "default": "target_text",
+      "title": "Target Field",
+      "type": "string"
+    },
+    "start": {
+      "minimum": 0,
+      "title": "Start",
+      "type": "integer"
+    },
+    "end": {
+      "minimum": 0,
+      "title": "End",
+      "type": "integer"
+    },
+    "old_text": {
+      "title": "Old Text",
+      "type": "string"
+    },
+    "new_text": {
+      "title": "New Text",
+      "type": "string"
+    },
+    "reason": {
+      "title": "Reason",
+      "type": "string"
+    },
+    "policy_snapshot_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Policy Snapshot Ref",
+      "type": "string"
+    },
+    "source_token_snapshot_id": {
+      "anyOf": [
+        {
+          "maxLength": 160,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Source Token Snapshot Id"
+    },
+    "proposed_alignment": {
+      "anyOf": [
+        {
+          "items": {
+            "$ref": "#/$defs/AlignmentGroup"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Proposed Alignment"
+    },
+    "created_at": {
+      "title": "Created At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "proposal_id",
+    "request_id",
+    "attempt_id",
+    "project_id",
+    "translation_edition_id",
+    "text_version_id",
+    "segment_id",
+    "base_revision",
+    "base_draft_sequence",
+    "base_text_sha256",
+    "start",
+    "end",
+    "old_text",
+    "new_text",
+    "reason",
+    "policy_snapshot_ref",
+    "created_at"
+  ],
+  "title": "Proposal",
+  "type": "object"
+}

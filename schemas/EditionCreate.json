@@ -1,0 +1,60 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "name": {
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    },
+    "language": {
+      "default": "en",
+      "maxLength": 63,
+      "pattern": "^[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*$",
+      "title": "Language",
+      "type": "string"
+    },
+    "purpose": {
+      "default": "custom",
+      "enum": [
+        "close",
+        "readable",
+        "custom"
+      ],
+      "title": "Purpose",
+      "type": "string"
+    },
+    "source_edition_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Source Edition Id",
+      "type": "string"
+    },
+    "text_version_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Text Version Id",
+      "type": "string"
+    },
+    "parent_edition_id": {
+      "anyOf": [
+        {
+          "maxLength": 160,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Parent Edition Id"
+    }
+  },
+  "required": [
+    "name",
+    "source_edition_id",
+    "text_version_id"
+  ],
+  "title": "EditionCreate",
+  "type": "object"
+}

@@ -1,0 +1,153 @@
+{
+  "$defs": {
+    "Diagnostic": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "title": "Code",
+          "type": "string"
+        },
+        "path": {
+          "title": "Path",
+          "type": "string"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        },
+        "severity": {
+          "default": "error",
+          "enum": [
+            "error",
+            "notice"
+          ],
+          "title": "Severity",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "path",
+        "message"
+      ],
+      "title": "Diagnostic",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "import_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Import Id",
+      "type": "string"
+    },
+    "kind": {
+      "enum": [
+        "paste",
+        "lotsawa",
+        "source_edit"
+      ],
+      "title": "Kind",
+      "type": "string"
+    },
+    "supplied_url": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Supplied Url"
+    },
+    "final_url": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Final Url"
+    },
+    "retrieved_at": {
+      "title": "Retrieved At",
+      "type": "string"
+    },
+    "content_type": {
+      "title": "Content Type",
+      "type": "string"
+    },
+    "original_response_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Original Response Ref",
+      "type": "string"
+    },
+    "extractor_profile_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Extractor Profile Ref",
+      "type": "string"
+    },
+    "extraction_manifest_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Extraction Manifest Ref",
+      "type": "string"
+    },
+    "source_artifact_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Source Artifact Id",
+      "type": "string"
+    },
+    "title": {
+      "title": "Title",
+      "type": "string"
+    },
+    "author": {
+      "title": "Author",
+      "type": "string"
+    },
+    "notes": {
+      "items": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "title": "Notes",
+      "type": "array"
+    },
+    "diagnostics": {
+      "items": {
+        "$ref": "#/$defs/Diagnostic"
+      },
+      "title": "Diagnostics",
+      "type": "array"
+    }
+  },
+  "required": [
+    "import_id",
+    "kind",
+    "supplied_url",
+    "final_url",
+    "retrieved_at",
+    "content_type",
+    "original_response_ref",
+    "extractor_profile_ref",
+    "extraction_manifest_ref",
+    "source_artifact_id",
+    "title",
+    "author",
+    "notes",
+    "diagnostics"
+  ],
+  "title": "ImportRecord",
+  "type": "object"
+}

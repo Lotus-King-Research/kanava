@@ -1,0 +1,18 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "tokens": {
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Tokens",
+      "type": "array"
+    }
+  },
+  "required": [
+    "tokens"
+  ],
+  "title": "TokenizationResponse",
+  "type": "object"
+}

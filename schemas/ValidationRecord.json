@@ -1,0 +1,107 @@
+{
+  "$defs": {
+    "Diagnostic": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "title": "Code",
+          "type": "string"
+        },
+        "path": {
+          "title": "Path",
+          "type": "string"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        },
+        "severity": {
+          "default": "error",
+          "enum": [
+            "error",
+            "notice"
+          ],
+          "title": "Severity",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "path",
+        "message"
+      ],
+      "title": "Diagnostic",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "validation_record_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Validation Record Id",
+      "type": "string"
+    },
+    "candidate_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Candidate Ref",
+      "type": "string"
+    },
+    "operation_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Operation Id",
+      "type": "string"
+    },
+    "validator_profile_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Validator Profile Ref",
+      "type": "string"
+    },
+    "dependency_refs": {
+      "items": {
+        "pattern": "^[0-9a-f]{64}$",
+        "type": "string"
+      },
+      "title": "Dependency Refs",
+      "type": "array"
+    },
+    "result": {
+      "enum": [
+        "pass",
+        "fail"
+      ],
+      "title": "Result",
+      "type": "string"
+    },
+    "diagnostics": {
+      "items": {
+        "$ref": "#/$defs/Diagnostic"
+      },
+      "title": "Diagnostics",
+      "type": "array"
+    },
+    "created_at": {
+      "title": "Created At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "validation_record_id",
+    "candidate_ref",
+    "operation_id",
+    "validator_profile_ref",
+    "dependency_refs",
+    "result",
+    "diagnostics",
+    "created_at"
+  ],
+  "title": "ValidationRecord",
+  "type": "object"
+}

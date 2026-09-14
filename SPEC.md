@@ -1,6 +1,6 @@
 # Kanava: Local Translation Workbench — Product and Integrity Specification
 
-Status: full product scope defined; implementation pending. Revised 14 September 2026 from the owner’s decisions and direct inspection of Pairs, Poise, Confab, and the reference resources.
+Status: full product scope defined; implementation in progress. Full acceptance gates are not yet met. Revised 14 September 2026 from the owner’s decisions and direct inspection of Pairs, Poise, Confab, and the reference resources.
 
 ## 1. Purpose and scope
 

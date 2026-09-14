@@ -1,0 +1,58 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "operation_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Operation Id",
+      "type": "string"
+    },
+    "expected_revision": {
+      "minimum": 0,
+      "title": "Expected Revision",
+      "type": "integer"
+    },
+    "old_formatting": {
+      "enum": [
+        "body",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "colophon",
+        "citation"
+      ],
+      "title": "Old Formatting",
+      "type": "string"
+    },
+    "new_formatting": {
+      "enum": [
+        "body",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "colophon",
+        "citation"
+      ],
+      "title": "New Formatting",
+      "type": "string"
+    },
+    "reason": {
+      "minLength": 1,
+      "title": "Reason",
+      "type": "string"
+    }
+  },
+  "required": [
+    "operation_id",
+    "expected_revision",
+    "old_formatting",
+    "new_formatting",
+    "reason"
+  ],
+  "title": "FormattingInput",
+  "type": "object"
+}

@@ -1,0 +1,41 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "profile_id": {
+      "title": "Profile Id",
+      "type": "string"
+    },
+    "unicode_version": {
+      "title": "Unicode Version",
+      "type": "string"
+    },
+    "whitespace": {
+      "items": {
+        "type": "integer"
+      },
+      "title": "Whitespace",
+      "type": "array"
+    },
+    "punctuation": {
+      "items": {
+        "type": "integer"
+      },
+      "title": "Punctuation",
+      "type": "array"
+    }
+  },
+  "required": [
+    "profile_id",
+    "unicode_version",
+    "whitespace",
+    "punctuation"
+  ],
+  "title": "CharacterProfile",
+  "type": "object"
+}

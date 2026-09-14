@@ -1,0 +1,204 @@
+{
+  "$defs": {
+    "Segment": {
+      "additionalProperties": false,
+      "properties": {
+        "text_version_id": {
+          "maxLength": 160,
+          "minLength": 1,
+          "title": "Text Version Id",
+          "type": "string"
+        },
+        "segment_id": {
+          "minimum": 1,
+          "title": "Segment Id",
+          "type": "integer"
+        },
+        "source_start": {
+          "minimum": 0,
+          "title": "Source Start",
+          "type": "integer"
+        },
+        "source_end": {
+          "minimum": 0,
+          "title": "Source End",
+          "type": "integer"
+        },
+        "source_text": {
+          "title": "Source Text",
+          "type": "string"
+        },
+        "source_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Source Sha256",
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "verse",
+            "prose"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "initial_formatting": {
+          "enum": [
+            "body",
+            "h1",
+            "h2",
+            "h3",
+            "h4",
+            "h5",
+            "colophon",
+            "citation"
+          ],
+          "title": "Initial Formatting",
+          "type": "string"
+        },
+        "list_item_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "List Item Id"
+        },
+        "boundary_uncertain": {
+          "title": "Boundary Uncertain",
+          "type": "boolean"
+        },
+        "boundary_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Boundary Reason"
+        }
+      },
+      "required": [
+        "text_version_id",
+        "segment_id",
+        "source_start",
+        "source_end",
+        "source_text",
+        "source_sha256",
+        "type",
+        "initial_formatting",
+        "list_item_id",
+        "boundary_uncertain",
+        "boundary_reason"
+      ],
+      "title": "Segment",
+      "type": "object"
+    },
+    "SourcePart": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "segment",
+            "separator"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "source_start": {
+          "minimum": 0,
+          "title": "Source Start",
+          "type": "integer"
+        },
+        "source_end": {
+          "minimum": 0,
+          "title": "Source End",
+          "type": "integer"
+        },
+        "segment_id": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Segment Id"
+        }
+      },
+      "required": [
+        "kind",
+        "source_start",
+        "source_end",
+        "segment_id"
+      ],
+      "title": "SourcePart",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "text_version_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Text Version Id",
+      "type": "string"
+    },
+    "source_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Source Sha256",
+      "type": "string"
+    },
+    "segmentation_profile_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Segmentation Profile Ref",
+      "type": "string"
+    },
+    "provenance_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Provenance Ref",
+      "type": "string"
+    },
+    "segments": {
+      "items": {
+        "$ref": "#/$defs/Segment"
+      },
+      "title": "Segments",
+      "type": "array"
+    },
+    "source_parts": {
+      "items": {
+        "$ref": "#/$defs/SourcePart"
+      },
+      "title": "Source Parts",
+      "type": "array"
+    },
+    "created_at": {
+      "title": "Created At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "text_version_id",
+    "source_sha256",
+    "segmentation_profile_ref",
+    "provenance_ref",
+    "segments",
+    "source_parts",
+    "created_at"
+  ],
+  "title": "Manifest",
+  "type": "object"
+}

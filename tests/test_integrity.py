@@ -1,0 +1,132 @@
+import pytest
+from pydantic import ValidationError
+
+from kanava.contracts import AlignmentGroup, Manifest, SegmentProposal, SourcePart, TextVersion
+from kanava.errors import KanavaError
+from kanava.integrity import (
+    character_profile,
+    digest,
+    materialize_segments,
+    strict_text,
+    target_tokens,
+    tokens_from_chunks,
+    validate_alignment,
+    validate_manifest,
+    validate_tokens,
+)
+
+
+def version(text):
+    return TextVersion(text_version_id="text1", parent_text_version_id=None, version_reason="import",
+                       source_artifact_id="src1", source_text=text, source_sha256=digest(text), created_at="2026-09-14T00:00:00Z")
+
+
+def proposal(text):
+    return SegmentProposal(text=text, type="prose", formatting="body", list_item_id=None,
+                           boundary_uncertain=False, boundary_reason=None)
+
+
+def manifest(text, chunks):
+    v = version(text)
+    segments, parts = materialize_segments(v, [proposal(c) for c in chunks])
+    return v, Manifest(text_version_id=v.text_version_id, source_sha256=v.source_sha256,
+                       segmentation_profile_ref="1" * 64, provenance_ref="2" * 64,
+                       segments=segments, source_parts=parts, created_at=v.created_at)
+
+
+def group(left, right, kind="lexical", reason=None, **kwargs):
+    return AlignmentGroup(source_token_ids=left, target_token_ids=right, kind=kind, reason=reason,
+                          transliteration_tag=kwargs.get("tag"), transliteration_profile_ref=kwargs.get("profile"))
+
+
+def test_identity_partition_scalar_offsets_and_duplicate_text():
+    text = "\ufeff\r\nབོད་ e\u0301 😃\r\nབོད་\u00a0"
+    v, m = manifest(text, ["བོད་ e\u0301 😃", "བོད་"])
+    assert validate_manifest(v, m) == []
+    assert m.segments[0].source_start == 3
+    assert m.segments[0].source_end == 12
+    assert b"".join(text[p.source_start:p.source_end].encode() for p in m.source_parts) == text.encode()
+
+
+@pytest.mark.parametrize("raw", [b"\xff", b"\xc0\x80", "\ud800"])
+def test_invalid_utf8_is_rejected(raw):
+    with pytest.raises(KanavaError, match="invalid UTF-8"):
+        strict_text(raw)
+
+
+def test_content_cannot_be_hidden_in_separator():
+    v, m = manifest("one; two", ["one;", "two"])
+    altered = m.model_copy(deep=True)
+    altered.segments[0].source_text = "one"
+    altered.segments[0].source_end = 3
+    altered.segments[0].source_sha256 = digest("one")
+    altered.source_parts[0].source_end = 3
+    altered.source_parts[1] = SourcePart(kind="separator", source_start=3, source_end=5, segment_id=None)
+    with pytest.raises(KanavaError) as e:
+        validate_manifest(v, altered)
+    assert any(d.code == "SEPARATOR_CONTENT" for d in e.value.diagnostics)
+
+
+@pytest.mark.parametrize("text,chunks", [("one two", ["two"]), ("one two", ["one"]), ("e\u0301", ["é"])])
+def test_proposals_cannot_omit_or_normalize_source(text, chunks):
+    with pytest.raises(KanavaError):
+        manifest(text, chunks)
+
+
+def test_false_boundary_uncertainty_requires_null_reason():
+    v, m = manifest("a", ["a"])
+    m.segments[0].boundary_reason = ""
+    with pytest.raises(KanavaError):
+        validate_manifest(v, m)
+
+
+def test_target_tokenizer_cjk_mixed_scripts_graphemes_and_contractions():
+    text = "don't re-enterabc中文かな 🙂e\u0301"
+    tokens = target_tokens(text, "ja", character_profile())
+    assert [t.text for t in tokens] == ["don't", " ", "re-enterabc", "中", "文", "か", "な", " ", "🙂", "e\u0301"]
+    assert tokens[-1].end == len(text)
+    assert validate_tokens(text, tokens, character_profile()) == []
+
+
+def test_source_tokenizer_only_fills_whitespace():
+    tokens = tokens_from_chunks(" བོད་ ཡིག། ", ["བོད་", "ཡིག", "།"], character_profile())
+    assert "".join(t.text for t in tokens) == " བོད་ ཡིག། "
+    assert tokens[-2].kind == "punctuation"
+    with pytest.raises(KanavaError):
+        tokens_from_chunks("a; b", ["a", "b"], character_profile())
+
+
+def test_occurrence_ownership_cannot_be_satisfied_by_repeated_word():
+    source = target_tokens("a a", "bo", character_profile())
+    target = target_tokens("the the", "en", character_profile())
+    assert validate_alignment(source, target, [group([1, 3], [1, 3])], set()) == []
+    with pytest.raises(KanavaError) as e:
+        validate_alignment(source, target, [group([1], [1]), group([3], [1])], set())
+    assert any(d.code == "ALIGNMENT_OWNERSHIP_INVALID" for d in e.value.diagnostics)
+
+
+def test_grammar_implicit_and_punctuation_require_explicit_reason():
+    source = target_tokens("a;", "bo", character_profile())
+    target = target_tokens("the b.", "en", character_profile())
+    groups = [group([1], [3]), group([], [1], "target_grammar", "Definite article supplied for English."),
+              group([2], [4], "punctuation")]
+    assert len(validate_alignment(source, target, groups, set())) == 1
+    groups[1].reason = None
+    with pytest.raises(KanavaError):
+        validate_alignment(source, target, groups, set())
+
+
+def test_transliteration_requires_recoverable_profile():
+    source = target_tokens("a", "bo", character_profile())
+    target = target_tokens("a", "en", character_profile())
+    groups = [group([1], [1], "transliteration", tag="name", profile="3" * 64)]
+    with pytest.raises(KanavaError):
+        validate_alignment(source, target, groups, set())
+    assert validate_alignment(source, target, groups, {"3" * 64}) == []
+
+
+def test_schema_rejects_unknown_fields_and_coercion():
+    with pytest.raises(ValidationError):
+        proposal("a").model_validate({**proposal("a").model_dump(), "extra": True})
+    with pytest.raises(ValidationError):
+        group([1], [1]).model_validate({**group([1], [1]).model_dump(), "source_token_ids": ["1"]})

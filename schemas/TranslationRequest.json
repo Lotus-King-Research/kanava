@@ -1,0 +1,184 @@
+{
+  "$defs": {
+    "EditionTarget": {
+      "additionalProperties": false,
+      "properties": {
+        "translation_edition_id": {
+          "maxLength": 160,
+          "minLength": 1,
+          "title": "Translation Edition Id",
+          "type": "string"
+        },
+        "language_version_id": {
+          "maxLength": 160,
+          "minLength": 1,
+          "title": "Language Version Id",
+          "type": "string"
+        },
+        "target_language": {
+          "maxLength": 63,
+          "pattern": "^[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*$",
+          "title": "Target Language",
+          "type": "string"
+        },
+        "edition_policy_ref": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Edition Policy Ref",
+          "type": "string"
+        },
+        "expected_parent_revision": {
+          "minimum": 0,
+          "title": "Expected Parent Revision",
+          "type": "integer"
+        },
+        "expected_draft_sequence": {
+          "minimum": 0,
+          "title": "Expected Draft Sequence",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "translation_edition_id",
+        "language_version_id",
+        "target_language",
+        "edition_policy_ref",
+        "expected_parent_revision",
+        "expected_draft_sequence"
+      ],
+      "title": "EditionTarget",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "request_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Request Id",
+      "type": "string"
+    },
+    "idempotency_key": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Idempotency Key",
+      "type": "string"
+    },
+    "project_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Project Id",
+      "type": "string"
+    },
+    "source_edition_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Source Edition Id",
+      "type": "string"
+    },
+    "text_version_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Text Version Id",
+      "type": "string"
+    },
+    "manifest_hash": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Manifest Hash",
+      "type": "string"
+    },
+    "target_segment_id": {
+      "minimum": 1,
+      "title": "Target Segment Id",
+      "type": "integer"
+    },
+    "source_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Source Sha256",
+      "type": "string"
+    },
+    "source_token_snapshot_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Source Token Snapshot Id",
+      "type": "string"
+    },
+    "edition_targets": {
+      "items": {
+        "$ref": "#/$defs/EditionTarget"
+      },
+      "minItems": 1,
+      "title": "Edition Targets",
+      "type": "array"
+    },
+    "context_snapshot_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Context Snapshot Ref",
+      "type": "string"
+    },
+    "prompt_snapshot_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Prompt Snapshot Ref",
+      "type": "string"
+    },
+    "execution_profile_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Execution Profile Ref",
+      "type": "string"
+    },
+    "target_tokenizer_profile_refs": {
+      "patternProperties": {
+        "^[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*$": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "propertyNames": {
+        "maxLength": 63
+      },
+      "title": "Target Tokenizer Profile Refs",
+      "type": "object"
+    },
+    "transliteration_profile_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Transliteration Profile Ref",
+      "type": "string"
+    },
+    "validator_profile_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Validator Profile Ref",
+      "type": "string"
+    },
+    "policy_snapshot_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Policy Snapshot Ref",
+      "type": "string"
+    }
+  },
+  "required": [
+    "request_id",
+    "idempotency_key",
+    "project_id",
+    "source_edition_id",
+    "text_version_id",
+    "manifest_hash",
+    "target_segment_id",
+    "source_sha256",
+    "source_token_snapshot_id",
+    "edition_targets",
+    "context_snapshot_ref",
+    "prompt_snapshot_ref",
+    "execution_profile_ref",
+    "target_tokenizer_profile_refs",
+    "transliteration_profile_ref",
+    "validator_profile_ref",
+    "policy_snapshot_ref"
+  ],
+  "title": "TranslationRequest",
+  "type": "object"
+}

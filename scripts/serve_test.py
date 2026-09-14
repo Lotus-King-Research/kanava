@@ -1,0 +1,47 @@
+"""Isolated browser-test server. Fixture translations are never added to a user's library."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import uvicorn
+
+from kanava.api import create_app
+from kanava.contracts import ExecutionRecord, ProjectCreate, SegmentProposal, TranslationResponse
+from kanava.storage import identity, now
+
+
+def seed(services):
+    r = services.workspace.repo
+    source = "བོད་ ཡིག།"
+    project = services.projects.create(ProjectCreate(title="Typography and editing fixture", author="Browser acceptance fixture", text='\n\n'.join([source] * 4)), "fixture-import")
+    version_id = project["source_edition"]["active_text_version_id"]
+    with r.transaction() as db:
+        provenance = r.artifact(db, {"schema_version": 1, "actor": "browser-test fixture"})
+    services.projects.segment(version_id, [SegmentProposal(text=source, type="prose", formatting="body", list_item_id=None,
+                                                        boundary_uncertain=False, boundary_reason=None) for _ in range(4)], provenance)
+    for segment_id in range(1, 5):
+        services.projects.tokenize(version_id, segment_id, ["བོད་", "ཡིག", "།"], provenance)
+        request = services.translations.prepare([e["translation_edition_id"] for e in project["editions"]], segment_id, f"fixture-req-{segment_id}")
+        text = "Tibetan text."
+        response = TranslationResponse.model_validate({"request_id": request.request_id, "text_version_id": version_id,
+                    "target_segment_id": segment_id, "source_token_snapshot_id": request.source_token_snapshot_id,
+                    "outputs": [{"translation_edition_id": e.translation_edition_id, "target_language": e.target_language,
+                                 "target_text": text, "translation_issues": [], "alignment": [
+                                     {"source_token_ids": [1, 3, 4], "target_spans": [{"start": 0, "end": len(text)}], "kind": "lexical", "reason": None,
+                                      "transliteration_tag": None, "transliteration_profile_ref": None}]} for e in request.edition_targets]})
+        with r.transaction() as db:
+            response_ref, empty = r.artifact(db, response), r.artifact(db, b'')
+            execution = ExecutionRecord(attempt_id=identity('fixture_'), request_id=request.request_id, operation='translation', transport='fixture',
+                execution_profile_ref=request.execution_profile_ref, prompt_ref=request.prompt_snapshot_ref,
+                response_schema_ref=r.artifact(db, TranslationResponse.model_json_schema()), stdout_ref=response_ref, stderr_ref=empty,
+                response_ref=response_ref, command=[], requested_model='test fixture', requested_reasoning='fixture', effective_model=None,
+                effective_reasoning=None, context_verified=True, context_evidence='Isolated browser-test fixture, no claim of model execution.',
+                exit_code=0, status='completed', started_at=now(), completed_at=now())
+            r.record(db, execution.attempt_id, 'execution', execution)
+        services.translations.commit(request.request_id, execution.attempt_id, response)
+
+
+if __name__ == '__main__':
+    with TemporaryDirectory(prefix='kanava-browser-test-') as temp:
+        app = create_app(Path(temp), allowed_origins=['http://127.0.0.1:8754'])
+        seed(app.state.services)
+        uvicorn.run(app, host='127.0.0.1', port=8754, log_level='warning')

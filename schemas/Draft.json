@@ -1,0 +1,310 @@
+{
+  "$defs": {
+    "AlignmentGroup": {
+      "additionalProperties": false,
+      "properties": {
+        "source_token_ids": {
+          "items": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "title": "Source Token Ids",
+          "type": "array"
+        },
+        "kind": {
+          "enum": [
+            "lexical",
+            "transliteration",
+            "target_grammar",
+            "source_implicit",
+            "punctuation"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Reason"
+        },
+        "transliteration_tag": {
+          "anyOf": [
+            {
+              "enum": [
+                "name",
+                "mantra",
+                "unknown",
+                "untranslatable"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Transliteration Tag"
+        },
+        "transliteration_profile_ref": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Transliteration Profile Ref"
+        },
+        "target_token_ids": {
+          "items": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "title": "Target Token Ids",
+          "type": "array"
+        }
+      },
+      "required": [
+        "source_token_ids",
+        "kind",
+        "reason",
+        "transliteration_tag",
+        "transliteration_profile_ref",
+        "target_token_ids"
+      ],
+      "title": "AlignmentGroup",
+      "type": "object"
+    },
+    "Diagnostic": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "title": "Code",
+          "type": "string"
+        },
+        "path": {
+          "title": "Path",
+          "type": "string"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        },
+        "severity": {
+          "default": "error",
+          "enum": [
+            "error",
+            "notice"
+          ],
+          "title": "Severity",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "path",
+        "message"
+      ],
+      "title": "Diagnostic",
+      "type": "object"
+    },
+    "Mark": {
+      "additionalProperties": false,
+      "properties": {
+        "start": {
+          "minimum": 0,
+          "title": "Start",
+          "type": "integer"
+        },
+        "end": {
+          "minimum": 0,
+          "title": "End",
+          "type": "integer"
+        },
+        "kind": {
+          "enum": [
+            "bold",
+            "italic",
+            "link"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "href": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Href"
+        }
+      },
+      "required": [
+        "start",
+        "end",
+        "kind"
+      ],
+      "title": "Mark",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "project_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Project Id",
+      "type": "string"
+    },
+    "translation_edition_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Translation Edition Id",
+      "type": "string"
+    },
+    "text_version_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Text Version Id",
+      "type": "string"
+    },
+    "segment_id": {
+      "minimum": 1,
+      "title": "Segment Id",
+      "type": "integer"
+    },
+    "client_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Client Id",
+      "type": "string"
+    },
+    "sequence": {
+      "minimum": 1,
+      "title": "Sequence",
+      "type": "integer"
+    },
+    "base_revision": {
+      "minimum": 0,
+      "title": "Base Revision",
+      "type": "integer"
+    },
+    "text": {
+      "title": "Text",
+      "type": "string"
+    },
+    "text_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Text Sha256",
+      "type": "string"
+    },
+    "source_token_snapshot_id": {
+      "anyOf": [
+        {
+          "maxLength": 160,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Source Token Snapshot Id"
+    },
+    "alignment": {
+      "anyOf": [
+        {
+          "items": {
+            "$ref": "#/$defs/AlignmentGroup"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Alignment"
+    },
+    "alignment_valid": {
+      "title": "Alignment Valid",
+      "type": "boolean"
+    },
+    "diagnostics": {
+      "items": {
+        "$ref": "#/$defs/Diagnostic"
+      },
+      "title": "Diagnostics",
+      "type": "array"
+    },
+    "marks": {
+      "items": {
+        "$ref": "#/$defs/Mark"
+      },
+      "title": "Marks",
+      "type": "array"
+    },
+    "origin": {
+      "enum": [
+        "human",
+        "accepted_suggestion",
+        "memory_reuse"
+      ],
+      "title": "Origin",
+      "type": "string"
+    },
+    "provenance_ref": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Provenance Ref"
+    },
+    "updated_at": {
+      "title": "Updated At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "project_id",
+    "translation_edition_id",
+    "text_version_id",
+    "segment_id",
+    "client_id",
+    "sequence",
+    "base_revision",
+    "text",
+    "text_sha256",
+    "source_token_snapshot_id",
+    "alignment",
+    "alignment_valid",
+    "diagnostics",
+    "marks",
+    "origin",
+    "provenance_ref",
+    "updated_at"
+  ],
+  "title": "Draft",
+  "type": "object"
+}

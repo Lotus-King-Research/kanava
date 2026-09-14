@@ -1,0 +1,50 @@
+import {test, expect} from '@playwright/test';
+
+test('inline draft, local persistence, typography controls and exact source branching', async ({page}) => {
+  const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
+  await page.goto('/');
+  await page.getByRole('button', {name: /Typography and editing fixture/}).click();
+  const target = page.getByRole('textbox', {name: 'Translation passage 1', exact: true});
+  await expect(target).toHaveText('Tibetan text.');
+  await target.fill('Tibetan writing.');
+  await expect(page.locator('.segment-row').first().locator('.save-status')).toContainText('Saved');
+  await page.reload();
+  await expect(page.getByRole('textbox', {name: 'Translation passage 1', exact: true})).toHaveText('Tibetan writing.');
+  await page.getByRole('button', {name: 'Appearance', exact: true}).first().click();
+  const boSize = page.locator('[data-parameter="bo-size"] input[type="number"]');
+  await boSize.fill('29'); await boSize.press('Tab');
+  await expect(page.locator('.source-text').first()).toHaveCSS('font-size', '29px');
+  await page.waitForResponse(r => r.url().includes('/settings/global/appearance') && r.request().method() === 'PUT');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.inspector')).toBeHidden();
+  await page.reload();
+  await expect(page.locator('.source-text').first()).toHaveCSS('font-size', '29px');
+  await expect(page.locator('.source-text').first()).toHaveCSS('font-family', /Noto Serif Tibetan/);
+  await page.screenshot({path: 'test-results/workbench-dark.png', fullPage: true});
+  await page.getByRole('button', {name: 'Original source', exact: true}).click();
+  await page.getByRole('textbox', {name: 'Source edition text'}).fill('བོད་ ཡིག་གསར།');
+  await page.getByLabel('Reason', {exact: true}).fill('Correct a transcription error');
+  await page.getByRole('button', {name: 'Create source edition', exact: true}).click();
+  await expect(page.getByRole('button', {name: 'Edited source', exact: true})).toBeVisible();
+  const projects = await (await page.request.get('/api/projects')).json();
+  const project = projects.find((p: {title: string}) => p.title === 'Typography and editing fixture');
+  const detail = await (await page.request.get(`/api/projects/${project.project_id}`)).json();
+  const original = detail.source_editions.find((s: {is_original: boolean}) => s.is_original);
+  const source = await (await page.request.get(`/api/sources/${original.active_text_version_id}`)).json();
+  expect(source.version.source_text).toBe(['བོད་ ཡིག།','བོད་ ཡིག།','བོད་ ཡིག།','བོད་ ཡིག།'].join('\n\n'));
+  expect(errors).toEqual([]);
+});
+
+test('raw paste imports exact Unicode and blank style stays blank', async ({page}) => {
+  await page.goto('/'); await page.getByRole('button', {name: '+ New translation', exact: false}).click();
+  await page.getByLabel('Title', {exact: true}).fill('Exact Unicode import');
+  const text = 'བོད་ e\u0301 😃\nཆོས།'; await page.getByRole('textbox', {name: 'Tibetan source', exact: true}).fill(text);
+  await page.getByRole('button', {name: 'Create project', exact: true}).click();
+  await expect(page.locator('.source-preview .tibetan')).toHaveText(text);
+  await page.getByRole('button', {name: 'Guidelines', exact: true}).click();
+  const style = page.getByRole('textbox', {name: 'Style and voice', exact: true}); await expect(style).toBeEmpty();
+  await style.fill('Use concise contemporary English.');
+  await page.getByRole('button', {name: 'Save policy revision', exact: true}).click();
+  await expect(page.getByRole('textbox', {name: 'Style and voice', exact: true})).toHaveText('Use concise contemporary English.');
+  await expect(page.locator('.inspector-body .guideline-editor')).toHaveCount(4);
+});

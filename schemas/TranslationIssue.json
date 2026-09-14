@@ -1,0 +1,37 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "code": {
+      "enum": [
+        "ambiguous_reading",
+        "damaged_source",
+        "unknown_term",
+        "terminology_conflict",
+        "guideline_conflict",
+        "other_uncertainty"
+      ],
+      "title": "Code",
+      "type": "string"
+    },
+    "source_token_ids": {
+      "items": {
+        "minimum": 1,
+        "type": "integer"
+      },
+      "title": "Source Token Ids",
+      "type": "array"
+    },
+    "note": {
+      "minLength": 1,
+      "title": "Note",
+      "type": "string"
+    }
+  },
+  "required": [
+    "code",
+    "source_token_ids",
+    "note"
+  ],
+  "title": "TranslationIssue",
+  "type": "object"
+}

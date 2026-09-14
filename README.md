@@ -1,0 +1,44 @@
+# Kanava
+
+A local Tibetan translation workbench. A project holds one source text, its derived source editions, and independently editable translations. The product lineage is BuddhistCat → LopenLing → Pairs → Kanava.
+
+**Implementation is in progress.** [SPEC.md](SPEC.md) defines the full scope; [the implementation ledger](docs/IMPLEMENTATION.md) records current evidence and remaining work. The complete automated workflow is not yet available.
+
+## Run locally
+
+Requires Python 3.12+, uv, and Node.js 20.19+ or 22.12+.
+
+```sh
+uv sync --extra dev
+npm ci
+npm run build
+uv run kanava
+```
+
+Open [Kanava on this computer](http://127.0.0.1:8743). The default library is `~/.local/share/kanava`; use `uv run kanava --library /path/to/library --port 8743` to choose another library. The server binds to loopback only.
+
+For interface development, run `uv run kanava` and `npm run dev` in separate terminals. Vite proxies local service requests from port 4173 to port 8743.
+
+## Model execution
+
+Kanava invokes the installed Codex CLI with `gpt-6-astra` and `xhigh` reasoning. It uses the CLI's existing ChatGPT login, never a model SDK or API-key integration. Source text and selected translation context are sent through that CLI when an execution runs. Model inputs, schemas, outputs, logs and validation results are retained in the local library.
+
+The CLI adapter is under integration. The persistent automatic pipeline, research workers, dictionary resources, KVP generation and publication exports remain unfinished. Imported projects currently retain their source and queue the pending pipeline.
+
+## Persistence
+
+SQLite transactions retain immutable source artifacts, text versions, segmentation manifests, token snapshots and accepted translation revisions. Original sources are never edited in place. Inline edits are durable drafts until alignment passes structural validation. Suggestion application uses exact edition/revision/range identities. Only an explicit human action marks a revision Ready.
+
+Bundled Noto Serif Tibetan, Lora and EB Garamond fonts include their licenses and pinned acquisition hashes under `frontend/public/fonts`. Appearance controls and generated initial CSS share the registry in `kanava/appearance.py`.
+
+## Verification
+
+```sh
+uv run pytest
+uv run ruff check kanava tests scripts
+npm run build
+npx playwright install chromium
+npm run test:e2e
+```
+
+Browser tests run an isolated temporary library containing explicitly labeled fixtures. They do not add fixture translations to the user's library. Generated JSON schemas are under `schemas/`; regenerate them and initial CSS with `uv run python scripts/export_contracts.py`.

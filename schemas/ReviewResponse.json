@@ -1,0 +1,98 @@
+{
+  "$defs": {
+    "ReviewFinding": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "title": "Code",
+          "type": "string"
+        },
+        "note": {
+          "title": "Note",
+          "type": "string"
+        },
+        "source_token_ids": {
+          "items": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "title": "Source Token Ids",
+          "type": "array"
+        },
+        "target_spans": {
+          "items": {
+            "$ref": "#/$defs/Span"
+          },
+          "title": "Target Spans",
+          "type": "array"
+        },
+        "suggestion": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Suggestion"
+        }
+      },
+      "required": [
+        "code",
+        "note",
+        "source_token_ids",
+        "target_spans",
+        "suggestion"
+      ],
+      "title": "ReviewFinding",
+      "type": "object"
+    },
+    "Span": {
+      "additionalProperties": false,
+      "properties": {
+        "start": {
+          "minimum": 0,
+          "title": "Start",
+          "type": "integer"
+        },
+        "end": {
+          "minimum": 0,
+          "title": "End",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "title": "Span",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "outcome": {
+      "enum": [
+        "pass",
+        "changes_requested",
+        "uncertain"
+      ],
+      "title": "Outcome",
+      "type": "string"
+    },
+    "findings": {
+      "items": {
+        "$ref": "#/$defs/ReviewFinding"
+      },
+      "title": "Findings",
+      "type": "array"
+    }
+  },
+  "required": [
+    "outcome",
+    "findings"
+  ],
+  "title": "ReviewResponse",
+  "type": "object"
+}

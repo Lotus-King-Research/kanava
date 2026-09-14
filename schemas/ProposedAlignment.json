@@ -1,0 +1,104 @@
+{
+  "$defs": {
+    "Span": {
+      "additionalProperties": false,
+      "properties": {
+        "start": {
+          "minimum": 0,
+          "title": "Start",
+          "type": "integer"
+        },
+        "end": {
+          "minimum": 0,
+          "title": "End",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "title": "Span",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "source_token_ids": {
+      "items": {
+        "minimum": 1,
+        "type": "integer"
+      },
+      "title": "Source Token Ids",
+      "type": "array"
+    },
+    "kind": {
+      "enum": [
+        "lexical",
+        "transliteration",
+        "target_grammar",
+        "source_implicit",
+        "punctuation"
+      ],
+      "title": "Kind",
+      "type": "string"
+    },
+    "reason": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Reason"
+    },
+    "transliteration_tag": {
+      "anyOf": [
+        {
+          "enum": [
+            "name",
+            "mantra",
+            "unknown",
+            "untranslatable"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Transliteration Tag"
+    },
+    "transliteration_profile_ref": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Transliteration Profile Ref"
+    },
+    "target_spans": {
+      "items": {
+        "$ref": "#/$defs/Span"
+      },
+      "title": "Target Spans",
+      "type": "array"
+    }
+  },
+  "required": [
+    "source_token_ids",
+    "kind",
+    "reason",
+    "transliteration_tag",
+    "transliteration_profile_ref",
+    "target_spans"
+  ],
+  "title": "ProposedAlignment",
+  "type": "object"
+}

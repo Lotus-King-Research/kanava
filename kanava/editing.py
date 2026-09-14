@@ -1,0 +1,431 @@
+"""Durable inline drafts, exact suggestion application, history, review and readiness."""
+from __future__ import annotations
+
+from urllib.parse import urlsplit
+
+from .contracts import (
+    ChangeRecord,
+    Diagnostic,
+    Draft,
+    DraftCommit,
+    DraftSave,
+    FormattingInput,
+    Mark,
+    PairRevision,
+    Proposal,
+    ProposalDecision,
+    ReadyInput,
+    ReviewEvent,
+    ReviewResponse,
+    TokenSnapshot,
+    ValidationRecord,
+)
+from .domain import Workspace
+from .errors import KanavaError, fail
+from .integrity import digest, json_bytes, strict_text, target_tokens, validate_alignment, validate_tokens
+from .policies import Policies
+from .storage import identity, now
+from .translation import Translations
+
+REVIEW_RUBRIC = {
+    "schema_version": 1, "profile_id": "fidelity-review-1",
+    "checks": ["meaning", "unsupported additions", "omissions", "neighbour contamination", "negation", "qualifications",
+               "names/mantras", "ambiguous readings", "transliteration", "terminology", "guidelines"],
+}
+
+
+class Editor:
+    def __init__(self, workspace: Workspace, policies: Policies, translations: Translations):
+        self.w, self.r, self.p, self.t = workspace, workspace.repo, policies, translations
+
+    @staticmethod
+    def _marks(text: str, marks: list[Mark]):
+        for mark in marks:
+            if not 0 <= mark.start < mark.end <= len(text):
+                fail("SCHEMA_INVALID", "A formatting mark extends outside its exact text.")
+            if mark.kind == "link":
+                if not mark.href or urlsplit(mark.href).scheme.lower() not in {"https", "http", "mailto"}:
+                    fail("SCHEMA_INVALID", "Text links must use http, https or mailto.")
+            elif mark.href is not None:
+                fail("SCHEMA_INVALID", "Only link marks may have a URL.")
+
+    def _save(self, db, edition_id: str, segment_id: int, request: DraftSave) -> Draft:
+        edition = self.w.edition(db, edition_id)
+        segment = self.w.segment(db, edition.text_version_id, segment_id)
+        current, head = self.w.draft(db, edition_id, segment_id), self.w.head(db, edition_id, segment_id)
+        sequence, revision = current["sequence"] if current else 0, head["revision"] if head else 0
+        if (sequence, revision) != (request.expected_sequence, request.expected_parent_revision):
+            fail("DRAFT_CONFLICT", "This passage changed in another window or after the operation began.", 409)
+        text = strict_text(request.text)
+        self._marks(text, request.marks)
+        snapshot_id = request.source_token_snapshot_id
+        if snapshot_id is None:
+            snapshot_id = (current["source_token_snapshot_id"] if current else head["source_token_snapshot_id"] if head else None)
+        if snapshot_id is None:
+            snapshot = self.w.latest_source_snapshot(db, edition.text_version_id, segment_id)
+            snapshot_id = snapshot.token_snapshot_id if snapshot else None
+        diagnostics, valid = [], False
+        if snapshot_id and request.alignment is not None:
+            source = self.w.load_snapshot(db, snapshot_id, edition.text_version_id, segment_id, "source")
+            validate_tokens(segment.source_text, source.tokens, self.w.character(db, source.character_profile_ref))
+            tokens = target_tokens(text, edition.target_language, self.w.character(db))
+            try:
+                diagnostics = validate_alignment(source.tokens, tokens, request.alignment, {self.w.kvp_ref})
+                valid = True
+            except KanavaError as exc:
+                diagnostics = exc.diagnostics or [Diagnostic(code=exc.code, path="alignment", message=str(exc))]
+        else:
+            diagnostics = [Diagnostic(code="ALIGNMENT_INCOMPLETE", path="alignment", message="Text is saved; alignment needs review.")]
+        if request.origin != "human" and request.provenance_ref is None:
+            fail("ARTIFACT_MISSING", "Suggestion and memory edits need their retained origin.")
+        if request.provenance_ref:
+            self.r.content(db, request.provenance_ref)
+        draft = Draft(project_id=edition.project_id, translation_edition_id=edition_id, text_version_id=edition.text_version_id,
+                      segment_id=segment_id, client_id=request.client_id, sequence=sequence + 1, base_revision=revision,
+                      text=text, text_sha256=digest(text), source_token_snapshot_id=snapshot_id, alignment=request.alignment,
+                      alignment_valid=valid, diagnostics=diagnostics, marks=request.marks, origin=request.origin,
+                      provenance_ref=request.provenance_ref, updated_at=now())
+        self._write_draft(db, draft)
+        changed = not head or text != head["target_text"] or request.alignment != self._head_alignment(head) or snapshot_id != head["source_token_snapshot_id"]
+        if changed:
+            db.execute("UPDATE ready SET ready=0 WHERE edition_id=? AND segment_id=?", (edition_id, segment_id))
+        self.w.audit(db, edition_id, "draft.saved", {"segment_id": segment_id, "sequence": draft.sequence, "client_id": request.client_id})
+        return draft
+
+    @staticmethod
+    def _head_alignment(head):
+        from .contracts import AlignmentGroup
+        return [AlignmentGroup.model_validate(g) for g in head["alignment"]]
+
+    def _write_draft(self, db, draft: Draft):
+        record_id = identity("draft_")
+        self.r.record(db, record_id, "draft", draft)
+        db.execute("INSERT INTO drafts VALUES(?,?,?,?,?,?) ON CONFLICT(edition_id,segment_id) DO UPDATE SET "
+                   "sequence=excluded.sequence,base_revision=excluded.base_revision,data=excluded.data,record_id=excluded.record_id",
+                   (draft.translation_edition_id, draft.segment_id, draft.sequence, draft.base_revision, json_bytes(draft).decode(), record_id))
+        return record_id
+
+    def save(self, edition_id: str, segment_id: int, request: DraftSave) -> dict:
+        payload = {"edition_id": edition_id, "segment_id": segment_id, "request": request.model_dump()}
+        with self.r.transaction() as db:
+            previous = self.r.operation(db, request.operation_id, payload)
+            if previous is not None:
+                return previous
+            result = self._save(db, edition_id, segment_id, request).model_dump()
+            self.r.finish_operation(db, request.operation_id, payload, result)
+            return result
+
+    def _commit(self, db, edition_id: str, segment_id: int, request: DraftCommit) -> PairRevision:
+        edition = self.w.edition(db, edition_id)
+        segment = self.w.segment(db, edition.text_version_id, segment_id)
+        draft_data, head = self.w.draft(db, edition_id, segment_id), self.w.head(db, edition_id, segment_id)
+        if not draft_data or (draft_data["sequence"], head["revision"] if head else 0) != (request.expected_sequence, request.expected_parent_revision):
+            fail("DRAFT_CONFLICT", "The draft or accepted revision changed before this save completed.", 409)
+        draft = Draft.model_validate(draft_data)
+        if not draft.source_token_snapshot_id or draft.alignment is None:
+            fail("ALIGNMENT_INCOMPLETE", "The draft is safely saved. Complete its source-to-translation alignment before accepting a revision.")
+        source = self.w.load_snapshot(db, draft.source_token_snapshot_id, edition.text_version_id, segment_id, "source")
+        validate_tokens(segment.source_text, source.tokens, self.w.character(db, source.character_profile_ref))
+        tokens = target_tokens(draft.text, edition.target_language, self.w.character(db))
+        notices = validate_alignment(source.tokens, tokens, draft.alignment, {self.w.kvp_ref})
+        _, manifest_ref = self.w.manifest(db, edition.text_version_id)
+        candidate = {"schema_version": 1, "draft": draft.model_dump(), "operation": request.model_dump()}
+        candidate_ref = self.r.artifact(db, candidate)
+        target = TokenSnapshot(token_snapshot_id=identity("tokens_"), text_version_id=edition.text_version_id,
+                               manifest_hash=manifest_ref, segment_id=segment_id, text_sha256=digest(draft.text),
+                               side="target", language=edition.target_language, provider="unicode",
+                               profile_ref=self.w.target_profile(db, edition.target_language), character_profile_ref=self.w.character_ref,
+                               provenance_ref=candidate_ref, tokens=tokens, created_at=now())
+        self.w.snapshot(db, target, draft.text)
+        request_id, attempt_id = None, None
+        if draft.origin == "accepted_suggestion":
+            origin = self.r.document(db, draft.provenance_ref)
+            if origin.get("kind") != "suggestion_acceptance" or not origin.get("proposal_ids"):
+                fail("ARTIFACT_MISSING", "The suggestion acceptance origin is incomplete.")
+            for proposal_id in origin["proposal_ids"]:
+                proposal = self.r.load(db, proposal_id, Proposal, "proposal")
+                if (proposal.translation_edition_id, proposal.segment_id) != (edition_id, segment_id):
+                    fail("TARGET_MISMATCH", "Accepted suggestion belongs to another passage.")
+                if proposal.request_id:
+                    request_id, attempt_id = proposal.request_id, proposal.attempt_id
+        if draft.origin == "memory_reuse":
+            origin = self.r.document(db, draft.provenance_ref)
+            if origin.get("kind") != "memory_reuse":
+                fail("ARTIFACT_MISSING", "Memory reuse requires the original translation revision.")
+            self.r.load(db, origin.get("pair_revision_id", ""), PairRevision, "pair_revision")
+        policy_ref = self.p.pin(db, edition)
+        change = ChangeRecord(change_id=identity("change_"), idempotency_key=request.operation_id, actor="local-user",
+                              kind=draft.origin, before_ref=self.r.reference(db, head["pair_revision_id"]) if head else None,
+                              after_ref=candidate_ref, lineage_ref=draft.provenance_ref,
+                              expected_parent_revision=request.expected_parent_revision,
+                              expected_draft_sequence=request.expected_sequence, created_at=now())
+        change_ref = self.r.record(db, change.change_id, "change", change)
+        validation = ValidationRecord(validation_record_id=identity("validation_"), candidate_ref=candidate_ref,
+                                      operation_id=request.operation_id, validator_profile_ref=self.w.validator_ref,
+                                      dependency_refs=[manifest_ref, self.r.reference(db, source.token_snapshot_id),
+                                                       self.r.reference(db, target.token_snapshot_id), policy_ref],
+                                      result="pass", diagnostics=notices, created_at=now())
+        self.r.record(db, validation.validation_record_id, "validation", validation)
+        pair = PairRevision(pair_revision_id=identity("pair_"), project_id=edition.project_id, translation_edition_id=edition_id,
+                            target_language=edition.target_language, source_edition_id=edition.source_edition_id,
+                            text_version_id=edition.text_version_id, segment_id=segment_id, manifest_hash=manifest_ref,
+                            source_sha256=segment.source_sha256, revision=request.expected_parent_revision + 1,
+                            parent_revision=request.expected_parent_revision, origin=draft.origin, change_record_ref=change_ref,
+                            request_id=request_id, attempt_id=attempt_id, source_token_snapshot_id=source.token_snapshot_id,
+                            target_token_snapshot_id=target.token_snapshot_id, target_text=draft.text, alignment=draft.alignment,
+                            translation_issues=head["translation_issues"] if head and head["source_token_snapshot_id"] == source.token_snapshot_id else [], policy_snapshot_ref=policy_ref, validation_record_id=validation.validation_record_id, created_at=now())
+        self.t.append_pair(db, pair)
+        # Retain rich-text marks as their own exact revision-bound artifact, without changing pair semantics.
+        self.r.record(db, pair.pair_revision_id + "_marks", "target_marks",
+                      {"schema_version": 1, "pair_revision_id": pair.pair_revision_id, "marks": [m.model_dump() for m in draft.marks]})
+        draft.sequence += 1
+        draft.base_revision, draft.updated_at = pair.revision, now()
+        self._write_draft(db, draft)
+        return pair
+
+    def commit(self, edition_id: str, segment_id: int, request: DraftCommit):
+        payload = {"edition_id": edition_id, "segment_id": segment_id, "request": request.model_dump()}
+        try:
+            with self.r.transaction() as db:
+                previous = self.r.operation(db, request.operation_id, payload)
+                if previous is not None:
+                    return previous
+                pair = self._commit(db, edition_id, segment_id, request)
+                result = {"revision": pair.model_dump(), "draft": self.w.draft(db, edition_id, segment_id)}
+                self.r.finish_operation(db, request.operation_id, payload, result)
+                return result
+        except KanavaError as exc:
+            self.t.reject(request.operation_id, payload, exc)
+            raise
+
+    def add_proposal(self, proposal: Proposal) -> dict:
+        with self.r.transaction() as db:
+            edition = self.w.edition(db, proposal.translation_edition_id)
+            if (edition.project_id, edition.text_version_id) != (proposal.project_id, proposal.text_version_id):
+                fail("TARGET_MISMATCH", "Suggestion belongs to a different edition or source.")
+            self.w.segment(db, edition.text_version_id, proposal.segment_id)
+            self.r.content(db, proposal.policy_snapshot_ref)
+            if bool(proposal.request_id) != bool(proposal.attempt_id):
+                fail("SCHEMA_INVALID", "AI suggestions require both their request and execution identity.")
+            if proposal.attempt_id:
+                attempt = self.r.load(db, proposal.attempt_id, kind="execution")
+                if attempt["request_id"] != proposal.request_id:
+                    fail("RESPONSE_ENVELOPE_INVALID", "Suggestion execution has a different request identity.")
+            self.r.record(db, proposal.proposal_id, "proposal", proposal)
+            db.execute("INSERT OR IGNORE INTO proposal_state VALUES(?,?,?,?,?)",
+                       (proposal.proposal_id, proposal.translation_edition_id, proposal.segment_id, "pending", now()))
+            return proposal.model_dump()
+
+    def decide(self, request: ProposalDecision) -> dict:
+        try:
+            with self.r.transaction() as db:
+                previous = self.r.operation(db, request.operation_id, request)
+                if previous is not None:
+                    return previous
+                if len(set(request.proposal_ids)) != len(request.proposal_ids):
+                    fail("PROPOSAL_AMBIGUOUS", "A suggestion appears more than once in this selection.")
+                proposals = [self.r.load(db, pid, Proposal, "proposal") for pid in request.proposal_ids]
+                states = [db.execute("SELECT state FROM proposal_state WHERE proposal_id=?", (pid,)).fetchone() for pid in request.proposal_ids]
+                if any(s is None or s[0] not in {"pending", "conflicted"} for s in states):
+                    fail("PROPOSAL_STALE", "One of these suggestions already has a decision.", 409)
+                if request.decision == "decline":
+                    for proposal in proposals:
+                        db.execute("UPDATE proposal_state SET state='declined',updated_at=? WHERE proposal_id=?", (now(), proposal.proposal_id))
+                        self.w.audit(db, proposal.translation_edition_id, "proposal.declined", {"proposal_id": proposal.proposal_id})
+                    result = {"decision": "declined", "proposal_ids": request.proposal_ids}
+                else:
+                    first = proposals[0]
+                    binding = (first.translation_edition_id, first.text_version_id, first.segment_id,
+                               first.base_revision, first.base_draft_sequence, first.base_text_sha256)
+                    if any((p.translation_edition_id, p.text_version_id, p.segment_id, p.base_revision,
+                            p.base_draft_sequence, p.base_text_sha256) != binding for p in proposals):
+                        fail("PROPOSAL_AMBIGUOUS", "A batch must refer to the same passage and exact edit base.", 409)
+                    edition_id, segment_id = first.translation_edition_id, first.segment_id
+                    current, head = self.w.draft(db, edition_id, segment_id), self.w.head(db, edition_id, segment_id)
+                    text = current["text"] if current else head["target_text"] if head else ""
+                    revision, sequence = head["revision"] if head else 0, current["sequence"] if current else 0
+                    if (revision, sequence, digest(text)) != (first.base_revision, first.base_draft_sequence, first.base_text_sha256):
+                        fail("PROPOSAL_STALE", "The passage changed since this suggestion was generated. Regenerate it against the current text.", 409)
+                    ordered = sorted(proposals, key=lambda p: (p.start, p.end, p.proposal_id))
+                    for index, proposal in enumerate(ordered):
+                        if not 0 <= proposal.start <= proposal.end <= len(text) or text[proposal.start:proposal.end] != proposal.old_text:
+                            fail("PROPOSAL_STALE", "The suggestion's exact text range no longer matches.", 409)
+                        if index and proposal.start <= ordered[index - 1].end:
+                            # Adjacent nonempty replacements are compatible; competing boundary insertions aren't.
+                            previous_p = ordered[index - 1]
+                            if proposal.start < previous_p.end or proposal.start == proposal.end or previous_p.start == previous_p.end:
+                                fail("PROPOSAL_AMBIGUOUS", "Selected suggestion ranges overlap or insert at the same boundary.", 409)
+                    new_text = text
+                    for proposal in reversed(ordered):
+                        new_text = new_text[:proposal.start] + proposal.new_text + new_text[proposal.end:]
+                    provenance = self.r.artifact(db, {"schema_version": 1, "kind": "suggestion_acceptance",
+                                                     "proposal_ids": request.proposal_ids, "operation_id": request.operation_id,
+                                                     "actor": "local-user", "before": text, "after": new_text})
+                    # Exact full-passage suggestions may carry a complete mapping; partial edits require realignment.
+                    full = len(proposals) == 1 and first.start == 0 and first.end == len(text)
+                    alignment = first.proposed_alignment if full else None
+                    marks = [Mark.model_validate(m) for m in (current["marks"] if current else self._retained_marks(db, head))]
+                    adjusted = []
+                    for mark in marks:
+                        if any(p.start < mark.end and p.end > mark.start or p.start == p.end and mark.start < p.start < mark.end for p in proposals):
+                            continue
+                        shift = sum(len(p.new_text) - (p.end - p.start) for p in proposals if p.end <= mark.start)
+                        adjusted.append(mark.model_copy(update={"start": mark.start + shift, "end": mark.end + shift}))
+                    draft = self._save(db, edition_id, segment_id,
+                                       DraftSave(client_id=request.client_id, operation_id=request.operation_id,
+                                                 expected_sequence=sequence, expected_parent_revision=revision, text=new_text,
+                                                 source_token_snapshot_id=first.source_token_snapshot_id, alignment=alignment,
+                                                 marks=adjusted, origin="accepted_suggestion", provenance_ref=provenance))
+                    for proposal in proposals:
+                        db.execute("UPDATE proposal_state SET state='accepted',updated_at=? WHERE proposal_id=?", (now(), proposal.proposal_id))
+                        self.w.audit(db, edition_id, "proposal.accepted", {"proposal_id": proposal.proposal_id, "draft_sequence": draft.sequence})
+                    result = {"decision": "accepted", "draft": draft.model_dump(), "proposal_ids": request.proposal_ids}
+                self.r.finish_operation(db, request.operation_id, request, result)
+                return result
+        except KanavaError as exc:
+            if exc.code == "PROPOSAL_STALE":
+                with self.r.transaction() as db:
+                    for pid in request.proposal_ids:
+                        db.execute("UPDATE proposal_state SET state='conflicted',updated_at=? WHERE proposal_id=? AND state='pending'", (now(), pid))
+            raise
+
+    def formatting(self, version_id: str, segment_id: int, request: FormattingInput):
+        payload = {"text_version_id": version_id, "segment_id": segment_id, "request": request.model_dump()}
+        with self.r.transaction() as db:
+            previous = self.r.operation(db, request.operation_id, payload)
+            if previous is not None:
+                return previous
+            segment = self.w.segment(db, version_id, segment_id)
+            key = f"formatting:{segment_id}"
+            old, revision = self.r.setting(db, version_id, key, {"formatting": segment.initial_formatting})
+            if revision != request.expected_revision or old["formatting"] != request.old_formatting:
+                fail("FORMATTING_CONFLICT", "Formatting changed since this passage was opened.", 409)
+            if request.old_formatting == request.new_formatting:
+                fail("FORMATTING_AUDIT_REQUIRED", "The formatting action makes no change.")
+            result = {"formatting": request.new_formatting, "formatting_revision": revision + 1}
+            self.r.save_setting(db, version_id, key, result, revision)
+            self.w.audit(db, version_id, "formatting.changed", {"segment_id": segment_id, "formatting_revision": revision + 1,
+                         "expected_parent_formatting_revision": revision, "old_formatting": request.old_formatting,
+                         "new_formatting": request.new_formatting, "reason": request.reason})
+            self.r.finish_operation(db, request.operation_id, payload, result)
+            return result
+
+    def review(self, pair_id: str, response: ReviewResponse, reviewer_kind: str, execution_ref: str | None = None):
+        with self.r.transaction() as db:
+            return self._review(db, pair_id, response, reviewer_kind, execution_ref).model_dump()
+
+    def _review(self, db, pair_id: str, response: ReviewResponse, reviewer_kind: str, execution_ref: str | None):
+        pair = self.r.load(db, pair_id, PairRevision, "pair_revision")
+        if reviewer_kind == "ai":
+            if not execution_ref:
+                fail("ARTIFACT_MISSING", "AI review requires its retained execution.")
+            execution = self.r.document(db, execution_ref)
+            if execution.get("status") != "completed" or not execution.get("context_verified"):
+                fail("EXECUTION_INCOMPLETE", "Review execution did not verify its full context.")
+        source = self.w.load_snapshot(db, pair.source_token_snapshot_id, pair.text_version_id, pair.segment_id, "source")
+        source_ids = {t.token_id for t in source.tokens}
+        for finding in response.findings:
+            if not set(finding.source_token_ids) <= source_ids or any(not 0 <= s.start <= s.end <= len(pair.target_text) for s in finding.target_spans):
+                fail("ALIGNMENT_REFERENCE_INVALID", "A review finding points outside this revision's text.")
+        sequence = db.execute("SELECT count(*) FROM events WHERE entity_id=? AND kind='review.created'", (pair_id,)).fetchone()[0] + 1
+        event = ReviewEvent(review_event_id=identity("review_"), pair_revision_id=pair_id,
+                            revision_sha256=self.r.reference(db, pair_id), review_sequence=sequence, reviewer_kind=reviewer_kind,
+                            reviewer_id="local-user" if reviewer_kind == "human" else "astra-cli",
+                            rubric_profile_ref=self.r.artifact(db, REVIEW_RUBRIC), outcome=response.outcome,
+                            findings=response.findings, execution_ref=execution_ref, created_at=now())
+        self.r.record(db, event.review_event_id, "review", event)
+        self.w.audit(db, pair_id, "review.created", {"review_event_id": event.review_event_id, "review_sequence": sequence})
+        return event
+
+    def _reviews(self, db, pair_id: str):
+        rows = db.execute("SELECT artifact_ref FROM events WHERE entity_id=? AND kind='review.created' ORDER BY sequence", (pair_id,)).fetchall()
+        return [self.r.load(db, self.r.document(db, row[0])["review_event_id"], kind="review") for row in rows]
+
+    def ready(self, edition_id: str, segment_id: int, request: ReadyInput, operation_id: str):
+        payload = {"edition_id": edition_id, "segment_id": segment_id, "request": request.model_dump()}
+        with self.r.transaction() as db:
+            previous = self.r.operation(db, operation_id, payload)
+            if previous is not None:
+                return previous
+            edition = self.w.edition(db, edition_id)
+            head, draft = self.w.head(db, edition_id, segment_id), self.w.draft(db, edition_id, segment_id)
+            if head is None or head["revision"] != request.revision:
+                fail("REVISION_CONFLICT", "Ready must refer to the current accepted translation revision.", 409)
+            if draft and (draft["text"] != head["target_text"] or draft["alignment"] != head["alignment"] or
+                          draft["source_token_snapshot_id"] != head["source_token_snapshot_id"] or not draft["alignment_valid"]):
+                fail("ALIGNMENT_INCOMPLETE", "The unaccepted draft must be resolved before marking this passage Ready.")
+            source = self.w.segment(db, edition.text_version_id, segment_id).source_text
+            status = self.p.status(db, edition, source, head["policy_snapshot_ref"])
+            reviews = self._reviews(db, head["pair_revision_id"])
+            latest = {review["reviewer_kind"]: review for review in reviews}
+            findings = bool(head["translation_issues"] or status["outdated"] or status["conflicts"] or
+                            any(r["outcome"] != "pass" or r["findings"] for r in latest.values()))
+            validation = self.r.load(db, head["validation_record_id"], ValidationRecord, "validation")
+            findings |= bool(validation.diagnostics)
+            findings |= bool(self.p.checks(self.p.effective(db, edition), source, head["target_text"]))
+            if request.ready and findings and not request.acknowledge_findings:
+                fail("REVIEW_ACKNOWLEDGEMENT_REQUIRED", "Review the outstanding findings and acknowledge them when marking Ready.", 409)
+            policy_ref = self.p.pin(db, edition)
+            event_id = self.w.audit(db, edition_id, "ready.changed", {"segment_id": segment_id, "revision": request.revision,
+                                       "pair_revision_ref": self.r.reference(db, head["pair_revision_id"]),
+                                       "text_version_id": edition.text_version_id, "policy_snapshot_ref": policy_ref,
+                                       "ready": request.ready, "acknowledge_findings": request.acknowledge_findings})
+            db.execute("INSERT INTO ready VALUES(?,?,?,?,?,?) ON CONFLICT(edition_id,segment_id) DO UPDATE SET "
+                       "revision=excluded.revision,policy_ref=excluded.policy_ref,ready=excluded.ready,event_id=excluded.event_id",
+                       (edition_id, segment_id, request.revision, policy_ref, int(request.ready), event_id))
+            if request.ready:
+                self._review(db, head["pair_revision_id"], ReviewResponse(outcome="pass", findings=[]), "human", None)
+            result = {"ready": request.ready, "revision": request.revision, "event_id": event_id, "policy_snapshot_ref": policy_ref}
+            self.r.finish_operation(db, operation_id, payload, result)
+            return result
+
+    def state(self, edition_id: str, segment_id: int):
+        with self.r.connection() as db:
+            edition = self.w.edition(db, edition_id)
+            segment = self.w.segment(db, edition.text_version_id, segment_id)
+            head, draft = self.w.head(db, edition_id, segment_id), self.w.draft(db, edition_id, segment_id)
+            snapshot_id = draft["source_token_snapshot_id"] if draft else head["source_token_snapshot_id"] if head else None
+            source = self.w.load_snapshot(db, snapshot_id, edition.text_version_id, segment_id, "source") if snapshot_id else self.w.latest_source_snapshot(db, edition.text_version_id, segment_id)
+            row = db.execute("SELECT revision,policy_ref,ready FROM ready WHERE edition_id=? AND segment_id=?", (edition_id, segment_id)).fetchone()
+            policy = self.p.status(db, edition, segment.source_text, head["policy_snapshot_ref"]) if head else None
+            ready = bool(row and row[2] and head and row[0] == head["revision"])
+            ready_outdated = bool(ready and self.p.status(db, edition, segment.source_text, row[1])["outdated"])
+            proposals = []
+            for p in db.execute("SELECT proposal_id,state FROM proposal_state WHERE edition_id=? AND segment_id=? ORDER BY rowid", (edition_id, segment_id)):
+                proposals.append({**self.r.load(db, p[0], kind="proposal"), "state": p[1]})
+            formatting, formatting_revision = self.r.setting(db, edition.text_version_id, f"formatting:{segment_id}", {"formatting": segment.initial_formatting})
+            target_text = draft["text"] if draft else head["target_text"] if head else ""
+            return {"segment": segment.model_dump(), "formatting": formatting["formatting"], "formatting_revision": formatting_revision,
+                    "head": head, "draft": draft, "source_tokens": source.model_dump() if source else None,
+                    "target_tokens": [t.model_dump() for t in target_tokens(target_text, edition.target_language, self.w.character(db))],
+                    "policy": policy, "ready": ready and not ready_outdated, "needs_policy_review": ready_outdated,
+                    "proposals": proposals, "reviews": self._reviews(db, head["pair_revision_id"]) if head else [],
+                    "marks": draft["marks"] if draft else self._retained_marks(db, head),
+                    "terminology_findings": self.p.checks(self.p.effective(db, edition), segment.source_text, target_text)}
+
+    def _retained_marks(self, db, head):
+        if not head:
+            return []
+        record_id = head["pair_revision_id"] + "_marks"
+        row = db.execute("SELECT id FROM records WHERE id=?", (record_id,)).fetchone()
+        return self.r.load(db, record_id, kind="target_marks")["marks"] if row else []
+
+    def history(self, edition_id: str, segment_id: int):
+        with self.r.connection() as db:
+            self.w.edition(db, edition_id)
+            rows = db.execute("SELECT id FROM revisions WHERE edition_id=? AND segment_id=? ORDER BY revision DESC", (edition_id, segment_id)).fetchall()
+            return [{**self.r.load(db, row[0], kind="pair_revision"), "reviews": self._reviews(db, row[0])} for row in rows]
+
+    def restore(self, edition_id: str, segment_id: int, revision: int, request: DraftSave):
+        with self.r.connection() as db:
+            row = db.execute("SELECT id FROM revisions WHERE edition_id=? AND segment_id=? AND revision=?", (edition_id, segment_id, revision)).fetchone()
+            if row is None:
+                fail("NOT_FOUND", "The requested historical revision does not exist.", 404)
+            head = self.r.load(db, row[0], kind="pair_revision")
+            marks = self._retained_marks(db, head)
+        with self.r.transaction() as db:
+            provenance = self.r.artifact(db, {"schema_version": 1, "kind": "history_restore", "pair_revision_id": head["pair_revision_id"], "actor": "local-user"})
+        restored = request.model_copy(update={"text": head["target_text"], "alignment": self._head_alignment(head),
+                                             "source_token_snapshot_id": head["source_token_snapshot_id"], "marks": [Mark.model_validate(m) for m in marks],
+                                             "origin": "human", "provenance_ref": provenance})
+        return self.save(edition_id, segment_id, restored)

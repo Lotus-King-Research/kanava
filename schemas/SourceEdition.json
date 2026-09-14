@@ -1,0 +1,77 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "source_edition_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Source Edition Id",
+      "type": "string"
+    },
+    "project_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Project Id",
+      "type": "string"
+    },
+    "name": {
+      "title": "Name",
+      "type": "string"
+    },
+    "parent_source_edition_id": {
+      "anyOf": [
+        {
+          "maxLength": 160,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Parent Source Edition Id"
+    },
+    "base_text_version_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Base Text Version Id",
+      "type": "string"
+    },
+    "active_text_version_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Active Text Version Id",
+      "type": "string"
+    },
+    "is_original": {
+      "title": "Is Original",
+      "type": "boolean"
+    },
+    "archived": {
+      "default": false,
+      "title": "Archived",
+      "type": "boolean"
+    },
+    "created_at": {
+      "title": "Created At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "source_edition_id",
+    "project_id",
+    "name",
+    "parent_source_edition_id",
+    "base_text_version_id",
+    "active_text_version_id",
+    "is_original",
+    "created_at"
+  ],
+  "title": "SourceEdition",
+  "type": "object"
+}

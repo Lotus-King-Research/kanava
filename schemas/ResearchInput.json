@@ -1,0 +1,67 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "operation": {
+      "enum": [
+        "keyword",
+        "suggest",
+        "lookup",
+        "examples",
+        "grammar",
+        "realign"
+      ],
+      "title": "Operation",
+      "type": "string"
+    },
+    "edition_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Edition Id",
+      "type": "string"
+    },
+    "segment_id": {
+      "minimum": 1,
+      "title": "Segment Id",
+      "type": "integer"
+    },
+    "selected_text": {
+      "title": "Selected Text",
+      "type": "string"
+    },
+    "side": {
+      "default": "source",
+      "enum": [
+        "source",
+        "target"
+      ],
+      "title": "Side",
+      "type": "string"
+    },
+    "start": {
+      "minimum": 0,
+      "title": "Start",
+      "type": "integer"
+    },
+    "end": {
+      "minimum": 0,
+      "title": "End",
+      "type": "integer"
+    },
+    "draft_sequence": {
+      "minimum": 0,
+      "title": "Draft Sequence",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "operation",
+    "edition_id",
+    "segment_id",
+    "selected_text",
+    "start",
+    "end",
+    "draft_sequence"
+  ],
+  "title": "ResearchInput",
+  "type": "object"
+}

@@ -1,0 +1,193 @@
+"""Project, source-edition and translation-edition lifecycle."""
+from __future__ import annotations
+
+from .contracts import (
+    EditionCreate,
+    ImportRecord,
+    LanguageVersion,
+    Manifest,
+    Project,
+    ProjectCreate,
+    SegmentProposal,
+    SourceArtifact,
+    SourceEdition,
+    TextVersion,
+    TokenSnapshot,
+    TranslationEdition,
+)
+from .domain import Workspace
+from .errors import fail
+from .imports import EXTRACTOR_PROFILE, Imported, fetch_lotsawa, pasted
+from .integrity import digest, json_bytes, materialize_segments, tokens_from_chunks
+from .storage import identity, now
+
+
+class Projects:
+    def __init__(self, workspace: Workspace):
+        self.w = workspace
+        self.r = workspace.repo
+
+    def _source(self, db, imported: Imported, parent: str | None, reason: str):
+        original_ref = self.r.artifact(db, imported.text.encode(), "text/plain; charset=utf-8")
+        source = SourceArtifact(source_artifact_id=identity("src_"), original_bytes_ref=original_ref,
+                                original_sha256=digest(imported.text), created_at=now())
+        self.r.record(db, source.source_artifact_id, "source_artifact", source)
+        version = TextVersion(text_version_id=identity("text_"), parent_text_version_id=parent, version_reason=reason,
+                              source_artifact_id=source.source_artifact_id, source_text=imported.text,
+                              source_sha256=source.original_sha256, created_at=now())
+        self.r.record(db, version.text_version_id, "text_version", version)
+        record = ImportRecord(import_id=identity("import_"), kind=imported.kind, supplied_url=imported.supplied_url,
+                              final_url=imported.final_url, retrieved_at=now(), content_type=imported.content_type,
+                              original_response_ref=self.r.artifact(db, imported.raw, imported.content_type),
+                              extractor_profile_ref=self.r.artifact(db, EXTRACTOR_PROFILE if imported.kind == "lotsawa" else
+                                                                   {"schema_version": 1, "profile_id": "identity-utf8-v1"}),
+                              extraction_manifest_ref=self.r.artifact(db, imported.extraction), source_artifact_id=source.source_artifact_id,
+                              title=imported.title, author=imported.author, notes=imported.notes, diagnostics=imported.diagnostics)
+        self.r.record(db, record.import_id, "import", record)
+        return version, record
+
+    def _language(self, db, project_id: str, language: str) -> LanguageVersion:
+        language = language.lower()
+        for item in self.r.entities(db, "language_version", project_id):
+            if item["language"].lower() == language:
+                return LanguageVersion.model_validate({k: v for k, v in item.items() if k != "entity_version"})
+        result = LanguageVersion(language_version_id=identity("language_"), project_id=project_id, language=language,
+                                 display_name={"en": "English", "bo": "Tibetan"}.get(language, language), created_at=now())
+        self.r.put_entity(db, result.language_version_id, "language_version", result, 0, project_id)
+        return result
+
+    def _edition(self, db, project_id: str, request: EditionCreate) -> TranslationEdition:
+        source, _ = self.r.entity(db, request.source_edition_id, SourceEdition, "source_edition")
+        if source.project_id != project_id or source.active_text_version_id != request.text_version_id:
+            fail("TARGET_MISMATCH", "The translation edition must bind to its project's active source edition.")
+        if request.parent_edition_id:
+            parent = self.w.edition(db, request.parent_edition_id)
+            if parent.project_id != project_id:
+                fail("TARGET_MISMATCH", "The parent translation edition belongs to a different project.")
+        language = self._language(db, project_id, request.language)
+        edition = TranslationEdition(translation_edition_id=identity("edition_"), project_id=project_id,
+                                     language_version_id=language.language_version_id, target_language=language.language,
+                                     source_edition_id=request.source_edition_id, text_version_id=request.text_version_id,
+                                     name=request.name, purpose=request.purpose, parent_edition_id=request.parent_edition_id, created_at=now())
+        self.r.put_entity(db, edition.translation_edition_id, "translation_edition", edition, 0, project_id)
+        return edition
+
+    def _enqueue(self, db, project_id: str, source_edition_id: str, edition_ids: list[str]):
+        job_id, timestamp = identity("job_"), now()
+        payload = {"schema_version": 1, "source_edition_id": source_edition_id, "edition_ids": edition_ids}
+        db.execute("INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?,?,?)",
+                   (job_id, project_id, identity("run_"), "pipeline", json_bytes(payload).decode(), "queued", None, None, timestamp, timestamp))
+        self.w.audit(db, project_id, "pipeline.queued", {"job_id": job_id, **payload})
+        return job_id
+
+    def create(self, request: ProjectCreate, operation_id: str, imported: Imported | None = None) -> dict:
+        if (request.text is None) == (request.url is None):
+            fail("SCHEMA_INVALID", "Provide either pasted source text or one Lotsawa House URL.")
+        # Exact retries return the original result before making another network request.
+        with self.r.connection() as db:
+            previous = self.r.operation(db, operation_id, request)
+            if previous is not None:
+                return previous
+        imported = imported or (fetch_lotsawa(request.url) if request.url is not None else pasted(request.text))
+        with self.r.transaction() as db:
+            previous = self.r.operation(db, operation_id, request)
+            if previous is not None:
+                return previous
+            version, import_record = self._source(db, imported, None, "Initial source import")
+            project_id, source_id = identity("project_"), identity("source_edition_")
+            source = SourceEdition(source_edition_id=source_id, project_id=project_id, name="Original source",
+                                   parent_source_edition_id=None, base_text_version_id=version.text_version_id,
+                                   active_text_version_id=version.text_version_id, is_original=True, created_at=now())
+            project = Project(project_id=project_id, title=request.title.strip() or imported.title or "Untitled text",
+                              author=request.author or imported.author, original_import_id=import_record.import_id,
+                              selected_source_edition_id=source_id, created_at=now(), updated_at=now())
+            self.r.put_entity(db, project_id, "project", project, 0, project_id)
+            self.r.put_entity(db, source_id, "source_edition", source, 0, project_id)
+            editions = [self._edition(db, project_id, EditionCreate(name=name, purpose=purpose, language=request.target_language,
+                                                                  source_edition_id=source_id, text_version_id=version.text_version_id))
+                        for name, purpose in [("Word translation", "close"), ("Readable translation", "readable")]]
+            result = {"project": project.model_dump(), "source_edition": source.model_dump(),
+                      "editions": [e.model_dump() for e in editions],
+                      "job_id": self._enqueue(db, project_id, source_id, [e.translation_edition_id for e in editions])}
+            self.r.finish_operation(db, operation_id, request, result)
+            return result
+
+    def add_edition(self, project_id: str, request: EditionCreate, operation_id: str):
+        payload = {"project_id": project_id, "request": request.model_dump()}
+        with self.r.transaction() as db:
+            previous = self.r.operation(db, operation_id, payload)
+            if previous is not None:
+                return previous
+            self.r.entity(db, project_id, Project, "project")
+            edition = self._edition(db, project_id, request)
+            result = {"edition": edition.model_dump(),
+                      "job_id": self._enqueue(db, project_id, edition.source_edition_id, [edition.translation_edition_id])}
+            self.r.finish_operation(db, operation_id, payload, result)
+            return result
+
+    def derive_source(self, source_id: str, text: str, name: str, reason: str, expected_version: int,
+                      operation_id: str, proposals: list[SegmentProposal] | None = None) -> dict:
+        if not name.strip() or not reason.strip():
+            fail("SCHEMA_INVALID", "Source editions need a name and an explanation of the changes.")
+        payload = {"source_id": source_id, "text": text, "name": name, "reason": reason,
+                   "expected_version": expected_version, "proposals": [p.model_dump() for p in proposals] if proposals else None}
+        imported = pasted(text, "source_edit")
+        with self.r.transaction() as db:
+            previous = self.r.operation(db, operation_id, payload)
+            if previous is not None:
+                return previous
+            parent, entity_version = self.r.entity(db, source_id, SourceEdition, "source_edition")
+            if entity_version != expected_version:
+                fail("REVISION_CONFLICT", "The source edition changed since it was opened.", 409)
+            version, record = self._source(db, imported, parent.active_text_version_id, reason)
+            child = SourceEdition(source_edition_id=identity("source_edition_"), project_id=parent.project_id,
+                                  name=name, parent_source_edition_id=source_id, base_text_version_id=parent.active_text_version_id,
+                                  active_text_version_id=version.text_version_id, is_original=False, created_at=now())
+            self.r.put_entity(db, child.source_edition_id, "source_edition", child, 0, parent.project_id)
+            self.w.audit(db, child.source_edition_id, "source.derived", {"parent_source_edition_id": source_id,
+                         "parent_text_version_id": parent.active_text_version_id, "text_version_id": version.text_version_id,
+                         "reason": reason, "import_id": record.import_id})
+            if proposals is not None:
+                provenance = self.r.artifact(db, {"schema_version": 1, "actor": "local-user", "reason": reason,
+                                                 "operation_id": operation_id, "proposals": [p.model_dump() for p in proposals]})
+                segments, parts = materialize_segments(version, proposals)
+                self.w.freeze(db, Manifest(text_version_id=version.text_version_id, source_sha256=version.source_sha256,
+                                           segmentation_profile_ref=self.w.segmentation_ref, provenance_ref=provenance,
+                                           segments=segments, source_parts=parts, created_at=now()))
+            project, project_version = self.r.entity(db, parent.project_id, Project, "project")
+            project.selected_source_edition_id, project.updated_at = child.source_edition_id, now()
+            self.r.put_entity(db, project.project_id, "project", project, project_version, project.project_id)
+            editions = []
+            for previous_edition in self.r.entities(db, "translation_edition", parent.project_id):
+                if previous_edition["source_edition_id"] == source_id and not previous_edition["archived"]:
+                    editions.append(self._edition(db, parent.project_id, EditionCreate(name=previous_edition["name"],
+                                    language=previous_edition["target_language"], purpose=previous_edition["purpose"],
+                                    source_edition_id=child.source_edition_id, text_version_id=version.text_version_id,
+                                    parent_edition_id=previous_edition["translation_edition_id"])))
+            result = {"source_edition": child.model_dump(), "editions": [e.model_dump() for e in editions],
+                      "job_id": self._enqueue(db, parent.project_id, child.source_edition_id, [e.translation_edition_id for e in editions])}
+            self.r.finish_operation(db, operation_id, payload, result)
+            return result
+
+    def segment(self, version_id: str, proposals: list[SegmentProposal], provenance_ref: str) -> str:
+        with self.r.transaction() as db:
+            version = self.w.version(db, version_id)
+            segments, parts = materialize_segments(version, proposals)
+            return self.w.freeze(db, Manifest(text_version_id=version_id, source_sha256=version.source_sha256,
+                                              segmentation_profile_ref=self.w.segmentation_ref, provenance_ref=provenance_ref,
+                                              segments=segments, source_parts=parts, created_at=now()))
+
+    def tokenize(self, version_id: str, segment_id: int, chunks: list[str], provenance_ref: str,
+                 provider: str = "ai", profile_ref: str | None = None) -> TokenSnapshot:
+        with self.r.transaction() as db:
+            segment = self.w.segment(db, version_id, segment_id)
+            _, manifest_ref = self.w.manifest(db, version_id)
+            snapshot = TokenSnapshot(token_snapshot_id=identity("tokens_"), text_version_id=version_id,
+                                     manifest_hash=manifest_ref, segment_id=segment_id, text_sha256=segment.source_sha256,
+                                     side="source", language="bo", provider=provider, profile_ref=profile_ref or self.w.source_tokenizer_ref,
+                                     character_profile_ref=self.w.character_ref, provenance_ref=provenance_ref,
+                                     tokens=tokens_from_chunks(segment.source_text, chunks, self.w.character(db)), created_at=now())
+            self.w.snapshot(db, snapshot, segment.source_text)
+            self.w.audit(db, version_id, "source.tokens.created", {"snapshot_id": snapshot.token_snapshot_id,
+                                                                 "segment_id": segment_id, "provider": provider})
+            return snapshot

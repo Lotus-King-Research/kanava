@@ -1,0 +1,25 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "revision": {
+      "minimum": 1,
+      "title": "Revision",
+      "type": "integer"
+    },
+    "acknowledge_findings": {
+      "default": false,
+      "title": "Acknowledge Findings",
+      "type": "boolean"
+    },
+    "ready": {
+      "default": true,
+      "title": "Ready",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "revision"
+  ],
+  "title": "ReadyInput",
+  "type": "object"
+}

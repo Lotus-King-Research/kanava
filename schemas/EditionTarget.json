@@ -1,0 +1,48 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "translation_edition_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Translation Edition Id",
+      "type": "string"
+    },
+    "language_version_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Language Version Id",
+      "type": "string"
+    },
+    "target_language": {
+      "maxLength": 63,
+      "pattern": "^[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*$",
+      "title": "Target Language",
+      "type": "string"
+    },
+    "edition_policy_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Edition Policy Ref",
+      "type": "string"
+    },
+    "expected_parent_revision": {
+      "minimum": 0,
+      "title": "Expected Parent Revision",
+      "type": "integer"
+    },
+    "expected_draft_sequence": {
+      "minimum": 0,
+      "title": "Expected Draft Sequence",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "translation_edition_id",
+    "language_version_id",
+    "target_language",
+    "edition_policy_ref",
+    "expected_parent_revision",
+    "expected_draft_sequence"
+  ],
+  "title": "EditionTarget",
+  "type": "object"
+}

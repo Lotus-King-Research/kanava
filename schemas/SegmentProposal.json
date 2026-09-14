@@ -1,0 +1,68 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "text": {
+      "minLength": 1,
+      "title": "Text",
+      "type": "string"
+    },
+    "type": {
+      "enum": [
+        "verse",
+        "prose"
+      ],
+      "title": "Type",
+      "type": "string"
+    },
+    "formatting": {
+      "enum": [
+        "body",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "colophon",
+        "citation"
+      ],
+      "title": "Formatting",
+      "type": "string"
+    },
+    "list_item_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "List Item Id"
+    },
+    "boundary_uncertain": {
+      "title": "Boundary Uncertain",
+      "type": "boolean"
+    },
+    "boundary_reason": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Boundary Reason"
+    }
+  },
+  "required": [
+    "text",
+    "type",
+    "formatting",
+    "list_item_id",
+    "boundary_uncertain",
+    "boundary_reason"
+  ],
+  "title": "SegmentProposal",
+  "type": "object"
+}

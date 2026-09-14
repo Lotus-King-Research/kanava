@@ -1,0 +1,24 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "witness": {
+      "title": "Witness",
+      "type": "string"
+    },
+    "reading": {
+      "title": "Reading",
+      "type": "string"
+    },
+    "locator": {
+      "default": "",
+      "title": "Locator",
+      "type": "string"
+    }
+  },
+  "required": [
+    "witness",
+    "reading"
+  ],
+  "title": "Variant",
+  "type": "object"
+}

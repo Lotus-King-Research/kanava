@@ -1,0 +1,45 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "source_artifact_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Source Artifact Id",
+      "type": "string"
+    },
+    "original_bytes_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Original Bytes Ref",
+      "type": "string"
+    },
+    "original_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Original Sha256",
+      "type": "string"
+    },
+    "encoding": {
+      "const": "utf-8",
+      "default": "utf-8",
+      "title": "Encoding",
+      "type": "string"
+    },
+    "created_at": {
+      "title": "Created At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "source_artifact_id",
+    "original_bytes_ref",
+    "original_sha256",
+    "created_at"
+  ],
+  "title": "SourceArtifact",
+  "type": "object"
+}

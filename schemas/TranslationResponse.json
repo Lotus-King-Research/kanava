@@ -1,0 +1,231 @@
+{
+  "$defs": {
+    "ProposedAlignment": {
+      "additionalProperties": false,
+      "properties": {
+        "source_token_ids": {
+          "items": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "title": "Source Token Ids",
+          "type": "array"
+        },
+        "kind": {
+          "enum": [
+            "lexical",
+            "transliteration",
+            "target_grammar",
+            "source_implicit",
+            "punctuation"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Reason"
+        },
+        "transliteration_tag": {
+          "anyOf": [
+            {
+              "enum": [
+                "name",
+                "mantra",
+                "unknown",
+                "untranslatable"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Transliteration Tag"
+        },
+        "transliteration_profile_ref": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Transliteration Profile Ref"
+        },
+        "target_spans": {
+          "items": {
+            "$ref": "#/$defs/Span"
+          },
+          "title": "Target Spans",
+          "type": "array"
+        }
+      },
+      "required": [
+        "source_token_ids",
+        "kind",
+        "reason",
+        "transliteration_tag",
+        "transliteration_profile_ref",
+        "target_spans"
+      ],
+      "title": "ProposedAlignment",
+      "type": "object"
+    },
+    "Span": {
+      "additionalProperties": false,
+      "properties": {
+        "start": {
+          "minimum": 0,
+          "title": "Start",
+          "type": "integer"
+        },
+        "end": {
+          "minimum": 0,
+          "title": "End",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "title": "Span",
+      "type": "object"
+    },
+    "TranslationIssue": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "enum": [
+            "ambiguous_reading",
+            "damaged_source",
+            "unknown_term",
+            "terminology_conflict",
+            "guideline_conflict",
+            "other_uncertainty"
+          ],
+          "title": "Code",
+          "type": "string"
+        },
+        "source_token_ids": {
+          "items": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "title": "Source Token Ids",
+          "type": "array"
+        },
+        "note": {
+          "minLength": 1,
+          "title": "Note",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "source_token_ids",
+        "note"
+      ],
+      "title": "TranslationIssue",
+      "type": "object"
+    },
+    "TranslationOutput": {
+      "additionalProperties": false,
+      "properties": {
+        "translation_edition_id": {
+          "maxLength": 160,
+          "minLength": 1,
+          "title": "Translation Edition Id",
+          "type": "string"
+        },
+        "target_language": {
+          "maxLength": 63,
+          "pattern": "^[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*$",
+          "title": "Target Language",
+          "type": "string"
+        },
+        "target_text": {
+          "minLength": 1,
+          "title": "Target Text",
+          "type": "string"
+        },
+        "alignment": {
+          "items": {
+            "$ref": "#/$defs/ProposedAlignment"
+          },
+          "title": "Alignment",
+          "type": "array"
+        },
+        "translation_issues": {
+          "items": {
+            "$ref": "#/$defs/TranslationIssue"
+          },
+          "title": "Translation Issues",
+          "type": "array"
+        }
+      },
+      "required": [
+        "translation_edition_id",
+        "target_language",
+        "target_text",
+        "alignment",
+        "translation_issues"
+      ],
+      "title": "TranslationOutput",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "request_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Request Id",
+      "type": "string"
+    },
+    "text_version_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Text Version Id",
+      "type": "string"
+    },
+    "target_segment_id": {
+      "minimum": 1,
+      "title": "Target Segment Id",
+      "type": "integer"
+    },
+    "source_token_snapshot_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Source Token Snapshot Id",
+      "type": "string"
+    },
+    "outputs": {
+      "items": {
+        "$ref": "#/$defs/TranslationOutput"
+      },
+      "minItems": 1,
+      "title": "Outputs",
+      "type": "array"
+    }
+  },
+  "required": [
+    "request_id",
+    "text_version_id",
+    "target_segment_id",
+    "source_token_snapshot_id",
+    "outputs"
+  ],
+  "title": "TranslationResponse",
+  "type": "object"
+}

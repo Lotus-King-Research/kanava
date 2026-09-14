@@ -1,0 +1,62 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "transport": {
+      "const": "cli",
+      "default": "cli",
+      "title": "Transport",
+      "type": "string"
+    },
+    "executable": {
+      "default": "codex",
+      "title": "Executable",
+      "type": "string"
+    },
+    "model": {
+      "const": "gpt-6-astra",
+      "default": "gpt-6-astra",
+      "title": "Model",
+      "type": "string"
+    },
+    "reasoning": {
+      "const": "xhigh",
+      "default": "xhigh",
+      "title": "Reasoning",
+      "type": "string"
+    },
+    "timeout_seconds": {
+      "default": 900,
+      "maximum": 7200,
+      "minimum": 30,
+      "title": "Timeout Seconds",
+      "type": "integer"
+    },
+    "retry_limit": {
+      "default": 2,
+      "maximum": 5,
+      "minimum": 0,
+      "title": "Retry Limit",
+      "type": "integer"
+    },
+    "output_reserve_tokens": {
+      "default": 32768,
+      "maximum": 131072,
+      "minimum": 4096,
+      "title": "Output Reserve Tokens",
+      "type": "integer"
+    },
+    "enabled": {
+      "default": true,
+      "title": "Enabled",
+      "type": "boolean"
+    }
+  },
+  "title": "ExecutionProfile",
+  "type": "object"
+}

@@ -1,0 +1,72 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "project_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Project Id",
+      "type": "string"
+    },
+    "title": {
+      "title": "Title",
+      "type": "string"
+    },
+    "author": {
+      "default": "",
+      "title": "Author",
+      "type": "string"
+    },
+    "description": {
+      "default": "",
+      "title": "Description",
+      "type": "string"
+    },
+    "source_language": {
+      "const": "bo",
+      "default": "bo",
+      "title": "Source Language",
+      "type": "string"
+    },
+    "original_import_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Original Import Id",
+      "type": "string"
+    },
+    "selected_source_edition_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Selected Source Edition Id",
+      "type": "string"
+    },
+    "archived": {
+      "default": false,
+      "title": "Archived",
+      "type": "boolean"
+    },
+    "created_at": {
+      "title": "Created At",
+      "type": "string"
+    },
+    "updated_at": {
+      "title": "Updated At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "project_id",
+    "title",
+    "original_import_id",
+    "selected_source_edition_id",
+    "created_at",
+    "updated_at"
+  ],
+  "title": "Project",
+  "type": "object"
+}

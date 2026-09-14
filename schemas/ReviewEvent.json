@@ -1,0 +1,170 @@
+{
+  "$defs": {
+    "ReviewFinding": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "title": "Code",
+          "type": "string"
+        },
+        "note": {
+          "title": "Note",
+          "type": "string"
+        },
+        "source_token_ids": {
+          "items": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "title": "Source Token Ids",
+          "type": "array"
+        },
+        "target_spans": {
+          "items": {
+            "$ref": "#/$defs/Span"
+          },
+          "title": "Target Spans",
+          "type": "array"
+        },
+        "suggestion": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Suggestion"
+        }
+      },
+      "required": [
+        "code",
+        "note",
+        "source_token_ids",
+        "target_spans",
+        "suggestion"
+      ],
+      "title": "ReviewFinding",
+      "type": "object"
+    },
+    "Span": {
+      "additionalProperties": false,
+      "properties": {
+        "start": {
+          "minimum": 0,
+          "title": "Start",
+          "type": "integer"
+        },
+        "end": {
+          "minimum": 0,
+          "title": "End",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "title": "Span",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "review_event_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Review Event Id",
+      "type": "string"
+    },
+    "pair_revision_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Pair Revision Id",
+      "type": "string"
+    },
+    "revision_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Revision Sha256",
+      "type": "string"
+    },
+    "review_sequence": {
+      "minimum": 1,
+      "title": "Review Sequence",
+      "type": "integer"
+    },
+    "reviewer_kind": {
+      "enum": [
+        "human",
+        "ai"
+      ],
+      "title": "Reviewer Kind",
+      "type": "string"
+    },
+    "reviewer_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Reviewer Id",
+      "type": "string"
+    },
+    "rubric_profile_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Rubric Profile Ref",
+      "type": "string"
+    },
+    "outcome": {
+      "enum": [
+        "pass",
+        "changes_requested",
+        "uncertain"
+      ],
+      "title": "Outcome",
+      "type": "string"
+    },
+    "findings": {
+      "items": {
+        "$ref": "#/$defs/ReviewFinding"
+      },
+      "title": "Findings",
+      "type": "array"
+    },
+    "execution_ref": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Execution Ref"
+    },
+    "created_at": {
+      "title": "Created At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "review_event_id",
+    "pair_revision_id",
+    "revision_sha256",
+    "review_sequence",
+    "reviewer_kind",
+    "reviewer_id",
+    "rubric_profile_ref",
+    "outcome",
+    "findings",
+    "execution_ref",
+    "created_at"
+  ],
+  "title": "ReviewEvent",
+  "type": "object"
+}

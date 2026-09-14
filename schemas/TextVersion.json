@@ -1,0 +1,71 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "text_version_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Text Version Id",
+      "type": "string"
+    },
+    "parent_text_version_id": {
+      "anyOf": [
+        {
+          "maxLength": 160,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Parent Text Version Id"
+    },
+    "version_reason": {
+      "minLength": 1,
+      "title": "Version Reason",
+      "type": "string"
+    },
+    "source_artifact_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Source Artifact Id",
+      "type": "string"
+    },
+    "canonicalization_profile_id": {
+      "const": "identity-utf8-v1",
+      "default": "identity-utf8-v1",
+      "title": "Canonicalization Profile Id",
+      "type": "string"
+    },
+    "source_text": {
+      "title": "Source Text",
+      "type": "string"
+    },
+    "source_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Source Sha256",
+      "type": "string"
+    },
+    "created_at": {
+      "title": "Created At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "text_version_id",
+    "parent_text_version_id",
+    "version_reason",
+    "source_artifact_id",
+    "source_text",
+    "source_sha256",
+    "created_at"
+  ],
+  "title": "TextVersion",
+  "type": "object"
+}

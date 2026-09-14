@@ -1,0 +1,73 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "source_token_ids": {
+      "items": {
+        "minimum": 1,
+        "type": "integer"
+      },
+      "title": "Source Token Ids",
+      "type": "array"
+    },
+    "kind": {
+      "enum": [
+        "lexical",
+        "transliteration",
+        "target_grammar",
+        "source_implicit",
+        "punctuation"
+      ],
+      "title": "Kind",
+      "type": "string"
+    },
+    "reason": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Reason"
+    },
+    "transliteration_tag": {
+      "anyOf": [
+        {
+          "enum": [
+            "name",
+            "mantra",
+            "unknown",
+            "untranslatable"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Transliteration Tag"
+    },
+    "transliteration_profile_ref": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Transliteration Profile Ref"
+    }
+  },
+  "required": [
+    "source_token_ids",
+    "kind",
+    "reason",
+    "transliteration_tag",
+    "transliteration_profile_ref"
+  ],
+  "title": "AlignmentFields",
+  "type": "object"
+}

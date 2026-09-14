@@ -1,0 +1,34 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "title": {
+      "title": "Title",
+      "type": "string"
+    },
+    "author": {
+      "default": "",
+      "title": "Author",
+      "type": "string"
+    },
+    "url": {
+      "default": "",
+      "title": "Url",
+      "type": "string"
+    },
+    "locator": {
+      "default": "",
+      "title": "Locator",
+      "type": "string"
+    },
+    "passage": {
+      "default": "",
+      "title": "Passage",
+      "type": "string"
+    }
+  },
+  "required": [
+    "title"
+  ],
+  "title": "Reference",
+  "type": "object"
+}

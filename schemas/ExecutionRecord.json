@@ -1,0 +1,171 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "attempt_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Attempt Id",
+      "type": "string"
+    },
+    "request_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Request Id",
+      "type": "string"
+    },
+    "operation": {
+      "title": "Operation",
+      "type": "string"
+    },
+    "transport": {
+      "enum": [
+        "cli",
+        "fixture"
+      ],
+      "title": "Transport",
+      "type": "string"
+    },
+    "execution_profile_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Execution Profile Ref",
+      "type": "string"
+    },
+    "prompt_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Prompt Ref",
+      "type": "string"
+    },
+    "response_schema_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Response Schema Ref",
+      "type": "string"
+    },
+    "stdout_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Stdout Ref",
+      "type": "string"
+    },
+    "stderr_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Stderr Ref",
+      "type": "string"
+    },
+    "response_ref": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Response Ref"
+    },
+    "command": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Command",
+      "type": "array"
+    },
+    "requested_model": {
+      "title": "Requested Model",
+      "type": "string"
+    },
+    "requested_reasoning": {
+      "title": "Requested Reasoning",
+      "type": "string"
+    },
+    "effective_model": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Effective Model"
+    },
+    "effective_reasoning": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Effective Reasoning"
+    },
+    "context_verified": {
+      "title": "Context Verified",
+      "type": "boolean"
+    },
+    "context_evidence": {
+      "title": "Context Evidence",
+      "type": "string"
+    },
+    "exit_code": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Exit Code"
+    },
+    "status": {
+      "enum": [
+        "completed",
+        "failed",
+        "cancelled",
+        "interrupted"
+      ],
+      "title": "Status",
+      "type": "string"
+    },
+    "started_at": {
+      "title": "Started At",
+      "type": "string"
+    },
+    "completed_at": {
+      "title": "Completed At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "attempt_id",
+    "request_id",
+    "operation",
+    "transport",
+    "execution_profile_ref",
+    "prompt_ref",
+    "response_schema_ref",
+    "stdout_ref",
+    "stderr_ref",
+    "response_ref",
+    "command",
+    "requested_model",
+    "requested_reasoning",
+    "effective_model",
+    "effective_reasoning",
+    "context_verified",
+    "context_evidence",
+    "exit_code",
+    "status",
+    "started_at",
+    "completed_at"
+  ],
+  "title": "ExecutionRecord",
+  "type": "object"
+}

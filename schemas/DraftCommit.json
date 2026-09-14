@@ -1,0 +1,34 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "operation_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Operation Id",
+      "type": "string"
+    },
+    "expected_sequence": {
+      "minimum": 1,
+      "title": "Expected Sequence",
+      "type": "integer"
+    },
+    "expected_parent_revision": {
+      "minimum": 0,
+      "title": "Expected Parent Revision",
+      "type": "integer"
+    },
+    "reason": {
+      "minLength": 1,
+      "title": "Reason",
+      "type": "string"
+    }
+  },
+  "required": [
+    "operation_id",
+    "expected_sequence",
+    "expected_parent_revision",
+    "reason"
+  ],
+  "title": "DraftCommit",
+  "type": "object"
+}

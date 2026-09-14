@@ -1,0 +1,40 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "kanava"
+version = "0.1.0"
+description = "A local translation workbench with immutable source editions and attributed revisions."
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi==0.135.1",
+  "uvicorn==0.41.0",
+  "pydantic==2.12.5",
+  "httpx==0.28.1",
+  "beautifulsoup4>=4.13,<5",
+  "regex>=2025.7,<2027",
+  "python-docx==1.2.0",
+  "fonttools>=4.58,<5",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.4,<10", "pytest-cov>=6,<8", "ruff>=0.12,<1"]
+
+[project.scripts]
+kanava = "kanava.__main__:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["kanava"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 110
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501"]

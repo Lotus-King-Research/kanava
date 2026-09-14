@@ -1,0 +1,43 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "operation_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Operation Id",
+      "type": "string"
+    },
+    "proposal_ids": {
+      "items": {
+        "maxLength": 160,
+        "minLength": 1,
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Proposal Ids",
+      "type": "array"
+    },
+    "decision": {
+      "enum": [
+        "accept",
+        "decline"
+      ],
+      "title": "Decision",
+      "type": "string"
+    },
+    "client_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Client Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "operation_id",
+    "proposal_ids",
+    "decision",
+    "client_id"
+  ],
+  "title": "ProposalDecision",
+  "type": "object"
+}

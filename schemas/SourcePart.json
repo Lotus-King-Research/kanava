@@ -1,0 +1,43 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "kind": {
+      "enum": [
+        "segment",
+        "separator"
+      ],
+      "title": "Kind",
+      "type": "string"
+    },
+    "source_start": {
+      "minimum": 0,
+      "title": "Source Start",
+      "type": "integer"
+    },
+    "source_end": {
+      "minimum": 0,
+      "title": "Source End",
+      "type": "integer"
+    },
+    "segment_id": {
+      "anyOf": [
+        {
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Segment Id"
+    }
+  },
+  "required": [
+    "kind",
+    "source_start",
+    "source_end",
+    "segment_id"
+  ],
+  "title": "SourcePart",
+  "type": "object"
+}

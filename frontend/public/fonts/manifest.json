@@ -1,0 +1,88 @@
+{
+  "schema_version": 1,
+  "resources": [
+    {
+      "file": "NotoSerifTibetan.ttf",
+      "url": "https://raw.githubusercontent.com/google/fonts/809e4d8b8d7e9364a914909bb777679606c178b8/ofl/notoseriftibetan/NotoSerifTibetan%5Bwght%5D.ttf",
+      "commit": "809e4d8b8d7e9364a914909bb777679606c178b8",
+      "sha256": "060ec022b04c306de3f58d051fb0e1cf81a5b610c5910fbfc43bba154c057cda",
+      "axes": [
+        {
+          "tag": "wght",
+          "min": 100.0,
+          "max": 900.0
+        }
+      ]
+    },
+    {
+      "file": "notoseriftibetan-OFL.txt",
+      "url": "https://raw.githubusercontent.com/google/fonts/809e4d8b8d7e9364a914909bb777679606c178b8/ofl/notoseriftibetan/OFL.txt",
+      "commit": "809e4d8b8d7e9364a914909bb777679606c178b8",
+      "sha256": "0077789fc3cb20f358278ba4c6437eb14ade97d4d3e3281eaa42853efcd9dc8b"
+    },
+    {
+      "file": "Lora.ttf",
+      "url": "https://raw.githubusercontent.com/google/fonts/809e4d8b8d7e9364a914909bb777679606c178b8/ofl/lora/Lora%5Bwght%5D.ttf",
+      "commit": "809e4d8b8d7e9364a914909bb777679606c178b8",
+      "sha256": "822a6621ccbe8d97d20ac88c1c41f5615c9c2c202eaa75f272cd452aac6475a7",
+      "axes": [
+        {
+          "tag": "wght",
+          "min": 400.0,
+          "max": 700.0
+        }
+      ]
+    },
+    {
+      "file": "Lora-Italic.ttf",
+      "url": "https://raw.githubusercontent.com/google/fonts/809e4d8b8d7e9364a914909bb777679606c178b8/ofl/lora/Lora-Italic%5Bwght%5D.ttf",
+      "commit": "809e4d8b8d7e9364a914909bb777679606c178b8",
+      "sha256": "22d8d8854b53807aa664ca34f2031a9ed57a1d0dea296b8b96cdd3aad937a2b3",
+      "axes": [
+        {
+          "tag": "wght",
+          "min": 400.0,
+          "max": 700.0
+        }
+      ]
+    },
+    {
+      "file": "lora-OFL.txt",
+      "url": "https://raw.githubusercontent.com/google/fonts/809e4d8b8d7e9364a914909bb777679606c178b8/ofl/lora/OFL.txt",
+      "commit": "809e4d8b8d7e9364a914909bb777679606c178b8",
+      "sha256": "1d9a970809ac804b582a6ce7f0ebc4e7fefcbfd7ff6299cad35ee656a21be716"
+    },
+    {
+      "file": "EBGaramond.ttf",
+      "url": "https://raw.githubusercontent.com/google/fonts/809e4d8b8d7e9364a914909bb777679606c178b8/ofl/ebgaramond/EBGaramond%5Bwght%5D.ttf",
+      "commit": "809e4d8b8d7e9364a914909bb777679606c178b8",
+      "sha256": "ef9512f92f6d579e5dc75af59a5a4b1b8b47d2eda89e00b954d44520e5369027",
+      "axes": [
+        {
+          "tag": "wght",
+          "min": 400.0,
+          "max": 800.0
+        }
+      ]
+    },
+    {
+      "file": "EBGaramond-Italic.ttf",
+      "url": "https://raw.githubusercontent.com/google/fonts/809e4d8b8d7e9364a914909bb777679606c178b8/ofl/ebgaramond/EBGaramond-Italic%5Bwght%5D.ttf",
+      "commit": "809e4d8b8d7e9364a914909bb777679606c178b8",
+      "sha256": "bba2c4499c93c9612b90b9825d32b07da52fce2fe57562a1eb6b833553f93c4e",
+      "axes": [
+        {
+          "tag": "wght",
+          "min": 400.0,
+          "max": 800.0
+        }
+      ]
+    },
+    {
+      "file": "ebgaramond-OFL.txt",
+      "url": "https://raw.githubusercontent.com/google/fonts/809e4d8b8d7e9364a914909bb777679606c178b8/ofl/ebgaramond/OFL.txt",
+      "commit": "809e4d8b8d7e9364a914909bb777679606c178b8",
+      "sha256": "0985066662eb755ed3683ae5482a81a9195b49ce3f7e165cc2388b3dbece7dd7"
+    }
+  ]
+}

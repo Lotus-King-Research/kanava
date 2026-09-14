@@ -1,0 +1,306 @@
+{
+  "$defs": {
+    "AlignmentGroup": {
+      "additionalProperties": false,
+      "properties": {
+        "source_token_ids": {
+          "items": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "title": "Source Token Ids",
+          "type": "array"
+        },
+        "kind": {
+          "enum": [
+            "lexical",
+            "transliteration",
+            "target_grammar",
+            "source_implicit",
+            "punctuation"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Reason"
+        },
+        "transliteration_tag": {
+          "anyOf": [
+            {
+              "enum": [
+                "name",
+                "mantra",
+                "unknown",
+                "untranslatable"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Transliteration Tag"
+        },
+        "transliteration_profile_ref": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Transliteration Profile Ref"
+        },
+        "target_token_ids": {
+          "items": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "title": "Target Token Ids",
+          "type": "array"
+        }
+      },
+      "required": [
+        "source_token_ids",
+        "kind",
+        "reason",
+        "transliteration_tag",
+        "transliteration_profile_ref",
+        "target_token_ids"
+      ],
+      "title": "AlignmentGroup",
+      "type": "object"
+    },
+    "TranslationIssue": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "enum": [
+            "ambiguous_reading",
+            "damaged_source",
+            "unknown_term",
+            "terminology_conflict",
+            "guideline_conflict",
+            "other_uncertainty"
+          ],
+          "title": "Code",
+          "type": "string"
+        },
+        "source_token_ids": {
+          "items": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "title": "Source Token Ids",
+          "type": "array"
+        },
+        "note": {
+          "minLength": 1,
+          "title": "Note",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "source_token_ids",
+        "note"
+      ],
+      "title": "TranslationIssue",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "pair_revision_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Pair Revision Id",
+      "type": "string"
+    },
+    "project_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Project Id",
+      "type": "string"
+    },
+    "translation_edition_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Translation Edition Id",
+      "type": "string"
+    },
+    "target_language": {
+      "maxLength": 63,
+      "pattern": "^[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*$",
+      "title": "Target Language",
+      "type": "string"
+    },
+    "source_edition_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Source Edition Id",
+      "type": "string"
+    },
+    "text_version_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Text Version Id",
+      "type": "string"
+    },
+    "segment_id": {
+      "minimum": 1,
+      "title": "Segment Id",
+      "type": "integer"
+    },
+    "manifest_hash": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Manifest Hash",
+      "type": "string"
+    },
+    "source_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Source Sha256",
+      "type": "string"
+    },
+    "revision": {
+      "minimum": 1,
+      "title": "Revision",
+      "type": "integer"
+    },
+    "parent_revision": {
+      "minimum": 0,
+      "title": "Parent Revision",
+      "type": "integer"
+    },
+    "origin": {
+      "enum": [
+        "ai",
+        "human",
+        "accepted_suggestion",
+        "memory_reuse"
+      ],
+      "title": "Origin",
+      "type": "string"
+    },
+    "change_record_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Change Record Ref",
+      "type": "string"
+    },
+    "request_id": {
+      "anyOf": [
+        {
+          "maxLength": 160,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Request Id"
+    },
+    "attempt_id": {
+      "anyOf": [
+        {
+          "maxLength": 160,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Attempt Id"
+    },
+    "source_token_snapshot_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Source Token Snapshot Id",
+      "type": "string"
+    },
+    "target_token_snapshot_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Target Token Snapshot Id",
+      "type": "string"
+    },
+    "target_text": {
+      "title": "Target Text",
+      "type": "string"
+    },
+    "alignment": {
+      "items": {
+        "$ref": "#/$defs/AlignmentGroup"
+      },
+      "title": "Alignment",
+      "type": "array"
+    },
+    "translation_issues": {
+      "items": {
+        "$ref": "#/$defs/TranslationIssue"
+      },
+      "title": "Translation Issues",
+      "type": "array"
+    },
+    "policy_snapshot_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Policy Snapshot Ref",
+      "type": "string"
+    },
+    "validation_record_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Validation Record Id",
+      "type": "string"
+    },
+    "created_at": {
+      "title": "Created At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "pair_revision_id",
+    "project_id",
+    "translation_edition_id",
+    "target_language",
+    "source_edition_id",
+    "text_version_id",
+    "segment_id",
+    "manifest_hash",
+    "source_sha256",
+    "revision",
+    "parent_revision",
+    "origin",
+    "change_record_ref",
+    "request_id",
+    "attempt_id",
+    "source_token_snapshot_id",
+    "target_token_snapshot_id",
+    "target_text",
+    "alignment",
+    "translation_issues",
+    "policy_snapshot_ref",
+    "validation_record_id",
+    "created_at"
+  ],
+  "title": "PairRevision",
+  "type": "object"
+}

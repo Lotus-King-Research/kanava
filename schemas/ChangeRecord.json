@@ -1,0 +1,88 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "change_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Change Id",
+      "type": "string"
+    },
+    "idempotency_key": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Idempotency Key",
+      "type": "string"
+    },
+    "actor": {
+      "title": "Actor",
+      "type": "string"
+    },
+    "kind": {
+      "title": "Kind",
+      "type": "string"
+    },
+    "before_ref": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Before Ref"
+    },
+    "after_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "After Ref",
+      "type": "string"
+    },
+    "lineage_ref": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Lineage Ref"
+    },
+    "expected_parent_revision": {
+      "minimum": 0,
+      "title": "Expected Parent Revision",
+      "type": "integer"
+    },
+    "expected_draft_sequence": {
+      "minimum": 0,
+      "title": "Expected Draft Sequence",
+      "type": "integer"
+    },
+    "created_at": {
+      "title": "Created At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "change_id",
+    "idempotency_key",
+    "actor",
+    "kind",
+    "before_ref",
+    "after_ref",
+    "lineage_ref",
+    "expected_parent_revision",
+    "expected_draft_sequence",
+    "created_at"
+  ],
+  "title": "ChangeRecord",
+  "type": "object"
+}

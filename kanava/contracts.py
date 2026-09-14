@@ -1,0 +1,596 @@
+"""Strict wire/artifact contracts. Schema changes require an explicit version."""
+
+from __future__ import annotations
+
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+Positive = Annotated[int, Field(ge=1)]
+Offset = Annotated[int, Field(ge=0)]
+Identity = Annotated[str, Field(min_length=1, max_length=160)]
+Hash = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+Language = Annotated[str, Field(pattern=r"^[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*$", max_length=63)]
+Formatting = Literal["body", "h1", "h2", "h3", "h4", "h5", "colophon", "citation"]
+
+
+class Model(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, validate_default=True)
+
+
+class ArtifactModel(Model):
+    schema_version: Literal[1] = 1
+
+
+class Diagnostic(Model):
+    code: str
+    path: str
+    message: str
+    severity: Literal["error", "notice"] = "error"
+
+
+class Span(Model):
+    start: Offset
+    end: Offset
+
+
+class CharacterProfile(ArtifactModel):
+    profile_id: str
+    unicode_version: str
+    whitespace: list[int]
+    punctuation: list[int]
+
+
+class SourceArtifact(ArtifactModel):
+    source_artifact_id: Identity
+    original_bytes_ref: Hash
+    original_sha256: Hash
+    encoding: Literal["utf-8"] = "utf-8"
+    created_at: str
+
+
+class TextVersion(ArtifactModel):
+    text_version_id: Identity
+    parent_text_version_id: Identity | None
+    version_reason: Annotated[str, Field(min_length=1)]
+    source_artifact_id: Identity
+    canonicalization_profile_id: Literal["identity-utf8-v1"] = "identity-utf8-v1"
+    source_text: str
+    source_sha256: Hash
+    created_at: str
+
+
+class Segment(Model):
+    text_version_id: Identity
+    segment_id: Positive
+    source_start: Offset
+    source_end: Offset
+    source_text: str
+    source_sha256: Hash
+    type: Literal["verse", "prose"]
+    initial_formatting: Formatting
+    list_item_id: str | None
+    boundary_uncertain: bool
+    boundary_reason: str | None
+
+
+class SourcePart(Model):
+    kind: Literal["segment", "separator"]
+    source_start: Offset
+    source_end: Offset
+    segment_id: Positive | None
+
+
+class Manifest(ArtifactModel):
+    text_version_id: Identity
+    source_sha256: Hash
+    segmentation_profile_ref: Hash
+    provenance_ref: Hash
+    segments: list[Segment]
+    source_parts: list[SourcePart]
+    created_at: str
+
+
+class SegmentProposal(Model):
+    text: Annotated[str, Field(min_length=1)]
+    type: Literal["verse", "prose"]
+    formatting: Formatting
+    list_item_id: str | None
+    boundary_uncertain: bool
+    boundary_reason: str | None
+
+
+class SegmentationResponse(Model):
+    segments: Annotated[list[SegmentProposal], Field(min_length=1)]
+
+
+class Token(Model):
+    token_id: Positive
+    start: Offset
+    end: Offset
+    text: Annotated[str, Field(min_length=1)]
+    kind: Literal["lexical", "punctuation", "whitespace"]
+
+
+class TokenSnapshot(ArtifactModel):
+    token_snapshot_id: Identity
+    text_version_id: Identity
+    manifest_hash: Hash
+    segment_id: Positive
+    text_sha256: Hash
+    side: Literal["source", "target"]
+    language: Language
+    provider: Literal["ai", "botok", "human", "unicode"]
+    profile_ref: Hash
+    character_profile_ref: Hash
+    provenance_ref: Hash
+    tokens: list[Token]
+    created_at: str
+
+
+class TokenizationResponse(Model):
+    tokens: Annotated[list[str], Field(min_length=1)]
+
+
+class AlignmentFields(Model):
+    source_token_ids: list[Positive]
+    kind: Literal["lexical", "transliteration", "target_grammar", "source_implicit", "punctuation"]
+    reason: str | None
+    transliteration_tag: Literal["name", "mantra", "unknown", "untranslatable"] | None
+    transliteration_profile_ref: Hash | None
+
+
+class AlignmentGroup(AlignmentFields):
+    target_token_ids: list[Positive]
+
+
+class ProposedAlignment(AlignmentFields):
+    target_spans: list[Span]
+
+
+class TranslationIssue(Model):
+    code: Literal[
+        "ambiguous_reading", "damaged_source", "unknown_term", "terminology_conflict",
+        "guideline_conflict", "other_uncertainty",
+    ]
+    source_token_ids: list[Positive]
+    note: Annotated[str, Field(min_length=1)]
+
+
+class EditionTarget(Model):
+    translation_edition_id: Identity
+    language_version_id: Identity
+    target_language: Language
+    edition_policy_ref: Hash
+    expected_parent_revision: Offset
+    expected_draft_sequence: Offset
+
+
+class TranslationRequest(ArtifactModel):
+    request_id: Identity
+    idempotency_key: Identity
+    project_id: Identity
+    source_edition_id: Identity
+    text_version_id: Identity
+    manifest_hash: Hash
+    target_segment_id: Positive
+    source_sha256: Hash
+    source_token_snapshot_id: Identity
+    edition_targets: Annotated[list[EditionTarget], Field(min_length=1)]
+    context_snapshot_ref: Hash
+    prompt_snapshot_ref: Hash
+    execution_profile_ref: Hash
+    target_tokenizer_profile_refs: dict[Language, Hash]
+    transliteration_profile_ref: Hash
+    validator_profile_ref: Hash
+    policy_snapshot_ref: Hash
+
+
+class TranslationOutput(Model):
+    translation_edition_id: Identity
+    target_language: Language
+    target_text: Annotated[str, Field(min_length=1)]
+    alignment: list[ProposedAlignment]
+    translation_issues: list[TranslationIssue]
+
+
+class TranslationResponse(Model):
+    request_id: Identity
+    text_version_id: Identity
+    target_segment_id: Positive
+    source_token_snapshot_id: Identity
+    outputs: Annotated[list[TranslationOutput], Field(min_length=1)]
+
+
+class ValidationRecord(ArtifactModel):
+    validation_record_id: Identity
+    candidate_ref: Hash
+    operation_id: Identity
+    validator_profile_ref: Hash
+    dependency_refs: list[Hash]
+    result: Literal["pass", "fail"]
+    diagnostics: list[Diagnostic]
+    created_at: str
+
+
+class PairRevision(ArtifactModel):
+    pair_revision_id: Identity
+    project_id: Identity
+    translation_edition_id: Identity
+    target_language: Language
+    source_edition_id: Identity
+    text_version_id: Identity
+    segment_id: Positive
+    manifest_hash: Hash
+    source_sha256: Hash
+    revision: Positive
+    parent_revision: Offset
+    origin: Literal["ai", "human", "accepted_suggestion", "memory_reuse"]
+    change_record_ref: Hash
+    request_id: Identity | None
+    attempt_id: Identity | None
+    source_token_snapshot_id: Identity
+    target_token_snapshot_id: Identity
+    target_text: str
+    alignment: list[AlignmentGroup]
+    translation_issues: list[TranslationIssue]
+    policy_snapshot_ref: Hash
+    validation_record_id: Identity
+    created_at: str
+
+
+class Mark(Model):
+    start: Offset
+    end: Offset
+    kind: Literal["bold", "italic", "link"]
+    href: str | None = None
+
+
+class DraftSave(Model):
+    client_id: Identity
+    operation_id: Identity
+    expected_sequence: Offset
+    expected_parent_revision: Offset
+    text: str
+    source_token_snapshot_id: Identity | None = None
+    alignment: list[AlignmentGroup] | None = None
+    marks: list[Mark] = Field(default_factory=list)
+    origin: Literal["human", "accepted_suggestion", "memory_reuse"] = "human"
+    provenance_ref: Hash | None = None
+
+
+class Proposal(ArtifactModel):
+    proposal_id: Identity
+    request_id: Identity | None
+    attempt_id: Identity | None
+    project_id: Identity
+    translation_edition_id: Identity
+    text_version_id: Identity
+    segment_id: Positive
+    base_revision: Offset
+    base_draft_sequence: Offset
+    base_text_sha256: Hash
+    target_field: Literal["target_text"] = "target_text"
+    start: Offset
+    end: Offset
+    old_text: str
+    new_text: str
+    reason: str
+    policy_snapshot_ref: Hash
+    source_token_snapshot_id: Identity | None = None
+    proposed_alignment: list[AlignmentGroup] | None = None
+    created_at: str
+
+
+class ReviewFinding(Model):
+    code: str
+    note: str
+    source_token_ids: list[Positive]
+    target_spans: list[Span]
+    suggestion: str | None
+
+
+class ReviewResponse(Model):
+    outcome: Literal["pass", "changes_requested", "uncertain"]
+    findings: list[ReviewFinding]
+
+
+class ReviewEvent(ArtifactModel):
+    review_event_id: Identity
+    pair_revision_id: Identity
+    revision_sha256: Hash
+    review_sequence: Positive
+    reviewer_kind: Literal["human", "ai"]
+    reviewer_id: Identity
+    rubric_profile_ref: Hash
+    outcome: Literal["pass", "changes_requested", "uncertain"]
+    findings: list[ReviewFinding]
+    execution_ref: Hash | None
+    created_at: str
+
+
+class ReadyInput(Model):
+    revision: Positive
+    acknowledge_findings: bool = False
+    ready: bool = True
+
+
+class Reference(Model):
+    title: str
+    author: str = ""
+    url: str = ""
+    locator: str = ""
+    passage: str = ""
+
+
+class Variant(Model):
+    witness: str
+    reading: str
+    locator: str = ""
+
+
+class AnnotationInput(Model):
+    anchor_side: Literal["source", "target"] = "source"
+    draft_sequence: Offset | None = None
+    type: Literal["research", "editorial", "pedurma"]
+    body: str
+    text_version_id: Identity | None = None
+    segment_id: Positive | None = None
+    translation_edition_id: Identity | None = None
+    revision: Offset | None = None
+    start: Offset | None = None
+    end: Offset | None = None
+    anchor_text: str = ""
+    reference: Reference | None = None
+    tags: list[str] = Field(default_factory=list)
+    lemma: str = ""
+    original_marker: str = ""
+    raw_apparatus: str = ""
+    variants: list[Variant] = Field(default_factory=list)
+    parent_annotation_id: Identity | None = None
+    state: Literal["open", "resolved"] = "open"
+
+
+class GlossaryEntry(Model):
+    entry_id: Identity
+    headword: Annotated[str, Field(min_length=1)]
+    aliases: list[str] = Field(default_factory=list)
+    language: Language = "en"
+    preferred: Annotated[str, Field(min_length=1)]
+    allowed: list[str] = Field(default_factory=list)
+    discouraged: list[str] = Field(default_factory=list)
+    definition: str = ""
+    context: str = ""
+    rationale: str = ""
+    references: list[Reference] = Field(default_factory=list)
+    phonetic: str = ""
+    mandatory: bool = True
+    active: bool = True
+
+
+class Guidelines(Model):
+    translation: str = ""
+    terminology: str = ""
+    style: str = ""
+    context: str = ""
+
+
+class PolicyInput(Model):
+    name: str
+    scope: Literal["global", "project", "edition"]
+    scope_id: Identity | None = None
+    expected_revision: Offset = 0
+    entries: list[GlossaryEntry] = Field(default_factory=list)
+    guidelines: Guidelines = Field(default_factory=Guidelines)
+    active: bool = True
+
+
+class ProjectCreate(Model):
+    title: str = ""
+    text: str | None = None
+    url: str | None = None
+    author: str = ""
+    target_language: Language = "en"
+
+
+class EditionCreate(Model):
+    name: Annotated[str, Field(min_length=1)]
+    language: Language = "en"
+    purpose: Literal["close", "readable", "custom"] = "custom"
+    source_edition_id: Identity
+    text_version_id: Identity
+    parent_edition_id: Identity | None = None
+
+
+class ResearchInput(Model):
+    operation: Literal["keyword", "suggest", "lookup", "examples", "grammar", "realign"]
+    edition_id: Identity
+    segment_id: Positive
+    selected_text: str
+    side: Literal["source", "target"] = "source"
+    start: Offset
+    end: Offset
+    draft_sequence: Offset
+
+
+class ExecutionProfile(ArtifactModel):
+    transport: Literal["cli"] = "cli"
+    executable: str = "codex"
+    model: Literal["gpt-6-astra"] = "gpt-6-astra"
+    reasoning: Literal["xhigh"] = "xhigh"
+    timeout_seconds: Annotated[int, Field(ge=30, le=7200)] = 900
+    retry_limit: Annotated[int, Field(ge=0, le=5)] = 2
+    output_reserve_tokens: Annotated[int, Field(ge=4096, le=131072)] = 32768
+    enabled: bool = True
+
+
+class Project(ArtifactModel):
+    project_id: Identity
+    title: str
+    author: str = ""
+    description: str = ""
+    source_language: Literal["bo"] = "bo"
+    original_import_id: Identity
+    selected_source_edition_id: Identity
+    archived: bool = False
+    created_at: str
+    updated_at: str
+
+
+class SourceEdition(ArtifactModel):
+    source_edition_id: Identity
+    project_id: Identity
+    name: str
+    parent_source_edition_id: Identity | None
+    base_text_version_id: Identity
+    active_text_version_id: Identity
+    is_original: bool
+    archived: bool = False
+    created_at: str
+
+
+class LanguageVersion(ArtifactModel):
+    language_version_id: Identity
+    project_id: Identity
+    language: Language
+    display_name: str
+    created_at: str
+
+
+class TranslationEdition(ArtifactModel):
+    translation_edition_id: Identity
+    project_id: Identity
+    language_version_id: Identity
+    target_language: Language
+    source_edition_id: Identity
+    text_version_id: Identity
+    name: str
+    purpose: Literal["close", "readable", "custom"]
+    parent_edition_id: Identity | None
+    archived: bool = False
+    created_at: str
+
+
+class Draft(ArtifactModel):
+    project_id: Identity
+    translation_edition_id: Identity
+    text_version_id: Identity
+    segment_id: Positive
+    client_id: Identity
+    sequence: Positive
+    base_revision: Offset
+    text: str
+    text_sha256: Hash
+    source_token_snapshot_id: Identity | None
+    alignment: list[AlignmentGroup] | None
+    alignment_valid: bool
+    diagnostics: list[Diagnostic]
+    marks: list[Mark]
+    origin: Literal["human", "accepted_suggestion", "memory_reuse"]
+    provenance_ref: Hash | None
+    updated_at: str
+
+
+class ImportRecord(ArtifactModel):
+    import_id: Identity
+    kind: Literal["paste", "lotsawa", "source_edit"]
+    supplied_url: str | None
+    final_url: str | None
+    retrieved_at: str
+    content_type: str
+    original_response_ref: Hash
+    extractor_profile_ref: Hash
+    extraction_manifest_ref: Hash
+    source_artifact_id: Identity
+    title: str
+    author: str
+    notes: list[dict]
+    diagnostics: list[Diagnostic]
+
+
+class ChangeRecord(ArtifactModel):
+    change_id: Identity
+    idempotency_key: Identity
+    actor: str
+    kind: str
+    before_ref: Hash | None
+    after_ref: Hash
+    lineage_ref: Hash | None
+    expected_parent_revision: Offset
+    expected_draft_sequence: Offset
+    created_at: str
+
+
+class ExecutionRecord(ArtifactModel):
+    attempt_id: Identity
+    request_id: Identity
+    operation: str
+    transport: Literal["cli", "fixture"]
+    execution_profile_ref: Hash
+    prompt_ref: Hash
+    response_schema_ref: Hash
+    stdout_ref: Hash
+    stderr_ref: Hash
+    response_ref: Hash | None
+    command: list[str]
+    requested_model: str
+    requested_reasoning: str
+    effective_model: str | None
+    effective_reasoning: str | None
+    context_verified: bool
+    context_evidence: str
+    exit_code: int | None
+    status: Literal["completed", "failed", "cancelled", "interrupted"]
+    started_at: str
+    completed_at: str
+
+
+class DraftCommit(Model):
+    operation_id: Identity
+    expected_sequence: Positive
+    expected_parent_revision: Offset
+    reason: Annotated[str, Field(min_length=1)]
+
+
+class FormattingInput(Model):
+    operation_id: Identity
+    expected_revision: Offset
+    old_formatting: Formatting
+    new_formatting: Formatting
+    reason: Annotated[str, Field(min_length=1)]
+
+
+class ProposalDecision(Model):
+    operation_id: Identity
+    proposal_ids: Annotated[list[Identity], Field(min_length=1)]
+    decision: Literal["accept", "decline"]
+    client_id: Identity
+
+
+class AnnotationSave(Model):
+    operation_id: Identity
+    expected_revision: Offset
+    annotation: AnnotationInput
+
+
+class SourceDerive(Model):
+    operation_id: Identity
+    expected_version: Positive
+    text: str
+    name: Annotated[str, Field(min_length=1)]
+    reason: Annotated[str, Field(min_length=1)]
+    proposals: list[SegmentProposal] | None = None
+
+
+class ProjectUpdate(Model):
+    expected_version: Positive
+    title: Annotated[str, Field(min_length=1)]
+    author: str
+    description: str
+    archived: bool
+    selected_source_edition_id: Identity
+
+
+class SettingSave(Model):
+    expected_version: Offset
+    data: dict | list

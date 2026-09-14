@@ -1,0 +1,27 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "translation": {
+      "default": "",
+      "title": "Translation",
+      "type": "string"
+    },
+    "terminology": {
+      "default": "",
+      "title": "Terminology",
+      "type": "string"
+    },
+    "style": {
+      "default": "",
+      "title": "Style",
+      "type": "string"
+    },
+    "context": {
+      "default": "",
+      "title": "Context",
+      "type": "string"
+    }
+  },
+  "title": "Guidelines",
+  "type": "object"
+}
