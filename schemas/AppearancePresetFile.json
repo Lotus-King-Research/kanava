@@ -1,0 +1,45 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "kind": {
+      "const": "kanava-appearance-preset",
+      "default": "kanava-appearance-preset",
+      "title": "Kind",
+      "type": "string"
+    },
+    "name": {
+      "maxLength": 120,
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    },
+    "purpose": {
+      "enum": [
+        "all",
+        "editor",
+        "reader",
+        "publication"
+      ],
+      "title": "Purpose",
+      "type": "string"
+    },
+    "preferences": {
+      "additionalProperties": true,
+      "title": "Preferences",
+      "type": "object"
+    }
+  },
+  "required": [
+    "name",
+    "purpose",
+    "preferences"
+  ],
+  "title": "AppearancePresetFile",
+  "type": "object"
+}

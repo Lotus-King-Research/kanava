@@ -52,6 +52,23 @@ if __name__ == '__main__':
         app = create_app(Path(temp) / "library", enable_workers=False, allowed_origins=['http://127.0.0.1:8754'])
         seed(app.state.services)
 
+        @app.post('/__test/appearance/project')
+        def create_appearance_fixture():
+            s = app.state.services
+            p = s.projects.create(ProjectCreate(title='Appearance acceptance fixture', text='\n\n'.join(['ཆོས་ཀྱི་དབྱིངས།'] * 30)), 'appearance-fixture')
+            with s.workspace.repo.transaction() as db:
+                ref = s.workspace.repo.artifact(db, {'schema_version': 1, 'actor': 'appearance browser fixture'})
+            version = p['source_edition']['active_text_version_id']
+            if not s.workspace.repo.path.exists():
+                raise RuntimeError('Fixture database unavailable')
+            with s.workspace.repo.connection() as db:
+                segmented = db.execute('SELECT 1 FROM manifests WHERE text_version_id=?', (version,)).fetchone()
+            if not segmented:
+                s.projects.segment(version, [SegmentProposal(text='ཆོས་ཀྱི་དབྱིངས།', type='prose', formatting='body', list_item_id=None, boundary_uncertain=False, boundary_reason=None)] * 30, ref)
+                for segment in range(1,31):
+                    s.projects.tokenize(version, segment, ['ཆོས་','ཀྱི་','དབྱིངས','།'],ref)
+            return p
+
         @app.post('/__test/backups/run')
         def run_backup_fixture():
             return {'ran': app.state.services.backups.run_next()}

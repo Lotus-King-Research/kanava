@@ -6,7 +6,7 @@ The goal is the complete application described in SPEC.md. This ledger tracks ev
 | --- | --- | --- |
 | Strict schemas, Unicode/partition/alignment contracts | In progress | Typed contracts and exported JSON schemas; exact UTF-8/scalar/partition/ownership fixtures pass. Complete linguistic fixture corpus still pending. |
 | Immutable transactional storage, atomic revisions, concurrency | In progress | Immutable SQLite history; atomic two-edition acceptance, idempotency and concurrent-writer tests pass. Atomic crash/checkpoint reconciliation and actual subprocess-parent-death recovery tests pass. Backup graph/source/token/alignment audit and portable restore now pass; remaining publication and extended concurrency gates still apply. |
-| Projects, source editions, language/translation editions, import | In progress | Paste and bounded Lotsawa extraction; exact original bytes; derived source editions and default/extra translation editions. Browser source-branch/import checks pass. The owner’s URL imported through the normal GUI; live segmentation produced 146 exact segments. Sixteen passages completed all machine stages before a controlled pause/restart; all 32 heads and completed executions survived unchanged. The rest of the run remains active. |
+| Projects, source editions, language/translation editions, import | In progress | Paste and bounded Lotsawa extraction; exact original bytes; derived source editions and default/extra translation editions. Browser source-branch/import checks pass. The owner’s URL imported through the normal GUI; live segmentation produced 146 exact segments. Sixteen passages completed all machine stages before a controlled pause/restart; all 32 heads and completed executions survived unchanged. At the next checkpoint, 21 passages had completed and 42 heads survived restart. A recovered network notice was misclassified at passage 22; the CLI validator has been corrected and the same run resumed with 86 completed steps retained. |
 | Durable drafts, exact suggestions, Ready/review | In progress | Durable CAS drafts, local browser recovery copies, exact scalar-range proposal batches, revision history and human Ready. Tests cover conflicts/repeated words/stale results. Browser tests also preserve typing that races suggestion acceptance and explicitly merge saved/local versions. Full undo, formatting-preserving recovery and cross-window gates remain. |
 | Parametric WYSIWYG workbench, alignment, keyboard/IME | In progress | Dark paired editor, inline drafts, editable token mapping, inspector and reader. Render inspected at 1500×1000. Continuous long-document virtualization and full keyboard/IME gates remain. |
 | Glossaries/guidelines, policy impact/versioning | In progress | Versioned collection editor, empty default style, explicit precedence/conflicts, per-passage impact and policy freshness. Full selection/presets/import mapping/history UI remains. |
@@ -15,14 +15,14 @@ The goal is the complete application described in SPEC.md. This ledger tracks ev
 | Astra CLI and resumable pipeline | In progress | ChatGPT login, Astra xhigh catalog preflight and one live tokenization call verified ([evidence](CLI-VERIFICATION.md)); persistent worker with library ownership, schema/log/context checks, bounded retries, pause/resume and retained checkpoints. A process guardian terminates children if the parent dies. Live GUI import, segmentation, tokenization, translation/alignment, KVP and AI review have completed for the first two reference passages; the full reference run remains active. |
 | KVP phonetics | In progress | Vendored MIT-licensed bophono KVP engine/rules pinned to 0c7872d; all resource hashes retained. Source/output coverage, multiword exceptions, explicit unresolved stacks, deterministic reuse, protected human revisions and inspector editing. Full conformance corpus, exception/candidate GUI and inline autosave remain. |
 | Reader and five HTML/DOCX/PDF publication layouts | Pending | Basic reader exists; publication contracts, renderers and verified exports remain. |
-| Backup/restore, preference migration, offline resources | In progress | Bundled fonts/licenses/hashes; global appearance persistence and preserving migration. Dictionary and phonetic resources are retained offline. Consistent automatic/manual archive creation, directory/interval controls, full dependency validation and restore to a new library pass backend/browser and real-library checks. Named preference/preset migration remains. |
+| Backup/restore, preference migration, offline resources | In progress | Bundled fonts/licenses/hashes; global appearance persistence and preserving migration. Dictionary and phonetic resources are retained offline. Consistent automatic/manual archive creation, directory/interval controls, full dependency validation and restore to a new library pass backend/browser and real-library checks. Layered appearance and named presets preserve versioned settings and retired controls. Future schema unit conversions and publication dependencies remain. |
 | Full integration, visual, long-document and recovery gates | Pending | Foundation unit/integration/browser tests pass; full workflow is not yet certified. |
 
 Architecture: Python/FastAPI; SQLite transactions and immutable content-addressed BLOB artifacts; TypeScript/Vite with direct DOM editing/selection; bundled fonts; loopback browser interface. Model execution is a subprocess through Codex CLI, never a model SDK/API. Account credentials stay with Codex.
 
 ## Current verification
 
-Latest run: 125 Python tests and 9 Playwright browser tests passed; TypeScript and the Vite production build passed.
+Latest run: 159 Python tests and 16 Playwright browser tests passed; TypeScript and the Vite production build passed.
 
 - Python tests cover Unicode/source loss, token ownership, schema strictness, frozen boundaries, source editions, atomic generation, concurrent writers, durable drafts, stale/overlapping suggestions, Ready events, policy impact, annotation anchors, local HTTP boundaries and CLI protocol failures.
 - Playwright covers inline save/reload, live and persisted Tibetan typography, source edition creation without original mutation, exact raw import, an initially empty style field, local examples, note pinning, literal memory search, exact research suggestion acceptance, persisted results, and concurrent typing with explicit conflict merge.
@@ -32,7 +32,7 @@ Latest run: 125 Python tests and 9 Playwright browser tests passed; TypeScript a
 ## Known unfinished integrity/UX work
 
 - Reader currently shares paged editor data; publication must query the whole immutable snapshot.
-- Appearance controls currently persist globally; project/publication overrides, named presets, override indicators and exhaustive CSS/output binding checks remain.
+- Appearance preferences now inherit through global → project → editor/reader/publication layers. Named presets, portable imports/exports, override indicators, CAS conflicts, offline recovery, caret/selection/scroll retention and passage heading styles pass tests. Publication renderer bindings, exhaustive extreme settings and large-library responsiveness remain.
 - Conflicting browser drafts have an in-session comparison/merge flow. Rich marks in recovery, complete undo, unreliable-network retries, and full cross-window/IME coverage remain.
 - Selection capture and late responses need extended browser race/IME testing; inline source-token boundary correction and source lineage mapping remain.
 - Connected pipeline/research/phonetics stages still require full reference-run and recovery certification. Exports and performance gates remain required scope.
@@ -62,7 +62,7 @@ See [the machine-readable checkpoint](evidence/live-reference-checkpoint.json) a
 | Notes/editorial/Pedurma | Durable anchors, exact research pinning, unresolved late target notes | Bibliography, witnesses, replies, reattachment and variant application GUI |
 | Human Ready | Explicit human events, no machine Ready | Final policy/readiness integration with publication |
 | Five publication layouts | Basic reader only | Immutable snapshots; HTML/DOCX/PDF/text/Markdown and visual QA |
-| Parametric typography | Shared typed registry, live/persisted source size browser test | Project/print presets, every binding, layout/caret/scroll checks |
+| Parametric typography | 76 shared parameters; global/project/view/print inheritance; named and portable presets; conflict/offline recovery; caret/backwards selection/scroll and heading tests | Publication output bindings; exhaustive extreme settings and long-document reflow |
 | Restart while working | Guardian death/recovery, checkpoint reconciliation, local drafts | Export atomicity and complete rich-draft recovery; the real reference pipeline pause/restart/resume preserved 32 heads and reused 66 completed steps |
 | Portable restore | Automatic/manual backups; immutable graph/source/token/alignment validation; fonts and all 21 dictionary resources restored; GUI round trip with unsaved draft flush; crash/publish/race fixtures | Extend archive dependency coverage as publication/presets are implemented; opening a restored library currently uses the CLI library argument |
 | Long-project responsiveness | Editor currently pages 50 rows | Continuous virtualization, measured 100-project/20,000-segment fixture |
@@ -75,3 +75,11 @@ See [Padma verification](DICTIONARY-VERIFICATION.md) and [pinned resource eviden
 ## Backup and restart verification
 
 See [backup verification](BACKUP-VERIFICATION.md), [real archive evidence](evidence/backup-verification.json), and [live pipeline restart](evidence/live-restart.json). Backup/restore checks are distinct from full product certification. The large dictionary library restored all 40 distinct raw/index objects and identical lookup counts. The reference checkpoint restored 36 accepted heads, all 146 source segments, zero Ready marks, and the interrupted attempt logs; its copied pipeline was paused.
+
+## Appearance verification
+
+See [appearance verification](APPEARANCE-VERIFICATION.md) and [control/test evidence](evidence/appearance.json). These checks establish layered settings, presets and specific editing-selection behaviors; publication rendering and the full long-document acceptance corpus remain required.
+
+## CLI transport recovery
+
+See [the retained event replay](evidence/cli-reconnect-replay.json) and [resume checkpoint](evidence/cli-reconnect-resume.json). Known reconnect and WebSocket-to-HTTPS notices are compatible with successful completion of the same isolated turn. Other errors, multiple turns, tool/compaction events, invalid usage or disagreement between stream and response file still reject the result. Terminal network failures block with a distinct resumable diagnostic.

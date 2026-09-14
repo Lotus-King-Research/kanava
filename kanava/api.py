@@ -16,9 +16,15 @@ from pydantic import ValidationError
 
 from . import __version__, appearance
 from .annotations import Annotations
+from .appearance_settings import AppearanceSettings
 from .backups import MAX_ARCHIVE, Backups, fsync_directory
 from .contracts import (
     AnnotationSave,
+    AppearancePresetApply,
+    AppearancePresetFile,
+    AppearancePresetImport,
+    AppearancePresetSave,
+    AppearanceSave,
     DictionaryCatalogSelection,
     DictionaryInstall,
     DictionaryPreferences,
@@ -75,6 +81,7 @@ class Services:
         self.pipeline = Pipeline(self)
         self.phonetics = self.pipeline.phonetics
         self.backups = Backups(self.workspace)
+        self.appearance = AppearanceSettings(self.workspace)
 
 
 def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=None, enable_workers=True) -> FastAPI:
@@ -191,7 +198,9 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
             for row in rows:
                 head = w.head(db, edition_id, row[0])
                 draft = w.draft(db, edition_id, row[0])
-                result.append({"segment": json.loads(row[1]), "head": head, "draft": draft})
+                segment = json.loads(row[1])
+                formatting, formatting_revision = r.setting(db, edition.text_version_id, f"formatting:{row[0]}", {"formatting": segment["initial_formatting"]})
+                result.append({"segment": segment, "head": head, "draft": draft, "formatting": formatting["formatting"], "formatting_revision": formatting_revision})
             return {"rows": result, "total": total, "next_after": rows[-1][0] if len(rows) == limit else None}
 
     @app.get("/api/editions/{edition_id}/segments/{segment_id}")
@@ -250,6 +259,38 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     def registry():
         return {"schema_version": appearance.VERSION, "parameters": [p.model_dump() for p in appearance.REGISTRY]}
 
+    @app.get('/api/appearance/context')
+    def appearance_context(project_id: str | None = None, view: str = 'editor'):
+        return services.appearance.context(project_id, view)
+
+    @app.put('/api/appearance/preferences')
+    def appearance_save(body: AppearanceSave):
+        return services.appearance.save(body)
+
+    @app.post('/api/appearance/presets')
+    def appearance_create_preset(body: AppearancePresetSave, x_operation_id: str = Header()):
+        return services.appearance.save_preset(body, x_operation_id)
+
+    @app.get('/api/appearance/presets/{preset_id}/export')
+    def appearance_export_preset(preset_id: str):
+        with r.connection() as db:
+            value, _ = r.entity(db, preset_id, kind='appearance_preset')
+            return AppearancePresetFile(name=value['name'], purpose=value['purpose'], preferences=value['preferences']).model_dump()
+
+    @app.post('/api/appearance/presets/import')
+    def appearance_import_preset(body: AppearancePresetImport, x_operation_id: str = Header()):
+        document = body.document
+        request = AppearancePresetSave(name=document.name, purpose=document.purpose, data=document.preferences, project_id=body.project_id)
+        return services.appearance.save_preset(request, x_operation_id)
+
+    @app.put('/api/appearance/presets/{preset_id}')
+    def appearance_update_preset(preset_id: str, body: AppearancePresetSave, x_operation_id: str = Header()):
+        return services.appearance.save_preset(body, x_operation_id, preset_id)
+
+    @app.post('/api/appearance/presets/{preset_id}/apply')
+    def appearance_apply_preset(preset_id: str, body: AppearancePresetApply):
+        return services.appearance.apply_preset(preset_id, body)
+
     @app.get("/api/settings/{scope}/{key}")
     def setting(scope: str, key: str):
         with r.connection() as db:
@@ -291,7 +332,7 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
         if key == "appearance":
             if not isinstance(data, dict):
                 fail("SCHEMA_INVALID", "Appearance preferences must be an object.")
-            data = appearance.migrate(data)
+            return services.appearance.save(AppearanceSave(project_id=None if scope == "global" else scope, layer="global" if scope == "global" else "project", expected_version=body.expected_version, data=data))
         with r.transaction() as db:
             version = r.save_setting(db, scope, key, data, body.expected_version)
             return {"data": data, "version": version}

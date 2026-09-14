@@ -14,7 +14,7 @@ test('inline draft, local persistence, typography controls and exact source bran
   const boSize = page.locator('[data-parameter="bo-size"] input[type="number"]');
   await boSize.fill('29'); await boSize.press('Tab');
   await expect(page.locator('.source-text').first()).toHaveCSS('font-size', '29px');
-  await page.waitForResponse(r => r.url().includes('/settings/global/appearance') && r.request().method() === 'PUT');
+  await page.waitForResponse(r => r.url().includes('/appearance/preferences') && r.request().method() === 'PUT');
   await page.keyboard.press('Escape');
   await expect(page.locator('.inspector')).toBeHidden();
   await page.reload();

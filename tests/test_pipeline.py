@@ -53,7 +53,7 @@ class FixtureCli:
         else:
             raise AssertionError(operation)
         if operation == self.fail_operation:
-            error = {'code': 'RATE_LIMITED', 'message': 'Fixture rate limit'}
+            error = {'code': getattr(self, 'fail_code', 'RATE_LIMITED'), 'message': 'Fixture recoverable failure'}
         with self.s.workspace.repo.transaction() as db:
             r = self.s.workspace.repo
             response_ref = r.artifact(db, result)
@@ -98,12 +98,14 @@ def test_full_automatic_machine_run_never_marks_ready_and_has_attributed_suggest
         assert full['source_text'] == 'བོད་ ཡིག།\n\nབོད་ ཡིག།'
 
 
-def test_blocked_run_retries_with_valid_prerequisites_and_no_duplicate_revisions(queued):
+@pytest.mark.parametrize("failure_code", ["RATE_LIMITED", "NETWORK_UNAVAILABLE"])
+def test_blocked_run_retries_with_valid_prerequisites_and_no_duplicate_revisions(queued, failure_code):
     s, pipeline, fixture, project = queued
     fixture.fail_operation = 'translation'
+    fixture.fail_code = failure_code
     pipeline.run_next()
     assert pipeline.detail(project['job_id'])['run']['state'] == 'blocked'
-    assert pipeline.detail(project['job_id'])['run']['error']['code'] == 'RATE_LIMITED'
+    assert pipeline.detail(project['job_id'])['run']['error']['code'] == failure_code
     assert len([c for c in fixture.calls if c[0] == 'segmentation']) == 1
     fixture.fail_operation = None
     pipeline.control(project['job_id'], 'retry')

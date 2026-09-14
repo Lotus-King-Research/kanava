@@ -1,0 +1,47 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "project_id": {
+      "anyOf": [
+        {
+          "maxLength": 160,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Project Id"
+    },
+    "layer": {
+      "enum": [
+        "global",
+        "project",
+        "editor",
+        "reader",
+        "publication"
+      ],
+      "title": "Layer",
+      "type": "string"
+    },
+    "expected_version": {
+      "minimum": 0,
+      "title": "Expected Version",
+      "type": "integer"
+    },
+    "expected_preset_version": {
+      "minimum": 1,
+      "title": "Expected Preset Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "layer",
+    "expected_version",
+    "expected_preset_version"
+  ],
+  "title": "AppearancePresetApply",
+  "type": "object"
+}

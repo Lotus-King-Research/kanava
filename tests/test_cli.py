@@ -1,5 +1,6 @@
 import json
 import threading
+from pathlib import Path
 
 import pytest
 
@@ -23,6 +24,7 @@ text=json.dumps(response,ensure_ascii=False)
 Path(args[args.index('--output-last-message')+1]).write_text(text)
 print(json.dumps({'type':'thread.started','thread_id':'fixture-thread'}))
 print(json.dumps({'type':'turn.started'}))
+for event in prompt.get('events',[]): print(json.dumps(event))
 if prompt.get('tool'): print(json.dumps({'type':'item.completed','item':{'type':'command_execution','command':'unwanted'}}))
 print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':text}}))
 print(json.dumps({'type':'turn.completed','usage':{'input_tokens':100,'output_tokens':20}}))
@@ -141,3 +143,78 @@ Cli(Workspace(Repository(sys.argv[1]))).execute('crash-request','tokenization',{
 def test_usage_limits_are_distinct_recoverable_failures():
     code, _ = Cli.exit_failure(1, b'{"type":"error","message":"You have hit your usage limit"}', b'')
     assert code == 'RATE_LIMITED'
+
+
+BUDGET = {'input_upper_bound': 45618, 'effective_context_window': 258400}
+
+
+def reconnect_events():
+    # Transport notices copied from a retained live Astra run; thread/message replaced by fixtures.
+    return [json.loads(line) for line in Path('tests/fixtures/cli-reconnected.jsonl').read_text().splitlines()]
+
+
+def inspect(events, budget=None):
+    return Cli.inspect_events('\n'.join(json.dumps(event) for event in events).encode(), budget or BUDGET)
+
+
+def test_reconnected_same_turn_is_verified_with_retained_transport_evidence(work, cli_process):
+    events = reconnect_events()
+    result = inspect(events)
+    assert len(result['transport_notices']) == 8
+    assert result['usage']['input_tokens'] == 25054
+    result = Cli(work[0]).execute('reconnect', 'tokenization', {'events': events[2:-2]}, TokenizationResponse,
+                                 ExecutionProfile(), preflight=cli_process)
+    assert result.execution.status == 'completed' and result.execution.context_verified
+    assert result.value.tokens == ['བོད་', 'ཡིག', '།']
+    assert '8 retained transport notices' in result.execution.context_evidence
+    with work[0].repo.connection() as db:
+        assert b'Falling back from WebSockets' in work[0].repo.content(db, result.execution.stdout_ref)
+
+
+@pytest.mark.parametrize('event,code', [
+    ({'type': 'turn.failed', 'error': {'message': 'You have hit your usage limit'}}, 'RATE_LIMITED'),
+    ({'type': 'turn.failed', 'error': {'message': 'stream disconnected before completion'}}, 'NETWORK_UNAVAILABLE'),
+    ({'type': 'error', 'message': 'Unknown internal error'}, 'EXECUTION_FAILED'),
+    ({'type': 'error', 'message': 'Reconnecting... invented notice'}, 'EXECUTION_FAILED'),
+    ({'type': 'item.completed', 'item': {'type': 'error', 'message': 'Unknown fallback'}}, 'CONTEXT_UNVERIFIED'),
+    ({'type': 'item.completed', 'item': {'type': 'command_execution'}}, 'CONTEXT_UNVERIFIED'),
+    ({'type': 'item.completed', 'item': {'type': 'compaction'}}, 'CONTEXT_UNVERIFIED'),
+])
+def test_transport_recovery_does_not_allow_other_errors_or_tools(work, cli_process, event, code):
+    result = Cli(work[0]).execute('invalid-reconnect', 'tokenization', {'events': [*reconnect_events()[2:-2], event]},
+                                 TokenizationResponse, ExecutionProfile(), preflight=cli_process)
+    assert result.execution.exit_code == 0  # A successful process exit is insufficient.
+    assert result.execution.status == 'failed' and not result.execution.context_verified
+    assert result.value is None and result.error['code'] == code
+    with work[0].repo.connection() as db:
+        assert work[0].repo.content(db, result.execution.stdout_ref)
+        assert work[0].repo.content(db, result.execution.response_ref)
+
+
+@pytest.mark.parametrize('mutation', [
+    lambda e: e[:2] + [e[0]] + e[2:],
+    lambda e: e[:2] + [e[1]] + e[2:],
+    lambda e: e[:1] + e[2:],
+    lambda e: e + [e[-2]],
+    lambda e: e + [e[-1]],
+    lambda e: e[:-1],
+    lambda e: e[:-1] + [{'type': 'turn.completed', 'usage': None}],
+    lambda e: e[:-1] + [{'type': 'turn.completed', 'usage': {'input_tokens': True, 'output_tokens': 2}}],
+    lambda e: e[:-1] + [{'type': 'turn.completed', 'usage': {'input_tokens': 999999, 'output_tokens': 2}}],
+    lambda e: e[:2] + [None] + e[2:],
+    lambda e: e[:2] + [{'type': 'item.completed', 'item': None}] + e[2:],
+    lambda e: e[:2] + [{'type': 'item.completed', 'item': {'type': []}}] + e[2:],
+    lambda e: e[:2] + [{'type': 'item.completed', 'item': {'type': 'agent_message', 'text': None}}] + e[2:],
+])
+def test_reconnect_still_requires_a_complete_single_turn_and_valid_protocol(mutation):
+    with pytest.raises(KanavaError):
+        inspect(mutation(reconnect_events()))
+
+
+def test_reconnect_context_usage_bound_and_failure_priority():
+    with pytest.raises(KanavaError) as exc:
+        inspect(reconnect_events(), {'input_upper_bound': 45618, 'effective_context_window': 26000})
+    assert exc.value.code == 'CONTEXT_UNVERIFIED'
+    code, _ = Cli.exit_failure(1, b'{"type":"error","message":"stream disconnected: context_length_exceeded"}', b'')
+    assert code == 'CONTEXT_TOO_LARGE'
+    assert Cli.exit_failure(1, b'null\n[]', b'')[0] == 'EXECUTION_FAILED'

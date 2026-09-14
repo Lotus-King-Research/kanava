@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -21,7 +22,16 @@ from .integrity import digest, json_bytes
 from .storage import identity, now
 
 HARNESS_RESERVE_TOKENS = 16384
-_ALLOWED_EVENTS = {"thread.started", "turn.started", "turn.completed", "item.started", "item.updated", "item.completed"}
+_ALLOWED_EVENTS = {"thread.started", "turn.started", "turn.completed", "turn.failed", "error", "item.started", "item.updated", "item.completed"}
+# Codex emits these transport notifications as errors even when the same turn eventually succeeds.
+# Keep the allowlist narrow: an arbitrary error or warning is not proof of successful recovery.
+_RECONNECT_NOTICE = re.compile(
+    r"Reconnecting\.\.\. (?:[1-9][0-9]*/[1-9][0-9]* \(stream disconnected before completion: [^\r\n]+\)"
+    r"|waiting for network \(Connection failed: error sending request[^\r\n]*\))"
+)
+_TRANSPORT_FALLBACK = re.compile(
+    r"Falling back from WebSockets to HTTPS transport\. stream disconnected before completion: [^\r\n]+"
+)
 _ALLOWED_ITEMS = {"agent_message", "reasoning", "todo_list"}
 
 
@@ -97,31 +107,66 @@ class Cli:
             events = [json.loads(line) for line in raw.decode("utf-8", "strict").splitlines() if line.strip()]
         except (UnicodeError, ValueError):
             fail("EXECUTION_INCOMPLETE", "Codex stdout was not complete UTF-8 JSONL.")
-        if not events or events[0].get("type") != "thread.started":
+        if any(not isinstance(event, dict) for event in events):
+            fail("EXECUTION_INCOMPLETE", "Every CLI event must be a JSON object.")
+        if not events or events[0].get("type") != "thread.started" or not isinstance(events[0].get("thread_id"), str) or not events[0]["thread_id"]:
             fail("CONTEXT_UNVERIFIED", "The execution did not establish a new isolated CLI thread.")
-        completed, messages = [], []
-        for event in events:
+        completed, messages, notices = [], [], []
+        started = False
+        for index, event in enumerate(events):
             kind = event.get("type")
-            if kind not in _ALLOWED_EVENTS:
+            if not isinstance(kind, str) or kind not in _ALLOWED_EVENTS:
                 fail("CONTEXT_UNVERIFIED", f"Unexpected CLI event '{kind}'; the one-shot context contract could not be verified.")
+            if completed:
+                fail("CONTEXT_UNVERIFIED", "The CLI emitted events after completing the isolated turn.")
+            if kind == "thread.started":
+                if index != 0:
+                    fail("CONTEXT_UNVERIFIED", "A text-only request must use exactly one isolated CLI thread.")
+                continue
+            if kind == "turn.started":
+                if started:
+                    fail("CONTEXT_UNVERIFIED", "A text-only request must start exactly one CLI turn.")
+                started = True
+                continue
+            if not started:
+                fail("CONTEXT_UNVERIFIED", "The CLI emitted turn events before starting its isolated turn.")
+            if kind == "turn.failed":
+                code, message = Cli.exit_failure(0, json_bytes(event), b"")
+                fail(code, message)
+            if kind == "error":
+                message = event.get("message")
+                if not isinstance(message, str) or not _RECONNECT_NOTICE.fullmatch(message):
+                    code, detail = Cli.exit_failure(0, json_bytes(event), b"")
+                    fail(code, detail)
+                notices.append(message)
             if kind == "turn.completed":
                 completed.append(event)
             if kind.startswith("item."):
                 item = event.get("item", {})
-                if item.get("type") not in _ALLOWED_ITEMS:
-                    fail("CONTEXT_UNVERIFIED", "The model attempted a tool operation or compaction during a text-only request.")
+                if not isinstance(item, dict):
+                    fail("EXECUTION_INCOMPLETE", "The CLI emitted a malformed item.")
+                if item.get("type") == "error" and kind == "item.completed" and isinstance(item.get("message"), str) and _TRANSPORT_FALLBACK.fullmatch(item["message"]):
+                    notices.append(item["message"])
+                    continue
+                if not isinstance(item.get("type"), str) or item["type"] not in _ALLOWED_ITEMS:
+                    fail("CONTEXT_UNVERIFIED", "The model attempted an unsupported operation or compaction during a text-only request.")
                 if item.get("type") == "agent_message" and kind == "item.completed":
-                    messages.append(item.get("text", ""))
+                    if not isinstance(item.get("text"), str):
+                        fail("EXECUTION_INCOMPLETE", "The CLI emitted a malformed model message.")
+                    messages.append(item["text"])
         if len(completed) != 1:
             fail("EXECUTION_INCOMPLETE", "A text-only request must complete exactly one CLI turn.")
         usage = completed[0].get("usage", {})
+        if not isinstance(usage, dict):
+            fail("CONTEXT_UNVERIFIED", "The completed CLI turn did not report verifiable usage.")
         input_tokens, output_tokens = usage.get("input_tokens"), usage.get("output_tokens")
-        if not isinstance(input_tokens, int) or not isinstance(output_tokens, int) or input_tokens <= 0 or output_tokens <= 0:
+        if type(input_tokens) is not int or type(output_tokens) is not int or input_tokens <= 0 or output_tokens <= 0:
             fail("CONTEXT_UNVERIFIED", "The completed CLI turn did not report verifiable input/output usage.")
         if input_tokens > budget["input_upper_bound"] or input_tokens + output_tokens > budget["effective_context_window"]:
             fail("CONTEXT_UNVERIFIED", "Reported CLI usage exceeds the retained context bound.")
-        return {"usage": usage, "messages": messages, "events": len(events),
-                "context_evidence": "New one-shot thread; bounded whole-source prompt; no tools/compaction events; reported input/output fit the retained context budget."}
+        return {"usage": usage, "messages": messages, "events": len(events), "transport_notices": notices,
+                "context_evidence": "New one-shot thread; bounded whole-source prompt; no tools/compaction events; reported input/output fit the retained context budget."
+                + (f" {len(notices)} retained transport notices preceded successful completion of that same turn." if notices else "")}
 
     @staticmethod
     def exit_failure(exit_code: int, stdout: bytes, stderr: bytes):
@@ -129,7 +174,7 @@ class Cli:
         for line in stdout.decode("utf-8", "replace").splitlines():
             try:
                 event = json.loads(line)
-                if event.get("type") in {"error", "turn.failed"}:
+                if isinstance(event, dict) and event.get("type") in {"error", "turn.failed"}:
                     messages.append(json.dumps(event, ensure_ascii=False))
             except ValueError:
                 pass
@@ -139,11 +184,12 @@ class Cli:
             (("authentication", "unauthorized", "not logged in", "token expired"), "AUTHENTICATION_REQUIRED", "Codex authentication needs attention. Sign in through Codex CLI, then resume this run."),
             (("model_not_found", "model is not supported", "model is unavailable"), "MODEL_UNAVAILABLE", "The requested Astra model is unavailable to this CLI account. No fallback model was used."),
             (("context_length_exceeded", "maximum context length", "context window exceeded"), "CONTEXT_TOO_LARGE", "Codex rejected the complete context. No source was shortened."),
+            (("failed to lookup address information", "waiting for network", "stream disconnected", "error sending request"), "NETWORK_UNAVAILABLE", "Codex could not complete its network connection. Resume this run when the connection is available."),
         ]
         for markers, code, message in cases:
             if any(marker in detail for marker in markers):
                 return code, message
-        return "EXECUTION_FAILED", f"Codex CLI exited with status {exit_code}. Execution logs are retained."
+        return "EXECUTION_FAILED", (f"Codex CLI exited with status {exit_code}." if exit_code else "Codex CLI reported an unverified error during the turn.") + " Execution logs are retained."
 
     @staticmethod
     def stop(process: subprocess.Popen):

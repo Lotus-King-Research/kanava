@@ -21,7 +21,7 @@ class Parameter(BaseModel):
     maximum: float | int | None = None
     step: float | int | None = None
     options: list[str] | None = None
-    scope: list[str] = ["global", "project", "publication"]
+    scope: list[str] = ["global", "project", "editor", "reader", "publication"]
     css: str
     rule: str = "global → project → view/publication override"
 
@@ -114,7 +114,9 @@ DEFAULTS = {p.key: p.default for p in REGISTRY}
 VERSION = 1
 
 
-def validate(values: dict, partial=True):
+def validate(values: dict, partial=True, *, check_layout=True):
+    if not isinstance(values, dict):
+        fail("SCHEMA_INVALID", "Appearance values must be an object.")
     unknown = set(values) - INDEX.keys()
     if unknown:
         fail("SCHEMA_INVALID", "Unknown appearance parameters: " + ", ".join(sorted(unknown)))
@@ -131,22 +133,24 @@ def validate(values: dict, partial=True):
             fail("SCHEMA_INVALID", f"{parameter.label} is not an available option.")
         result[key] = value
     effective = {**DEFAULTS, **result}
-    if effective["margin-left"] + effective["margin-right"] >= effective["paper-width"] - 30:
+    if check_layout and effective["margin-left"] + effective["margin-right"] >= effective["paper-width"] - 30:
         fail("SCHEMA_INVALID", "Publication side margins leave too little space for text.")
-    if effective["margin-top"] + effective["margin-bottom"] >= effective["paper-height"] - 50:
+    if check_layout and effective["margin-top"] + effective["margin-bottom"] >= effective["paper-height"] - 50:
         fail("SCHEMA_INVALID", "Publication top/bottom margins leave too little space for text.")
     return result
 
 
-def migrate(document: dict):
-    version = document.get("schema_version", 1)
-    if version > VERSION:
-        fail("SCHEMA_INVALID", "These appearance preferences use a newer schema.")
-    values = document.get("values", {})
-    preserved, retired = {}, {}
-    for key, value in values.items():
-        if key not in INDEX:
-            retired[key] = value
-        else:
-            preserved[key] = validate({key: value})[key]
-    return {"schema_version": VERSION, "values": preserved, "retired_values": {**document.get("retired_values", {}), **retired}}
+def migrate(document: dict, *, check_layout=True):
+    if not isinstance(document, dict) or set(document) - {'schema_version', 'values', 'retired_values'}:
+        fail('SCHEMA_INVALID', 'Appearance preferences must contain only a schema version, values and retired values.')
+    version = document.get('schema_version', 1)
+    if type(version) is not int or version != VERSION:
+        fail('SCHEMA_INVALID', 'These appearance preferences require a supported schema.')
+    values, retired = document.get('values', {}), document.get('retired_values', {})
+    if not isinstance(values, dict) or not isinstance(retired, dict):
+        fail('SCHEMA_INVALID', 'Appearance values and retired values must be objects.')
+    preserved = {key: value for key, value in values.items() if key in INDEX}
+    retired = {**retired, **{key: value for key, value in values.items() if key not in INDEX}}
+    # Values from retired controls remain round-trippable instead of being
+    # silently lost when the available registry changes.
+    return {'schema_version': VERSION, 'values': validate(preserved, check_layout=check_layout), 'retired_values': retired}

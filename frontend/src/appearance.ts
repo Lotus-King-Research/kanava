@@ -1,40 +1,184 @@
-import {api, button, el, field, input, report, select} from './client';
+import {api, ApiError, button, dialog, el, field, input, notify, report, select} from './client';
 import type {Parameter, Preferences, Settings, Values} from './types';
+
+type Layer = 'global' | 'project' | 'editor' | 'reader' | 'publication';
+type View = 'editor' | 'reader' | 'publication';
+type LayerData = Settings<Preferences> & {scope: string; layer: Layer; record_ref: string | null};
+type Preset = {preset_id: string; project_id: string | null; name: string; purpose: 'all' | View; preferences: Preferences; archived: boolean; entity_version: number};
+type Context = {library_id: string; project_id: string | null; view: View; layers: Partial<Record<Layer, LayerData>>; presets: Preset[]};
+const names: Record<Layer | 'default', string> = {global: 'Global', project: 'This project', editor: 'Editor', reader: 'Reader', publication: 'Publication', default: 'Default'};
 
 export class Appearance {
   parameters: Parameter[] = []; values: Values = {}; private version = 0; private saved: Preferences = {schema_version: 1, values: {}};
-  private timer?: number; private saveFlight: Promise<void> | null = null; private dirty = false;
+  private timer?: number; private saveFlight: Promise<void> | null = null; private dirty = false; private touched = new Set<string>(); private conflict = false;
+  private context!: Context; private editing: Layer = 'global'; private sequence = 0; private panelNode: HTMLElement | null = null;
+  private statusNode = el('p', 'muted'); private message = 'Saved'; private preview = el('div'); private selectedPreset = '';
+  private bookmark: Range | null = null; private backward = false; private scrollRevision = 0;
+  get pending() { return this.dirty; }
   async load() {
-    const [registry, setting] = await Promise.all([api<{parameters: Parameter[]}>('/appearance/registry'), api<Settings<Preferences>>('/settings/global/appearance')]);
-    this.parameters = registry.parameters; this.saved = {...setting.data, schema_version: setting.data.schema_version ?? 1, values: setting.data.values ?? {}}; this.version = setting.version; this.values = {...this.saved.values}; this.apply();
+    const [registry, context] = await Promise.all([api<{parameters: Parameter[]}>('/appearance/registry'), api<Context>('/appearance/context')]);
+    this.parameters = registry.parameters; this.install(context); this.apply();
+    document.addEventListener('selectionchange', () => { const selection = getSelection(); const node = selection?.anchorNode?.parentElement?.closest('[data-side]'); if (node && selection?.rangeCount) { this.bookmark = selection.getRangeAt(0).cloneRange(); this.backward = !selection.isCollapsed && selection.anchorNode === this.bookmark.endContainer && selection.anchorOffset === this.bookmark.endOffset; } });
+    for (const type of ['wheel', 'touchmove']) document.addEventListener(type, () => { this.scrollRevision++; }, {passive: true});
+    document.addEventListener('keydown', event => { if (['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown'].includes(event.key)) this.scrollRevision++; });
   }
-  effective(key: string): string | number { return this.values[key] ?? this.parameters.find(p => p.key === key)!.default; }
+  async setContext(projectId: string | null, view: View) {
+    const sequence = ++this.sequence; await this.save().catch(report);
+    const context = await api<Context>('/appearance/context?' + new URLSearchParams({...(projectId ? {project_id: projectId} : {}), view}));
+    if (sequence !== this.sequence) return;
+    this.install(context); this.apply(); if (this.panelNode?.isConnected) this.panel(this.panelNode);
+  }
+  private install(context: Context) {
+    this.context = context; const remembered = localStorage.getItem(this.scopeKey()) as Layer | null; if (remembered && context.layers[remembered]) this.editing = remembered; if (!context.layers[this.editing]) this.editing = 'global';
+    const layer = context.layers[this.editing]!; this.version = layer.version; this.saved = layer.data; this.values = {...layer.data.values}; this.dirty = false; this.touched.clear(); this.conflict = false; this.message = 'Saved';
+    const raw = localStorage.getItem(this.cacheKey());
+    if (raw) {
+      try {
+        const pending = JSON.parse(raw) as {version: number; data: Preferences; touched: string[]};
+        if (!pending.data?.values || !Object.entries(pending.data.values).every(([key, value]) => this.valid(key, value))) throw new Error('Invalid saved appearance values.');
+        this.values = {...pending.data.values}; this.saved = pending.data; this.touched = new Set(pending.touched); this.dirty = true; this.conflict = pending.version !== layer.version;
+        this.message = this.conflict ? 'Recovered local changes conflict with saved settings. Compare before applying.' : 'Recovered local appearance changes.';
+        if (!this.conflict) this.schedule();
+      } catch { this.message = 'A local recovery copy could not be applied. It remains in browser storage.'; }
+    }
+  }
+  private valid(key: string, value: string | number) {
+    const p = this.parameters.find(p => p.key === key); if (!p) return false;
+    return p.type === 'number' ? typeof value === 'number' && Number.isFinite(value) && value >= p.minimum && value <= p.maximum : p.type === 'select' ? p.options!.includes(String(value)) : typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
+  }
+  private scopeKey() { return `kanava-appearance-scope:${this.context.library_id}:${this.context.project_id ?? 'global'}`; }
+  private cacheKey() { return `kanava-appearance:${this.context.library_id}:${this.context.layers[this.editing]!.scope}`; }
+  private cache() { try { if (this.dirty) localStorage.setItem(this.cacheKey(), JSON.stringify({version: this.version, data: {...this.saved, values: this.values}, touched: [...this.touched]})); else localStorage.removeItem(this.cacheKey()); } catch { this.message = 'Browser recovery storage is unavailable. Keep this window open until settings are saved.'; } }
+  private order(layer: Layer): Layer[] { return layer === 'global' ? ['global'] : layer === 'project' ? ['global', 'project'] : ['global', 'project', layer]; }
+  resolved(layer: Layer = this.context.project_id ? this.context.view : 'global') {
+    const values: Values = Object.fromEntries(this.parameters.map(p => [p.key, p.default])); const origins: Record<string, string> = Object.fromEntries(this.parameters.map(p => [p.key, 'default']));
+    for (const key of this.order(layer)) {
+      const source = key === this.editing ? this.values : this.context.layers[key]?.data.values ?? {};
+      Object.assign(values, source); for (const parameter of Object.keys(source)) origins[parameter] = key;
+    }
+    return {values, origins};
+  }
+  effective(key: string): string | number { return this.resolved(this.editing).values[key]; }
+  private css(node: HTMLElement, values: Values) { for (const p of this.parameters) node.style.setProperty(p.css, p.type === 'number' ? values[p.key] + p.unit : String(values[p.key])); }
   apply() {
-    const active = document.querySelector('.segment-row.active') as HTMLElement | null; const top = active?.getBoundingClientRect().top;
-    for (const p of this.parameters) { const value = this.effective(p.key); document.documentElement.style.setProperty(p.css, p.type === 'number' ? value + p.unit : String(value)); }
-    if (active && top !== undefined) requestAnimationFrame(() => { const parent = active.closest('.text-scroll'); if (parent) parent.scrollTop += active.getBoundingClientRect().top - top; });
+    const scroll = document.querySelector<HTMLElement>('.text-scroll'); const bounds = scroll?.getBoundingClientRect();
+    const anchor = bounds ? [...scroll!.querySelectorAll<HTMLElement>('.segment-row')].find(row => row.getBoundingClientRect().bottom > bounds.top) : null;
+    const top = anchor?.getBoundingClientRect().top; const revision = this.scrollRevision; let expectedScroll = scroll?.scrollTop;
+    this.css(document.documentElement, this.resolved().values);
+    const adjust = () => { if (scroll && anchor?.isConnected && top !== undefined && revision === this.scrollRevision && scroll.scrollTop === expectedScroll) { scroll.scrollTop += anchor.getBoundingClientRect().top - top; expectedScroll = scroll.scrollTop; } };
+    requestAnimationFrame(() => { adjust(); void document.fonts.ready.then(adjust); });
+    this.previewApply(); this.state();
   }
+  restoreCaret() {
+    const range = this.bookmark; const surface = range?.startContainer.parentElement?.closest<HTMLElement>('[data-side]');
+    if (!range || !range.startContainer.isConnected || !range.endContainer.isConnected || !surface) return false;
+    if (!surface.hasAttribute('contenteditable')) surface.tabIndex = -1;
+    surface.focus({preventScroll: true}); const selection = getSelection();
+    if (this.backward) selection?.setBaseAndExtent(range.endContainer, range.endOffset, range.startContainer, range.startOffset);
+    else { selection?.removeAllRanges(); selection?.addRange(range); }
+    return true;
+  }
+  private schedule() { clearTimeout(this.timer); this.timer = window.setTimeout(() => void this.save().catch(report), 350); }
   private change(key: string, value: number | string | undefined) {
+    if (value !== undefined && !this.valid(key, value)) return;
     if (value === undefined) delete this.values[key]; else this.values[key] = value;
-    this.apply(); this.dirty = true; clearTimeout(this.timer); this.timer = window.setTimeout(() => void this.save().catch(report), 350);
+    this.touched.add(key); this.dirty = true; this.message = this.conflict ? 'Local changes need comparison with saved settings.' : 'Unsaved changes'; this.cache(); this.apply(); if (!this.conflict) this.schedule();
+  }
+  private replace(values: Values, retired = this.saved.retired_values) {
+    for (const key of new Set([...Object.keys(this.values), ...Object.keys(values)])) if (this.values[key] !== values[key]) this.touched.add(key);
+    this.values = {...values}; this.saved = {...this.saved, retired_values: retired}; this.dirty = true; this.cache(); this.apply();
   }
   async save(): Promise<void> {
     if (this.saveFlight) { await this.saveFlight; if (this.dirty) await this.save(); return; }
-    if (!this.dirty) return; this.dirty = false; const values = {...this.values};
-    this.saveFlight = (async () => { try { const result = await api<Settings<Preferences>>('/settings/global/appearance', 'PUT', {expected_version: this.version, data: {...this.saved, values}}); this.version = result.version; this.saved = result.data; } catch (error) { this.dirty = true; throw error; } finally { this.saveFlight = null; } })();
+    if (!this.dirty) return;
+    if (this.conflict) throw new Error('Compare the local and saved appearance settings before continuing.');
+    this.dirty = false; const data = {...this.saved, values: {...this.values}}; const projectId = this.context.project_id; const layer = this.editing;
+    this.message = 'Saving…'; this.state();
+    this.saveFlight = (async () => {
+      try {
+        const result = await api<Settings<Preferences>>('/appearance/preferences', 'PUT', {project_id: projectId, layer, expected_version: this.version, data});
+        this.version = result.version; this.saved = result.data; this.context.layers[layer] = {...this.context.layers[layer]!, ...result};
+        if (!this.dirty) this.touched.clear(); this.message = this.dirty ? 'Unsaved changes' : 'Saved'; this.cache();
+      } catch (error) { this.dirty = true; this.conflict = error instanceof ApiError && error.code === 'REVISION_CONFLICT'; this.message = error instanceof Error ? error.message : 'Settings were not saved.'; this.cache(); throw error; }
+      finally { this.saveFlight = null; this.state(); }
+    })();
     await this.saveFlight; if (this.dirty) await this.save();
   }
+  private state() {
+    this.statusNode.textContent = this.message; this.statusNode.setAttribute('role', 'status');
+    const resolved = this.resolved(this.editing); const active = this.resolved();
+    for (const row of this.panelNode?.querySelectorAll<HTMLElement>('[data-parameter]') ?? []) {
+      const key = row.dataset.parameter!; const label = row.querySelector('.parameter-origin');
+      if (label) label.textContent = Object.hasOwn(this.values, key) ? `${names[this.editing]} override${active.values[key] !== resolved.values[key] && this.editing !== 'publication' ? ` · current view uses ${active.values[key]}` : ''}` : `Inherited · ${names[resolved.origins[key] as Layer | 'default']}`;
+    }
+    const conflict = this.panelNode?.querySelector<HTMLElement>('.appearance-conflict'); if (conflict) conflict.hidden = !this.conflict;
+  }
+  private async compare() {
+    if (this.saveFlight) await this.saveFlight.catch(() => {});
+    const remote = await api<Context>('/appearance/context?' + new URLSearchParams({...(this.context.project_id ? {project_id: this.context.project_id} : {}), view: this.context.view}));
+    const layer = remote.layers[this.editing]!; const modal = dialog('Compare appearance settings', true); const table = el('table', 'appearance-comparison');
+    const header = el('tr'); for (const title of ['Control', 'Saved', 'Local']) header.append(el('th', '', title)); table.append(header);
+    for (const key of this.touched) { const p = this.parameters.find(p => p.key === key)!; const row = el('tr'); for (const text of [p.label, String(layer.data.values[key] ?? 'Inherited'), String(this.values[key] ?? 'Inherited')]) row.append(el('td', '', text)); table.append(row); }
+    const actions = el('div', 'panel-actions');
+    actions.append(button('Use saved values', () => { localStorage.removeItem(this.cacheKey()); this.install(remote); this.apply(); if (this.panelNode) this.panel(this.panelNode); modal.close(); }, 'quiet'), button('Keep my changed controls', async () => {
+      const changed = new Set(this.touched); const local = {...this.values}; const merged = {...layer.data.values}; for (const key of changed) { if (Object.hasOwn(local, key)) merged[key] = local[key]; else delete merged[key]; }
+      localStorage.removeItem(this.cacheKey()); this.install(remote); this.replace(merged, {...layer.data.retired_values, ...this.saved.retired_values}); this.touched = changed; this.conflict = false; await this.save(); this.apply(); if (this.panelNode) this.panel(this.panelNode); modal.close();
+    }, 'primary'));
+    modal.append(el('p', 'muted', 'Keeping your changes preserves saved controls you did not edit.'), table, actions);
+  }
+  private previewApply() { if (this.preview) this.css(this.preview, this.resolved(this.editing).values); }
+  private presetDialog(mode: 'create' | 'rename' | 'duplicate' | 'update', preset?: Preset) {
+    const modal = dialog(mode === 'rename' ? 'Rename appearance preset' : mode === 'update' ? 'Update appearance preset' : 'Save appearance preset');
+    const name = input(preset ? preset.name + (mode === 'duplicate' ? ' copy' : '') : '');
+    const scope = select([{label: 'All projects', value: 'global'}, ...(this.context.project_id ? [{label: 'This project', value: 'project'}] : [])], preset?.project_id || !preset && this.editing !== 'global' ? 'project' : 'global');
+    const purpose = select(['all', 'editor', 'reader', 'publication'].map(value => ({value, label: value === 'all' ? 'All views' : names[value as Layer]})), preset?.purpose ?? (['editor', 'reader', 'publication'].includes(this.editing) ? this.editing : 'all'));
+    if (mode === 'rename' || mode === 'update') scope.disabled = true;
+    modal.append(field('Preset name', name), field('Available in', scope), field('Purpose', purpose), button('Save preset', async () => {
+      await this.save(); const update = mode === 'rename' || mode === 'update';
+      const data = mode === 'rename' || mode === 'duplicate' ? preset!.preferences : {schema_version: 1, values: this.resolved(this.editing).values, retired_values: this.saved.retired_values};
+      const saved = await api<Preset>('/appearance/presets' + (update ? '/' + preset!.preset_id : ''), update ? 'PUT' : 'POST', {name: name.value, project_id: scope.value === 'project' ? this.context.project_id : null, purpose: purpose.value, expected_version: update ? preset!.entity_version : 0, data});
+      this.context.presets = this.context.presets.filter(p => p.preset_id !== saved.preset_id).concat(saved); this.selectedPreset = saved.preset_id; modal.close(); if (this.panelNode) this.panel(this.panelNode); notify('Appearance preset saved.');
+    }, 'primary')); name.focus();
+  }
   panel(container: HTMLElement) {
-    container.replaceChildren(); const intro = el('p', 'muted', 'Global typography and appearance. Changes apply live.'); container.append(intro);
-    const controls = el('div', 'panel-actions'); controls.append(button('Reset all', () => { this.values = {}; this.dirty = true; this.apply(); this.panel(container); return this.save(); }, 'quiet'), button('Export', () => {
-      const url = URL.createObjectURL(new Blob([JSON.stringify({schema_version: 1, values: this.values}, null, 2)], {type: 'application/json'})); const link = el('a'); link.href = url; link.download = 'kanava-appearance.json'; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    this.panelNode = container; container.replaceChildren(); const scopes = Object.keys(this.context.layers) as Layer[];
+    const layer = select(scopes.map(value => ({value, label: names[value]})), this.editing); layer.onchange = () => void (async () => { const target = layer.value as Layer; await this.save(); this.editing = target; localStorage.setItem(this.scopeKey(), target); this.install(this.context); this.apply(); this.panel(container); })().catch(error => { layer.value = this.editing; report(error); });
+    container.append(field('Edit appearance for', layer), el('p', 'muted', 'Global → project → view. Each control shows its inherited value or override. Publication has its own preview.'));
+    this.statusNode = el('p', 'muted'); const compare = button('Compare local and saved settings', () => this.compare(), 'quiet appearance-conflict'); container.append(this.statusNode, compare);
+    this.preview = el('div', 'appearance-preview'); this.preview.append(el('p', 'caption', names[this.editing] + ' preview'), el('p', 'sample-tibetan', 'ཆོས་ཀྱི་དབྱིངས།'), el('p', 'sample-target', 'The expanse of reality.'), el('p', 'sample-phonetic', 'chö kyi ying')); this.preview.querySelector('.sample-tibetan')!.setAttribute('lang', 'bo'); container.append(this.preview);
+    const presetBox = el('details', 'appearance-presets'); presetBox.append(el('summary', '', 'Named presets'));
+    const presets = this.context.presets.filter(p => !p.archived); if (!presets.some(p => p.preset_id === this.selectedPreset)) this.selectedPreset = presets[0]?.preset_id ?? '';
+    const menu = select(presets.map(p => ({value: p.preset_id, label: `${p.name} · ${p.project_id ? 'project' : 'shared'} · ${p.purpose}`})), this.selectedPreset); menu.onchange = () => { this.selectedPreset = menu.value; };
+    const chosen = () => this.context.presets.find(p => p.preset_id === menu.value); const presetActions = el('div', 'panel-actions');
+    presetActions.append(button('Create preset', () => this.presetDialog('create'), 'quiet'), button('Apply preset', async () => {
+      const preset = chosen(); if (!preset) return; await this.save();
+      const result = await api<Settings<Preferences>>(`/appearance/presets/${preset.preset_id}/apply`, 'POST', {project_id: this.context.project_id, layer: this.editing, expected_version: this.version, expected_preset_version: preset.entity_version});
+      this.context.layers[this.editing] = {...this.context.layers[this.editing]!, ...result}; this.install(this.context); this.apply(); this.panel(container);
+    }, 'quiet'), button('Rename preset', () => { const p = chosen(); if (p) this.presetDialog('rename', p); }, 'quiet'), button('Duplicate preset', () => { const p = chosen(); if (p) this.presetDialog('duplicate', p); }, 'quiet'), button('Update from current appearance', () => { const p = chosen(); if (p) this.presetDialog('update', p); }, 'quiet'));
+    const presetUpload = input(); presetUpload.type = 'file'; presetUpload.accept = '.json'; presetUpload.hidden = true;
+    presetUpload.addEventListener('change', () => void (async () => {
+      const file = presetUpload.files?.[0]; if (!file) return; if (file.size > 2 * 1024**2) throw new Error('Preset import exceeds 2 MB.');
+      const saved = await api<Preset>('/appearance/presets/import', 'POST', {project_id: this.editing === 'global' ? null : this.context.project_id, document: JSON.parse(await file.text())});
+      this.context.presets.push(saved); this.selectedPreset = saved.preset_id; this.panel(container); notify('Appearance preset imported.');
+    })().catch(report));
+    presetActions.append(button('Export preset', async () => { const preset = chosen(); if (!preset) return;
+      const document = await api(`/appearance/presets/${preset.preset_id}/export`); const url = URL.createObjectURL(new Blob([JSON.stringify(document, null, 2)], {type:'application/json'}));
+      const link = el('a'); link.href = url; link.download = 'kanava-preset.json'; link.click(); setTimeout(() => URL.revokeObjectURL(url),1000);
+    }, 'quiet'), button('Import preset', () => presetUpload.click(), 'quiet'), presetUpload);
+    presetBox.append(field('Saved preset', menu), presetActions); container.append(presetBox);
+    const controls = el('div', 'panel-actions'); controls.append(button('Refresh saved appearance', () => this.setContext(this.context.project_id, this.context.view), 'quiet'), button('Reset all', async () => { this.replace({}); await this.save(); this.panel(container); }, 'quiet'), button('Export', () => {
+      const url = URL.createObjectURL(new Blob([JSON.stringify({...this.saved, schema_version: 1, values: this.values}, null, 2)], {type: 'application/json'})); const link = el('a'); link.href = url; link.download = `kanava-appearance-${this.editing}.json`; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
     }, 'quiet'));
     const upload = el('input'); upload.type = 'file'; upload.accept = '.json'; upload.hidden = true;
-    upload.addEventListener('change', () => void (async () => { if (!upload.files?.[0]) return; const data = JSON.parse(await upload.files[0].text()) as Preferences; const result = await api<Settings<Preferences>>('/settings/global/appearance', 'PUT', {expected_version: this.version, data}); this.saved = result.data; this.version = result.version; this.values = {...result.data.values}; this.apply(); this.panel(container); })().catch(report));
-    controls.append(button('Import', () => upload.click(), 'quiet'), upload); container.append(controls);
+    upload.addEventListener('change', () => void (async () => {
+      const file = upload.files?.[0]; if (!file) return; if (file.size > 2 * 1024**2) throw new Error('Appearance import exceeds 2 MB.');
+      const data = JSON.parse(await file.text()) as Preferences; await this.save();
+      const result = await api<Settings<Preferences>>('/appearance/preferences', 'PUT', {project_id: this.context.project_id, layer: this.editing, expected_version: this.version, data});
+      this.context.layers[this.editing] = {...this.context.layers[this.editing]!, ...result}; this.install(this.context); this.apply(); this.panel(container);
+    })().catch(report)); controls.append(button('Import', () => upload.click(), 'quiet'), upload); container.append(controls);
     for (const group of [...new Set(this.parameters.map(p => p.group))]) {
       const details = el('details', 'control-group'); details.open = ['Tibetan', 'Translation'].includes(group); details.append(el('summary', '', group));
-      const reset = button('Reset group', () => { this.parameters.filter(p => p.group === group).forEach(p => delete this.values[p.key]); this.dirty = true; this.apply(); this.panel(container); return this.save(); }, 'quiet'); details.append(reset);
+      details.append(button('Reset group', async () => { const values = {...this.values}; this.parameters.filter(p => p.group === group).forEach(p => delete values[p.key]); this.replace(values); await this.save(); this.panel(container); }, 'quiet'));
       for (const p of this.parameters.filter(p => p.group === group)) {
         let control: HTMLElement;
         if (p.type === 'select') { const menu = select(p.options!.map(v => ({label: v, value: v})), String(this.effective(p.key))); menu.onchange = () => this.change(p.key, menu.value); control = menu; }
@@ -46,9 +190,12 @@ export class Appearance {
           numeric.onchange = () => { if (numeric.validity.valid && Number.isFinite(numeric.valueAsNumber)) { slider.value = numeric.value; this.change(p.key, numeric.valueAsNumber); } else numeric.value = String(this.effective(p.key)); };
           wrap.append(slider, numeric, el('span', 'unit', p.unit)); control = wrap;
         }
-        const row = field(p.label, control); row.dataset.parameter = p.key; row.title = p.rule; details.append(row);
+        const row = el('div', 'parameter-row'); row.dataset.parameter = p.key; row.title = p.rule;
+        const reset = button('Inherit', async () => { this.change(p.key, undefined); if (!this.conflict) await this.save(); this.panel(container); }, 'quiet parameter-inherit'); reset.setAttribute('aria-label', `Inherit ${p.group} ${p.label}`);
+        row.append(field(p.label, control), el('small', 'parameter-origin'), reset); details.append(row);
       }
       container.append(details);
     }
+    this.previewApply(); this.state();
   }
 }

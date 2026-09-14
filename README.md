@@ -33,7 +33,7 @@ SQLite transactions retain immutable source artifacts, text versions, segmentati
 
 Backups default to an hourly interval when the library has changed, in a sibling directory outside the live library. The Backups panel controls the directory and interval, shows failures, downloads portable archives, and restores to a new library. Restore preserves immutable history, pauses copied processing, and verifies source/translation integrity and all required resources. To open a restored library, launch Kanava with `--library /path/to/restored-library`.
 
-Bundled Noto Serif Tibetan, Lora and EB Garamond fonts include their licenses and pinned acquisition hashes under `frontend/public/fonts`. Appearance controls and generated initial CSS share the registry in `kanava/appearance.py`.
+Bundled Noto Serif Tibetan, Lora and EB Garamond fonts include their licenses and pinned acquisition hashes under `frontend/public/fonts`. Appearance controls and generated initial CSS share the registry in `kanava/appearance.py`. Global preferences inherit into project settings and separate editor, reader, and publication overrides. The Appearance panel exposes inheritance, live previews, named presets, portable import/export, and conflict recovery. Publication renderer bindings remain in progress.
 
 ## Verification
 

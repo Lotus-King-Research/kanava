@@ -882,3 +882,52 @@ class BackupTask(ArtifactModel):
 class RestoreInput(Model):
     upload_id: Annotated[str, Field(pattern=r'^upload_[0-9a-f]{32}$')]
     destination: Annotated[str, Field(min_length=1, max_length=4096)]
+
+
+AppearanceLayer = Literal['global', 'project', 'editor', 'reader', 'publication']
+
+
+class AppearanceSave(Model):
+    project_id: Identity | None = None
+    layer: AppearanceLayer
+    expected_version: Offset
+    data: dict
+
+
+class AppearancePresetSave(Model):
+    name: Annotated[str, Field(min_length=1, max_length=120)]
+    project_id: Identity | None = None
+    purpose: Literal['all', 'editor', 'reader', 'publication'] = 'all'
+    expected_version: Offset = 0
+    data: dict
+    archived: bool = False
+
+
+class AppearancePreset(ArtifactModel):
+    preset_id: Identity
+    project_id: Identity | None
+    name: str
+    purpose: Literal['all', 'editor', 'reader', 'publication']
+    preferences: dict
+    archived: bool = False
+    created_at: str
+    updated_at: str
+
+
+class AppearancePresetApply(Model):
+    project_id: Identity | None = None
+    layer: AppearanceLayer
+    expected_version: Offset
+    expected_preset_version: Positive
+
+
+class AppearancePresetFile(ArtifactModel):
+    kind: Literal['kanava-appearance-preset'] = 'kanava-appearance-preset'
+    name: Annotated[str, Field(min_length=1, max_length=120)]
+    purpose: Literal['all', 'editor', 'reader', 'publication']
+    preferences: dict
+
+
+class AppearancePresetImport(Model):
+    project_id: Identity | None = None
+    document: AppearancePresetFile

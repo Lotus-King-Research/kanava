@@ -16,6 +16,7 @@ class Workbench {
   private inspectorBody = el('div', 'inspector-body'); private readonly inspectorTitle = el('h2');
   private readonly research = new ResearchPane();
   private readonly appearance = new Appearance(); private sessions = new Map<number, DraftSession>();
+  private formattingMenu = select([], 'body');
   private active: number | null = null; private activeState: SegmentState | null = null; private selected: TextSelection | null = null;
   private selectedSide: 'source' | 'target' = 'source'; private selectionSegment: number | null = null; private selectionEdition: string | null = null; private selectionBase = ''; private view: 'editor' | 'reader' = 'editor'; private panel = 'alignment';
   private jobs: Job[] = []; private runDetails = new Map<string, RunDetail>(); private polling = false; private processingLabel = el('span', 'processing-label'); private phonetics = new Map<number, Phonetic>();
@@ -26,9 +27,9 @@ class Workbench {
     const heading = el('header', 'inspector-header'); heading.append(this.inspectorTitle, button('Close', () => this.closePanel(), 'quiet')); this.inspector.append(heading, this.inspectorBody);
     document.addEventListener('keydown', event => {
       if (event.key === 'Escape' && !document.querySelector('dialog[open]')) this.closePanel();
-      if ((event.metaKey || event.ctrlKey) && event.key === 's') { event.preventDefault(); void this.flush().then(() => notify('Drafts saved.')).catch(report); }
+      if ((event.metaKey || event.ctrlKey) && event.key === 's') { event.preventDefault(); void this.flush(true).then(() => notify('Drafts and appearance saved.')).catch(report); }
     });
-    window.addEventListener('beforeunload', event => { if ([...this.sessions.values()].some(s => s.dirty)) { event.preventDefault(); void this.flush(); } });
+    window.addEventListener('beforeunload', event => { if ([...this.sessions.values()].some(s => s.dirty) || this.appearance.pending) { event.preventDefault(); void this.flush(); } });
     document.addEventListener('paste', event => { const target = event.target instanceof HTMLElement ? event.target.closest('[contenteditable]') : null; if (target && !event.defaultPrevented) { event.preventDefault(); document.execCommand('insertText', false, event.clipboardData?.getData('text/plain') ?? ''); } });
     document.addEventListener('selectionchange', () => {
       const selection = window.getSelection(); const parent = selection?.anchorNode?.parentElement;
@@ -41,7 +42,7 @@ class Workbench {
     window.setInterval(() => void this.pollProcessing().catch(() => {}), 1500);
     const pending = await pendingDrafts(); if (pending.length) notify(`${pending.length} local draft${pending.length === 1 ? '' : 's'} available for recovery. Open the corresponding passage to review.`);
   }
-  private async flush() { await Promise.all([...this.sessions.values()].map(s => s.flush())); if ([...this.sessions.values()].some(s => s.conflicted)) throw new Error('A draft has a save conflict. Its local recovery copy is retained.'); }
+  private async flush(includeAppearance = false) { await Promise.all([...this.sessions.values()].map(s => s.flush()).concat(includeAppearance ? [this.appearance.save()] : [])); if ([...this.sessions.values()].some(s => s.conflicted)) throw new Error('A draft has a save conflict. Its local recovery copy is retained.'); }
   private async reloadLibrary() { this.projects = await api<Project[]>('/projects'); this.renderLibrary(); }
   private renderLibrary() {
     this.sidebar.replaceChildren(); const masthead = el('div', 'masthead'); masthead.append(el('span', 'wordmark', 'kanava'), el('span', 'caption', 'A place for translation'));
@@ -66,6 +67,7 @@ class Workbench {
   }
   private async openProject(id: string) {
     await this.flush(); const sequence = ++this.loadSequence; const project = await api<ProjectDetail>(`/projects/${id}`); if (sequence !== this.loadSequence) return;
+    await this.appearance.setContext(id, this.view); if (sequence !== this.loadSequence) return;
     this.project = project; this.edition = project.editions.find(e => e.source_edition_id === project.project.selected_source_edition_id && e.purpose === 'readable') ?? project.editions[0];
     this.active = null; this.activeState = null; this.selected = null; this.pageAfter = 0; this.jobs = []; this.runDetails.clear(); localStorage.setItem('kanava-project', id); this.renderLibrary(); this.renderHeader(); await this.loadRows();
   }
@@ -77,7 +79,8 @@ class Workbench {
     const tools = el('div', 'document-toolbar'); const editionMenu = select(project.editions.map(e => ({label: `${e.name} · ${e.target_language}`, value: e.translation_edition_id})), edition.translation_edition_id);
     editionMenu.setAttribute('aria-label', 'Translation edition'); editionMenu.onchange = () => void (async () => { await this.flush(); this.edition = project.editions.find(e => e.translation_edition_id === editionMenu.value)!; this.active = null; this.activeState = null; this.pageAfter = 0; this.renderHeader(); await this.loadRows(); })().catch(report);
     const source = project.source_editions.find(s => s.source_edition_id === edition.source_edition_id)!;
-    tools.append(editionMenu, button('+ Edition', () => this.editionDialog(), 'quiet'), el('span', 'toolbar-separator'), button(source.name, () => this.sourceDialog(), 'quiet source-switch'), el('span', 'spacer'), button(this.view === 'editor' ? 'Reader' : 'Editor', async () => { await this.flush(); this.view = this.view === 'editor' ? 'reader' : 'editor'; this.renderHeader(); await this.loadRows(); }, 'quiet'), button('Research', async () => { if (this.selectionSegment && this.selectionEdition === this.edition?.translation_edition_id) await this.activate(this.selectionSegment); await this.openPanel('research'); }, 'quiet'), button('Notes', () => this.openPanel('notes'), 'quiet'));
+    tools.append(editionMenu, button('+ Edition', () => this.editionDialog(), 'quiet'), el('span', 'toolbar-separator'), button(source.name, () => this.sourceDialog(), 'quiet source-switch'), el('span', 'spacer'), button(this.view === 'editor' ? 'Reader' : 'Editor', async () => { await this.flush(); this.view = this.view === 'editor' ? 'reader' : 'editor'; await this.appearance.setContext(project.project.project_id, this.view); this.renderHeader(); await this.loadRows(); }, 'quiet'), button('Research', async () => { if (this.selectionSegment && this.selectionEdition === this.edition?.translation_edition_id) await this.activate(this.selectionSegment); await this.openPanel('research'); }, 'quiet'), button('Notes', () => this.openPanel('notes'), 'quiet'));
+    this.formattingMenu = select([{value:'body',label:'Paragraph'}, ...[1,2,3,4,5].map(rank => ({value:'h'+rank,label:'Heading '+rank})), {value:'citation',label:'Citation'},{value:'colophon',label:'Colophon'}], this.activeState?.formatting ?? 'body'); this.formattingMenu.disabled = !this.activeState; this.formattingMenu.setAttribute('aria-label', 'Passage style'); this.formattingMenu.onchange = () => void this.changeFormatting(this.formattingMenu.value).catch(report); tools.append(this.formattingMenu);
     const search = input('', 'Search source or translation'); search.setAttribute('aria-label', 'Search text'); search.className = 'text-search'; search.addEventListener('change', () => { this.pageAfter = 0; void this.loadRows(search.value).catch(report); }); tools.append(search);
     this.processingLabel = el('span', 'processing-label'); const processing = button('', () => this.openPanel('processing'), 'quiet run-status'); processing.append(this.processingLabel); tools.append(processing); this.top.append(line, tools);
   }
@@ -119,23 +122,42 @@ class Workbench {
         const pending = recoveries.find(p => p.editionId === eid && p.segmentId === row.segment.segment_id);
         if (pending && pending.text !== (row.draft?.text ?? row.head?.target_text ?? '')) targetWrap.append(button('Review recovered local draft', () => { const modal = dialog('Recover local draft', true); modal.append(el('h3', '', 'Current saved text'), el('div', 'translation-preview', readText(target)), el('h3', '', 'Local recovery copy'), el('div', 'translation-preview', pending.text), button('Restore as a new draft', async () => { renderText(target, pending.text); session.conflicted = false; session.changed(); await session.flush(); modal.close(); }, 'primary')); }, 'recovery'));
       } else { renderText(target, row.draft?.text ?? row.head?.target_text ?? '', row.draft?.marks ?? []); targetWrap.append(target); }
-      const sourceWrap = el('div', 'source-wrap'); sourceWrap.append(source); const phoneticLine = el('div', 'phonetics'); phoneticLine.dataset.phoneticSegment = String(row.segment.segment_id); sourceWrap.append(phoneticLine); article.append(rail, sourceWrap, targetWrap); if (row.segment.boundary_uncertain) article.title = row.segment.boundary_reason ?? 'Uncertain source boundary'; this.scroll.append(article);
+      const sourceWrap = el('div', 'source-wrap'); sourceWrap.append(source); const phoneticLine = el('div', 'phonetics'); phoneticLine.dataset.phoneticSegment = String(row.segment.segment_id); sourceWrap.append(phoneticLine); article.append(rail, sourceWrap, targetWrap); if (row.segment.boundary_uncertain) article.title = row.segment.boundary_reason ?? 'Uncertain source boundary'; this.formatRow(article, row.formatting ?? row.segment.initial_formatting); this.scroll.append(article);
     }
     const pagination = el('footer', 'pagination'); if (this.pageAfter) pagination.append(button('Previous passages', async () => { this.pageAfter = Math.max(0, this.pageAfter - 50); await this.loadRows(query); }, 'quiet')); pagination.append(el('span', 'muted', `${this.rows[0].segment.segment_id}–${this.rows.at(-1)!.segment.segment_id} of ${result.total}`)); if (this.nextAfter !== null) pagination.append(button('Next passages', async () => { this.pageAfter = this.nextAfter!; await this.loadRows(query); }, 'quiet')); this.scroll.append(pagination);
   }
   private async activate(id: number) {
     if (!this.edition) return; if (this.selectionSegment !== id || this.selectionEdition !== this.edition.translation_edition_id) this.selected = null; this.active = id; this.scroll.querySelectorAll('.segment-row').forEach(row => row.classList.toggle('active', (row as HTMLElement).dataset.segment === String(id)));
-    const eid = this.edition.translation_edition_id; const state = await api<SegmentState>(`/editions/${eid}/segments/${id}`); if (this.active !== id || this.edition?.translation_edition_id !== eid) return; this.activeState = state;
+    const eid = this.edition.translation_edition_id; const state = await api<SegmentState>(`/editions/${eid}/segments/${id}`); if (this.active !== id || this.edition?.translation_edition_id !== eid) return; this.activeState = state; this.formattingMenu.disabled = false; this.formattingMenu.value = state.formatting;
     if (!this.inspector.hidden && ['alignment', 'history', 'research', 'notes'].includes(this.panel)) await this.renderPanel();
   }
+  private formatRow(article: HTMLElement, format: string) {
+    article.dataset.format = format;
+    const rank = /^h([1-5])$/.exec(format)?.[1];
+    for (const node of article.querySelectorAll<HTMLElement>('.source-text, .target-text')) {
+      if (rank && node.contentEditable !== 'true') { node.setAttribute('role','heading'); node.setAttribute('aria-level',rank); }
+      else { node.removeAttribute('aria-level'); if (node.getAttribute('role') === 'heading') node.removeAttribute('role'); }
+    }
+  }
+  private async changeFormatting(value: string) {
+    if (!this.activeState || !this.edition) return;
+    const state = this.activeState; const edition = this.edition; if (state.formatting === value) return;
+    await this.flush();
+    const result = await api<{formatting: string; formatting_revision: number}>(`/sources/${edition.text_version_id}/segments/${state.segment.segment_id}/formatting`, 'PUT', {operation_id: operation(), expected_revision: state.formatting_revision, old_formatting: state.formatting, new_formatting: value, reason: `Changed passage style from ${state.formatting} to ${value} in the editor.`});
+    if (this.edition?.text_version_id === edition.text_version_id) {
+      const row = this.rows.find(r => r.segment.segment_id === state.segment.segment_id); if (row) Object.assign(row,result);
+      const article = this.scroll.querySelector<HTMLElement>(`[data-segment="${state.segment.segment_id}"]`); if (article) this.formatRow(article,result.formatting);
+      if (this.active === state.segment.segment_id && this.activeState) Object.assign(this.activeState,result);
+    }
+  }
   private async openPanel(name: string) { this.returnFocus = document.activeElement as HTMLElement; this.panel = name; this.inspector.hidden = false; await this.renderPanel(); }
-  private closePanel() { this.inspector.hidden = true; this.inspector.inert = true; this.returnFocus?.focus(); }
+  private closePanel() { this.inspector.hidden = true; this.inspector.inert = true; if (this.panel !== 'appearance' || !this.appearance.restoreCaret()) this.returnFocus?.focus(); }
   private async renderPanel() {
     const replacement = el('div', 'inspector-body'); this.inspectorBody.replaceWith(replacement); this.inspectorBody = replacement;
     this.inspector.inert = false; this.inspector.dataset.panel = this.panel; this.inspectorTitle.textContent = ({backups: 'Library backups', dictionaries: 'Padma dictionaries', processing: 'Processing', phonetics: 'Transliteration · KVP', appearance: 'Appearance', alignment: 'Alignment', history: 'Revision history', research: 'Research', notes: 'Notes & apparatus', glossary: 'Terminology', guidelines: 'Translation guidelines'} as Record<string, string>)[this.panel]; this.inspectorBody.replaceChildren();
     if (this.panel === 'processing') { await this.processingPanel(); return; }
     if (this.panel === 'phonetics') { await this.phoneticsPanel(); return; }
-    if (this.panel === 'backups') { await this.flush(); if (replacement.isConnected) await new BackupPane().mount(replacement, () => this.flush()); return; }
+    if (this.panel === 'backups') { await this.flush(); if (replacement.isConnected) await new BackupPane().mount(replacement, () => this.flush(true)); return; }
     if (this.panel === 'dictionaries') { await new DictionaryPane().mount(this.inspectorBody, this.selected?.text ?? ''); return; }
     if (this.panel === 'appearance') { this.appearance.panel(this.inspectorBody); return; }
     if (this.panel === 'glossary' || this.panel === 'guidelines') { await this.policyPanel(); return; }
