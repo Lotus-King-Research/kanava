@@ -1,0 +1,166 @@
+{
+  "$defs": {
+    "Diagnostic": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "title": "Code",
+          "type": "string"
+        },
+        "path": {
+          "title": "Path",
+          "type": "string"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        },
+        "severity": {
+          "default": "error",
+          "enum": [
+            "error",
+            "notice"
+          ],
+          "title": "Severity",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "path",
+        "message"
+      ],
+      "title": "Diagnostic",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "resource_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Resource Id",
+      "type": "string"
+    },
+    "catalog_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Catalog Id",
+      "type": "string"
+    },
+    "label": {
+      "title": "Label",
+      "type": "string"
+    },
+    "title": {
+      "title": "Title",
+      "type": "string"
+    },
+    "origin": {
+      "enum": [
+        "download",
+        "import"
+      ],
+      "title": "Origin",
+      "type": "string"
+    },
+    "source_url": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Source Url"
+    },
+    "supplied_filename": {
+      "title": "Supplied Filename",
+      "type": "string"
+    },
+    "data_revision": {
+      "title": "Data Revision",
+      "type": "string"
+    },
+    "raw_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Raw Sha256",
+      "type": "string"
+    },
+    "raw_bytes": {
+      "minimum": 0,
+      "title": "Raw Bytes",
+      "type": "integer"
+    },
+    "index_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Index Sha256",
+      "type": "string"
+    },
+    "index_bytes": {
+      "minimum": 0,
+      "title": "Index Bytes",
+      "type": "integer"
+    },
+    "index_profile_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Index Profile Ref",
+      "type": "string"
+    },
+    "lookup_profile_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Lookup Profile Ref",
+      "type": "string"
+    },
+    "entry_count": {
+      "minimum": 0,
+      "title": "Entry Count",
+      "type": "integer"
+    },
+    "skipped_empty_rows": {
+      "minimum": 0,
+      "title": "Skipped Empty Rows",
+      "type": "integer"
+    },
+    "diagnostics": {
+      "items": {
+        "$ref": "#/$defs/Diagnostic"
+      },
+      "title": "Diagnostics",
+      "type": "array"
+    },
+    "created_at": {
+      "title": "Created At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "resource_id",
+    "catalog_id",
+    "label",
+    "title",
+    "origin",
+    "source_url",
+    "supplied_filename",
+    "data_revision",
+    "raw_sha256",
+    "raw_bytes",
+    "index_sha256",
+    "index_bytes",
+    "index_profile_ref",
+    "lookup_profile_ref",
+    "entry_count",
+    "skipped_empty_rows",
+    "diagnostics",
+    "created_at"
+  ],
+  "title": "DictionaryResource",
+  "type": "object"
+}

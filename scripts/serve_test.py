@@ -52,6 +52,10 @@ if __name__ == '__main__':
         app = create_app(Path(temp), enable_workers=False, allowed_origins=['http://127.0.0.1:8754'])
         seed(app.state.services)
 
+        @app.post('/__test/resources/run')
+        def run_resource_fixture():
+            return {'ran': app.state.services.resource_worker.run_next()}
+
         @app.post('/__test/research/complete/{request_id}')
         def complete_research_fixture(request_id: str):
             services = app.state.services

@@ -1,5 +1,6 @@
+import {DictionaryPane, dictionaryEntry} from './dictionaries';
 import {api, button, el, field, input, notify, report, select} from './client';
-import type {CorpusEntry, MemoryEntry, ResearchAction, ResearchDetail, ResearchHistory} from './types';
+import type {CorpusEntry, DictionaryEntry, MemoryEntry, ResearchAction, ResearchDetail, ResearchHistory} from './types';
 
 interface Origin {
   projectId: string; editionId: string; segmentId: number; language: string; selectedText: string; side: 'source' | 'target';
@@ -18,7 +19,7 @@ export class ResearchPane {
     const preview = el('blockquote', origin.side === 'source' ? 'selection-preview tibetan' : 'selection-preview', origin.selectedText || 'Select a passage in the text to research it.');
     const actions = el('div', 'research-commands');
     const history = el('section', 'research-history');
-    const modes = select([{label: 'AI research', value: 'research'}, {label: 'Translation memory', value: 'memory'}, {label: 'Source corpus', value: 'corpus'}], 'research');
+    const modes = select([{label: 'AI research', value: 'research'}, {label: 'Padma dictionaries', value: 'dictionary'}, {label: 'Translation memory', value: 'memory'}, {label: 'Source corpus', value: 'corpus'}], 'research');
     modes.setAttribute('aria-label', 'Research mode');
     const content = el('div', 'research-content');
     container.append(preview, modes, content);
@@ -59,7 +60,7 @@ export class ResearchPane {
       const run = button(command.label, async () => { run.disabled = true; try { await origin.prepare(command.value); this.positions.delete(key); showing = ''; await refresh(); } finally { run.disabled = !origin.selectedText; } }, 'research-command');
       run.disabled = !origin.selectedText; actions.append(run);
     }
-    modes.onchange = () => { content.replaceChildren(); if (modes.value === 'research') { content.append(researchContent); void refresh().catch(report); } else this.search(content, origin, modes.value === 'memory'); };
+    modes.onchange = () => { content.replaceChildren(); if (modes.value === 'research') { content.append(researchContent); void refresh().catch(report); } else if (modes.value === 'dictionary') void new DictionaryPane().mount(content, origin.selectedText).catch(report); else this.search(content, origin, modes.value === 'memory'); };
     void refresh().catch(report);
   }
   private result(container: HTMLElement, detail: ResearchDetail, origin: Origin, reload: () => Promise<void>) {
@@ -86,6 +87,7 @@ export class ResearchPane {
       references.append(el('h4', '', `${ref.reference_id} · ${ref.kind.replaceAll('_', ' ')}`));
       if (ref.kind === 'translation_memory') references.append(this.memoryCard(ref.content as MemoryEntry, origin));
       else if (ref.kind === 'source_corpus') references.append(this.corpusCard(ref.content as CorpusEntry, origin));
+      else if (ref.kind === 'dictionary_entry') references.append(dictionaryEntry(ref.content as DictionaryEntry));
       else references.append(el('p', 'research-prose', (ref.content as {body: string}).body));
       const artifact = el('a', 'quiet', 'Retained source'); artifact.href = '/api/artifacts/' + ref.record_ref; artifact.download = ''; references.append(artifact);
     }

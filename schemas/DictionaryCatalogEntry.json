@@ -1,0 +1,42 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "label": {
+      "maxLength": 100,
+      "pattern": "^[a-z0-9_]+$",
+      "title": "Label",
+      "type": "string"
+    },
+    "title": {
+      "maxLength": 500,
+      "minLength": 1,
+      "title": "Title",
+      "type": "string"
+    },
+    "filename": {
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Filename",
+      "type": "string"
+    },
+    "git_blob_sha": {
+      "pattern": "^[0-9a-f]{40}$",
+      "title": "Git Blob Sha",
+      "type": "string"
+    },
+    "download_bytes": {
+      "minimum": 0,
+      "title": "Download Bytes",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "label",
+    "title",
+    "filename",
+    "git_blob_sha",
+    "download_bytes"
+  ],
+  "title": "DictionaryCatalogEntry",
+  "type": "object"
+}

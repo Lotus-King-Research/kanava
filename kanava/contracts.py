@@ -750,3 +750,87 @@ class ResearchResult(ArtifactModel):
     response: ResearchResponse | None
     proposal_ids: list[Identity]
     created_at: str
+
+
+class DictionaryCatalogEntry(Model):
+    label: Annotated[str, Field(pattern=r'^[a-z0-9_]+$', max_length=100)]
+    title: Annotated[str, Field(min_length=1, max_length=500)]
+    filename: Annotated[str, Field(min_length=1, max_length=200)]
+    git_blob_sha: Annotated[str, Field(pattern=r'^[0-9a-f]{40}$')]
+    download_bytes: Offset
+
+
+class DictionaryCatalog(ArtifactModel):
+    catalog_id: Identity
+    repository: str
+    commit: Annotated[str, Field(pattern=r'^[0-9a-f]{40}$')]
+    csv_ref: Hash
+    tree_ref: Hash
+    entries: list[DictionaryCatalogEntry]
+    created_at: str
+
+
+class DictionaryResource(ArtifactModel):
+    resource_id: Identity
+    catalog_id: Identity
+    label: str
+    title: str
+    origin: Literal['download', 'import']
+    source_url: str | None
+    supplied_filename: str
+    data_revision: str
+    raw_sha256: Hash
+    raw_bytes: Offset
+    index_sha256: Hash
+    index_bytes: Offset
+    index_profile_ref: Hash
+    lookup_profile_ref: Hash
+    entry_count: Offset
+    skipped_empty_rows: Offset
+    diagnostics: list[Diagnostic]
+    created_at: str
+
+
+class DictionaryTask(ArtifactModel):
+    task_id: Identity
+    action: Literal['install', 'refresh_catalog', 'import']
+    catalog_id: Identity
+    labels: list[str]
+    expected_bindings: dict[str, Offset]
+    raw_import_sha256: Hash | None = None
+    supplied_filename: str = ''
+    state: Literal['queued', 'running', 'completed', 'failed', 'cancelled']
+    stage: str
+    current_label: str | None = None
+    completed: dict[str, Identity] = Field(default_factory=dict)
+    failures: dict[str, Diagnostic] = Field(default_factory=dict)
+    download_bytes: Offset = 0
+    download_total: Offset = 0
+    indexed_entries: Offset = 0
+    error: Diagnostic | None = None
+    created_at: str
+    updated_at: str
+
+
+class DictionaryPreferences(ArtifactModel):
+    selected_sources: list[str] | None = None
+    mode: Literal['exact', 'partial', 'description'] = 'exact'
+
+
+class DictionaryInstall(Model):
+    catalog_id: Identity
+    labels: Annotated[list[str], Field(min_length=1, max_length=100)]
+
+
+class DictionaryTaskControl(Model):
+    action: Literal['cancel', 'retry']
+
+
+class DictionarySelectVersion(Model):
+    catalog_id: Identity
+    resource_id: Identity
+    expected_version: Offset
+
+
+class DictionaryCatalogSelection(Model):
+    expected_version: Offset

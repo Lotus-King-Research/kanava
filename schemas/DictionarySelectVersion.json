@@ -1,0 +1,29 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "catalog_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Catalog Id",
+      "type": "string"
+    },
+    "resource_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Resource Id",
+      "type": "string"
+    },
+    "expected_version": {
+      "minimum": 0,
+      "title": "Expected Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "catalog_id",
+    "resource_id",
+    "expected_version"
+  ],
+  "title": "DictionarySelectVersion",
+  "type": "object"
+}

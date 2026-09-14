@@ -25,3 +25,20 @@
 
 .research-prose,.translation-preview {font-family:var(--target-family),serif}
 .research-history > h3 {font-size:calc(var(--research-size) * var(--h4-ratio));margin-block:var(--segment-spacing)}
+.dictionary-resources {margin-block:var(--entry-spacing)}
+.dictionary-resources summary,.dictionary-source summary,.dictionary-provenance summary {cursor:pointer;font-family:var(--ui-family);font-size:var(--ui-size)}
+.dictionary-source,.resource-task {padding-block:var(--pair-spacing);border-bottom:1px solid var(--border)}
+.dictionary-source-name {display:flex;align-items:center;gap:var(--segment-spacing)}
+.dictionary-source-name input[type=checkbox] {width:var(--icon-size);height:var(--icon-size);accent-color:var(--accent)}
+.dictionary-entry {padding-block:var(--entry-spacing);border-bottom:1px solid var(--border)}
+.dictionary-headword {font-size:var(--bo-size);line-height:var(--bo-leading);font-weight:var(--bo-weight)}
+.dictionary-definition {font-family:var(--target-family),'Noto Serif Tibetan',serif;font-size:var(--research-size);line-height:var(--research-leading);white-space:pre-wrap;overflow-wrap:anywhere}
+.dictionary-raw {white-space:pre-wrap;overflow-wrap:anywhere;font-family:var(--target-family),'Noto Serif Tibetan',serif;font-size:var(--note-size);line-height:var(--research-leading)}
+.resource-hash {display:block;overflow-wrap:anywhere;font-size:var(--ui-size)}
+.dictionary-provenance {margin-top:var(--pair-spacing)}
+.dictionary-definition:not(.expanded) {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:var(--preview-lines);overflow:hidden}
+.dictionary-tibetan {font-family:var(--bo-family),serif;font-size:var(--bo-size);font-weight:var(--bo-weight);line-height:var(--bo-leading)}
+.dictionary-provenance {overflow-wrap:anywhere;min-width:0}
+.resource-tasks {margin-bottom:var(--entry-spacing);font-size:var(--ui-size)}
+.resource-tasks > summary {cursor:pointer;color:var(--muted)}
+.inspector[data-panel=research],.inspector[data-panel=dictionaries] {width:var(--research-width)}

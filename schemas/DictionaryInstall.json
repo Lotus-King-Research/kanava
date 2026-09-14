@@ -1,0 +1,26 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "catalog_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Catalog Id",
+      "type": "string"
+    },
+    "labels": {
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 100,
+      "minItems": 1,
+      "title": "Labels",
+      "type": "array"
+    }
+  },
+  "required": [
+    "catalog_id",
+    "labels"
+  ],
+  "title": "DictionaryInstall",
+  "type": "object"
+}

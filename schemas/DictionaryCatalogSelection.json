@@ -1,0 +1,15 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "expected_version": {
+      "minimum": 0,
+      "title": "Expected Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "expected_version"
+  ],
+  "title": "DictionaryCatalogSelection",
+  "type": "object"
+}

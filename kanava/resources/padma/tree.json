@@ -1,0 +1,189 @@
+{
+  "commit": "10d87f02e108aa5e527d71463faa4e0a3963f40a",
+  "files": [
+    {
+      "path": "data/.DS_Store",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "5008ddfcf53c02e82d7eee2e57c38e5672ef89f6",
+      "size": 6148,
+      "url": "https://api.github.com/repos/Lotus-King-Research/Padma-Dictionary-Data/git/blobs/5008ddfcf53c02e82d7eee2e57c38e5672ef89f6"
+    },
+    {
+      "path": "data/84000.csv",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "4534342baab57c819cbf0456c407a38514637c0e",
+      "size": 3587995,
+      "url": "https://api.github.com/repos/Lotus-King-Research/Padma-Dictionary-Data/git/blobs/4534342baab57c819cbf0456c407a38514637c0e"
+    },
+    {
+      "path": "data/Chandra-Sanskrit.csv",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "4975f5051460aab10fc6f0889a0498f3d8c43af6",
+      "size": 1117582,
+      "url": "https://api.github.com/repos/Lotus-King-Research/Padma-Dictionary-Data/git/blobs/4975f5051460aab10fc6f0889a0498f3d8c43af6"
+    },
+    {
+      "path": "data/Dag-Yig.csv",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "8a07f9369848a3e71af7cb82da1d0d6a4aab5914",
+      "size": 3595895,
+      "url": "https://api.github.com/repos/Lotus-King-Research/Padma-Dictionary-Data/git/blobs/8a07f9369848a3e71af7cb82da1d0d6a4aab5914"
+    },
+    {
+      "path": "data/Erik-Pema-Kunsang.csv",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "bedb0d0cb81f49842a7c89b158a1d0f19f64fc7a",
+      "size": 6474507,
+      "url": "https://api.github.com/repos/Lotus-King-Research/Padma-Dictionary-Data/git/blobs/bedb0d0cb81f49842a7c89b158a1d0f19f64fc7a"
+    },
+    {
+      "path": "data/Ives-Waldo.csv",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "e374722e8a081ab7ea9d29486dfc0683451f97f6",
+      "size": 12578536,
+      "url": "https://api.github.com/repos/Lotus-King-Research/Padma-Dictionary-Data/git/blobs/e374722e8a081ab7ea9d29486dfc0683451f97f6"
+    },
+    {
+      "path": "data/Jeffrey-Hopkins.csv",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "9bbbb603bfd5731d4bcfe6f2e8e8b80415811c98",
+      "size": 3989391,
+      "url": "https://api.github.com/repos/Lotus-King-Research/Padma-Dictionary-Data/git/blobs/9bbbb603bfd5731d4bcfe6f2e8e8b80415811c98"
+    },
+    {
+      "path": "data/Jim-Welby.csv",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "0872386801b93f8ba6101572396e89cec6b2e077",
+      "size": 4527466,
+      "url": "https://api.github.com/repos/Lotus-King-Research/Padma-Dictionary-Data/git/blobs/0872386801b93f8ba6101572396e89cec6b2e077"
+    },
+    {
+      "path": "data/Laine-Abbreviations.csv",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "4534342baab57c819cbf0456c407a38514637c0e",
+      "size": 3587995,
+      "url": "https://api.github.com/repos/Lotus-King-Research/Padma-Dictionary-Data/git/blobs/4534342baab57c819cbf0456c407a38514637c0e"
+    },
+    {
+      "path": "data/Lobsang-Monlam.csv",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "8b09eae1547bc15319e7ef57654a2833b91f9637",
+      "size": 6351226,
+      "url": "https://api.github.com/repos/Lotus-King-Research/Padma-Dictionary-Data/git/blobs/8b09eae1547bc15319e7ef57654a2833b91f9637"
+    },
+    {
+      "path": "data/Lotus-King.csv",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "0bb795d761e03093962e252b06d492a45c3f5df5",
+      "size": 207707,
+      "url": "https://api.github.com/repos/Lotus-King-Research/Padma-Dictionary-Data/git/blobs/0bb795d761e03093962e252b06d492a45c3f5df5"
+    },
+    {
+      "path": "data/Mahavyutpatti.csv",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "e09764fcd76287a44da9bd1c15962be315c3bc5e",
+      "size": 2582298,
+      "url": "https://api.github.com/repos/Lotus-King-Research/Padma-Dictionary-Data/git/blobs/e09764fcd76287a44da9bd1c15962be315c3bc5e"
+    },
+    {
+      "path": "data/Monlam.csv.zip",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "5af913121caf69059bde66671c4f3127b22748a8",
+      "size": 29179214,
+      "url": "https://api.github.com/repos/Lotus-King-Research/Padma-Dictionary-Data/git/blobs/5af913121caf69059bde66671c4f3127b22748a8"
+    },
+    {
+      "path": "data/Negi-Sanskrit.csv",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "1887ca2693d80022fc4c398d655be1905e956a9e",
+      "size": 36870574,
+      "url": "https://api.github.com/repos/Lotus-King-Research/Padma-Dictionary-Data/git/blobs/1887ca2693d80022fc4c398d655be1905e956a9e"
+    },
+    {
+      "path": "data/Sera.csv",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "20f369ab723cc7ad3b36676027ff045f5b04de0a",
+      "size": 468425,
+      "url": "https://api.github.com/repos/Lotus-King-Research/Padma-Dictionary-Data/git/blobs/20f369ab723cc7ad3b36676027ff045f5b04de0a"
+    },
+    {
+      "path": "data/Tibetan-Medicine.csv",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "22cecb303beb589eb7011641e271ad8c954f7c48",
+      "size": 747822,
+      "url": "https://api.github.com/repos/Lotus-King-Research/Padma-Dictionary-Data/git/blobs/22cecb303beb589eb7011641e271ad8c954f7c48"
+    },
+    {
+      "path": "data/Tibetan-Multi.csv",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "936a19e383427ed28fa4415c53663bf82aa72323",
+      "size": 42457320,
+      "url": "https://api.github.com/repos/Lotus-King-Research/Padma-Dictionary-Data/git/blobs/936a19e383427ed28fa4415c53663bf82aa72323"
+    },
+    {
+      "path": "data/Tony-Duff.csv",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "5f1cc2e1274d0892e00290927d060eb9a1f155ee",
+      "size": 10522151,
+      "url": "https://api.github.com/repos/Lotus-King-Research/Padma-Dictionary-Data/git/blobs/5f1cc2e1274d0892e00290927d060eb9a1f155ee"
+    },
+    {
+      "path": "data/Tsepak-Rigdzin.csv",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "cc3baaa59008f2a2614517276960cfd107f6b71b",
+      "size": 1253834,
+      "url": "https://api.github.com/repos/Lotus-King-Research/Padma-Dictionary-Data/git/blobs/cc3baaa59008f2a2614517276960cfd107f6b71b"
+    },
+    {
+      "path": "data/Tsig-Dzo-Chenmo.csv",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "97ddba52c41333f017939a54e900f30b5f8598c4",
+      "size": 12731434,
+      "url": "https://api.github.com/repos/Lotus-King-Research/Padma-Dictionary-Data/git/blobs/97ddba52c41333f017939a54e900f30b5f8598c4"
+    },
+    {
+      "path": "data/Verb-Lexicon.csv",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "f0f49617b80975a20ea89d9397eea0cb1d2852c6",
+      "size": 618741,
+      "url": "https://api.github.com/repos/Lotus-King-Research/Padma-Dictionary-Data/git/blobs/f0f49617b80975a20ea89d9397eea0cb1d2852c6"
+    },
+    {
+      "path": "data/Yogacharabhumi-Sanskrit.csv",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "9892566bf9cc8a21db347f000d9e31d7cece220f",
+      "size": 1204463,
+      "url": "https://api.github.com/repos/Lotus-King-Research/Padma-Dictionary-Data/git/blobs/9892566bf9cc8a21db347f000d9e31d7cece220f"
+    },
+    {
+      "path": "data/dictionaries.csv",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "3fd957b96f29418d7e21c57be00edba4bbed68cb",
+      "size": 947,
+      "url": "https://api.github.com/repos/Lotus-King-Research/Padma-Dictionary-Data/git/blobs/3fd957b96f29418d7e21c57be00edba4bbed68cb"
+    }
+  ]
+}

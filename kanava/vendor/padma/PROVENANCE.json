@@ -1,0 +1,30 @@
+{
+  "repository": "https://github.com/Lotus-King-Research/Padma-Dictionary-Lookup",
+  "commit": "eae8cd6aae13931f8744ca2970b12050323e6545",
+  "license_declaration": "MIT, declared in retained upstream-setup.py",
+  "files": [
+    {
+      "path": "DictionaryLookup.py",
+      "upstream_path": "dictionary_lookup/DictionaryLookup.py",
+      "sha256": "0c120a77d0fc443ca2492c15de7d8680ce16b9e63036fc9181876169828a57fd"
+    },
+    {
+      "path": "utils/check_if_wylie.py",
+      "upstream_path": "dictionary_lookup/utils/check_if_wylie.py",
+      "sha256": "521930a4bfb209a244a4f948aaef3af1e52a68c62b917fe0f21ae71e6871a417"
+    },
+    {
+      "path": "upstream-setup.py",
+      "upstream_path": "setup.py",
+      "sha256": "da404438c01ce3d19cbdaac1d13ff079d56cd63d3e667628cd9621fbb5c97900"
+    }
+  ],
+  "integration": "The upstream lookup dispatcher runs unchanged. The Wylie helper changes only its import to the bundled pyewts 0.2.0. Kanava overrides eager loading and regex queries with validated versioned local indexes.",
+  "patches": [
+    {
+      "path": "utils/check_if_wylie.py",
+      "change": "import pyewts -> from ... import pyewts",
+      "sha256": "b552d7af2289dee1112aafbec79a4c0f76a842eec7575af82ffa07660501ef27"
+    }
+  ]
+}

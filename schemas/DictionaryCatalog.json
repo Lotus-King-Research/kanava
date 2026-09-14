@@ -1,0 +1,102 @@
+{
+  "$defs": {
+    "DictionaryCatalogEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "maxLength": 100,
+          "pattern": "^[a-z0-9_]+$",
+          "title": "Label",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 500,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "filename": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Filename",
+          "type": "string"
+        },
+        "git_blob_sha": {
+          "pattern": "^[0-9a-f]{40}$",
+          "title": "Git Blob Sha",
+          "type": "string"
+        },
+        "download_bytes": {
+          "minimum": 0,
+          "title": "Download Bytes",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "label",
+        "title",
+        "filename",
+        "git_blob_sha",
+        "download_bytes"
+      ],
+      "title": "DictionaryCatalogEntry",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "catalog_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Catalog Id",
+      "type": "string"
+    },
+    "repository": {
+      "title": "Repository",
+      "type": "string"
+    },
+    "commit": {
+      "pattern": "^[0-9a-f]{40}$",
+      "title": "Commit",
+      "type": "string"
+    },
+    "csv_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Csv Ref",
+      "type": "string"
+    },
+    "tree_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Tree Ref",
+      "type": "string"
+    },
+    "entries": {
+      "items": {
+        "$ref": "#/$defs/DictionaryCatalogEntry"
+      },
+      "title": "Entries",
+      "type": "array"
+    },
+    "created_at": {
+      "title": "Created At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "catalog_id",
+    "repository",
+    "commit",
+    "csv_ref",
+    "tree_ref",
+    "entries",
+    "created_at"
+  ],
+  "title": "DictionaryCatalog",
+  "type": "object"
+}

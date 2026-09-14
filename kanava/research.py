@@ -89,6 +89,15 @@ class Research:
                 state = db.execute('SELECT record_id FROM entities WHERE id=?', (annotation['annotation_id'],)).fetchone()
                 refs.append({'reference_id': 'note_'+annotation['annotation_id'], 'kind': 'project_note',
                              'record_ref': self.r.reference(db, state[0]), 'content': annotation})
+            dictionary_lookup = self.s.dictionaries.search_in(db, query, mode='description' if request.side == 'target' else 'exact', limit=12) if request.action != 'find_examples' else {'entries': [], 'state': 'not_requested', 'unavailable': [], 'normalized_query': query, 'matched': 0}
+            seen_dictionary_rows = set()
+            for entry in dictionary_lookup['entries']:
+                key = (entry['data_sha256'], entry['entry_number'])
+                if key in seen_dictionary_rows:
+                    continue
+                seen_dictionary_rows.add(key)
+                entry_ref = self.r.artifact(db, {'schema_version': 1, **entry})
+                refs.append({'reference_id': 'dictionary_'+str(len(seen_dictionary_rows)), 'kind': 'dictionary_entry', 'record_ref': entry_ref, 'content': entry})
             source = self.w.version(db, edition.text_version_id)
             draft_row = db.execute('SELECT record_id FROM drafts WHERE edition_id=? AND segment_id=?', (edition.translation_edition_id, request.segment_id)).fetchone()
             target_ref = self.r.reference(db, draft_row[0]) if draft_row else self.r.reference(db, head['pair_revision_id']) if head else self.r.artifact(db, {'text': ''})
@@ -98,7 +107,9 @@ class Research:
                 'target_base': {'text': target, 'record_ref': target_ref, 'revision': revision, 'draft_sequence': sequence},
                 'allowed_target_spans': allowed, 'consulted_references': refs,
                 'retrieval': {'query': query, 'memory_matches': memory['matched'], 'corpus_matches': corpus['matched'],
-                              'memory_candidate_limit_reached': memory['candidate_limit_reached']}}
+                              'memory_candidate_limit_reached': memory['candidate_limit_reached'],
+                              'dictionary_state': dictionary_lookup['state'], 'dictionary_unavailable': dictionary_lookup['unavailable'],
+                              'dictionary_query': dictionary_lookup['normalized_query'], 'dictionary_matches': dictionary_lookup['matched']}}
             settings, _ = self.r.setting(db, 'global', 'execution', {})
             profile_ref = self.r.artifact(db, ExecutionProfile.model_validate(settings))
             model_request = ModelRequest(request_id=identity('research_'), operation='research', project_id=project_id,

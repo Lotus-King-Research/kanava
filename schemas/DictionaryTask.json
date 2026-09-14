@@ -1,0 +1,193 @@
+{
+  "$defs": {
+    "Diagnostic": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "title": "Code",
+          "type": "string"
+        },
+        "path": {
+          "title": "Path",
+          "type": "string"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        },
+        "severity": {
+          "default": "error",
+          "enum": [
+            "error",
+            "notice"
+          ],
+          "title": "Severity",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "path",
+        "message"
+      ],
+      "title": "Diagnostic",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "task_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Task Id",
+      "type": "string"
+    },
+    "action": {
+      "enum": [
+        "install",
+        "refresh_catalog",
+        "import"
+      ],
+      "title": "Action",
+      "type": "string"
+    },
+    "catalog_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Catalog Id",
+      "type": "string"
+    },
+    "labels": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Labels",
+      "type": "array"
+    },
+    "expected_bindings": {
+      "additionalProperties": {
+        "minimum": 0,
+        "type": "integer"
+      },
+      "title": "Expected Bindings",
+      "type": "object"
+    },
+    "raw_import_sha256": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Raw Import Sha256"
+    },
+    "supplied_filename": {
+      "default": "",
+      "title": "Supplied Filename",
+      "type": "string"
+    },
+    "state": {
+      "enum": [
+        "queued",
+        "running",
+        "completed",
+        "failed",
+        "cancelled"
+      ],
+      "title": "State",
+      "type": "string"
+    },
+    "stage": {
+      "title": "Stage",
+      "type": "string"
+    },
+    "current_label": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Current Label"
+    },
+    "completed": {
+      "additionalProperties": {
+        "maxLength": 160,
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Completed",
+      "type": "object"
+    },
+    "failures": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Diagnostic"
+      },
+      "title": "Failures",
+      "type": "object"
+    },
+    "download_bytes": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Download Bytes",
+      "type": "integer"
+    },
+    "download_total": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Download Total",
+      "type": "integer"
+    },
+    "indexed_entries": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Indexed Entries",
+      "type": "integer"
+    },
+    "error": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Diagnostic"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "created_at": {
+      "title": "Created At",
+      "type": "string"
+    },
+    "updated_at": {
+      "title": "Updated At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "task_id",
+    "action",
+    "catalog_id",
+    "labels",
+    "expected_bindings",
+    "state",
+    "stage",
+    "created_at",
+    "updated_at"
+  ],
+  "title": "DictionaryTask",
+  "type": "object"
+}

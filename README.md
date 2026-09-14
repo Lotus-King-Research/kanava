@@ -2,7 +2,7 @@
 
 A local Tibetan translation workbench. A project holds one source text, its derived source editions, and independently editable translations. The product lineage is BuddhistCat → LopenLing → Pairs → Kanava.
 
-**Implementation is in progress.** [SPEC.md](SPEC.md) defines the full scope; [the implementation ledger](docs/IMPLEMENTATION.md) records current evidence and remaining work. The complete automated workflow is not yet available.
+**Implementation is in progress.** [SPEC.md](SPEC.md) defines the full scope; [the implementation ledger](docs/IMPLEMENTATION.md) records current evidence and remaining work. The complete product has not yet passed all acceptance gates.
 
 ## Run locally
 
@@ -25,7 +25,7 @@ Kanava invokes the installed Codex CLI with `gpt-6-astra` and `xhigh` reasoning.
 
 Import starts a persistent queue for segmentation, source words, multi-edition translation/alignment, KVP phonetics, policy checks and one AI review pass. Runs support pause, cancel and resume with retained attempts. Research commands share the queue and can run between completed translation passages. Find examples searches the local corpus and all retained translation versions without a model call.
 
-The workbench includes attributed research history, exact suggestion decisions, translation memory, source examples and correction of phonetic revisions. Padma resource installation, complete publishing, portable backups and long-document acceptance remain unfinished; see the ledger.
+The workbench includes attributed research history, exact suggestion decisions, translation memory, source examples and correction of phonetic revisions. Padma dictionaries support background acquisition, offline lookup, remembered source filters, retained versions and attributed AI research references. Complete publishing, portable backups and long-document acceptance remain unfinished; see the ledger.
 
 ## Persistence
 

@@ -1,6 +1,7 @@
 import './style.css';
 import {Appearance} from './appearance';
 import {ResearchPane} from './research';
+import {DictionaryPane} from './dictionaries';
 import {api, button, clientId, dialog, el, field, input, notify, operation, report, select} from './client';
 import {DraftSession, pendingDrafts} from './drafts';
 import {capture, readText, renderText, type TextSelection} from './text';
@@ -49,7 +50,7 @@ class Workbench {
       item.append(el('span', 'project-title', project.title), el('small', 'muted', project.author || 'Translation project')); list.append(item);
     } }; search.oninput = render; render();
     const row = el('div', 'section-label'); row.append(el('span', '', 'LIBRARY'), el('span', 'muted', String(this.projects.filter(p => !p.archived).length)));
-    const bottom = el('footer', 'library-footer'); bottom.append(button('Appearance', () => this.openPanel('appearance'), 'quiet'), el('small', 'muted', 'Local library · single user'));
+    const bottom = el('footer', 'library-footer'); bottom.append(button('Dictionaries', () => this.openPanel('dictionaries'), 'quiet'), button('Appearance', () => this.openPanel('appearance'), 'quiet'), el('small', 'muted', 'Local library · single user'));
     this.sidebar.append(masthead, button('+  New translation', () => this.importDialog(), 'primary new-project'), search, row, list, bottom);
   }
   private empty() { this.top.replaceChildren(); this.scroll.replaceChildren(); const section = el('div', 'empty-state'); section.append(el('p', 'eyebrow', 'KANAVA'), el('h1', '', 'Begin with the source.'), el('p', 'muted', 'Bring a Tibetan text into your library. Its source, translations, research and editions stay together.'), button('Create a translation project', () => this.importDialog(), 'primary')); this.scroll.append(section); }
@@ -130,9 +131,10 @@ class Workbench {
   private closePanel() { this.inspector.hidden = true; this.inspector.inert = true; this.returnFocus?.focus(); }
   private async renderPanel() {
     const replacement = el('div', 'inspector-body'); this.inspectorBody.replaceWith(replacement); this.inspectorBody = replacement;
-    this.inspector.inert = false; this.inspectorTitle.textContent = ({processing: 'Processing', phonetics: 'Transliteration · KVP', appearance: 'Appearance', alignment: 'Alignment', history: 'Revision history', research: 'Research', notes: 'Notes & apparatus', glossary: 'Terminology', guidelines: 'Translation guidelines'} as Record<string, string>)[this.panel]; this.inspectorBody.replaceChildren();
+    this.inspector.inert = false; this.inspector.dataset.panel = this.panel; this.inspectorTitle.textContent = ({dictionaries: 'Padma dictionaries', processing: 'Processing', phonetics: 'Transliteration · KVP', appearance: 'Appearance', alignment: 'Alignment', history: 'Revision history', research: 'Research', notes: 'Notes & apparatus', glossary: 'Terminology', guidelines: 'Translation guidelines'} as Record<string, string>)[this.panel]; this.inspectorBody.replaceChildren();
     if (this.panel === 'processing') { await this.processingPanel(); return; }
     if (this.panel === 'phonetics') { await this.phoneticsPanel(); return; }
+    if (this.panel === 'dictionaries') { await new DictionaryPane().mount(this.inspectorBody, this.selected?.text ?? ''); return; }
     if (this.panel === 'appearance') { this.appearance.panel(this.inspectorBody); return; }
     if (this.panel === 'glossary' || this.panel === 'guidelines') { await this.policyPanel(); return; }
     if (!this.active || !this.edition) { this.inspectorBody.append(el('p', 'muted', 'Select a passage to begin.')); return; }

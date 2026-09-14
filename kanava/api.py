@@ -5,6 +5,7 @@ import asyncio
 import json
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import unquote
 
 from fastapi import FastAPI, Header, Request
 from fastapi.exceptions import RequestValidationError
@@ -16,6 +17,11 @@ from . import __version__, appearance
 from .annotations import Annotations
 from .contracts import (
     AnnotationSave,
+    DictionaryCatalogSelection,
+    DictionaryInstall,
+    DictionaryPreferences,
+    DictionarySelectVersion,
+    DictionaryTaskControl,
     DraftCommit,
     DraftSave,
     EditionCreate,
@@ -37,6 +43,7 @@ from .contracts import (
     SourceDerive,
     SourceEdition,
 )
+from .dictionaries import MAX_DOWNLOAD, Dictionaries
 from .domain import Workspace
 from .editing import Editor
 from .errors import KanavaError, fail
@@ -45,6 +52,7 @@ from .pipeline import Pipeline
 from .policies import Policies
 from .projects import Projects
 from .research import Research
+from .resource_worker import ResourceWorker
 from .storage import Repository, now
 from .translation import Translations
 
@@ -58,6 +66,8 @@ class Services:
         self.editor = Editor(self.workspace, self.policies, self.translations)
         self.annotations = Annotations(self.workspace)
         self.memory = Memory(self.workspace, self.policies, self.editor)
+        self.dictionaries = Dictionaries(self.workspace)
+        self.resource_worker = ResourceWorker(self.dictionaries)
         self.research = Research(self)
         self.pipeline = Pipeline(self)
         self.phonetics = self.pipeline.phonetics
@@ -70,11 +80,12 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     async def lifecycle(_app):
         if enable_workers:
             services.pipeline.start()
+            services.resource_worker.start()
         try:
             yield
         finally:
             if enable_workers:
-                await asyncio.to_thread(services.pipeline.stop)
+                await asyncio.gather(asyncio.to_thread(services.pipeline.stop), asyncio.to_thread(services.resource_worker.stop))
 
     app = FastAPI(title="Kanava", version=__version__, docs_url=None, redoc_url=None, lifespan=lifecycle)
     app.state.services = services
@@ -243,12 +254,20 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     @app.put("/api/settings/{scope}/{key}")
     def save_setting(scope: str, key: str, body: SettingSave):
         data = body.data
-        if key not in {"appearance", "execution", "shared_policies", "phonetic_exceptions", "view"}:
+        if key not in {"appearance", "execution", "shared_policies", "phonetic_exceptions", "view", "dictionary_preferences"}:
             fail("SCHEMA_INVALID", "This internal setting is only writable through its validated domain operation.")
         if key == "execution":
             if scope != "global":
                 fail("SCHEMA_INVALID", "Execution settings use the global scope.")
             data = ExecutionProfile.model_validate(data).model_dump()
+        elif key == "dictionary_preferences":
+            if scope != 'global':
+                fail('SCHEMA_INVALID', 'Dictionary preferences use the global scope.')
+            data = DictionaryPreferences.model_validate(data).model_dump()
+            with r.connection() as db:
+                catalog = services.dictionaries.catalog(db)
+                if data['selected_sources'] is not None and (len(data['selected_sources']) != len(set(data['selected_sources'])) or set(data['selected_sources']) - {entry.label for entry in catalog.entries}):
+                    fail('SCHEMA_INVALID', 'Choose distinct sources from the current dictionary catalog.')
         elif key == "phonetic_exceptions":
             if not isinstance(data, list):
                 fail("SCHEMA_INVALID", "Phonetic exceptions must be a list.")
@@ -333,6 +352,58 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     @app.put("/api/source-editions/{source_id}/phonetics/{segment_id}")
     def edit_phonetics(source_id: str, segment_id: int, body: PhoneticEdit):
         return services.phonetics.edit(source_id, segment_id, body)
+
+    @app.get('/api/dictionaries')
+    def dictionary_overview():
+        return {**services.dictionaries.overview(), 'tasks': services.resource_worker.list(), 'worker_error': services.resource_worker.error}
+
+    @app.get('/api/dictionaries/lookup')
+    def dictionary_lookup(q: str, mode: str = 'exact', sources: str | None = None, catalog_id: str | None = None, limit: int = 50, offset: int = 0):
+        return services.dictionaries.search(q, mode=mode, sources=sources.split(',') if sources else [] if sources == '' else None,
+                                           catalog_id=catalog_id, limit=limit, offset=offset)
+
+    @app.post('/api/dictionaries/install')
+    def dictionary_install(body: DictionaryInstall, x_operation_id: str = Header()):
+        return services.resource_worker.enqueue('install', body.catalog_id, body.labels, x_operation_id)
+
+    @app.post('/api/dictionaries/catalogs/{catalog_id}/select')
+    def dictionary_catalog_select(catalog_id: str, body: DictionaryCatalogSelection):
+        with r.transaction() as db:
+            services.dictionaries.catalog(db, catalog_id)
+            r.save_setting(db, 'global', 'dictionary_catalog', {'catalog_id': catalog_id}, body.expected_version)
+        return {'catalog_id': catalog_id}
+
+    @app.post('/api/dictionaries/refresh')
+    def dictionary_catalog_refresh(x_operation_id: str = Header()):
+        with r.connection() as db:
+            catalog = services.dictionaries.catalog(db)
+        return services.resource_worker.enqueue('refresh_catalog', catalog.catalog_id, [], x_operation_id)
+
+    @app.post('/api/dictionaries/tasks/{task_id}/control')
+    def dictionary_control(task_id: str, body: DictionaryTaskControl):
+        return services.resource_worker.control(task_id, body.action)
+
+    @app.post('/api/dictionaries/{label}/select')
+    def dictionary_version_select(label: str, body: DictionarySelectVersion):
+        with r.transaction() as db:
+            services.dictionaries.select(db, body.catalog_id, label, body.resource_id, body.expected_version)
+        return {'resource_id': body.resource_id}
+
+    @app.post('/api/dictionaries/{label}/import')
+    async def dictionary_import(label: str, request: Request, catalog_id: str, x_operation_id: str = Header(), x_kanava_filename: str = Header(default='import.csv')):
+        path = services.dictionaries.files.temporary('.upload')
+        try:
+            count = 0
+            with path.open('wb') as handle:
+                async for chunk in request.stream():
+                    count += len(chunk)
+                    if count > MAX_DOWNLOAD:
+                        fail('RESOURCE_TOO_LARGE', 'Dictionary import exceeds the 128 MiB compressed-file limit.')
+                    await asyncio.to_thread(handle.write, chunk)
+            raw_sha, _ = await asyncio.to_thread(services.dictionaries.files.put, path)
+            return services.resource_worker.enqueue('import', catalog_id, [label], x_operation_id, raw_import_sha=raw_sha, filename=Path(unquote(x_kanava_filename)).name)
+        finally:
+            path.unlink(missing_ok=True)
 
     @app.get("/api/memory")
     def memory(q: str, approximate: bool = False, language: str | None = None, edition_id: str | None = None, limit: int = 30, offset: int = 0):
