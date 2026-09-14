@@ -48,6 +48,8 @@ from .contracts import (
     PublicationDocument,
     PublicationRender,
     PublicationRequest,
+    ReadingPositionSave,
+    ReadingWindow,
     ReadyInput,
     ResearchInput,
     RestoreInput,
@@ -64,6 +66,7 @@ from .pipeline import Pipeline
 from .policies import Policies
 from .projects import Projects
 from .publications import Publications
+from .reading import Reading
 from .research import Research
 from .resource_worker import ResourceWorker
 from .storage import Repository, identity, now
@@ -87,6 +90,7 @@ class Services:
         self.backups = Backups(self.workspace)
         self.appearance = AppearanceSettings(self.workspace)
         self.publications = Publications(self)
+        self.reading = Reading(self)
 
 
 def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=None, enable_workers=True) -> FastAPI:
@@ -205,8 +209,24 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
                 draft = w.draft(db, edition_id, row[0])
                 segment = json.loads(row[1])
                 formatting, formatting_revision = r.setting(db, edition.text_version_id, f"formatting:{row[0]}", {"formatting": segment["initial_formatting"]})
-                result.append({"segment": segment, "head": head, "draft": draft, "formatting": formatting["formatting"], "formatting_revision": formatting_revision})
+                result.append({"segment": segment, "head": head, "draft": draft, "marks": draft["marks"] if draft else services.editor._retained_marks(db, head), "formatting": formatting["formatting"], "formatting_revision": formatting_revision})
             return {"rows": result, "total": total, "next_after": rows[-1][0] if len(rows) == limit else None}
+
+    @app.get('/api/editions/{edition_id}/reading-index')
+    def reading_index(edition_id: str, query: str = '', scope: str = 'all'):
+        return services.reading.index(edition_id, query, scope)
+
+    @app.post('/api/editions/{edition_id}/reading-window')
+    def reading_window(edition_id: str, body: ReadingWindow):
+        return services.reading.window(edition_id, body)
+
+    @app.get('/api/editions/{edition_id}/reading-position')
+    def reading_position(edition_id: str):
+        return services.reading.position(edition_id)
+
+    @app.put('/api/editions/{edition_id}/reading-position')
+    def save_reading_position(edition_id: str, body: ReadingPositionSave):
+        return services.reading.save_position(edition_id, body)
 
     @app.get("/api/editions/{edition_id}/segments/{segment_id}")
     def segment_state(edition_id: str, segment_id: int):

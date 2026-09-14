@@ -1,0 +1,20 @@
+{
+  "checked_at": "2026-09-14T15:26:03.211Z",
+  "translation_edition_id": "edition_cc1a0eedc6954d2db54df0535e94c37a",
+  "text_version_id": "text_05906b359ef34cf69cd3f77d2a4e6eec",
+  "source_sha256": "286de7f30b5c72e141ba39091ec36953fbdbb8c680610b0a76d897f131bba011",
+  "units": 146,
+  "translated_units": 40,
+  "ready_units": 0,
+  "exact_source_ranges": true,
+  "layouts": [
+    "target",
+    "target_phonetics",
+    "target_phonetics_source",
+    "source",
+    "target_source"
+  ],
+  "mounted_rows": 8,
+  "errors": [],
+  "screenshot_sha256": "5800624616ec0a0ed132dc6a72e989dd7775e7028f15a089187a556c706a9b2e"
+}

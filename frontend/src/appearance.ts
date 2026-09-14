@@ -14,11 +14,12 @@ export class Appearance {
   private context!: Context; private editing: Layer = 'global'; private sequence = 0; private panelNode: HTMLElement | null = null;
   private statusNode = el('p', 'muted'); private message = 'Saved'; private preview = el('div'); private selectedPreset = '';
   private bookmark: Range | null = null; private backward = false; private scrollRevision = 0;
+  get libraryId() { return this.context.library_id; }
   get pending() { return this.dirty; }
   async load() {
     const [registry, context] = await Promise.all([api<{parameters: Parameter[]}>('/appearance/registry'), api<Context>('/appearance/context')]);
     this.parameters = registry.parameters; this.install(context); this.apply();
-    document.addEventListener('selectionchange', () => { const selection = getSelection(); const node = selection?.anchorNode?.parentElement?.closest('[data-side]'); if (node && selection?.rangeCount) { this.bookmark = selection.getRangeAt(0).cloneRange(); this.backward = !selection.isCollapsed && selection.anchorNode === this.bookmark.endContainer && selection.anchorOffset === this.bookmark.endOffset; } });
+    document.addEventListener('selectionchange', () => { const selection = getSelection(); const node = (selection?.anchorNode instanceof HTMLElement ? selection.anchorNode : selection?.anchorNode?.parentElement)?.closest('[data-side]'); if (node && selection?.rangeCount) { this.bookmark = selection.getRangeAt(0).cloneRange(); this.backward = !selection.isCollapsed && selection.anchorNode === this.bookmark.endContainer && selection.anchorOffset === this.bookmark.endOffset; } });
     for (const type of ['wheel', 'touchmove']) document.addEventListener(type, () => { this.scrollRevision++; }, {passive: true});
     document.addEventListener('keydown', event => { if (['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown'].includes(event.key)) this.scrollRevision++; });
   }
@@ -66,15 +67,19 @@ export class Appearance {
   private css(node: HTMLElement, values: Values) { for (const p of this.parameters) node.style.setProperty(p.css, p.type === 'number' ? values[p.key] + p.unit : String(values[p.key])); }
   apply() {
     const scroll = document.querySelector<HTMLElement>('.text-scroll'); const bounds = scroll?.getBoundingClientRect();
-    const anchor = bounds ? [...scroll!.querySelectorAll<HTMLElement>('.segment-row')].find(row => row.getBoundingClientRect().bottom > bounds.top) : null;
+    document.dispatchEvent(new Event('kanava:before-appearance'));
+    const anchor = bounds && !scroll?.dataset.virtualized ? [...scroll!.querySelectorAll<HTMLElement>('.segment-row')].find(row => row.getBoundingClientRect().bottom > bounds.top) : null;
     const top = anchor?.getBoundingClientRect().top; const revision = this.scrollRevision; let expectedScroll = scroll?.scrollTop;
     this.css(document.documentElement, this.resolved().values);
+    document.dispatchEvent(new Event('kanava:after-appearance'));
     const adjust = () => { if (scroll && anchor?.isConnected && top !== undefined && revision === this.scrollRevision && scroll.scrollTop === expectedScroll) { scroll.scrollTop += anchor.getBoundingClientRect().top - top; expectedScroll = scroll.scrollTop; } };
     requestAnimationFrame(() => { adjust(); void document.fonts.ready.then(adjust); });
     this.previewApply(); this.state();
   }
+  retainCaret() { document.dispatchEvent(new CustomEvent('kanava:retain-selection', {detail: this.bookmark})); }
   restoreCaret() {
-    const range = this.bookmark; const surface = range?.startContainer.parentElement?.closest<HTMLElement>('[data-side]');
+    document.dispatchEvent(new CustomEvent('kanava:retain-selection', {detail: null}));
+    const range = this.bookmark; const surface = (range?.startContainer instanceof HTMLElement ? range.startContainer : range?.startContainer.parentElement)?.closest<HTMLElement>('[data-side]');
     if (!range || !range.startContainer.isConnected || !range.endContainer.isConnected || !surface) return false;
     if (!surface.hasAttribute('contenteditable')) surface.tabIndex = -1;
     surface.focus({preventScroll: true}); const selection = getSelection();

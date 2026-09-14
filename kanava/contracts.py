@@ -1026,3 +1026,21 @@ class PublicationSnapshot(ArtifactModel):
 class PublicationRender(Model):
     document_id: Identity
     formats: Annotated[list[Literal['html', 'text', 'markdown', 'docx', 'pdf']], Field(min_length=1, max_length=5)] = Field(default_factory=lambda: ['html', 'text', 'markdown'])
+
+
+class ReadingWindow(Model):
+    segment_ids: Annotated[list[Positive], Field(min_length=1, max_length=120)]
+
+
+class ReadingPosition(Model):
+    text_version_id: Identity
+    segment_id: Positive
+    side: Literal['source', 'target', 'phonetic'] = 'target'
+    offset: Offset = 0
+    inset: Annotated[float, Field(ge=-2000, le=2000)] = 0
+    layout: PublicationLayout = 'target_source'
+
+
+class ReadingPositionSave(Model):
+    expected_version: Offset
+    position: ReadingPosition

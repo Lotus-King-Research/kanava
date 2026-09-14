@@ -69,6 +69,22 @@ if __name__ == '__main__':
                     s.projects.tokenize(version, segment, ['ཆོས་','ཀྱི་','དབྱིངས','།'],ref)
             return p
 
+        @app.post('/__test/reader/scale')
+        def create_scale_fixture():
+            from scale_fixture import seed_scale
+            return seed_scale(app.state.services)
+
+        @app.post('/__test/reader/segment/{project_id}/{version_id}')
+        def segment_waiting_reader(project_id: str, version_id: str):
+            s = app.state.services
+            with s.workspace.repo.transaction() as db:
+                text = s.workspace.version(db, version_id).source_text
+                ref = s.workspace.repo.artifact(db, {'schema_version': 1, 'actor': 'synthetic segmentation arrival; no model output'})
+            s.projects.segment(version_id, [SegmentProposal(text=text, type='prose', formatting='body', list_item_id=None, boundary_uncertain=False, boundary_reason=None)], ref)
+            with s.workspace.repo.transaction() as db:
+                db.execute("UPDATE jobs SET state='completed',updated_at=? WHERE project_id=?", (now(), project_id))
+            return {'segmented': True}
+
         @app.post('/__test/backups/run')
         def run_backup_fixture():
             return {'ran': app.state.services.backups.run_next()}

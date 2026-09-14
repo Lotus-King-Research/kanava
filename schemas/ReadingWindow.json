@@ -1,0 +1,20 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "segment_ids": {
+      "items": {
+        "minimum": 1,
+        "type": "integer"
+      },
+      "maxItems": 120,
+      "minItems": 1,
+      "title": "Segment Ids",
+      "type": "array"
+    }
+  },
+  "required": [
+    "segment_ids"
+  ],
+  "title": "ReadingWindow",
+  "type": "object"
+}

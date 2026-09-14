@@ -19,7 +19,7 @@ export class DraftSession {
   private timer?: number; private flight: Promise<void> | null = null; private generation = 0;
   constructor(public editionId: string, public row: Row, public node: HTMLElement, private status: HTMLElement, private onSaved: (draft: Draft) => void) {
     this.draft = row.draft; this.head = row.head; this.sequence = row.draft?.sequence ?? 0; this.revision = row.head?.revision ?? 0;
-    renderText(node, row.draft?.text ?? row.head?.target_text ?? '', row.draft?.marks ?? []);
+    renderText(node, row.draft?.text ?? row.head?.target_text ?? '', row.draft?.marks ?? row.marks ?? []);
     node.addEventListener('compositionstart', () => { this.composing = true; clearTimeout(this.timer); });
     node.addEventListener('compositionend', () => { this.composing = false; this.changed(); });
     node.addEventListener('input', () => { if (!this.composing) this.changed(); });

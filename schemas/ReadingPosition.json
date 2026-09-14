@@ -1,0 +1,57 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "text_version_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Text Version Id",
+      "type": "string"
+    },
+    "segment_id": {
+      "minimum": 1,
+      "title": "Segment Id",
+      "type": "integer"
+    },
+    "side": {
+      "default": "target",
+      "enum": [
+        "source",
+        "target",
+        "phonetic"
+      ],
+      "title": "Side",
+      "type": "string"
+    },
+    "offset": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+    },
+    "inset": {
+      "default": 0,
+      "maximum": 2000,
+      "minimum": -2000,
+      "title": "Inset",
+      "type": "number"
+    },
+    "layout": {
+      "default": "target_source",
+      "enum": [
+        "target",
+        "target_phonetics",
+        "target_phonetics_source",
+        "source",
+        "target_source"
+      ],
+      "title": "Layout",
+      "type": "string"
+    }
+  },
+  "required": [
+    "text_version_id",
+    "segment_id"
+  ],
+  "title": "ReadingPosition",
+  "type": "object"
+}
