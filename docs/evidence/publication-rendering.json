@@ -1,0 +1,64 @@
+{
+  "fixture": "isolated browser-test library; not live linguistic certification",
+  "formats": [
+    "html",
+    "text",
+    "markdown",
+    "pdf"
+  ],
+  "outputs": [
+    {
+      "layout": "source",
+      "pages": 1,
+      "bytes": 16971,
+      "sha256": "a44f0d451724bcf54695f3c04d3c5362312136205d0af0554852fbb99b782f52",
+      "tagged": true,
+      "tibetan_exact_occurrences": 4,
+      "phonetic_exact_occurrences": 0
+    },
+    {
+      "layout": "target",
+      "pages": 2,
+      "bytes": 17417,
+      "sha256": "6ca35748d99ffa0973e5903f47ff4a9e3d481765f2a2ac6491034350e3b50385",
+      "tagged": true,
+      "tibetan_exact_occurrences": 0,
+      "phonetic_exact_occurrences": 0
+    },
+    {
+      "layout": "target_phonetics",
+      "pages": 2,
+      "bytes": 18397,
+      "sha256": "b65e2b58f609157d5b8b5ff59c567922a58764a1101280e3881408ab590eb222",
+      "tagged": true,
+      "tibetan_exact_occurrences": 0,
+      "phonetic_exact_occurrences": 4
+    },
+    {
+      "layout": "target_phonetics_source",
+      "pages": 2,
+      "bytes": 22208,
+      "sha256": "dad415d90bd70b89b4c45b3707d015f199e0285963f35ce2bc2b475374adda48",
+      "tagged": true,
+      "tibetan_exact_occurrences": 4,
+      "phonetic_exact_occurrences": 4
+    },
+    {
+      "layout": "target_source",
+      "pages": 2,
+      "bytes": 21226,
+      "sha256": "9d2e5dfbf308a26d33f5f9fc71075db72abff7b889861cc1095799943763c9c8",
+      "tagged": true,
+      "tibetan_exact_occurrences": 4,
+      "phonetic_exact_occurrences": 0
+    }
+  ],
+  "python_tests": 184,
+  "browser_tests": 17,
+  "pdf_engine": "Chromium 145 via Playwright 1.58.2",
+  "remaining": [
+    "DOCX",
+    "publication and reader GUI",
+    "extreme typography, rare stacks and long-library gates"
+  ]
+}

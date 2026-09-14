@@ -1,0 +1,51 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "annotation_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Annotation Id",
+      "type": "string"
+    },
+    "annotation_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Annotation Ref",
+      "type": "string"
+    },
+    "segment_id": {
+      "anyOf": [
+        {
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Segment Id"
+    },
+    "anchor_status": {
+      "enum": [
+        "attached",
+        "project",
+        "unresolved"
+      ],
+      "title": "Anchor Status",
+      "type": "string"
+    },
+    "data": {
+      "additionalProperties": true,
+      "title": "Data",
+      "type": "object"
+    }
+  },
+  "required": [
+    "annotation_id",
+    "annotation_ref",
+    "segment_id",
+    "anchor_status",
+    "data"
+  ],
+  "title": "PublicationAnnotation",
+  "type": "object"
+}

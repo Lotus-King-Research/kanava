@@ -1,0 +1,269 @@
+{
+  "$defs": {
+    "Diagnostic": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "title": "Code",
+          "type": "string"
+        },
+        "path": {
+          "title": "Path",
+          "type": "string"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        },
+        "severity": {
+          "default": "error",
+          "enum": [
+            "error",
+            "notice"
+          ],
+          "title": "Severity",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "path",
+        "message"
+      ],
+      "title": "Diagnostic",
+      "type": "object"
+    },
+    "Mark": {
+      "additionalProperties": false,
+      "properties": {
+        "start": {
+          "minimum": 0,
+          "title": "Start",
+          "type": "integer"
+        },
+        "end": {
+          "minimum": 0,
+          "title": "End",
+          "type": "integer"
+        },
+        "kind": {
+          "enum": [
+            "bold",
+            "italic",
+            "link"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "href": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Href"
+        }
+      },
+      "required": [
+        "start",
+        "end",
+        "kind"
+      ],
+      "title": "Mark",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "segment_id": {
+      "minimum": 1,
+      "title": "Segment Id",
+      "type": "integer"
+    },
+    "source_start": {
+      "minimum": 0,
+      "title": "Source Start",
+      "type": "integer"
+    },
+    "source_end": {
+      "minimum": 0,
+      "title": "Source End",
+      "type": "integer"
+    },
+    "source_text": {
+      "title": "Source Text",
+      "type": "string"
+    },
+    "type": {
+      "enum": [
+        "prose",
+        "verse"
+      ],
+      "title": "Type",
+      "type": "string"
+    },
+    "formatting": {
+      "enum": [
+        "body",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "colophon",
+        "citation"
+      ],
+      "title": "Formatting",
+      "type": "string"
+    },
+    "formatting_ref": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Formatting Ref"
+    },
+    "list_item_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "List Item Id"
+    },
+    "target_text": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Target Text"
+    },
+    "target_marks": {
+      "items": {
+        "$ref": "#/$defs/Mark"
+      },
+      "title": "Target Marks",
+      "type": "array"
+    },
+    "pair_revision_ref": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Pair Revision Ref"
+    },
+    "draft_ref": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Draft Ref"
+    },
+    "policy_snapshot_ref": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Policy Snapshot Ref"
+    },
+    "ready_event_ref": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Ready Event Ref"
+    },
+    "ready": {
+      "title": "Ready",
+      "type": "boolean"
+    },
+    "phonetic_revision_ref": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Phonetic Revision Ref"
+    },
+    "phonetic_text": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Phonetic Text"
+    },
+    "diagnostics": {
+      "items": {
+        "$ref": "#/$defs/Diagnostic"
+      },
+      "title": "Diagnostics",
+      "type": "array"
+    }
+  },
+  "required": [
+    "segment_id",
+    "source_start",
+    "source_end",
+    "source_text",
+    "type",
+    "formatting",
+    "formatting_ref",
+    "list_item_id",
+    "target_text",
+    "target_marks",
+    "pair_revision_ref",
+    "draft_ref",
+    "policy_snapshot_ref",
+    "ready_event_ref",
+    "ready",
+    "phonetic_revision_ref",
+    "phonetic_text",
+    "diagnostics"
+  ],
+  "title": "PublicationUnit",
+  "type": "object"
+}

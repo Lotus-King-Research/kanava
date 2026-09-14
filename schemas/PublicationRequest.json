@@ -1,0 +1,63 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "source_edition_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Source Edition Id",
+      "type": "string"
+    },
+    "translation_edition_id": {
+      "anyOf": [
+        {
+          "maxLength": 160,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Translation Edition Id"
+    },
+    "layout": {
+      "default": "target_source",
+      "enum": [
+        "target",
+        "target_phonetics",
+        "target_phonetics_source",
+        "source",
+        "target_source"
+      ],
+      "title": "Layout",
+      "type": "string"
+    },
+    "mode": {
+      "default": "draft",
+      "enum": [
+        "draft",
+        "final"
+      ],
+      "title": "Mode",
+      "type": "string"
+    },
+    "annotation_types": {
+      "items": {
+        "enum": [
+          "research",
+          "editorial",
+          "pedurma"
+        ],
+        "type": "string"
+      },
+      "title": "Annotation Types",
+      "type": "array"
+    }
+  },
+  "required": [
+    "source_edition_id"
+  ],
+  "title": "PublicationRequest",
+  "type": "object"
+}

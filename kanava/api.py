@@ -10,7 +10,7 @@ from urllib.parse import unquote
 
 from fastapi import FastAPI, Header, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
@@ -45,6 +45,9 @@ from .contracts import (
     ProjectCreate,
     ProjectUpdate,
     ProposalDecision,
+    PublicationDocument,
+    PublicationRender,
+    PublicationRequest,
     ReadyInput,
     ResearchInput,
     RestoreInput,
@@ -60,6 +63,7 @@ from .memory import Memory
 from .pipeline import Pipeline
 from .policies import Policies
 from .projects import Projects
+from .publications import Publications
 from .research import Research
 from .resource_worker import ResourceWorker
 from .storage import Repository, identity, now
@@ -82,6 +86,7 @@ class Services:
         self.phonetics = self.pipeline.phonetics
         self.backups = Backups(self.workspace)
         self.appearance = AppearanceSettings(self.workspace)
+        self.publications = Publications(self)
 
 
 def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=None, enable_workers=True) -> FastAPI:
@@ -450,6 +455,32 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
             return services.resource_worker.enqueue('import', catalog_id, [label], x_operation_id, raw_import_sha=raw_sha, filename=Path(unquote(x_kanava_filename)).name)
         finally:
             path.unlink(missing_ok=True)
+
+    @app.post('/api/projects/{project_id}/publication-documents')
+    def capture_publication(project_id: str, body: PublicationRequest, x_operation_id: str = Header()):
+        return services.publications.capture(project_id, body, x_operation_id)
+
+    @app.get('/api/publication-documents/{document_id}')
+    def publication_document(document_id: str):
+        with r.connection() as db:
+            return r.load(db, document_id, PublicationDocument, 'publication_document')
+
+    @app.post('/api/projects/{project_id}/publications')
+    def render_publication(project_id: str, body: PublicationRender, x_operation_id: str = Header()):
+        return services.publications.render(project_id, body, x_operation_id)
+
+    @app.get('/api/projects/{project_id}/publications')
+    def list_publications(project_id: str):
+        return services.publications.list(project_id)
+
+    @app.get('/api/publications/{publication_id}/outputs/{format_}')
+    def publication_output(publication_id: str, format_: str):
+        output, content = services.publications.output(publication_id, format_)
+        extension = {'html': 'html', 'text': 'txt', 'markdown': 'md', 'docx': 'docx', 'pdf': 'pdf'}[output.format]
+        return Response(content, media_type=output.media_type, headers={
+            'Content-Disposition': f'attachment; filename="kanava-{output.content_ref[:16]}.{extension}"',
+            'ETag': '"' + output.content_ref + '"',
+        })
 
     @app.get('/api/backups')
     def backup_status():

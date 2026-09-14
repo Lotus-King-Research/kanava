@@ -931,3 +931,98 @@ class AppearancePresetFile(ArtifactModel):
 class AppearancePresetImport(Model):
     project_id: Identity | None = None
     document: AppearancePresetFile
+
+
+PublicationLayout = Literal['target', 'target_phonetics', 'target_phonetics_source', 'source', 'target_source']
+
+
+class PublicationRequest(Model):
+    source_edition_id: Identity
+    translation_edition_id: Identity | None = None
+    layout: PublicationLayout = 'target_source'
+    mode: Literal['draft', 'final'] = 'draft'
+    annotation_types: list[Literal['research', 'editorial', 'pedurma']] = Field(default_factory=list)
+
+
+class PublicationUnit(Model):
+    segment_id: Positive
+    source_start: Offset
+    source_end: Offset
+    source_text: str
+    type: Literal['prose', 'verse']
+    formatting: Formatting
+    formatting_ref: Hash | None
+    list_item_id: str | None
+    target_text: str | None
+    target_marks: list[Mark]
+    pair_revision_ref: Hash | None
+    draft_ref: Hash | None
+    policy_snapshot_ref: Hash | None
+    ready_event_ref: Hash | None
+    ready: bool
+    phonetic_revision_ref: Hash | None
+    phonetic_text: str | None
+    diagnostics: list[Diagnostic]
+
+
+class PublicationAnnotation(Model):
+    annotation_id: Identity
+    annotation_ref: Hash
+    segment_id: Positive | None
+    anchor_status: Literal['attached', 'project', 'unresolved']
+    data: dict
+
+
+class PublicationFont(Model):
+    filename: str
+    content_ref: Hash
+    media_type: str
+
+
+class PublicationDocument(ArtifactModel):
+    document_id: Identity
+    project_id: Identity
+    project_ref: Hash
+    title: str
+    author: str
+    source_edition_id: Identity
+    source_edition_ref: Hash
+    source_name: str
+    text_version_id: Identity
+    text_version_ref: Hash
+    manifest_ref: Hash
+    translation_edition_id: Identity | None
+    translation_edition_ref: Hash | None
+    edition_name: str | None
+    target_language: Language | None
+    layout: PublicationLayout
+    mode: Literal['draft', 'final']
+    policy_snapshot_ref: Hash | None
+    style_profile_ref: Hash
+    font_manifest_ref: Hash
+    fonts: list[PublicationFont]
+    units: list[PublicationUnit]
+    annotations: list[PublicationAnnotation]
+    diagnostics: list[Diagnostic]
+    created_at: str
+
+
+class PublicationOutput(Model):
+    format: Literal['html', 'text', 'markdown', 'docx', 'pdf']
+    media_type: str
+    content_ref: Hash
+    byte_count: Offset
+
+
+class PublicationSnapshot(ArtifactModel):
+    publication_id: Identity
+    project_id: Identity
+    document_ref: Hash
+    renderer_ref: Hash
+    outputs: list[PublicationOutput]
+    created_at: str
+
+
+class PublicationRender(Model):
+    document_id: Identity
+    formats: Annotated[list[Literal['html', 'text', 'markdown', 'docx', 'pdf']], Field(min_length=1, max_length=5)] = Field(default_factory=lambda: ['html', 'text', 'markdown'])

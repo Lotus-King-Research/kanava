@@ -1,0 +1,38 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "enum": [
+        "html",
+        "text",
+        "markdown",
+        "docx",
+        "pdf"
+      ],
+      "title": "Format",
+      "type": "string"
+    },
+    "media_type": {
+      "title": "Media Type",
+      "type": "string"
+    },
+    "content_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Content Ref",
+      "type": "string"
+    },
+    "byte_count": {
+      "minimum": 0,
+      "title": "Byte Count",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "format",
+    "media_type",
+    "content_ref",
+    "byte_count"
+  ],
+  "title": "PublicationOutput",
+  "type": "object"
+}

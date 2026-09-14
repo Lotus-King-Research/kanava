@@ -1,0 +1,563 @@
+{
+  "$defs": {
+    "Diagnostic": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "title": "Code",
+          "type": "string"
+        },
+        "path": {
+          "title": "Path",
+          "type": "string"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        },
+        "severity": {
+          "default": "error",
+          "enum": [
+            "error",
+            "notice"
+          ],
+          "title": "Severity",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "path",
+        "message"
+      ],
+      "title": "Diagnostic",
+      "type": "object"
+    },
+    "Mark": {
+      "additionalProperties": false,
+      "properties": {
+        "start": {
+          "minimum": 0,
+          "title": "Start",
+          "type": "integer"
+        },
+        "end": {
+          "minimum": 0,
+          "title": "End",
+          "type": "integer"
+        },
+        "kind": {
+          "enum": [
+            "bold",
+            "italic",
+            "link"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "href": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Href"
+        }
+      },
+      "required": [
+        "start",
+        "end",
+        "kind"
+      ],
+      "title": "Mark",
+      "type": "object"
+    },
+    "PublicationAnnotation": {
+      "additionalProperties": false,
+      "properties": {
+        "annotation_id": {
+          "maxLength": 160,
+          "minLength": 1,
+          "title": "Annotation Id",
+          "type": "string"
+        },
+        "annotation_ref": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Annotation Ref",
+          "type": "string"
+        },
+        "segment_id": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Segment Id"
+        },
+        "anchor_status": {
+          "enum": [
+            "attached",
+            "project",
+            "unresolved"
+          ],
+          "title": "Anchor Status",
+          "type": "string"
+        },
+        "data": {
+          "additionalProperties": true,
+          "title": "Data",
+          "type": "object"
+        }
+      },
+      "required": [
+        "annotation_id",
+        "annotation_ref",
+        "segment_id",
+        "anchor_status",
+        "data"
+      ],
+      "title": "PublicationAnnotation",
+      "type": "object"
+    },
+    "PublicationFont": {
+      "additionalProperties": false,
+      "properties": {
+        "filename": {
+          "title": "Filename",
+          "type": "string"
+        },
+        "content_ref": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Content Ref",
+          "type": "string"
+        },
+        "media_type": {
+          "title": "Media Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "filename",
+        "content_ref",
+        "media_type"
+      ],
+      "title": "PublicationFont",
+      "type": "object"
+    },
+    "PublicationUnit": {
+      "additionalProperties": false,
+      "properties": {
+        "segment_id": {
+          "minimum": 1,
+          "title": "Segment Id",
+          "type": "integer"
+        },
+        "source_start": {
+          "minimum": 0,
+          "title": "Source Start",
+          "type": "integer"
+        },
+        "source_end": {
+          "minimum": 0,
+          "title": "Source End",
+          "type": "integer"
+        },
+        "source_text": {
+          "title": "Source Text",
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "prose",
+            "verse"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "formatting": {
+          "enum": [
+            "body",
+            "h1",
+            "h2",
+            "h3",
+            "h4",
+            "h5",
+            "colophon",
+            "citation"
+          ],
+          "title": "Formatting",
+          "type": "string"
+        },
+        "formatting_ref": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Formatting Ref"
+        },
+        "list_item_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "List Item Id"
+        },
+        "target_text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Target Text"
+        },
+        "target_marks": {
+          "items": {
+            "$ref": "#/$defs/Mark"
+          },
+          "title": "Target Marks",
+          "type": "array"
+        },
+        "pair_revision_ref": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Pair Revision Ref"
+        },
+        "draft_ref": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Draft Ref"
+        },
+        "policy_snapshot_ref": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Policy Snapshot Ref"
+        },
+        "ready_event_ref": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Ready Event Ref"
+        },
+        "ready": {
+          "title": "Ready",
+          "type": "boolean"
+        },
+        "phonetic_revision_ref": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Phonetic Revision Ref"
+        },
+        "phonetic_text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Phonetic Text"
+        },
+        "diagnostics": {
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          },
+          "title": "Diagnostics",
+          "type": "array"
+        }
+      },
+      "required": [
+        "segment_id",
+        "source_start",
+        "source_end",
+        "source_text",
+        "type",
+        "formatting",
+        "formatting_ref",
+        "list_item_id",
+        "target_text",
+        "target_marks",
+        "pair_revision_ref",
+        "draft_ref",
+        "policy_snapshot_ref",
+        "ready_event_ref",
+        "ready",
+        "phonetic_revision_ref",
+        "phonetic_text",
+        "diagnostics"
+      ],
+      "title": "PublicationUnit",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "document_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Document Id",
+      "type": "string"
+    },
+    "project_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Project Id",
+      "type": "string"
+    },
+    "project_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Project Ref",
+      "type": "string"
+    },
+    "title": {
+      "title": "Title",
+      "type": "string"
+    },
+    "author": {
+      "title": "Author",
+      "type": "string"
+    },
+    "source_edition_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Source Edition Id",
+      "type": "string"
+    },
+    "source_edition_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Source Edition Ref",
+      "type": "string"
+    },
+    "source_name": {
+      "title": "Source Name",
+      "type": "string"
+    },
+    "text_version_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Text Version Id",
+      "type": "string"
+    },
+    "text_version_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Text Version Ref",
+      "type": "string"
+    },
+    "manifest_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Manifest Ref",
+      "type": "string"
+    },
+    "translation_edition_id": {
+      "anyOf": [
+        {
+          "maxLength": 160,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Translation Edition Id"
+    },
+    "translation_edition_ref": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Translation Edition Ref"
+    },
+    "edition_name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Edition Name"
+    },
+    "target_language": {
+      "anyOf": [
+        {
+          "maxLength": 63,
+          "pattern": "^[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Target Language"
+    },
+    "layout": {
+      "enum": [
+        "target",
+        "target_phonetics",
+        "target_phonetics_source",
+        "source",
+        "target_source"
+      ],
+      "title": "Layout",
+      "type": "string"
+    },
+    "mode": {
+      "enum": [
+        "draft",
+        "final"
+      ],
+      "title": "Mode",
+      "type": "string"
+    },
+    "policy_snapshot_ref": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Policy Snapshot Ref"
+    },
+    "style_profile_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Style Profile Ref",
+      "type": "string"
+    },
+    "font_manifest_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Font Manifest Ref",
+      "type": "string"
+    },
+    "fonts": {
+      "items": {
+        "$ref": "#/$defs/PublicationFont"
+      },
+      "title": "Fonts",
+      "type": "array"
+    },
+    "units": {
+      "items": {
+        "$ref": "#/$defs/PublicationUnit"
+      },
+      "title": "Units",
+      "type": "array"
+    },
+    "annotations": {
+      "items": {
+        "$ref": "#/$defs/PublicationAnnotation"
+      },
+      "title": "Annotations",
+      "type": "array"
+    },
+    "diagnostics": {
+      "items": {
+        "$ref": "#/$defs/Diagnostic"
+      },
+      "title": "Diagnostics",
+      "type": "array"
+    },
+    "created_at": {
+      "title": "Created At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "document_id",
+    "project_id",
+    "project_ref",
+    "title",
+    "author",
+    "source_edition_id",
+    "source_edition_ref",
+    "source_name",
+    "text_version_id",
+    "text_version_ref",
+    "manifest_ref",
+    "translation_edition_id",
+    "translation_edition_ref",
+    "edition_name",
+    "target_language",
+    "layout",
+    "mode",
+    "policy_snapshot_ref",
+    "style_profile_ref",
+    "font_manifest_ref",
+    "fonts",
+    "units",
+    "annotations",
+    "diagnostics",
+    "created_at"
+  ],
+  "title": "PublicationDocument",
+  "type": "object"
+}

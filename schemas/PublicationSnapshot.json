@@ -1,0 +1,94 @@
+{
+  "$defs": {
+    "PublicationOutput": {
+      "additionalProperties": false,
+      "properties": {
+        "format": {
+          "enum": [
+            "html",
+            "text",
+            "markdown",
+            "docx",
+            "pdf"
+          ],
+          "title": "Format",
+          "type": "string"
+        },
+        "media_type": {
+          "title": "Media Type",
+          "type": "string"
+        },
+        "content_ref": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Content Ref",
+          "type": "string"
+        },
+        "byte_count": {
+          "minimum": 0,
+          "title": "Byte Count",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "format",
+        "media_type",
+        "content_ref",
+        "byte_count"
+      ],
+      "title": "PublicationOutput",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "publication_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Publication Id",
+      "type": "string"
+    },
+    "project_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Project Id",
+      "type": "string"
+    },
+    "document_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Document Ref",
+      "type": "string"
+    },
+    "renderer_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Renderer Ref",
+      "type": "string"
+    },
+    "outputs": {
+      "items": {
+        "$ref": "#/$defs/PublicationOutput"
+      },
+      "title": "Outputs",
+      "type": "array"
+    },
+    "created_at": {
+      "title": "Created At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "publication_id",
+    "project_id",
+    "document_ref",
+    "renderer_ref",
+    "outputs",
+    "created_at"
+  ],
+  "title": "PublicationSnapshot",
+  "type": "object"
+}

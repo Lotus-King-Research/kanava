@@ -1,0 +1,373 @@
+import json
+
+import pytest
+from conftest import response_for, retain_execution
+from fastapi.testclient import TestClient
+
+from kanava.api import Services, create_app
+from kanava.backups import audit_database
+from kanava.contracts import (
+    AnnotationInput,
+    AnnotationSave,
+    AppearanceSave,
+    DraftSave,
+    FormattingInput,
+    GlossaryEntry,
+    PolicyInput,
+    ProjectCreate,
+    PublicationDocument,
+    PublicationRequest,
+    ReadyInput,
+    TranslationResponse,
+)
+from kanava.errors import KanavaError
+
+
+@pytest.fixture
+def published(work, segmented):
+    w, _, _, translations = work
+    services = Services(w.repo.directory)
+    source = segmented['source_edition']['source_edition_id']
+    editions = [e['translation_edition_id'] for e in segmented['editions']]
+    for segment_id in [1, 2]:
+        request = translations.prepare(editions, segment_id, f'request-{segment_id}')
+        response = response_for(request).model_dump()
+        with w.repo.connection() as db:
+            snapshot = w.load_snapshot(db, request.source_token_snapshot_id, request.text_version_id, segment_id, 'source')
+        for output in response['outputs']:
+            output['alignment'] = [{**output['alignment'][0], 'source_token_ids': [t.token_id for t in snapshot.tokens if t.kind != 'whitespace']}]
+        response = TranslationResponse.model_validate(response)
+        translations.commit(request.request_id, retain_execution(w, request, response), response)
+        services.phonetics.generate(source, segment_id)
+    request = PublicationRequest(source_edition_id=source, translation_edition_id=editions[0])
+    return services, segmented, request
+
+
+def capture(published, operation='capture', **changes):
+    services, project, request = published
+    return services.publications.capture(project['project']['project_id'], request.model_copy(update=changes), operation)
+
+
+def ready(published):
+    services, _, request = published
+    for segment_id in [1, 2]:
+        services.editor.ready(request.translation_edition_id, segment_id, ReadyInput(revision=1, acknowledge_findings=True), f'ready-{segment_id}')
+
+
+def test_draft_pins_complete_ordered_source_editions_policies_and_fonts(published):
+    services, project, request = published
+    doc = capture(published)
+    assert doc.mode == 'draft' and [u.segment_id for u in doc.units] == [1, 2]
+    assert [u.source_text for u in doc.units] == ['བོད་ ཡིག།', 'ཆོས།']
+    assert all(u.pair_revision_ref and not u.ready for u in doc.units)
+    assert {d.code for d in doc.diagnostics} == {'NOT_READY'}
+    assert doc.translation_edition_id == request.translation_edition_id
+    assert len(doc.fonts) == 8 and all(f.content_ref for f in doc.fonts)
+    with services.workspace.repo.connection() as db:
+        assert services.workspace.repo.load(db, doc.document_id, PublicationDocument) == doc
+        assert services.workspace.repo.document(db, doc.policy_snapshot_ref)['translation_edition_id'] == request.translation_edition_id
+    assert capture(published) == doc
+    with pytest.raises(KanavaError) as exc:
+        capture(published, layout='target')
+    assert exc.value.code == 'IDEMPOTENCY_CONFLICT'
+    assert Services(services.workspace.repo.directory).publications.capture(project['project']['project_id'], request, 'capture') == doc
+    audit_database(services.workspace.repo.path)
+
+
+@pytest.mark.parametrize('layout', ['target', 'target_phonetics', 'target_phonetics_source', 'source', 'target_source'])
+def test_final_layout_components_and_human_ready_requirement(published, layout):
+    kwargs = {'layout': layout, 'mode': 'final'}
+    if layout == 'source':
+        kwargs['translation_edition_id'] = None
+    else:
+        with pytest.raises(KanavaError) as exc:
+            capture(published, 'not-ready', **kwargs)
+        assert exc.value.code == 'PUBLICATION_NOT_READY'
+        assert all(d.code == 'NOT_READY' for d in exc.value.diagnostics)
+        ready(published)
+    doc = capture(published, **kwargs)
+    assert not doc.diagnostics
+    assert all((u.target_text is not None) == (layout != 'source') for u in doc.units)
+    assert all((u.phonetic_text is not None) == ('phonetics' in layout) for u in doc.units)
+    assert all(u.ready_event_ref for u in doc.units) if layout != 'source' else not any(u.ready_event_ref for u in doc.units)
+
+
+def test_final_rejects_an_unaccepted_draft_and_draft_snapshot_retains_exact_text(published):
+    ready(published)
+    services, _, request = published
+    services.editor.save(request.translation_edition_id, 1, DraftSave(client_id='writer', operation_id='draft',
+                         expected_sequence=0, expected_parent_revision=1, text='Fresh draft with ā and ཆོས།'))
+    with pytest.raises(KanavaError) as exc:
+        capture(published, mode='final')
+    assert 'UNACCEPTED_DRAFT' in {d.code for d in exc.value.diagnostics}
+    doc = capture(published)
+    assert doc.units[0].target_text == 'Fresh draft with ā and ཆོས།'
+    assert doc.units[0].draft_ref and not doc.units[0].ready and doc.units[1].ready
+
+
+def test_human_acknowledgement_of_new_policy_is_authority_for_final(published):
+    ready(published)
+    services, _, request = published
+    services.policies.save('policy', PolicyInput(name='Terminology', scope='global', entries=[GlossaryEntry(entry_id='term', headword='བོད་', preferred='Tibet')]), 'policy-save')
+    with pytest.raises(KanavaError) as exc:
+        capture(published, mode='final')
+    assert 'POLICY_OUTDATED' in {d.code for d in exc.value.diagnostics}
+    services.editor.ready(request.translation_edition_id, 1, ReadyInput(revision=1, acknowledge_findings=True), 'ready-new-policy')
+    assert not capture(published, mode='final').diagnostics
+
+
+def test_source_edition_and_project_identity_are_enforced(published):
+    services, _, request = published
+    other = services.projects.create(ProjectCreate(title='Other', text='བོད།'), 'other')
+    with pytest.raises(KanavaError) as exc:
+        services.publications.capture(other['project']['project_id'], request, 'wrong-owner')
+    assert exc.value.code == 'TARGET_MISMATCH'
+    with pytest.raises(KanavaError):
+        capture(published, source_edition_id=other['source_edition']['source_edition_id'])
+    with pytest.raises(KanavaError):
+        capture(published, translation_edition_id=None)
+    with pytest.raises(KanavaError):
+        capture(published, layout='source')
+
+
+def test_typography_formatting_and_annotations_remain_frozen_after_changes(published):
+    services, project, request = published
+    pid = project['project']['project_id']
+    version = project['source_edition']['active_text_version_id']
+    services.editor.formatting(version, 1, FormattingInput(operation_id='heading', expected_revision=0, old_formatting='body', new_formatting='h1', reason='Title'))
+    services.appearance.save(AppearanceSave(project_id=pid, layer='publication', expected_version=0, data={'values': {'bo-size': 28}}))
+    services.annotations.save(pid, 'note', AnnotationSave(operation_id='note-save', expected_revision=0,
+        annotation=AnnotationInput(type='research', body='A retained reference.', text_version_id=version, segment_id=1)))
+    doc = capture(published, annotation_types=['research'])
+    assert doc.units[0].formatting == 'h1' and doc.units[0].formatting_ref
+    assert doc.annotations[0].data['body'] == 'A retained reference.'
+    services.editor.formatting(version, 1, FormattingInput(operation_id='body', expected_revision=1, old_formatting='h1', new_formatting='body', reason='Body'))
+    services.appearance.save(AppearanceSave(project_id=pid, layer='publication', expected_version=1, data={'values': {'bo-size': 32}}))
+    services.annotations.save(pid, 'note', AnnotationSave(operation_id='note-change', expected_revision=1,
+        annotation=AnnotationInput(type='research', body='Changed reference.', text_version_id=version, segment_id=1)))
+    with services.workspace.repo.connection() as db:
+        retained = services.workspace.repo.load(db, doc.document_id, PublicationDocument)
+        assert retained == doc
+        assert services.workspace.repo.document(db, doc.style_profile_ref)['values']['bo-size'] == 28
+    rebuilt = capture(published, 'rebuild', annotation_types=['research'])
+    assert rebuilt.units[0].formatting == 'body'
+    assert rebuilt.annotations[0].data['body'] == 'Changed reference.'
+
+
+def test_unresolved_phonetics_block_final_but_remain_in_draft(published):
+    ready(published)
+    services, project, request = published
+    with services.workspace.repo.transaction() as db:
+        p = services.phonetics.current(db, project['source_edition']['active_text_version_id'], 1)
+        from kanava.storage import identity
+        p.phonetic_revision_id = identity('phonetic_')
+        p.unresolved_token_ids = [1]
+        p.units[0].unresolved = True
+        services.phonetics._store(db, p)
+    with pytest.raises(KanavaError) as exc:
+        capture(published, mode='final', layout='target_phonetics')
+    assert 'PHONETICS_UNRESOLVED' in {d.code for d in exc.value.diagnostics}
+    assert capture(published, layout='target_phonetics').units[0].phonetic_revision_ref
+    assert not capture(published, 'without-phonetics', mode='final').diagnostics
+
+
+def test_http_capture_is_local_strict_and_retrievable(published):
+    services, project, request = published
+    app = create_app(services.workspace.repo.directory, allowed_hosts={'testserver'}, enable_workers=False)
+    with TestClient(app) as client:
+        response = client.post(f"/api/projects/{project['project']['project_id']}/publication-documents", json=request.model_dump(),
+                               headers={'X-Kanava-Client': 'local', 'X-Operation-ID': 'http-capture'})
+        assert response.status_code == 200, response.text
+        doc = response.json()
+        assert client.get('/api/publication-documents/' + doc['document_id']).json() == doc
+        bad = client.post(f"/api/projects/{project['project']['project_id']}/publication-documents", json={**request.model_dump(), 'extra': True},
+                          headers={'X-Kanava-Client': 'local', 'X-Operation-ID': 'bad'})
+        assert bad.status_code == 422
+    assert json.dumps(doc, ensure_ascii=False).find('བོད་') >= 0
+
+
+@pytest.mark.parametrize('layout', ['target', 'target_phonetics', 'target_phonetics_source', 'source', 'target_source'])
+def test_html_and_text_exports_preserve_component_order_and_embedded_fonts(published, layout):
+    from bs4 import BeautifulSoup
+
+    from kanava.contracts import PublicationRender
+    services, project, request = published
+    doc = capture(published, layout=layout, translation_edition_id=None if layout == 'source' else request.translation_edition_id)
+    snapshot = services.publications.render(project['project']['project_id'], PublicationRender(document_id=doc.document_id), 'render')
+    assert [o.format for o in snapshot.outputs] == ['html', 'text', 'markdown']
+    html_output = services.publications.output(snapshot.publication_id, 'html')[1]
+    soup = BeautifulSoup(html_output, 'html.parser')
+    units = soup.select('.unit')
+    assert len(units) == 2
+    expected = {'target': ['target'], 'target_phonetics': ['target', 'phonetic'],
+                'target_phonetics_source': ['target', 'phonetic', 'source'], 'source': ['source'], 'target_source': ['target', 'source']}[layout]
+    assert [e['class'][0] for e in units[0].select('.target,.source,.phonetic')] == expected
+    for unit, original in zip(units, doc.units, strict=True):
+        if 'source' in expected:
+            assert unit.select_one('.source').get_text() == original.source_text
+        if 'target' in expected:
+            assert unit.select_one('.target').get_text() == original.target_text
+        if 'phonetic' in expected:
+            assert unit.select_one('.phonetic').get_text() == original.phonetic_text
+    assert 'data:font/ttf;base64,' in soup.style.string
+    assert 'SIL OPEN FONT LICENSE' in html_output.decode()
+    assert not soup.select('script,iframe,object,link')
+    text = services.publications.output(snapshot.publication_id, 'text')[1].decode()
+    assert 'DRAFT PUBLICATION' in text
+    assert ('བོད་ ཡིག།' in text) == ('source' in expected)
+    assert services.publications.render(project['project']['project_id'], PublicationRender(document_id=doc.document_id), 'render') == snapshot
+    audit_database(services.workspace.repo.path)
+
+
+def test_html_marks_and_markdown_cannot_execute_source_or_note_markup(published):
+    from bs4 import BeautifulSoup
+
+    from kanava.contracts import Mark, PublicationRender
+    services, project, request = published
+    text = '<script>alert(1)</script> ā & ཆོས།'
+    services.editor.save(request.translation_edition_id, 1, DraftSave(client_id='writer', operation_id='markup', expected_sequence=0,
+                         expected_parent_revision=1, text=text, marks=[Mark(start=0, end=8, kind='bold'), Mark(start=4, end=15, kind='italic')]))
+    doc = capture(published)
+    snapshot = services.publications.render(project['project']['project_id'], PublicationRender(document_id=doc.document_id), 'render')
+    soup = BeautifulSoup(services.publications.output(snapshot.publication_id, 'html')[1], 'html.parser')
+    node = soup.select_one('.target')
+    assert node.get_text() == text and node.select('strong') and node.select('em')
+    assert not soup.select('script')
+    markdown = services.publications.output(snapshot.publication_id, 'markdown')[1].decode()
+    assert '<script>' not in markdown and '&lt;script&gt;' in markdown
+
+
+def test_render_failure_publishes_no_partial_artifacts_or_snapshot(published, monkeypatch):
+    from kanava import publication_render
+    from kanava.contracts import PublicationRender
+    services, project, _ = published
+    doc = capture(published)
+    with services.workspace.repo.connection() as db:
+        before = db.execute('SELECT count(*) FROM artifacts').fetchone()[0]
+    def failure(*args, **kwargs):
+        raise OSError('Fixture interrupted renderer')
+    monkeypatch.setattr(publication_render, 'render_text', failure)
+    with pytest.raises(OSError):
+        services.publications.render(project['project']['project_id'], PublicationRender(document_id=doc.document_id), 'render')
+    with services.workspace.repo.connection() as db:
+        assert db.execute("SELECT count(*) FROM records WHERE kind='publication'").fetchone()[0] == 0
+        assert db.execute('SELECT count(*) FROM artifacts').fetchone()[0] == before
+        assert db.execute("SELECT count(*) FROM operations WHERE idempotency_key='render'").fetchone()[0] == 0
+
+
+def test_rendered_outputs_survive_restart_restore_and_font_removal(published, monkeypatch, tmp_path):
+    from pathlib import Path
+
+    from test_backups import completed, upload
+
+    import kanava.publications
+    from kanava.contracts import PublicationRender
+    services, project, _ = published
+    doc = capture(published)
+    render = PublicationRender(document_id=doc.document_id)
+    snapshot = services.publications.render(project['project']['project_id'], render, 'render')
+    original = services.publications.output(snapshot.publication_id, 'html')[1]
+    task = completed(services.backups, services.backups.enqueue('publication-backup'))
+    target = tmp_path.parent / (tmp_path.name + '-publication-restore')
+    completed(services.backups, services.backups.enqueue('publication-restore', upload_id=upload(services.backups, task['archive_path']), destination=str(target)))
+    restored = Services(target)
+    assert restored.publications.output(snapshot.publication_id, 'html')[1] == original
+    assert restored.publications.list(project['project']['project_id']) == [snapshot]
+    monkeypatch.setattr(kanava.publications, 'FONTS', Path('/missing-fonts-fixture'))
+    # Rebuilding the same retained document uses captured font bytes, not installation resources.
+    second = restored.publications.render(project['project']['project_id'], render, 'render-again')
+    assert restored.publications.output(second.publication_id, 'html')[1] == original
+    audit_database(restored.workspace.repo.path)
+
+
+def test_phonetic_exception_change_requires_new_phonetics_for_new_final_document(published):
+    ready(published)
+    services, project, request = published
+    original = capture(published, mode='final', layout='target_phonetics_source')
+    with services.workspace.repo.transaction() as db:
+        services.workspace.repo.save_setting(db, request.source_edition_id, 'phonetic_exceptions',
+                                            [{'entry_id': 'exception', 'source': 'བོད', 'phonetic': 'Bö'}], 0)
+    with pytest.raises(KanavaError) as exc:
+        capture(published, 'rebuild', mode='final', layout='target_phonetics_source')
+    assert 'PHONETICS_OUTDATED' in {d.code for d in exc.value.diagnostics}
+    with services.workspace.repo.connection() as db:
+        assert services.workspace.repo.load(db, original.document_id, PublicationDocument) == original
+    for segment in [1, 2]:
+        services.phonetics.generate(request.source_edition_id, segment)
+    assert not capture(published, 'rebuild', mode='final', layout='target_phonetics_source').diagnostics
+
+
+def test_unresolved_note_is_explicit_in_draft_and_blocks_final_inclusion(published):
+    ready(published)
+    services, project, request = published
+    pid = project['project']['project_id']
+    version = project['source_edition']['active_text_version_id']
+    services.annotations.save(pid, 'target-note', AnnotationSave(operation_id='note-save', expected_revision=0,
+        annotation=AnnotationInput(type='editorial', body='Check this rendering.', anchor_side='target', text_version_id=version,
+            translation_edition_id=request.translation_edition_id, segment_id=1, revision=1, start=0, end=7, anchor_text='Tibetan')))
+    from kanava.contracts import DraftCommit
+    head = services.editor.state(request.translation_edition_id, 1)['head']
+    services.editor.save(request.translation_edition_id, 1, DraftSave(client_id='writer', operation_id='replace', expected_sequence=0,
+                         expected_parent_revision=1, text='Different text.', alignment=services.editor._head_alignment(head)))
+    services.editor.commit(request.translation_edition_id, 1, DraftCommit(operation_id='commit-replace', expected_sequence=1, expected_parent_revision=1, reason='Revised wording'))
+    services.editor.ready(request.translation_edition_id, 1, ReadyInput(revision=2, acknowledge_findings=True), 'ready-new-text')
+    with pytest.raises(KanavaError) as exc:
+        capture(published, mode='final', annotation_types=['editorial'])
+    assert 'ANNOTATION_ANCHOR_UNRESOLVED' in {d.code for d in exc.value.diagnostics}
+    doc = capture(published, annotation_types=['editorial'])
+    assert doc.annotations[0].anchor_status == 'unresolved'
+    assert not capture(published, 'without-note', mode='final').diagnostics
+
+
+def test_pdf_splits_an_oversized_unit_without_losing_text(published, tmp_path):
+    import io
+
+    from pypdf import PdfReader
+
+    from kanava.publication_pdf import render
+    from kanava.publication_render import render_html
+    doc = capture(published, layout='target_phonetics_source')
+    services, *_ = published
+    text = '\n'.join(f'Line {i:03d}: The expanse of reality ā ś ṇ.' for i in range(60))
+    unit = doc.units[0].model_copy(update={'target_text': text, 'target_marks': []})
+    doc = doc.model_copy(update={'units': [unit]})  # Explicit renderer fixture; never written as an accepted translation.
+    with services.workspace.repo.connection() as db:
+        style = services.workspace.repo.document(db, doc.style_profile_ref)
+        style['values'].update({'running-header': 'none', 'running-footer': 'edition', 'page-numbers': 'center'})
+        fonts = {font.filename: services.workspace.repo.content(db, font.content_ref) for font in doc.fonts}
+    pdf, runtime = render(render_html(doc, style, fonts))
+    reader = PdfReader(io.BytesIO(pdf))
+    assert len(reader.pages) >= 3
+    extracted = '\n'.join(page.extract_text() for page in reader.pages)
+    for i in range(60):
+        assert extracted.count(f'Line {i:03d}:') == 1
+    assert 'བོད་ ཡིག།' in extracted and 'bö yik.' in extracted
+    assert all(doc.edition_name in page.extract_text() for page in reader.pages)
+    assert runtime['network'] == 'disabled' and runtime['engine_version']
+    (tmp_path / 'long-unit.pdf').write_bytes(pdf)
+
+
+def test_pdf_failure_keeps_a_multiformat_publication_absent(published, monkeypatch):
+    from kanava import publication_pdf
+    from kanava.contracts import PublicationRender
+    services, project, _ = published
+    doc = capture(published)
+    monkeypatch.setattr(publication_pdf.shutil, 'which', lambda name: None)
+    with pytest.raises(KanavaError) as exc:
+        services.publications.render(project['project']['project_id'], PublicationRender(document_id=doc.document_id, formats=['html', 'pdf']), 'render')
+    assert exc.value.code == 'RENDERER_UNAVAILABLE'
+    assert services.publications.list(project['project']['project_id']) == []
+
+
+def test_running_header_cannot_escape_the_standalone_style_element(published):
+    from bs4 import BeautifulSoup
+
+    from kanava.publication_render import render_html
+    services, *_ = published
+    doc = capture(published).model_copy(update={'title': '</style><script>alert(1)</script>'})
+    with services.workspace.repo.connection() as db:
+        style = services.workspace.repo.document(db, doc.style_profile_ref)
+        fonts = {font.filename: services.workspace.repo.content(db, font.content_ref) for font in doc.fonts}
+    soup = BeautifulSoup(render_html(doc, style, fonts), 'html.parser')
+    assert not soup.select('script')
+    assert soup.select_one('.title').get_text() == doc.title

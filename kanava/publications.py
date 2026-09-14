@@ -1,0 +1,300 @@
+"""Publication inputs are captured transactionally; renderers read only those immutable inputs."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from .backups import FONTS
+from .contracts import (
+    Diagnostic,
+    Mark,
+    Project,
+    PublicationAnnotation,
+    PublicationDocument,
+    PublicationFont,
+    PublicationOutput,
+    PublicationRender,
+    PublicationRequest,
+    PublicationSnapshot,
+    PublicationUnit,
+    SourceEdition,
+    ValidationRecord,
+)
+from .errors import KanavaError, fail
+from .integrity import digest, json_bytes, validate_alignment, validate_manifest, validate_tokens
+from .storage import identity, now
+
+
+class Publications:
+    def __init__(self, services):
+        self.s = services
+        self.w, self.r = services.workspace, services.workspace.repo
+
+    def entity_ref(self, db, entity_id):
+        row = db.execute('SELECT record_id FROM entities WHERE id=?', (entity_id,)).fetchone()
+        if row is None:
+            fail('ARTIFACT_MISSING', 'A publication entity is unavailable.')
+        return self.r.reference(db, row[0])
+
+    def fonts(self, db):
+        try:
+            return self._fonts(db)
+        except (OSError, ValueError, KeyError):
+            fail('FONT_UNAVAILABLE', 'A bundled font or its manifest is unavailable. Restore the library resources before publication.')
+
+    def _fonts(self, db):
+        root = self.r.directory / 'fonts'
+        if not root.is_dir():
+            root = FONTS
+        raw = (root / 'manifest.json').read_bytes()
+        manifest = json.loads(raw)
+        fonts = []
+        for resource in manifest['resources']:
+            name = resource['file']
+            if Path(name).name != name or name in {'', '.', '..'}:
+                fail('FONT_UNAVAILABLE', 'The bundled font manifest contains an invalid filename.')
+            content = (root / name).read_bytes()
+            if digest(content) != resource['sha256']:
+                fail('FONT_UNAVAILABLE', f'The bundled font resource {name} failed its integrity check.')
+            media = 'font/ttf' if name.endswith('.ttf') else 'text/plain; charset=utf-8'
+            fonts.append(PublicationFont(filename=name, content_ref=self.r.artifact(db, content, media), media_type=media))
+        return self.r.artifact(db, raw, 'application/json'), fonts
+
+    def target(self, db, edition, segment, policy):
+        head = self.w.head(db, edition.translation_edition_id, segment.segment_id)
+        draft = self.w.draft(db, edition.translation_edition_id, segment.segment_id)
+        pair_ref, draft_ref, policy_ref, ready_ref = None, None, None, None
+        text, marks, ready, diagnostics = None, [], False, []
+        if head:
+            pair_ref = self.r.reference(db, head['pair_revision_id'])
+            text, policy_ref = head['target_text'], head['policy_snapshot_ref']
+            # Revalidate persisted structural authority, not merely the mutable Ready projection.
+            source = self.w.load_snapshot(db, head['source_token_snapshot_id'], edition.text_version_id, segment.segment_id, 'source')
+            target = self.w.load_snapshot(db, head['target_token_snapshot_id'], edition.text_version_id, segment.segment_id, 'target')
+            validate_tokens(segment.source_text, source.tokens, self.w.character(db, source.character_profile_ref))
+            validate_tokens(text, target.tokens, self.w.character(db, target.character_profile_ref))
+            from .contracts import AlignmentGroup
+            validate_alignment(source.tokens, target.tokens, [AlignmentGroup.model_validate(g) for g in head['alignment']], {self.w.kvp_ref})
+            validation = self.r.load(db, head['validation_record_id'], ValidationRecord, 'validation')
+            if validation.result != 'pass':
+                fail('PUBLICATION_INVALID', 'A selected accepted translation lacks structural validation.')
+            if db.execute('SELECT 1 FROM records WHERE id=?', (head['pair_revision_id'] + '_marks',)).fetchone():
+                marks = self.r.load(db, head['pair_revision_id'] + '_marks', kind='target_marks')['marks']
+            state = db.execute('SELECT * FROM ready WHERE edition_id=? AND segment_id=?',
+                               (edition.translation_edition_id, segment.segment_id)).fetchone()
+            if state:
+                event = db.execute('SELECT artifact_ref,kind,entity_id FROM events WHERE event_id=?', (state['event_id'],)).fetchone()
+                if event is None:
+                    fail('ARTIFACT_MISSING', 'The human Ready event is missing.')
+                ready_ref = event['artifact_ref']
+                value = self.r.document(db, ready_ref)
+                ready = bool(state['ready'] and state['revision'] == head['revision']
+                             and event['kind'] == 'ready.changed' and event['entity_id'] == edition.translation_edition_id
+                             and value.get('actor') == 'local-user' and value.get('ready') is True
+                             and value.get('pair_revision_ref') == pair_ref and value.get('segment_id') == segment.segment_id
+                             and value.get('policy_snapshot_ref') == state['policy_ref'])
+                retained = self.r.document(db, state['policy_ref'])
+                if self.s.policies.fingerprint(retained, segment.source_text) != self.s.policies.fingerprint(policy, segment.source_text):
+                    ready = False
+                    diagnostics.append(Diagnostic(code='POLICY_OUTDATED', path=f'segments.{segment.segment_id}',
+                                                  message='The translation was reviewed under a different applicable policy.'))
+        if draft:
+            dirty = not head or any([
+                draft['text'] != head['target_text'], draft['alignment'] != head['alignment'],
+                draft['source_token_snapshot_id'] != head['source_token_snapshot_id'], not draft['alignment_valid'],
+                draft['marks'] != marks,
+            ])
+            if dirty:
+                row = db.execute('SELECT record_id FROM drafts WHERE edition_id=? AND segment_id=?',
+                                 (edition.translation_edition_id, segment.segment_id)).fetchone()
+                draft_ref = self.r.reference(db, row[0])
+                text, marks, policy_ref, ready = draft['text'], draft['marks'], draft['policy_snapshot_ref'], False
+                diagnostics.append(Diagnostic(code='UNACCEPTED_DRAFT', path=f'segments.{segment.segment_id}',
+                                              message='This unit includes an unaccepted translation draft.'))
+        if text is None or not text.strip():
+            diagnostics.append(Diagnostic(code='TRANSLATION_MISSING', path=f'segments.{segment.segment_id}',
+                                          message='This unit has no translation.'))
+        if not ready:
+            diagnostics.append(Diagnostic(code='NOT_READY', path=f'segments.{segment.segment_id}',
+                                          message='This exact translation has not been marked Ready under the selected policy.'))
+        self.s.editor._marks(text or '', [Mark.model_validate(mark) for mark in marks])
+        return dict(target_text=text, target_marks=marks, pair_revision_ref=pair_ref, draft_ref=draft_ref,
+                    policy_snapshot_ref=policy_ref, ready_event_ref=ready_ref, ready=ready, diagnostics=diagnostics)
+
+    def phonetic(self, db, source_edition, segment):
+        phonetic = self.s.phonetics.current(db, segment.text_version_id, segment.segment_id)
+        if phonetic is None:
+            return None, None, [Diagnostic(code='PHONETICS_MISSING', path=f'segments.{segment.segment_id}', message='KVP phonetics are not available for this unit.')]
+        if phonetic.source_sha256 != segment.source_sha256:
+            fail('PUBLICATION_INVALID', 'The phonetic revision belongs to different source text.')
+        # Complete source and output spans must cover every scalar, including explicit unresolved units.
+        source_end, output_end = 0, 0
+        for unit in phonetic.units:
+            if (unit.source_start != source_end or unit.output_start != output_end
+                    or unit.source_end <= unit.source_start or unit.source_end > len(segment.source_text)
+                    or unit.output_end < unit.output_start or unit.output_end > len(phonetic.output_text)
+                    or phonetic.output_text[unit.output_start:unit.output_end] != unit.output_text):
+                fail('PUBLICATION_INVALID', 'The phonetic coverage is incomplete or inconsistent.')
+            source_end, output_end = unit.source_end, unit.output_end
+        if source_end != len(segment.source_text) or output_end != len(phonetic.output_text):
+            fail('PUBLICATION_INVALID', 'The phonetic revision does not cover this complete unit.')
+        diagnostics = []
+        snapshot = self.w.latest_source_snapshot(db, segment.text_version_id, segment.segment_id)
+        exceptions = self.s.phonetics.exceptions(db, source_edition.project_id, source_edition.source_edition_id)
+        current_fingerprint = digest(json_bytes({'snapshot_ref': self.r.reference(db, snapshot.token_snapshot_id) if snapshot else None,
+                                                'profile_ref': self.w.kvp_ref, 'exceptions_ref': digest(json_bytes(exceptions))}))
+        if phonetic.input_fingerprint != current_fingerprint:
+            diagnostics.append(Diagnostic(code='PHONETICS_OUTDATED', path=f'segments.{segment.segment_id}',
+                                          message='Phonetics were produced with different word grouping, conventions or exceptions.'))
+        if phonetic.unresolved_token_ids or any(u.unresolved for u in phonetic.units):
+            diagnostics.append(Diagnostic(code='PHONETICS_UNRESOLVED', path=f'segments.{segment.segment_id}',
+                                          message='This unit has unresolved source-linked phonetics.'))
+        return self.r.reference(db, phonetic.phonetic_revision_id), phonetic.output_text, diagnostics
+
+    def annotations(self, db, project_id, request, version_id, units):
+        by_segment = {unit.segment_id: unit for unit in units}
+        values = []
+        for annotation in self.r.entities(db, 'annotation', project_id):
+            if (annotation['type'] not in request.annotation_types
+                    or annotation['text_version_id'] not in {None, version_id}
+                    or annotation['translation_edition_id'] not in {None, request.translation_edition_id}):
+                continue
+            unit = by_segment.get(annotation['segment_id'])
+            if annotation['segment_id'] is not None and unit is None:
+                continue
+            status = 'project' if unit is None else 'attached'
+            if unit:
+                anchor_text = unit.source_text if annotation['anchor_side'] == 'source' else unit.target_text
+                if anchor_text is None or digest(anchor_text) != annotation['anchor_text_sha256']:
+                    status = 'unresolved'
+            values.append(PublicationAnnotation(annotation_id=annotation['annotation_id'],
+                          annotation_ref=self.entity_ref(db, annotation['annotation_id']), segment_id=annotation['segment_id'],
+                          anchor_status=status, data={k: v for k, v in annotation.items() if k != 'entity_version'}))
+        return sorted(values, key=lambda a: (a.segment_id or 0, a.annotation_id))
+
+    def capture(self, project_id: str, request: PublicationRequest, operation_id: str):
+        payload = {'project_id': project_id, 'request': request.model_dump()}
+        with self.r.transaction() as db:
+            previous = self.r.operation(db, operation_id, payload)
+            if previous is not None:
+                return PublicationDocument.model_validate(previous)
+            project, _ = self.r.entity(db, project_id, Project, 'project')
+            source, _ = self.r.entity(db, request.source_edition_id, SourceEdition, 'source_edition')
+            if source.project_id != project_id:
+                fail('TARGET_MISMATCH', 'Choose a source edition from this project.')
+            edition = self.w.edition(db, request.translation_edition_id) if request.translation_edition_id else None
+            if edition and (edition.project_id != project_id or edition.source_edition_id != source.source_edition_id):
+                fail('TARGET_MISMATCH', 'The selected translation uses a different source edition.')
+            needs_target, needs_phonetics = request.layout != 'source', 'phonetics' in request.layout
+            if needs_target and edition is None:
+                fail('TARGET_MISMATCH', 'Choose a translation edition for this layout.')
+            if not needs_target and edition:
+                fail('SCHEMA_INVALID', 'Tibetan-only publication does not select a translation edition.')
+            # A translation can retain an older version of its source edition. Pin its actual version.
+            version_id = edition.text_version_id if edition else source.active_text_version_id
+            version = self.w.version(db, version_id)
+            manifest, manifest_ref = self.w.manifest(db, version_id)
+            validate_manifest(version, manifest)
+            policy = self.s.policies.effective(db, edition) if edition else None
+            policy_ref = self.r.artifact(db, policy) if policy else None
+            units = []
+            for segment in manifest.segments:
+                target = self.target(db, edition, segment, policy) if edition else dict(target_text=None, target_marks=[], pair_revision_ref=None,
+                         draft_ref=None, policy_snapshot_ref=None, ready_event_ref=None, ready=False, diagnostics=[])
+                phonetic_ref, phonetic_text, phonetic_diagnostics = self.phonetic(db, source, segment) if needs_phonetics else (None, None, [])
+                formatting, _ = self.r.setting(db, version_id, f'formatting:{segment.segment_id}', None)
+                formatting_row = db.execute('SELECT record_id FROM settings WHERE scope=? AND key=?',
+                                            (version_id, f'formatting:{segment.segment_id}')).fetchone()
+                units.append(PublicationUnit(segment_id=segment.segment_id, source_start=segment.source_start, source_end=segment.source_end,
+                             source_text=segment.source_text, type=segment.type, formatting=formatting['formatting'] if formatting else segment.initial_formatting,
+                             formatting_ref=self.r.reference(db, formatting_row[0]) if formatting_row else None, list_item_id=segment.list_item_id,
+                             phonetic_revision_ref=phonetic_ref, phonetic_text=phonetic_text,
+                             **{**target, 'diagnostics': target['diagnostics'] + phonetic_diagnostics}))
+            annotations = self.annotations(db, project_id, request, version_id, units)
+            diagnostics = [d for unit in units for d in unit.diagnostics]
+            diagnostics += [Diagnostic(code='ANNOTATION_ANCHOR_UNRESOLVED', path=f'annotations.{a.annotation_id}',
+                                       message='This included note no longer matches its exact anchor.') for a in annotations if a.anchor_status == 'unresolved']
+            if request.mode == 'final' and diagnostics:
+                raise KanavaError('PUBLICATION_NOT_READY', 'Final publication requires complete components, accepted translations, current human Ready marks and attached notes.',
+                     409, diagnostics)
+            appearance = self.s.appearance.resolve(db, project_id, 'publication')
+            font_manifest_ref, fonts = self.fonts(db)
+            document = PublicationDocument(document_id=identity('document_'), project_id=project_id, project_ref=self.entity_ref(db, project_id),
+                        title=project.title, author=project.author, source_edition_id=source.source_edition_id, source_edition_ref=self.entity_ref(db, source.source_edition_id),
+                        source_name=source.name, text_version_id=version_id, text_version_ref=self.r.reference(db, version_id), manifest_ref=manifest_ref,
+                        translation_edition_id=edition.translation_edition_id if edition else None,
+                        translation_edition_ref=self.entity_ref(db, edition.translation_edition_id) if edition else None,
+                        edition_name=edition.name if edition else None, target_language=edition.target_language if edition else None,
+                        layout=request.layout, mode=request.mode, policy_snapshot_ref=policy_ref,
+                        style_profile_ref=self.r.artifact(db, appearance), font_manifest_ref=font_manifest_ref, fonts=fonts,
+                        units=units, annotations=annotations, diagnostics=diagnostics, created_at=now())
+            self.r.record(db, document.document_id, 'publication_document', document)
+            self.r.finish_operation(db, operation_id, payload, document.model_dump())
+            return document
+
+    def render(self, project_id, request: PublicationRender, operation_id):
+        from . import publication_render as renderer
+        formats = request.formats
+        if len(set(formats)) != len(formats):
+            fail('SCHEMA_INVALID', 'Choose each publication format once.')
+        if any(format_ not in {'html', 'text', 'markdown', 'pdf'} for format_ in formats):
+            fail('RENDERER_UNAVAILABLE', 'DOCX rendering is not yet available.')
+        payload = {'project_id': project_id, 'request': request.model_dump()}
+        with self.r.connection() as db:
+            previous = self.r.operation(db, operation_id, payload)
+            if previous is not None:
+                return PublicationSnapshot.model_validate(previous)
+            document = self.r.load(db, request.document_id, PublicationDocument, 'publication_document')
+            if document.project_id != project_id:
+                fail('TARGET_MISMATCH', 'The publication document belongs to another project.')
+            document_ref = self.r.reference(db, document.document_id)
+            style = self.r.document(db, document.style_profile_ref)
+            fonts = {font.filename: self.r.content(db, font.content_ref) for font in document.fonts}
+        # No write transaction is held during rendering. Only a complete set is published below.
+        rendered = {}
+        import fontTools
+        runtime = {'fonttools_version': fontTools.__version__}
+        extra_sources = {}
+        for format_ in formats:
+            if format_ == 'pdf':
+                from . import publication_pdf
+                pdf, pdf_runtime = publication_pdf.render(renderer.render_html(document, style, fonts))
+                runtime.update(pdf_runtime)
+                rendered[format_] = ('application/pdf', pdf)
+                extra_sources = {'pdf_adapter': publication_pdf.SOURCE_AT_IMPORT, 'pdf_script': publication_pdf.SCRIPT_AT_IMPORT}
+            elif format_ == 'html':
+                rendered[format_] = ('text/html; charset=utf-8', renderer.render_html(document, style, fonts))
+            else:
+                rendered[format_] = ('text/markdown; charset=utf-8' if format_ == 'markdown' else 'text/plain; charset=utf-8',
+                                     renderer.render_text(document, markdown=format_ == 'markdown'))
+        with self.r.transaction() as db:
+            previous = self.r.operation(db, operation_id, payload)
+            if previous is not None:
+                return PublicationSnapshot.model_validate(previous)
+            profile_ref = self.r.artifact(db, {'schema_version': 1, 'version': renderer.VERSION,
+                           'renderer_source_ref': self.r.artifact(db, renderer.SOURCE_AT_IMPORT, 'text/x-python'),
+                           'runtime': runtime, 'implementation_refs': {name: self.r.artifact(db, content) for name, content in extra_sources.items()},
+                           'formats': formats, 'character_policy': 'Preserve exact Unicode scalar text; no normalization.'})
+            outputs = [PublicationOutput(format=format_, media_type=media, content_ref=self.r.artifact(db, content, media), byte_count=len(content))
+                       for format_, (media, content) in rendered.items()]
+            snapshot = PublicationSnapshot(publication_id=identity('publication_'), project_id=project_id, document_ref=document_ref,
+                                          renderer_ref=profile_ref, outputs=outputs, created_at=now())
+            self.r.record(db, snapshot.publication_id, 'publication', snapshot)
+            self.w.audit(db, project_id, 'publication.created', {'publication_ref': self.r.reference(db, snapshot.publication_id)})
+            self.r.finish_operation(db, operation_id, payload, snapshot.model_dump())
+            return snapshot
+
+    def list(self, project_id):
+        with self.r.connection() as db:
+            self.r.entity(db, project_id, Project, 'project')
+            values = [self.r.load(db, row[0], PublicationSnapshot, 'publication')
+                      for row in db.execute("SELECT id FROM records WHERE kind='publication' ORDER BY created_at DESC,id")]
+            return [v for v in values if v.project_id == project_id]
+
+    def output(self, publication_id, format_):
+        with self.r.connection() as db:
+            snapshot = self.r.load(db, publication_id, PublicationSnapshot, 'publication')
+            value = next((output for output in snapshot.outputs if output.format == format_), None)
+            if value is None:
+                fail('ARTIFACT_MISSING', 'This publication does not include the requested format.', 404)
+            return value, self.r.content(db, value.content_ref)

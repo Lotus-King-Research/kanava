@@ -19,7 +19,12 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.4,<10", "pytest-cov>=6,<8", "ruff>=0.12,<1"]
+dev = [
+    "pypdf==6.10.0",
+    "pytest>=8.4,<10",
+ "pytest-cov>=6,<8",
+ "ruff>=0.12,<1",
+]
 
 [project.scripts]
 kanava = "kanava.__main__:main"

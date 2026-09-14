@@ -1,0 +1,32 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "document_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Document Id",
+      "type": "string"
+    },
+    "formats": {
+      "items": {
+        "enum": [
+          "html",
+          "text",
+          "markdown",
+          "docx",
+          "pdf"
+        ],
+        "type": "string"
+      },
+      "maxItems": 5,
+      "minItems": 1,
+      "title": "Formats",
+      "type": "array"
+    }
+  },
+  "required": [
+    "document_id"
+  ],
+  "title": "PublicationRender",
+  "type": "object"
+}

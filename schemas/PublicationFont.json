@@ -1,0 +1,25 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "filename": {
+      "title": "Filename",
+      "type": "string"
+    },
+    "content_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Content Ref",
+      "type": "string"
+    },
+    "media_type": {
+      "title": "Media Type",
+      "type": "string"
+    }
+  },
+  "required": [
+    "filename",
+    "content_ref",
+    "media_type"
+  ],
+  "title": "PublicationFont",
+  "type": "object"
+}

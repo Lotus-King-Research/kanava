@@ -14,7 +14,7 @@ The goal is the complete application described in SPEC.md. This ledger tracks ev
 | Research/editorial/Pedurma annotations | In progress | Revisioned notes, exact anchors, witnesses/raw apparatus, stale-target detection; full bibliography/apparatus/editorial workflow UI remains. |
 | Astra CLI and resumable pipeline | In progress | ChatGPT login, Astra xhigh catalog preflight and one live tokenization call verified ([evidence](CLI-VERIFICATION.md)); persistent worker with library ownership, schema/log/context checks, bounded retries, pause/resume and retained checkpoints. A process guardian terminates children if the parent dies. Live GUI import, segmentation, tokenization, translation/alignment, KVP and AI review have completed for the first two reference passages; the full reference run remains active. |
 | KVP phonetics | In progress | Vendored MIT-licensed bophono KVP engine/rules pinned to 0c7872d; all resource hashes retained. Source/output coverage, multiword exceptions, explicit unresolved stacks, deterministic reuse, protected human revisions and inspector editing. Full conformance corpus, exception/candidate GUI and inline autosave remain. |
-| Reader and five HTML/DOCX/PDF publication layouts | Pending | Basic reader exists; publication contracts, renderers and verified exports remain. |
+| Reader and five HTML/DOCX/PDF publication layouts | In progress | Immutable document/output snapshots; all five HTML/text/Markdown/PDF layouts; fonts, rich marks, notes, Ready/policy checks and atomic output batches; offline HTML and PDF text/render checks pass. DOCX, publication GUI and complete reader remain. |
 | Backup/restore, preference migration, offline resources | In progress | Bundled fonts/licenses/hashes; global appearance persistence and preserving migration. Dictionary and phonetic resources are retained offline. Consistent automatic/manual archive creation, directory/interval controls, full dependency validation and restore to a new library pass backend/browser and real-library checks. Layered appearance and named presets preserve versioned settings and retired controls. Future schema unit conversions and publication dependencies remain. |
 | Full integration, visual, long-document and recovery gates | Pending | Foundation unit/integration/browser tests pass; full workflow is not yet certified. |
 
@@ -22,7 +22,7 @@ Architecture: Python/FastAPI; SQLite transactions and immutable content-addresse
 
 ## Current verification
 
-Latest run: 159 Python tests and 16 Playwright browser tests passed; TypeScript and the Vite production build passed.
+Latest run: 184 Python tests and 17 Playwright browser tests passed; TypeScript and the Vite production build passed.
 
 - Python tests cover Unicode/source loss, token ownership, schema strictness, frozen boundaries, source editions, atomic generation, concurrent writers, durable drafts, stale/overlapping suggestions, Ready events, policy impact, annotation anchors, local HTTP boundaries and CLI protocol failures.
 - Playwright covers inline save/reload, live and persisted Tibetan typography, source edition creation without original mutation, exact raw import, an initially empty style field, local examples, note pinning, literal memory search, exact research suggestion acceptance, persisted results, and concurrent typing with explicit conflict merge.
@@ -32,7 +32,7 @@ Latest run: 159 Python tests and 16 Playwright browser tests passed; TypeScript 
 ## Known unfinished integrity/UX work
 
 - Reader currently shares paged editor data; publication must query the whole immutable snapshot.
-- Appearance preferences now inherit through global → project → editor/reader/publication layers. Named presets, portable imports/exports, override indicators, CAS conflicts, offline recovery, caret/selection/scroll retention and passage heading styles pass tests. Publication renderer bindings, exhaustive extreme settings and large-library responsiveness remain.
+- Appearance preferences now inherit through global → project → editor/reader/publication layers. Named presets, portable imports/exports, override indicators, CAS conflicts, offline recovery, caret/selection/scroll retention and passage heading styles pass tests. HTML/PDF publication bindings now cover typography, margins, running headers/footers and page numbers. DOCX bindings, exhaustive extreme settings and large-library responsiveness remain.
 - Conflicting browser drafts have an in-session comparison/merge flow. Rich marks in recovery, complete undo, unreliable-network retries, and full cross-window/IME coverage remain.
 - Selection capture and late responses need extended browser race/IME testing; inline source-token boundary correction and source lineage mapping remain.
 - Connected pipeline/research/phonetics stages still require full reference-run and recovery certification. Exports and performance gates remain required scope.
@@ -61,8 +61,8 @@ See [the machine-readable checkpoint](evidence/live-reference-checkpoint.json) a
 | Unreviewed memory reuse | Historical drafts/AI alternatives searchable; lineage/fresh alignment tested | Full browser reuse-to-accepted-revision and large-history ranking gates |
 | Notes/editorial/Pedurma | Durable anchors, exact research pinning, unresolved late target notes | Bibliography, witnesses, replies, reattachment and variant application GUI |
 | Human Ready | Explicit human events, no machine Ready | Final policy/readiness integration with publication |
-| Five publication layouts | Basic reader only | Immutable snapshots; HTML/DOCX/PDF/text/Markdown and visual QA |
-| Parametric typography | 76 shared parameters; global/project/view/print inheritance; named and portable presets; conflict/offline recovery; caret/backwards selection/scroll and heading tests | Publication output bindings; exhaustive extreme settings and long-document reflow |
+| Five publication layouts | Immutable complete documents and atomic output batches; five HTML/PDF/text/Markdown layouts; offline font tests; all nine fixture PDF pages inspected; long unit spans five pages without text loss | DOCX, publication selection/preview/history GUI, full reader, rare-stack and extreme-typography fixtures |
+| Parametric typography | 76 shared parameters; global/project/view/print inheritance; named and portable presets; conflict/offline recovery; caret/backwards selection/scroll and heading tests | DOCX bindings; exhaustive extreme settings and long-document reflow |
 | Restart while working | Guardian death/recovery, checkpoint reconciliation, local drafts | Export atomicity and complete rich-draft recovery; the real reference pipeline pause/restart/resume preserved 32 heads and reused 66 completed steps |
 | Portable restore | Automatic/manual backups; immutable graph/source/token/alignment validation; fonts and all 21 dictionary resources restored; GUI round trip with unsaved draft flush; crash/publish/race fixtures | Extend archive dependency coverage as publication/presets are implemented; opening a restored library currently uses the CLI library argument |
 | Long-project responsiveness | Editor currently pages 50 rows | Continuous virtualization, measured 100-project/20,000-segment fixture |
@@ -83,3 +83,7 @@ See [appearance verification](APPEARANCE-VERIFICATION.md) and [control/test evid
 ## CLI transport recovery
 
 See [the retained event replay](evidence/cli-reconnect-replay.json) and [resume checkpoint](evidence/cli-reconnect-resume.json). Known reconnect and WebSocket-to-HTTPS notices are compatible with successful completion of the same isolated turn. Other errors, multiple turns, tool/compaction events, invalid usage or disagreement between stream and response file still reject the result. Terminal network failures block with a distinct resumable diagnostic.
+
+## Publication capture and rendering
+
+See [publication verification](PUBLICATION-VERIFICATION.md) and [fixture output evidence](evidence/publication-rendering.json). This is service/renderer evidence; the publication workbench and DOCX remain unfinished. The existing application process is still running the previous increment while its live CLI queue continues; publication routes become available after the next controlled application restart.
