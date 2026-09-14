@@ -25,11 +25,13 @@ Kanava invokes the installed Codex CLI with `gpt-6-astra` and `xhigh` reasoning.
 
 Import starts a persistent queue for segmentation, source words, multi-edition translation/alignment, KVP phonetics, policy checks and one AI review pass. Runs support pause, cancel and resume with retained attempts. Research commands share the queue and can run between completed translation passages. Find examples searches the local corpus and all retained translation versions without a model call.
 
-The workbench includes attributed research history, exact suggestion decisions, translation memory, source examples and correction of phonetic revisions. Padma dictionaries support background acquisition, offline lookup, remembered source filters, retained versions and attributed AI research references. Complete publishing, portable backups and long-document acceptance remain unfinished; see the ledger.
+The workbench includes attributed research history, exact suggestion decisions, translation memory, source examples and correction of phonetic revisions. Padma dictionaries support background acquisition, offline lookup, remembered source filters, retained versions and attributed AI research references. Automatic/manual portable backups and validated restore are available from the library sidebar. Complete publishing and long-document acceptance remain unfinished; see the ledger.
 
 ## Persistence
 
 SQLite transactions retain immutable source artifacts, text versions, segmentation manifests, token snapshots and accepted translation revisions. Original sources are never edited in place. Inline edits are durable drafts until alignment passes structural validation. Suggestion application uses exact edition/revision/range identities. Only an explicit human action marks a revision Ready.
+
+Backups default to an hourly interval when the library has changed, in a sibling directory outside the live library. The Backups panel controls the directory and interval, shows failures, downloads portable archives, and restores to a new library. Restore preserves immutable history, pauses copied processing, and verifies source/translation integrity and all required resources. To open a restored library, launch Kanava with `--library /path/to/restored-library`.
 
 Bundled Noto Serif Tibetan, Lora and EB Garamond fonts include their licenses and pinned acquisition hashes under `frontend/public/fonts`. Appearance controls and generated initial CSS share the registry in `kanava/appearance.py`.
 

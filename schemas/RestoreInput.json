@@ -1,0 +1,22 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "upload_id": {
+      "pattern": "^upload_[0-9a-f]{32}$",
+      "title": "Upload Id",
+      "type": "string"
+    },
+    "destination": {
+      "maxLength": 4096,
+      "minLength": 1,
+      "title": "Destination",
+      "type": "string"
+    }
+  },
+  "required": [
+    "upload_id",
+    "destination"
+  ],
+  "title": "RestoreInput",
+  "type": "object"
+}

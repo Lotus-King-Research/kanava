@@ -49,8 +49,22 @@ def seed(services):
 
 if __name__ == '__main__':
     with TemporaryDirectory(prefix='kanava-browser-test-') as temp:
-        app = create_app(Path(temp), enable_workers=False, allowed_origins=['http://127.0.0.1:8754'])
+        app = create_app(Path(temp) / "library", enable_workers=False, allowed_origins=['http://127.0.0.1:8754'])
         seed(app.state.services)
+
+        @app.post('/__test/backups/run')
+        def run_backup_fixture():
+            return {'ran': app.state.services.backups.run_next()}
+
+        @app.post('/__test/restored/{task_id}')
+        def inspect_restored_fixture(task_id: str):
+            from kanava.api import Services
+            task = next(t for t in app.state.services.backups.list() if t['task_id'] == task_id)
+            restored = Services(task['destination'])
+            with restored.workspace.repo.connection() as db:
+                return {'projects': restored.workspace.repo.entities(db, 'project'),
+                        'drafts': [dict(r) for r in db.execute('SELECT edition_id,segment_id,data FROM drafts')],
+                        'jobs': [dict(r) for r in db.execute('SELECT state FROM jobs')]}
 
         @app.post('/__test/resources/run')
         def run_resource_fixture():

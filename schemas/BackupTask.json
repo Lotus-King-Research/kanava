@@ -1,0 +1,149 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "task_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Task Id",
+      "type": "string"
+    },
+    "library_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Library Id",
+      "type": "string"
+    },
+    "action": {
+      "enum": [
+        "create",
+        "restore"
+      ],
+      "title": "Action",
+      "type": "string"
+    },
+    "automatic": {
+      "default": false,
+      "title": "Automatic",
+      "type": "boolean"
+    },
+    "state": {
+      "default": "queued",
+      "enum": [
+        "queued",
+        "running",
+        "completed",
+        "failed",
+        "cancelled"
+      ],
+      "title": "State",
+      "type": "string"
+    },
+    "stage": {
+      "default": "queued",
+      "title": "Stage",
+      "type": "string"
+    },
+    "directory": {
+      "title": "Directory",
+      "type": "string"
+    },
+    "archive_path": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Archive Path"
+    },
+    "archive_sha256": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Archive Sha256"
+    },
+    "archive_bytes": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Archive Bytes",
+      "type": "integer"
+    },
+    "archive_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Archive Id"
+    },
+    "destination": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Destination"
+    },
+    "content_checkpoint": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Content Checkpoint",
+      "type": "integer"
+    },
+    "error": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Error"
+    },
+    "created_at": {
+      "title": "Created At",
+      "type": "string"
+    },
+    "updated_at": {
+      "title": "Updated At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "task_id",
+    "library_id",
+    "action",
+    "directory",
+    "created_at",
+    "updated_at"
+  ],
+  "title": "BackupTask",
+  "type": "object"
+}

@@ -42,3 +42,11 @@
 .resource-tasks {margin-bottom:var(--entry-spacing);font-size:var(--ui-size)}
 .resource-tasks > summary {cursor:pointer;color:var(--muted)}
 .inspector[data-panel=research],.inspector[data-panel=dictionaries] {width:var(--research-width)}
+
+.backup-restore {margin-block: var(--entry-spacing);}
+.backup-task {padding-block: var(--entry-spacing); border-block-end: 1px solid var(--border);}
+.backup-path {overflow-wrap: anywhere; font-size: var(--ui-size);}
+.backup-download {color: var(--foreground); text-underline-offset: .2em;}
+
+.backup-toggle {display:flex; align-items:center; justify-content:space-between; gap:var(--space);}
+.backup-toggle input {width:auto; margin:0;}

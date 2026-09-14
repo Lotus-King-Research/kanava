@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import unquote
@@ -15,6 +16,7 @@ from pydantic import ValidationError
 
 from . import __version__, appearance
 from .annotations import Annotations
+from .backups import MAX_ARCHIVE, Backups, fsync_directory
 from .contracts import (
     AnnotationSave,
     DictionaryCatalogSelection,
@@ -39,6 +41,7 @@ from .contracts import (
     ProposalDecision,
     ReadyInput,
     ResearchInput,
+    RestoreInput,
     SettingSave,
     SourceDerive,
     SourceEdition,
@@ -53,7 +56,7 @@ from .policies import Policies
 from .projects import Projects
 from .research import Research
 from .resource_worker import ResourceWorker
-from .storage import Repository, now
+from .storage import Repository, identity, now
 from .translation import Translations
 
 
@@ -71,6 +74,7 @@ class Services:
         self.research = Research(self)
         self.pipeline = Pipeline(self)
         self.phonetics = self.pipeline.phonetics
+        self.backups = Backups(self.workspace)
 
 
 def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=None, enable_workers=True) -> FastAPI:
@@ -81,11 +85,12 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
         if enable_workers:
             services.pipeline.start()
             services.resource_worker.start()
+            services.backups.start()
         try:
             yield
         finally:
             if enable_workers:
-                await asyncio.gather(asyncio.to_thread(services.pipeline.stop), asyncio.to_thread(services.resource_worker.stop))
+                await asyncio.gather(asyncio.to_thread(services.pipeline.stop), asyncio.to_thread(services.resource_worker.stop), asyncio.to_thread(services.backups.stop))
 
     app = FastAPI(title="Kanava", version=__version__, docs_url=None, redoc_url=None, lifespan=lifecycle)
     app.state.services = services
@@ -405,6 +410,52 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
         finally:
             path.unlink(missing_ok=True)
 
+    @app.get('/api/backups')
+    def backup_status():
+        return services.backups.status()
+
+    @app.put('/api/backups/preferences')
+    def backup_preferences(body: SettingSave):
+        return services.backups.save_preferences(body.data, body.expected_version)
+
+    @app.post('/api/backups')
+    def create_backup(x_operation_id: str = Header()):
+        return services.backups.enqueue(x_operation_id)
+
+    @app.post('/api/backups/{task_id}/retry')
+    def retry_backup(task_id: str):
+        return services.backups.retry(task_id)
+
+    @app.get('/api/backups/{task_id}/download')
+    def download_backup(task_id: str):
+        path = services.backups.download(task_id)
+        return FileResponse(path, media_type='application/zip', filename=path.name)
+
+    @app.post('/api/backups/import')
+    async def upload_backup(request: Request):
+        upload_id = identity('upload_')
+        path = services.backups.incoming / (upload_id + '.partial')
+        complete = path.with_suffix('.kanava')
+        try:
+            count = 0
+            with path.open('xb') as handle:
+                async for chunk in request.stream():
+                    count += len(chunk)
+                    if count > MAX_ARCHIVE:
+                        fail('BACKUP_TOO_LARGE', 'The archive exceeds the 64 GiB input limit.')
+                    await asyncio.to_thread(handle.write, chunk)
+                await asyncio.to_thread(handle.flush)
+                await asyncio.to_thread(os.fsync, handle.fileno())
+            os.rename(path, complete)
+            fsync_directory(complete.parent)
+            return {'upload_id': upload_id, 'bytes': count}
+        finally:
+            path.unlink(missing_ok=True)
+
+    @app.post('/api/backups/restore')
+    def restore_backup(body: RestoreInput, x_operation_id: str = Header()):
+        return services.backups.enqueue(x_operation_id, upload_id=body.upload_id, destination=body.destination)
+
     @app.get("/api/memory")
     def memory(q: str, approximate: bool = False, language: str | None = None, edition_id: str | None = None, limit: int = 30, offset: int = 0):
         return services.memory.search(q, approximate=approximate, language=language, edition_id=edition_id, limit=limit, offset=offset)
@@ -445,8 +496,9 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     dist = Path(__file__).resolve().parent.parent / "frontend" / "dist"
     if (dist / "assets").is_dir():
         app.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
-    if (dist / "fonts").is_dir():
-        app.mount("/fonts", StaticFiles(directory=dist / "fonts"), name="fonts")
+    fonts = r.directory / "fonts" if (r.directory / "fonts" / "manifest.json").is_file() else dist / "fonts"
+    if fonts.is_dir():
+        app.mount("/fonts", StaticFiles(directory=fonts), name="fonts")
 
     @app.get("/{path:path}")
     def frontend(path: str):

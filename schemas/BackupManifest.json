@@ -1,0 +1,104 @@
+{
+  "$defs": {
+    "BackupFile": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "maxLength": 512,
+          "minLength": 1,
+          "title": "Path",
+          "type": "string"
+        },
+        "sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        },
+        "size": {
+          "minimum": 0,
+          "title": "Size",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path",
+        "sha256",
+        "size"
+      ],
+      "title": "BackupFile",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "archive_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Archive Id",
+      "type": "string"
+    },
+    "library_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Library Id",
+      "type": "string"
+    },
+    "database_schema": {
+      "const": 1,
+      "default": 1,
+      "title": "Database Schema",
+      "type": "integer"
+    },
+    "app_version": {
+      "title": "App Version",
+      "type": "string"
+    },
+    "created_at": {
+      "title": "Created At",
+      "type": "string"
+    },
+    "content_checkpoint": {
+      "minimum": 0,
+      "title": "Content Checkpoint",
+      "type": "integer"
+    },
+    "files": {
+      "items": {
+        "$ref": "#/$defs/BackupFile"
+      },
+      "title": "Files",
+      "type": "array"
+    },
+    "counts": {
+      "additionalProperties": {
+        "type": "integer"
+      },
+      "title": "Counts",
+      "type": "object"
+    },
+    "incomplete_attempts": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Incomplete Attempts",
+      "type": "array"
+    }
+  },
+  "required": [
+    "archive_id",
+    "library_id",
+    "app_version",
+    "created_at",
+    "content_checkpoint",
+    "files",
+    "counts"
+  ],
+  "title": "BackupManifest",
+  "type": "object"
+}

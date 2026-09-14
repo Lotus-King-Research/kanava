@@ -1,0 +1,106 @@
+{
+  "captured_at": "2026-09-14T13:35:45.761Z",
+  "machine": "macOS-26.6.2-arm64-arm-64bit",
+  "runs": {
+    "dictionary-check": {
+      "archive_sha256": "cb7e430460e080717d9e931bd4db3a0369ab7263e120953115e2d1648971f2e6",
+      "archive_bytes": 374879610,
+      "backup_seconds": 11.52,
+      "restore_seconds": 3.826,
+      "counts": {
+        "artifacts": 366,
+        "records": 186,
+        "entities": 2,
+        "events": 140,
+        "drafts": 0,
+        "revisions": 0,
+        "segments": 0,
+        "settings": 23
+      },
+      "external_objects": 40,
+      "accepted_heads": 0,
+      "ready": 0,
+      "jobs": [],
+      "restored_searches": {
+        "chos": {
+          "matched": 38,
+          "unavailable": [],
+          "seconds": 0.6571
+        },
+        "སེམས": {
+          "matched": 13454,
+          "unavailable": [],
+          "seconds": 0.0256
+        },
+        "emptiness": {
+          "matched": 1538,
+          "unavailable": [],
+          "seconds": 0.0263
+        }
+      },
+      "incomplete_attempts": []
+    },
+    "reference-run": {
+      "archive_sha256": "a10bd4af5c075e473c585540edb2a45485495ad3d868c3f06d55177df6f0000f",
+      "archive_bytes": 4278307,
+      "backup_seconds": 0.212,
+      "restore_seconds": 0.097,
+      "counts": {
+        "artifacts": 2566,
+        "records": 1091,
+        "entities": 100,
+        "events": 971,
+        "drafts": 0,
+        "revisions": 36,
+        "segments": 146,
+        "settings": 57
+      },
+      "external_objects": 0,
+      "accepted_heads": 36,
+      "ready": 0,
+      "jobs": [
+        {
+          "id": "job_78d44259beac4f31b5717a71132095d4",
+          "state": "paused"
+        }
+      ],
+      "restored_searches": {},
+      "incomplete_attempts": [
+        "attempt_a0bc6ecd157542458d636f97414784f1"
+      ]
+    }
+  },
+  "strengthened_validator_check": {
+    "captured_at": "2026-09-14T13:39:35.116Z",
+    "archives": {
+      "dictionary-check": {
+        "archive_id": "backup_78a86a96d67c4745a2e38f1bc0f3135c",
+        "counts": {
+          "artifacts": 362,
+          "drafts": 0,
+          "entities": 2,
+          "events": 138,
+          "records": 184,
+          "revisions": 0,
+          "segments": 0,
+          "settings": 22
+        },
+        "passed": true
+      },
+      "reference-run": {
+        "archive_id": "backup_6d1c68e77c774b07a85e92cfc875f068",
+        "counts": {
+          "artifacts": 2559,
+          "drafts": 0,
+          "entities": 100,
+          "events": 967,
+          "records": 1088,
+          "revisions": 36,
+          "segments": 146,
+          "settings": 56
+        },
+        "passed": true
+      }
+    }
+  }
+}

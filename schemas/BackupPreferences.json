@@ -1,0 +1,34 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "enabled": {
+      "default": true,
+      "title": "Enabled",
+      "type": "boolean"
+    },
+    "directory": {
+      "maxLength": 4096,
+      "minLength": 1,
+      "title": "Directory",
+      "type": "string"
+    },
+    "interval_minutes": {
+      "default": 60,
+      "maximum": 10080,
+      "minimum": 15,
+      "title": "Interval Minutes",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "directory"
+  ],
+  "title": "BackupPreferences",
+  "type": "object"
+}

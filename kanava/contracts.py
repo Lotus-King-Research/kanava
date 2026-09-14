@@ -834,3 +834,51 @@ class DictionarySelectVersion(Model):
 
 class DictionaryCatalogSelection(Model):
     expected_version: Offset
+
+
+class BackupPreferences(ArtifactModel):
+    enabled: bool = True
+    directory: Annotated[str, Field(min_length=1, max_length=4096)]
+    interval_minutes: Annotated[int, Field(ge=15, le=10080)] = 60
+
+
+class BackupFile(Model):
+    path: Annotated[str, Field(min_length=1, max_length=512)]
+    sha256: Hash
+    size: Offset
+
+
+class BackupManifest(ArtifactModel):
+    archive_id: Identity
+    library_id: Identity
+    database_schema: Literal[1] = 1
+    app_version: str
+    created_at: str
+    content_checkpoint: Offset
+    files: list[BackupFile]
+    counts: dict[str, int]
+    incomplete_attempts: list[str] = Field(default_factory=list)
+
+
+class BackupTask(ArtifactModel):
+    task_id: Identity
+    library_id: Identity
+    action: Literal['create', 'restore']
+    automatic: bool = False
+    state: Literal['queued', 'running', 'completed', 'failed', 'cancelled'] = 'queued'
+    stage: str = 'queued'
+    directory: str
+    archive_path: str | None = None
+    archive_sha256: Hash | None = None
+    archive_bytes: Offset = 0
+    archive_id: str | None = None
+    destination: str | None = None
+    content_checkpoint: Offset = 0
+    error: dict | None = None
+    created_at: str
+    updated_at: str
+
+
+class RestoreInput(Model):
+    upload_id: Annotated[str, Field(pattern=r'^upload_[0-9a-f]{32}$')]
+    destination: Annotated[str, Field(min_length=1, max_length=4096)]

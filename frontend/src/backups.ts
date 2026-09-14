@@ -1,0 +1,59 @@
+import {api, button, clientId, el, field, input, notify, operation, report} from './client';
+
+type Task = {task_id: string; action: 'create' | 'restore'; automatic: boolean; state: string; stage: string; directory: string; destination: string | null; archive_bytes: number; archive_path: string | null; created_at: string; updated_at: string; error: {message: string} | null};
+type Status = {preferences: {schema_version: 1; enabled: boolean; directory: string; interval_minutes: number}; version: number; tasks: Task[]; last_success: Task | null; last_failure: Task | null; worker_error: string | null; library: string; restore_directory: string};
+
+export class BackupPane {
+  private container!: HTMLElement; private activity = el('div', 'backup-activity'); private status = el('p', 'muted'); private data!: Status; private preferencesVersion = 0;
+  async mount(container: HTMLElement, flush: () => Promise<void>) {
+    this.container = container; this.data = await api<Status>('/backups'); this.preferencesVersion = this.data.version;
+    container.append(el('p', 'muted', 'Portable copies of your whole library, including drafts, history, dictionaries, fonts, notes and translation policies.'));
+    const enabled = input(); enabled.type = 'checkbox'; enabled.checked = this.data.preferences.enabled;
+    const directory = input(this.data.preferences.directory); const interval = input(String(this.data.preferences.interval_minutes)); interval.type = 'number'; interval.min = '15'; interval.max = '10080';
+    const save = button('Save backup settings', async () => {
+      const result = await api<{version: number}>('/backups/preferences', 'PUT', {data: {schema_version: 1, enabled: enabled.checked, directory: directory.value, interval_minutes: Number(interval.value)}, expected_version: this.preferencesVersion});
+      this.preferencesVersion = result.version; notify('Backup settings saved.');
+    }, 'quiet');
+    const toggle = field('Automatic backups', enabled); toggle.classList.add('backup-toggle');
+    container.append(toggle, field('Backup directory', directory, 'Use a separate location outside this library. Existing backups are retained.'), field('Interval (minutes)', interval), save, this.status);
+    container.append(button('Back up now', async () => { await flush(); await api('/backups', 'POST'); notify('Backup queued.'); await this.refresh(); }, 'primary'));
+    const restore = el('details', 'backup-restore'); restore.append(el('summary', '', 'Restore a portable archive'));
+    const file = input(); file.type = 'file'; file.accept = '.kanava,.zip';
+    const destination = input(this.data.restore_directory);
+    const result = el('p', 'muted');
+    const start = button('Restore as a new library', async () => {
+      const archive = file.files?.[0]; if (!archive) { notify('Choose a Kanava archive.', true); return; }
+      start.disabled = true; result.textContent = 'Uploading archive…';
+      try {
+        const response = await fetch('/api/backups/import', {method: 'POST', headers: {'Content-Type': 'application/octet-stream', 'X-Kanava-Client': clientId, 'X-Operation-Id': operation()}, body: archive});
+        const data = await response.json(); if (!response.ok) throw new Error(data.message);
+        await api('/backups/restore', 'POST', {upload_id: data.upload_id, destination: destination.value});
+        result.textContent = 'Validation and restore queued. Your current library stays open.'; await this.refresh();
+      } finally { start.disabled = false; }
+    }, 'primary');
+    restore.append(el('p', 'muted', 'All archive hashes and dependencies are checked before a new library is created. Restored processing starts paused.'), field('Archive file', file), field('New library directory', destination), start, result);
+    container.append(restore, el('h3', '', 'Backup and restore history'), this.activity);
+    this.renderStatus(); this.poll();
+  }
+  private async refresh() { this.data = await api<Status>('/backups'); this.renderStatus(); }
+  private poll() { window.setTimeout(() => { if (this.container.isConnected && !this.container.closest<HTMLElement>('.inspector')?.hidden) void this.refresh().catch(report).finally(() => this.poll()); }, 2000); }
+  private renderStatus() {
+    const success = this.data.last_success; this.status.textContent = success ? `Last successful backup: ${new Date(success.updated_at).toLocaleString()} · ${(success.archive_bytes / 1024**2).toFixed(1)} MB` : 'No successful backup yet.';
+    if (this.data.worker_error) this.status.textContent += ` ${this.data.worker_error}`;
+    this.activity.replaceChildren();
+    for (const task of this.data.tasks) {
+      const card = el('article', 'backup-task'); card.dataset.task = task.task_id;
+      card.append(el('strong', '', `${task.action === 'restore' ? 'Restore' : task.automatic ? 'Automatic backup' : 'Manual backup'} · ${task.state}`), el('p', 'muted', new Date(task.created_at).toLocaleString()));
+      if (task.state === 'running' || task.state === 'queued') card.append(el('p', 'muted', task.stage.replaceAll('_', ' ')));
+      if (task.error) card.append(el('p', 'error', task.error.message));
+      if (task.state === 'failed') card.append(button('Retry', async () => { await api(`/backups/${task.task_id}/retry`, 'POST'); await this.refresh(); }, 'quiet'));
+      if (task.state === 'completed' && task.action === 'create') {
+        card.append(el('p', 'backup-path', task.archive_path ?? task.directory)); const link = el('a', 'backup-download', 'Download portable archive'); link.href = `/api/backups/${task.task_id}/download`; link.download = ''; card.append(link);
+      }
+      if (task.state === 'completed' && task.action === 'restore') {
+        card.append(el('p', 'backup-path', task.destination ?? ''), el('p', 'muted', 'Restore verified. Start Kanava with this folder as its library to open it.'));
+      }
+      this.activity.append(card);
+    }
+  }
+}

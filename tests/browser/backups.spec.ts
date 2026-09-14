@@ -1,0 +1,44 @@
+import {test, expect} from '@playwright/test';
+
+test('GUI backup and portable restore retain an unsent editing session after flush', async ({page}) => {
+  const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
+  await page.goto('/'); await page.getByRole('button', {name: /Typography and editing fixture/}).click();
+  await page.locator('.target-text[contenteditable]').first().fill('A draft retained in a portable backup.');
+  await page.getByRole('button', {name: 'Backups', exact: true}).click();
+  await expect(page.getByText('No successful backup yet.', {exact: true})).toBeVisible();
+  const backupResponse = page.waitForResponse(r => r.url().endsWith('/api/backups') && r.request().method() === 'POST');
+  await page.getByRole('button', {name: 'Back up now', exact: true}).click(); const backup = await (await backupResponse).json();
+  expect((await page.request.post('/__test/backups/run', {headers: {'X-Kanava-Client': 'browser'}})).ok()).toBeTruthy();
+  const task = page.locator(`[data-task="${backup.task_id}"]`); await expect(task).toContainText('Manual backup · completed');
+  const downloaded = page.waitForEvent('download'); await task.getByRole('link', {name: 'Download portable archive'}).click();
+  const download = await downloaded; const path = await download.path(); expect(path).toBeTruthy();
+  await page.getByText('Restore a portable archive', {exact: true}).click();
+  await page.getByLabel('Archive file', {exact: true}).setInputFiles(path!);
+  const restoreResponse = page.waitForResponse(r => r.url().endsWith('/api/backups/restore') && r.request().method() === 'POST');
+  await page.getByRole('button', {name: 'Restore as a new library', exact: true}).click(); const restore = await (await restoreResponse).json();
+  expect((await page.request.post('/__test/backups/run', {headers: {'X-Kanava-Client': 'browser'}})).ok()).toBeTruthy();
+  await expect(page.locator(`[data-task="${restore.task_id}"]`)).toContainText('Restore · completed');
+  const restored = await (await page.request.post('/__test/restored/'+restore.task_id, {headers: {'X-Kanava-Client': 'browser'}})).json();
+  expect(restored.projects[0].title).toBe('Typography and editing fixture');
+  expect(restored.drafts.map((d: {data: string}) => JSON.parse(d.data).text)).toContain('A draft retained in a portable backup.');
+  expect(restored.jobs.every((j: {state: string}) => j.state === 'paused')).toBeTruthy();
+  await page.screenshot({path: 'test-results/backup-restore.png', fullPage: true});
+  await page.reload(); await page.getByRole('button', {name: 'Backups', exact: true}).click();
+  await expect(page.locator(`[data-task="${restore.task_id}"]`)).toContainText('Restore · completed');
+  expect(errors).toEqual([]);
+  // Restore the editable fixture used by the independent research tests.
+  await page.getByRole('button', {name: 'Close', exact: true}).click();
+  await page.locator('.target-text[contenteditable]').first().fill('Tibetan text.');
+  await page.keyboard.press('ControlOrMeta+s');
+});
+
+test('background status polling cannot override another window’s backup settings', async ({page}) => {
+  await page.goto('/'); await page.getByRole('button', {name: 'Backups', exact: true}).click();
+  const original = await (await page.request.get('/api/backups')).json();
+  await page.getByLabel('Interval (minutes)', {exact: true}).fill('120');
+  const changed = await page.request.put('/api/backups/preferences', {headers: {'X-Kanava-Client': 'second-window'}, data: {expected_version: original.version, data: {...original.preferences, interval_minutes: 240}}}); expect(changed.ok()).toBeTruthy();
+  await page.waitForResponse(r => r.url().endsWith('/api/backups') && r.request().method() === 'GET');
+  await page.getByRole('button', {name: 'Save backup settings', exact: true}).click();
+  await expect(page.getByText('Settings changed in another window.', {exact: true})).toBeVisible();
+  const current = await (await page.request.get('/api/backups')).json(); expect(current.preferences.interval_minutes).toBe(240);
+});
