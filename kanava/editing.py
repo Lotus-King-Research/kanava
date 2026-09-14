@@ -86,10 +86,10 @@ class Editor:
                       alignment_valid=valid, diagnostics=diagnostics, marks=request.marks, origin=request.origin,
                       provenance_ref=request.provenance_ref, updated_at=now())
         self._write_draft(db, draft)
-        changed = not head or text != head["target_text"] or request.alignment != self._head_alignment(head) or snapshot_id != head["source_token_snapshot_id"]
+        changed = not head or text != head["target_text"] or request.alignment != self._head_alignment(head) or snapshot_id != head["source_token_snapshot_id"] or [m.model_dump() for m in request.marks] != self._retained_marks(db, head)
         if changed:
             db.execute("UPDATE ready SET ready=0 WHERE edition_id=? AND segment_id=?", (edition_id, segment_id))
-        self.w.audit(db, edition_id, "draft.saved", {"segment_id": segment_id, "sequence": draft.sequence, "client_id": request.client_id})
+        self.w.audit(db, edition_id, "draft.saved", {"segment_id": segment_id, "sequence": draft.sequence, "client_id": request.client_id, "action": request.action})
         return draft
 
     @staticmethod
@@ -388,7 +388,7 @@ class Editor:
             if head is None or head["revision"] != request.revision:
                 fail("REVISION_CONFLICT", "Ready must refer to the current accepted translation revision.", 409)
             if draft and (draft["text"] != head["target_text"] or draft["alignment"] != head["alignment"] or
-                          draft["source_token_snapshot_id"] != head["source_token_snapshot_id"] or not draft["alignment_valid"]):
+                          draft["source_token_snapshot_id"] != head["source_token_snapshot_id"] or not draft["alignment_valid"] or draft["marks"] != self._retained_marks(db, head)):
                 fail("ALIGNMENT_INCOMPLETE", "The unaccepted draft must be resolved before marking this passage Ready.")
             source = self.w.segment(db, edition.text_version_id, segment_id).source_text
             status = self.p.status(db, edition, source, head["policy_snapshot_ref"])

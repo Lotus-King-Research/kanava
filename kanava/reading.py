@@ -41,17 +41,22 @@ class Reading:
             total = db.execute('SELECT count(*) FROM segments WHERE text_version_id=?', (edition.text_version_id,)).fetchone()[0]
             return {'text_version_id': edition.text_version_id, 'total': total, 'items': [dict(row) for row in rows]}
 
-    def window(self, edition_id, request: ReadingWindow):
+    def window(self, edition_id, request: ReadingWindow, *, editable=False):
         if len(set(request.segment_ids)) != len(request.segment_ids):
             fail('SCHEMA_INVALID', 'Choose each reading passage once.')
         with self.r.connection() as db:
             edition = self.w.edition(db, edition_id)
             source, _ = self.r.entity(db, edition.source_edition_id, SourceEdition, 'source_edition')
             policy = self.s.policies.effective(db, edition)
-            units = []
+            units, rows = [], []
             for segment_id in request.segment_ids:
                 segment = self.w.segment(db, edition.text_version_id, segment_id)
                 target = self.s.publications.target(db, edition, segment, policy)
+                if editable:
+                    head, draft = self.w.head(db, edition_id, segment_id), self.w.draft(db, edition_id, segment_id)
+                    formatting, revision = self.r.setting(db, edition.text_version_id, f'formatting:{segment_id}', {'formatting': segment.initial_formatting})
+                    rows.append({'segment': segment, 'head': head, 'draft': draft, 'marks': target['target_marks'],
+                                 'formatting': formatting['formatting'], 'formatting_revision': revision})
                 phonetic_ref, phonetic_text, diagnostics = self.s.publications.phonetic(db, source, segment)
                 formatting, _ = self.r.setting(db, edition.text_version_id, f'formatting:{segment_id}', {'formatting': segment.initial_formatting})
                 units.append(PublicationUnit(segment_id=segment_id, source_start=segment.source_start, source_end=segment.source_end,
@@ -61,20 +66,20 @@ class Reading:
             annotations = self.s.publications.annotations(db, edition.project_id,
                 PublicationRequest(source_edition_id=edition.source_edition_id, translation_edition_id=edition_id,
                                    annotation_types=['research', 'editorial', 'pedurma']), edition.text_version_id, units)
-            return {'text_version_id': edition.text_version_id, 'units': units, 'annotations': annotations}
+            return {'text_version_id': edition.text_version_id, 'units': units, 'annotations': annotations, **({'rows': rows} if editable else {})}
 
-    def position(self, edition_id):
+    def position(self, edition_id, view='reader'):
         with self.r.connection() as db:
             self.w.edition(db, edition_id)
-            data, version = self.r.setting(db, edition_id, 'reader_position', None)
+            data, version = self.r.setting(db, edition_id, view + '_position', None)
             return {'position': data, 'version': version}
 
-    def save_position(self, edition_id, request: ReadingPositionSave):
+    def save_position(self, edition_id, request: ReadingPositionSave, view='reader'):
         with self.r.transaction() as db:
             edition = self.w.edition(db, edition_id)
             if request.position.text_version_id != edition.text_version_id:
                 fail('TARGET_MISMATCH', 'The reading position belongs to a different source version.')
             self.w.segment(db, edition.text_version_id, request.position.segment_id)
             value = request.position.model_dump()
-            version = self.r.save_setting(db, edition_id, 'reader_position', value, request.expected_version)
+            version = self.r.save_setting(db, edition_id, view + '_position', value, request.expected_version)
             return {'position': value, 'version': version}

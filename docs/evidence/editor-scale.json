@@ -1,0 +1,18 @@
+{
+  "fixture": {
+    "segments": 20000,
+    "source_scalars": 2039998,
+    "library_projects": 102
+  },
+  "machine": {
+    "cpu": "Apple M1 Max",
+    "platform": "darwin",
+    "memory_gb": 64
+  },
+  "warm_passage_navigation_ms": 375.6364160000012,
+  "mounted_rows": 14,
+  "checked_at": "2026-09-14T16:16:32.712603+00:00",
+  "screenshot_sha256": "4c6b621205ec062b256bd8490c660606e92840b7edcad7655f6feed5d36e9a73",
+  "conditions": "Warm local storage and bundled browser fonts; fixture acquisition and first load excluded.",
+  "visual_check": "Tibetan glyphs remain below the sticky toolbar after passage navigation; paired source/target rows and visible editing controls inspected at 1500×1000."
+}

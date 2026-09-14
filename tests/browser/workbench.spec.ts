@@ -48,3 +48,12 @@ test('raw paste imports exact Unicode and blank style stays blank', async ({page
   await expect(page.getByRole('textbox', {name: 'Style and voice', exact: true})).toHaveText('Use concise contemporary English.');
   await expect(page.locator('.inspector-body .guideline-editor')).toHaveCount(4);
 });
+
+test('clipboard import preserves BOM, CRLF, combining marks and trailing blank lines', async ({page}) => {
+  await page.goto('/');await page.getByRole('button',{name:'+ New translation',exact:false}).click();await page.getByLabel('Title',{exact:true}).fill('Exact clipboard bytes');
+  const text='\uFEFFཆོས་ e\u0301 😀\r\n\r\nབོད།\r\n\r\n';const source=page.getByRole('textbox',{name:'Tibetan source',exact:true});await source.focus();
+  await source.evaluate((node,text)=>{const clipboard=new DataTransfer();clipboard.setData('text/plain',text);node.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:clipboard}));},text);
+  await page.getByRole('button',{name:'Create project',exact:true}).click();await expect(page.locator('.source-preview .tibetan')).toBeVisible();
+  const projects=await(await page.request.get('/api/projects')).json();const project=projects.find((p:{title:string})=>p.title==='Exact clipboard bytes');const detail=await(await page.request.get(`/api/projects/${project.project_id}`)).json();
+  const stored=await(await page.request.get(`/api/sources/${detail.source_editions[0].active_text_version_id}`)).json();expect(stored.version.source_text).toBe(text);
+});

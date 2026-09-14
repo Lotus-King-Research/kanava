@@ -63,6 +63,7 @@ test('unsaved appearance recovers after network failure and reload', async ({pag
 
 test('live typography retains the logical scroll anchor and restores the editing caret', async ({page}) => {
   await open(page);await page.getByRole('button',{name:'Close',exact:true}).click();
+  await page.getByLabel('Go to passage').fill('12');await page.getByRole('button',{name:'Go',exact:true}).click();
   const editor=page.getByRole('textbox',{name:'Translation passage 12',exact:true});await editor.fill('A precise caret position.');
   await editor.evaluate(node=>{const range=document.createRange();range.setStart(node.firstChild!,9);range.collapse(true);const selection=getSelection()!;selection.removeAllRanges();selection.addRange(range);document.dispatchEvent(new Event('selectionchange'));});
   await page.getByRole('button',{name:'Appearance',exact:true}).first().click();
@@ -83,7 +84,7 @@ test('passage heading styles render from retained formatting and bind heading sp
   await expect(row.locator('.source-text')).toHaveAttribute('aria-level','2');
   await page.getByRole('button',{name:'Appearance',exact:true}).first().click();await page.getByLabel('Edit appearance for',{exact:true}).selectOption('project');
   await page.locator('.control-group > summary').filter({hasText:/^Headings$/}).click();await change(page,'heading-before','48');
-  await expect(row).toHaveCSS('margin-top','48px');
+  await expect(row).toHaveCSS('padding-top','48px');
   const text=await row.locator('.source-text').textContent();expect(text).toBe('ཆོས་ཀྱི་དབྱིངས།');
   await page.reload();await expect(page.locator('[data-segment="1"]')).toHaveAttribute('data-format','h2');
 });

@@ -247,6 +247,7 @@ class Mark(Model):
 
 
 class DraftSave(Model):
+    action: Literal["edit", "undo", "redo"] = "edit"
     client_id: Identity
     operation_id: Identity
     expected_sequence: Offset

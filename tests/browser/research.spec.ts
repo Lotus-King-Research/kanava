@@ -31,7 +31,7 @@ test('local examples retain origins, pin notes, and search all translation versi
   const annotations = await (await page.request.get(`/api/projects/${project.project_id}/annotations`)).json();
   expect(annotations.find((n: {research_result_id?: string}) => n.research_result_id)?.anchor_text).toBe('བོད་');
   await page.getByLabel('Research mode').selectOption('memory');
-  await expect(page.locator('.reference-entry').first()).toContainText('Tibetan text.');
+  await expect(page.locator('.reference-entry').filter({hasText:'Typography and editing fixture'}).first()).toContainText('Tibetan text.');
   await page.getByLabel('Query', {exact: true}).fill('[.*]');
   await page.getByRole('button', {name: 'Search', exact: true}).click();
   await expect(page.getByText('No matching retained text.', {exact: true})).toBeVisible();
@@ -58,6 +58,10 @@ test('research suggestions show exact before and after, accept once, and survive
   await expect(page.locator('.research-history .suggestion')).toContainText('accepted');
   const state = await (await page.request.get(`/api/editions/${edition.translation_edition_id}/segments/2`)).json();
   expect(state.draft.origin).toBe('accepted_suggestion'); expect(state.ready).toBeFalsy();
+  const passage=page.getByRole('textbox',{name:'Translation passage 2',exact:true});
+  await passage.press(process.platform==='darwin'?'Meta+z':'Control+z');await expect(passage).toHaveText('Tibetan text.');
+  await passage.press(process.platform==='darwin'?'Meta+Shift+z':'Control+Shift+z');await expect(passage).toHaveText('Tibetan writing.');
+  await expect(page.locator('[data-segment="2"] .save-status')).toContainText('Saved');
   await page.reload();
   await page.getByRole('combobox', {name: 'Translation edition'}).selectOption(edition.translation_edition_id);
   await expect(page.getByRole('textbox', {name: 'Translation passage 2', exact: true})).toHaveText('Tibetan writing.');

@@ -13,6 +13,7 @@ from kanava.contracts import (
     ReadingPosition,
     ReadingPositionSave,
     ReadingWindow,
+    ReadyInput,
 )
 from kanava.errors import KanavaError
 
@@ -105,3 +106,36 @@ def test_reader_and_editor_retain_accepted_marks_after_reload(published):
         row = client.get(f'/api/editions/{eid}/segments?limit=1').json()['rows'][0]
         assert row['draft'] is None and row['marks'] == [mark.model_dump() for mark in marks]
     assert restarted.reading.window(eid, ReadingWindow(segment_ids=[1]))['units'][0].target_marks == marks
+
+
+def test_editor_window_and_position_use_exact_rows_and_independent_view_preferences(published):
+    services, project, request = published
+    eid = request.translation_edition_id
+    window = services.reading.window(eid, ReadingWindow(segment_ids=[2, 1]), editable=True)
+    assert [row['segment'].segment_id for row in window['rows']] == [2, 1]
+    assert all(row['head']['target_text'] == unit.target_text for row, unit in zip(window['rows'], window['units'], strict=True))
+    position = ReadingPosition(text_version_id=project['source_edition']['active_text_version_id'], segment_id=2)
+    services.reading.save_position(eid, ReadingPositionSave(expected_version=0, position=position), 'editor')
+    assert services.reading.position(eid)['position'] is None
+    assert Services(services.workspace.repo.directory).reading.position(eid, 'editor')['position']['segment_id'] == 2
+
+
+def test_undo_is_a_new_audited_draft_and_formatting_changes_clear_ready(published):
+    services, _, request = published
+    eid = request.translation_edition_id
+    ready(published)
+    head = services.editor.state(eid, 1)['head']
+    original = head['target_text']
+    changed = services.editor.save(eid, 1, DraftSave(client_id='writer', operation_id='italic', expected_sequence=0,
+        expected_parent_revision=1, text=original, alignment=services.editor._head_alignment(head), marks=[Mark(start=0, end=len(original), kind='italic')]))
+    assert not services.editor.state(eid, 1)['ready']
+    with pytest.raises(KanavaError) as unaccepted:
+        services.editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'ready-before-format-acceptance')
+    assert unaccepted.value.code == 'ALIGNMENT_INCOMPLETE'
+    undone = services.editor.save(eid, 1, DraftSave(client_id='writer', operation_id='undo', expected_sequence=changed['sequence'],
+        expected_parent_revision=1, text=original, alignment=services.editor._head_alignment(head), action='undo'))
+    assert undone['sequence'] == changed['sequence'] + 1 and undone['marks'] == []
+    assert services.editor.state(eid, 1)['head'] == head
+    with services.workspace.repo.connection() as db:
+        event = db.execute("SELECT artifact_ref FROM events WHERE entity_id=? AND kind='draft.saved' ORDER BY sequence DESC LIMIT 1", (eid,)).fetchone()
+        assert services.workspace.repo.document(db, event[0])['action'] == 'undo'

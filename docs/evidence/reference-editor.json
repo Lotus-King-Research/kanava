@@ -1,0 +1,23 @@
+{
+  "checked_at": "2026-09-14T16:17:10.542Z",
+  "translation_edition_id": "edition_cc1a0eedc6954d2db54df0535e94c37a",
+  "text_version_id": "text_05906b359ef34cf69cd3f77d2a4e6eec",
+  "source_sha256": "286de7f30b5c72e141ba39091ec36953fbdbb8c680610b0a76d897f131bba011",
+  "units": 146,
+  "translated_units": 57,
+  "ready_units": 0,
+  "exact_source_ranges": true,
+  "exact_editor_rows": true,
+  "jumped_passages": [
+    1,
+    50,
+    146,
+    1
+  ],
+  "selection_retained": true,
+  "reload_retained_passage": true,
+  "mounted_rows": 4,
+  "errors": [],
+  "screenshot_sha256": "aca434b8b3b9aa23b30f13640e7dd61b0378fbda6b3fae52386bc5c5448f1d32",
+  "visual_check": "Paired Tibetan/English, KVP lines, headings and visible review/editing controls inspected at 1500×1050."
+}

@@ -1,11 +1,11 @@
 import {api, ApiError, button, el, field, input, notify, select} from './client';
-import {readText, renderText, scalarToUtf16, scalars} from './text';
-import type {Edition, Mark} from './types';
+import {renderText, textOffset, textPoint} from './text';
+import type {Edition, Mark, Row} from './types';
 
 type Layout = 'target' | 'target_phonetics' | 'target_phonetics_source' | 'source' | 'target_source';
 type Side = 'target' | 'source' | 'phonetic';
 type Item = {segment_id: number; source_length: number; target_length: number; type: 'verse' | 'prose'; formatting: string; heading: string};
-type Unit = {segment_id: number; source_text: string; target_text: string | null; target_marks: Mark[]; phonetic_text: string | null; type: string; formatting: string; ready: boolean; draft_ref: string | null; diagnostics: {code: string; message: string}[]};
+export type ViewUnit = {row?: Row; segment_id: number; source_text: string; target_text: string | null; target_marks: Mark[]; phonetic_text: string | null; type: string; formatting: string; ready: boolean; draft_ref: string | null; diagnostics: {code: string; message: string}[]};
 type Note = {segment_id: number | null; anchor_status: string};
 export type ReadingPosition = {text_version_id: string; segment_id: number; side: Side; offset: number; inset: number; layout: Layout};
 type Index = {text_version_id: string; total: number; items: Item[]};
@@ -21,10 +21,17 @@ class Heights {
   at(offset: number) { let lo = 0, hi = this.values.length; while (lo < hi) { const mid = (lo + hi) >>> 1; if (this.sum(mid + 1) <= offset) lo = mid + 1; else hi = mid; } return Math.min(lo, this.values.length - 1); }
 }
 
-export class Reader {
+export interface EditorAdapter {
+  mount(row: Row, unit: ViewUnit): HTMLElement;
+  update(row: Row, unit: ViewUnit): Row;
+  retain(id: number): boolean;
+  release(id: number): void;
+}
+
+export class TextViewport {
   private canvas = el('div', 'reading-canvas'); private toolbar = el('div', 'reading-toolbar'); private status = el('span', 'reader-position'); private notice = el('span', 'reader-recovery');
   private index: Index = {text_version_id: '', total: 0, items: []}; private indices = new Map<number, number>(); private heights = new Heights([]);
-  private mounted = new Map<number, HTMLElement>(); private cache = new Map<number, Unit>(); private notes = new Map<number, Note[]>(); private loading = new Set<number>(); private failed = new Set<number>();
+  private mounted = new Map<number, HTMLElement>(); private cache = new Map<number, ViewUnit>(); private notes = new Map<number, Note[]>(); private loading = new Set<number>(); private failed = new Set<number>();
   private layout: Layout = 'target_source'; private alive = true; private frame = 0; private saving: Promise<void> | null = null; private saveTimer = 0; private version = 0; private dirty = false;
   private position: ReadingPosition | null = null; private retained: ReadingPosition | null = null; private arranging = false; private expectedScroll = 0; private ready = false; private width = 0;
   private observer = new ResizeObserver(() => this.measure()); private surfaceObserver = new ResizeObserver(() => { if (this.width !== this.canvas.clientWidth) { this.width = this.canvas.clientWidth; this.reflow(); } });
@@ -36,16 +43,17 @@ export class Reader {
   private afterAppearance = () => this.reflow();
   private fontsLoaded = () => this.reflow();
   constructor(private scroll: HTMLElement, private edition: Edition, private libraryId: string,
-    private inspect: (id: number, pane: string) => Promise<void>, private edit: (position: ReadingPosition) => Promise<void>) {}
+    private inspect: (id: number, pane: string) => Promise<void>, private edit: (position: ReadingPosition) => Promise<void>, private editor?: EditorAdapter) {}
   get segmentId() { return this.position?.segment_id ?? this.index.items[0]?.segment_id ?? 1; }
   get count() { return this.index.items.length; }
   get total() { return this.index.total; }
-  private get key() { return `kanava-reading:${this.libraryId}:${this.edition.translation_edition_id}`; }
+  private get mode() { return this.editor ? 'editing' : 'reading'; }
+  private get key() { return `kanava-${this.mode}:${this.libraryId}:${this.edition.translation_edition_id}`; }
 
   async mount(query = '') {
     const [index, state] = await Promise.all([
       api<Index>(`/editions/${this.edition.translation_edition_id}/reading-index?query=${encodeURIComponent(query)}`),
-      api<{position: ReadingPosition | null; version: number}>(`/editions/${this.edition.translation_edition_id}/reading-position`),
+      api<{position: ReadingPosition | null; version: number}>(`/editions/${this.edition.translation_edition_id}/${this.mode}-position`),
     ]);
     if (!this.alive) return; this.index = index; this.version = state.version;
     let pending: ReadingPosition | null = null;
@@ -55,29 +63,36 @@ export class Reader {
     if (this.position?.text_version_id !== index.text_version_id) this.position = null;
     this.layout = this.position?.layout && this.position.layout in layouts ? this.position.layout : 'target_source';
     this.indices = new Map(index.items.map((item, i) => [item.segment_id, i]));
-    this.scroll.replaceChildren(this.toolbar, this.canvas); this.scroll.classList.add('reader-view', 'continuous-reader'); this.scroll.dataset.virtualized = 'true';
+    this.scroll.replaceChildren(this.toolbar, this.canvas); this.scroll.classList.toggle('reader-view', !this.editor); this.scroll.classList.add(this.editor ? 'continuous-editor' : 'continuous-reader'); this.scroll.dataset.virtualized = 'true';
     const layout = select(Object.entries(layouts).map(([value, label]) => ({value, label})), this.layout);
     layout.onchange = () => { this.retained = this.capturePosition(); this.layout = layout.value as Layout; if (this.position) this.position.layout = this.layout; for (const node of this.mounted.values()) this.observer.unobserve(node); this.mounted.clear(); this.canvas.replaceChildren(); this.reflow(); this.changed(); };
     const outline = select([{value: '', label: 'Contents'}, ...index.items.filter(item => item.heading).map(item => ({value: String(item.segment_id), label: `${'· '.repeat(Math.max(0, Number(item.formatting[1]) - 1))}${item.heading}`}))], '');
-    outline.setAttribute('aria-label', 'Reading contents'); outline.onchange = () => { if (outline.value) this.jump(Number(outline.value)); };
+    outline.setAttribute('aria-label', this.editor ? 'Editor contents' : 'Reading contents'); outline.onchange = () => { if (outline.value) this.jump(Number(outline.value)); };
     const passage = input('1'); passage.type = 'number'; passage.min = '1'; passage.max = String(index.total); passage.setAttribute('aria-label', 'Go to passage');
     const go = () => this.jump(passage.valueAsNumber); passage.addEventListener('keydown', event => { if (event.key === 'Enter') go(); });
     const jump = el('div', 'reading-jump'); jump.append(passage, button('Go', go, 'quiet'));
-    this.status.setAttribute('role', 'status'); this.notice.setAttribute('role', 'status'); this.toolbar.append(field('Reading layout', layout), outline, jump, button('Refresh text', () => this.refresh(), 'quiet'), this.status, this.notice);
+    this.status.setAttribute('role', 'status'); this.notice.setAttribute('role', 'status'); this.toolbar.append(this.editor ? el('span', 'eyebrow', 'Tibetan · ' + this.edition.name) : field('Reading layout', layout), outline, jump, button('Refresh text', () => this.refresh(), 'quiet'), this.status, this.notice);
     this.canvas.setAttribute('role', 'document'); this.canvas.setAttribute('aria-label', `${this.edition.name} · working text`);
-    if (!index.items.length) { this.canvas.append(el('p', 'muted', index.total ? 'No matching passages.' : 'The source is awaiting segmentation.')); return; }
+    if (!index.items.length) {
+      this.canvas.append(el('p', 'muted', index.total ? 'No matching passages.' : 'The source is awaiting segmentation.'));
+      if (this.editor && !index.total) { const source = await api<{version: {source_text: string}}>(`/sources/${index.text_version_id}`); if (!this.alive) return; const preview = el('div', 'source-preview'); preview.append(el('div', 'tibetan', source.version.source_text)); this.canvas.append(preview); }
+      return;
+    }
     this.ready = true; this.width = this.canvas.clientWidth; this.heights = new Heights(index.items.map(this.estimator()));
     this.scroll.addEventListener('scroll', this.onScroll, {passive: true}); document.addEventListener('selectionchange', this.onSelection);
     document.addEventListener('kanava:retain-selection', this.keepSelection); document.addEventListener('kanava:before-appearance', this.beforeAppearance); document.addEventListener('kanava:after-appearance', this.afterAppearance);
     document.fonts.addEventListener('loadingdone', this.fontsLoaded); this.surfaceObserver.observe(this.canvas);
     if (!this.position || !this.indices.has(this.position.segment_id)) this.position = this.start(index.items[0].segment_id);
-    this.place(this.position); this.renderWindow(); if (recovered) this.changed();
+    this.place(this.position); this.renderWindow(); await this.ensure(this.position.segment_id); if (recovered) this.changed();
   }
-  private start(id: number): ReadingPosition { return {text_version_id: this.index.text_version_id, segment_id: id, side: this.layout === 'source' ? 'source' : 'target', offset: 0, inset: 0, layout: this.layout}; }
+  private start(id: number): ReadingPosition { return {text_version_id: this.index.text_version_id, segment_id: id, side: this.editor || this.layout === 'source' ? 'source' : 'target', offset: 0, inset: 0, layout: this.layout}; }
   private estimator() {
     const css = getComputedStyle(this.scroll); const values = new Map<string, number>(); const v = (name: string) => { if (!values.has(name)) values.set(name, parseFloat(css.getPropertyValue('--' + name))); return values.get(name)!; }; const width = Math.min(this.canvas.clientWidth || 700, v('reader-measure'));
     return (item: Item) => { const ratio = item.formatting.startsWith('h') ? v('heading-scale') * v(item.formatting + '-ratio') : 1;
     const lines = (length: number, prefix: string, scale = 1) => Math.max(1, Math.ceil(length * v(prefix + '-size') * scale * .48 / Math.max(120, width))) * v(prefix + '-size') * scale * v(prefix + '-leading');
+    if (this.editor) { const sourceWidth = Math.min(v('source-width'), this.canvas.clientWidth * .6); const targetWidth = Math.max(120, Math.min(v('target-width'), this.canvas.clientWidth - sourceWidth - v('gutter') - 3 * v('row-padding')));
+      const block = (length: number, prefix: string, w: number) => Math.max(1, Math.ceil(length * v(prefix + '-size') * ratio * .48 / w)) * v(prefix + '-size') * ratio * v(prefix + '-leading');
+      return Math.max(block(item.source_length, 'bo', sourceWidth) + v('bo-spacing') + v('phonetic-size') * v('phonetic-leading'), block(item.target_length || 24, 'target', targetWidth) + v('control-height')) + 2 * v('row-padding') + v('segment-spacing'); }
     return 2 * v('row-padding') + v('control-height') + (ratio > 1 ? v('heading-before') + v('heading-after') : v('segment-spacing')) +
       (this.layout !== 'source' ? lines(item.target_length || 22, 'target', ratio) + v('target-spacing') : 0) +
       (this.layout.includes('phonetics') ? lines(item.source_length, 'phonetic') + v('phonetic-spacing') : 0) +
@@ -86,18 +101,18 @@ export class Reader {
   private visibleTop() { return Math.max(this.scroll.getBoundingClientRect().top, this.toolbar.getBoundingClientRect().bottom); }
   private contentTop() { return this.canvas.getBoundingClientRect().top - this.scroll.getBoundingClientRect().top + this.scroll.scrollTop; }
   private schedule() { if (!this.frame && this.alive) this.frame = requestAnimationFrame(() => { this.frame = 0; this.renderWindow(); }); }
-  private pinned(node: HTMLElement) { const selection = getSelection(); return node.contains(document.activeElement) || !!this.savedSelection?.startContainer.isConnected && this.savedSelection.intersectsNode(node) || !!selection?.rangeCount && !selection.isCollapsed && selection.getRangeAt(0).intersectsNode(node); }
+  private pinned(node: HTMLElement) { const selection = getSelection(); return !!this.editor?.retain(Number(node.dataset.segment)) || node.contains(document.activeElement) || !!this.savedSelection?.startContainer.isConnected && this.savedSelection.intersectsNode(node) || !!selection?.rangeCount && !selection.isCollapsed && selection.getRangeAt(0).intersectsNode(node); }
   private renderWindow() {
     if (!this.alive || !this.ready) return;
     const top = this.scroll.scrollTop - this.contentTop() + this.visibleTop() - this.scroll.getBoundingClientRect().top; const first = Math.max(0, this.heights.at(Math.max(0, top - this.scroll.clientHeight)));
     const last = Math.min(this.index.items.length - 1, this.heights.at(top + this.scroll.clientHeight * 2)); const wanted = new Set<number>();
     for (let i = first; i <= last; i++) wanted.add(this.index.items[i].segment_id);
-    if (this.position && !this.cache.has(this.position.segment_id)) wanted.add(this.position.segment_id);
-    for (const [id, node] of this.mounted) if (!wanted.has(id) && !this.pinned(node)) { this.observer.unobserve(node); node.remove(); this.mounted.delete(id); }
+    if (this.position) wanted.add(this.position.segment_id);
+    for (const [id, node] of this.mounted) if (!wanted.has(id) && !this.pinned(node)) { this.observer.unobserve(node); node.remove(); this.mounted.delete(id); this.editor?.release(id); if (this.editor) this.cache.delete(id); }
     const needed: number[] = [];
     for (const id of wanted) {
       if (!this.mounted.has(id)) {
-        const data = this.cache.get(id); const node = data ? this.unit(data) : el('article', 'segment-row reading-unit reading-placeholder', `Loading passage ${id}…`);
+        const data = this.cache.get(id); const node = data ? this.unit(data) : el('article', 'segment-row ' + (this.editor ? 'editing-unit' : 'reading-unit') + ' reading-placeholder', `Loading passage ${id}…`);
         node.dataset.segment = String(id); if (!data) node.style.height = this.heights.values[this.indices.get(id)!] + 'px';
         this.mounted.set(id, node); this.canvas.append(node); if (data) this.observer.observe(node);
       }
@@ -116,14 +131,28 @@ export class Reader {
     let cursor = this.canvas.firstChild;
     for (const [, node] of [...this.mounted].sort((a, b) => this.indices.get(a[0])! - this.indices.get(b[0])!)) { if (node === cursor) cursor = cursor.nextSibling; else this.canvas.insertBefore(node, cursor); }
   }
-  private async load(ids: number[]) {
+  private flights = new Map<number, Promise<void>>();
+  private async ensure(id: number) { if (!this.cache.has(id)) await (this.flights.get(id) ?? this.load([id])); }
+  private async load(requested: number[]) {
+    const waiting = requested.flatMap(id => this.flights.has(id) ? [this.flights.get(id)!] : []);
+    const ids = requested.filter(id => !this.flights.has(id));
+    if (!ids.length) { await Promise.all(waiting); return; }
+    const flight = this.fetch(ids); ids.forEach(id => this.flights.set(id, flight));
+    try { await Promise.all([...waiting, flight]); } finally { ids.forEach(id => this.flights.delete(id)); }
+  }
+  async refreshMounted() { await this.load([...this.mounted.keys()].filter(id => !this.failed.has(id))); }
+  mountedIds() { return [...this.mounted.keys()]; }
+  neighbour(id: number, direction: number) { return this.index.items[(this.indices.get(id) ?? -1) + direction]?.segment_id; }
+  private async fetch(ids: number[]) {
     ids.forEach(id => { this.loading.add(id); this.failed.delete(id); });
     try {
-      const response = await api<{text_version_id: string; units: Unit[]; annotations: Note[]}>(`/editions/${this.edition.translation_edition_id}/reading-window`, 'POST', {segment_ids: ids});
+      const response = await api<{text_version_id: string; units: ViewUnit[]; annotations: Note[]; rows?: Row[]}>(`/editions/${this.edition.translation_edition_id}/${this.mode}-window`, 'POST', {segment_ids: ids});
       if (!this.alive) return; if (response.text_version_id !== this.index.text_version_id) throw new Error('The source version changed. Reopen this reading view.');
       for (const data of response.units) {
+        if (this.editor && !this.mounted.has(data.segment_id)) continue;
+        data.row = response.rows?.find(row => row.segment.segment_id === data.segment_id);
         this.cache.set(data.segment_id, data); this.notes.set(data.segment_id, response.annotations.filter(note => note.segment_id === data.segment_id));
-        const old = this.mounted.get(data.segment_id); if (old) { const node = this.unit(data); node.dataset.segment = String(data.segment_id); old.replaceWith(node); this.observer.unobserve(old); this.mounted.set(data.segment_id, node); this.observer.observe(node); }
+        const old = this.mounted.get(data.segment_id); if (old && this.editor && !old.classList.contains('reading-placeholder')) { if (data.row) data.row = this.editor.update(data.row, data); } else if (old) { const node = this.unit(data); node.dataset.segment = String(data.segment_id); node.style.top = old.style.top; old.replaceWith(node); this.observer.unobserve(old); this.mounted.set(data.segment_id, node); this.observer.observe(node); }
       }
       this.measure(); this.renderWindow();
     } catch (error) {
@@ -131,7 +160,8 @@ export class Reader {
       for (const id of ids) { this.failed.add(id); const node = this.mounted.get(id); if (node && !this.cache.has(id)) { node.replaceChildren(el('p', 'muted', error instanceof Error ? error.message : 'Reading could not load.'), button('Retry passage', () => this.load([id]), 'quiet')); } }
     } finally { ids.forEach(id => this.loading.delete(id)); }
   }
-  private unit(data: Unit) {
+  private unit(data: ViewUnit) {
+    if (this.editor && data.row) { const row = this.editor.mount(data.row, data); row.classList.add('editing-unit'); for (const side of ['source','target']) { const node = row.querySelector<HTMLElement>(`[data-side="${side}"]`); if (node) node.dataset.readerPart = side; } return row; }
     const row = el('article', 'segment-row reading-unit'); row.dataset.segment = String(data.segment_id); row.dataset.kind = data.type; row.dataset.format = data.formatting;
     const parts: [Side, string | null, string][] = [];
     if (this.layout !== 'source') parts.push(['target', data.target_text, 'target-text']);
@@ -153,9 +183,7 @@ export class Reader {
     row.append(footer); return row;
   }
   private textRange(node: HTMLElement, offset: number) {
-    const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT); let last: Text | null = null;
-    while (walker.nextNode()) { const text = walker.currentNode as Text; const length = scalars(text.data).length; last = text; if (offset <= length) { const range = document.createRange(); range.setStart(text, scalarToUtf16(text.data, Math.max(0, offset))); range.collapse(true); return range; } offset -= length; }
-    const range = document.createRange(); range.selectNodeContents(last ?? node); range.collapse(false); return range;
+    const range = document.createRange(); range.setStart(...textPoint(node, offset)); range.collapse(true); return range;
   }
   private capturePosition(id?: number, preferSelection = false): ReadingPosition | null {
     if (!this.ready) return this.position;
@@ -165,8 +193,7 @@ export class Reader {
       const parent = range?.startContainer instanceof HTMLElement ? range.startContainer : range?.startContainer.parentElement;
       const part = parent?.closest<HTMLElement>('[data-reader-part]'); const row = part?.closest<HTMLElement>('[data-segment]');
       if (range && part && row && this.canvas.contains(row)) {
-        const before = document.createRange(); before.selectNodeContents(part); before.setEnd(range.startContainer, range.startOffset);
-        const offset = scalars(readText(before.cloneContents())).length; const y = this.textRange(part, offset).getBoundingClientRect().top;
+        const offset = textOffset(part, range.startContainer, range.startOffset); const y = this.textRange(part, offset).getBoundingClientRect().top;
         if (y >= viewport.top && y < viewport.bottom) return {text_version_id: this.index.text_version_id, segment_id: Number(row.dataset.segment), side: part.dataset.readerPart as Side, offset, inset: y - viewport.top, layout: this.layout};
       }
     }
@@ -182,7 +209,7 @@ export class Reader {
     if (!node) return this.position?.segment_id === segment_id ? this.position : this.start(segment_id);
     const rect = node.getBoundingClientRect(); let offset = 0;
     const caret = (document as Document & {caretRangeFromPoint?: (x: number, y: number) => Range | null}).caretRangeFromPoint?.(rect.left + 4, Math.max(rect.top + 2, viewport.top + 5));
-    if (caret && node.contains(caret.startContainer)) { const before = document.createRange(); before.selectNodeContents(node); before.setEnd(caret.startContainer, caret.startOffset); offset = scalars(readText(before.cloneContents())).length; }
+    if (caret && node.contains(caret.startContainer)) { offset = textOffset(node, caret.startContainer, caret.startOffset); }
     const y = this.textRange(node, offset).getBoundingClientRect().top || rect.top;
     return {text_version_id: this.index.text_version_id, segment_id, side: node.dataset.readerPart as Side, offset, inset: Math.max(-2000, Math.min(2000, y - viewport.top)), layout: this.layout};
   }
@@ -191,7 +218,7 @@ export class Reader {
     this.arranging = true; this.arrange();
     this.scroll.scrollTop = this.contentTop() + this.heights.sum(index);
     const node = this.mounted.get(position.segment_id)?.querySelector<HTMLElement>(`[data-reader-part="${position.side}"]`);
-    if (node) { const rect = this.textRange(node, position.offset).getBoundingClientRect(); this.scroll.scrollTop += rect.top - this.visibleTop() - position.inset; }
+    if (node) { const rect = this.textRange(node, position.offset).getBoundingClientRect(); const top = rect.height || rect.width ? rect.top : node.getBoundingClientRect().top; this.scroll.scrollTop += top - this.visibleTop() - position.inset; }
     this.expectedScroll = this.scroll.scrollTop; requestAnimationFrame(() => { this.arranging = false; });
   }
   private syncScroll() { if (Math.abs(this.scroll.scrollTop - this.expectedScroll) > 1) { this.position = this.capturePosition() ?? this.position; this.expectedScroll = this.scroll.scrollTop; this.changed(); } }
@@ -205,28 +232,29 @@ export class Reader {
     this.syncScroll(); const anchor = this.retained ?? this.position; this.retained = null;
     this.heights = new Heights(this.index.items.map(this.estimator())); this.measure(); if (anchor) { this.position = {...anchor, layout: this.layout}; this.place(this.position); } this.schedule();
   }
-  jump(id: number, position?: ReadingPosition) {
+  async jump(id: number, position?: ReadingPosition) {
     if (!Number.isInteger(id) || !this.indices.has(id)) { notify('That passage is outside the current reading results.'); return; }
     this.position = position ? {...position, text_version_id: this.index.text_version_id, layout: this.layout} : this.start(id);
-    this.place(this.position); this.renderWindow(); this.changed();
+    this.place(this.position); this.renderWindow(); this.changed(); await this.ensure(id);
   }
   location() { return this.position; }
   refresh() {
+    if (this.editor) return this.refreshMounted();
     this.position = this.capturePosition() ?? this.position; this.failed.clear();
     for (const [id, node] of this.mounted) if (!this.pinned(node)) { this.observer.unobserve(node); node.remove(); this.mounted.delete(id); }
     for (const id of this.cache.keys()) if (!this.mounted.has(id)) this.cache.delete(id);
     this.renderWindow();
   }
-  formatting(id: number, format: string) { const item = this.index.items[this.indices.get(id)!]; if (item) item.formatting = format; const data = this.cache.get(id); if (data) data.formatting = format; const node = this.mounted.get(id); if (node) { node.dataset.format = format; const parts = [...node.querySelectorAll<HTMLElement>('[data-reader-part]')]; parts.forEach((part, i) => { part.removeAttribute('role'); part.removeAttribute('aria-level'); if (i === 0 && format.startsWith('h')) { part.setAttribute('role', 'heading'); part.setAttribute('aria-level', format[1]); } }); } this.reflow(); }
+  formatting(id: number, format: string) { const item = this.index.items[this.indices.get(id)!]; if (item) item.formatting = format; const data = this.cache.get(id); if (data) data.formatting = format; const node = this.mounted.get(id); if (node) { node.dataset.format = format; const parts = this.editor ? [] : [...node.querySelectorAll<HTMLElement>('[data-reader-part]')]; parts.forEach((part, i) => { part.removeAttribute('role'); part.removeAttribute('aria-level'); if (i === 0 && format.startsWith('h')) { part.setAttribute('role', 'heading'); part.setAttribute('aria-level', format[1]); } }); } this.reflow(); }
   private changed() { if (!this.position) return; this.dirty = true; try { localStorage.setItem(this.key, JSON.stringify({position: this.position, version: this.version})); } catch { this.notice.textContent = 'Reading position could not be cached locally.'; } clearTimeout(this.saveTimer); this.saveTimer = window.setTimeout(() => void this.flush(), 500); }
   async flush(): Promise<void> {
     clearTimeout(this.saveTimer); if (this.saving) { await this.saving; return; } if (!this.dirty || !this.position) return;
     const position = {...this.position}; this.dirty = false; let succeeded = false;
     this.saving = (async () => {
-      try { const value = await api<{version: number}>(`/editions/${this.edition.translation_edition_id}/reading-position`, 'PUT', {expected_version: this.version, position}); this.version = value.version; succeeded = true; this.notice.textContent = ''; if (!this.dirty) { try { localStorage.removeItem(this.key); } catch { this.notice.textContent = 'Saved; the browser recovery copy could not be cleared.'; } } }
-      catch (error) { this.dirty = true; this.notice.textContent = 'Reading position remains in local recovery.'; if (error instanceof ApiError && error.code === 'REVISION_CONFLICT') { try { const latest = await api<{version: number}>(`/editions/${this.edition.translation_edition_id}/reading-position`); this.version = latest.version; } catch { /* Retry on the next movement or explicit save. */ } } }
+      try { const value = await api<{version: number}>(`/editions/${this.edition.translation_edition_id}/${this.mode}-position`, 'PUT', {expected_version: this.version, position}); this.version = value.version; succeeded = true; this.notice.textContent = ''; if (!this.dirty) { try { localStorage.removeItem(this.key); } catch { this.notice.textContent = 'Saved; the browser recovery copy could not be cleared.'; } } }
+      catch (error) { this.dirty = true; this.notice.textContent = 'Reading position remains in local recovery.'; if (error instanceof ApiError && error.code === 'REVISION_CONFLICT') { try { const latest = await api<{version: number}>(`/editions/${this.edition.translation_edition_id}/${this.mode}-position`); this.version = latest.version; } catch { /* Retry on the next movement or explicit save. */ } } }
       finally { this.saving = null; if (succeeded && this.dirty && this.alive) this.saveTimer = window.setTimeout(() => void this.flush(), 500); }
     })(); await this.saving;
   }
-  dispose() { this.alive = false; this.observer.disconnect(); this.surfaceObserver.disconnect(); cancelAnimationFrame(this.frame); clearTimeout(this.saveTimer); this.scroll.removeEventListener('scroll', this.onScroll); document.removeEventListener('selectionchange', this.onSelection); document.removeEventListener('kanava:retain-selection', this.keepSelection); document.removeEventListener('kanava:before-appearance', this.beforeAppearance); document.removeEventListener('kanava:after-appearance', this.afterAppearance); document.fonts.removeEventListener('loadingdone', this.fontsLoaded); this.scroll.classList.remove('continuous-reader'); delete this.scroll.dataset.virtualized; }
+  dispose() { this.alive = false; this.observer.disconnect(); this.surfaceObserver.disconnect(); cancelAnimationFrame(this.frame); clearTimeout(this.saveTimer); this.scroll.removeEventListener('scroll', this.onScroll); document.removeEventListener('selectionchange', this.onSelection); document.removeEventListener('kanava:retain-selection', this.keepSelection); document.removeEventListener('kanava:before-appearance', this.beforeAppearance); document.removeEventListener('kanava:after-appearance', this.afterAppearance); document.fonts.removeEventListener('loadingdone', this.fontsLoaded); for (const id of this.mounted.keys()) this.editor?.release(id); this.scroll.classList.remove('continuous-reader', 'continuous-editor'); delete this.scroll.dataset.virtualized; }
 }

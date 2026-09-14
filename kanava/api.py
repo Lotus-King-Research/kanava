@@ -220,6 +220,18 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     def reading_window(edition_id: str, body: ReadingWindow):
         return services.reading.window(edition_id, body)
 
+    @app.post('/api/editions/{edition_id}/editing-window')
+    def editing_window(edition_id: str, body: ReadingWindow):
+        return services.reading.window(edition_id, body, editable=True)
+
+    @app.get('/api/editions/{edition_id}/editing-position')
+    def editing_position(edition_id: str):
+        return services.reading.position(edition_id, 'editor')
+
+    @app.put('/api/editions/{edition_id}/editing-position')
+    def save_editing_position(edition_id: str, body: ReadingPositionSave):
+        return services.reading.save_position(edition_id, body, 'editor')
+
     @app.get('/api/editions/{edition_id}/reading-position')
     def reading_position(edition_id: str):
         return services.reading.position(edition_id)

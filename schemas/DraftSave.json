@@ -128,6 +128,16 @@
   },
   "additionalProperties": false,
   "properties": {
+    "action": {
+      "default": "edit",
+      "enum": [
+        "edit",
+        "undo",
+        "redo"
+      ],
+      "title": "Action",
+      "type": "string"
+    },
     "client_id": {
       "maxLength": 160,
       "minLength": 1,

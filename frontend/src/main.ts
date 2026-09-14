@@ -4,14 +4,15 @@ import {ResearchPane} from './research';
 import {DictionaryPane} from './dictionaries';
 import {BackupPane} from './backups';
 import {Publications} from './publications';
-import {Reader, type ReadingPosition} from './reader';
+import {TextViewport, type ReadingPosition, type ViewUnit} from './viewport';
 import {api, button, clientId, dialog, el, field, input, notify, operation, report, select} from './client';
-import {DraftSession, pendingDrafts} from './drafts';
-import {capture, readText, renderText, restoreSelection, type TextSelection} from './text';
+import {DraftSession, pendingDrafts, undoPassage} from './drafts';
+import {capture, extractMarks, insertPlainText, readText, renderText, restoreSelection, type TextSelection} from './text';
 import type {Alignment, Annotation, Draft, Edition, GlossaryEntry, Job, Pair, Phonetic, Policy, Project, ProjectDetail, Row, RunDetail, SegmentState, SourceVersion, Token} from './types';
 
 class Workbench {
-  private reader: Reader | null = null;
+  private viewport: TextViewport | null = null;
+  private recoveries: Awaited<ReturnType<typeof pendingDrafts>> = [];
   private projects: Project[] = []; private project: ProjectDetail | null = null; private edition: Edition | null = null;
   private readonly root = document.querySelector('#app')!; private readonly sidebar = el('aside', 'library');
   private readonly main = el('main', 'workspace'); private readonly top = el('header', 'workspace-header');
@@ -23,17 +24,18 @@ class Workbench {
   private active: number | null = null; private activeState: SegmentState | null = null; private selected: TextSelection | null = null;
   private selectedSide: 'source' | 'target' = 'source'; private selectionSegment: number | null = null; private selectionEdition: string | null = null; private selectionBase = ''; private view: 'editor' | 'reader' = 'editor'; private panel = 'alignment';
   private jobs: Job[] = []; private runDetails = new Map<string, RunDetail>(); private polling = false; private processingLabel = el('span', 'processing-label'); private phonetics = new Map<number, Phonetic>();
-  private rows: Row[] = []; private nextAfter: number | null = null; private pageAfter = 0; private loadSequence = 0; private returnFocus: HTMLElement | null = null;
+  private loadSequence = 0; private returnFocus: HTMLElement | null = null;
 
   async start() {
     this.root.append(this.sidebar, this.main, this.inspector); this.main.append(this.top, this.scroll); this.inspector.hidden = true;
     const heading = el('header', 'inspector-header'); heading.append(this.inspectorTitle, button('Close', () => this.closePanel(), 'quiet')); this.inspector.append(heading, this.inspectorBody);
     document.addEventListener('keydown', event => {
+      if (event.isComposing || event.keyCode === 229 || [...this.sessions.values()].some(s => s.composing)) return;
       if (event.key === 'Escape' && !document.querySelector('dialog[open]')) this.closePanel();
       if ((event.metaKey || event.ctrlKey) && event.key === 's') { event.preventDefault(); void this.flush(true).then(() => notify('Drafts and appearance saved.')).catch(report); }
     });
     window.addEventListener('beforeunload', event => { if ([...this.sessions.values()].some(s => s.dirty) || this.appearance.pending) { event.preventDefault(); void this.flush(); } });
-    document.addEventListener('paste', event => { const target = event.target instanceof HTMLElement ? event.target.closest('[contenteditable]') : null; if (target && !event.defaultPrevented) { event.preventDefault(); document.execCommand('insertText', false, event.clipboardData?.getData('text/plain') ?? ''); } });
+    document.addEventListener('paste', event => { const target = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>('[contenteditable]') : null; if (target && !event.defaultPrevented) { event.preventDefault(); insertPlainText(target, event.clipboardData?.getData('text/plain') ?? ''); } });
     document.addEventListener('selectionchange', () => {
       const selection = window.getSelection(); const parent = selection?.anchorNode instanceof HTMLElement ? selection.anchorNode : selection?.anchorNode?.parentElement;
       const node = parent?.closest<HTMLElement>('[data-side]'); if (!node || selection?.isCollapsed) return;
@@ -45,7 +47,7 @@ class Workbench {
     window.setInterval(() => void this.pollProcessing().catch(() => {}), 1500);
     const pending = await pendingDrafts(); if (pending.length) notify(`${pending.length} local draft${pending.length === 1 ? '' : 's'} available for recovery. Open the corresponding passage to review.`);
   }
-  private async flush(includeAppearance = false) { await this.reader?.flush(); await Promise.all([...this.sessions.values()].map(s => s.flush()).concat(includeAppearance ? [this.appearance.save()] : [])); if ([...this.sessions.values()].some(s => s.conflicted)) throw new Error('A draft has a save conflict. Its local recovery copy is retained.'); }
+  private async flush(includeAppearance = false) { await this.viewport?.flush(); await Promise.all([...this.sessions.values()].map(s => s.flush()).concat(includeAppearance ? [this.appearance.save()] : [])); if ([...this.sessions.values()].some(s => s.conflicted)) throw new Error('A draft has a save conflict. Its local recovery copy is retained.'); }
   private async reloadLibrary() { this.projects = await api<Project[]>('/projects'); this.renderLibrary(); }
   private renderLibrary() {
     this.sidebar.replaceChildren(); const masthead = el('div', 'masthead'); masthead.append(el('span', 'wordmark', 'kanava'), el('span', 'caption', 'A place for translation'));
@@ -62,7 +64,7 @@ class Workbench {
   private importDialog() {
     const modal = dialog('New translation', true); const title = input('', 'Text title'); const author = input('', 'Author'); const mode = select([{label: 'Paste Tibetan text', value: 'paste'}, {label: 'Lotsawa House URL', value: 'url'}], 'paste');
     const text = el('div', 'source-import tibetan editable'); text.contentEditable = 'true'; text.role = 'textbox'; text.ariaMultiLine = 'true'; text.dataset.placeholder = 'Paste the Tibetan source here…'; text.setAttribute('aria-label', 'Tibetan source');
-    text.addEventListener('paste', e => { e.preventDefault(); document.execCommand('insertText', false, e.clipboardData?.getData('text/plain') ?? ''); });
+    text.addEventListener('paste', e => { e.preventDefault(); insertPlainText(text, e.clipboardData?.getData('text/plain') ?? ''); });
     const url = input('', 'https://www.lotsawahouse.org/bo/…'); url.type = 'url'; url.hidden = true; mode.onchange = () => { text.hidden = mode.value !== 'paste'; url.hidden = mode.value !== 'url'; };
     const metadata = el('div', 'form-columns'); metadata.append(field('Title', title), field('Author', author));
     const submit = button('Create project', async () => { submit.disabled = true; try { const result = await api<{project: Project}>('/projects', 'POST', {title: title.value, author: author.value, text: mode.value === 'paste' ? readText(text) : null, url: mode.value === 'url' ? url.value : null, target_language: 'en'}); modal.close(); await this.reloadLibrary(); await this.openProject(result.project.project_id); } finally { submit.disabled = false; } }, 'primary');
@@ -75,7 +77,7 @@ class Workbench {
     this.view = saved.view === 'reader' ? 'reader' : 'editor';
     await this.appearance.setContext(id, this.view); if (sequence !== this.loadSequence) return;
     this.project = project; this.edition = (saved.projectSourceId === project.project.selected_source_edition_id ? project.editions.find(e => e.translation_edition_id === saved.editionId) : null) ?? project.editions.find(e => e.source_edition_id === project.project.selected_source_edition_id && e.purpose === 'readable') ?? project.editions[0];
-    this.active = null; this.activeState = null; this.selected = null; this.pageAfter = 0; this.jobs = []; this.runDetails.clear(); localStorage.setItem('kanava-project', id); this.renderLibrary(); this.renderHeader(); await this.loadRows();
+    this.active = null; this.activeState = null; this.selected = null; this.jobs = []; this.runDetails.clear(); localStorage.setItem('kanava-project', id); this.renderLibrary(); this.renderHeader(); await this.loadRows();
   }
   private renderHeader() {
     if (!this.project || !this.edition) return; const project = this.project; const edition = this.edition; this.top.replaceChildren();
@@ -83,25 +85,31 @@ class Workbench {
     const actions = el('div', 'header-actions'); actions.append(button('Glossary', () => this.openPanel('glossary'), 'quiet'), button('Guidelines', () => this.openPanel('guidelines'), 'quiet'), button('Appearance', () => this.openPanel('appearance'), 'quiet'), button('Processing', () => this.openPanel('processing'), 'quiet'), button('Publish', () => new Publications(project, edition, () => this.flush(true), this.appearance).open(), 'primary'));
     const line = el('div', 'title-line'); line.append(title, actions);
     const tools = el('div', 'document-toolbar'); const editionMenu = select(project.editions.map(e => ({label: `${e.name} · ${e.target_language}`, value: e.translation_edition_id})), edition.translation_edition_id);
-    editionMenu.setAttribute('aria-label', 'Translation edition'); editionMenu.onchange = () => void (async () => { await this.flush(); this.edition = project.editions.find(e => e.translation_edition_id === editionMenu.value)!; this.active = null; this.activeState = null; this.pageAfter = 0; this.rememberView(); this.renderHeader(); await this.loadRows(); })().catch(report);
+    editionMenu.setAttribute('aria-label', 'Translation edition'); editionMenu.onchange = () => void (async () => { await this.flush(); this.edition = project.editions.find(e => e.translation_edition_id === editionMenu.value)!; this.active = null; this.activeState = null; this.rememberView(); this.renderHeader(); await this.loadRows(); })().catch(report);
     const source = project.source_editions.find(s => s.source_edition_id === edition.source_edition_id)!;
     tools.append(editionMenu, button('+ Edition', () => this.editionDialog(), 'quiet'), el('span', 'toolbar-separator'), button(source.name, () => this.sourceDialog(), 'quiet source-switch'), el('span', 'spacer'), button(this.view === 'editor' ? 'Reader' : 'Editor', () => this.switchView(this.view === 'editor' ? 'reader' : 'editor'), 'quiet'), button('Research', async () => { if (this.selectionSegment && this.selectionEdition === this.edition?.translation_edition_id) await this.activate(this.selectionSegment); await this.openPanel('research'); }, 'quiet'), button('Notes', () => this.openPanel('notes'), 'quiet'));
     this.formattingMenu = select([{value:'body',label:'Paragraph'}, ...[1,2,3,4,5].map(rank => ({value:'h'+rank,label:'Heading '+rank})), {value:'citation',label:'Citation'},{value:'colophon',label:'Colophon'}], this.activeState?.formatting ?? 'body'); this.formattingMenu.disabled = !this.activeState; this.formattingMenu.setAttribute('aria-label', 'Passage style'); this.formattingMenu.onchange = () => void this.changeFormatting(this.formattingMenu.value).catch(report); tools.append(this.formattingMenu);
-    const search = input('', 'Search source or translation'); search.setAttribute('aria-label', 'Search text'); search.className = 'text-search'; search.addEventListener('change', () => { this.pageAfter = 0; void this.loadRows(search.value).catch(report); }); tools.append(search);
+    const search = input('', 'Search source or translation'); search.setAttribute('aria-label', 'Search text'); search.className = 'text-search'; search.addEventListener('change', () => { void this.loadRows(search.value).catch(report); }); tools.append(search);
+    for (const [label, action] of [['Undo', () => this.undoEdition()], ['Redo', () => this.undoEdition(true)], ['Bold', () => this.active && this.sessions.get(this.active)?.format('bold')], ['Italic', () => this.active && this.sessions.get(this.active)?.format('italic')], ['Link', () => this.linkDialog()]] as const) {
+      if (this.view !== 'editor') break; const control = button(label, async () => { await action(); }, 'quiet'); control.onmousedown = event => event.preventDefault(); tools.append(control);
+    }
     this.processingLabel = el('span', 'processing-label'); const processing = button('', () => this.openPanel('processing'), 'quiet run-status'); processing.append(this.processingLabel); tools.append(processing); this.top.append(line, tools);
   }
-  private rememberView() { if (this.project && this.edition) try { localStorage.setItem(`kanava-workspace:${this.appearance.libraryId}:${this.project.project.project_id}`, JSON.stringify({view: this.view, editionId: this.edition.translation_edition_id, projectSourceId: this.project.project.selected_source_edition_id})); } catch { notify('The view choice could not be saved in this browser.'); } }
+  private rememberView(view = this.view) { if (this.project && this.edition) try { localStorage.setItem(`kanava-workspace:${this.appearance.libraryId}:${this.project.project.project_id}`, JSON.stringify({view, editionId: this.edition.translation_edition_id, projectSourceId: this.project.project.selected_source_edition_id})); } catch { notify('The view choice could not be saved in this browser.'); } }
   private async switchView(view: 'editor' | 'reader', position?: ReadingPosition) {
-    if (!this.project || !this.edition) return;
-    const anchor = position ?? this.reader?.location(); const selected = this.selected && this.selectionSegment === anchor?.segment_id && this.selectedSide === 'target' ? this.selected : null;
+    if (!this.project || !this.edition) return; this.rememberView(view);
+    const anchor = position ?? (this.view === 'reader' ? this.viewport?.location() : null); const selected = this.selected && this.selectionSegment === anchor?.segment_id && this.selectedSide === 'target' ? this.selected : null;
     const first = [...this.scroll.querySelectorAll<HTMLElement>('.segment-row')].find(node => node.getBoundingClientRect().bottom > this.scroll.getBoundingClientRect().top);
     const activeRow = this.active ? this.scroll.querySelector<HTMLElement>(`[data-segment="${this.active}"]`) : null;
     const bounds = this.scroll.getBoundingClientRect(); const activeVisible = activeRow && activeRow.getBoundingClientRect().bottom > bounds.top && activeRow.getBoundingClientRect().top < bounds.bottom;
     const id = anchor?.segment_id ?? (activeVisible ? this.active! : Number(first?.dataset.segment ?? 1));
-    await this.flush(); this.view = view; if (view === 'editor') this.pageAfter = Math.floor((id - 1) / 50) * 50;
+    const controls = this.scroll.querySelector<HTMLElement>('.reading-toolbar'); if (controls) controls.hidden = true;
+    try {
+    await this.flush(); this.view = view;
     await this.appearance.setContext(this.project.project.project_id, view); this.rememberView(); this.renderHeader(); await this.loadRows();
-    if (view === 'reader') { if (!this.reader?.location() || id > 1) this.reader?.jump(id); }
-    else { await this.activate(id); const node = this.scroll.querySelector<HTMLElement>(`[data-segment="${id}"] .target-text`); node?.scrollIntoView({block: 'center'}); if (position && node) { node.focus({preventScroll: true}); if (selected) restoreSelection(node, selected); } }
+    if (view === 'reader') { if (!this.viewport?.location() || id > 1) await this.viewport?.jump(id); }
+    else { await this.viewport?.jump(id, anchor ?? undefined); await this.activate(id); const node = this.scroll.querySelector<HTMLElement>(`[data-segment="${id}"] .target-text`); node?.scrollIntoView({block: 'center'}); if (position && node) { node.focus({preventScroll: true}); if (selected) restoreSelection(node, selected); } }
+    } finally { if (controls) controls.hidden = false; }
   }
   private async editionDialog() {
     if (!this.project || !this.edition) return; const project = this.project, parent = this.edition; const modal = dialog('Add translation edition'); const name = input('', 'Edition name'); const lang = input(parent.target_language); const purpose = select(['close', 'readable', 'custom'].map(x => ({label: x, value: x})), 'custom');
@@ -113,45 +121,89 @@ class Workbench {
     const name = input('Edited source'); const reason = input('', 'What are you correcting?'); modal.append(el('p', 'muted', 'Edit the source directly. Saving creates a source edition and corresponding translation editions.'), text, field('New source edition', name), field('Reason', reason), button('Create source edition', async () => { await api(`/source-editions/${source.source_edition_id}/derive`, 'POST', {operation_id: operation(), expected_version: source.entity_version, text: readText(text), name: name.value, reason: reason.value, proposals: null}); modal.close(); await this.openProject(projectId); }, 'primary'));
   }
   private async loadRows(query = '') {
-    if (!this.edition) return; await this.flush(); const eid = this.edition.translation_edition_id; const sequence = ++this.loadSequence;
-    this.reader?.dispose(); this.reader = null;
-    if (this.view === 'reader') {
-      this.rows = []; this.sessions.clear(); this.phonetics.clear();
-      const reader = new Reader(this.scroll, this.edition, this.appearance.libraryId,
-        async (id, pane) => { await this.activate(id); if (pane) await this.openPanel(pane); },
-        position => this.switchView('editor', position));
-      this.reader = reader; await reader.mount(query); if (sequence !== this.loadSequence) reader.dispose(); return;
-    }
-    const result = await api<{rows: Row[]; total: number; next_after: number | null}>(`/editions/${eid}/segments?after=${this.pageAfter}&limit=50&query=${encodeURIComponent(query)}`);
-    if (sequence !== this.loadSequence || eid !== this.edition.translation_edition_id) return; this.rows = result.rows; this.nextAfter = result.next_after; this.sessions.clear(); this.phonetics.clear(); this.scroll.replaceChildren(); this.scroll.classList.remove('reader-view');
-    if (!result.rows.length) { const source = await api<SourceVersion>(`/sources/${this.edition.text_version_id}`); if (sequence !== this.loadSequence || eid !== this.edition?.translation_edition_id) return; const box = el('div', 'source-preview'); box.append(el('p', 'eyebrow', source.segment_count ? 'NO MATCHING PASSAGES' : 'SOURCE IMPORTED'), el('p', 'muted', source.segment_count ? 'Try a different search.' : 'Automatic processing is queued. The preserved source is available below.'), el('div', 'tibetan', source.version.source_text)); this.scroll.append(box); return; }
-    if (this.view === 'editor') { const labels = el('div', 'column-labels'); labels.append(el('span', '', 'TIBETAN SOURCE'), el('span', '', `${this.edition.name.toUpperCase()} · ${result.total} PASSAGES`)); this.scroll.append(labels); }
-    const recoveries = await pendingDrafts(); if (sequence !== this.loadSequence || eid !== this.edition?.translation_edition_id) return;
-    for (const row of result.rows) {
-      const article = el('article', 'segment-row'); article.dataset.segment = String(row.segment.segment_id); article.dataset.kind = row.segment.type;
+    if (!this.edition) return; await this.flush(); const sequence = ++this.loadSequence;
+    this.viewport?.dispose(); this.viewport = null; this.sessions.clear(); this.phonetics.clear();
+    this.recoveries = await pendingDrafts(); if (sequence !== this.loadSequence) return;
+    const viewport = new TextViewport(this.scroll, this.edition, this.appearance.libraryId,
+      async (id, pane) => { await this.activate(id); if (pane) await this.openPanel(pane); },
+      position => this.switchView('editor', position), this.view === 'editor' ? {
+        mount: (row, unit) => this.renderRow(row, unit),
+        update: (row, unit) => { const session = this.sessions.get(row.segment.segment_id); session?.receive(row);
+          const article = session?.node.closest<HTMLElement>('.segment-row');
+          if (article && session) {
+            const ready = unit.ready && session.revision === (row.head?.revision ?? 0) && session.sequence === (row.draft?.sequence ?? 0) && !session.dirty;
+            session.review(ready); article.dataset.ready = String(ready); const control = article.querySelector('.ready-action'); if (control) control.textContent = ready ? 'Reopen review' : 'Mark Ready';
+            if ((row.formatting_revision ?? 0) >= (session.row.formatting_revision ?? 0) && row.formatting !== session.row.formatting) { session.row.formatting = row.formatting; session.row.formatting_revision = row.formatting_revision; this.formatRow(article,row.formatting ?? row.segment.initial_formatting); }
+          }
+          const phonetic = this.scroll.querySelector<HTMLElement>(`[data-phonetic-segment="${row.segment.segment_id}"]`);
+          if (phonetic && !getSelection()?.containsNode(phonetic, true)) phonetic.textContent = unit.phonetic_text ?? ''; return session?.row ?? row; },
+        retain: id => { const session = this.sessions.get(id); return !!session && (this.active === id || session.dirty || session.composing || session.conflicted); },
+        release: id => { this.sessions.get(id)?.dispose(); this.sessions.delete(id); },
+      } : undefined);
+    this.viewport = viewport; await viewport.mount(query); if (sequence !== this.loadSequence) viewport.dispose();
+  }
+  private renderRow(row: Row, unit: ViewUnit) {
+    const eid = this.edition!.translation_edition_id;
+      const article = el('article', 'segment-row'); article.dataset.segment = String(row.segment.segment_id); article.dataset.kind = row.segment.type; article.dataset.ready = String(unit.ready);
       const rail = el('div', 'segment-rail'); const number = button(String(row.segment.segment_id).padStart(2, '0'), () => this.activate(row.segment.segment_id), 'segment-number'); number.setAttribute('aria-label', `Inspect passage ${row.segment.segment_id}`); rail.append(number);
       const source = el('div', 'source-text tibetan'); source.lang = 'bo'; source.dataset.side = 'source'; source.textContent = row.segment.source_text; source.addEventListener('mouseup', () => void this.activate(row.segment.segment_id).catch(report));
-      const targetWrap = el('div', 'target-wrap'); const target = el('div', 'target-text editable'); target.lang = this.edition.target_language; target.dataset.side = 'target'; target.dataset.placeholder = 'Translation will appear here. You can also begin writing.'; target.setAttribute('aria-label', `Translation passage ${row.segment.segment_id}`);
-      const status = el('span', 'save-status', row.draft ? row.draft.alignment_valid ? 'Draft · aligned' : 'Draft · alignment needs review' : row.head ? 'Translated · awaiting review' : 'Awaiting translation');
+      const targetWrap = el('div', 'target-wrap'); const target = el('div', 'target-text editable'); target.lang = this.edition!.target_language; target.dataset.side = 'target'; target.dataset.placeholder = 'Translation will appear here. You can also begin writing.'; target.setAttribute('aria-label', `Translation passage ${row.segment.segment_id}`);
+      const status = el('span', 'save-status', unit.ready ? 'Ready' : row.draft ? row.draft.alignment_valid ? 'Draft · aligned' : 'Draft · alignment needs review' : row.head ? 'Translated · awaiting review' : 'Awaiting translation');
       {
         target.contentEditable = 'true'; target.role = 'textbox'; target.ariaMultiLine = 'true';
-        const session = new DraftSession(eid, row, target, status, () => { if (this.active === row.segment.segment_id) this.activeState = null; }); this.sessions.set(row.segment.segment_id, session);
+        const session = new DraftSession(eid, row, target, status, () => { if (this.active === row.segment.segment_id) this.activeState = null; article.dataset.ready = 'false'; const ready = article.querySelector('.ready-action'); if (ready) ready.textContent = 'Mark Ready'; }); this.sessions.set(row.segment.segment_id, session);
+        target.addEventListener('kanava:undo', event => void this.undoEdition((event as CustomEvent<boolean>).detail).catch(report));
+        target.addEventListener('kanava:next-passage', () => void this.moveEditor(row.segment.segment_id, 1).catch(report));
+        target.addEventListener('keydown', event => this.editorKey(event, row.segment.segment_id));
         target.addEventListener('focus', () => void this.activate(row.segment.segment_id).catch(report));
-        const actions = el('div', 'row-actions'); const ready = button('Mark Ready', () => this.markReady(row.segment.segment_id), 'quiet'); const map = button('Alignment', async () => { await this.activate(row.segment.segment_id); await this.openPanel('alignment'); }, 'quiet'); actions.append(status, el('span', 'spacer'), map, ready);
+        const actions = el('div', 'row-actions'); const ready = button(unit.ready ? 'Reopen review' : 'Mark Ready', () => this.markReady(row.segment.segment_id), 'quiet ready-action'); const map = button('Alignment', async () => { await this.activate(row.segment.segment_id); await this.openPanel('alignment'); }, 'quiet'); actions.append(status, el('span', 'spacer'), button('Previous', () => this.moveEditor(row.segment.segment_id, -1), 'quiet'), button('Next', () => this.moveEditor(row.segment.segment_id, 1), 'quiet'), map, ready);
         const conflict = button('Resolve save conflict', async () => {
+          if (session.failed) { await session.flush(); conflict.hidden = !session.failed && !session.conflicted; return; }
           const modal = dialog('Resolve saved and local text', true);
-          const local = el('div', 'translation-preview editable'); local.contentEditable = 'true'; local.role = 'textbox'; local.ariaMultiLine = 'true'; local.setAttribute('aria-label', 'Text to keep'); renderText(local, readText(target));
+          const local = el('div', 'translation-preview editable'); local.contentEditable = 'true'; local.role = 'textbox'; local.ariaMultiLine = 'true'; local.setAttribute('aria-label', 'Text to keep'); renderText(local, readText(target), extractMarks(target));
           const state = await api<SegmentState>(`/editions/${eid}/segments/${row.segment.segment_id}`);
           modal.append(el('h3', '', 'Saved text'), el('div', 'translation-preview', state.draft?.text ?? state.head?.target_text ?? ''), el('h3', '', 'Your text · edit to merge'), local,
-            button('Save this text as a new draft', async () => { session.rebase(state); renderText(target, readText(local)); session.changed(); await session.flush(); conflict.hidden = !session.conflicted; if (!session.conflicted) modal.close(); }, 'primary'));
-        }, 'recovery'); conflict.hidden = true; target.addEventListener('kanava:save-conflict', () => { conflict.hidden = false; });
+            button('Save this text as a new draft', async () => { session.rebase(state); renderText(target, readText(local), extractMarks(local)); session.changed(); await session.flush(); conflict.hidden = !session.conflicted; if (!session.conflicted) modal.close(); }, 'primary'));
+        }, 'recovery'); conflict.hidden = true; target.addEventListener('kanava:save-conflict', () => { conflict.textContent = session.failed ? 'Retry save' : 'Resolve save conflict'; conflict.hidden = false; });
         targetWrap.append(target, actions, conflict);
-        const pending = recoveries.find(p => p.editionId === eid && p.segmentId === row.segment.segment_id);
-        if (pending && pending.text !== (row.draft?.text ?? row.head?.target_text ?? '')) targetWrap.append(button('Review recovered local draft', () => { const modal = dialog('Recover local draft', true); modal.append(el('h3', '', 'Current saved text'), el('div', 'translation-preview', readText(target)), el('h3', '', 'Local recovery copy'), el('div', 'translation-preview', pending.text), button('Restore as a new draft', async () => { renderText(target, pending.text); session.conflicted = false; session.changed(); await session.flush(); modal.close(); }, 'primary')); }, 'recovery'));
+        const pending = this.recoveries.find(p => p.editionId === eid && p.segmentId === row.segment.segment_id);
+        if (pending && (pending.text !== (row.draft?.text ?? row.head?.target_text ?? '') || JSON.stringify(pending.marks ?? []) !== JSON.stringify(row.draft?.marks ?? row.marks ?? []))) targetWrap.append(button('Review recovered local draft', () => { const modal = dialog('Recover local draft', true); modal.append(el('h3', '', 'Current saved text'), el('div', 'translation-preview', readText(target)), el('h3', '', 'Local recovery copy'), el('div', 'translation-preview', pending.text), button('Restore as a new draft', async () => { session.conflicted = false; session.recover(pending); await session.flush(); modal.close(); }, 'primary')); }, 'recovery'));
       }
-      const sourceWrap = el('div', 'source-wrap'); sourceWrap.append(source); const phoneticLine = el('div', 'phonetics'); phoneticLine.dataset.phoneticSegment = String(row.segment.segment_id); sourceWrap.append(phoneticLine); article.append(rail, sourceWrap, targetWrap); if (row.segment.boundary_uncertain) article.title = row.segment.boundary_reason ?? 'Uncertain source boundary'; this.formatRow(article, row.formatting ?? row.segment.initial_formatting); this.scroll.append(article);
+      const sourceWrap = el('div', 'source-wrap'); sourceWrap.append(source); const phoneticLine = el('div', 'phonetics'); phoneticLine.dataset.phoneticSegment = String(row.segment.segment_id); phoneticLine.textContent = unit.phonetic_text ?? ''; phoneticLine.dataset.readerPart = 'phonetic'; sourceWrap.append(phoneticLine); article.append(rail, sourceWrap, targetWrap); if (row.segment.boundary_uncertain) article.title = row.segment.boundary_reason ?? 'Uncertain source boundary'; this.formatRow(article, row.formatting ?? row.segment.initial_formatting); return article;
+  }
+  private linkDialog() {
+    const session = this.active ? this.sessions.get(this.active) : null; if (!session || session.composing) return;
+    const selected = capture(session.node); if (!selected || selected.start === selected.end) { notify('Select translation text to link.'); return; }
+    const modal = dialog('Edit text link'); const url = input('', 'https://');
+    modal.append(field('Link URL', url), button('Apply link', async () => {
+      if (!/^(https?:|mailto:)/i.test(url.value)) throw new Error('Use an http, https or mailto link.');
+      modal.close(); session.node.focus({preventScroll: true}); restoreSelection(session.node, selected); session.format('createLink', url.value);
+    }, 'primary'), button('Remove link', () => { modal.close(); session.node.focus({preventScroll: true}); restoreSelection(session.node, selected); session.format('unlink'); }, 'quiet')); url.focus();
+  }
+  private undoFlight: Promise<void> | null = null;
+  private async undoEdition(redo = false) {
+    if (this.undoFlight) await this.undoFlight;
+    if (!this.edition || [...this.sessions.values()].some(session => session.composing || session.conflicted)) return;
+    const id = undoPassage(this.edition.translation_edition_id, redo); if (id === null) return;
+    this.undoFlight = (async () => { await this.viewport?.jump(id); this.sessions.get(id)?.undo(redo); await this.activate(id); })();
+    try { await this.undoFlight; } finally { this.undoFlight = null; }
+  }
+  private async moveEditor(id: number, direction: number) {
+    const next = this.viewport?.neighbour(id, direction); if (!next) return;
+    await this.sessions.get(id)?.flush(); this.sessions.get(id)?.node.blur(); await this.viewport?.jump(next);
+    const node = this.sessions.get(next)?.node; if (!node) return; node.focus({preventScroll: true});
+    const offset = direction < 0 ? Array.from(readText(node)).length : 0; restoreSelection(node, {start: offset, end: offset, text: ''});
+    await this.activate(next);
+  }
+  private editorKey(event: KeyboardEvent, id: number) {
+    const session = this.sessions.get(id); if (!session || session.composing || event.isComposing || event.keyCode === 229) return;
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z' || event.ctrlKey && event.key.toLowerCase() === 'y') { event.preventDefault(); void this.undoEdition(event.shiftKey || event.key.toLowerCase() === 'y').catch(report); return; }
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); this.linkDialog(); return; }
+    if (event.key === 'Enter' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) { event.preventDefault(); void this.moveEditor(id, 1).catch(report); }
+    if (['ArrowUp', 'ArrowDown'].includes(event.key) && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      const range = capture(session.node); const end = Array.from(readText(session.node)).length;
+      if (range && range.start === range.end && (event.key === 'ArrowUp' ? range.start === 0 : range.end === end)) { event.preventDefault(); void this.moveEditor(id, event.key === 'ArrowUp' ? -1 : 1).catch(report); }
     }
-    const pagination = el('footer', 'pagination'); if (this.pageAfter) pagination.append(button('Previous passages', async () => { this.pageAfter = Math.max(0, this.pageAfter - 50); await this.loadRows(query); }, 'quiet')); pagination.append(el('span', 'muted', `${this.rows[0].segment.segment_id}–${this.rows.at(-1)!.segment.segment_id} of ${result.total}`)); if (this.nextAfter !== null) pagination.append(button('Next passages', async () => { this.pageAfter = this.nextAfter!; await this.loadRows(query); }, 'quiet')); this.scroll.append(pagination);
   }
   private async activate(id: number) {
     if (!this.edition) return; if (this.selectionSegment !== id || this.selectionEdition !== this.edition.translation_edition_id) this.selected = null; this.active = id; this.scroll.querySelectorAll('.segment-row').forEach(row => row.classList.toggle('active', (row as HTMLElement).dataset.segment === String(id)));
@@ -172,9 +224,9 @@ class Workbench {
     await this.flush();
     const result = await api<{formatting: string; formatting_revision: number}>(`/sources/${edition.text_version_id}/segments/${state.segment.segment_id}/formatting`, 'PUT', {operation_id: operation(), expected_revision: state.formatting_revision, old_formatting: state.formatting, new_formatting: value, reason: `Changed passage style from ${state.formatting} to ${value} in the editor.`});
     if (this.edition?.text_version_id === edition.text_version_id) {
-      const row = this.rows.find(r => r.segment.segment_id === state.segment.segment_id); if (row) Object.assign(row,result);
-      this.reader?.formatting(state.segment.segment_id, result.formatting);
-      const article = this.scroll.querySelector<HTMLElement>(`[data-segment="${state.segment.segment_id}"]`); if (article && !this.reader) this.formatRow(article,result.formatting);
+      const row = this.sessions.get(state.segment.segment_id)?.row; if (row) Object.assign(row,result);
+      this.viewport?.formatting(state.segment.segment_id, result.formatting);
+      const article = this.scroll.querySelector<HTMLElement>(`[data-segment="${state.segment.segment_id}"]`); if (article && this.view === 'editor') this.formatRow(article,result.formatting);
       if (this.active === state.segment.segment_id && this.activeState) Object.assign(this.activeState,result);
     }
   }
@@ -206,7 +258,7 @@ class Workbench {
     const kind = select(['lexical', 'punctuation', 'target_grammar', 'source_implicit'].map(x => ({label: x.replaceAll('_', ' '), value: x})), 'lexical'); const reason = input('', 'Reason for grammar or implicit meaning');
     const renderGroups = () => { relationships.replaceChildren(); groups.forEach((group, index) => { const left = (state.source_tokens?.tokens ?? []).filter(t => group.source_token_ids.includes(t.token_id)).map(t => t.text).join(' '); const right = state.target_tokens.filter(t => group.target_token_ids.includes(t.token_id)).map(t => t.text).join(' '); const item = el('div', 'relationship'); item.append(el('span', 'tibetan', left || '∅'), el('span', 'mapping-arrow', '↔'), el('span', '', right || '∅'), button('Remove', () => { groups.splice(index, 1); renderGroups(); }, 'quiet')); if (group.reason) item.title = group.reason; relationships.append(item); }); };
     const link = button('Link selected tokens', () => { if (!sourceIds.size && !targetIds.size) return; groups = groups.filter(g => !g.source_token_ids.some(t => sourceIds.has(t)) && !g.target_token_ids.some(t => targetIds.has(t))); groups.push({source_token_ids: [...sourceIds].sort((a,b) => a-b), target_token_ids: [...targetIds].sort((a,b) => a-b), kind: kind.value as Alignment['kind'], reason: reason.value || null, transliteration_tag: null, transliteration_profile_ref: null}); sourceIds.clear(); targetIds.clear(); banks.querySelectorAll('.selected').forEach(x => { x.classList.remove('selected'); x.setAttribute('aria-pressed', 'false'); }); renderGroups(); }, 'primary');
-    const save = button('Save mapping', async () => { const session = this.sessions.get(id); if (!session) return; await session.flush(); if (session.conflicted) return; if (readText(session.node) !== (state.draft?.text ?? state.head?.target_text ?? '')) { await this.activate(id); throw new Error('The text changed. Review its refreshed token mapping before saving.'); } const draft = await api<Draft>(`/editions/${eid}/segments/${id}/draft`, 'PUT', {client_id: clientId, operation_id: operation(), expected_sequence: session.sequence, expected_parent_revision: session.revision, text: readText(session.node), source_token_snapshot_id: state.source_tokens?.token_snapshot_id, alignment: groups, marks: session.draft?.marks ?? [], origin: 'human', provenance_ref: null}); session.replace(draft);
+    const save = button('Save mapping', async () => { const session = await this.editableSession(id, eid); await session.flush(); if (session.conflicted) return; if (readText(session.node) !== (state.draft?.text ?? state.head?.target_text ?? '')) { await this.activate(id); throw new Error('The text changed. Review its refreshed token mapping before saving.'); } const draft = await api<Draft>(`/editions/${eid}/segments/${id}/draft`, 'PUT', {client_id: clientId, operation_id: operation(), expected_sequence: session.sequence, expected_parent_revision: session.revision, text: readText(session.node), source_token_snapshot_id: state.source_tokens?.token_snapshot_id, alignment: groups, marks: session.draft?.marks ?? [], origin: 'human', provenance_ref: null}); session.replace(draft);
       if (draft.alignment_valid) { const result = await api<{revision: Pair; draft: Draft}>(`/editions/${eid}/segments/${id}/commit`, 'POST', {operation_id: operation(), expected_sequence: draft.sequence, expected_parent_revision: session.revision, reason: 'Manual alignment review'}); session.replace(result.draft, result.revision); notify('Revision accepted. Ready remains a separate review decision.'); } else notify(draft.diagnostics.map(d => d.message).join(' '), true); await this.activate(id); }, 'primary');
     this.inspectorBody.append(banks, field('Relationship', kind), field('Explanation', reason), link, relationships, save); renderGroups();
     for (const finding of state.terminology_findings) this.inspectorBody.append(el('p', 'finding', finding.message));
@@ -214,23 +266,29 @@ class Workbench {
   }
   private suggestions(state: SegmentState, container: HTMLElement) {
     for (const proposal of state.proposals) { const card = el('article', 'suggestion'); card.append(el('p', 'eyebrow', proposal.state), el('p', '', proposal.reason), el('small', 'muted', 'BEFORE'), el('div', 'before translation-preview', proposal.old_text || 'Insertion'), el('small', 'muted', 'AFTER'), el('div', 'after translation-preview', proposal.new_text || 'Deletion'));
-      if (['pending', 'conflicted'].includes(proposal.state)) { const actions = el('div', 'panel-actions'); actions.append(button('Accept', async () => { const session = this.sessions.get(state.segment.segment_id)!; await session.flush(); const result = await api<{draft: Draft}>('/proposals/decide', 'POST', {operation_id: operation(), client_id: clientId, proposal_ids: [proposal.proposal_id], decision: 'accept'}); session.replace(result.draft); await this.activate(state.segment.segment_id); }, 'primary'), button('Decline', async () => { await api('/proposals/decide', 'POST', {operation_id: operation(), client_id: clientId, proposal_ids: [proposal.proposal_id], decision: 'decline'}); await this.activate(state.segment.segment_id); }, 'quiet')); card.append(actions); } container.append(card); }
+      if (['pending', 'conflicted'].includes(proposal.state)) { const actions = el('div', 'panel-actions'); actions.append(button('Accept', async () => { const session = await this.editableSession(state.segment.segment_id, this.edition!.translation_edition_id); await session.flush(); const result = await api<{draft: Draft}>('/proposals/decide', 'POST', {operation_id: operation(), client_id: clientId, proposal_ids: [proposal.proposal_id], decision: 'accept'}); session.replace(result.draft); await this.activate(state.segment.segment_id); }, 'primary'), button('Decline', async () => { await api('/proposals/decide', 'POST', {operation_id: operation(), client_id: clientId, proposal_ids: [proposal.proposal_id], decision: 'decline'}); await this.activate(state.segment.segment_id); }, 'quiet')); card.append(actions); } container.append(card); }
   }
   private async markReady(id: number) {
     if (!this.edition) return; await this.flush(); await this.activate(id); const state = this.activeState!, eid = this.edition.translation_edition_id; if (!state.head) throw new Error('Accept an aligned translation revision before marking Ready.');
-    const mark = async (acknowledge: boolean) => { await api(`/editions/${eid}/segments/${id}/ready`, 'POST', {revision: state.head!.revision, acknowledge_findings: acknowledge, ready: !state.ready}); notify(state.ready ? 'Ready marking removed.' : 'Passage marked Ready.'); await this.activate(id); const article = this.scroll.querySelector(`[data-segment="${id}"]`); article?.querySelector('.save-status')?.replaceChildren(document.createTextNode(state.ready ? 'Review reopened' : 'Ready · reviewed by you')); };
+    const mark = async (acknowledge: boolean) => { await api(`/editions/${eid}/segments/${id}/ready`, 'POST', {revision: state.head!.revision, acknowledge_findings: acknowledge, ready: !state.ready}); notify(state.ready ? 'Ready marking removed.' : 'Passage marked Ready.'); await this.activate(id); const article = this.scroll.querySelector<HTMLElement>(`[data-segment="${id}"]`); if (article) article.dataset.ready = String(!state.ready); const ready = article?.querySelector('.ready-action'); if (ready) ready.textContent = state.ready ? 'Mark Ready' : 'Reopen review'; article?.querySelector('.save-status')?.replaceChildren(document.createTextNode(state.ready ? 'Review reopened' : 'Ready · reviewed by you')); };
     try { await mark(false); } catch (error) { if ((error as {code?: string}).code !== 'REVIEW_ACKNOWLEDGEMENT_REQUIRED') throw error; const modal = dialog('Review remaining findings'); modal.append(el('p', '', 'Marking Ready records that you have reviewed this exact revision and acknowledge its remaining findings.'), ...state.terminology_findings.map(f => el('p', 'finding', f.message)), ...state.reviews.flatMap(r => r.findings.map(f => el('p', 'finding', f.note))), button('Mark Ready with acknowledgement', async () => { await mark(true); modal.close(); }, 'primary')); }
+  }
+  private async editableSession(id: number, editionId: string) {
+    if (this.edition?.translation_edition_id !== editionId) throw new Error('The translation edition changed. Reopen this action in its original edition.');
+    if (this.view !== 'editor') await this.switchView('editor', {text_version_id: this.edition.text_version_id, segment_id: id, side: 'target', offset: 0, inset: 0, layout: 'target_source'});
+    if (!this.sessions.has(id)) await this.viewport?.jump(id);
+    const session = this.sessions.get(id); if (!session) throw new Error('This passage could not be opened for editing.'); return session;
   }
   private async historyPanel(container = this.inspectorBody) {
     if (!this.edition || !this.active) return; const eid = this.edition.translation_edition_id, id = this.active; const values = await api<Pair[]>(`/editions/${eid}/segments/${id}/history`);
-    for (const pair of values) { const item = el('article', 'history-entry'); item.append(el('h3', '', `Revision ${pair.revision}`), el('small', 'muted', `${pair.origin} · ${new Date(pair.created_at).toLocaleString()}`), el('div', 'translation-preview', pair.target_text), button('Restore as a new draft', async () => { const session = this.sessions.get(id)!; await session.flush(); const draft = await api<Draft>(`/editions/${eid}/segments/${id}/restore/${pair.revision}`, 'POST', {client_id: clientId, operation_id: operation(), expected_sequence: session.sequence, expected_parent_revision: session.revision, text: '', alignment: null, marks: [], origin: 'human', provenance_ref: null}); session.replace(draft); notify('Historical text restored as a draft; accepted history is retained.'); }, 'quiet')); container.append(item); }
+    for (const pair of values) { const item = el('article', 'history-entry'); item.append(el('h3', '', `Revision ${pair.revision}`), el('small', 'muted', `${pair.origin} · ${new Date(pair.created_at).toLocaleString()}`), el('div', 'translation-preview', pair.target_text), button('Restore as a new draft', async () => { const session = await this.editableSession(id, eid); await session.flush(); const draft = await api<Draft>(`/editions/${eid}/segments/${id}/restore/${pair.revision}`, 'POST', {client_id: clientId, operation_id: operation(), expected_sequence: session.sequence, expected_parent_revision: session.revision, text: '', alignment: null, marks: [], origin: 'human', provenance_ref: null}); session.replace(draft); notify('Historical text restored as a draft; accepted history is retained.'); }, 'quiet')); container.append(item); }
   }
   private researchPanel(container = this.inspectorBody) {
     if (!this.project || !this.edition || !this.active) return;
     const projectId = this.project.project.project_id, edition = this.edition, segmentId = this.active;
     const selected = this.selected ? {...this.selected} : null, side = this.selectedSide, selectionBase = this.selectionBase;
     const bound = this.selectionSegment === segmentId && this.selectionEdition === edition.translation_edition_id;
-    const session = this.sessions.get(segmentId);
+    let session = this.sessions.get(segmentId);
     this.research.mount(container, {projectId, editionId: edition.translation_edition_id, segmentId, language: edition.target_language,
       selectedText: bound && selected ? selected.text : '', side,
       prepare: async action => {
@@ -246,11 +304,13 @@ class Workbench {
           expected_revision: state.head?.revision ?? 0, expected_draft_sequence: state.draft?.sequence ?? 0});
       },
       decide: async (proposalId, decision) => {
+        if (decision === 'accept') session = await this.editableSession(segmentId, edition.translation_edition_id);
         await session?.flush(); const result = await api<{draft?: Draft}>('/proposals/decide', 'POST', {operation_id: operation(), client_id: clientId, proposal_ids: [proposalId], decision});
         if (result.draft && this.edition?.translation_edition_id === edition.translation_edition_id && this.sessions.get(segmentId) === session) session?.replace(result.draft);
       },
       reuse: async entry => {
-        await session?.flush(); if (session?.conflicted) throw new Error('Resolve the draft conflict first.');
+        session = await this.editableSession(segmentId, edition.translation_edition_id);
+        await session.flush(); if (session?.conflicted) throw new Error('Resolve the draft conflict first.');
         const state = await api<SegmentState>(`/editions/${edition.translation_edition_id}/segments/${segmentId}`);
         const draft = await api<Draft>(`/editions/${edition.translation_edition_id}/segments/${segmentId}/reuse`, 'POST', {operation_id: operation(), record_id: entry.record_id,
           client_id: clientId, expected_sequence: state.draft?.sequence ?? 0, expected_parent_revision: state.head?.revision ?? 0});
@@ -262,8 +322,8 @@ class Workbench {
         const target = 'translation_edition_id' in entry ? this.project?.editions.find(e => e.translation_edition_id === entry.translation_edition_id)
           : this.project?.editions.find(e => e.source_edition_id === entry.source_edition_id && e.text_version_id === entry.text_version_id);
         if (!target) throw new Error('The source is retained in history but has no active editing edition.');
-        this.edition = target; this.pageAfter = Math.floor(((entry.segment_id ?? 1) - 1) / 50) * 50; this.renderHeader(); await this.loadRows();
-        if (entry.segment_id) { this.reader?.jump(entry.segment_id); await this.activate(entry.segment_id); this.scroll.querySelector(`[data-segment="${entry.segment_id}"]`)?.scrollIntoView({block: 'center'}); }
+        this.edition = target; this.renderHeader(); await this.loadRows();
+        if (entry.segment_id) { await this.viewport?.jump(entry.segment_id); await this.activate(entry.segment_id); this.scroll.querySelector(`[data-segment="${entry.segment_id}"]`)?.scrollIntoView({block: 'center'}); }
       },
     });
   }
@@ -277,7 +337,7 @@ class Workbench {
   }
   private async pollProcessing() {
     if (this.polling || !this.project || !this.edition) return;
-    this.polling = true; const projectId = this.project.project.project_id, eid = this.edition.translation_edition_id, textVersionId = this.edition.text_version_id, sourceId = this.edition.source_edition_id, pageAfter = this.pageAfter;
+    this.polling = true; const projectId = this.project.project.project_id, eid = this.edition.translation_edition_id, textVersionId = this.edition.text_version_id;
     try {
       const jobs = await api<Job[]>(`/projects/${projectId}/jobs`);
       if (this.project?.project.project_id !== projectId || this.edition?.translation_edition_id !== eid) return;
@@ -290,26 +350,14 @@ class Workbench {
         if (detail.job.state === 'blocked' || detail.job.state === 'failed') this.processingLabel.textContent = `Processing needs attention · ${run?.error?.code.toLowerCase().replaceAll('_', ' ') ?? detail.job.state}`;
         if (this.panel === 'processing' && !this.inspector.hidden && changed) await this.renderPanel();
       }
-      if (this.view === 'reader' && this.reader) {
-        const reader = this.reader;
+      if (this.viewport) {
+        const reader = this.viewport;
         if (!reader.total && changed && jobs.some(j => ['running', 'completed'].includes(j.state))) {
           const source = await api<SourceVersion>(`/sources/${textVersionId}`);
-          if (source.segment_count && this.edition?.translation_edition_id === eid && this.reader === reader) await this.loadRows();
+          if (source.segment_count && this.edition?.translation_edition_id === eid && this.viewport === reader) await this.loadRows();
         }
+        if (this.view === 'editor' && (changed || jobs.some(j => j.state === 'running'))) await reader.refreshMounted();
         return;
-      }
-      if (!this.rows.length && jobs.some(j => ['running', 'completed'].includes(j.state))) {
-        const source = await api<SourceVersion>(`/sources/${textVersionId}`);
-        if (source.segment_count && this.edition?.translation_edition_id === eid) await this.loadRows();
-      } else if (this.rows.length && (changed || jobs.some(j => j.state === 'running'))) {
-        const result = await api<{rows: Row[]}>(`/editions/${eid}/segments?after=${pageAfter}&limit=50`);
-        if (this.edition?.translation_edition_id !== eid) return;
-        for (const row of result.rows) if (row.head) this.sessions.get(row.segment.segment_id)?.acceptGenerated(row.head);
-      }
-      if (changed || this.phonetics.size < this.rows.length) {
-        const values = await api<Phonetic[]>(`/source-editions/${sourceId}/phonetics?after=${pageAfter}&limit=50`);
-        if (this.edition?.translation_edition_id !== eid) return;
-        for (const value of values) { this.phonetics.set(value.segment_id, value); const line = this.scroll.querySelector<HTMLElement>(`[data-phonetic-segment="${value.segment_id}"]`); if (line) { line.textContent = value.output_text; line.title = value.unresolved_token_ids.length ? 'Contains unresolved phonetics; correct before final publication.' : 'Khyentse Vision Project phonetics'; } }
       }
     } finally { this.polling = false; }
   }
