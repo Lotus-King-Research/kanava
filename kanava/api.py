@@ -122,7 +122,7 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
-        response.headers["Content-Security-Policy"] = "default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        response.headers.setdefault("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
         return response
 
     @app.exception_handler(KanavaError)
@@ -472,6 +472,18 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     @app.get('/api/projects/{project_id}/publications')
     def list_publications(project_id: str):
         return services.publications.list(project_id)
+
+    @app.get('/api/projects/{project_id}/publication-history')
+    def publication_history(project_id: str):
+        return services.publications.history(project_id)
+
+    @app.get('/api/publications/{publication_id}/preview')
+    def publication_preview(publication_id: str):
+        output, content = services.publications.output(publication_id, 'html')
+        return Response(content, media_type=output.media_type, headers={
+            'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; font-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'; sandbox allow-same-origin",
+            'ETag': '"' + output.content_ref + '"',
+        })
 
     @app.get('/api/publications/{publication_id}/outputs/{format_}')
     def publication_output(publication_id: str, format_: str):

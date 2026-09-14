@@ -237,8 +237,6 @@ class Publications:
         formats = request.formats
         if len(set(formats)) != len(formats):
             fail('SCHEMA_INVALID', 'Choose each publication format once.')
-        if any(format_ not in {'html', 'text', 'markdown', 'pdf'} for format_ in formats):
-            fail('RENDERER_UNAVAILABLE', 'DOCX rendering is not yet available.')
         payload = {'project_id': project_id, 'request': request.model_dump()}
         with self.r.connection() as db:
             previous = self.r.operation(db, operation_id, payload)
@@ -254,14 +252,25 @@ class Publications:
         rendered = {}
         import fontTools
         runtime = {'fonttools_version': fontTools.__version__}
-        extra_sources = {}
+        from . import publication_content
+        extra_sources = {'shared_content': publication_content.SOURCE_AT_IMPORT}
         for format_ in formats:
-            if format_ == 'pdf':
+            if format_ == 'docx':
+                from . import publication_docx
+                try:
+                    content = publication_docx.render(document, style, renderer.docx_fonts(style, fonts))
+                except publication_docx.UnrepresentableText as exc:
+                    fail('PUBLICATION_TEXT_UNREPRESENTABLE', str(exc))
+                rendered[format_] = (publication_docx.MEDIA_TYPE, content)
+                runtime['python_docx_version'] = publication_docx.docx.__version__
+                extra_sources['docx_adapter'] = publication_docx.SOURCE_AT_IMPORT
+                extra_sources['docx_template'] = publication_docx.TEMPLATE_AT_IMPORT
+            elif format_ == 'pdf':
                 from . import publication_pdf
                 pdf, pdf_runtime = publication_pdf.render(renderer.render_html(document, style, fonts))
                 runtime.update(pdf_runtime)
                 rendered[format_] = ('application/pdf', pdf)
-                extra_sources = {'pdf_adapter': publication_pdf.SOURCE_AT_IMPORT, 'pdf_script': publication_pdf.SCRIPT_AT_IMPORT}
+                extra_sources.update({'pdf_adapter': publication_pdf.SOURCE_AT_IMPORT, 'pdf_script': publication_pdf.SCRIPT_AT_IMPORT})
             elif format_ == 'html':
                 rendered[format_] = ('text/html; charset=utf-8', renderer.render_html(document, style, fonts))
             else:
@@ -274,7 +283,7 @@ class Publications:
             profile_ref = self.r.artifact(db, {'schema_version': 1, 'version': renderer.VERSION,
                            'renderer_source_ref': self.r.artifact(db, renderer.SOURCE_AT_IMPORT, 'text/x-python'),
                            'runtime': runtime, 'implementation_refs': {name: self.r.artifact(db, content) for name, content in extra_sources.items()},
-                           'formats': formats, 'character_policy': 'Preserve exact Unicode scalar text; no normalization.'})
+                           'formats': formats, 'character_policy': 'Preserve Unicode text without normalization. DOCX maps CR/LF/CRLF to native line breaks and retains exact selected text in a custom XML part.'})
             outputs = [PublicationOutput(format=format_, media_type=media, content_ref=self.r.artifact(db, content, media), byte_count=len(content))
                        for format_, (media, content) in rendered.items()]
             snapshot = PublicationSnapshot(publication_id=identity('publication_'), project_id=project_id, document_ref=document_ref,
@@ -290,6 +299,19 @@ class Publications:
             values = [self.r.load(db, row[0], PublicationSnapshot, 'publication')
                       for row in db.execute("SELECT id FROM records WHERE kind='publication' ORDER BY created_at DESC,id")]
             return [v for v in values if v.project_id == project_id]
+
+    def history(self, project_id):
+        snapshots = self.list(project_id)
+        with self.r.connection() as db:
+            result = []
+            for snapshot in snapshots:
+                document = PublicationDocument.model_validate(self.r.document(db, snapshot.document_ref))
+                result.append({'snapshot': snapshot, 'document': {
+                    key: getattr(document, key) for key in ['document_id', 'title', 'source_name', 'edition_name', 'target_language',
+                                                          'layout', 'mode', 'created_at', 'style_profile_ref']},
+                    'unit_count': len(document.units), 'ready_count': sum(u.ready for u in document.units),
+                    'annotation_count': len(document.annotations), 'diagnostics': document.diagnostics})
+            return result
 
     def output(self, publication_id, format_):
         with self.r.connection() as db:

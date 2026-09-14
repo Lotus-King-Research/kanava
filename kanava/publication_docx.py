@@ -1,0 +1,430 @@
+"""Editable Word publication with embedded font instances and native paragraph/run structure."""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import uuid
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import docx
+from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING, WD_TAB_ALIGNMENT
+from docx.opc.constants import RELATIONSHIP_TYPE as RT
+from docx.opc.packuri import PackURI
+from docx.opc.part import Part
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+from docx.shared import Mm, Pt, RGBColor
+from lxml import etree
+
+from .publication_content import components, note_text
+
+SOURCE_AT_IMPORT = Path(__file__).read_bytes()
+TEMPLATE_AT_IMPORT = (Path(docx.__file__).parent / "templates/default.docx").read_bytes()
+MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+
+class UnrepresentableText(ValueError):
+    pass
+
+
+def selected_text(publication):
+    return {
+        "schema_version": 1,
+        "document_id": publication.document_id,
+        "layout": publication.layout,
+        "units": [
+            {"segment_id": unit.segment_id, "components": dict(components(publication, unit))}
+            for unit in publication.units
+        ],
+        "notes": [note_text(note) for note in publication.annotations],
+    }
+
+
+def preserve_text(document, publication):
+    # Word represents line endings as break elements. Retain exact selected text for lossless extraction.
+    payload = etree.Element("{urn:kanava:publication:text:1}text")
+    payload.text = json.dumps(selected_text(publication), ensure_ascii=True, separators=(",", ":"))
+    part = Part(
+        PackURI("/customXml/kanava-publication-text.xml"),
+        "application/xml",
+        etree.tostring(payload, encoding="UTF-8", xml_declaration=True),
+    )
+    document.part.relate_to(part, RT.CUSTOM_XML)
+
+
+def element(tag, **attributes):
+    value = OxmlElement("w:" + tag)
+    for key, item in attributes.items():
+        value.set(qn("w:" + key), str(item))
+    return value
+
+
+def blended(foreground, background, intensity):
+    def channels(color):
+        return [int(color[index : index + 2], 16) for index in [1, 3, 5]]
+
+    return "".join(
+        f"{round(a * intensity + b * (1 - intensity)):02X}"
+        for a, b in zip(channels(foreground), channels(background), strict=True)
+    )
+
+
+def embed_fonts(document, families):
+    table = document.part.part_related_by(RT.FONT_TABLE)
+    xml = etree.fromstring(table.blob)
+    for child in list(xml):
+        xml.remove(child)
+    for alias, family in families.items():
+        font = element("font", name=alias)
+        font.extend([element("family", val="roman"), element("pitch", val="variable")])
+        for label, content in family["faces"].items():
+            # WordprocessingML XORs the first 32 bytes with the reversed UUID bytes, repeated twice.
+            key = uuid.UUID(hashlib.sha256(content).hexdigest()[:32])
+            mask = key.bytes[::-1]
+            encoded = bytearray(content)
+            for i in range(32):
+                encoded[i] ^= mask[i % 16]
+            part = Part(
+                PackURI(f"/word/fonts/{key.hex}.odttf"),
+                "application/vnd.openxmlformats-officedocument.obfuscatedFont",
+                bytes(encoded),
+            )
+            relation = table.relate_to(part, RT.FONT)
+            tag = element(
+                "embed" + label[0].upper() + label[1:], fontKey="{" + str(key).upper() + "}", subsetted="0"
+            )
+            tag.set(qn("r:id"), relation)
+            font.append(tag)
+        xml.append(font)
+    table._blob = etree.tostring(xml, xml_declaration=True, encoding="UTF-8", standalone=True)
+    document.settings.element.append(element("embedTrueTypeFonts"))
+    document.settings.element.append(element("saveSubsetFonts", val="0"))
+
+
+class Writer:
+    def __init__(self, publication, values, fonts):
+        self.source, self.v, self.fonts = publication, values, fonts
+        self.document = docx.Document(io.BytesIO(TEMPLATE_AT_IMPORT))
+        self.next_bookmark = 1
+        self.document.core_properties.title = publication.title[:255]
+        self.document.core_properties.author = publication.author[:255]
+        self.document.core_properties.subject = (
+            f"{publication.mode.capitalize()} · {publication.edition_name or publication.source_name}"
+        )[:255]
+        self.document.core_properties.identifier = publication.document_id
+        self.document.core_properties.comments = ""
+        section = self.document.sections[0]
+        section.page_width, section.page_height = Mm(values["paper-width"]), Mm(values["paper-height"])
+        for side in ["top", "bottom", "left", "right"]:
+            setattr(section, side + "_margin", Mm(values["margin-" + side]))
+        section.header_distance = Mm(values["margin-top"] / 3)
+        section.footer_distance = Mm(values["margin-bottom"] / 3)
+        background = element("background", color=values["background"][1:])
+        self.document.element.insert(0, background)
+        self.document.settings.element.append(element("displayBackgroundShape"))
+        self.document.settings.element.append(element("updateFields", val="true"))
+        # Both bundled and installed python-docx templates must yield the same visible style.
+        for name in ["Normal", "Title", "Header", "Footer", *[f"Heading {rank}" for rank in range(1, 6)]]:
+            style = self.document.styles[name]
+            for child in list(style.element):
+                if child.tag in {qn("w:pPr"), qn("w:rPr"), qn("w:link")}:
+                    style.element.remove(child)
+            if name.startswith("Heading"):
+                style.element.get_or_add_pPr().append(element("outlineLvl", val=int(name[-1]) - 1))
+        normal = self.document.styles["Normal"]
+        normal.font.name = self.alias(values["target-family"], values["target-weight"])
+        normal.font.size = Pt(values["target-size"] * 0.75)
+        normal.font.color.rgb = RGBColor.from_string(values["foreground"][1:])
+        normal.paragraph_format.line_spacing = Pt(values["target-size"] * 0.75 * values["target-leading"])
+        normal.paragraph_format.line_spacing_rule = WD_LINE_SPACING.AT_LEAST
+        normal.paragraph_format.space_after = Pt(0)
+        for name in ["Title", *[f"Heading {rank}" for rank in range(1, 6)]]:
+            style = self.document.styles[name]
+            style.font.color.rgb = RGBColor.from_string(values["foreground"][1:])
+            style.font.name = self.alias(values["heading-family"], values["heading-weight"])
+            style.paragraph_format.page_break_before = False
+            style.paragraph_format.keep_with_next = True
+        embed_fonts(self.document, fonts)
+        self.margins(section)
+
+    @staticmethod
+    def alias(family, weight):
+        return f"Kanava {family} W{weight:g}"
+
+    def metrics(self, role, formatting="body"):
+        v = self.v
+        prefix = "bo" if role == "source" else "phonetic" if role == "phonetic" else "target"
+        size, weight, family, leading = (
+            v[prefix + key] for key in ["-size", "-weight", "-family", "-leading"]
+        )
+        tracking = v.get(prefix + "-tracking", 0)
+        if formatting.startswith("h") and role != "phonetic":
+            size *= v["heading-scale"] * v[formatting + "-ratio"]
+            weight = v["heading-weight"]
+            if role != "source":
+                family, leading, tracking = v["heading-family"], v["heading-leading"], v["heading-tracking"]
+        if role == "note":
+            size, leading = v["note-size"], v["research-leading"]
+        color = (
+            blended(v["foreground"], v["background"], v["phonetic-emphasis"])
+            if role == "phonetic"
+            else v["foreground"][1:]
+        )
+        return dict(size=size, weight=weight, family=family, leading=leading, tracking=tracking, color=color)
+
+    def run(
+        self,
+        paragraph,
+        text,
+        role,
+        metrics,
+        bold=False,
+        italic=False,
+        href=None,
+        underline=False,
+        superscript=False,
+        subscript=False,
+    ):
+        # Keep Tibetan stacks in contiguous runs; font choice never splits a stack or changes its text.
+        chunks = []
+        for character in text.replace("\r\n", "\n").replace("\r", "\n"):
+            tibetan = "\u0f00" <= character <= "\u0fff"
+            spacing = character == " " and role == "target" and self.v["target-word-spacing"] != 0
+            key = (tibetan, spacing)
+            if chunks and chunks[-1][0] == key:
+                chunks[-1][1] += character
+            else:
+                chunks.append([key, character])
+        for (tibetan, spacing), chunk in chunks:
+            run = paragraph.add_run(chunk)
+            family = "Noto Serif Tibetan" if tibetan else metrics["family"]
+            run.font.name = self.alias(family, metrics["weight"])
+            rpr = run._r.get_or_add_rPr()
+            for script in ["ascii", "hAnsi", "eastAsia", "cs"]:
+                rpr.rFonts.set(qn("w:" + script), run.font.name)
+            run.font.size = Pt(metrics["size"] * 0.75)
+            run.font.color.rgb = RGBColor.from_string(metrics["color"])
+            run.bold, run.italic = bold, italic and not tibetan
+            run.font.underline = underline
+            if superscript:
+                run.font.superscript = True
+            elif subscript:
+                run.font.subscript = True
+            rpr.insert_element_before(
+                element("szCs", val=int(rpr.sz.val.pt * 2)), "w:highlight", "w:u", "w:vertAlign", "w:lang"
+            )
+            rpr.get_or_add_bCs().val = bold
+            rpr.get_or_add_iCs().val = italic and not tibetan
+            tracking = metrics["tracking"] + (self.v["target-word-spacing"] if spacing else 0)
+            if tracking:
+                rpr.insert_element_before(
+                    element("spacing", val=round(tracking * metrics["size"] * 0.75 * 20)),
+                    "w:sz",
+                    "w:szCs",
+                    "w:u",
+                    "w:vertAlign",
+                    "w:lang",
+                )
+            rpr.append(
+                element(
+                    "lang", val="bo" if tibetan or role == "source" else self.source.target_language or "en"
+                )
+            )
+            if href and urlsplit(href).scheme.lower() in {"http", "https", "mailto"}:
+                link = OxmlElement("w:hyperlink")
+                link.set(qn("r:id"), paragraph.part.relate_to(href, RT.HYPERLINK, is_external=True))
+                run.underline = True
+                link.append(run._r)
+                paragraph._p.append(link)
+
+    def paragraph(self, text, role="target", formatting="body", marks=(), *, style=None):
+        p = self.document.add_paragraph(style=style)
+        m = self.metrics(role, formatting)
+        p.paragraph_format.line_spacing = Pt(m["size"] * 0.75 * m["leading"])
+        p.paragraph_format.line_spacing_rule = WD_LINE_SPACING.AT_LEAST
+        p.paragraph_format.widow_control = True
+        p.paragraph_format.keep_together = True
+        p._p.get_or_add_pPr().insert_element_before(
+            element("suppressAutoHyphens"), "w:spacing", "w:ind", "w:jc", "w:outlineLvl"
+        )
+        points = sorted({0, len(text), *(n for mark in marks for n in [mark.start, mark.end])})
+        for start, end in zip(points, points[1:], strict=False):
+            active = [mark for mark in marks if mark.start <= start and mark.end >= end]
+            self.run(
+                p,
+                text[start:end],
+                role,
+                m,
+                bold=any(mark.kind == "bold" for mark in active),
+                italic=formatting == "colophon" or any(mark.kind == "italic" for mark in active),
+                href=next((mark.href for mark in active if mark.kind == "link"), None),
+                underline=any(mark.kind == "underline" for mark in active),
+                superscript=any(mark.kind == "superscript" for mark in active),
+                subscript=any(mark.kind == "subscript" for mark in active),
+            )
+        return p
+
+    def bookmark(self, paragraph, name):
+        marker = self.next_bookmark
+        self.next_bookmark += 1
+        paragraph._p.insert(
+            1 if paragraph._p.pPr is not None else 0, element("bookmarkStart", id=marker, name=name)
+        )
+        paragraph._p.append(element("bookmarkEnd", id=marker))
+
+    def label(self, choice):
+        return (
+            self.source.title
+            if choice == "title"
+            else (self.source.edition_name or self.source.source_name)
+            if choice == "edition"
+            else ""
+        )
+
+    def page_field(self, paragraph):
+        field = element("fldSimple", instr="PAGE")
+        self.run(paragraph, "1", "note", self.metrics("note"))
+        field.append(paragraph._p[-1])
+        paragraph._p.append(field)
+
+    def margins(self, section):
+        self.document.settings.odd_and_even_pages_header_footer = self.v["page-numbers"] == "outside"
+        m = self.metrics("note")
+        for region in [section.header, section.even_page_header]:
+            p = region.paragraphs[0]
+            p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p.paragraph_format.line_spacing = 1.2
+            self.run(p, self.label(self.v["running-header"]), "note", m)
+        width = section.page_width - section.left_margin - section.right_margin
+        for even, region in [(False, section.footer), (True, section.even_page_footer)]:
+            p = region.paragraphs[0]
+            p.paragraph_format.line_spacing = 1.2
+            label = self.label(self.v["running-footer"])
+            if self.v["page-numbers"] == "outside":
+                p.paragraph_format.tab_stops.add_tab_stop(int(width / 2), WD_TAB_ALIGNMENT.CENTER)
+                p.paragraph_format.tab_stops.add_tab_stop(width, WD_TAB_ALIGNMENT.RIGHT)
+                if even:
+                    self.page_field(p)
+                self.run(p, "\t" + label + "\t", "note", m)
+                if not even:
+                    self.page_field(p)
+            else:
+                p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                self.run(
+                    p, label + (" · " if label and self.v["page-numbers"] == "center" else ""), "note", m
+                )
+                if self.v["page-numbers"] == "center":
+                    self.page_field(p)
+
+    def render(self):
+        v, publication = self.v, self.source
+        title = self.paragraph(publication.title, "target", "h1", style="Title")
+        title.paragraph_format.space_after = Pt(v["heading-after"] * 0.75)
+        self.paragraph(
+            " · ".join(
+                value
+                for value in [publication.author, publication.edition_name, publication.source_name]
+                if value
+            ),
+            "note",
+        )
+        if publication.mode == "draft":
+            self.paragraph(f"Draft publication · {len(publication.diagnostics)} unresolved checks.", "note")
+        for unit in publication.units:
+            parts = []
+            for index, (role, text) in enumerate(components(publication, unit)):
+                style = (
+                    "Heading " + unit.formatting[1]
+                    if unit.formatting.startswith("h") and index == 0
+                    else None
+                )
+                p = self.paragraph(
+                    text, role, unit.formatting, unit.target_marks if role == "target" else (), style=style
+                )
+                prefix = "bo" if role == "source" else role
+                parts.append((p, v[prefix + "-spacing"] * 0.75))
+                if index == 0:
+                    self.bookmark(p, f"unit_{unit.segment_id}")
+                    if unit.formatting.startswith("h"):
+                        p.paragraph_format.space_before = Pt(v["heading-before"] * 0.75)
+                if unit.formatting == "citation":
+                    p.paragraph_format.left_indent = Pt(v["pair-spacing"] * 0.75)
+                    borders = element("pBdr")
+                    borders.append(
+                        element("left", val="single", sz="6", space="6", color=v["foreground"][1:])
+                    )
+                    p._p.get_or_add_pPr().insert_element_before(
+                        borders, "w:tabs", "w:suppressAutoHyphens", "w:spacing", "w:ind", "w:jc"
+                    )
+            if publication.mode == "draft":
+                label = "Ready" if unit.ready else "Draft" if publication.layout != "source" else ""
+                details = "; ".join(d.message for d in unit.diagnostics if d.code != "NOT_READY")
+                if label or details:
+                    parts.append(
+                        (self.paragraph(label + (": " if label and details else "") + details, "note"), 0)
+                    )
+            notes = [
+                (i, a)
+                for i, a in enumerate(publication.annotations, 1)
+                if a.segment_id == unit.segment_id and a.anchor_status != "unresolved"
+            ]
+            if notes:
+                p = self.paragraph("Notes: ", "note")
+                for index, (number, _) in enumerate(notes):
+                    if index:
+                        self.run(p, ", ", "note", self.metrics("note"))
+                    link = element("hyperlink", anchor=f"note_{number}")
+                    self.run(p, str(number), "note", self.metrics("note"), underline=True)
+                    link.append(p._p[-1])
+                    p._p.append(link)
+                parts.append((p, 0))
+            for index, (p, spacing) in enumerate(parts):
+                p.paragraph_format.keep_with_next = index < len(parts) - 1 or unit.formatting.startswith("h")
+                p.paragraph_format.space_after = Pt(
+                    max(spacing, v["pair-spacing"] * 0.75)
+                    if index < len(parts) - 1
+                    else max(
+                        spacing,
+                        v["heading-after"] * 0.75
+                        if unit.formatting.startswith("h")
+                        else v["publication-unit-spacing"]
+                        * v["verse-rhythm" if unit.type == "verse" else "paragraph-rhythm"],
+                    )
+                )
+        if publication.annotations:
+            self.paragraph("Notes", "target", "h2", style="Heading 2")
+            for index, annotation in enumerate(publication.annotations, 1):
+                status = " · unresolved anchor" if annotation.anchor_status == "unresolved" else ""
+                p = self.paragraph(
+                    f"{index}. {annotation.data['type'].capitalize()}{status}\n" + note_text(annotation),
+                    "note",
+                )
+                p.paragraph_format.space_after = Pt(v["entry-spacing"] * 0.75)
+                self.bookmark(p, f"note_{index}")
+        preserve_text(self.document, publication)
+        stream = io.BytesIO()
+        self.document.save(stream)
+        return stream.getvalue()
+
+
+def render(document, style, fonts):
+    strings = [document.title, document.author, document.source_name, document.edition_name or ""]
+    strings += [text for unit in document.units for _, text in components(document, unit)]
+    strings += [note_text(note) for note in document.annotations]
+    strings += [mark.href for unit in document.units for mark in unit.target_marks if mark.href]
+    for text in strings:
+        for character in text:
+            value = ord(character)
+            if (
+                value < 32
+                and value not in {9, 10, 13}
+                or 0xD800 <= value <= 0xDFFF
+                or value in {0xFFFE, 0xFFFF}
+            ):
+                raise UnrepresentableText(
+                    f"Word cannot represent U+{value:04X}. The original text is retained; use Text or Markdown for an exact export."
+                )
+    return Writer(document, style["values"], fonts).render()

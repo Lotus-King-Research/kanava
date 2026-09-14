@@ -264,14 +264,16 @@ def test_rendered_outputs_survive_restart_restore_and_font_removal(published, mo
     from kanava.contracts import PublicationRender
     services, project, _ = published
     doc = capture(published)
-    render = PublicationRender(document_id=doc.document_id)
+    render = PublicationRender(document_id=doc.document_id, formats=['html', 'docx'])
     snapshot = services.publications.render(project['project']['project_id'], render, 'render')
     original = services.publications.output(snapshot.publication_id, 'html')[1]
+    original_word = services.publications.output(snapshot.publication_id, 'docx')[1]
     task = completed(services.backups, services.backups.enqueue('publication-backup'))
     target = tmp_path.parent / (tmp_path.name + '-publication-restore')
     completed(services.backups, services.backups.enqueue('publication-restore', upload_id=upload(services.backups, task['archive_path']), destination=str(target)))
     restored = Services(target)
     assert restored.publications.output(snapshot.publication_id, 'html')[1] == original
+    assert restored.publications.output(snapshot.publication_id, 'docx')[1] == original_word
     assert restored.publications.list(project['project']['project_id']) == [snapshot]
     monkeypatch.setattr(kanava.publications, 'FONTS', Path('/missing-fonts-fixture'))
     # Rebuilding the same retained document uses captured font bytes, not installation resources.
@@ -371,3 +373,25 @@ def test_running_header_cannot_escape_the_standalone_style_element(published):
     soup = BeautifulSoup(render_html(doc, style, fonts), 'html.parser')
     assert not soup.select('script')
     assert soup.select_one('.title').get_text() == doc.title
+
+
+def test_publication_history_and_preview_expose_only_retained_content(published):
+    from kanava.contracts import PublicationRender
+    services, project, _ = published
+    doc = capture(published)
+    snapshot = services.publications.render(project['project']['project_id'], PublicationRender(document_id=doc.document_id), 'web-preview')
+    app = create_app(services.workspace.repo.directory, allowed_hosts={'testserver'}, enable_workers=False)
+    with TestClient(app) as client:
+        history = client.get(f"/api/projects/{project['project']['project_id']}/publication-history").json()
+        assert len(history) == 1 and history[0]['document']['document_id'] == doc.document_id
+        assert history[0]['unit_count'] == 2 and history[0]['ready_count'] == 0
+        assert history[0]['snapshot']['publication_id'] == snapshot.publication_id
+        preview = client.get(f'/api/publications/{snapshot.publication_id}/preview')
+        assert preview.status_code == 200
+        assert preview.content == services.publications.output(snapshot.publication_id, 'html')[1]
+        assert "frame-ancestors 'self'" in preview.headers['content-security-policy']
+        assert "font-src data:" in preview.headers['content-security-policy']
+        assert 'sandbox allow-same-origin' in preview.headers['content-security-policy']
+        assert 'allow-scripts' not in preview.headers['content-security-policy']
+        assert 'content-disposition' not in preview.headers
+        assert "frame-ancestors 'none'" in client.get('/api/health').headers['content-security-policy']

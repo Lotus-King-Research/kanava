@@ -3,6 +3,7 @@ import {Appearance} from './appearance';
 import {ResearchPane} from './research';
 import {DictionaryPane} from './dictionaries';
 import {BackupPane} from './backups';
+import {Publications} from './publications';
 import {api, button, clientId, dialog, el, field, input, notify, operation, report, select} from './client';
 import {DraftSession, pendingDrafts} from './drafts';
 import {capture, readText, renderText, type TextSelection} from './text';
@@ -74,7 +75,7 @@ class Workbench {
   private renderHeader() {
     if (!this.project || !this.edition) return; const project = this.project; const edition = this.edition; this.top.replaceChildren();
     const title = el('div', 'project-heading'); title.append(el('p', 'eyebrow', project.project.author || 'TRANSLATION PROJECT'), el('h1', '', project.project.title));
-    const actions = el('div', 'header-actions'); actions.append(button('Glossary', () => this.openPanel('glossary'), 'quiet'), button('Guidelines', () => this.openPanel('guidelines'), 'quiet'), button('Appearance', () => this.openPanel('appearance'), 'quiet'), button('Processing', () => this.openPanel('processing'), 'quiet'));
+    const actions = el('div', 'header-actions'); actions.append(button('Glossary', () => this.openPanel('glossary'), 'quiet'), button('Guidelines', () => this.openPanel('guidelines'), 'quiet'), button('Appearance', () => this.openPanel('appearance'), 'quiet'), button('Processing', () => this.openPanel('processing'), 'quiet'), button('Publish', () => new Publications(project, edition, () => this.flush(true), this.appearance).open(), 'primary'));
     const line = el('div', 'title-line'); line.append(title, actions);
     const tools = el('div', 'document-toolbar'); const editionMenu = select(project.editions.map(e => ({label: `${e.name} · ${e.target_language}`, value: e.translation_edition_id})), edition.translation_edition_id);
     editionMenu.setAttribute('aria-label', 'Translation edition'); editionMenu.onchange = () => void (async () => { await this.flush(); this.edition = project.editions.find(e => e.translation_edition_id === editionMenu.value)!; this.active = null; this.activeState = null; this.pageAfter = 0; this.renderHeader(); await this.loadRows(); })().catch(report);

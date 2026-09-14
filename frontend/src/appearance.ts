@@ -42,6 +42,10 @@ export class Appearance {
       } catch { this.message = 'A local recovery copy could not be applied. It remains in browser storage.'; }
     }
   }
+  async publicationPanel(container: HTMLElement) {
+    await this.save(); this.editing = 'publication'; localStorage.setItem(this.scopeKey(), this.editing);
+    this.install(this.context); this.apply(); this.panel(container);
+  }
   private valid(key: string, value: string | number) {
     const p = this.parameters.find(p => p.key === key); if (!p) return false;
     return p.type === 'number' ? typeof value === 'number' && Number.isFinite(value) && value >= p.minimum && value <= p.maximum : p.type === 'select' ? p.options!.includes(String(value)) : typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);

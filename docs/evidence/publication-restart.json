@@ -1,0 +1,21 @@
+{
+  "checked_at": "2026-09-14T14:55:51.977004+00:00",
+  "job_id": "job_78d44259beac4f31b5717a71132095d4",
+  "preserved_heads": 64,
+  "preserved_completed_steps": 129,
+  "manifest_preserved": true,
+  "ready_marks": 0,
+  "checkpoint_note": "After graceful stop, before restart; accepted heads/manifests/Ready remain identical to the pause checkpoint.",
+  "resume": {
+    "job_id": "job_78d44259beac4f31b5717a71132095d4",
+    "state": "queued"
+  },
+  "followup": {
+    "state": "running",
+    "completed_segments": 32,
+    "current_segment": 33,
+    "current_stage": "translation",
+    "total_segments": 146,
+    "error": null
+  }
+}
