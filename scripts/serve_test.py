@@ -16,10 +16,10 @@ from kanava.contracts import (
 from kanava.storage import identity, now
 
 
-def seed(services):
+def seed(services, title="Typography and editing fixture", operation_id="fixture-import"):
     r = services.workspace.repo
     source = "བོད་ ཡིག།"
-    project = services.projects.create(ProjectCreate(title="Typography and editing fixture", author="Browser acceptance fixture", text='\n\n'.join([source] * 4)), "fixture-import")
+    project = services.projects.create(ProjectCreate(title=title, author="Browser acceptance fixture", text='\n\n'.join([source] * 4)), operation_id)
     version_id = project["source_edition"]["active_text_version_id"]
     with r.transaction() as db:
         provenance = r.artifact(db, {"schema_version": 1, "actor": "browser-test fixture"})
@@ -27,7 +27,7 @@ def seed(services):
                                                         boundary_uncertain=False, boundary_reason=None) for _ in range(4)], provenance)
     for segment_id in range(1, 5):
         services.projects.tokenize(version_id, segment_id, ["བོད་", "ཡིག", "།"], provenance)
-        request = services.translations.prepare([e["translation_edition_id"] for e in project["editions"]], segment_id, f"fixture-req-{segment_id}")
+        request = services.translations.prepare([e["translation_edition_id"] for e in project["editions"]], segment_id, f"{operation_id}-req-{segment_id}")
         text = "Tibetan text."
         response = TranslationResponse.model_validate({"request_id": request.request_id, "text_version_id": version_id,
                     "target_segment_id": segment_id, "source_token_snapshot_id": request.source_token_snapshot_id,
@@ -45,6 +45,7 @@ def seed(services):
                 exit_code=0, status='completed', started_at=now(), completed_at=now())
             r.record(db, execution.attempt_id, 'execution', execution)
         services.translations.commit(request.request_id, execution.attempt_id, response)
+    return project
 
 
 if __name__ == '__main__':
@@ -68,6 +69,10 @@ if __name__ == '__main__':
                 for segment in range(1,31):
                     s.projects.tokenize(version, segment, ['ཆོས་','ཀྱི་','དབྱིངས','།'],ref)
             return p
+
+        @app.post('/__test/alignment/project')
+        def create_alignment_fixture():
+            return seed(app.state.services, identity('Alignment fixture '), identity('alignment-fixture_'))
 
         @app.post('/__test/source/project')
         def create_source_fixture():

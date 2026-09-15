@@ -1110,3 +1110,14 @@ class SourceLineage(ArtifactModel):
     entries: list[SourceLineageEntry]
     actor: Literal['local-user']
     created_at: str
+
+
+class SourceTokenCorrection(Model):
+    operation_id: Identity
+    client_id: Identity
+    expected_sequence: Offset
+    expected_parent_revision: Offset
+    expected_source_snapshot_id: Identity | None
+    expected_preference_version: Offset
+    boundaries: list[Positive]
+    reason: Annotated[str, Field(min_length=1)]

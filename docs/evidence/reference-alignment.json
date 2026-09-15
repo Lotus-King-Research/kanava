@@ -1,0 +1,27 @@
+{
+  "checked_at": "2026-09-15T05:41:36.673Z",
+  "translation_edition_id": "edition_cc1a0eedc6954d2db54df0535e94c37a",
+  "text_version_id": "text_05906b359ef34cf69cd3f77d2a4e6eec",
+  "source_sha256": "286de7f30b5c72e141ba39091ec36953fbdbb8c680610b0a76d897f131bba011",
+  "units": 146,
+  "translated_units": 113,
+  "ready_units": 0,
+  "exact_source_ranges": true,
+  "exact_editor_rows": true,
+  "exact_alignment_highlight": true,
+  "inline_word_controls": true,
+  "word_boundaries_edited": false,
+  "source_edition_controls": true,
+  "source_drafts_opened": false,
+  "source_text_edited": false,
+  "jumped_passages": [
+    1,
+    50,
+    146,
+    1
+  ],
+  "selection_retained": true,
+  "reload_retained_passage": true,
+  "mounted_rows": 8,
+  "errors": []
+}

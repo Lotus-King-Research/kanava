@@ -36,7 +36,14 @@ test('local examples retain origins, pin notes, and search all translation versi
   await page.getByRole('button', {name: 'Search', exact: true}).click();
   await expect(page.getByText('No matching retained text.', {exact: true})).toBeVisible();
   await page.getByLabel('Research mode').selectOption('corpus');
-  await expect(page.locator('.reference-entry')).toHaveCount(4);
+  const occurrences=new Set<string>();
+  for(let pageIndex=0;pageIndex<20;pageIndex++){
+    await expect(page.locator('.reference-entry').first()).toBeVisible();
+    for(const text of await page.locator('.reference-entry').filter({hasText:'Typography and editing fixture'}).allTextContents())occurrences.add(text);
+    const more=page.getByRole('button',{name:'More results',exact:true});if(!await more.isVisible())break;
+    const before=await page.locator('.reference-entry').first().textContent();await more.click();await expect(page.locator('.reference-entry').first()).not.toHaveText(before!);
+  }
+  expect(occurrences.size).toBe(4);
   await page.screenshot({path: 'test-results/research-corpus.png', fullPage: true});
   expect(errors).toEqual([]);
 });

@@ -17,12 +17,22 @@ from .contracts import (
     ReadyInput,
     ReviewEvent,
     ReviewResponse,
+    SourceTokenCorrection,
+    Token,
     TokenSnapshot,
     ValidationRecord,
 )
 from .domain import Workspace
 from .errors import KanavaError, fail
-from .integrity import digest, json_bytes, strict_text, target_tokens, validate_alignment, validate_tokens
+from .integrity import (
+    classify,
+    digest,
+    json_bytes,
+    strict_text,
+    target_tokens,
+    validate_alignment,
+    validate_tokens,
+)
 from .policies import Policies
 from .storage import identity, now
 from .translation import Translations
@@ -116,6 +126,65 @@ class Editor:
             result = self._save(db, edition_id, segment_id, request).model_dump()
             self.r.finish_operation(db, request.operation_id, payload, result)
             return result
+
+    def correct_source_tokens(self, edition_id: str, segment_id: int, request: SourceTokenCorrection):
+        payload = {'edition_id': edition_id, 'segment_id': segment_id, 'request': request.model_dump()}
+        with self.r.transaction() as db:
+            prior = self.r.operation(db, request.operation_id, payload)
+            if prior is not None:
+                return prior
+            edition = self.w.edition(db, edition_id)
+            segment = self.w.segment(db, edition.text_version_id, segment_id)
+            draft, head = self.w.draft(db, edition_id, segment_id), self.w.head(db, edition_id, segment_id)
+            sequence, revision = draft['sequence'] if draft else 0, head['revision'] if head else 0
+            if (sequence, revision) != (request.expected_sequence, request.expected_parent_revision):
+                fail('DRAFT_CONFLICT', 'The translation changed before its word boundaries were saved.', 409)
+            preferred = self.w.latest_source_snapshot(db, edition.text_version_id, segment_id)
+            snapshot_id = draft['source_token_snapshot_id'] if draft else head['source_token_snapshot_id'] if head else None
+            if snapshot_id is None:
+                snapshot_id = preferred.token_snapshot_id if preferred else None
+            _, preference_version = self.r.setting(db, edition.text_version_id, f'source_tokens:{segment_id}', None)
+            if snapshot_id != request.expected_source_snapshot_id or preference_version != request.expected_preference_version:
+                fail('TOKEN_SNAPSHOT_CONFLICT', 'The source word grouping changed. Review the current grouping before saving.', 409)
+            if not request.reason.strip():
+                fail('SCHEMA_INVALID', 'Describe the reason for this word grouping.')
+            cuts = request.boundaries
+            if cuts != sorted(set(cuts)) or any(not 0 < offset < len(segment.source_text) for offset in cuts):
+                fail('TOKEN_SNAPSHOT_INVALID', 'Word boundaries must be distinct interior scalar offsets in source order.')
+            old = self.w.load_snapshot(db, snapshot_id, edition.text_version_id, segment_id, 'source') if snapshot_id else None
+            if old and cuts == [t.end for t in old.tokens[:-1]]:
+                fail('TOKEN_SNAPSHOT_INVALID', 'The proposed word grouping is unchanged.')
+            _, manifest_ref = self.w.manifest(db, edition.text_version_id)
+            profile_ref = self.r.artifact(db, {'schema_version': 1, 'profile_id': 'human-source-boundaries-1',
+                'offset_unit': 'unicode-scalar', 'canonical_text': 'unchanged', 'actor': 'local-user'})
+            provenance = self.r.artifact(db, {'schema_version': 1, 'kind': 'source_token_correction', 'actor': 'local-user',
+                'operation_id': request.operation_id, 'reason': request.reason, 'translation_edition_id': edition_id,
+                'previous_snapshot_ref': self.r.reference(db, snapshot_id) if snapshot_id else None,
+                'previous_preferred_snapshot_ref': self.r.reference(db, preferred.token_snapshot_id) if preferred else None,
+                'expected_sequence': sequence, 'expected_parent_revision': revision, 'boundaries': cuts})
+            offsets = [0, *cuts, len(segment.source_text)]
+            character = self.w.character(db)
+            tokens = [Token(token_id=i, start=start, end=end, text=segment.source_text[start:end],
+                            kind=classify(segment.source_text[start:end], character))
+                      for i, (start, end) in enumerate(zip(offsets, offsets[1:], strict=False), 1)]
+            snapshot = TokenSnapshot(token_snapshot_id=identity('tokens_'), text_version_id=edition.text_version_id,
+                manifest_hash=manifest_ref, segment_id=segment_id, text_sha256=segment.source_sha256, side='source',
+                language='bo', provider='human', profile_ref=profile_ref, character_profile_ref=self.w.character_ref,
+                provenance_ref=provenance, tokens=tokens, created_at=now())
+            self.w.snapshot(db, snapshot, segment.source_text)
+            new_preference_version = self.r.save_setting(db, edition.text_version_id, f'source_tokens:{segment_id}',
+                {'snapshot_id': snapshot.token_snapshot_id}, preference_version)
+            text = draft['text'] if draft else head['target_text'] if head else ''
+            marks = draft['marks'] if draft else self._retained_marks(db, head)
+            result = self._save(db, edition_id, segment_id, DraftSave(client_id=request.client_id,
+                operation_id=request.operation_id, expected_sequence=sequence, expected_parent_revision=revision,
+                text=text, source_token_snapshot_id=snapshot.token_snapshot_id, alignment=None,
+                marks=marks, origin='human', provenance_ref=provenance))
+            self.w.audit(db, edition.text_version_id, 'source.tokens.corrected', {'segment_id': segment_id,
+                'snapshot_id': snapshot.token_snapshot_id, 'previous_snapshot_id': snapshot_id, 'reason': request.reason})
+            value = {'draft': result.model_dump(), 'source_tokens': snapshot.model_dump(), 'preference_version': new_preference_version}
+            self.r.finish_operation(db, request.operation_id, payload, value)
+            return value
 
     def _commit(self, db, edition_id: str, segment_id: int, request: DraftCommit) -> PairRevision:
         edition = self.w.edition(db, edition_id)
@@ -431,7 +500,12 @@ class Editor:
                 proposals.append({**self.r.load(db, p[0], kind="proposal"), "state": p[1]})
             formatting, formatting_revision = self.r.setting(db, edition.text_version_id, f"formatting:{segment_id}", {"formatting": segment.initial_formatting})
             target_text = draft["text"] if draft else head["target_text"] if head else ""
+            preferred = self.w.latest_source_snapshot(db, edition.text_version_id, segment_id)
+            _, preference_version = self.r.setting(db, edition.text_version_id, f'source_tokens:{segment_id}', None)
             return {"segment": segment.model_dump(), "formatting": formatting["formatting"], "formatting_revision": formatting_revision,
+                    "source_token_preference_version": preference_version,
+                    "preferred_source_snapshot_id": preferred.token_snapshot_id if preferred else None,
+                    "transliteration_profile_ref": self.w.kvp_ref,
                     "head": head, "draft": draft, "source_tokens": source.model_dump() if source else None,
                     "target_tokens": [t.model_dump() for t in target_tokens(target_text, edition.target_language, self.w.character(db))],
                     "policy": policy, "ready": ready and not ready_outdated, "needs_policy_review": ready_outdated,
