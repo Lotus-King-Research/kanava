@@ -1,4 +1,4 @@
-import {flushPolicies, pendingPolicies} from './policy_drafts';
+import {flushPolicies, pendingPolicies, policyComposing} from './policy_drafts';
 import {clearAlignmentHighlight, highlightAlignment} from './alignment_selection';
 import {alignmentProposals} from './alignment_proposals';
 import {reviewPane} from './reviews';
@@ -38,13 +38,14 @@ class Workbench {
   private active: number | null = null; private activeState: SegmentState | null = null; private selected: TextSelection | null = null;
   private selectedSide: 'source' | 'target' = 'source'; private selectionSegment: number | null = null; private selectionEdition: string | null = null; private selectionBase = ''; private view: 'editor' | 'reader' = 'editor'; private panel = 'alignment';
   private jobs: Job[] = []; private runDetails = new Map<string, RunDetail>(); private polling = false; private processingLabel = el('span', 'processing-label'); private phonetics = new Map<number, Phonetic>();
+  private viewFlight: Promise<void> = Promise.resolve();
   private loadSequence = 0; private returnFocus: HTMLElement | null = null;
 
   async start() {
     this.root.append(this.sidebar, this.main, this.inspector); this.main.append(this.top, this.scroll); this.inspector.hidden = true;
     const heading = el('header', 'inspector-header'); heading.append(this.inspectorTitle, button('Close', () => this.closePanel(), 'quiet')); this.inspector.append(heading, this.inspectorBody);
     document.addEventListener('keydown', event => {
-      if (event.isComposing || event.keyCode === 229 || [...this.sessions.values()].some(s => s.composing)) return;
+      if (event.isComposing || event.keyCode === 229 || policyComposing() || [...this.sessions.values()].some(s => s.composing)) return;
       if((event.metaKey||event.ctrlKey)&&event.altKey&&['ArrowDown','ArrowUp'].includes(event.key)&&!this.sourceEditor){event.preventDefault();void this.moveUnresolved(event.key==='ArrowDown'?1:-1).catch(report);return;}
       if (event.key === 'Escape' && !document.querySelector('dialog[open]')) this.closePanel();
       if ((event.metaKey || event.ctrlKey) && event.key === 's') { event.preventDefault(); void this.flush(true).then(() => notify('Drafts and appearance saved.')).catch(report); }
@@ -133,8 +134,17 @@ class Workbench {
     this.processingLabel = el('span', 'processing-label'); const processing = button('', () => this.openPanel('processing'), 'quiet run-status'); processing.append(this.processingLabel); tools.append(processing); this.top.append(line, tools, searchbar);
   }
   private rememberView(view = this.view) { if (this.project && this.edition) try { localStorage.setItem(`kanava-workspace:${this.appearance.libraryId}:${this.project.project.project_id}`, JSON.stringify({view,searchQuery:this.searchQuery,searchScope:this.searchScope,passageFilter:this.passageFilter,editionId: this.edition.translation_edition_id, projectSourceId: this.project.project.selected_source_edition_id, projectSourceVersion: this.project.source_editions.find(s => s.source_edition_id === this.project!.project.selected_source_edition_id)?.active_text_version_id, sourceDraftId: this.sourceEditor?.id ?? null})); } catch { notify('The view choice could not be saved in this browser.'); } }
-  private async switchView(view: 'editor' | 'reader', position?: ReadingPosition) {
+  private switchView(view: 'editor' | 'reader', position?: ReadingPosition) {
+    const project = this.project?.project.project_id, edition = this.edition?.translation_edition_id;
+    const change = this.viewFlight.catch(() => {}).then(async () => {
+      if (this.sourceEditor || this.project?.project.project_id !== project || this.edition?.translation_edition_id !== edition) return;
+      await this.changeView(view, position);
+    });
+    this.viewFlight = change;return change;
+  }
+  private async changeView(view: 'editor' | 'reader', position?: ReadingPosition) {
     if (!this.project || !this.edition) return; this.rememberView(view);
+    const project = this.project.project.project_id, edition = this.edition.translation_edition_id;const current = () => !this.sourceEditor && this.project?.project.project_id === project && this.edition?.translation_edition_id === edition;
     const anchor = position ?? (this.view === 'reader' ? this.viewport?.location() : null); const selected = this.selected && this.selectionSegment === anchor?.segment_id && this.selectedSide === 'target' ? this.selected : null;
     const first = [...this.scroll.querySelectorAll<HTMLElement>('.segment-row')].find(node => node.getBoundingClientRect().bottom > this.scroll.getBoundingClientRect().top);
     const activeRow = this.active ? this.scroll.querySelector<HTMLElement>(`[data-segment="${this.active}"]`) : null;
@@ -142,10 +152,15 @@ class Workbench {
     const id = anchor?.segment_id ?? (activeVisible ? this.active! : Number(first?.dataset.segment ?? 1));
     const controls = this.scroll.querySelector<HTMLElement>('.reading-toolbar'); if (controls) controls.hidden = true;
     try {
-    await this.flush(); this.view = view;
-    await this.appearance.setContext(this.project.project.project_id, view); this.rememberView(); this.renderHeader(); await this.loadRows();
-    if (view === 'reader') { if (!this.viewport?.location() || id > 1) await this.viewport?.jump(id); }
-    else { await this.viewport?.jump(id, anchor ?? undefined); await this.activate(id); const node = this.scroll.querySelector<HTMLElement>(`[data-segment="${id}"] .target-text`); node?.scrollIntoView({block: 'center'}); if (position && node) { node.focus({preventScroll: true}); if (selected) restoreSelection(node, selected); } }
+    await this.flush();if (!current()) return;this.view = view;
+    await this.appearance.setContext(project, view);if (!current()) return;this.rememberView();this.renderHeader();await this.loadRows();if (!current()) return;
+    const viewport = this.viewport;
+    if (view === 'reader') { if (!viewport?.location() || id > 1) await viewport?.jump(id); }
+    else { await viewport?.jump(id, anchor ?? undefined);if (!current() || this.viewport !== viewport) return;await this.activate(id);if (!current() || this.viewport !== viewport) return;
+      // Native centering loses large virtual-document offsets. Place the
+      // target's logical text point through the measured viewport instead.
+      const location = viewport?.location();if (location) await viewport!.jump(id, {...location, side: 'target', offset: anchor?.side === 'target' ? anchor.offset : 0, inset: this.scroll.clientHeight / 2});
+      if (!current() || this.viewport !== viewport) return;const node = this.scroll.querySelector<HTMLElement>(`[data-segment="${id}"] .target-text`); if (position && node) { node.focus({preventScroll: true}); if (selected) restoreSelection(node, selected); } }
     } finally { if (controls) controls.hidden = false; }
   }
   private async editionDialog() {
@@ -439,7 +454,7 @@ class Workbench {
           : this.project?.editions.find(e => e.source_edition_id === entry.source_edition_id && e.text_version_id === entry.text_version_id);
         if (!target) throw new Error('The source is retained in history but has no active editing edition.');
         this.edition = target; this.renderHeader(); await this.loadRows();
-        if (entry.segment_id) { await this.viewport?.jump(entry.segment_id); await this.activate(entry.segment_id); this.scroll.querySelector(`[data-segment="${entry.segment_id}"]`)?.scrollIntoView({block: 'center'}); }
+        if (entry.segment_id) { await this.viewport?.jump(entry.segment_id); await this.activate(entry.segment_id); }
       },
     });
   }
@@ -511,7 +526,7 @@ class Workbench {
   private async policyPanel(container = this.inspectorBody) {
     if (!this.project || !this.edition) return;
     const root = el('div', 'policy-pane'); container.replaceChildren(root);
-    await new PolicyPane(root, this.panel, this.project.project.project_id, this.edition, this.appearance.libraryId).mount();
+    await new PolicyPane(root, this.panel, this.project.project.project_id, this.edition, this.appearance.libraryId, mode => this.openPanel(mode)).mount();
   }
 }
 void new Workbench().start().catch(report);

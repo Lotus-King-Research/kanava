@@ -34,3 +34,8 @@ Passage 22 exposed an adapter defect: the CLI exited successfully after DNS fail
 The corrected parser permits only the observed reconnect/fallback forms inside a single successfully completed turn. It still requires a new thread, exactly one turn start/completion, valid positive usage within the retained context budget, permitted text-only items, schema-valid output and agreement between the final stream message and response file. Unknown errors, compaction/tools, malformed items, multiple turns and trailing events fail. Terminal connection errors produce `NETWORK_UNAVAILABLE`, and the queue preserves completed prerequisites until resumed.
 
 [Replay evidence](evidence/cli-reconnect-replay.json) pins the original stdout, response and schema hashes. Replaying the new validator accepted the stream and matching schema-valid response without modifying or applying the original failed execution record. The normal pipeline was resumed after restart with all 42 heads, the source manifest and 86 completed steps retained. [Resume evidence](evidence/cli-reconnect-resume.json). The captured regression fixture replaces the thread identity and generated translation with explicit test content.
+
+
+## Full reference machine completion
+
+The original run completed all 146 passages at 08:03:27 UTC on 15 September 2026. [Completion evidence](REFERENCE-COMPLETION.md) records 292 accepted pairs, 292 AI reviews, 146 KVP revisions and validation of all 585 consumed CLI executions and their whole-source prompts. Eight AI findings remain; no passages have human Ready marks. This supersedes the earlier progress checkpoints for machine completion, while linguistic, extraction and final publication acceptance remain open.

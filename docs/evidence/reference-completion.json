@@ -1,0 +1,57 @@
+{
+  "checked_at": "2026-09-15T08:22:54.629066+00:00",
+  "run_id": "run_9551fbefefa24062a0c1060b621267e4",
+  "completed_at": "2026-09-15T08:03:27.202Z",
+  "source_sha256": "286de7f30b5c72e141ba39091ec36953fbdbb8c680610b0a76d897f131bba011",
+  "source_scalars": 6843,
+  "segments": 146,
+  "run_state": "completed",
+  "review_state": "awaiting_human_review",
+  "failed_segments": 0,
+  "completed_steps": 585,
+  "operations": {
+    "segmentation": 1,
+    "tokenization": 146,
+    "translation": 146,
+    "review": 292
+  },
+  "accepted_pairs": 292,
+  "per_edition_pairs": {
+    "edition_6ff5024099294e338eaf23114f1a1ccc": 146,
+    "edition_cc1a0eedc6954d2db54df0535e94c37a": 146
+  },
+  "all_pair_heads_revision_one": true,
+  "all_artifact_hashes_and_authority_edges_valid": true,
+  "all_source_token_target_token_alignment_contracts_valid": true,
+  "consumed_executions": 585,
+  "transport": "cli",
+  "requested_model": "gpt-6-astra",
+  "requested_reasoning": "xhigh",
+  "effective_identity_independently_reported": 0,
+  "whole_source_in_every_consumed_prompt": true,
+  "context_verified_for_every_consumed_execution": true,
+  "ai_reviews": 292,
+  "review_outcomes": {
+    "pass": 284,
+    "uncertain": 7,
+    "changes_requested": 1
+  },
+  "review_findings": 8,
+  "finding_codes": {
+    "ambiguous_reading": 7,
+    "terminology": 1
+  },
+  "phonetic_revisions": 146,
+  "phonetic_output_and_token_coverage_valid": true,
+  "phonetic_segments_with_unresolved_tokens": [],
+  "human_ready_marks": 0,
+  "pending_mapping_proposals": 1,
+  "policy_collections": 0,
+  "policy_drafts": 0,
+  "unclosed_execution_attempts": [],
+  "limits": [
+    "Machine-stage and retained-data validation; linguistic and human review remain pending.",
+    "Extraction/headings/notes and final publication review are separate acceptance gates.",
+    "Effective model and reasoning are not inferred from requested CLI flags."
+  ]
+}

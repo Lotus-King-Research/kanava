@@ -1,8 +1,9 @@
 import {api, ApiError, button, clientId, dialog, el, field, input, notify, operation, report, select} from './client';
 import {importPolicies} from './policy_imports';
 import {policyConflictLabel, policyValue} from './policy_display';
-import {readText} from './text';
-import {PolicyDraftSession, beginPolicyComposition, endPolicyComposition, policyInput, policyContent, policyJournals, retainPolicyJournal, type PolicyDraft, type PolicyJournal, type PolicyDraftSummary} from './policy_drafts';
+import {changePolicy, emptyPolicyHistory, movePolicyHistory, recordPolicy, type PolicyPath, type PolicyFocus, type PolicyAction} from './policy_history';
+import {bindPolicyText, policyProse, restorePolicyFocus} from './policy_text';
+import {PolicyDraftSession, policyComposing, savedPolicyHistory, policyContent, policyJournals, retainPolicyJournal, type PolicyDraft, type PolicyJournal, type PolicyDraftSummary} from './policy_drafts';
 import type {Edition, GlossaryEntry, Policy} from './types';
 
 type Context = {selection: string[] | null; selection_version: number; effective: {collections: Policy[]; conflicts: {headword: string; message: string}[]}};
@@ -17,10 +18,13 @@ export class PolicyPane {
   private current: Policy | null = null;
   private draft: PolicyDraftSession | null = null;
   private editSequence = 0;
+  private historyBusy = false;
+  private updateHistoryStatus?: () => void;
+  private termView = {search: '', lifecycle: 'all', order: 'stored', page: 0, open: new Set<string>()};
   private readonly content = el('div', 'policy-editor');
   private readonly status = el('p', 'muted policy-save-status');
   private get contextKey() {return `kanava-policy-choice:${this.library}:${clientId}:${this.projectId}:${this.edition.translation_edition_id}`;}
-  constructor(private root: HTMLElement, private mode: string, private projectId: string, private edition: Edition, private library: string) {}
+  constructor(private root: HTMLElement, private mode: string, private projectId: string, private edition: Edition, private library: string, private navigate?: (mode: string) => Promise<void>) {}
 
   async mount() {
     [this.policies, this.context] = await Promise.all([api<Policy[]>('/policies'), api<Context>(`/editions/${this.edition.translation_edition_id}/policy-context`)]);
@@ -63,40 +67,57 @@ export class PolicyPane {
     const draftChoice = localStorage.getItem(this.contextKey + ':draft');
     const local = (await policyJournals(this.library)).filter(j => draftChoice !== '' && j.client_id === clientId && j.policy.policy_id === this.choice && (!draftChoice || j.draft_id === draftChoice)).sort((a, b) => b.updated_at.localeCompare(a.updated_at))[0];
     const editing = recovered ?? (!copy && local ? PolicyDraftSession.existing(local) ?? new PolicyDraftSession(this.library, this.projectId, this.edition.translation_edition_id, local.policy, local) : null);
+    const history = editing ? editing.journal.history ??= emptyPolicyHistory() : await savedPolicyHistory(this.library, value);
     if (sequence !== this.editSequence || !this.root.isConnected) return;
     this.draft = editing;this.content.inert = false;
     if (this.draft) value = this.draft.policy;
+    if (value.revision) {const mutable = (action: PolicyAction) => !action.patches.some(p => p.path[0] === 'scope' || p.path[0] === 'scope_id');history.undo = history.undo.filter(mutable);history.redo = history.redo.filter(mutable);}
     this.choice = value.policy_id;this.current = value;this.dirty = !!this.draft || !!copy || !old;
-    const status = () => {if (this.root.isConnected && this.current === value) {this.status.textContent = this.draft?.status ?? (old ? `Saved revision ${old.revision}` : 'New collection · edit to start a draft.');if (this.draft) {try {localStorage.setItem(this.contextKey + ':draft', this.draft.journal.draft_id);} catch { /* Library recovery remains available. */ }}if (this.draft?.error instanceof ApiError) for (const item of this.draft.error.diagnostics as {path: string; message: string}[]) this.status.append(el('span', 'finding', ` ${item.path}: ${item.message}`));}};
+    const undo = button('Undo policy change', () => travel('undo'), 'quiet'), redo = button('Redo policy change', () => travel('redo'), 'quiet');
+    const historyStatus = el('span', 'muted policy-undo-status');
+    const status = () => {if (this.root.isConnected && this.current === value) {undo.disabled = !history.undo.length || this.historyBusy;redo.disabled = !history.redo.length || this.historyBusy;undo.title = history.undo.at(-1)?.label ?? 'No changes to undo';redo.title = history.redo.at(-1)?.label ?? 'No changes to redo';historyStatus.textContent = history.undo.length ? `Undo: ${history.undo.at(-1)!.label}` : 'No changes to undo';this.status.textContent = this.draft?.status ?? (old ? `Saved revision ${old.revision}` : 'New collection · edit to start a draft.');if (this.draft) {try {localStorage.setItem(this.contextKey + ':draft', this.draft.journal.draft_id);} catch { /* Library recovery remains available. */ }}if (this.draft?.error instanceof ApiError) for (const item of this.draft.error.diagnostics as {path: string; message: string}[]) this.status.append(el('span', 'finding', ` ${item.path}: ${item.message}`));}};
+    this.updateHistoryStatus = status;
     const remember = () => {
       this.dirty = true;
       if (!this.draft) {this.draft = new PolicyDraftSession(this.library, this.projectId, this.edition.translation_edition_id, value);this.draft.journal.policy = value;}
-      this.draft.onStatus = status;this.draft.changed();
+      this.draft.journal.history = history;this.draft.onStatus = status;this.draft.changed();
       try {localStorage.setItem(this.contextKey, value.policy_id);localStorage.setItem(this.contextKey + ':draft', this.draft?.journal.draft_id ?? '');} catch { /* Durable drafts remain discoverable in the library. */ }
     };
     if (this.draft) this.draft.onStatus = status;
     try {localStorage.setItem(this.contextKey, value.policy_id);localStorage.setItem(this.contextKey + ':draft', this.draft?.journal.draft_id ?? '');} catch { /* Durable drafts remain discoverable in the library. */ }
-    status();
-    this.content.replaceChildren();
-    const name = input(value.name);policyInput(name, () => {value.name = name.value;remember();});this.content.append(field('Collection name', name));
-    const scope = select([{value: 'global', label: 'Library · reusable in projects'}, {value: 'project', label: 'This project'}, {value: 'edition', label: 'This translation edition'}], value.scope);scope.disabled = value.revision > 0;
-    scope.onchange = () => {value.scope = scope.value;value.scope_id = scope.value === 'global' ? null : scope.value === 'project' ? this.projectId : this.edition.translation_edition_id;remember();};this.content.append(field('Collection scope', scope));
-    const active = input();active.type = 'checkbox';active.checked = value.active;active.onchange = () => {value.active = active.checked;remember();};this.content.append(field('Collection active', active));
+    const change = (path: PolicyPath, after: unknown, label: string, options: Partial<PolicyAction> = {}) => {if (changePolicy(value, history, path, after, label, options)) remember();};
+    const text = (node: HTMLElement, path: PolicyPath, label: string, convert: (text: string) => unknown = value => value) => bindPolicyText(node, path, (content, beforeFocus, afterFocus, group) => change(path, convert(content), label, {beforeFocus, afterFocus, group}), () => void this.draft?.flush().catch(report));
+    const travel = async (direction: 'undo' | 'redo') => {
+      if (this.historyBusy || policyComposing()) return;this.historyBusy = true;
+      try {
+        if (!movePolicyHistory(value, history, direction)) return;remember();
+        const destination = history.focus?.path[0] === 'guidelines' ? 'guidelines' : history.focus?.path[0] === 'entries' ? 'glossary' : this.mode;
+        if (destination !== this.mode && this.navigate) await this.navigate(destination);else {this.mode = destination;await this.edit(undefined, this.draft!);}
+      } finally {this.historyBusy = false;this.updateHistoryStatus?.();}
+    };
+    this.content.onkeydown = event => {if (!(event.metaKey || event.ctrlKey) || event.altKey || event.isComposing || policyComposing()) return;const key = event.key.toLowerCase();if (key === 'z' || key === 'y' && !event.metaKey) {event.preventDefault();event.stopPropagation();void travel(key === 'y' || event.shiftKey ? 'redo' : 'undo').catch(report);}};
+    this.content.onbeforeinput = event => {if (event.inputType === 'historyUndo' || event.inputType === 'historyRedo') {event.preventDefault();event.stopPropagation();if (!event.isComposing && !policyComposing()) void travel(event.inputType === 'historyUndo' ? 'undo' : 'redo').catch(report);}};
+    status();this.content.replaceChildren();const historyBar = el('div', 'panel-actions policy-undo');historyBar.append(undo, redo, historyStatus);this.content.append(historyBar);
+    const name = input(value.name);text(name, ['name'], 'Collection name');this.content.append(field('Collection name', name));
+    const scope = select([{value: 'global', label: 'Library · reusable in projects'}, {value: 'project', label: 'This project'}, {value: 'edition', label: 'This translation edition'}], value.scope);scope.disabled = value.revision > 0;scope.dataset.policyField = JSON.stringify(['scope']);
+    scope.onchange = () => {const scopeId = scope.value === 'global' ? null : scope.value === 'project' ? this.projectId : this.edition.translation_edition_id;recordPolicy(history, {label: 'Collection scope', at: Date.now(), patches: [{path: ['scope'], before: value.scope, after: scope.value}, {path: ['scope_id'], before: value.scope_id, after: scopeId}], beforeFocus: {path: ['scope']}, afterFocus: {path: ['scope']}});value.scope = scope.value;value.scope_id = scopeId;remember();};this.content.append(field('Collection scope', scope));
+    const active = input();active.type = 'checkbox';active.checked = value.active;active.dataset.policyField = JSON.stringify(['active']);active.onchange = () => change(['active'], active.checked, 'Collection active', {beforeFocus: {path: ['active']}, afterFocus: {path: ['active']}});this.content.append(field('Collection active', active));
     if (old) this.content.append(el('p', 'muted', this.context.effective.collections.some(p => p.policy_id === old.policy_id) ? 'Applied to this edition. Edition overrides take precedence over project and shared terms.' : 'This collection is not applied to this edition.'));
+    const focus = history.focus;
     if (this.mode === 'guidelines') {
-      for (const [key, label] of sections) {const editor = el('div', 'guideline-editor editable');editor.contentEditable = 'true';editor.role = 'textbox';editor.ariaMultiLine = 'true';editor.textContent = value.guidelines[key];editor.dataset.placeholder = key === 'style' ? 'Define your English or target-language style…' : 'Add instructions…';let composing = false;editor.addEventListener('compositionstart', () => {composing = true;beginPolicyComposition(editor);});const change = () => {value.guidelines[key] = readText(editor);remember();};editor.addEventListener('compositionend', () => {composing = false;change();endPolicyComposition(editor);});editor.oninput = event => {if (!composing && !(event as InputEvent).isComposing) change();};editor.onblur = () => {if (!composing) void this.draft?.flush().catch(report);};this.content.append(field(label, editor));}
-    } else this.terms(value, remember);
+      for (const [key, label] of sections) {const editor = policyProse(value.guidelines[key], key === 'style' ? 'Define your English or target-language style…' : 'Add instructions…');text(editor, ['guidelines', key], label);this.content.append(field(label, editor));}
+    } else this.terms(value, change, text, focus);
     const actions = el('div', 'panel-actions');
     actions.append(button('Save policy revision', async () => {
       if (!this.draft) remember();const editing = this.draft!;this.content.inert = true;
       try {const saved = await editing.apply();await this.acceptSaved(saved, editing);notify('Policy revision saved.');} finally {this.content.inert = false;}
     }, 'primary'), button('Discard unsaved changes', async () => {
       const editing = this.draft;await editing?.discard();if (this.current !== value || !this.root.isConnected) return;this.draft = null;this.policies = await api<Policy[]>('/policies');this.choice = old?.policy_id ?? '';localStorage.setItem(this.contextKey + ':draft', '');await this.edit();
-    }, 'quiet'), button('Compare with saved policy', () => this.compare(), 'quiet'), button('Retry draft save', async () => {await this.draft?.flush();}, 'quiet'), button('Save as separate draft', async () => {const current = this.draft;if (!current) return;const separate = new PolicyDraftSession(this.library, this.projectId, this.edition.translation_edition_id, current.policy);separate.changed();await separate.flush();current.suspend();await this.edit(undefined, separate);}, 'quiet'));
+    }, 'quiet'), button('Compare with saved policy', () => this.compare(), 'quiet'), button('Retry draft save', async () => {await this.draft?.flush();}, 'quiet'), button('Save as separate draft', async () => {const current = this.draft;if (!current) return;const separate = new PolicyDraftSession(this.library, this.projectId, this.edition.translation_edition_id, current.policy);separate.journal.history = structuredClone(current.journal.history ?? emptyPolicyHistory());separate.changed();await separate.flush();current.suspend();await this.edit(undefined, separate);}, 'quiet'));
     actions.append(button('Duplicate collection', () => {const duplicate = structuredClone(value);duplicate.policy_id = operation();duplicate.revision = 0;duplicate.name += ' copy';this.choice = duplicate.policy_id;void this.edit(duplicate).catch(report);}, 'quiet'));
     actions.append(button('Export collection', () => {const url = URL.createObjectURL(new Blob([JSON.stringify({schema_version: 1, name: value.name, entries: value.entries, guidelines: value.guidelines}, null, 2) + '\n'], {type: 'application/json'}));const link = el('a');link.href = url;link.download = 'kanava-policy.json';link.click();setTimeout(() => URL.revokeObjectURL(url), 1000);}, 'quiet'));
     if (old) actions.append(button('Revision history', () => this.history(old), 'quiet'), button('Used by', () => this.usage(old), 'quiet'));
-    this.content.append(actions);if (copy) remember();
+    this.content.append(actions);if (copy) remember();if (focus) {restorePolicyFocus(this.content, focus);delete history.focus;}
   }
   private async acceptSaved(policy: Policy, expectedDraft?: PolicyDraftSession | null) {
     this.policies = [...this.policies.filter(p => p.policy_id !== policy.policy_id), policy];
@@ -141,6 +162,7 @@ export class PolicyPane {
           else if (!local) copied = await api<PolicyDraft>(`/policy-drafts/${id}/copy`, 'POST', {client_id: clientId, expected_sequence: (retained as PolicyDraft).sequence, project_id: this.projectId, translation_edition_id: this.edition.translation_edition_id});
           const journal: PolicyJournal | undefined = copied ? {key: `${this.library}:${copied.draft_id}`, library: this.library, draft_id: copied.draft_id, client_id: clientId, project_id: copied.project_id, translation_edition_id: copied.translation_edition_id, sequence: copied.sequence, policy: copied.policy, generation: 0, savedGeneration: 0, updated_at: copied.updated_at} : undefined;
           const session = new PolicyDraftSession(this.library, this.projectId, this.edition.translation_edition_id, copied?.policy ?? policy, journal);
+          if (local?.history) session.journal.history = structuredClone(local.history);
           if (copied) await session.retain();else {session.changed();await session.flush();}
           if (!this.root.isConnected || !modal.isConnected) return;
           this.choice = session.policy.policy_id;await this.edit(undefined, session);modal.close();
@@ -177,25 +199,47 @@ export class PolicyPane {
       if (this.draft !== editing) throw new Error('Return to this draft before merging it.');await editing.merge(preview, choices);if (!modal.isConnected || !this.root.isConnected || this.draft !== editing) return;await this.edit(undefined, editing);modal.close();
     }, 'primary'));
   }
-  private terms(value: Policy, remember: () => void) {
-    const search = input('', 'Filter glossary');const lifecycle = select([{value: 'all', label: 'All terms'}, {value: 'active', label: 'Active terms'}, {value: 'retired', label: 'Retired terms'}], 'all');
-    let page = 0;const pages = el('div', 'panel-actions');
-    const order = select([{value: 'stored', label: 'Collection order'}, {value: 'source', label: 'Tibetan term'}, {value: 'target', label: 'Preferred translation'}], 'stored');const entries = el('div', 'glossary-entries');
+  private terms(value: Policy, change: (path: PolicyPath, after: unknown, label: string, options?: Partial<PolicyAction>) => void, text: (node: HTMLElement, path: PolicyPath, label: string, convert?: (text: string) => unknown) => void, focus?: PolicyFocus) {
+    const view = this.termView;
+    if (focus?.path[0] === 'entries' && focus.path.length > 1) {view.search = '';view.lifecycle = 'all';view.order = 'stored';const index = value.entries.findIndex(e => e.entry_id === focus.path[1]);if (index >= 0) {view.page = Math.floor(index / 50);view.open.add(focus.path[1]);}}
+    const search = input(view.search, 'Filter glossary');const lifecycle = select([{value: 'all', label: 'All terms'}, {value: 'active', label: 'Active terms'}, {value: 'retired', label: 'Retired terms'}], view.lifecycle);
+    const pages = el('div', 'panel-actions');const order = select([{value: 'stored', label: 'Collection order'}, {value: 'source', label: 'Tibetan term'}, {value: 'target', label: 'Preferred translation'}], view.order);const entries = el('div', 'glossary-entries');
     const render = () => {
       entries.replaceChildren();const query = search.value.toLocaleLowerCase();let filtered = value.entries.filter(e => [e.headword, e.preferred, e.definition, e.language, e.context, e.rationale, ...e.aliases].some(v => v.toLocaleLowerCase().includes(query)) && (lifecycle.value === 'all' || e.active === (lifecycle.value === 'active')));
       if (order.value !== 'stored') filtered = [...filtered].sort((a, b) => (order.value === 'source' ? a.headword : a.preferred).localeCompare(order.value === 'source' ? b.headword : b.preferred));
-      page = Math.min(page, Math.max(0, Math.ceil(filtered.length / 50) - 1));
-      const previous = button('Previous terms', () => {page--;render();}, 'quiet'), next = button('Next terms', () => {page++;render();}, 'quiet');
-      previous.disabled = page === 0;next.disabled = (page + 1) * 50 >= filtered.length;pages.replaceChildren(previous, el('span', 'muted', `${filtered.length ? page * 50 + 1 : 0}–${Math.min(filtered.length, (page + 1) * 50)} of ${filtered.length} terms`), next);
-      for (const entry of filtered.slice(page * 50, (page + 1) * 50)) {
-        const details = el('details', 'glossary-entry');details.open = !entry.headword;const summary = el('summary');const source = el('span', 'tibetan', entry.headword || 'New term');const target = el('span', '', entry.preferred);summary.append(source, target);details.append(summary);
-        for (const [key, label] of [['headword', 'Tibetan term'], ['preferred', 'Preferred translation'], ['language', 'Target language'], ['definition', 'Definition'], ['context', 'Usage context'], ['rationale', 'Rationale'], ['phonetic', 'Phonetic exception']] as const) {const control = input(entry[key]);if (key === 'headword') control.classList.add('tibetan');policyInput(control, () => {entry[key] = control.value;source.textContent = entry.headword || 'New term';target.textContent = entry.preferred;remember();});details.append(field(label, control));}
-        for (const [key, label] of [['aliases', 'Aliases'], ['allowed', 'Allowed renderings'], ['discouraged', 'Discouraged renderings']] as const) {const control = input(entry[key].join('; '));policyInput(control, () => {entry[key] = control.value.split(';').map(v => v.trim()).filter(Boolean);remember();});details.append(field(label, control, 'Separate alternatives with semicolons.'));}
-        const mandatory = input();mandatory.type = 'checkbox';mandatory.checked = entry.mandatory;mandatory.onchange = () => {entry.mandatory = mandatory.checked;remember();};details.append(field('Mandatory rendering', mandatory));
-        const refs = el('div');const renderRefs = () => {refs.replaceChildren();for (const reference of entry.references) {const group = el('div', 'control-group');for (const [key, label] of [['title', 'Reference title'], ['author', 'Reference author'], ['url', 'Reference URL'], ['locator', 'Reference locator'], ['passage', 'Referenced passage']] as const) {const control = key === 'passage' ? el('textarea') : input();control.value = reference[key];policyInput(control, () => {reference[key] = control.value;remember();});group.append(field(label, control));}group.append(button('Remove reference', () => {entry.references.splice(entry.references.indexOf(reference), 1);remember();renderRefs();}, 'quiet'));refs.append(group);}};renderRefs();details.append(refs, button('Add reference', () => {entry.references.push({title: '', author: '', url: '', locator: '', passage: ''});remember();renderRefs();}, 'quiet'), button(entry.active ? 'Retire term' : 'Reactivate term', () => {entry.active = !entry.active;remember();render();}, 'quiet'));entries.append(details);
+      view.page = Math.min(view.page, Math.max(0, Math.ceil(filtered.length / 50) - 1));
+      const previous = button('Previous terms', () => {view.page--;render();}, 'quiet'), next = button('Next terms', () => {view.page++;render();}, 'quiet');
+      previous.disabled = view.page === 0;next.disabled = (view.page + 1) * 50 >= filtered.length;pages.replaceChildren(previous, el('span', 'muted', `${filtered.length ? view.page * 50 + 1 : 0}–${Math.min(filtered.length, (view.page + 1) * 50)} of ${filtered.length} terms`), next);
+      for (const entry of filtered.slice(view.page * 50, (view.page + 1) * 50)) {
+        const path = (key: string) => ['entries', entry.entry_id, key];
+        const details = el('details', 'glossary-entry');details.open = !entry.headword || view.open.has(entry.entry_id);details.ontoggle = () => {if (details.isConnected) {if (details.open) view.open.add(entry.entry_id);else view.open.delete(entry.entry_id);}};
+        const summary = el('summary');const source = el('span', 'tibetan', entry.headword || 'New term');const target = el('span', '', entry.preferred);summary.append(source, target);details.append(summary);
+        for (const [key, label] of [['headword', 'Tibetan term'], ['preferred', 'Preferred translation'], ['language', 'Target language'], ['definition', 'Definition'], ['context', 'Usage context'], ['rationale', 'Rationale'], ['phonetic', 'Phonetic exception']] as const) {
+          const control = ['definition', 'context', 'rationale'].includes(key) ? policyProse(entry[key]) : input(entry[key]);if (key === 'headword') control.classList.add('tibetan');
+          text(control, path(key), label);control.addEventListener('input', () => {source.textContent = entry.headword || 'New term';target.textContent = entry.preferred;});control.addEventListener('compositionend', () => {source.textContent = entry.headword || 'New term';target.textContent = entry.preferred;});details.append(field(label, control));
+        }
+        for (const [key, label] of [['aliases', 'Aliases'], ['allowed', 'Allowed renderings'], ['discouraged', 'Discouraged renderings']] as const) {const control = input(entry[key].join('; '));text(control, path(key), label, content => content.split(';').map(v => v.trim()).filter(Boolean));details.append(field(label, control, 'Separate alternatives with semicolons.'));}
+        const mandatory = input();mandatory.type = 'checkbox';mandatory.checked = entry.mandatory;mandatory.dataset.policyField = JSON.stringify(path('mandatory'));mandatory.onchange = () => change(path('mandatory'), mandatory.checked, 'Mandatory rendering', {beforeFocus: {path: path('mandatory')}, afterFocus: {path: path('mandatory')}});details.append(field('Mandatory rendering', mandatory));
+        const refs = el('div');const renderRefs = () => {
+          refs.replaceChildren();for (const [index, reference] of entry.references.entries()) {
+            const group = el('div', 'control-group');for (const [key, label] of [['title', 'Reference title'], ['author', 'Reference author'], ['url', 'Reference URL'], ['locator', 'Reference locator'], ['passage', 'Referenced passage']] as const) {
+              const control = key === 'passage' ? policyProse(reference[key]) : input(reference[key]);text(control, [...path('references'), String(index), key], label);group.append(field(label, control));
+            }
+            group.append(button('Remove reference', () => {change(path('references'), entry.references.filter((_, i) => i !== index), 'Remove reference', {beforeFocus: {path: [...path('references'), String(index), 'title']}, afterFocus: {path: path('references')}});renderRefs();}, 'quiet'));refs.append(group);
+          }
+        };renderRefs();
+        const addReference = button('Add reference', () => {const index = entry.references.length;change(path('references'), [...entry.references, {title: '', author: '', url: '', locator: '', passage: ''}], 'Add reference', {beforeFocus: {path: path('references')}, afterFocus: {path: [...path('references'), String(index), 'title']}});renderRefs();restorePolicyFocus(this.content, {path: [...path('references'), String(index), 'title']});}, 'quiet');addReference.dataset.policyField = JSON.stringify(path('references'));
+        const active = button(entry.active ? 'Retire term' : 'Reactivate term', () => {change(path('active'), !entry.active, entry.active ? 'Retire term' : 'Reactivate term', {beforeFocus: {path: path('active')}, afterFocus: {path: path('active')}});render();}, 'quiet');active.dataset.policyField = JSON.stringify(path('active'));
+        details.append(refs, addReference, active);entries.append(details);
       }
     };
-    search.oninput = () => {page = 0;render();};lifecycle.onchange = () => {page = 0;render();};order.onchange = () => {page = 0;render();};this.content.append(field('Search glossary', search), field('Term status', lifecycle), field('Sort terms', order), pages, entries, button('+ Add term', () => {const entry: GlossaryEntry = {entry_id: operation(), headword: '', preferred: '', language: this.edition.target_language, aliases: [], allowed: [], discouraged: [], definition: '', context: '', rationale: '', references: [], phonetic: '', mandatory: true, active: true};value.entries.push(entry);search.value = '';lifecycle.value = 'all';order.value = 'stored';page = Math.floor((value.entries.length - 1) / 50);remember();render();}, 'quiet'));render();
+    search.oninput = () => {view.search = search.value;view.page = 0;render();};lifecycle.onchange = () => {view.lifecycle = lifecycle.value;view.page = 0;render();};order.onchange = () => {view.order = order.value;view.page = 0;render();};
+    const add = button('+ Add term', () => {
+      const entry: GlossaryEntry = {entry_id: operation(), headword: '', preferred: '', language: this.edition.target_language, aliases: [], allowed: [], discouraged: [], definition: '', context: '', rationale: '', references: [], phonetic: '', mandatory: true, active: true};
+      change(['entries', entry.entry_id], entry, 'Add term', {beforeFocus: {path: ['entries']}, afterFocus: {path: ['entries', entry.entry_id, 'headword']}});
+      search.value = view.search = '';lifecycle.value = view.lifecycle = 'all';order.value = view.order = 'stored';view.page = Math.floor((value.entries.length - 1) / 50);render();restorePolicyFocus(this.content, {path: ['entries', entry.entry_id, 'headword']});
+    }, 'quiet');add.dataset.policyField = JSON.stringify(['entries']);
+    this.content.append(field('Search glossary', search), field('Term status', lifecycle), field('Sort terms', order), pages, entries, add);render();
   }
   private async history(policy: Policy) {
     const modal = dialog('Collection revision history', true);const list = el('div', 'policy-history');const preview = el('div');modal.append(el('p', 'muted', 'Restoring creates a new revision. Previous revisions and translations remain retained.'), list, preview);

@@ -26,7 +26,7 @@ test('policy editing recovers across panel switches and reload, with terms, refe
   await page.getByLabel('Referenced passage', {exact: true}).fill('An exact supplied quotation.');
   await page.reload();await page.getByRole('button', {name: 'Glossary', exact: true}).click();
   await page.locator('.glossary-entry summary').click();await expect(page.getByLabel('Aliases', {exact: true})).toHaveValue('bod');
-  await expect(page.getByLabel('Referenced passage', {exact: true})).toHaveValue('An exact supplied quotation.');await save(page, 1);
+  await expect(page.getByLabel('Referenced passage', {exact: true})).toHaveText('An exact supplied quotation.');await save(page, 1);
   await page.getByRole('button', {name: 'Guidelines', exact: true}).click();await expect(page.getByRole('textbox', {name: 'Style and voice', exact: true})).toHaveText('Use plain, precise English.');
   await page.getByRole('button', {name: 'Duplicate collection', exact: true}).click();await page.getByLabel('Collection scope', {exact: true}).selectOption('edition');await save(page, 1);
   const policies = await (await page.request.get('/api/policies')).json();const copy = policies.find((p: any) => p.name === 'Working terminology copy' && p.scope_id === eid);

@@ -1,9 +1,10 @@
 import {api, ApiError, clientId, operation} from './client';
 import type {Policy} from './types';
+import {emptyPolicyHistory, mergedPolicyPatches, recordPolicy, type PolicyHistory} from './policy_history';
 
 export interface PolicyDraft {draft_id: string; client_id: string; project_id: string; translation_edition_id: string; sequence: number; state: 'active' | 'applied' | 'discarded'; policy: Policy; updated_at: string}
 type SaveBody = {client_id: string; project_id: string; translation_edition_id: string; expected_sequence: number; policy: Policy};
-export interface PolicyJournal {key: string; library: string; draft_id: string; client_id: string; project_id: string; translation_edition_id: string; sequence: number; policy: Policy; generation: number; savedGeneration: number; updated_at: string; pendingSave?: {id: string; generation: number; body: SaveBody}; pendingApply?: {id: string; sequence: number; generation: number}; legacyApply?: {identity: string; payload: string}}
+export interface PolicyJournal {key: string; library: string; draft_id: string; client_id: string; project_id: string; translation_edition_id: string; sequence: number; policy: Policy; generation: number; savedGeneration: number; updated_at: string; history?: PolicyHistory; pendingSave?: {id: string; generation: number; body: SaveBody}; pendingApply?: {id: string; sequence: number; generation: number}; legacyApply?: {identity: string; payload: string}}
 export interface PolicyDraftSummary {id: string; client_id: string; policy_id: string; name: string; base_revision: number; entry_count: number; version: number; updated_at: string}
 export interface PolicyMergePreview {preview_id: string; draft_sequence: number; current_revision: number; candidate: Policy; entry_order: string[]; conflicts: {conflict_id: string; path: string[]; base: unknown; local: unknown; current: unknown}[]}
 const sessions = new Map<string, PolicyDraftSession>();
@@ -12,9 +13,14 @@ export function beginPolicyComposition(node: HTMLElement) {if (compositions.has(
 export function endPolicyComposition(node: HTMLElement) {compositions.get(node)?.finish();compositions.delete(node);}
 export function policyInput(node: HTMLInputElement | HTMLTextAreaElement, update: () => void) {let composing = false;node.addEventListener('compositionstart', () => {composing = true;beginPolicyComposition(node);});node.addEventListener('compositionend', () => {composing = false;update();endPolicyComposition(node);});node.addEventListener('input', event => {if (!composing && !(event as InputEvent).isComposing) update();});}
 const database = new Promise<IDBDatabase>((resolve, reject) => {
-  const request = indexedDB.open('kanava-policy-drafts', 1);
-  request.onupgradeneeded = () => request.result.createObjectStore('journals', {keyPath: 'key'});
+  const request = indexedDB.open('kanava-policy-drafts');
+  request.onupgradeneeded = () => {if (!request.result.objectStoreNames.contains('journals')) request.result.createObjectStore('journals', {keyPath: 'key'});};
   request.onsuccess = () => resolve(request.result);request.onerror = () => reject(request.error);
+});
+// A separate store lets existing windows keep their v1 draft connection open.
+// Adding undo must not block recovery behind an IndexedDB version upgrade.
+const historyDatabase = new Promise<IDBDatabase>((resolve, reject) => {
+  const request = indexedDB.open('kanava-policy-history', 1);request.onupgradeneeded = () => request.result.createObjectStore('histories', {keyPath: 'key'});request.onsuccess = () => resolve(request.result);request.onerror = () => reject(request.error);
 });
 async function write(value: PolicyJournal | string) {
   const db = await database;await new Promise<void>((resolve, reject) => {const tx = db.transaction('journals', 'readwrite');const store = tx.objectStore('journals');if (typeof value === 'string') store.delete(value);else store.put(value);tx.oncomplete = () => resolve();tx.onerror = () => reject(tx.error);tx.onabort = () => reject(tx.error);});
@@ -22,10 +28,19 @@ async function write(value: PolicyJournal | string) {
 export async function policyJournals(library: string): Promise<PolicyJournal[]> {
   const db = await database;return new Promise((resolve, reject) => {const request = db.transaction('journals').objectStore('journals').getAll();request.onsuccess = () => resolve(request.result.filter((j: PolicyJournal) => j.library === library));request.onerror = () => reject(request.error);});
 }
+export async function savedPolicyHistory(library: string, policy: Policy): Promise<PolicyHistory> {
+  const db = await historyDatabase;return new Promise((resolve, reject) => {const request = db.transaction('histories').objectStore('histories').get(`${library}:${clientId}:${policy.policy_id}`);request.onsuccess = () => resolve(request.result?.revision === policy.revision ? request.result.history : emptyPolicyHistory());request.onerror = () => reject(request.error);});
+}
+async function retainAppliedHistory(library: string, policy: Policy, history: PolicyHistory) {
+  history = structuredClone(history);for (const actions of [history.undo, history.redo]) for (const action of actions) delete action.group;
+  history.undo = history.undo.filter(action => !action.patches.some(p => p.path[0] === 'scope' || p.path[0] === 'scope_id'));history.redo = history.redo.filter(action => !action.patches.some(p => p.path[0] === 'scope' || p.path[0] === 'scope_id'));
+  const db = await historyDatabase;await new Promise<void>((resolve, reject) => {const tx = db.transaction('histories', 'readwrite');const store = tx.objectStore('histories'), key = `${library}:${clientId}:${policy.policy_id}`;const previous = store.get(key);previous.onsuccess = () => {if (!previous.result || previous.result.revision <= policy.revision) store.put({key, revision: policy.revision, history});};tx.oncomplete = () => resolve();tx.onerror = () => reject(tx.error);tx.onabort = () => reject(tx.error);});
+}
 export const retainPolicyJournal = (journal: PolicyJournal) => write(journal);
 export function policyContent(policy: Policy): Policy {
   return {policy_id: policy.policy_id, name: policy.name, scope: policy.scope, scope_id: policy.scope_id, revision: policy.revision, entries: policy.entries, guidelines: policy.guidelines, active: policy.active};
 }
+export function policyComposing() {return compositions.size > 0;}
 export function pendingPolicies() {return compositions.size > 0 || [...sessions.values()].some(s => s.pending);}
 export async function flushPolicies() {await Promise.all([...compositions.values()].map(c => c.done));await Promise.all([...sessions.values()].map(s => s.flush()));}
 export class PolicyDraftSession {
@@ -83,14 +98,14 @@ export class PolicyDraftSession {
       const legacy = this.journal.legacyApply;const result = await api<{policy: Policy}>(`/policies/${this.policy.policy_id}`, 'PUT', JSON.parse(legacy.payload), legacy.identity);
       const attempted = JSON.parse(legacy.payload);const expected = policyContent({...attempted, policy_id: this.policy.policy_id, revision: attempted.expected_revision});
       if (JSON.stringify(policyContent(this.policy)) !== JSON.stringify(expected)) {delete this.journal.legacyApply;await this.continueFromApplied(result.policy);return this.apply();}
-      await this.close();return result.policy;
+      await retainAppliedHistory(this.journal.library, result.policy, this.journal.history ?? emptyPolicyHistory());await this.close();return result.policy;
     }
     await this.flush();
     if (!this.journal.sequence) {this.changed();await this.flush();}
     this.journal.pendingApply ??= {id: operation(), sequence: this.journal.sequence, generation: this.journal.generation};await this.persist();
     const result = await this.reconcileApplied();
     if (this.pending) return this.apply();
-    await this.close();return result;
+    await retainAppliedHistory(this.journal.library, result, this.journal.history ?? emptyPolicyHistory());await this.close();return result;
   }
   private async reconcileApplied(): Promise<Policy> {
     const attempt = this.journal.pendingApply!;
@@ -116,6 +131,8 @@ export class PolicyDraftSession {
   async compare() {await this.flush();return api<PolicyMergePreview>(`/policy-drafts/${this.journal.draft_id}/compare`, 'POST', {client_id: clientId, expected_sequence: this.journal.sequence});}
   async merge(preview: PolicyMergePreview, choices: Record<string, string>) {
     await this.flush();const saved = await api<PolicyDraft>(`/policy-drafts/${this.journal.draft_id}/merge`, 'POST', {client_id: clientId, expected_sequence: this.journal.sequence, preview_id: preview.preview_id, choices});
+    const patches = mergedPolicyPatches(this.policy, saved.policy);const path = patches[0]?.path;const focus = path ? {path: path[0] === 'entries' && path.length === 2 ? [...path, 'headword'] : path} : undefined;
+    recordPolicy(this.journal.history ??= emptyPolicyHistory(), {label: 'Merge policy changes', patches, beforeFocus: focus, afterFocus: focus, at: Date.now()});
     this.journal.policy = saved.policy;this.journal.sequence = saved.sequence;this.journal.savedGeneration = this.journal.generation;delete this.journal.pendingApply;this.error = null;await this.persist();return saved.policy;
   }
   suspend() {this.closed = true;clearTimeout(this.timer);sessions.delete(this.journal.key);}
