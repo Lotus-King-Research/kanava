@@ -16,7 +16,12 @@ import {DraftSession, pendingDrafts, undoPassage} from './drafts';
 import {capture, extractMarks, insertPlainText, readText, renderText, restoreSelection, type TextSelection} from './text';
 import type {Alignment, Annotation, Draft, Edition, GlossaryEntry, Job, Pair, Phonetic, Policy, Project, ProjectDetail, Row, RunDetail, SegmentState, SourceVersion, Token} from './types';
 
+const passageFilters=[['all','All passages'],['untranslated','Untranslated'],['draft','Drafts'],['alignment','Alignment needs attention'],['ai_findings','AI findings'],['policy_updates','Glossary / guideline updates'],['not_ready','Not Ready'],['ready','Ready']] as const;
+const searchScopes=[['all','Text & annotations'],['source','Tibetan source'],['target','This translation'],['annotations','Annotations']] as const;
+
 class Workbench {
+  private searchQuery=''; private searchScope='all'; private passageFilter='all';
+  private unresolvedFlight=false;
   private viewport: TextViewport | null = null;
   private sourceEditor: SourceEditor | null = null;
   private recoveries: Awaited<ReturnType<typeof pendingDrafts>> = [];
@@ -38,6 +43,7 @@ class Workbench {
     const heading = el('header', 'inspector-header'); heading.append(this.inspectorTitle, button('Close', () => this.closePanel(), 'quiet')); this.inspector.append(heading, this.inspectorBody);
     document.addEventListener('keydown', event => {
       if (event.isComposing || event.keyCode === 229 || [...this.sessions.values()].some(s => s.composing)) return;
+      if((event.metaKey||event.ctrlKey)&&event.altKey&&['ArrowDown','ArrowUp'].includes(event.key)&&!this.sourceEditor){event.preventDefault();void this.moveUnresolved(event.key==='ArrowDown'?1:-1).catch(report);return;}
       if (event.key === 'Escape' && !document.querySelector('dialog[open]')) this.closePanel();
       if ((event.metaKey || event.ctrlKey) && event.key === 's') { event.preventDefault(); void this.flush(true).then(() => notify('Drafts and appearance saved.')).catch(report); }
     });
@@ -81,8 +87,9 @@ class Workbench {
   private async openProject(id: string) {
     clearAlignmentHighlight();
     await this.flush(); this.sourceEditor?.dispose(); this.sourceEditor = null; const sequence = ++this.loadSequence; const project = await api<ProjectDetail>(`/projects/${id}`); if (sequence !== this.loadSequence) return;
-    let saved: {view?: 'editor' | 'reader'; editionId?: string; projectSourceId?: string; projectSourceVersion?: string; sourceDraftId?: string | null} = {};
+    let saved: {view?: 'editor' | 'reader'; editionId?: string; projectSourceId?: string; projectSourceVersion?: string; sourceDraftId?: string | null; searchQuery?:string; searchScope?:string; passageFilter?:string} = {};
     try { const parsed = JSON.parse(localStorage.getItem(`kanava-workspace:${this.appearance.libraryId}:${id}`) ?? '{}'); if (parsed && typeof parsed === 'object') saved = parsed; } catch { /* Invalid navigation preferences do not block a project. */ }
+    this.searchQuery=typeof saved.searchQuery==='string'?saved.searchQuery:'';this.searchScope=searchScopes.some(([value])=>value===saved.searchScope)?saved.searchScope!:'all';this.passageFilter=passageFilters.some(([value])=>value===saved.passageFilter)?saved.passageFilter!:'all';
     this.view = saved.view === 'reader' ? 'reader' : 'editor';
     await this.appearance.setContext(id, this.view); if (sequence !== this.loadSequence) return;
     this.project = project; this.edition = (saved.projectSourceId === project.project.selected_source_edition_id && saved.projectSourceVersion === project.source_editions.find(s => s.source_edition_id === project.project.selected_source_edition_id)?.active_text_version_id ? project.editions.find(e => e.translation_edition_id === saved.editionId) : null) ?? project.editions.find(e => e.source_edition_id === project.project.selected_source_edition_id && e.text_version_id === project.source_editions.find(s => s.source_edition_id === project.project.selected_source_edition_id)?.active_text_version_id && e.purpose === 'readable') ?? project.editions[0];
@@ -109,13 +116,21 @@ class Workbench {
     const source = project.source_editions.find(s => s.source_edition_id === edition.source_edition_id)!;
     tools.append(editionMenu, button('+ Edition', () => this.editionDialog(), 'quiet'), el('span', 'toolbar-separator'), button(source.name, () => this.sourceDialog(), 'quiet source-switch'), el('span', 'spacer'), button(this.view === 'editor' ? 'Reader' : 'Editor', () => this.switchView(this.view === 'editor' ? 'reader' : 'editor'), 'quiet'), button('Research', async () => { if (this.selectionSegment && this.selectionEdition === this.edition?.translation_edition_id) await this.activate(this.selectionSegment); await this.openPanel('research'); }, 'quiet'), button('Notes', () => this.openPanel('notes'), 'quiet'));
     this.formattingMenu = select([{value:'body',label:'Paragraph'}, ...[1,2,3,4,5].map(rank => ({value:'h'+rank,label:'Heading '+rank})), {value:'citation',label:'Citation'},{value:'colophon',label:'Colophon'}], this.activeState?.formatting ?? 'body'); this.formattingMenu.disabled = !this.activeState; this.formattingMenu.setAttribute('aria-label', 'Passage style'); this.formattingMenu.onchange = () => void this.changeFormatting(this.formattingMenu.value).catch(report); tools.append(this.formattingMenu);
-    const search = input('', 'Search source or translation'); search.setAttribute('aria-label', 'Search text'); search.className = 'text-search'; search.addEventListener('change', () => { void this.loadRows(search.value).catch(report); }); tools.append(search);
+    const searchbar=el('div','passage-search');
+    const search=input(this.searchQuery,'Search passages…');search.setAttribute('aria-label','Search text');search.className='text-search';
+    const scope=select(searchScopes.map(([value,label])=>({value,label})),this.searchScope);scope.setAttribute('aria-label','Search scope');
+    const status=select(passageFilters.map(([value,label])=>({value,label})),this.passageFilter);status.setAttribute('aria-label','Passage filter');
+    const applySearch=async()=>{this.searchQuery=search.value;this.searchScope=scope.value;this.passageFilter=status.value;this.rememberView();this.active=null;this.activeState=null;if(!this.inspector.hidden)await this.renderPanel();await this.loadRows();};
+    search.onchange=()=>void applySearch().catch(report);scope.onchange=()=>void applySearch().catch(report);status.onchange=()=>void applySearch().catch(report);
+    const previous=button('Previous unresolved',()=>this.moveUnresolved(-1),'quiet'),next=button('Next unresolved',()=>this.moveUnresolved(1),'quiet');
+    previous.title='Previous passage that is not Ready · Ctrl/⌘ + Alt + ↑';next.title='Next passage that is not Ready · Ctrl/⌘ + Alt + ↓';
+    searchbar.append(search,scope,status,previous,next);
     for (const [label, action] of [['Undo', () => this.undoEdition()], ['Redo', () => this.undoEdition(true)], ['Bold', () => this.active && this.sessions.get(this.active)?.format('bold')], ['Italic', () => this.active && this.sessions.get(this.active)?.format('italic')], ['Link', () => this.linkDialog()]] as const) {
       if (this.view !== 'editor') break; const control = button(label, async () => { await action(); }, 'quiet'); control.onmousedown = event => event.preventDefault(); tools.append(control);
     }
-    this.processingLabel = el('span', 'processing-label'); const processing = button('', () => this.openPanel('processing'), 'quiet run-status'); processing.append(this.processingLabel); tools.append(processing); this.top.append(line, tools);
+    this.processingLabel = el('span', 'processing-label'); const processing = button('', () => this.openPanel('processing'), 'quiet run-status'); processing.append(this.processingLabel); tools.append(processing); this.top.append(line, tools, searchbar);
   }
-  private rememberView(view = this.view) { if (this.project && this.edition) try { localStorage.setItem(`kanava-workspace:${this.appearance.libraryId}:${this.project.project.project_id}`, JSON.stringify({view, editionId: this.edition.translation_edition_id, projectSourceId: this.project.project.selected_source_edition_id, projectSourceVersion: this.project.source_editions.find(s => s.source_edition_id === this.project!.project.selected_source_edition_id)?.active_text_version_id, sourceDraftId: this.sourceEditor?.id ?? null})); } catch { notify('The view choice could not be saved in this browser.'); } }
+  private rememberView(view = this.view) { if (this.project && this.edition) try { localStorage.setItem(`kanava-workspace:${this.appearance.libraryId}:${this.project.project.project_id}`, JSON.stringify({view,searchQuery:this.searchQuery,searchScope:this.searchScope,passageFilter:this.passageFilter,editionId: this.edition.translation_edition_id, projectSourceId: this.project.project.selected_source_edition_id, projectSourceVersion: this.project.source_editions.find(s => s.source_edition_id === this.project!.project.selected_source_edition_id)?.active_text_version_id, sourceDraftId: this.sourceEditor?.id ?? null})); } catch { notify('The view choice could not be saved in this browser.'); } }
   private async switchView(view: 'editor' | 'reader', position?: ReadingPosition) {
     if (!this.project || !this.edition) return; this.rememberView(view);
     const anchor = position ?? (this.view === 'reader' ? this.viewport?.location() : null); const selected = this.selected && this.selectionSegment === anchor?.segment_id && this.selectedSide === 'target' ? this.selected : null;
@@ -156,7 +171,7 @@ class Workbench {
     this.sourceEditor=new SourceEditor(this.scroll,draft,this.edition,this.appearance.libraryId,()=>this.endSourceEdit(),()=>this.rememberView());this.view='editor';await this.appearance.setContext(this.project.project.project_id,'editor');this.renderHeader();this.rememberView();await this.sourceEditor.mount(passage);
   }
   private async endSourceEdit(){if(!this.project)return;const id=this.project.project.project_id;await this.sourceEditor?.flush();this.sourceEditor?.dispose();this.sourceEditor=null;this.rememberView();await this.openProject(id);}
-  private async loadRows(query = '') {
+  private async loadRows(query = this.searchQuery) {
     clearAlignmentHighlight();
     if (!this.edition) return; await this.flush(); const sequence = ++this.loadSequence;
     this.viewport?.dispose(); this.viewport = null; this.sessions.clear(); this.phonetics.clear();
@@ -177,8 +192,11 @@ class Workbench {
           if (phonetic && !getSelection()?.containsNode(phonetic, true)) phonetic.textContent = unit.phonetic_text ?? ''; return session?.row ?? row; },
         retain: id => { const session = this.sessions.get(id); return !!session && (this.active === id || session.dirty || session.composing || session.conflicted); },
         release: id => { this.sessions.get(id)?.dispose(); this.sessions.delete(id); },
-      } : undefined);
-    this.viewport = viewport; await viewport.mount(query); if (sequence !== this.loadSequence) viewport.dispose();
+      } : undefined, async()=>{
+        if(this.viewport!==viewport)return;const position=viewport.location();await this.flush();if(this.viewport!==viewport)return;
+        await this.loadRows();if(position&&this.viewport?.contains(position.segment_id))await this.viewport.jump(position.segment_id,position);
+      });
+    this.viewport = viewport; await viewport.mount(query,this.searchScope,this.passageFilter); if (sequence !== this.loadSequence) viewport.dispose();
   }
   private renderRow(row: Row, unit: ViewUnit) {
     const eid = this.edition!.translation_edition_id;
@@ -226,6 +244,23 @@ class Workbench {
     const id = undoPassage(this.edition.translation_edition_id, redo); if (id === null) return;
     this.undoFlight = (async () => { await this.viewport?.jump(id); this.sessions.get(id)?.undo(redo); await this.activate(id); })();
     try { await this.undoFlight; } finally { this.undoFlight = null; }
+  }
+  private async moveUnresolved(direction:number) {
+    if(!this.edition||!this.viewport||this.unresolvedFlight||[...this.sessions.values()].some(s=>s.composing))return;
+    const eid=this.edition.translation_edition_id,query=this.searchQuery,scope=this.searchScope,status=this.passageFilter;
+    const focused=document.activeElement?.closest<HTMLElement>('[data-segment]');
+    const from=focused&&this.scroll.contains(focused)?Number(focused.dataset.segment):this.viewport.segmentId;
+    this.unresolvedFlight=true;
+    try {
+      await this.flush();
+      const result=await api<{segment_id:number|null;remaining:number}>(`/editions/${eid}/unresolved?after=${from}&direction=${direction}&query=${encodeURIComponent(query)}&scope=${scope}&status=${status}`);
+      if(this.edition?.translation_edition_id!==eid||this.searchQuery!==query||this.searchScope!==scope||this.passageFilter!==status)return;
+      if(result.segment_id===null){notify(result.remaining?`No ${direction>0?'later':'earlier'} unresolved passage in these results.`:'No unresolved passages in these results.');return;}
+      if(!this.viewport?.contains(result.segment_id))await this.loadRows();
+      if(this.edition?.translation_edition_id!==eid)return;
+      await this.viewport?.jump(result.segment_id);await this.activate(result.segment_id);
+      if(this.view==='editor'){const target=this.sessions.get(result.segment_id)?.node;if(target){target.focus({preventScroll:true});restoreSelection(target,{start:0,end:0,text:''});}}
+    }finally{this.unresolvedFlight=false;}
   }
   private async moveEditor(id: number, direction: number) {
     const next = this.viewport?.neighbour(id, direction); if (!next) return;
@@ -350,7 +385,7 @@ class Workbench {
   private async markReady(id: number) {
     if (!this.edition) return; await this.flush(); await this.activate(id); const state = this.activeState!, eid = this.edition.translation_edition_id; if (!state.head) throw new Error('Accept an aligned translation revision before marking Ready.');
     const mark = async (acknowledge: boolean) => { await api(`/editions/${eid}/segments/${id}/ready`, 'POST', {revision: state.head!.revision, acknowledge_findings: acknowledge, ready: !state.ready}); notify(state.ready ? 'Ready marking removed.' : 'Passage marked Ready.'); await this.activate(id); const article = this.scroll.querySelector<HTMLElement>(`[data-segment="${id}"]`); if (article) article.dataset.ready = String(!state.ready); const ready = article?.querySelector('.ready-action'); if (ready) ready.textContent = state.ready ? 'Mark Ready' : 'Reopen review'; article?.querySelector('.save-status')?.replaceChildren(document.createTextNode(state.ready ? 'Review reopened' : 'Ready · reviewed by you')); };
-    try { await mark(false); } catch (error) { if ((error as {code?: string}).code !== 'REVIEW_ACKNOWLEDGEMENT_REQUIRED') throw error; const modal = dialog('Review remaining findings'); modal.append(el('p', '', 'Marking Ready records that you have reviewed this exact revision and acknowledge its remaining findings.'), ...state.terminology_findings.map(f => el('p', 'finding', f.message)), ...state.reviews.flatMap(r => r.findings.map(f => el('p', 'finding', f.note))), button('Mark Ready with acknowledgement', async () => { await mark(true); modal.close(); }, 'primary')); }
+    try { await mark(false); } catch (error) { if ((error as {code?: string}).code !== 'REVIEW_ACKNOWLEDGEMENT_REQUIRED') throw error; const modal = dialog('Review remaining findings'); modal.append(el('p', '', 'Marking Ready records that you have reviewed this exact revision and acknowledge its remaining findings.'), ...(state.head?.translation_issues??[]).map(f=>el('p','finding',f.note)),...(state.validation_findings??[]).map(f=>el('p','finding',f.message)),...state.terminology_findings.map(f => el('p', 'finding', f.message)), ...state.reviews.flatMap(r => r.findings.map(f => el('p', 'finding', f.note))), button('Mark Ready with acknowledgement', async () => { await mark(true); modal.close(); }, 'primary')); }
   }
   private async editableSession(id: number, editionId: string) {
     if (this.edition?.translation_edition_id !== editionId) throw new Error('The translation edition changed. Reopen this action in its original edition.');

@@ -1,0 +1,149 @@
+"""Edition-bound passage search and lightweight, attributed review status."""
+from __future__ import annotations
+
+import json
+from collections import Counter
+
+from .errors import fail
+from .integrity import digest, json_bytes
+
+FILTERS = ('untranslated', 'draft', 'alignment', 'ai_findings', 'policy_updates', 'not_ready', 'ready')
+SCOPES = {'all', 'source', 'target', 'annotations'}
+
+
+def policy_delta(before, after):
+    """Compile the same applicable-policy difference as Policies.fingerprint."""
+    def common(value):
+        return {'baseline': value['baseline'], 'language': value['target_language'],
+                'guidelines': [{'precedence': g['precedence'], 'sections': g['sections']} for g in value['guidelines']]}
+    if json_bytes(common(before)) != json_bytes(common(after)):
+        return True, ()
+    entries = {}
+    def counts(value):
+        result = Counter()
+        for entry in value['entries']:
+            normalized = {k: v for k, v in entry.items() if k not in {'collection_revision', 'collection_id', 'entry_id'}}
+            key = json_bytes(normalized)
+            entries[key] = normalized
+            result[key] += 1
+        return result
+    old, new = counts(before), counts(after)
+    changed = [entries[key] for key in old.keys() | new.keys() if old[key] != new[key]]
+    return False, tuple({term for entry in changed for term in [entry['headword'], *entry['aliases']] if term})
+
+
+class Passages:
+    def __init__(self, services):
+        self.s, self.w, self.r = services, services.workspace, services.workspace.repo
+
+    def index(self, edition_id, query='', scope='all', status='all'):
+        if scope not in SCOPES or status not in {'all', *FILTERS}:
+            fail('SCHEMA_INVALID', 'Choose an available search scope and passage status.')
+        with self.r.connection() as db:
+            # Policy, heads, drafts, annotations and review events describe one read snapshot.
+            db.execute('BEGIN')
+            edition = self.w.edition(db, edition_id)
+            policy = self.s.policies.effective(db, edition)
+            current_ref = digest(json_bytes(policy))
+            deltas = {}
+            def outdated(ref, source):
+                if not ref or ref == current_ref:
+                    return False
+                if ref not in deltas:
+                    deltas[ref] = policy_delta(self.r.document(db, ref), policy)
+                every_passage, terms = deltas[ref]
+                return every_passage or any(term in source for term in terms)
+
+            note_matches = set()
+            if scope in {'all', 'annotations'}:
+                for note in self.r.entities(db, 'annotation', edition.project_id):
+                    if note['text_version_id'] != edition.text_version_id or note['translation_edition_id'] not in {None, edition_id} or note['segment_id'] is None:
+                        continue
+                    fields = [note['body'], note['raw_apparatus'], note['lemma'], note['original_marker'], *note['tags']]
+                    fields += [str(v) for variant in note['variants'] for v in variant.values()]
+                    fields += [str(v) for v in (note['reference'] or {}).values() if v is not None]
+                    if not query or any(query in field for field in fields):
+                        note_matches.add(note['segment_id'])
+
+            rows = db.execute("""
+                SELECT s.segment_id,s.source_text, json_extract(s.data,'$.type') AS type,
+                  COALESCE(json_extract(f.data,'$.formatting'),json_extract(s.data,'$.initial_formatting')) AS formatting,
+                  COALESCE(json_extract(d.data,'$.text'),v.target_text,'') AS target_text,
+                  h.record_id AS head_id,h.revision,hr.artifact_ref AS head_ref,v.policy_ref AS head_policy,
+                  COALESCE(json_array_length(json_extract(ha.content,'$.translation_issues')),0) AS translation_findings,
+                  json_extract(d.data,'$.policy_snapshot_ref') AS draft_policy,
+                  (d.record_id IS NOT NULL AND (h.record_id IS NULL OR
+                    json_extract(d.data,'$.text') IS NOT v.target_text OR
+                    COALESCE(json_extract(d.data,'$.alignment_valid'),0) != 1 OR
+                    json_extract(d.data,'$.source_token_snapshot_id') IS NOT json_extract(ha.content,'$.source_token_snapshot_id') OR
+                    json_extract(d.data,'$.alignment') IS NOT json_extract(ha.content,'$.alignment') OR
+                    COALESCE(json_extract(d.data,'$.marks'),'[]') != COALESCE(json_extract(ma.content,'$.marks'),'[]'))) AS dirty,
+                  CASE WHEN d.record_id IS NOT NULL THEN json_extract(d.data,'$.alignment_valid') ELSE h.record_id IS NOT NULL END AS aligned,
+                  rd.revision AS ready_revision,rd.ready,rd.policy_ref AS ready_policy,
+                  re.kind AS ready_kind,re.entity_id AS ready_edition,ra.content AS ready_event,
+                  (SELECT ar.content FROM events ev
+                    JOIN artifacts ea ON ea.hash=ev.artifact_ref
+                    JOIN records rr ON rr.id=json_extract(ea.content,'$.review_event_id')
+                    JOIN artifacts ar ON ar.hash=rr.artifact_ref
+                    WHERE ev.entity_id=h.record_id AND ev.kind='review.created'
+                      AND json_extract(ar.content,'$.reviewer_kind')='ai'
+                    ORDER BY ev.sequence DESC LIMIT 1) AS ai_review
+                FROM segments s
+                LEFT JOIN heads h ON h.edition_id=? AND h.segment_id=s.segment_id
+                LEFT JOIN revisions v ON v.id=h.record_id
+                LEFT JOIN records hr ON hr.id=h.record_id
+                LEFT JOIN artifacts ha ON ha.hash=hr.artifact_ref
+                LEFT JOIN drafts d ON d.edition_id=? AND d.segment_id=s.segment_id
+                LEFT JOIN records mr ON mr.id=h.record_id||'_marks'
+                LEFT JOIN artifacts ma ON ma.hash=mr.artifact_ref
+                LEFT JOIN ready rd ON rd.edition_id=h.edition_id AND rd.segment_id=s.segment_id
+                LEFT JOIN events re ON re.event_id=rd.event_id
+                LEFT JOIN artifacts ra ON ra.hash=re.artifact_ref
+                LEFT JOIN settings f ON f.scope=s.text_version_id AND f.key='formatting:'||s.segment_id
+                WHERE s.text_version_id=? ORDER BY s.segment_id
+            """, (edition_id, edition_id, edition.text_version_id)).fetchall()
+            counts = dict.fromkeys(FILTERS, 0)
+            items = []
+            for row in rows:
+                source, target = row['source_text'], row['target_text']
+                if query:
+                    matched = ((scope in {'all', 'source'} and query in source)
+                               or (scope in {'all', 'target'} and query in target)
+                               or (scope in {'all', 'annotations'} and row['segment_id'] in note_matches))
+                    if not matched:
+                        continue
+                elif scope == 'annotations' and row['segment_id'] not in note_matches:
+                    continue
+                event = json.loads(row['ready_event']) if row['ready_event'] else {}
+                authority = bool(row['ready'] and row['head_id'] and row['ready_revision'] == row['revision']
+                    and row['ready_kind'] == 'ready.changed' and row['ready_edition'] == edition_id
+                    and event.get('actor') == 'local-user' and event.get('ready') is True
+                    and event.get('segment_id') == row['segment_id'] and event.get('revision') == row['revision']
+                    and event.get('pair_revision_ref') == row['head_ref'] and event.get('policy_snapshot_ref') == row['ready_policy'])
+                baseline = row['draft_policy'] if row['dirty'] else row['ready_policy'] if authority else row['head_policy']
+                policy_changed = outdated(baseline, source)
+                ready = authority and not row['dirty'] and not policy_changed
+                review = json.loads(row['ai_review']) if row['ai_review'] else None
+                flags = dict(untranslated=not bool(target.strip()), draft=bool(row['dirty']),
+                    alignment=bool(target.strip()) and not bool(row['aligned']),
+                    ai_findings=bool(row['translation_findings'] or review and (review['outcome'] != 'pass' or review['findings'])),
+                    policy_updates=policy_changed, not_ready=not ready, ready=ready)
+                for key, value in flags.items():
+                    counts[key] += int(value)
+                if status != 'all' and not flags[status]:
+                    continue
+                items.append({'segment_id': row['segment_id'], 'source_length': len(source), 'target_length': len(target),
+                    'type': row['type'], 'formatting': row['formatting'],
+                    'heading': (target or source)[:180] if row['formatting'].startswith('h') else '',
+                    'statuses': [key for key, value in flags.items() if value]})
+            return {'text_version_id': edition.text_version_id, 'total': len(rows), 'items': items, 'counts': counts,
+                    'query': query, 'scope': scope, 'status': status}
+
+    def unresolved(self, edition_id, after, direction, query='', scope='all', status='all'):
+        if direction not in {-1, 1} or after < 0:
+            fail('SCHEMA_INVALID', 'Choose the previous or next unresolved passage.')
+        result = self.index(edition_id, query, scope, status)
+        unresolved = [item for item in result['items'] if 'not_ready' in item['statuses']]
+        candidates = [item['segment_id'] for item in unresolved if (item['segment_id'] - after) * direction > 0]
+        return {'text_version_id': result['text_version_id'], 'segment_id': (min(candidates) if direction == 1 else max(candidates)) if candidates else None,
+                'remaining': len(unresolved), 'direction': direction}

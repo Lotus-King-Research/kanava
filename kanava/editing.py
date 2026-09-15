@@ -564,6 +564,7 @@ class Editor:
                     "target_tokens": [t.model_dump() for t in target_tokens(target_text, edition.target_language, self.w.character(db))],
                     "policy": policy, "ready": ready and not ready_outdated, "needs_policy_review": ready_outdated,
                     "proposals": proposals, "reviews": self._reviews(db, head["pair_revision_id"]) if head else [],
+                    "validation_findings": [d.model_dump() for d in self.r.load(db, head["validation_record_id"], ValidationRecord, "validation").diagnostics] if head else [],
                     "marks": draft["marks"] if draft else self._retained_marks(db, head),
                     "terminology_findings": self.p.checks(self.p.effective(db, edition), segment.source_text, target_text)}
 

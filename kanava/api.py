@@ -280,8 +280,13 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
             return {"rows": result, "total": total, "next_after": rows[-1][0] if len(rows) == limit else None}
 
     @app.get('/api/editions/{edition_id}/reading-index')
-    def reading_index(edition_id: str, query: str = '', scope: str = 'all'):
-        return services.reading.index(edition_id, query, scope)
+    def reading_index(edition_id: str, query: str = '', scope: str = 'all', status: str = 'all'):
+        return services.reading.index(edition_id, query, scope, status)
+
+    @app.get('/api/editions/{edition_id}/unresolved')
+    def unresolved_passage(edition_id: str, after: int = 0, direction: int = 1, query: str = '', scope: str = 'all', status: str = 'all'):
+        from .passages import Passages
+        return Passages(services).unresolved(edition_id, after, direction, query, scope, status)
 
     @app.post('/api/editions/{edition_id}/reading-window')
     def reading_window(edition_id: str, body: ReadingWindow):

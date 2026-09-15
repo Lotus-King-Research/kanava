@@ -4,7 +4,7 @@ import type {Edition, Mark, Row} from './types';
 
 type Layout = 'target' | 'target_phonetics' | 'target_phonetics_source' | 'source' | 'target_source';
 type Side = 'target' | 'source' | 'phonetic';
-type Item = {segment_id: number; source_length: number; target_length: number; type: 'verse' | 'prose'; formatting: string; heading: string};
+type Item = {segment_id: number; source_length: number; target_length: number; type: 'verse' | 'prose'; formatting: string; heading: string; statuses?: string[]};
 export type ViewUnit = {row?: Row; segment_id: number; source_text: string; target_text: string | null; target_marks: Mark[]; phonetic_text: string | null; type: string; formatting: string; ready: boolean; draft_ref: string | null; diagnostics: {code: string; message: string}[]};
 type Note = {segment_id: number | null; anchor_status: string};
 export type ReadingPosition = {text_version_id: string; segment_id: number; side: Side; offset: number; inset: number; layout: Layout};
@@ -45,7 +45,7 @@ export class TextViewport {
   private afterAppearance = () => this.reflow();
   private fontsLoaded = () => this.reflow();
   constructor(private scroll: HTMLElement, private edition: Edition, private libraryId: string,
-    private inspect: (id: number, pane: string) => Promise<void>, private edit: (position: ReadingPosition) => Promise<void>, private editor?: EditorAdapter) {}
+    private inspect: (id: number, pane: string) => Promise<void>, private edit: (position: ReadingPosition) => Promise<void>, private editor?: EditorAdapter, private refreshView?:()=>Promise<void>) {}
   get segmentId() { return this.position?.segment_id ?? this.index.items[0]?.segment_id ?? 1; }
   get count() { return this.index.items.length; }
   get total() { return this.index.total; }
@@ -53,9 +53,10 @@ export class TextViewport {
   private get key() { return `kanava-${this.mode}:${this.libraryId}:${this.editor?.dataPath ?? this.edition.translation_edition_id}`; }
   private endpoint(part: 'index' | 'window' | 'position') { return this.editor?.dataPath ? `${this.editor.dataPath}/${part}` : `/editions/${this.edition.translation_edition_id}/${part === 'index' ? 'reading' : this.mode}-${part}`; }
 
-  async mount(query = '') {
+  contains(id:number) { return this.indices.has(id); }
+  async mount(query = '', scope = 'all', status = 'all') {
     const [index, state] = await Promise.all([
-      api<Index>(`${this.endpoint('index')}?query=${encodeURIComponent(query)}`),
+      api<Index>(`${this.endpoint('index')}?query=${encodeURIComponent(query)}&scope=${encodeURIComponent(scope)}&status=${encodeURIComponent(status)}`),
       api<{position: ReadingPosition | null; version: number}>(this.endpoint('position')),
     ]);
     if (!this.alive) return; this.index = index; this.version = state.version;
@@ -242,6 +243,7 @@ export class TextViewport {
   }
   location() { return this.position; }
   refresh() {
+    if(this.refreshView)return this.refreshView();
     if (this.editor) return this.refreshMounted();
     this.position = this.capturePosition() ?? this.position; this.failed.clear();
     for (const [id, node] of this.mounted) if (!this.pinned(node)) { this.observer.unobserve(node); node.remove(); this.mounted.delete(id); }

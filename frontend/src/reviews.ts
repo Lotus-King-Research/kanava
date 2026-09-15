@@ -7,11 +7,15 @@ export function reviewPane(editionId: string, segmentId: number, initial: Segmen
   root.append(el('h3', '', 'Review & suggestions'), status, content);
   let signature = '', busy = false;
   const render = (state: SegmentState) => {
-    const next = JSON.stringify([state.head?.revision, state.reviews, state.proposals, state.terminology_findings]);
+    const next = JSON.stringify([state.head?.revision, state.head?.translation_issues, state.validation_findings, state.reviews, state.proposals, state.terminology_findings]);
     if (next === signature || busy || content.contains(document.activeElement)) return;
     signature = next; content.replaceChildren();
     if (state.head) content.append(el('p', 'eyebrow', `Accepted revision ${state.head.revision}`));
     if (!state.reviews.length) content.append(el('p', 'muted', 'No review recorded for this revision yet.'));
+    for(const issue of state.head?.translation_issues??[]){
+      const item=el('article','translation-uncertainty');item.append(el('h4','','Translation uncertainty'),el('p','finding',issue.note));content.append(item);
+    }
+    for(const finding of state.validation_findings??[])content.append(el('p','finding',finding.message));
     for (const review of state.reviews) {
       const item = el('article', 'review-result');
       item.append(el('h4', '', `${review.reviewer_kind === 'ai' ? 'AI' : 'Human'} review · ${review.outcome.replaceAll('_', ' ')}`));

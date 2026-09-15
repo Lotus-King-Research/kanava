@@ -94,3 +94,7 @@
 
 .word-adoption, .review-findings { border-top: 1px solid var(--border); padding-block: calc(var(--space)*2); }
 .word-grouping { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.passage-search { display:flex; flex-wrap:wrap; align-items:center; gap:var(--space); padding-block:var(--space); }
+.passage-search .text-search { flex:1; min-width:calc(var(--target-width)*.25); }
+.passage-search select { max-width:calc(var(--target-width)*.5); }

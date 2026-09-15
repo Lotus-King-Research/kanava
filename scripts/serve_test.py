@@ -16,7 +16,7 @@ from kanava.contracts import (
 from kanava.storage import identity, now
 
 
-def seed(services, title="Typography and editing fixture", operation_id="fixture-import"):
+def seed(services, title="Typography and editing fixture", operation_id="fixture-import", uncertainty=False):
     r = services.workspace.repo
     source = "བོད་ ཡིག།"
     project = services.projects.create(ProjectCreate(title=title, author="Browser acceptance fixture", text='\n\n'.join([source] * 4)), operation_id)
@@ -32,7 +32,7 @@ def seed(services, title="Typography and editing fixture", operation_id="fixture
         response = TranslationResponse.model_validate({"request_id": request.request_id, "text_version_id": version_id,
                     "target_segment_id": segment_id, "source_token_snapshot_id": request.source_token_snapshot_id,
                     "outputs": [{"translation_edition_id": e.translation_edition_id, "target_language": e.target_language,
-                                 "target_text": text, "translation_issues": [], "alignment": [
+                                 "target_text": text, "translation_issues": ([{"code": "ambiguous_reading", "source_token_ids": [1], "note": "Retained source uncertainty from the initial translation fixture."}] if uncertainty and segment_id == 1 else []), "alignment": [
                                      {"source_token_ids": [1, 3, 4], "target_spans": [{"start": 0, "end": len(text)}], "kind": "lexical", "reason": None,
                                       "transliteration_tag": None, "transliteration_profile_ref": None}]} for e in request.edition_targets]})
         with r.transaction() as db:
@@ -73,6 +73,10 @@ if __name__ == '__main__':
         @app.post('/__test/alignment/project')
         def create_alignment_fixture():
             return seed(app.state.services, identity('Alignment fixture '), identity('alignment-fixture_'))
+
+        @app.post('/__test/search/uncertain')
+        def create_uncertain_search_fixture():
+            return seed(app.state.services, identity('Uncertainty fixture '), identity('uncertainty-fixture_'), uncertainty=True)
 
         @app.post('/__test/source/project')
         def create_source_fixture():
