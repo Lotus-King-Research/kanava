@@ -69,6 +69,8 @@ test('live typography retains the logical scroll anchor and restores the editing
   await page.getByRole('button',{name:'Appearance',exact:true}).first().click();
   await page.getByLabel('Edit appearance for',{exact:true}).selectOption('project');
   await page.locator('.text-scroll').evaluate(node=>{node.scrollTop=1200;});
+  // Scrolling hydrates virtual rows asynchronously; measure the first visible text once mounted.
+  await page.waitForFunction(()=>{const node=document.querySelector('.text-scroll')!;const top=node.getBoundingClientRect().top;return [...node.querySelectorAll<HTMLElement>('.segment-row')].find(r=>r.getBoundingClientRect().bottom>top)?.querySelector('.source-text')?.firstChild;});
   // Retain the text anchor; changing glyph metrics can move its surrounding row box.
   const before=await page.locator('.text-scroll').evaluate(node=>{const top=node.getBoundingClientRect().top;const row=[...node.querySelectorAll<HTMLElement>('.segment-row')].find(r=>r.getBoundingClientRect().bottom>top)!;const source=row.querySelector('.source-text')!;const range=document.createRange();range.setStart(source.firstChild!,0);range.collapse(true);return{id:row.dataset.segment,top:range.getBoundingClientRect().top};});
   await change(page,'bo-size','37');

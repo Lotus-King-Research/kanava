@@ -144,6 +144,33 @@ if __name__ == '__main__':
                 db.execute("UPDATE jobs SET state='completed' WHERE id=?",(item['job_id'],))
             return result
 
+        @app.post('/__test/review/{edition_id}/{segment_id}')
+        def complete_review_fixture(edition_id: str, segment_id: int):
+            from kanava.contracts import ExecutionProfile, PairRevision, ReviewResponse
+            services = app.state.services
+            r = services.workspace.repo
+            with r.transaction() as db:
+                pair = PairRevision.model_validate(services.workspace.head(db, edition_id, segment_id))
+                draft = services.workspace.draft(db, edition_id, segment_id)
+                value = ReviewResponse.model_validate({'outcome': 'changes_requested', 'findings': [{
+                    'code': 'fixture_word_choice', 'note': 'Review the proposed wording in this retained fixture.',
+                    'source_token_ids': [1], 'target_spans': [{'start': 0, 'end': 7}], 'suggestion': 'Written Tibetan'}]})
+                request = ModelRequest(request_id=identity('fixture_request_'), operation='review', project_id=pair.project_id,
+                    text_version_id=pair.text_version_id, segment_id=segment_id,
+                    context_ref=r.artifact(db, {'pair': pair.model_dump(), 'target_base': {'draft_sequence': draft['sequence'] if draft else 0}}),
+                    instructions_ref=r.artifact(db, {'fixture': 'Synthetic review for browser tests; no model call'}),
+                    execution_profile_ref=r.artifact(db, ExecutionProfile()), response_schema_ref=r.artifact(db, ReviewResponse.model_json_schema()), created_at=now())
+                r.record(db, request.request_id, 'model_request', request)
+                ref = r.artifact(db, value)
+                execution = ExecutionRecord(attempt_id=identity('fixture_'), request_id=request.request_id, operation='review',
+                    transport='fixture', execution_profile_ref=request.execution_profile_ref, prompt_ref=request.context_ref,
+                    response_schema_ref=request.response_schema_ref, stdout_ref=ref, stderr_ref=r.artifact(db, b''), response_ref=ref,
+                    command=[], requested_model='fixture', requested_reasoning='fixture', effective_model=None, effective_reasoning=None,
+                    context_verified=True, context_evidence='Synthetic retained review; not live AI.', exit_code=0, status='completed', started_at=now(), completed_at=now())
+                execution_ref = r.record(db, execution.attempt_id, 'execution', execution)
+            return services.editor.review(pair.pair_revision_id, value, 'ai', execution_ref,
+                proposals=services.pipeline.review_proposals(pair, value, execution))
+
         @app.post('/__test/research/complete/{request_id}')
         def complete_research_fixture(request_id: str):
             services = app.state.services

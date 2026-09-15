@@ -1,0 +1,28 @@
+import {button, el} from './client';
+import type {SegmentState, Token} from './types';
+
+export function wordAdoption(state: SegmentState, adopt: () => Promise<void>) {
+  const preferred = state.preferred_source_tokens;
+  if (!preferred) return null;
+  const root = el('section', 'word-adoption');
+  const comparison = el('details');
+  comparison.append(el('summary', '', 'Compare word groupings'));
+  const words = (tokens: Token[]) => {
+    const line = el('p', 'word-grouping tibetan');
+    for (const token of tokens) {
+      const word = el('span', token.kind === 'whitespace' ? '' : 'source-word', token.text);
+      word.title = `Occurrence ${token.token_id} · ${token.start}–${token.end}`;
+      line.append(word);
+    }
+    return line;
+  };
+  comparison.append(el('h4', '', 'This edition'), words(state.source_tokens?.tokens ?? []),
+    el('h4', '', 'Preferred grouping'), words(preferred.tokens));
+  const apply = button('Adopt preferred grouping', async () => {
+    apply.disabled = true;
+    try { await adopt(); } finally { apply.disabled = false; }
+  }, 'quiet');
+  root.append(el('h3', '', 'Newer word grouping'), comparison,
+    el('p', 'muted', 'Adoption keeps your text and formatting, clears this draft’s mapping and queues a new suggestion. Review it before saving a revision.'), apply);
+  return root;
+}

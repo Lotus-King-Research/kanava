@@ -1123,6 +1123,16 @@ class SourceTokenCorrection(Model):
     reason: Annotated[str, Field(min_length=1)]
 
 
+class SourceTokenAdoption(Model):
+    operation_id: Identity
+    client_id: Identity
+    expected_sequence: Offset
+    expected_parent_revision: Offset
+    expected_source_snapshot_id: Identity | None
+    expected_preference_version: Offset
+    preferred_snapshot_id: Identity
+
+
 class AlignmentRepairInput(Model):
     operation_id: Identity
     expected_sequence: Offset

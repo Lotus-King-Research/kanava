@@ -28,8 +28,10 @@ test('local examples retain origins, pin notes, and search all translation versi
   await page.getByRole('button', {name: 'Find examples', exact: true}).click();
   await expect(page.getByText('LOCAL EXAMPLES · RETAINED SOURCES', {exact: true})).toBeVisible();
   await page.getByRole('button', {name: 'Pin as research note', exact: true}).click();
-  const annotations = await (await page.request.get(`/api/projects/${project.project_id}/annotations`)).json();
-  expect(annotations.find((n: {research_result_id?: string}) => n.research_result_id)?.anchor_text).toBe('བོད་');
+  await expect.poll(async()=>{
+    const annotations = await (await page.request.get(`/api/projects/${project.project_id}/annotations`)).json();
+    return annotations.find((n: {research_result_id?: string}) => n.research_result_id)?.anchor_text;
+  }).toBe('བོད་');
   await page.getByLabel('Research mode').selectOption('memory');
   await page.getByLabel('Edition filter',{exact:true}).selectOption({label:'Current edition'});
   await page.getByRole('button',{name:'Search',exact:true}).click();

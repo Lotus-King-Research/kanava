@@ -1,0 +1,53 @@
+import {api, button, el} from './client';
+import type {SegmentState} from './types';
+
+export function reviewPane(editionId: string, segmentId: number, initial: SegmentState,
+  decide: (id: string, decision: 'accept' | 'decline') => Promise<void>) {
+  const root = el('section', 'review-findings'), status = el('p', 'muted'), content = el('div');
+  root.append(el('h3', '', 'Review & suggestions'), status, content);
+  let signature = '', busy = false;
+  const render = (state: SegmentState) => {
+    const next = JSON.stringify([state.head?.revision, state.reviews, state.proposals, state.terminology_findings]);
+    if (next === signature || busy || content.contains(document.activeElement)) return;
+    signature = next; content.replaceChildren();
+    if (state.head) content.append(el('p', 'eyebrow', `Accepted revision ${state.head.revision}`));
+    if (!state.reviews.length) content.append(el('p', 'muted', 'No review recorded for this revision yet.'));
+    for (const review of state.reviews) {
+      const item = el('article', 'review-result');
+      item.append(el('h4', '', `${review.reviewer_kind === 'ai' ? 'AI' : 'Human'} review · ${review.outcome.replaceAll('_', ' ')}`));
+      for (const finding of review.findings) item.append(el('p', 'finding', finding.note));
+      content.append(item);
+    }
+    for (const finding of state.terminology_findings) content.append(el('p', 'finding', finding.message));
+    for (const proposal of state.proposals) {
+      const card = el('article', 'suggestion'); card.dataset.proposalId = proposal.proposal_id;
+      card.append(el('p', 'eyebrow', proposal.state), el('p', '', proposal.reason), el('small', 'muted', 'BEFORE'),
+        el('div', 'before translation-preview', proposal.old_text || 'Insertion'), el('small', 'muted', 'AFTER'),
+        el('div', 'after translation-preview', proposal.new_text || 'Deletion'));
+      const apply = (decision: 'accept' | 'decline') => button(decision === 'accept' ? 'Accept' : 'Decline', async () => {
+        if (busy) return; busy = true;
+        const buttons = card.querySelectorAll('button'); buttons.forEach(b => b.disabled = true);
+        try { await decide(proposal.proposal_id, decision); }
+        finally { busy = false; buttons.forEach(b => b.disabled = false); }
+        // An explicit decision may replace its own focused controls.
+        if (root.isConnected) { if (card.contains(document.activeElement)) (document.activeElement as HTMLElement)?.blur(); await refresh(); }
+      }, decision === 'accept' ? 'primary' : 'quiet');
+      if (proposal.state === 'pending') card.append(apply('accept'), apply('decline'));
+      if (proposal.state === 'conflicted') card.append(el('p', 'finding', 'The target changed. Request a fresh suggestion.'), apply('decline'));
+      content.append(card);
+    }
+  };
+  const refresh = async () => {
+    const state = await api<SegmentState>(`/editions/${editionId}/segments/${segmentId}`);
+    if (!root.isConnected) return;
+    status.textContent = ''; render(state);
+  };
+  const poll = async () => {
+    if (!root.isConnected) return;
+    if (!root.closest('[hidden], [inert]')) {
+      try { await refresh(); } catch (error) { status.textContent = (error as Error).message; }
+    }
+    if (root.isConnected) setTimeout(() => void poll(), 2000);
+  };
+  render(initial); setTimeout(() => void poll(), 0); return root;
+}

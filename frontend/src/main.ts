@@ -1,5 +1,7 @@
 import {clearAlignmentHighlight, highlightAlignment} from './alignment_selection';
 import {alignmentProposals} from './alignment_proposals';
+import {reviewPane} from './reviews';
+import {wordAdoption} from './word_adoption';
 import {wordBoundaries} from './token_boundaries';
 import './style.css';
 import {Appearance} from './appearance';
@@ -95,7 +97,15 @@ class Workbench {
     const actions = el('div', 'header-actions'); actions.append(button('Glossary', () => this.openPanel('glossary'), 'quiet'), button('Guidelines', () => this.openPanel('guidelines'), 'quiet'), button('Appearance', () => this.openPanel('appearance'), 'quiet'), button('Processing', () => this.openPanel('processing'), 'quiet'), button('Publish', () => new Publications(project, edition, () => this.flush(true), this.appearance).open(), 'primary'));
     const line = el('div', 'title-line'); line.append(title, actions);
     const tools = el('div', 'document-toolbar'); const editionMenu = select(project.editions.map(e => ({label: `${e.name} · ${e.target_language}`, value: e.translation_edition_id})), edition.translation_edition_id);
-    editionMenu.setAttribute('aria-label', 'Translation edition'); editionMenu.onchange = () => void (async () => { await this.flush(); this.edition = project.editions.find(e => e.translation_edition_id === editionMenu.value)!; this.active = null; this.activeState = null; this.rememberView(); this.renderHeader(); await this.loadRows(); })().catch(report);
+    editionMenu.setAttribute('aria-label', 'Translation edition'); editionMenu.onchange = () => {
+      const selected = editionMenu.value;
+      const outgoing = [...this.scroll.querySelectorAll<HTMLElement>('[contenteditable="true"]')];
+      editionMenu.disabled = true; this.scroll.inert = true; outgoing.forEach(node => node.contentEditable = 'false');
+      void (async () => {
+        try { await this.flush(); this.edition = project.editions.find(e => e.translation_edition_id === selected)!; this.active = null; this.activeState = null; this.rememberView(); this.renderHeader(); if(!this.inspector.hidden)await this.renderPanel(); await this.loadRows(); }
+        finally { this.scroll.inert = false; editionMenu.disabled = false; outgoing.filter(node => node.isConnected).forEach(node => node.contentEditable = 'true'); }
+      })().catch(report);
+    };
     const source = project.source_editions.find(s => s.source_edition_id === edition.source_edition_id)!;
     tools.append(editionMenu, button('+ Edition', () => this.editionDialog(), 'quiet'), el('span', 'toolbar-separator'), button(source.name, () => this.sourceDialog(), 'quiet source-switch'), el('span', 'spacer'), button(this.view === 'editor' ? 'Reader' : 'Editor', () => this.switchView(this.view === 'editor' ? 'reader' : 'editor'), 'quiet'), button('Research', async () => { if (this.selectionSegment && this.selectionEdition === this.edition?.translation_edition_id) await this.activate(this.selectionSegment); await this.openPanel('research'); }, 'quiet'), button('Notes', () => this.openPanel('notes'), 'quiet'));
     this.formattingMenu = select([{value:'body',label:'Paragraph'}, ...[1,2,3,4,5].map(rank => ({value:'h'+rank,label:'Heading '+rank})), {value:'citation',label:'Citation'},{value:'colophon',label:'Colophon'}], this.activeState?.formatting ?? 'body'); this.formattingMenu.disabled = !this.activeState; this.formattingMenu.setAttribute('aria-label', 'Passage style'); this.formattingMenu.onchange = () => void this.changeFormatting(this.formattingMenu.value).catch(report); tools.append(this.formattingMenu);
@@ -150,6 +160,7 @@ class Workbench {
     clearAlignmentHighlight();
     if (!this.edition) return; await this.flush(); const sequence = ++this.loadSequence;
     this.viewport?.dispose(); this.viewport = null; this.sessions.clear(); this.phonetics.clear();
+    this.scroll.replaceChildren(el('p', 'muted', 'Loading text…'));
     this.recoveries = await pendingDrafts(); if (sequence !== this.loadSequence) return;
     const viewport = new TextViewport(this.scroll, this.edition, this.appearance.libraryId,
       async (id, pane) => { await this.activate(id); if (pane) await this.openPanel(pane); },
@@ -183,7 +194,7 @@ class Workbench {
         target.addEventListener('kanava:undo', event => void this.undoEdition((event as CustomEvent<boolean>).detail).catch(report));
         target.addEventListener('kanava:next-passage', () => void this.moveEditor(row.segment.segment_id, 1).catch(report));
         target.addEventListener('keydown', event => this.editorKey(event, row.segment.segment_id));
-        target.addEventListener('focus', () => void this.activate(row.segment.segment_id).catch(report));
+        target.addEventListener('focus', () => { if(this.active!==row.segment.segment_id||!this.activeState)void this.activate(row.segment.segment_id).catch(report); });
         const actions = el('div', 'row-actions'); const ready = button(unit.ready ? 'Reopen review' : 'Mark Ready', () => this.markReady(row.segment.segment_id), 'quiet ready-action'); const map = button('Alignment', async () => { await this.activate(row.segment.segment_id); await this.openPanel('alignment'); }, 'quiet'); actions.append(status, el('span', 'spacer'), button('Previous', () => this.moveEditor(row.segment.segment_id, -1), 'quiet'), button('Next', () => this.moveEditor(row.segment.segment_id, 1), 'quiet'), map, ready);
         const conflict = button('Resolve save conflict', async () => {
           if (session.failed) { await session.flush(); conflict.hidden = !session.failed && !session.conflicted; return; }
@@ -298,7 +309,17 @@ class Workbench {
     const sourceIds = new Set<number>(), targetIds = new Set<number>(); let groups: Alignment[] = structuredClone(state.draft ? state.draft.alignment ?? [] : state.head?.alignment ?? []);
     const saveDraft=async()=>{const session=await this.editableSession(id,eid);await session.flush();if(session.conflicted)throw new Error('Resolve the draft conflict before changing its mapping.');if(readText(session.node)!==(state.draft?.text??state.head?.target_text??'')||session.sourceSnapshot!==(state.source_tokens?.token_snapshot_id??null)&&session.sourceSnapshot!==null)throw new Error('The text or word grouping changed. Reopen Alignment before saving.');if(!state.source_tokens)throw new Error('Define the source word grouping before linking tokens.');session.setAlignment(groups,state.source_tokens.token_snapshot_id);await session.flush();clearAlignmentHighlight();};
     if(this.selected&&this.selectionSegment===id&&this.selectionEdition===eid&&this.selectionBase===(this.selectedSide==='source'?state.segment.source_text:state.draft?.text??state.head?.target_text??'')){const tokens=this.selectedSide==='source'?state.source_tokens?.tokens??[]:state.target_tokens,chosen=this.selectedSide==='source'?sourceIds:targetIds;for(const token of tokens)if(token.kind!=='whitespace'&&token.start<this.selected.end&&token.end>this.selected.start)chosen.add(token.token_id);for(const group of groups)if((this.selectedSide==='source'?group.source_token_ids:group.target_token_ids).some(t=>chosen.has(t)))for(const token of this.selectedSide==='source'?group.target_token_ids:group.source_token_ids)(this.selectedSide==='source'?targetIds:sourceIds).add(token);}
-    if(state.preferred_source_snapshot_id&&state.source_tokens?.token_snapshot_id!==state.preferred_source_snapshot_id)this.inspectorBody.append(el('p','finding','A newer source word grouping exists. This translation retains the grouping shown here.'));
+    const adoption=wordAdoption(state,async()=>{
+      const session=await this.editableSession(id,eid);await session.flush();
+      if(session.conflicted)throw new Error('Resolve the draft conflict before adopting word groupings.');
+      if(this.edition?.translation_edition_id!==eid||this.sessions.get(id)!==session)throw new Error('The edition changed. Reopen Alignment to adopt its word grouping.');
+      const result=await api<{draft:Draft}>(`/editions/${eid}/segments/${id}/source-tokens/adopt`,'POST',{
+        operation_id:operation(),client_id:clientId,expected_sequence:state.draft?.sequence??0,expected_parent_revision:state.head?.revision??0,
+        expected_source_snapshot_id:state.source_tokens?.token_snapshot_id??null,expected_preference_version:state.source_token_preference_version,
+        preferred_snapshot_id:state.preferred_source_snapshot_id});
+      if(this.edition?.translation_edition_id===eid&&this.sessions.get(id)===session){session.replace(result.draft);if(this.active===id)await this.activate(id);}
+      notify('Word grouping adopted. Review the proposed mapping before saving a revision.');
+    });if(adoption)this.inspectorBody.append(adoption);
     this.inspectorBody.append(button('Edit KVP phonetics', () => this.openPanel('phonetics'), 'quiet'), el('p', 'muted', 'Select Tibetan and translation tokens, then link them. Every occurrence needs one relationship.'), button('Revision history', () => this.openPanel('history'), 'quiet'));
     const banks = el('div', 'token-banks'); const relationships = el('div', 'relationships');
     const renderTokens = (tokens: Token[], chosen: Set<number>, label: string, tibetan: boolean) => { const section = el('section'); section.append(el('h3', 'eyebrow', label)); const bank = el('div', 'token-bank' + (tibetan ? ' tibetan' : ''));
@@ -315,12 +336,16 @@ class Workbench {
     });
     this.inspectorBody.append(proposals);
     this.inspectorBody.append(banks, field('Relationship', kind), field('Explanation', reason),tagField,link,relationships,save); renderGroups();
-    for (const finding of state.terminology_findings) this.inspectorBody.append(el('p', 'finding', finding.message));
-    this.suggestions(state, this.inspectorBody);
-  }
-  private suggestions(state: SegmentState, container: HTMLElement) {
-    for (const proposal of state.proposals) { const card = el('article', 'suggestion'); card.append(el('p', 'eyebrow', proposal.state), el('p', '', proposal.reason), el('small', 'muted', 'BEFORE'), el('div', 'before translation-preview', proposal.old_text || 'Insertion'), el('small', 'muted', 'AFTER'), el('div', 'after translation-preview', proposal.new_text || 'Deletion'));
-      if (['pending', 'conflicted'].includes(proposal.state)) { const actions = el('div', 'panel-actions'); actions.append(button('Accept', async () => { const session = await this.editableSession(state.segment.segment_id, this.edition!.translation_edition_id); await session.flush(); const result = await api<{draft: Draft}>('/proposals/decide', 'POST', {operation_id: operation(), client_id: clientId, proposal_ids: [proposal.proposal_id], decision: 'accept'}); session.replace(result.draft); await this.activate(state.segment.segment_id); }, 'primary'), button('Decline', async () => { await api('/proposals/decide', 'POST', {operation_id: operation(), client_id: clientId, proposal_ids: [proposal.proposal_id], decision: 'decline'}); await this.activate(state.segment.segment_id); }, 'quiet')); card.append(actions); } container.append(card); }
+    this.inspectorBody.append(reviewPane(eid,id,state,async(proposalId,decision)=>{
+      let session:DraftSession|undefined;
+      if(decision==='accept'){
+        session=await this.editableSession(id,eid);await session.flush();
+        if(session.conflicted)throw new Error('Resolve the draft conflict before accepting a suggestion.');
+        if(this.edition?.translation_edition_id!==eid||this.sessions.get(id)!==session)throw new Error('The edition changed. Reopen this suggestion in its original edition.');
+      }
+      const result=await api<{draft:Draft|null}>('/proposals/decide','POST',{operation_id:operation(),client_id:clientId,proposal_ids:[proposalId],decision});
+      if(result.draft&&session&&this.edition?.translation_edition_id===eid&&this.sessions.get(id)===session){session.replace(result.draft);if(this.active===id)await this.activate(id);}
+    }));
   }
   private async markReady(id: number) {
     if (!this.edition) return; await this.flush(); await this.activate(id); const state = this.activeState!, eid = this.edition.translation_edition_id; if (!state.head) throw new Error('Accept an aligned translation revision before marking Ready.');

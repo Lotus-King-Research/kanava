@@ -62,6 +62,7 @@ from .contracts import (
     SourceDraftSave,
     SourceEdition,
     SourceEditionRename,
+    SourceTokenAdoption,
     SourceTokenCorrection,
 )
 from .dictionaries import MAX_DOWNLOAD, Dictionaries
@@ -313,6 +314,10 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     @app.post('/api/editions/{edition_id}/segments/{segment_id}/source-tokens')
     def correct_source_tokens(edition_id: str, segment_id: int, body: SourceTokenCorrection):
         return services.editor.correct_source_tokens(edition_id, segment_id, body)
+
+    @app.post('/api/editions/{edition_id}/segments/{segment_id}/source-tokens/adopt')
+    def adopt_source_tokens(edition_id: str, segment_id: int, body: SourceTokenAdoption):
+        return services.editor.adopt_source_tokens(edition_id, segment_id, body)
 
     @app.put("/api/editions/{edition_id}/segments/{segment_id}/draft")
     def save_draft(edition_id: str, segment_id: int, body: DraftSave):

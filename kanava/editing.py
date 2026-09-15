@@ -17,6 +17,7 @@ from .contracts import (
     ReadyInput,
     ReviewEvent,
     ReviewResponse,
+    SourceTokenAdoption,
     SourceTokenCorrection,
     Token,
     TokenSnapshot,
@@ -195,6 +196,44 @@ class Editor:
             self.w.audit(db, edition.text_version_id, 'source.tokens.corrected', {'segment_id': segment_id,
                 'snapshot_id': snapshot.token_snapshot_id, 'previous_snapshot_id': snapshot_id, 'reason': request.reason})
             value = {'draft': result.model_dump(), 'source_tokens': snapshot.model_dump(), 'preference_version': new_preference_version}
+            self.r.finish_operation(db, request.operation_id, payload, value)
+            return value
+
+    def adopt_source_tokens(self, edition_id: str, segment_id: int, request: SourceTokenAdoption):
+        payload = {'edition_id': edition_id, 'segment_id': segment_id, 'request': request.model_dump()}
+        with self.r.transaction() as db:
+            prior = self.r.operation(db, request.operation_id, payload)
+            if prior is not None:
+                return prior
+            edition = self.w.edition(db, edition_id)
+            segment = self.w.segment(db, edition.text_version_id, segment_id)
+            draft, head = self.w.draft(db, edition_id, segment_id), self.w.head(db, edition_id, segment_id)
+            sequence, revision = draft['sequence'] if draft else 0, head['revision'] if head else 0
+            if (sequence, revision) != (request.expected_sequence, request.expected_parent_revision):
+                fail('DRAFT_CONFLICT', 'The translation changed. Compare its word groupings again before adopting.', 409)
+            preferred = self.w.latest_source_snapshot(db, edition.text_version_id, segment_id)
+            snapshot_id = draft['source_token_snapshot_id'] if draft else head['source_token_snapshot_id'] if head else None
+            shown_id = snapshot_id or (preferred.token_snapshot_id if preferred else None)
+            _, preference_version = self.r.setting(db, edition.text_version_id, f'source_tokens:{segment_id}', None)
+            if (shown_id != request.expected_source_snapshot_id or preference_version != request.expected_preference_version
+                    or not preferred or preferred.token_snapshot_id != request.preferred_snapshot_id):
+                fail('TOKEN_SNAPSHOT_CONFLICT', 'The preferred word grouping changed. Reopen Alignment to compare it again.', 409)
+            if snapshot_id == preferred.token_snapshot_id:
+                fail('TOKEN_SNAPSHOT_INVALID', 'This translation already uses the preferred word grouping.')
+            validate_tokens(segment.source_text, preferred.tokens, self.w.character(db, preferred.character_profile_ref))
+            provenance = self.r.artifact(db, {'schema_version': 1, 'kind': 'source_token_adoption', 'actor': 'local-user',
+                'operation_id': request.operation_id, 'translation_edition_id': edition_id,
+                'previous_snapshot_ref': self.r.reference(db, snapshot_id) if snapshot_id else None,
+                'adopted_snapshot_ref': self.r.reference(db, preferred.token_snapshot_id),
+                'preference_version': preference_version, 'expected_sequence': sequence, 'expected_parent_revision': revision})
+            result = self._save(db, edition_id, segment_id, DraftSave(client_id=request.client_id,
+                operation_id=request.operation_id, expected_sequence=sequence, expected_parent_revision=revision,
+                text=draft['text'] if draft else head['target_text'] if head else '',
+                marks=draft['marks'] if draft else self._retained_marks(db, head),
+                source_token_snapshot_id=preferred.token_snapshot_id, alignment=None, origin='human', provenance_ref=provenance))
+            self.w.audit(db, edition_id, 'source.tokens.adopted', {'segment_id': segment_id,
+                'snapshot_id': preferred.token_snapshot_id, 'previous_snapshot_id': snapshot_id})
+            value = {'draft': result.model_dump(), 'source_tokens': preferred.model_dump(), 'preference_version': preference_version}
             self.r.finish_operation(db, request.operation_id, payload, value)
             return value
 
@@ -519,6 +558,7 @@ class Editor:
             return {"segment": segment.model_dump(), "formatting": formatting["formatting"], "formatting_revision": formatting_revision,
                     "source_token_preference_version": preference_version,
                     "preferred_source_snapshot_id": preferred.token_snapshot_id if preferred else None,
+                    "preferred_source_tokens": preferred.model_dump() if preferred and (not source or preferred.token_snapshot_id != source.token_snapshot_id) else None,
                     "transliteration_profile_ref": self.w.kvp_ref,
                     "head": head, "draft": draft, "source_tokens": source.model_dump() if source else None,
                     "target_tokens": [t.model_dump() for t in target_tokens(target_text, edition.target_language, self.w.character(db))],
