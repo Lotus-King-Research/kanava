@@ -1,0 +1,89 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "source_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Source Id",
+      "type": "string"
+    },
+    "name": {
+      "title": "Name",
+      "type": "string"
+    },
+    "scope": {
+      "enum": [
+        "global",
+        "project",
+        "edition"
+      ],
+      "title": "Scope",
+      "type": "string"
+    },
+    "scope_id": {
+      "anyOf": [
+        {
+          "maxLength": 160,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Scope Id"
+    },
+    "policy_id": {
+      "anyOf": [
+        {
+          "maxLength": 160,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Policy Id"
+    },
+    "language": {
+      "default": "en",
+      "maxLength": 63,
+      "pattern": "^[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*$",
+      "title": "Language",
+      "type": "string"
+    },
+    "mapping": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Mapping",
+      "type": "object"
+    },
+    "duplicates": {
+      "default": "keep",
+      "enum": [
+        "keep",
+        "skip_identical",
+        "reject"
+      ],
+      "title": "Duplicates",
+      "type": "string"
+    },
+    "include_guidelines": {
+      "default": false,
+      "title": "Include Guidelines",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "source_id",
+    "name",
+    "scope",
+    "mapping"
+  ],
+  "title": "PolicyImportMapping",
+  "type": "object"
+}

@@ -17,6 +17,7 @@ BASELINE = "Preserve the source's meaning, qualifications, negation and uncertai
 class Policies:
     def __init__(self, workspace: Workspace):
         self.w, self.r = workspace, workspace.repo
+        self.on_changed = None
 
     def save(self, policy_id: str, request: PolicyInput, operation_id: str) -> dict:
         payload = {"policy_id": policy_id, "request": request.model_dump()}
@@ -46,9 +47,12 @@ class Policies:
             old, _ = self.r.entity(db, policy_id, kind="policy")
             if (old["scope"], old["scope_id"]) != (request.scope, request.scope_id):
                 fail("POLICY_CONFLICT", "A collection's scope is fixed; copy it to create another scope.")
+        before = self.review_context(db, request.scope, request.scope_id) if self.on_changed else {}
         record = {"schema_version": 1, "policy_id": policy_id, **request.model_dump(exclude={"expected_revision"}),
                   "revision": request.expected_revision + 1, "updated_at": now()}
         revision = self.r.put_entity(db, policy_id, "policy", record, request.expected_revision, project_id)
+        if self.on_changed:
+            self.on_changed(db, before)
         return {"policy": record, "entity_version": revision}
 
     def _revision(self, db, policy_id, revision):
@@ -118,10 +122,24 @@ class Policies:
                     policy, _ = self.r.entity(db, policy_id, kind="policy")
                     if policy['scope'] != 'global':
                         fail("POLICY_CONFLICT", "Only library collections can be selected for sharing.")
+            before = self.review_context(db, "project", project_id) if self.on_changed else {}
             version = self.r.save_setting(db, project_id, "shared_policies", collection_ids, expected_version)
+            if self.on_changed:
+                self.on_changed(db, before)
             result = {"selection": collection_ids, "selection_version": version}
             self.r.finish_operation(db, operation_id, payload, result)
             return result
+
+    def review_context(self, db, scope, scope_id):
+        result = {}
+        for row in db.execute('SELECT DISTINCT edition_id FROM heads'):
+            edition = self.w.edition(db, row[0])
+            if scope == 'project' and scope_id != edition.project_id:
+                continue
+            if scope == 'edition' and scope_id != edition.translation_edition_id:
+                continue
+            result[row[0]] = self.effective(db, edition)
+        return result
 
     def context(self, edition_id):
         with self.r.connection() as db:
@@ -154,10 +172,13 @@ class Policies:
                     "language": edition['target_language'], "text_version_id": edition['text_version_id']})
             return {"policy_id": policy_id, "active": policy['active'], "editions": items}
 
-    def effective(self, db, edition: TranslationEdition) -> dict:
+    def effective(self, db, edition: TranslationEdition, override: dict | None = None) -> dict:
         selection, _ = self.r.setting(db, edition.project_id, "shared_policies", None)
         collections = []
-        for item in self.r.entities(db, "policy"):
+        available = self.r.entities(db, "policy")
+        if override is not None:
+            available = [p for p in available if p["policy_id"] != override["policy_id"]] + [dict(override)]
+        for item in available:
             if not item["active"]:
                 continue
             scope = item["scope"]

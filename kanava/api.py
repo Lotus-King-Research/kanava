@@ -41,6 +41,9 @@ from .contracts import (
     MemoryReuse,
     PhoneticEdit,
     PhoneticException,
+    PolicyImportAccept,
+    PolicyImportInput,
+    PolicyImportMapping,
     PolicyInput,
     PolicyRestore,
     ProcessInput,
@@ -74,6 +77,7 @@ from .errors import KanavaError, fail
 from .memory import Memory
 from .pipeline import Pipeline
 from .policies import Policies
+from .policy_imports import PolicyImports
 from .projects import Projects
 from .publications import Publications
 from .reading import Reading
@@ -91,6 +95,7 @@ class Services:
         self.projects = Projects(self.workspace)
         self.source_editing = SourceEditing(self.projects)
         self.policies = Policies(self.workspace)
+        self.policy_imports = PolicyImports(self)
         self.translations = Translations(self.workspace, self.policies)
         self.editor = Editor(self.workspace, self.policies, self.translations)
         self.annotations = Annotations(self.workspace)
@@ -103,6 +108,7 @@ class Services:
         self.editor.on_saved = self.realignment.on_saved
         self.projects.on_tokenized = self.realignment.on_tokenized
         self.editor.on_committed = self.pipeline.queue_review
+        self.policies.on_changed = self.pipeline.policy_changed
         self.phonetics = self.pipeline.phonetics
         self.backups = Backups(self.workspace)
         self.appearance = AppearanceSettings(self.workspace)
@@ -366,6 +372,28 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     def alignment_decide(request_id: str, body: AlignmentDecision):
         return services.realignment.decide(request_id, body)
 
+    @app.post("/api/policy-imports/sources")
+    def inspect_policy_import(body: PolicyImportInput, x_operation_id: str = Header()):
+        return services.policy_imports.inspect(body, x_operation_id)
+
+    @app.post("/api/policy-imports/previews")
+    def preview_policy_import(body: PolicyImportMapping, x_operation_id: str = Header()):
+        return services.policy_imports.preview(body, x_operation_id)
+
+    @app.get("/api/policy-imports/previews/{preview_id}/rows")
+    def policy_import_rows(preview_id: str, after: int = 0, limit: int = 50):
+        return services.policy_imports.rows(preview_id, after, limit)
+
+    @app.get("/api/policy-imports/previews/{preview_id}/report")
+    def policy_import_report(preview_id: str):
+        document = services.policy_imports.report(preview_id)
+        return Response(json.dumps(document, ensure_ascii=False, indent=2), media_type="application/json",
+                        headers={"Content-Disposition": 'attachment; filename="kanava-import-report.json"'})
+
+    @app.post("/api/policy-imports/previews/{preview_id}/accept")
+    def accept_policy_import(preview_id: str, body: PolicyImportAccept, x_operation_id: str = Header()):
+        return services.policy_imports.accept(preview_id, body.acknowledge_findings, x_operation_id)
+
     @app.get("/api/policies")
     def policies():
         return services.policies.list()
@@ -489,7 +517,10 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
                 fail("SCHEMA_INVALID", "Appearance preferences must be an object.")
             return services.appearance.save(AppearanceSave(project_id=None if scope == "global" else scope, layer="global" if scope == "global" else "project", expected_version=body.expected_version, data=data))
         with r.transaction() as db:
+            before = services.policies.review_context(db, "project", scope) if key == "shared_policies" else {}
             version = r.save_setting(db, scope, key, data, body.expected_version)
+            if key == "shared_policies":
+                services.pipeline.policy_changed(db, before)
             return {"data": data, "version": version}
 
     @app.get("/api/projects/{project_id}/jobs")

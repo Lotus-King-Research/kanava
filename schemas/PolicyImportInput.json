@@ -1,0 +1,29 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "text": {
+      "title": "Text",
+      "type": "string"
+    },
+    "format": {
+      "enum": [
+        "csv",
+        "tsv",
+        "json"
+      ],
+      "title": "Format",
+      "type": "string"
+    },
+    "filename": {
+      "default": "Pasted glossary",
+      "title": "Filename",
+      "type": "string"
+    }
+  },
+  "required": [
+    "text",
+    "format"
+  ],
+  "title": "PolicyImportInput",
+  "type": "object"
+}

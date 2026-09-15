@@ -119,6 +119,19 @@
       "title": "Rubric Profile Ref",
       "type": "string"
     },
+    "policy_snapshot_ref": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Policy Snapshot Ref"
+    },
     "outcome": {
       "enum": [
         "pass",

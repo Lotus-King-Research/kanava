@@ -1,0 +1,201 @@
+import json
+
+import pytest
+from test_pipeline import FixtureCli
+from test_research_memory import library as library
+
+from kanava.api import Services
+from kanava.contracts import DraftSave, GlossaryEntry, PolicyInput, ReadyInput
+from kanava.integrity import digest, json_bytes
+from kanava.pipeline import Pipeline
+from kanava.storage import identity
+
+
+def jobs(s):
+    with s.workspace.repo.connection() as db:
+        return [dict(row) for row in db.execute("SELECT * FROM jobs WHERE kind='review' ORDER BY rowid")]
+
+
+def policy(s, project, revision=0, style="Use concise English.", entries=None):
+    return s.policies.save(
+        "instructions",
+        PolicyInput(
+            name="Translation instructions",
+            scope="project",
+            scope_id=project["project"]["project_id"],
+            expected_revision=revision,
+            guidelines={"style": style},
+            entries=entries or [],
+        ),
+        identity(),
+    )["policy"]
+
+
+def test_policy_change_reviews_current_instructions_without_changing_accepted_text_or_ready(library):
+    s, project, eid, pair = library
+    s.editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), "ready")
+    policy(s, project)
+    assert len(jobs(s)) == 1 and jobs(s)[0]["state"] == "queued"
+    payload = json.loads(jobs(s)[0]["payload"])
+    assert (
+        payload["pair_revision_id"] == pair["pair_revision_id"]
+        and payload["policy_snapshot_ref"] != pair["policy_snapshot_ref"]
+    )
+    assert not s.editor.state(eid, 1)["ready"]
+    fixture = FixtureCli(s)
+    assert Pipeline(s, fixture).run_next()
+    context = fixture.calls[0][1]["context"]
+    assert context["pair"] == pair and context["whole_source"]["source_text"] == "བོད་ ཡིག།\n\nཆོས།"
+    assert context["policy"]["guidelines"][0]["sections"]["style"] == "Use concise English."
+    state = s.editor.state(eid, 1)
+    assert state["head"] == pair and state["draft"] is None and not state["ready"]
+    assert (
+        state["reviews"][-1]["policy_snapshot_ref"] == payload["policy_snapshot_ref"]
+        and not state["reviews"][-1]["policy_outdated"]
+    )
+    assert state["proposals"][-1]["policy_snapshot_ref"] == payload["policy_snapshot_ref"]
+    with s.workspace.repo.connection() as db:
+        assert (
+            db.execute("SELECT count(*) FROM ready WHERE ready=1").fetchone()[0] == 1
+        )  # Historical evidence remains.
+
+
+def test_unrelated_term_and_metadata_changes_do_not_queue_reviews(library):
+    s, project, _, _ = library
+    term = GlossaryEntry(entry_id="term", headword="unrelated-source-term", preferred="Other")
+    policy(s, project, style="", entries=[term])
+    assert jobs(s) == []
+    term.headword = "བོད་"
+    policy(s, project, revision=1, style="", entries=[term])
+    assert len(jobs(s)) == 1
+    policy(s, project, revision=2, style="", entries=[term])
+    assert len(jobs(s)) == 1
+
+
+def test_new_policy_coalesces_unstarted_reviews_and_retains_running_inputs(library):
+    s, project, eid, _ = library
+    policy(s, project, style="First instructions.")
+    first = jobs(s)[0]
+    policy(s, project, revision=1, style="Second instructions.")
+    assert (
+        jobs(s)[0]["state"] == "cancelled" and json.loads(jobs(s)[0]["error"])["code"] == "POLICY_SUPERSEDED"
+    )
+    fixture = FixtureCli(s)
+
+    def update(operation):
+        if operation == "review":
+            policy(s, project, revision=2, style="Third instructions.")
+
+    fixture.during_call = update
+    assert Pipeline(s, fixture).run_next()
+    state = s.editor.state(eid, 1)
+    assert state["reviews"][-1]["policy_outdated"] and state["proposals"][-1]["policy_outdated"]
+    assert (
+        fixture.calls[0][1]["context"]["policy"]["guidelines"][0]["sections"]["style"]
+        == "Second instructions."
+    )
+    assert [job["state"] for job in jobs(s)] == ["cancelled", "completed", "queued"]
+    fixture.during_call = None
+    assert Pipeline(s, fixture).run_next()
+    assert not s.editor.state(eid, 1)["reviews"][-1]["policy_outdated"]
+    assert jobs(s)[0]["id"] == first["id"]
+
+
+def test_restoring_reviewed_instructions_reuses_review_and_cancels_obsolete_queue(library):
+    s, project, _, _ = library
+    policy(s, project, style="Reviewed instructions.")
+    fixture = FixtureCli(s)
+    assert Pipeline(s, fixture).run_next()
+    policy(s, project, revision=1, style="Obsolete pending instructions.")
+    s.policies.restore("instructions", 1, 2, "restore")
+    assert [job["state"] for job in jobs(s)] == ["completed", "cancelled"]
+    assert not Pipeline(s, fixture).run_next()
+
+
+def test_policy_change_queue_is_atomic_with_collection_revision(library, monkeypatch):
+    s, project, _, _ = library
+    monkeypatch.setattr(
+        s.policies, "on_changed", lambda *args: (_ for _ in ()).throw(OSError("fixture queue failure"))
+    )
+    with pytest.raises(OSError):
+        policy(s, project)
+    assert s.policies.list() == [] and jobs(s) == []
+
+
+def test_shared_selection_change_schedules_only_affected_retained_editions(library):
+    s, project, _, _ = library
+    pid = project["project"]["project_id"]
+    s.policies.select_shared(pid, [], 0, "none")
+    s.policies.save(
+        "shared",
+        PolicyInput(name="Shared", scope="global", guidelines={"style": "New shared style."}),
+        "shared",
+    )
+    assert jobs(s) == []
+    s.policies.select_shared(pid, ["shared"], 1, "select")
+    assert len(jobs(s)) == 1
+
+
+def test_policy_review_draft_binding_survives_restart_and_marks_intervening_suggestion_stale(library):
+    s, project, eid, pair = library
+    draft = s.editor.save(
+        eid,
+        1,
+        DraftSave(
+            client_id="first",
+            operation_id="draft",
+            expected_sequence=0,
+            expected_parent_revision=1,
+            text=pair["target_text"],
+            alignment=pair["alignment"],
+        ),
+    )
+    policy(s, project)
+    snapshot = json.loads(jobs(s)[0]["payload"])
+    assert snapshot["draft_sequence"] == draft["sequence"]
+    s.editor.save(
+        eid,
+        1,
+        DraftSave(
+            client_id="second",
+            operation_id="later",
+            expected_sequence=draft["sequence"],
+            expected_parent_revision=1,
+            text=pair["target_text"],
+            alignment=pair["alignment"],
+            marks=[{"start": 0, "end": 7, "kind": "italic"}],
+        ),
+    )
+    restarted = Services(s.workspace.repo.path.parent)
+    fixture = FixtureCli(restarted)
+    assert Pipeline(restarted, fixture).run_next()
+    state = restarted.editor.state(eid, 1)
+    assert state["proposals"][-1]["state"] == "conflicted" and state["draft"]["marks"][0]["kind"] == "italic"
+    assert digest(json_bytes(fixture.calls[0][1]["context"]["policy"])) == snapshot["policy_snapshot_ref"]
+
+
+@pytest.mark.parametrize('started', [False, True])
+def test_reselecting_same_policy_reactivates_superseded_review_without_duplicate_request(library, started):
+    s, project, eid, _ = library
+    pid = project['project']['project_id']
+    s.policies.select_shared(pid, [], 0, 'none')
+    s.policies.save('shared', PolicyInput(name='Shared', scope='global',
+        guidelines={'style': 'Selected instructions.'}), 'shared')
+    s.policies.select_shared(pid, ['shared'], 1, 'first-selection')
+    job_id = jobs(s)[0]['id']
+    fixture = FixtureCli(s)
+    pipeline = Pipeline(s, fixture)
+    if started:
+        fixture.during_call = lambda operation: pipeline.control(job_id, 'pause')
+        assert pipeline.run_next()
+        pipeline.control(job_id, 'resume')
+    s.policies.select_shared(pid, [], 2, 'deselection')
+    assert jobs(s)[0]['state'] == 'cancelled'
+    s.policies.select_shared(pid, ['shared'], 3, 'reselection')
+    assert [(job['id'], job['state']) for job in jobs(s)] == [(job_id, 'queued'), (jobs(s)[1]['id'], 'cancelled')]
+    fixture.during_call = None
+    assert pipeline.run_next()
+    assert jobs(s)[0]['state'] == 'completed'
+    assert not s.editor.state(eid, 1)['reviews'][-1]['policy_outdated']
+    assert len(fixture.calls) == 1  # A previously completed response is reconciled, not executed again.
+    assert not pipeline.run_next()

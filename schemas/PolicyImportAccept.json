@@ -1,0 +1,12 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "acknowledge_findings": {
+      "default": false,
+      "title": "Acknowledge Findings",
+      "type": "boolean"
+    }
+  },
+  "title": "PolicyImportAccept",
+  "type": "object"
+}

@@ -253,7 +253,56 @@ class Pipeline:
             (job_id, pair.project_id, identity('run_'), 'review', json_bytes(payload).decode(), 'queued', None, None, now(), now()))
         self.w.audit(db, pair.pair_revision_id, 'review.queued', {'job_id': job_id, 'draft_sequence': draft_sequence})
 
-    def _review_request(self, run, pair, draft_sequence=None):
+    def policy_changed(self, db, before):
+        from .passages import policy_delta
+        for edition_id, previous in before.items():
+            edition = self.w.edition(db, edition_id)
+            current = self.s.policies.effective(db, edition)
+            global_change, terms = policy_delta(previous, current)
+            if not global_change and not terms:
+                continue
+            policy_ref = self.r.artifact(db, current)
+            for row in db.execute("""SELECT h.record_id,s.source_text FROM heads h JOIN segments s
+                ON s.text_version_id=? AND s.segment_id=h.segment_id WHERE h.edition_id=?""", (edition.text_version_id, edition_id)).fetchall():
+                if not global_change and not any(term in row['source_text'] for term in terms):
+                    continue
+                pair = self.r.load(db, row['record_id'], PairRevision, 'pair_revision')
+                existing_review = self._existing_review(db, pair, policy_ref)
+                job_id = 'policy_review_' + digest(pair.pair_revision_id + ':' + policy_ref)[:32]
+                # A newer policy replaces queued policy work; running requests keep their original inputs.
+                for pending in db.execute("SELECT id,run_id FROM jobs WHERE kind='review' AND state='queued' AND json_extract(payload,'$.reason')='policy_change' AND json_extract(payload,'$.pair_revision_id')=? AND id!=?", (pair.pair_revision_id, job_id)).fetchall():
+                    db.execute("UPDATE jobs SET state='cancelled',error=?,updated_at=? WHERE id=?",
+                        (json_bytes({'code': 'POLICY_SUPERSEDED', 'message': 'A newer policy review replaced this queued request.'}).decode(), now(), pending['id']))
+                    if db.execute('SELECT 1 FROM entities WHERE id=?', (pending['run_id'],)).fetchone():
+                        superseded, version = self.r.entity(db, pending['run_id'], PipelineRun, 'pipeline_run')
+                        superseded.state, superseded.updated_at = 'cancelled', now()
+                        superseded.error = Diagnostic(code='POLICY_SUPERSEDED', path='policy', message='A newer policy replaced this queued review.')
+                        self.r.put_entity(db, superseded.pipeline_run_id, 'pipeline_run', superseded, version, pair.project_id)
+                    self.w.audit(db, pending['id'], 'review.superseded', {'replacement_job_id': None if existing_review else job_id, 'retained_review_event_id': existing_review['review_event_id'] if existing_review else None, 'policy_snapshot_ref': policy_ref})
+                if existing_review:
+                    continue
+                draft = self.w.draft(db, edition_id, pair.segment_id)
+                sequence = draft['sequence'] if draft and draft['text'] == pair.target_text and draft['source_token_snapshot_id'] == pair.source_token_snapshot_id and draft['base_revision'] == pair.revision else 0
+                settings, _ = self.r.setting(db, 'global', 'execution', {})
+                payload = {'source_edition_id': pair.source_edition_id, 'text_version_id': pair.text_version_id,
+                    'edition_ids': [edition_id], 'pair_revision_id': pair.pair_revision_id, 'draft_sequence': sequence,
+                    'policy_snapshot_ref': policy_ref, 'reason': 'policy_change',
+                    'execution_profile_ref': self.r.artifact(db, ExecutionProfile.model_validate(settings))}
+                retained = db.execute('SELECT state,error,run_id FROM jobs WHERE id=?', (job_id,)).fetchone()
+                if retained:
+                    if retained['state'] == 'cancelled' and json.loads(retained['error'] or '{}').get('code') == 'POLICY_SUPERSEDED':
+                        db.execute("UPDATE jobs SET state='queued',error=NULL,updated_at=? WHERE id=?", (now(), job_id))
+                        if db.execute('SELECT 1 FROM entities WHERE id=?', (retained['run_id'],)).fetchone():
+                            restored, version = self.r.entity(db, retained['run_id'], PipelineRun, 'pipeline_run')
+                            restored.state, restored.error, restored.updated_at = 'queued', None, now()
+                            self.r.put_entity(db, restored.pipeline_run_id, 'pipeline_run', restored, version, pair.project_id)
+                        self.w.audit(db, job_id, 'policy_review.reactivated', {'policy_snapshot_ref': policy_ref})
+                    continue
+                db.execute('INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?,?,?)',
+                    (job_id, pair.project_id, identity('run_'), 'review', json_bytes(payload).decode(), 'queued', None, None, now(), now()))
+                self.w.audit(db, pair.pair_revision_id, 'policy_review.queued', {'job_id': job_id, 'policy_snapshot_ref': policy_ref, 'draft_sequence': sequence})
+
+    def _review_request(self, run, pair, draft_sequence=None, policy_ref=None):
         with self.r.connection() as db:
             source = self.w.version(db, pair.text_version_id)
             segment = self.w.segment(db, pair.text_version_id, pair.segment_id)
@@ -261,33 +310,36 @@ class Pipeline:
             if draft_sequence is None:
                 draft = self.w.draft(db, pair.translation_edition_id, pair.segment_id)
                 draft_sequence = draft['sequence'] if draft and draft['text'] == pair.target_text and draft['source_token_snapshot_id'] == pair.source_token_snapshot_id and draft['base_revision'] == pair.revision else 0
-            policy = self.r.document(db, pair.policy_snapshot_ref)
+            policy = self.r.document(db, policy_ref or pair.policy_snapshot_ref)
         return self._request(run, 'review', pair.segment_id, REVIEW_PROMPT,
             {'whole_source': source.model_dump(), 'target_segment': segment.model_dump(), 'pair': pair.model_dump(),
              'source_snapshot': snapshot.model_dump(), 'policy': policy, 'target_base': {'draft_sequence': draft_sequence}}, ReviewResponse)
 
-    def _existing_review(self, db, pair):
+    def _existing_review(self, db, pair, policy_ref=None):
+        policy_ref = policy_ref or pair.policy_snapshot_ref
+        expected = self.r.document(db, policy_ref)
+        source = self.w.segment(db, pair.text_version_id, pair.segment_id).source_text
         for review in self.s.editor._reviews(db, pair.pair_revision_id):
             if review['reviewer_kind'] != 'ai' or not review['execution_ref']:
                 continue
             execution = self.r.document(db, review['execution_ref'])
             request = self.r.load(db, execution['request_id'], ModelRequest, 'model_request')
             context = self.r.document(db, request.context_ref)
-            if digest(json_bytes(context.get('policy'))) == pair.policy_snapshot_ref:
+            if context.get('policy') and self.s.policies.fingerprint(context['policy'], source) == self.s.policies.fingerprint(expected, source):
                 return review
         return None
 
     def process_review(self, run, profile, preflight, payload):
         with self.r.connection() as db:
             pair = self.r.load(db, payload['pair_revision_id'], PairRevision, 'pair_revision')
-            existing = self._existing_review(db, pair)
+            existing = self._existing_review(db, pair, payload.get('policy_snapshot_ref'))
         if existing:
             with self.r.transaction() as db:
                 self.w.audit(db, run.job_id, 'review.retained', {'review_event_id': existing['review_event_id']})
             self._update(run, state='completed', current_stage='ai_review_retained', current_segment=pair.segment_id, total_segments=1, completed_segments=1)
             return
         run = self._update(run, current_stage='ai_review', current_segment=pair.segment_id, total_segments=1)
-        self._step(run, 'review:'+pair.pair_revision_id, lambda: self._review_request(run, pair, payload['draft_sequence']),
+        self._step(run, 'review:'+pair.pair_revision_id, lambda: self._review_request(run, pair, payload['draft_sequence'], payload.get('policy_snapshot_ref')),
             ReviewResponse, profile, preflight, lambda value, execution: self.s.editor.review(pair.pair_revision_id, value,
                 'ai', self._execution_ref(execution), operation_id=execution.request_id, guard=self.guard(run.job_id),
                 proposals=self.review_proposals(pair, value, execution)))
@@ -439,22 +491,23 @@ class Pipeline:
                         pair = PairRevision.model_validate(head)
                         snapshot = self.w.load_snapshot(db, pair.source_token_snapshot_id, run.text_version_id, segment.segment_id, 'source')
                         edition = self.w.edition(db, edition_id)
-                        policy = self.s.policies.effective(db, edition)
                     run = self._update(run, current_stage='policy_checks')
                     with self.r.transaction() as db:
+                        policy = self.s.policies.effective(db, edition)
+                        policy_ref = self.r.artifact(db, policy)
                         key = 'policy_check_' + pair.pair_revision_id
                         if not db.execute('SELECT 1 FROM records WHERE id=?', (key,)).fetchone():
                             self.r.record(db, key, 'policy_check', {'schema_version': 1, 'pair_revision_id': pair.pair_revision_id,
-                                'policy_ref': self.r.artifact(db, policy), 'findings': self.s.policies.checks(policy, segment.source_text, pair.target_text), 'created_at': now()})
+                                'policy_ref': policy_ref, 'findings': self.s.policies.checks(policy, segment.source_text, pair.target_text), 'created_at': now()})
                     with self.r.connection() as db:
-                        if self._existing_review(db, pair):
+                        if self._existing_review(db, pair, policy_ref):
                             continue
                     run = self._update(run, current_stage='ai_review')
                     def apply_review(value, execution, target_pair=pair, run=run):
                         result = self.s.editor.review(target_pair.pair_revision_id, value, 'ai', self._execution_ref(execution),
                             operation_id=execution.request_id, guard=self.guard(run.job_id), proposals=self.review_proposals(target_pair, value, execution))
                         return result
-                    self._step(run, f'review:{pair.pair_revision_id}', lambda target_pair=pair, run=run: self._review_request(run, target_pair),
+                    self._step(run, f'review:{pair.pair_revision_id}', lambda target_pair=pair, run=run, policy_ref=policy_ref: self._review_request(run, target_pair, policy_ref=policy_ref),
                         ReviewResponse, profile, preflight, apply_review)
                 completed += 1
             except KanavaError as exc:
@@ -482,6 +535,7 @@ class Pipeline:
             context = self.r.document(db, request.context_ref)
             # Old retained requests lacking a draft binding are conservatively tied to the accepted head.
             sequence = context.get('target_base', {}).get('draft_sequence', 0)
+            policy_ref = digest(json_bytes(context['policy'])) if context.get('policy') else pair.policy_snapshot_ref
         proposals = []
         for index, finding in enumerate(response.findings):
             if finding.suggestion is None or len(finding.target_spans) != 1:
@@ -492,7 +546,7 @@ class Pipeline:
                 translation_edition_id=pair.translation_edition_id, text_version_id=pair.text_version_id, segment_id=pair.segment_id,
                 base_revision=pair.revision, base_draft_sequence=sequence, base_text_sha256=digest(pair.target_text),
                 start=span.start, end=span.end, old_text=pair.target_text[span.start:span.end], new_text=finding.suggestion,
-                reason=finding.note, policy_snapshot_ref=pair.policy_snapshot_ref, source_token_snapshot_id=pair.source_token_snapshot_id,
+                reason=finding.note, policy_snapshot_ref=policy_ref, source_token_snapshot_id=pair.source_token_snapshot_id,
                 proposed_alignment=None, created_at=execution.completed_at)
             proposals.append(proposal)
         return proposals

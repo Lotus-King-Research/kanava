@@ -221,3 +221,40 @@ def test_mapping_requests_run_between_translation_passages(queued):
     assert pipeline.run_next()
     assert pipeline.detail(project['job_id'])['job']['state'] == 'completed'
     assert len([c for c in fixture.calls if c[0] == 'translation']) == 2
+
+
+def test_instructions_changed_during_first_translation_apply_to_its_review(queued):
+    from kanava.contracts import PolicyInput
+
+    s, pipeline, fixture, project = queued
+    updated = False
+
+    def change_instructions(operation):
+        nonlocal updated
+        if operation == 'translation' and not updated:
+            updated = True
+            with s.workspace.repo.connection() as db:
+                assert db.execute('SELECT count(*) FROM heads').fetchone()[0] == 0
+            s.policies.save('new-instructions', PolicyInput(
+                name='Instructions', scope='project', scope_id=project['project']['project_id'],
+                guidelines={'style': 'Use the newly revised instructions.'}), 'change-during-generation')
+
+    fixture.during_call = change_instructions
+    assert pipeline.run_next()
+    assert pipeline.detail(project['job_id'])['job']['state'] == 'completed'
+    first_translation = next(prompt['context'] for operation, prompt in fixture.calls if operation == 'translation')
+    reviews = [prompt['context'] for operation, prompt in fixture.calls if operation == 'review']
+    assert len(reviews) == 4
+    for context in reviews:
+        assert context['policy']['guidelines'][0]['sections']['style'] == 'Use the newly revised instructions.'
+        assert context['whole_source']['source_text'] == 'བོད་ ཡིག།\n\nབོད་ ཡིག།'
+    for edition in project['editions']:
+        state = s.editor.state(edition['translation_edition_id'], 1)
+        with s.workspace.repo.connection() as db:
+            generated_policy = s.workspace.repo.document(db, state['head']['policy_snapshot_ref'])
+        assert generated_policy['guidelines'] == []
+        assert state['head']['target_text'] == 'Tibetan text.'
+        assert state['draft'] is None and not state['ready']
+        assert not state['reviews'][-1]['policy_outdated']
+        assert state['reviews'][-1]['policy_snapshot_ref'] != state['head']['policy_snapshot_ref']
+    assert first_translation['source']['source_text'] == reviews[0]['whole_source']['source_text']

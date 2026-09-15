@@ -161,7 +161,7 @@ if __name__ == '__main__':
                     'source_token_ids': [1], 'target_spans': [{'start': 0, 'end': 7}], 'suggestion': 'Written Tibetan'}]})
                 request = ModelRequest(request_id=identity('fixture_request_'), operation='review', project_id=pair.project_id,
                     text_version_id=pair.text_version_id, segment_id=segment_id,
-                    context_ref=r.artifact(db, {'pair': pair.model_dump(), 'target_base': {'draft_sequence': draft['sequence'] if draft else 0}}),
+                    context_ref=r.artifact(db, {'pair': pair.model_dump(), 'policy': services.policies.effective(db, services.workspace.edition(db, edition_id)), 'target_base': {'draft_sequence': draft['sequence'] if draft else 0}}),
                     instructions_ref=r.artifact(db, {'fixture': 'Synthetic review for browser tests; no model call'}),
                     execution_profile_ref=r.artifact(db, ExecutionProfile()), response_schema_ref=r.artifact(db, ReviewResponse.model_json_schema()), created_at=now())
                 r.record(db, request.request_id, 'model_request', request)

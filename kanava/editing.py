@@ -468,6 +468,7 @@ class Editor:
 
     def _review(self, db, pair_id: str, response: ReviewResponse, reviewer_kind: str, execution_ref: str | None):
         pair = self.r.load(db, pair_id, PairRevision, "pair_revision")
+        policy_ref = None
         if reviewer_kind == "ai":
             if not execution_ref:
                 fail("ARTIFACT_MISSING", "AI review requires its retained execution.")
@@ -480,6 +481,10 @@ class Editor:
             context = self.r.document(db, request["context_ref"])
             if context.get("pair", {}).get("pair_revision_id") != pair_id:
                 fail("TARGET_MISMATCH", "The review execution belongs to another translation revision.")
+            if context.get("policy"):
+                policy_ref = self.r.artifact(db, context["policy"])
+        else:
+            policy_ref = self.p.pin(db, self.w.edition(db, pair.translation_edition_id))
         source = self.w.load_snapshot(db, pair.source_token_snapshot_id, pair.text_version_id, pair.segment_id, "source")
         source_ids = {t.token_id for t in source.tokens}
         for finding in response.findings:
@@ -489,7 +494,7 @@ class Editor:
         event = ReviewEvent(review_event_id=identity("review_"), pair_revision_id=pair_id,
                             revision_sha256=self.r.reference(db, pair_id), review_sequence=sequence, reviewer_kind=reviewer_kind,
                             reviewer_id="local-user" if reviewer_kind == "human" else "astra-cli",
-                            rubric_profile_ref=self.r.artifact(db, REVIEW_RUBRIC), outcome=response.outcome,
+                            rubric_profile_ref=self.r.artifact(db, REVIEW_RUBRIC), policy_snapshot_ref=policy_ref, outcome=response.outcome,
                             findings=response.findings, execution_ref=execution_ref, created_at=now())
         self.r.record(db, event.review_event_id, "review", event)
         self.w.audit(db, pair_id, "review.created", {"review_event_id": event.review_event_id, "review_sequence": sequence})
@@ -497,7 +502,25 @@ class Editor:
 
     def _reviews(self, db, pair_id: str):
         rows = db.execute("SELECT artifact_ref FROM events WHERE entity_id=? AND kind='review.created' ORDER BY sequence", (pair_id,)).fetchall()
-        return [self.r.load(db, self.r.document(db, row[0])["review_event_id"], kind="review") for row in rows]
+        reviews = [self.r.load(db, self.r.document(db, row[0])["review_event_id"], kind="review") for row in rows]
+        if not reviews:
+            return reviews
+        pair = self.r.load(db, pair_id, PairRevision, "pair_revision")
+        edition = self.w.edition(db, pair.translation_edition_id)
+        source = self.w.segment(db, pair.text_version_id, pair.segment_id).source_text
+        current = self.p.effective(db, edition)
+        for review in reviews:
+            ref = review.get('policy_snapshot_ref')
+            retained = self.r.document(db, ref) if ref else None
+            if retained is None and review['reviewer_kind'] == 'ai' and review['execution_ref']:
+                execution = self.r.document(db, review['execution_ref'])
+                request = self.r.load(db, execution['request_id'], kind='model_request')
+                retained = self.r.document(db, request['context_ref']).get('policy')
+                ref = digest(json_bytes(retained)) if retained else None
+            review['policy_snapshot_ref'] = ref
+            review['policy_outdated'] = self.p.fingerprint(retained, source) != self.p.fingerprint(current, source) if retained else None
+            review['policy_collections'] = [{'name': c['name'], 'revision': c['revision']} for c in retained['collections']] if retained else []
+        return reviews
 
     def ready(self, edition_id: str, segment_id: int, request: ReadyInput, operation_id: str):
         payload = {"edition_id": edition_id, "segment_id": segment_id, "request": request.model_dump()}
@@ -548,9 +571,12 @@ class Editor:
             policy = self.p.status(db, edition, segment.source_text, head["policy_snapshot_ref"]) if head else None
             ready = bool(row and row[2] and head and row[0] == head["revision"])
             ready_outdated = bool(ready and self.p.status(db, edition, segment.source_text, row[1])["outdated"])
+            current_policy = self.p.effective(db, edition)
             proposals = []
             for p in db.execute("SELECT proposal_id,state FROM proposal_state WHERE edition_id=? AND segment_id=? ORDER BY rowid", (edition_id, segment_id)):
-                proposals.append({**self.r.load(db, p[0], kind="proposal"), "state": p[1]})
+                proposal = self.r.load(db, p[0], kind="proposal")
+                proposal["policy_outdated"] = self.p.fingerprint(self.r.document(db, proposal["policy_snapshot_ref"]), segment.source_text) != self.p.fingerprint(current_policy, segment.source_text)
+                proposals.append({**proposal, "state": p[1]})
             formatting, formatting_revision = self.r.setting(db, edition.text_version_id, f"formatting:{segment_id}", {"formatting": segment.initial_formatting})
             target_text = draft["text"] if draft else head["target_text"] if head else ""
             preferred = self.w.latest_source_snapshot(db, edition.text_version_id, segment_id)
@@ -566,7 +592,7 @@ class Editor:
                     "proposals": proposals, "reviews": self._reviews(db, head["pair_revision_id"]) if head else [],
                     "validation_findings": [d.model_dump() for d in self.r.load(db, head["validation_record_id"], ValidationRecord, "validation").diagnostics] if head else [],
                     "marks": draft["marks"] if draft else self._retained_marks(db, head),
-                    "terminology_findings": self.p.checks(self.p.effective(db, edition), segment.source_text, target_text)}
+                    "terminology_findings": self.p.checks(current_policy, segment.source_text, target_text)}
 
     def _retained_marks(self, db, head):
         if not head:

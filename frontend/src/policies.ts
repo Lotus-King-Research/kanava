@@ -1,4 +1,5 @@
 import {api, button, clientId, dialog, el, field, input, notify, operation, report, select} from './client';
+import {importPolicies} from './policy_imports';
 import {readText} from './text';
 import type {Edition, GlossaryEntry, Policy} from './types';
 
@@ -46,7 +47,7 @@ export class PolicyPane {
     const options = [{label: 'New collection', value: ''}, ...this.relevant().map(p => ({label: `${p.name} · ${p.scope} · r${p.revision}${p.active ? '' : ' · retired'}`, value: p.policy_id}))];
     if (this.choice && !options.some(p => p.value === this.choice)) options.push({label: 'Unsaved collection', value: this.choice});
     const menu = select(options, this.choice);menu.onchange = () => {this.choice = menu.value;this.edit();};
-    this.root.append(field('Collection', menu), this.status, this.content);
+    this.root.append(button('Import collection', () => {if (this.current && localStorage.getItem(this.draftKey(this.current.policy_id))) throw new Error('Save or discard the current policy edits before importing.');importPolicies(this.projectId, this.edition, this.relevant(), async policy => {this.current = policy;await this.acceptSaved(policy);});}, 'quiet'), field('Collection', menu), this.status, this.content);
     const conflicts = el('div', 'policy-conflicts');for (const conflict of this.context.effective.conflicts) conflicts.append(el('p', 'finding', `${conflict.headword} — ${conflict.message}`));this.root.append(conflicts);
     this.edit();
   }
@@ -92,11 +93,15 @@ export class PolicyPane {
   }
   private terms(value: Policy, remember: () => void) {
     const search = input('', 'Filter glossary');const lifecycle = select([{value: 'all', label: 'All terms'}, {value: 'active', label: 'Active terms'}, {value: 'retired', label: 'Retired terms'}], 'all');
+    let page = 0;const pages = el('div', 'panel-actions');
     const order = select([{value: 'stored', label: 'Collection order'}, {value: 'source', label: 'Tibetan term'}, {value: 'target', label: 'Preferred translation'}], 'stored');const entries = el('div', 'glossary-entries');
     const render = () => {
       entries.replaceChildren();const query = search.value.toLocaleLowerCase();let filtered = value.entries.filter(e => [e.headword, e.preferred, e.definition, e.language, e.context, e.rationale, ...e.aliases].some(v => v.toLocaleLowerCase().includes(query)) && (lifecycle.value === 'all' || e.active === (lifecycle.value === 'active')));
       if (order.value !== 'stored') filtered = [...filtered].sort((a, b) => (order.value === 'source' ? a.headword : a.preferred).localeCompare(order.value === 'source' ? b.headword : b.preferred));
-      for (const entry of filtered) {
+      page = Math.min(page, Math.max(0, Math.ceil(filtered.length / 50) - 1));
+      const previous = button('Previous terms', () => {page--;render();}, 'quiet'), next = button('Next terms', () => {page++;render();}, 'quiet');
+      previous.disabled = page === 0;next.disabled = (page + 1) * 50 >= filtered.length;pages.replaceChildren(previous, el('span', 'muted', `${filtered.length ? page * 50 + 1 : 0}–${Math.min(filtered.length, (page + 1) * 50)} of ${filtered.length} terms`), next);
+      for (const entry of filtered.slice(page * 50, (page + 1) * 50)) {
         const details = el('details', 'glossary-entry');details.open = !entry.headword;const summary = el('summary');const source = el('span', 'tibetan', entry.headword || 'New term');const target = el('span', '', entry.preferred);summary.append(source, target);details.append(summary);
         for (const [key, label] of [['headword', 'Tibetan term'], ['preferred', 'Preferred translation'], ['language', 'Target language'], ['definition', 'Definition'], ['context', 'Usage context'], ['rationale', 'Rationale'], ['phonetic', 'Phonetic exception']] as const) {const control = input(entry[key]);if (key === 'headword') control.classList.add('tibetan');control.oninput = () => {entry[key] = control.value;source.textContent = entry.headword || 'New term';target.textContent = entry.preferred;remember();};details.append(field(label, control));}
         for (const [key, label] of [['aliases', 'Aliases'], ['allowed', 'Allowed renderings'], ['discouraged', 'Discouraged renderings']] as const) {const control = input(entry[key].join('; '));control.oninput = () => {entry[key] = control.value.split(';').map(v => v.trim()).filter(Boolean);remember();};details.append(field(label, control, 'Separate alternatives with semicolons.'));}
@@ -104,7 +109,7 @@ export class PolicyPane {
         const refs = el('div');const renderRefs = () => {refs.replaceChildren();for (const reference of entry.references) {const group = el('div', 'control-group');for (const [key, label] of [['title', 'Reference title'], ['author', 'Reference author'], ['url', 'Reference URL'], ['locator', 'Reference locator'], ['passage', 'Referenced passage']] as const) {const control = key === 'passage' ? el('textarea') : input();control.value = reference[key];control.oninput = () => {reference[key] = control.value;remember();};group.append(field(label, control));}group.append(button('Remove reference', () => {entry.references.splice(entry.references.indexOf(reference), 1);remember();renderRefs();}, 'quiet'));refs.append(group);}};renderRefs();details.append(refs, button('Add reference', () => {entry.references.push({title: '', author: '', url: '', locator: '', passage: ''});remember();renderRefs();}, 'quiet'), button(entry.active ? 'Retire term' : 'Reactivate term', () => {entry.active = !entry.active;remember();render();}, 'quiet'));entries.append(details);
       }
     };
-    search.oninput = render;lifecycle.onchange = render;order.onchange = render;this.content.append(field('Search glossary', search), field('Term status', lifecycle), field('Sort terms', order), entries, button('+ Add term', () => {const entry: GlossaryEntry = {entry_id: operation(), headword: '', preferred: '', language: this.edition.target_language, aliases: [], allowed: [], discouraged: [], definition: '', context: '', rationale: '', references: [], phonetic: '', mandatory: true, active: true};value.entries.push(entry);search.value = '';lifecycle.value = 'all';remember();render();}, 'quiet'));render();
+    search.oninput = () => {page = 0;render();};lifecycle.onchange = () => {page = 0;render();};order.onchange = () => {page = 0;render();};this.content.append(field('Search glossary', search), field('Term status', lifecycle), field('Sort terms', order), pages, entries, button('+ Add term', () => {const entry: GlossaryEntry = {entry_id: operation(), headword: '', preferred: '', language: this.edition.target_language, aliases: [], allowed: [], discouraged: [], definition: '', context: '', rationale: '', references: [], phonetic: '', mandatory: true, active: true};value.entries.push(entry);search.value = '';lifecycle.value = 'all';order.value = 'stored';page = Math.floor((value.entries.length - 1) / 50);remember();render();}, 'quiet'));render();
   }
   private async history(policy: Policy) {
     const modal = dialog('Collection revision history', true);const list = el('div', 'policy-history');const preview = el('div');modal.append(el('p', 'muted', 'Restoring creates a new revision. Previous revisions and translations remain retained.'), list, preview);

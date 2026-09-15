@@ -304,6 +304,7 @@ class ReviewEvent(ArtifactModel):
     reviewer_kind: Literal["human", "ai"]
     reviewer_id: Identity
     rubric_profile_ref: Hash
+    policy_snapshot_ref: Hash | None = None
     outcome: Literal["pass", "changes_requested", "uncertain"]
     findings: list[ReviewFinding]
     execution_ref: Hash | None
@@ -384,6 +385,28 @@ class PolicyInput(Model):
     entries: list[GlossaryEntry] = Field(default_factory=list)
     guidelines: Guidelines = Field(default_factory=Guidelines)
     active: bool = True
+
+
+class PolicyImportInput(Model):
+    text: str
+    format: Literal["csv", "tsv", "json"]
+    filename: str = "Pasted glossary"
+
+
+class PolicyImportMapping(Model):
+    source_id: Identity
+    name: str
+    scope: Literal["global", "project", "edition"]
+    scope_id: Identity | None = None
+    policy_id: Identity | None = None
+    language: Language = "en"
+    mapping: dict[str, str]
+    duplicates: Literal["keep", "skip_identical", "reject"] = "keep"
+    include_guidelines: bool = False
+
+
+class PolicyImportAccept(Model):
+    acknowledge_findings: bool = False
 
 
 class SharedPolicySelection(Model):

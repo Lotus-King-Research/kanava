@@ -19,6 +19,8 @@ export function reviewPane(editionId: string, segmentId: number, initial: Segmen
     for (const review of state.reviews) {
       const item = el('article', 'review-result');
       item.append(el('h4', '', `${review.reviewer_kind === 'ai' ? 'AI' : 'Human'} review · ${review.outcome.replaceAll('_', ' ')}`));
+      if (review.policy_outdated === true) item.append(el('p', 'finding', 'Reviewed under earlier glossary or guideline instructions.'));
+      if (review.policy_collections?.length) item.append(el('p', 'muted', review.policy_collections.map(c => `${c.name} · r${c.revision}`).join(', ')));
       for (const finding of review.findings) item.append(el('p', 'finding', finding.note));
       content.append(item);
     }
@@ -28,6 +30,7 @@ export function reviewPane(editionId: string, segmentId: number, initial: Segmen
       card.append(el('p', 'eyebrow', proposal.state), el('p', '', proposal.reason), el('small', 'muted', 'BEFORE'),
         el('div', 'before translation-preview', proposal.old_text || 'Insertion'), el('small', 'muted', 'AFTER'),
         el('div', 'after translation-preview', proposal.new_text || 'Deletion'));
+      if (proposal.policy_outdated) card.append(el('p', 'finding', 'Suggested under earlier glossary or guideline instructions. Review against the current policy.'));
       const apply = (decision: 'accept' | 'decline') => button(decision === 'accept' ? 'Accept' : 'Decline', async () => {
         if (busy) return; busy = true;
         const buttons = card.querySelectorAll('button'); buttons.forEach(b => b.disabled = true);
