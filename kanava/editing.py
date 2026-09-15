@@ -48,6 +48,7 @@ class Editor:
     def __init__(self, workspace: Workspace, policies: Policies, translations: Translations):
         self.w, self.r, self.p, self.t = workspace, workspace.repo, policies, translations
         self.on_saved = None
+        self.on_committed = None
 
     @staticmethod
     def _marks(text: str, marks: list[Mark]):
@@ -271,6 +272,8 @@ class Editor:
         draft.sequence += 1
         draft.base_revision, draft.updated_at = pair.revision, now()
         self._write_draft(db, draft)
+        if self.on_committed:
+            self.on_committed(db, pair, draft.sequence)
         return pair
 
     def commit(self, edition_id: str, segment_id: int, request: DraftCommit):

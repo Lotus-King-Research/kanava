@@ -61,6 +61,15 @@ class Realignment:
                 self.r.put_entity(db, run.pipeline_run_id, 'pipeline_run', run, run_version, run.project_id)
             self.w.audit(db, item['job_id'], 'alignment.superseded', {'request_id': item['request_id']})
 
+    def on_tokenized(self, db, version_id, segment_id):
+        rows = db.execute("SELECT d.edition_id FROM drafts d JOIN entities e ON e.id=d.edition_id "
+            "WHERE json_extract(e.data,'$.text_version_id')=? AND d.segment_id=? "
+            "AND json_extract(d.data,'$.source_token_snapshot_id') IS NULL "
+            "AND json_extract(d.data,'$.alignment_valid')=0 AND length(trim(json_extract(d.data,'$.text')))>0",
+            (version_id, segment_id)).fetchall()
+        for row in rows:
+            self._queue(db, self.w.edition(db, row[0]), segment_id, automatic=True)
+
     def on_saved(self, db, edition, draft, previous, head):
         self._supersede(db, edition.translation_edition_id, draft.segment_id)
         prior_text = previous['text'] if previous else head['target_text'] if head else ''

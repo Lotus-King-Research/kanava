@@ -87,6 +87,7 @@
 .mapping-proposals { border-block: 1px solid var(--border); padding-block: var(--entry-spacing); margin-block: var(--entry-spacing); }
 .mapping-suggestion { margin-block: var(--pair-spacing); padding: var(--pair-spacing); border: 1px solid var(--border); border-radius: var(--radius); }
 .mapping-suggestion summary { cursor: pointer; }
-.proposed-relationship { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: calc(8px * var(--density)); padding-block: calc(8px * var(--density)); border-bottom: 1px solid var(--border); }
-.proposed-relationship > p, .proposed-relationship > small { grid-column: 1 / -1; }
+.proposed-relationship { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: calc(8px * var(--density)); padding-block: calc(8px * var(--density)); border-bottom: 1px solid var(--border); }
+.proposed-relationship > p, .proposed-relationship > small, .proposed-relationship > .tibetan { grid-column: 1 / -1; }
+.proposed-relationship > .mapping-arrow { align-self: center; }
 .proposed-relationship .translation-preview { font-size: var(--target-size); }

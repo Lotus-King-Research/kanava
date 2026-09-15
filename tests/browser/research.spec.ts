@@ -31,6 +31,8 @@ test('local examples retain origins, pin notes, and search all translation versi
   const annotations = await (await page.request.get(`/api/projects/${project.project_id}/annotations`)).json();
   expect(annotations.find((n: {research_result_id?: string}) => n.research_result_id)?.anchor_text).toBe('བོད་');
   await page.getByLabel('Research mode').selectOption('memory');
+  await page.getByLabel('Edition filter',{exact:true}).selectOption({label:'Current edition'});
+  await page.getByRole('button',{name:'Search',exact:true}).click();
   await expect(page.locator('.reference-entry').filter({hasText:'Typography and editing fixture'}).first()).toContainText('Tibetan text.');
   await page.getByLabel('Query', {exact: true}).fill('[.*]');
   await page.getByRole('button', {name: 'Search', exact: true}).click();

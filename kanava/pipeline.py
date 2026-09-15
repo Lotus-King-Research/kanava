@@ -186,7 +186,7 @@ class Pipeline:
 
     def run_next(self):
         with self.r.transaction() as db:
-            row = db.execute("SELECT * FROM jobs WHERE state='queued' AND kind IN ('pipeline','research','alignment') AND (kind!='alignment' OR json_extract(payload,'$.available_at')<=?) ORDER BY CASE kind WHEN 'research' THEN 0 WHEN 'alignment' THEN 1 ELSE 2 END,created_at,id LIMIT 1", (now(),)).fetchone()
+            row = db.execute("SELECT * FROM jobs WHERE state='queued' AND kind IN ('pipeline','research','alignment','review') AND (kind!='alignment' OR json_extract(payload,'$.available_at')<=?) ORDER BY CASE kind WHEN 'research' THEN 0 WHEN 'alignment' THEN 1 WHEN 'review' THEN 2 ELSE 3 END,created_at,id LIMIT 1", (now(),)).fetchone()
             if not row:
                 return False
             payload = json.loads(row['payload'])
@@ -213,6 +213,8 @@ class Pipeline:
                 self.s.research.process(self, run, profile, preflight, payload)
             elif row['kind'] == 'alignment':
                 self.s.realignment.process(self, run, profile, preflight, payload)
+            elif row['kind'] == 'review':
+                self.process_review(run, profile, preflight, payload)
             else:
                 self.process(run, profile, preflight)
         except Interrupted:
@@ -240,6 +242,56 @@ class Pipeline:
                         interrupted.state, interrupted.updated_at = 'queued', now()
                         self.r.put_entity(db, run.pipeline_run_id, 'pipeline_run', interrupted, version, run.project_id)
         return True
+
+    def queue_review(self, db, pair, draft_sequence):
+        job_id = 'review_job_' + digest(pair.pair_revision_id)[:32]
+        settings, _ = self.r.setting(db, 'global', 'execution', {})
+        payload = {'source_edition_id': pair.source_edition_id, 'text_version_id': pair.text_version_id,
+            'edition_ids': [pair.translation_edition_id], 'pair_revision_id': pair.pair_revision_id,
+            'draft_sequence': draft_sequence, 'execution_profile_ref': self.r.artifact(db, ExecutionProfile.model_validate(settings))}
+        db.execute('INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?,?,?)',
+            (job_id, pair.project_id, identity('run_'), 'review', json_bytes(payload).decode(), 'queued', None, None, now(), now()))
+        self.w.audit(db, pair.pair_revision_id, 'review.queued', {'job_id': job_id, 'draft_sequence': draft_sequence})
+
+    def _review_request(self, run, pair, draft_sequence=None):
+        with self.r.connection() as db:
+            source = self.w.version(db, pair.text_version_id)
+            segment = self.w.segment(db, pair.text_version_id, pair.segment_id)
+            snapshot = self.w.load_snapshot(db, pair.source_token_snapshot_id, pair.text_version_id, pair.segment_id, 'source')
+            if draft_sequence is None:
+                draft = self.w.draft(db, pair.translation_edition_id, pair.segment_id)
+                draft_sequence = draft['sequence'] if draft and draft['text'] == pair.target_text and draft['source_token_snapshot_id'] == pair.source_token_snapshot_id and draft['base_revision'] == pair.revision else 0
+            policy = self.r.document(db, pair.policy_snapshot_ref)
+        return self._request(run, 'review', pair.segment_id, REVIEW_PROMPT,
+            {'whole_source': source.model_dump(), 'target_segment': segment.model_dump(), 'pair': pair.model_dump(),
+             'source_snapshot': snapshot.model_dump(), 'policy': policy, 'target_base': {'draft_sequence': draft_sequence}}, ReviewResponse)
+
+    def _existing_review(self, db, pair):
+        for review in self.s.editor._reviews(db, pair.pair_revision_id):
+            if review['reviewer_kind'] != 'ai' or not review['execution_ref']:
+                continue
+            execution = self.r.document(db, review['execution_ref'])
+            request = self.r.load(db, execution['request_id'], ModelRequest, 'model_request')
+            context = self.r.document(db, request.context_ref)
+            if digest(json_bytes(context.get('policy'))) == pair.policy_snapshot_ref:
+                return review
+        return None
+
+    def process_review(self, run, profile, preflight, payload):
+        with self.r.connection() as db:
+            pair = self.r.load(db, payload['pair_revision_id'], PairRevision, 'pair_revision')
+            existing = self._existing_review(db, pair)
+        if existing:
+            with self.r.transaction() as db:
+                self.w.audit(db, run.job_id, 'review.retained', {'review_event_id': existing['review_event_id']})
+            self._update(run, state='completed', current_stage='ai_review_retained', current_segment=pair.segment_id, total_segments=1, completed_segments=1)
+            return
+        run = self._update(run, current_stage='ai_review', current_segment=pair.segment_id, total_segments=1)
+        self._step(run, 'review:'+pair.pair_revision_id, lambda: self._review_request(run, pair, payload['draft_sequence']),
+            ReviewResponse, profile, preflight, lambda value, execution: self.s.editor.review(pair.pair_revision_id, value,
+                'ai', self._execution_ref(execution), operation_id=execution.request_id, guard=self.guard(run.job_id),
+                proposals=self.review_proposals(pair, value, execution)))
+        self._update(run, state='completed', current_stage='awaiting_human_review', completed_segments=1)
 
     def _request(self, run, operation, segment_id, instructions, context, model):
         with self.r.transaction() as db:
@@ -394,15 +446,15 @@ class Pipeline:
                         if not db.execute('SELECT 1 FROM records WHERE id=?', (key,)).fetchone():
                             self.r.record(db, key, 'policy_check', {'schema_version': 1, 'pair_revision_id': pair.pair_revision_id,
                                 'policy_ref': self.r.artifact(db, policy), 'findings': self.s.policies.checks(policy, segment.source_text, pair.target_text), 'created_at': now()})
+                    with self.r.connection() as db:
+                        if self._existing_review(db, pair):
+                            continue
                     run = self._update(run, current_stage='ai_review')
                     def apply_review(value, execution, target_pair=pair, run=run):
                         result = self.s.editor.review(target_pair.pair_revision_id, value, 'ai', self._execution_ref(execution),
                             operation_id=execution.request_id, guard=self.guard(run.job_id), proposals=self.review_proposals(target_pair, value, execution))
                         return result
-                    self._step(run, f'review:{pair.pair_revision_id}', lambda target_pair=pair, source_snapshot=snapshot, selected_policy=policy, run=run, segment=segment:
-                        self._request(run, 'review', segment.segment_id, REVIEW_PROMPT,
-                            {'whole_source': source.model_dump(), 'target_segment': segment.model_dump(), 'pair': target_pair.model_dump(),
-                             'source_snapshot': source_snapshot.model_dump(), 'policy': selected_policy}, ReviewResponse),
+                    self._step(run, f'review:{pair.pair_revision_id}', lambda target_pair=pair, run=run: self._review_request(run, target_pair),
                         ReviewResponse, profile, preflight, apply_review)
                 completed += 1
             except KanavaError as exc:
@@ -413,7 +465,7 @@ class Pipeline:
                     self.w.audit(db, run.job_id, 'pipeline.segment_failed', {'segment_id': segment.segment_id, 'error': exc.payload()})
             run = self._update(run, completed_segments=completed, failed_segments=failed)
             with self.r.connection() as db:
-                interactive = db.execute("SELECT 1 FROM jobs WHERE state='queued' AND (kind='research' OR kind='alignment' AND json_extract(payload,'$.available_at')<=?) LIMIT 1", (now(),)).fetchone()
+                interactive = db.execute("SELECT 1 FROM jobs WHERE state='queued' AND (kind IN ('research','review') OR kind='alignment' AND json_extract(payload,'$.available_at')<=?) LIMIT 1", (now(),)).fetchone()
             if interactive and segment.segment_id != manifest.segments[-1].segment_id:
                 self._update(run, state='queued')
                 raise Interrupted()
@@ -426,8 +478,10 @@ class Pipeline:
 
     def review_proposals(self, pair, response, execution):
         with self.r.connection() as db:
-            draft = self.w.draft(db, pair.translation_edition_id, pair.segment_id)
-            sequence = draft['sequence'] if draft and draft['text'] == pair.target_text else 0
+            request = self.r.load(db, execution.request_id, ModelRequest, 'model_request')
+            context = self.r.document(db, request.context_ref)
+            # Old retained requests lacking a draft binding are conservatively tied to the accepted head.
+            sequence = context.get('target_base', {}).get('draft_sequence', 0)
         proposals = []
         for index, finding in enumerate(response.findings):
             if finding.suggestion is None or len(finding.target_spans) != 1:

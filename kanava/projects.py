@@ -26,6 +26,7 @@ class Projects:
     def __init__(self, workspace: Workspace):
         self.w = workspace
         self.r = workspace.repo
+        self.on_tokenized = None
 
     def _source(self, db, imported: Imported, parent: str | None, reason: str):
         original_ref = self.r.artifact(db, imported.text.encode(), "text/plain; charset=utf-8")
@@ -215,4 +216,6 @@ class Projects:
                                                                  "segment_id": segment_id, "provider": provider})
             if operation_id:
                 self.r.finish_operation(db, operation_id, payload, snapshot.model_dump())
+            if self.on_tokenized:
+                self.on_tokenized(db, version_id, segment_id)
             return snapshot

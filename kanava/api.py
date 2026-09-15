@@ -98,6 +98,8 @@ class Services:
         self.pipeline = Pipeline(self)
         self.realignment = Realignment(self)
         self.editor.on_saved = self.realignment.on_saved
+        self.projects.on_tokenized = self.realignment.on_tokenized
+        self.editor.on_committed = self.pipeline.queue_review
         self.phonetics = self.pipeline.phonetics
         self.backups = Backups(self.workspace)
         self.appearance = AppearanceSettings(self.workspace)
