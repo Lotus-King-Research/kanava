@@ -22,6 +22,8 @@ class Heights {
 }
 
 export interface EditorAdapter {
+  dataPath?: string;
+  label?: string;
   mount(row: Row, unit: ViewUnit): HTMLElement;
   update(row: Row, unit: ViewUnit): Row;
   retain(id: number): boolean;
@@ -48,12 +50,13 @@ export class TextViewport {
   get count() { return this.index.items.length; }
   get total() { return this.index.total; }
   private get mode() { return this.editor ? 'editing' : 'reading'; }
-  private get key() { return `kanava-${this.mode}:${this.libraryId}:${this.edition.translation_edition_id}`; }
+  private get key() { return `kanava-${this.mode}:${this.libraryId}:${this.editor?.dataPath ?? this.edition.translation_edition_id}`; }
+  private endpoint(part: 'index' | 'window' | 'position') { return this.editor?.dataPath ? `${this.editor.dataPath}/${part}` : `/editions/${this.edition.translation_edition_id}/${part === 'index' ? 'reading' : this.mode}-${part}`; }
 
   async mount(query = '') {
     const [index, state] = await Promise.all([
-      api<Index>(`/editions/${this.edition.translation_edition_id}/reading-index?query=${encodeURIComponent(query)}`),
-      api<{position: ReadingPosition | null; version: number}>(`/editions/${this.edition.translation_edition_id}/${this.mode}-position`),
+      api<Index>(`${this.endpoint('index')}?query=${encodeURIComponent(query)}`),
+      api<{position: ReadingPosition | null; version: number}>(this.endpoint('position')),
     ]);
     if (!this.alive) return; this.index = index; this.version = state.version;
     let pending: ReadingPosition | null = null;
@@ -71,7 +74,7 @@ export class TextViewport {
     const passage = input('1'); passage.type = 'number'; passage.min = '1'; passage.max = String(index.total); passage.setAttribute('aria-label', 'Go to passage');
     const go = () => this.jump(passage.valueAsNumber); passage.addEventListener('keydown', event => { if (event.key === 'Enter') go(); });
     const jump = el('div', 'reading-jump'); jump.append(passage, button('Go', go, 'quiet'));
-    this.status.setAttribute('role', 'status'); this.notice.setAttribute('role', 'status'); this.toolbar.append(this.editor ? el('span', 'eyebrow', 'Tibetan · ' + this.edition.name) : field('Reading layout', layout), outline, jump, button('Refresh text', () => this.refresh(), 'quiet'), this.status, this.notice);
+    this.status.setAttribute('role', 'status'); this.notice.setAttribute('role', 'status'); this.toolbar.append(this.editor ? el('span', 'eyebrow', this.editor?.label ?? 'Tibetan · ' + this.edition.name) : field('Reading layout', layout), outline, jump, button('Refresh text', () => this.refresh(), 'quiet'), this.status, this.notice);
     this.canvas.setAttribute('role', 'document'); this.canvas.setAttribute('aria-label', `${this.edition.name} · working text`);
     if (!index.items.length) {
       this.canvas.append(el('p', 'muted', index.total ? 'No matching passages.' : 'The source is awaiting segmentation.'));
@@ -146,7 +149,7 @@ export class TextViewport {
   private async fetch(ids: number[]) {
     ids.forEach(id => { this.loading.add(id); this.failed.delete(id); });
     try {
-      const response = await api<{text_version_id: string; units: ViewUnit[]; annotations: Note[]; rows?: Row[]}>(`/editions/${this.edition.translation_edition_id}/${this.mode}-window`, 'POST', {segment_ids: ids});
+      const response = await api<{text_version_id: string; units: ViewUnit[]; annotations: Note[]; rows?: Row[]}>(this.endpoint('window'), 'POST', {segment_ids: ids});
       if (!this.alive) return; if (response.text_version_id !== this.index.text_version_id) throw new Error('The source version changed. Reopen this reading view.');
       for (const data of response.units) {
         if (this.editor && !this.mounted.has(data.segment_id)) continue;
@@ -251,8 +254,8 @@ export class TextViewport {
     clearTimeout(this.saveTimer); if (this.saving) { await this.saving; return; } if (!this.dirty || !this.position) return;
     const position = {...this.position}; this.dirty = false; let succeeded = false;
     this.saving = (async () => {
-      try { const value = await api<{version: number}>(`/editions/${this.edition.translation_edition_id}/${this.mode}-position`, 'PUT', {expected_version: this.version, position}); this.version = value.version; succeeded = true; this.notice.textContent = ''; if (!this.dirty) { try { localStorage.removeItem(this.key); } catch { this.notice.textContent = 'Saved; the browser recovery copy could not be cleared.'; } } }
-      catch (error) { this.dirty = true; this.notice.textContent = 'Reading position remains in local recovery.'; if (error instanceof ApiError && error.code === 'REVISION_CONFLICT') { try { const latest = await api<{version: number}>(`/editions/${this.edition.translation_edition_id}/${this.mode}-position`); this.version = latest.version; } catch { /* Retry on the next movement or explicit save. */ } } }
+      try { const value = await api<{version: number}>(this.endpoint('position'), 'PUT', {expected_version: this.version, position}); this.version = value.version; succeeded = true; this.notice.textContent = ''; if (!this.dirty) { try { localStorage.removeItem(this.key); } catch { this.notice.textContent = 'Saved; the browser recovery copy could not be cleared.'; } } }
+      catch (error) { this.dirty = true; this.notice.textContent = 'Reading position remains in local recovery.'; if (error instanceof ApiError && error.code === 'REVISION_CONFLICT') { try { const latest = await api<{version: number}>(this.endpoint('position')); this.version = latest.version; } catch { /* Retry on the next movement or explicit save. */ } } }
       finally { this.saving = null; if (succeeded && this.dirty && this.alive) this.saveTimer = window.setTimeout(() => void this.flush(), 500); }
     })(); await this.saving;
   }

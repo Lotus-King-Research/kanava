@@ -5,6 +5,7 @@ import {DictionaryPane} from './dictionaries';
 import {BackupPane} from './backups';
 import {Publications} from './publications';
 import {TextViewport, type ReadingPosition, type ViewUnit} from './viewport';
+import {SourceEditor, type SourceDraftState} from './source_editor';
 import {api, button, clientId, dialog, el, field, input, notify, operation, report, select} from './client';
 import {DraftSession, pendingDrafts, undoPassage} from './drafts';
 import {capture, extractMarks, insertPlainText, readText, renderText, restoreSelection, type TextSelection} from './text';
@@ -12,6 +13,7 @@ import type {Alignment, Annotation, Draft, Edition, GlossaryEntry, Job, Pair, Ph
 
 class Workbench {
   private viewport: TextViewport | null = null;
+  private sourceEditor: SourceEditor | null = null;
   private recoveries: Awaited<ReturnType<typeof pendingDrafts>> = [];
   private projects: Project[] = []; private project: ProjectDetail | null = null; private edition: Edition | null = null;
   private readonly root = document.querySelector('#app')!; private readonly sidebar = el('aside', 'library');
@@ -34,7 +36,7 @@ class Workbench {
       if (event.key === 'Escape' && !document.querySelector('dialog[open]')) this.closePanel();
       if ((event.metaKey || event.ctrlKey) && event.key === 's') { event.preventDefault(); void this.flush(true).then(() => notify('Drafts and appearance saved.')).catch(report); }
     });
-    window.addEventListener('beforeunload', event => { if ([...this.sessions.values()].some(s => s.dirty) || this.appearance.pending) { event.preventDefault(); void this.flush(); } });
+    window.addEventListener('beforeunload', event => { if ([...this.sessions.values()].some(s => s.dirty) || this.appearance.pending || this.sourceEditor?.pending) { event.preventDefault(); void this.flush().catch(report); } });
     document.addEventListener('paste', event => { const target = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>('[contenteditable]') : null; if (target && !event.defaultPrevented) { event.preventDefault(); insertPlainText(target, event.clipboardData?.getData('text/plain') ?? ''); } });
     document.addEventListener('selectionchange', () => {
       const selection = window.getSelection(); const parent = selection?.anchorNode instanceof HTMLElement ? selection.anchorNode : selection?.anchorNode?.parentElement;
@@ -47,7 +49,7 @@ class Workbench {
     window.setInterval(() => void this.pollProcessing().catch(() => {}), 1500);
     const pending = await pendingDrafts(); if (pending.length) notify(`${pending.length} local draft${pending.length === 1 ? '' : 's'} available for recovery. Open the corresponding passage to review.`);
   }
-  private async flush(includeAppearance = false) { await this.viewport?.flush(); await Promise.all([...this.sessions.values()].map(s => s.flush()).concat(includeAppearance ? [this.appearance.save()] : [])); if ([...this.sessions.values()].some(s => s.conflicted)) throw new Error('A draft has a save conflict. Its local recovery copy is retained.'); }
+  private async flush(includeAppearance = false) { await this.sourceEditor?.flush(); await this.viewport?.flush(); await Promise.all([...this.sessions.values()].map(s => s.flush()).concat(includeAppearance ? [this.appearance.save()] : [])); if ([...this.sessions.values()].some(s => s.conflicted)) throw new Error('A draft has a save conflict. Its local recovery copy is retained.'); }
   private async reloadLibrary() { this.projects = await api<Project[]>('/projects'); this.renderLibrary(); }
   private renderLibrary() {
     this.sidebar.replaceChildren(); const masthead = el('div', 'masthead'); masthead.append(el('span', 'wordmark', 'kanava'), el('span', 'caption', 'A place for translation'));
@@ -71,17 +73,20 @@ class Workbench {
     modal.append(metadata, field('Source', mode), text, url, el('p', 'muted', 'The imported source is retained unchanged. Corrections create a source edition.'), submit); text.focus();
   }
   private async openProject(id: string) {
-    await this.flush(); const sequence = ++this.loadSequence; const project = await api<ProjectDetail>(`/projects/${id}`); if (sequence !== this.loadSequence) return;
-    let saved: {view?: 'editor' | 'reader'; editionId?: string; projectSourceId?: string} = {};
+    await this.flush(); this.sourceEditor?.dispose(); this.sourceEditor = null; const sequence = ++this.loadSequence; const project = await api<ProjectDetail>(`/projects/${id}`); if (sequence !== this.loadSequence) return;
+    let saved: {view?: 'editor' | 'reader'; editionId?: string; projectSourceId?: string; projectSourceVersion?: string; sourceDraftId?: string | null} = {};
     try { const parsed = JSON.parse(localStorage.getItem(`kanava-workspace:${this.appearance.libraryId}:${id}`) ?? '{}'); if (parsed && typeof parsed === 'object') saved = parsed; } catch { /* Invalid navigation preferences do not block a project. */ }
     this.view = saved.view === 'reader' ? 'reader' : 'editor';
     await this.appearance.setContext(id, this.view); if (sequence !== this.loadSequence) return;
-    this.project = project; this.edition = (saved.projectSourceId === project.project.selected_source_edition_id ? project.editions.find(e => e.translation_edition_id === saved.editionId) : null) ?? project.editions.find(e => e.source_edition_id === project.project.selected_source_edition_id && e.purpose === 'readable') ?? project.editions[0];
-    this.active = null; this.activeState = null; this.selected = null; this.jobs = []; this.runDetails.clear(); localStorage.setItem('kanava-project', id); this.renderLibrary(); this.renderHeader(); await this.loadRows();
+    this.project = project; this.edition = (saved.projectSourceId === project.project.selected_source_edition_id && saved.projectSourceVersion === project.source_editions.find(s => s.source_edition_id === project.project.selected_source_edition_id)?.active_text_version_id ? project.editions.find(e => e.translation_edition_id === saved.editionId) : null) ?? project.editions.find(e => e.source_edition_id === project.project.selected_source_edition_id && e.text_version_id === project.source_editions.find(s => s.source_edition_id === project.project.selected_source_edition_id)?.active_text_version_id && e.purpose === 'readable') ?? project.editions[0];
+    this.active = null; this.activeState = null; this.selected = null; this.jobs = []; this.runDetails.clear(); localStorage.setItem('kanava-project', id); this.renderLibrary(); this.renderHeader();
+    if (saved.sourceDraftId) { const draft = await api<SourceDraftState>(`/source-drafts/${saved.sourceDraftId}`); if (draft.project_id === id && draft.state === 'editing') { await this.startSourceDraft(draft); return; } }
+    await this.loadRows();
   }
   private renderHeader() {
     if (!this.project || !this.edition) return; const project = this.project; const edition = this.edition; this.top.replaceChildren();
     const title = el('div', 'project-heading'); title.append(el('p', 'eyebrow', project.project.author || 'TRANSLATION PROJECT'), el('h1', '', project.project.title));
+    if (this.sourceEditor) { const actions = el('div', 'header-actions'); actions.append(button('Appearance', () => this.openPanel('appearance'), 'quiet'), button('Return to translations', () => this.endSourceEdit(), 'quiet')); const line = el('div','title-line'); line.append(title,actions); this.top.append(line); return; }
     const actions = el('div', 'header-actions'); actions.append(button('Glossary', () => this.openPanel('glossary'), 'quiet'), button('Guidelines', () => this.openPanel('guidelines'), 'quiet'), button('Appearance', () => this.openPanel('appearance'), 'quiet'), button('Processing', () => this.openPanel('processing'), 'quiet'), button('Publish', () => new Publications(project, edition, () => this.flush(true), this.appearance).open(), 'primary'));
     const line = el('div', 'title-line'); line.append(title, actions);
     const tools = el('div', 'document-toolbar'); const editionMenu = select(project.editions.map(e => ({label: `${e.name} · ${e.target_language}`, value: e.translation_edition_id})), edition.translation_edition_id);
@@ -95,7 +100,7 @@ class Workbench {
     }
     this.processingLabel = el('span', 'processing-label'); const processing = button('', () => this.openPanel('processing'), 'quiet run-status'); processing.append(this.processingLabel); tools.append(processing); this.top.append(line, tools);
   }
-  private rememberView(view = this.view) { if (this.project && this.edition) try { localStorage.setItem(`kanava-workspace:${this.appearance.libraryId}:${this.project.project.project_id}`, JSON.stringify({view, editionId: this.edition.translation_edition_id, projectSourceId: this.project.project.selected_source_edition_id})); } catch { notify('The view choice could not be saved in this browser.'); } }
+  private rememberView(view = this.view) { if (this.project && this.edition) try { localStorage.setItem(`kanava-workspace:${this.appearance.libraryId}:${this.project.project.project_id}`, JSON.stringify({view, editionId: this.edition.translation_edition_id, projectSourceId: this.project.project.selected_source_edition_id, projectSourceVersion: this.project.source_editions.find(s => s.source_edition_id === this.project!.project.selected_source_edition_id)?.active_text_version_id, sourceDraftId: this.sourceEditor?.id ?? null})); } catch { notify('The view choice could not be saved in this browser.'); } }
   private async switchView(view: 'editor' | 'reader', position?: ReadingPosition) {
     if (!this.project || !this.edition) return; this.rememberView(view);
     const anchor = position ?? (this.view === 'reader' ? this.viewport?.location() : null); const selected = this.selected && this.selectionSegment === anchor?.segment_id && this.selectedSide === 'target' ? this.selected : null;
@@ -116,10 +121,26 @@ class Workbench {
     modal.append(field('Name', name), field('Language tag', lang, 'For example en, fr, de or zh.'), field('Editorial purpose', purpose), button('Create edition', async () => { await api(`/projects/${project.project.project_id}/editions`, 'POST', {name: name.value, language: lang.value, purpose: purpose.value, source_edition_id: parent.source_edition_id, text_version_id: parent.text_version_id, parent_edition_id: null}); modal.close(); await this.openProject(project.project.project_id); }, 'primary'));
   }
   private async sourceDialog() {
-    if (!this.edition || !this.project) return; await this.flush(); const edition = this.edition; const source = this.project.source_editions.find(s => s.source_edition_id === edition.source_edition_id)!; const projectId = this.project.project.project_id;
-    const document = await api<SourceVersion>(`/sources/${edition.text_version_id}`); const modal = dialog(source.name, true); const text = el('div', 'source-import tibetan editable'); text.contentEditable = 'true'; text.role = 'textbox'; text.ariaMultiLine = 'true'; text.textContent = document.version.source_text; text.setAttribute('aria-label', 'Source edition text');
-    const name = input('Edited source'); const reason = input('', 'What are you correcting?'); modal.append(el('p', 'muted', 'Edit the source directly. Saving creates a source edition and corresponding translation editions.'), text, field('New source edition', name), field('Reason', reason), button('Create source edition', async () => { await api(`/source-editions/${source.source_edition_id}/derive`, 'POST', {operation_id: operation(), expected_version: source.entity_version, text: readText(text), name: name.value, reason: reason.value, proposals: null}); modal.close(); await this.openProject(projectId); }, 'primary'));
+    if (!this.edition || !this.project) return; await this.flush(); const project = await api<ProjectDetail>(`/projects/${this.project.project.project_id}`); this.project=project;
+    const drafts=await api<SourceDraftState[]>(`/projects/${project.project.project_id}/source-drafts`); const modal=dialog('Source editions',true);
+    modal.append(el('p','muted','The original source is retained. Edits are saved as a source-edition draft before a new immutable version is checkpointed.'));
+    for (const source of project.source_editions.filter(s=>!s.archived)) {
+      const section=el('section','source-edition-entry');const name=input(source.name);const commands=el('div','panel-actions');section.append(field(source.is_original?'Original source':'Source edition',name));
+      const pending=drafts.find(d=>d.state==='editing'&&[d.parent_source_edition_id,d.working_source_edition_id].includes(source.source_edition_id));
+      commands.append(button(pending?'Resume source draft':'Edit source',async()=>{const draft=pending??await api<SourceDraftState>(`/source-editions/${source.source_edition_id}/drafts/open`,'POST',{operation_id:operation(),base_text_version_id:source.active_text_version_id});const passage=!pending&&draft.base_text_version_id===this.edition?.text_version_id?this.active??this.viewport?.segmentId:undefined;modal.close();await this.startSourceDraft(draft,passage);},'primary'),button('Rename source edition',async()=>{await api(`/source-editions/${source.source_edition_id}`,'PATCH',{expected_revision:source.entity_version,name:name.value});modal.close();await this.openProject(project.project.project_id);},'quiet'));
+      const editions=project.editions.filter(e=>e.source_edition_id===source.source_edition_id);const versions=[...new Set(editions.map(e=>e.text_version_id))];
+      for(const [index,version]of versions.entries())commands.append(button(version===source.active_text_version_id?'Use this source edition':`Open earlier source · ${index+1}`,async()=>{await api(`/projects/${project.project.project_id}`,'PATCH',{expected_version:project.project.entity_version,title:project.project.title,author:project.project.author,description:project.project.description,archived:project.project.archived,selected_source_edition_id:source.source_edition_id});modal.close();await this.openProject(project.project.project_id);const chosen=editions.find(e=>e.text_version_id===version&&e.purpose==='readable')??editions.find(e=>e.text_version_id===version);if(chosen&&this.edition?.translation_edition_id!==chosen.translation_edition_id){await this.flush();this.edition=chosen;this.rememberView();this.renderHeader();await this.loadRows();}},'quiet'));
+      section.append(commands);modal.append(section);
+    }
+    if(this.edition){const path=`/sources/${this.edition.text_version_id}/lineage`;type LineagePage={entries:{parent_segment_ids:number[];child_segment_ids:number[];relation:string}[];total:number;next_after:number|null};const first=await api<LineagePage|null>(path+'?after=0');if(first){const details=el('details'),body=el('div'),nav=el('div','panel-actions');details.append(el('summary','','Source correspondence'),body,nav);const render=(page:LineagePage)=>{body.replaceChildren();for(const entry of page.entries)body.append(el('p','muted',`${entry.parent_segment_ids.join(', ')} → ${entry.child_segment_ids.join(', ')||'removed'} · ${entry.relation.replaceAll('_',' ')}`));nav.replaceChildren();nav.append(button('First correspondences',()=>{render(first);},'quiet'));if(page.next_after!==null)nav.append(button('More correspondences',async()=>{render((await api<LineagePage>(path+'?after='+page.next_after)));},'quiet'));};render(first);modal.append(details);}}
   }
+  private async startSourceDraft(draft:SourceDraftState,passage?:number) {
+    if(!this.project||!this.edition||draft.project_id!==this.project.project.project_id)return;
+    await this.flush();this.viewport?.dispose();this.viewport=null;this.sessions.clear();this.sourceEditor?.dispose();this.inspector.hidden=true;
+    this.edition=this.project.editions.find(e=>e.source_edition_id===draft.parent_source_edition_id&&e.text_version_id===draft.base_text_version_id&&e.purpose==='readable')??this.edition;
+    this.sourceEditor=new SourceEditor(this.scroll,draft,this.edition,this.appearance.libraryId,()=>this.endSourceEdit(),()=>this.rememberView());this.view='editor';await this.appearance.setContext(this.project.project.project_id,'editor');this.renderHeader();this.rememberView();await this.sourceEditor.mount(passage);
+  }
+  private async endSourceEdit(){if(!this.project)return;const id=this.project.project.project_id;await this.sourceEditor?.flush();this.sourceEditor?.dispose();this.sourceEditor=null;this.rememberView();await this.openProject(id);}
   private async loadRows(query = '') {
     if (!this.edition) return; await this.flush(); const sequence = ++this.loadSequence;
     this.viewport?.dispose(); this.viewport = null; this.sessions.clear(); this.phonetics.clear();

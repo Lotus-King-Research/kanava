@@ -33,7 +33,17 @@ class Annotations:
             anchor_ref, text = None, None
             if a.text_version_id:
                 sources = self.r.entities(db, "source_edition", project_id)
-                if not any(a.text_version_id in {s["active_text_version_id"], s["base_text_version_id"]} for s in sources):
+                pending = [s['active_text_version_id'] for s in sources]
+                versions = {s['base_text_version_id'] for s in sources}
+                while pending:
+                    version_id = pending.pop()
+                    if version_id in versions:
+                        continue
+                    versions.add(version_id)
+                    parent = self.w.version(db, version_id).parent_text_version_id
+                    if parent:
+                        pending.append(parent)
+                if a.text_version_id not in versions:
                     fail("TARGET_MISMATCH", "The annotation source version belongs to another project.")
                 if a.segment_id is not None:
                     text = self.w.segment(db, a.text_version_id, a.segment_id).source_text

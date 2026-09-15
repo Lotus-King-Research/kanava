@@ -1,0 +1,164 @@
+{
+  "$defs": {
+    "SourcePassageEdit": {
+      "additionalProperties": false,
+      "properties": {
+        "segment_id": {
+          "minimum": 1,
+          "title": "Segment Id",
+          "type": "integer"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "split_offsets": {
+          "items": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "title": "Split Offsets",
+          "type": "array"
+        }
+      },
+      "required": [
+        "segment_id",
+        "text"
+      ],
+      "title": "SourcePassageEdit",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "source_draft_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Source Draft Id",
+      "type": "string"
+    },
+    "project_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Project Id",
+      "type": "string"
+    },
+    "parent_source_edition_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Parent Source Edition Id",
+      "type": "string"
+    },
+    "working_source_edition_id": {
+      "anyOf": [
+        {
+          "maxLength": 160,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Working Source Edition Id"
+    },
+    "base_text_version_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Base Text Version Id",
+      "type": "string"
+    },
+    "base_manifest_ref": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Base Manifest Ref"
+    },
+    "name": {
+      "title": "Name",
+      "type": "string"
+    },
+    "reason": {
+      "default": "",
+      "title": "Reason",
+      "type": "string"
+    },
+    "passages": {
+      "items": {
+        "$ref": "#/$defs/SourcePassageEdit"
+      },
+      "title": "Passages",
+      "type": "array"
+    },
+    "join_after": {
+      "items": {
+        "minimum": 1,
+        "type": "integer"
+      },
+      "title": "Join After",
+      "type": "array"
+    },
+    "state": {
+      "default": "editing",
+      "enum": [
+        "editing",
+        "completed",
+        "abandoned"
+      ],
+      "title": "State",
+      "type": "string"
+    },
+    "result_text_version_id": {
+      "anyOf": [
+        {
+          "maxLength": 160,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Result Text Version Id"
+    },
+    "client_id": {
+      "default": "",
+      "title": "Client Id",
+      "type": "string"
+    },
+    "created_at": {
+      "title": "Created At",
+      "type": "string"
+    },
+    "updated_at": {
+      "title": "Updated At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "source_draft_id",
+    "project_id",
+    "parent_source_edition_id",
+    "working_source_edition_id",
+    "base_text_version_id",
+    "base_manifest_ref",
+    "name",
+    "created_at",
+    "updated_at"
+  ],
+  "title": "SourceDraft",
+  "type": "object"
+}

@@ -55,7 +55,11 @@ from .contracts import (
     RestoreInput,
     SettingSave,
     SourceDerive,
+    SourceDraftAction,
+    SourceDraftOpen,
+    SourceDraftSave,
     SourceEdition,
+    SourceEditionRename,
 )
 from .dictionaries import MAX_DOWNLOAD, Dictionaries
 from .domain import Workspace
@@ -69,6 +73,7 @@ from .publications import Publications
 from .reading import Reading
 from .research import Research
 from .resource_worker import ResourceWorker
+from .source_editing import SourceEditing
 from .storage import Repository, identity, now
 from .translation import Translations
 
@@ -77,6 +82,7 @@ class Services:
     def __init__(self, directory):
         self.workspace = Workspace(Repository(directory))
         self.projects = Projects(self.workspace)
+        self.source_editing = SourceEditing(self.projects)
         self.policies = Policies(self.workspace)
         self.translations = Translations(self.workspace, self.policies)
         self.editor = Editor(self.workspace, self.policies, self.translations)
@@ -183,6 +189,58 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     @app.post("/api/source-editions/{source_id}/derive")
     def derive(source_id: str, body: SourceDerive):
         return services.projects.derive_source(source_id, body.text, body.name, body.reason, body.expected_version, body.operation_id, body.proposals)
+
+    @app.post('/api/source-editions/{source_id}/drafts/open')
+    def open_source_draft(source_id: str, body: SourceDraftOpen):
+        return services.source_editing.open(source_id, body)
+
+    @app.get('/api/projects/{project_id}/source-drafts')
+    def source_drafts(project_id: str):
+        return services.source_editing.list(project_id)
+
+    @app.get('/api/source-drafts/{draft_id}')
+    def source_draft(draft_id: str):
+        return services.source_editing.get(draft_id)
+
+    @app.put('/api/source-drafts/{draft_id}')
+    def save_source_draft(draft_id: str, body: SourceDraftSave):
+        return services.source_editing.save(draft_id, body)
+
+    @app.get('/api/source-drafts/{draft_id}/index')
+    def source_draft_index(draft_id: str):
+        return services.source_editing.index(draft_id)
+
+    @app.post('/api/source-drafts/{draft_id}/window')
+    def source_draft_window(draft_id: str, body: ReadingWindow):
+        return services.source_editing.window(draft_id, body)
+
+    @app.get('/api/source-drafts/{draft_id}/position')
+    def source_draft_position(draft_id: str):
+        return services.source_editing.position(draft_id)
+
+    @app.put('/api/source-drafts/{draft_id}/position')
+    def save_source_draft_position(draft_id: str, body: ReadingPositionSave):
+        return services.source_editing.position(draft_id, body)
+
+    @app.get('/api/source-drafts/{draft_id}/preview')
+    def preview_source_draft(draft_id: str, after: int = 0, limit: int = 60):
+        return services.source_editing.preview(draft_id, after, limit)
+
+    @app.post('/api/source-drafts/{draft_id}/finish')
+    def finish_source_draft(draft_id: str, body: SourceDraftAction):
+        return services.source_editing.finish(draft_id, body)
+
+    @app.post('/api/source-drafts/{draft_id}/abandon')
+    def abandon_source_draft(draft_id: str, body: SourceDraftAction):
+        return services.source_editing.abandon(draft_id, body)
+
+    @app.patch('/api/source-editions/{source_id}')
+    def rename_source_edition(source_id: str, body: SourceEditionRename):
+        return services.source_editing.rename(source_id, body)
+
+    @app.get('/api/sources/{version_id}/lineage')
+    def source_lineage(version_id: str, after: int | None = None, limit: int = 60):
+        return services.source_editing.lineage(version_id, after, limit)
 
     @app.post("/api/projects/{project_id}/editions")
     def add_edition(project_id: str, body: EditionCreate, x_operation_id: str = Header()):

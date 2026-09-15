@@ -1,5 +1,5 @@
 export interface Project { project_id: string; title: string; author: string; description: string; selected_source_edition_id: string; archived: boolean; entity_version: number }
-export interface SourceEdition { source_edition_id: string; name: string; active_text_version_id: string; is_original: boolean; entity_version: number }
+export interface SourceEdition { source_edition_id: string; name: string; active_text_version_id: string; is_original: boolean; archived: boolean; entity_version: number }
 export interface Edition { translation_edition_id: string; project_id: string; name: string; target_language: string; source_edition_id: string; text_version_id: string; purpose: string; parent_edition_id: string | null }
 export interface ProjectDetail { project: Project; source_editions: SourceEdition[]; editions: Edition[] }
 export interface Token { token_id: number; start: number; end: number; text: string; kind: 'lexical' | 'punctuation' | 'whitespace' }

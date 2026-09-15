@@ -37,6 +37,8 @@ from .contracts import (
     CharacterProfile,
     Manifest,
     PairRevision,
+    SourceDraft,
+    SourceLineage,
     TextVersion,
     TokenSnapshot,
 )
@@ -192,6 +194,56 @@ def audit_database(path):
         for row in db.execute("SELECT record_id FROM manifests"):
             manifest = Manifest.model_validate(record(row[0]))
             validate_manifest(TextVersion.model_validate(record(manifest.text_version_id)), manifest)
+        draft_layouts = set()
+        for row in db.execute("SELECT id FROM records WHERE kind='source_draft'"):
+            draft = SourceDraft.model_validate(record(row[0]))
+            version = TextVersion.model_validate(record(draft.base_text_version_id))
+            layout = (draft.base_text_version_id, draft.base_manifest_ref)
+            if draft.base_manifest_ref and layout not in draft_layouts:
+                raw = db.execute('SELECT content FROM artifacts WHERE hash=?', (draft.base_manifest_ref,)).fetchone()
+                manifest = Manifest.model_validate_json(raw[0])
+                if manifest.text_version_id != version.text_version_id:
+                    fail('BACKUP_INTEGRITY', 'A source draft identifies a different base layout.')
+                validate_manifest(version, manifest)
+                draft_layouts.add(layout)
+            if draft.result_text_version_id:
+                child = TextVersion.model_validate(record(draft.result_text_version_id))
+                if child.parent_text_version_id != draft.base_text_version_id:
+                    fail('BACKUP_INTEGRITY', 'A source checkpoint differs from its draft parent.')
+        for row in db.execute("SELECT scope,data FROM settings WHERE key='source_lineage'"):
+            ref = json.loads(row['data'])['lineage_ref']
+            raw = db.execute('SELECT content FROM artifacts WHERE hash=?', (ref,)).fetchone()
+            if raw is None:
+                fail('BACKUP_DEPENDENCY_MISSING', 'Source correspondence is missing.')
+            lineage = SourceLineage.model_validate_json(raw[0])
+            refs(lineage.model_dump())
+            child = TextVersion.model_validate(record(lineage.child_text_version_id))
+            parent = TextVersion.model_validate(record(lineage.parent_text_version_id))
+            if row['scope'] != child.text_version_id or child.parent_text_version_id != parent.text_version_id:
+                fail('BACKUP_INTEGRITY', 'Source correspondence identifies a different version chain.')
+            raw_draft = db.execute('SELECT content FROM artifacts WHERE hash=?', (lineage.source_draft_ref,)).fetchone()
+            draft = SourceDraft.model_validate_json(raw_draft[0])
+            if draft.base_text_version_id != parent.text_version_id:
+                fail('BACKUP_INTEGRITY', 'Source correspondence differs from its retained draft.')
+            if not draft.base_manifest_ref:
+                if lineage.entries:
+                    fail('BACKUP_INTEGRITY', 'Unsegmented source drafts cannot claim parent segment identities.')
+                continue
+            parent_segments = {r[0]: r[1] for r in db.execute('SELECT segment_id,source_text FROM segments WHERE text_version_id=?', (parent.text_version_id,))}
+            child_segments = {r[0]: r[1] for r in db.execute('SELECT segment_id,source_text FROM segments WHERE text_version_id=?', (child.text_version_id,))}
+            seen_parents, seen_children = set(), set()
+            for entry in lineage.entries:
+                a, b = entry.parent_segment_ids, entry.child_segment_ids
+                if (a != sorted(set(a)) or b != sorted(set(b)) or not set(a) <= parent_segments.keys()
+                        or not set(b) <= child_segments.keys() or set(a) & seen_parents or set(b) & seen_children):
+                    fail('BACKUP_INTEGRITY', 'Source correspondence repeats or misidentifies a segment.')
+                relation = 'removed' if not b else 'split' if len(a) == 1 and len(b) > 1 else 'merged' if len(a) > 1 and len(b) == 1 else 'split_merged' if len(a)+len(b) > 2 else 'unchanged' if parent_segments[a[0]] == child_segments[b[0]] else 'edited'
+                if entry.relation != relation:
+                    fail('BACKUP_INTEGRITY', 'Source correspondence has an inconsistent relation.')
+                seen_parents.update(a)
+                seen_children.update(b)
+            if seen_parents != parent_segments.keys() or seen_children != child_segments.keys():
+                fail('BACKUP_INTEGRITY', 'Source correspondence omits a source segment.')
         for row in db.execute("SELECT id FROM records WHERE kind='token_snapshot'"):
             snapshot = TokenSnapshot.model_validate(record(row[0]))
             text = "".join(token.text for token in snapshot.tokens)

@@ -1,0 +1,23 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "operation_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Operation Id",
+      "type": "string"
+    },
+    "base_text_version_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Base Text Version Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "operation_id",
+    "base_text_version_id"
+  ],
+  "title": "SourceDraftOpen",
+  "type": "object"
+}

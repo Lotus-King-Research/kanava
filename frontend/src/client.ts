@@ -21,7 +21,7 @@ export function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = ''
   const node = document.createElement(tag); node.className = className; if (text !== undefined) node.textContent = text; return node;
 }
 export function button(label: string, action: (event: MouseEvent) => void | Promise<void>, className = '') {
-  const node = el('button', className, label); node.type = 'button'; node.addEventListener('click', event => { Promise.resolve(action(event)).catch(report); }); return node;
+  const node = el('button', className, label); node.type = 'button'; node.addEventListener('click', event => { Promise.resolve().then(() => action(event)).catch(report); }); return node;
 }
 export function field(label: string, control: HTMLElement, hint?: string) {
   const wrap = el('label', 'field'); const name = el('span', 'field-label', label); name.id = 'label-' + crypto.randomUUID(); control.setAttribute('aria-labelledby', name.id); wrap.append(name, control); if (hint) { const help = el('small', '', hint); help.id = 'hint-' + crypto.randomUUID(); control.setAttribute('aria-describedby', help.id); wrap.append(help); } return wrap;

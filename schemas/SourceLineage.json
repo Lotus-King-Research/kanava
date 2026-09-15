@@ -1,0 +1,97 @@
+{
+  "$defs": {
+    "SourceLineageEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "parent_segment_ids": {
+          "items": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "minItems": 1,
+          "title": "Parent Segment Ids",
+          "type": "array"
+        },
+        "child_segment_ids": {
+          "items": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "title": "Child Segment Ids",
+          "type": "array"
+        },
+        "relation": {
+          "enum": [
+            "unchanged",
+            "edited",
+            "split",
+            "merged",
+            "split_merged",
+            "removed"
+          ],
+          "title": "Relation",
+          "type": "string"
+        }
+      },
+      "required": [
+        "parent_segment_ids",
+        "child_segment_ids",
+        "relation"
+      ],
+      "title": "SourceLineageEntry",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "parent_text_version_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Parent Text Version Id",
+      "type": "string"
+    },
+    "child_text_version_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Child Text Version Id",
+      "type": "string"
+    },
+    "source_draft_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Source Draft Ref",
+      "type": "string"
+    },
+    "entries": {
+      "items": {
+        "$ref": "#/$defs/SourceLineageEntry"
+      },
+      "title": "Entries",
+      "type": "array"
+    },
+    "actor": {
+      "const": "local-user",
+      "title": "Actor",
+      "type": "string"
+    },
+    "created_at": {
+      "title": "Created At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "parent_text_version_id",
+    "child_text_version_id",
+    "source_draft_ref",
+    "entries",
+    "actor",
+    "created_at"
+  ],
+  "title": "SourceLineage",
+  "type": "object"
+}

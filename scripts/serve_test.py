@@ -69,6 +69,16 @@ if __name__ == '__main__':
                     s.projects.tokenize(version, segment, ['ཆོས་','ཀྱི་','དབྱིངས','།'],ref)
             return p
 
+        @app.post('/__test/source/project')
+        def create_source_fixture():
+            s = app.state.services
+            source = ['བོད་ ཡིག།', 'ཆོས་ཀྱི་དབྱིངས།']
+            p = s.projects.create(ProjectCreate(title=identity('Source fixture '), text='\n\n'.join(source)), identity('source-fixture_'))
+            with s.workspace.repo.transaction() as db:
+                ref = s.workspace.repo.artifact(db, {'schema_version': 1, 'actor': 'source browser fixture; no model output'})
+            s.projects.segment(p['source_edition']['active_text_version_id'], [SegmentProposal(text=text, type='prose', formatting='body', list_item_id=None, boundary_uncertain=False, boundary_reason=None) for text in source], ref)
+            return p
+
         @app.post('/__test/reader/scale')
         def create_scale_fixture():
             from scale_fixture import seed_scale

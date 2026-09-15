@@ -1,0 +1,111 @@
+{
+  "$defs": {
+    "SourcePassageEdit": {
+      "additionalProperties": false,
+      "properties": {
+        "segment_id": {
+          "minimum": 1,
+          "title": "Segment Id",
+          "type": "integer"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "split_offsets": {
+          "items": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "title": "Split Offsets",
+          "type": "array"
+        }
+      },
+      "required": [
+        "segment_id",
+        "text"
+      ],
+      "title": "SourcePassageEdit",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "operation_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Operation Id",
+      "type": "string"
+    },
+    "expected_revision": {
+      "minimum": 1,
+      "title": "Expected Revision",
+      "type": "integer"
+    },
+    "client_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Client Id",
+      "type": "string"
+    },
+    "passages": {
+      "items": {
+        "$ref": "#/$defs/SourcePassageEdit"
+      },
+      "title": "Passages",
+      "type": "array"
+    },
+    "replace_passages": {
+      "default": false,
+      "title": "Replace Passages",
+      "type": "boolean"
+    },
+    "join_after": {
+      "anyOf": [
+        {
+          "items": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Join After"
+    },
+    "name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Name"
+    },
+    "reason": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Reason"
+    }
+  },
+  "required": [
+    "operation_id",
+    "expected_revision",
+    "client_id"
+  ],
+  "title": "SourceDraftSave",
+  "type": "object"
+}

@@ -1045,3 +1045,68 @@ class ReadingPosition(Model):
 class ReadingPositionSave(Model):
     expected_version: Offset
     position: ReadingPosition
+
+
+class SourceDraftOpen(Model):
+    operation_id: Identity
+    base_text_version_id: Identity
+
+
+class SourcePassageEdit(Model):
+    segment_id: Positive
+    text: str
+    split_offsets: list[Positive] = Field(default_factory=list)
+
+
+class SourceDraftSave(Model):
+    operation_id: Identity
+    expected_revision: Positive
+    client_id: Identity
+    passages: list[SourcePassageEdit] = Field(default_factory=list)
+    replace_passages: bool = False
+    join_after: list[Positive] | None = None
+    name: str | None = None
+    reason: str | None = None
+
+
+class SourceDraftAction(Model):
+    operation_id: Identity
+    expected_revision: Positive
+
+
+class SourceDraft(ArtifactModel):
+    source_draft_id: Identity
+    project_id: Identity
+    parent_source_edition_id: Identity
+    working_source_edition_id: Identity | None
+    base_text_version_id: Identity
+    base_manifest_ref: Hash | None
+    name: str
+    reason: str = ""
+    passages: list[SourcePassageEdit] = Field(default_factory=list)
+    join_after: list[Positive] = Field(default_factory=list)
+    state: Literal["editing", "completed", "abandoned"] = "editing"
+    result_text_version_id: Identity | None = None
+    client_id: str = ""
+    created_at: str
+    updated_at: str
+
+
+class SourceEditionRename(Model):
+    expected_revision: Positive
+    name: Annotated[str, Field(min_length=1)]
+
+
+class SourceLineageEntry(Model):
+    parent_segment_ids: Annotated[list[Positive], Field(min_length=1)]
+    child_segment_ids: list[Positive]
+    relation: Literal['unchanged', 'edited', 'split', 'merged', 'split_merged', 'removed']
+
+
+class SourceLineage(ArtifactModel):
+    parent_text_version_id: Identity
+    child_text_version_id: Identity
+    source_draft_ref: Hash
+    entries: list[SourceLineageEntry]
+    actor: Literal['local-user']
+    created_at: str
