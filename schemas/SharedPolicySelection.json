@@ -1,0 +1,32 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "expected_version": {
+      "minimum": 0,
+      "title": "Expected Version",
+      "type": "integer"
+    },
+    "collection_ids": {
+      "anyOf": [
+        {
+          "items": {
+            "maxLength": 160,
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Collection Ids"
+    }
+  },
+  "required": [
+    "expected_version",
+    "collection_ids"
+  ],
+  "title": "SharedPolicySelection",
+  "type": "object"
+}

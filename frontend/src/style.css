@@ -98,3 +98,5 @@
 .passage-search { display:flex; flex-wrap:wrap; align-items:center; gap:var(--space); padding-block:var(--space); }
 .passage-search .text-search { flex:1; min-width:calc(var(--target-width)*.25); }
 .passage-search select { max-width:calc(var(--target-width)*.5); }
+
+.policy-history{display:flex;flex-wrap:wrap;gap:var(--space);margin:var(--entry-spacing) 0}.policy-comparison{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--entry-spacing)}.policy-comparison section{min-width:0;padding:var(--space);border:1px solid var(--border)}.policy-prose{white-space:pre-wrap;overflow-wrap:anywhere;font-family:var(--target-family),var(--bo-family),serif;font-size:var(--note-size);line-height:var(--research-leading)}

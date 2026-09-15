@@ -1,0 +1,21 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "revision": {
+      "minimum": 1,
+      "title": "Revision",
+      "type": "integer"
+    },
+    "expected_revision": {
+      "minimum": 1,
+      "title": "Expected Revision",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "revision",
+    "expected_revision"
+  ],
+  "title": "PolicyRestore",
+  "type": "object"
+}

@@ -42,6 +42,7 @@ from .contracts import (
     PhoneticEdit,
     PhoneticException,
     PolicyInput,
+    PolicyRestore,
     ProcessInput,
     Project,
     ProjectCreate,
@@ -56,6 +57,7 @@ from .contracts import (
     ResearchInput,
     RestoreInput,
     SettingSave,
+    SharedPolicySelection,
     SourceDerive,
     SourceDraftAction,
     SourceDraftOpen,
@@ -371,6 +373,30 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     @app.put("/api/policies/{policy_id}")
     def save_policy(policy_id: str, body: PolicyInput, x_operation_id: str = Header()):
         return services.policies.save(policy_id, body, x_operation_id)
+
+    @app.get("/api/policies/{policy_id}/history")
+    def policy_history(policy_id: str, before: int = 0, limit: int = 50):
+        return services.policies.history(policy_id, before, limit)
+
+    @app.get("/api/policies/{policy_id}/revisions/{revision}")
+    def policy_revision(policy_id: str, revision: int):
+        return services.policies.revision(policy_id, revision)
+
+    @app.post("/api/policies/{policy_id}/restore")
+    def restore_policy(policy_id: str, body: PolicyRestore, x_operation_id: str = Header()):
+        return services.policies.restore(policy_id, body.revision, body.expected_revision, x_operation_id)
+
+    @app.get("/api/policies/{policy_id}/usage")
+    def policy_usage(policy_id: str):
+        return services.policies.usage(policy_id)
+
+    @app.put("/api/projects/{project_id}/shared-policies")
+    def select_shared_policies(project_id: str, body: SharedPolicySelection, x_operation_id: str = Header()):
+        return services.policies.select_shared(project_id, body.collection_ids, body.expected_version, x_operation_id)
+
+    @app.get("/api/editions/{edition_id}/policy-context")
+    def policy_context(edition_id: str):
+        return services.policies.context(edition_id)
 
     @app.get("/api/policies/{policy_id}/impact")
     def impact(policy_id: str):

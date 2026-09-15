@@ -386,6 +386,16 @@ class PolicyInput(Model):
     active: bool = True
 
 
+class SharedPolicySelection(Model):
+    expected_version: Offset
+    collection_ids: list[Identity] | None
+
+
+class PolicyRestore(Model):
+    revision: Positive
+    expected_revision: Positive
+
+
 class ProjectCreate(Model):
     title: str = ""
     text: str | None = None

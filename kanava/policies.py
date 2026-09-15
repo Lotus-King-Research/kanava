@@ -24,29 +24,135 @@ class Policies:
             previous = self.r.operation(db, operation_id, payload)
             if previous is not None:
                 return previous
-            project_id = None
-            if request.scope == "global":
-                if request.scope_id is not None:
-                    fail("SCHEMA_INVALID", "Global collections do not have a project or edition scope ID.")
-            elif request.scope == "project":
-                project, _ = self.r.entity(db, request.scope_id, Project, "project")
-                project_id = project.project_id
-            else:
-                edition = self.w.edition(db, request.scope_id)
-                project_id = edition.project_id
-            if len({e.entry_id for e in request.entries}) != len(request.entries):
-                fail("SCHEMA_INVALID", "Glossary entry IDs must be unique within a collection.")
-            existing = db.execute("SELECT kind FROM entities WHERE id=?", (policy_id,)).fetchone()
-            if existing:
-                old, _ = self.r.entity(db, policy_id, kind="policy")
-                if (old["scope"], old["scope_id"]) != (request.scope, request.scope_id):
-                    fail("POLICY_CONFLICT", "A collection's scope is fixed; copy it to create another scope.")
-            record = {"schema_version": 1, "policy_id": policy_id, **request.model_dump(exclude={"expected_revision"}),
-                      "revision": request.expected_revision + 1, "updated_at": now()}
-            revision = self.r.put_entity(db, policy_id, "policy", record, request.expected_revision, project_id)
-            result = {"policy": record, "entity_version": revision}
+            result = self._save(db, policy_id, request)
             self.r.finish_operation(db, operation_id, payload, result)
             return result
+
+    def _save(self, db, policy_id, request):
+        project_id = None
+        if request.scope == "global":
+            if request.scope_id is not None:
+                fail("SCHEMA_INVALID", "Global collections do not have a project or edition scope ID.")
+        elif request.scope == "project":
+            project, _ = self.r.entity(db, request.scope_id, Project, "project")
+            project_id = project.project_id
+        else:
+            edition = self.w.edition(db, request.scope_id)
+            project_id = edition.project_id
+        if len({e.entry_id for e in request.entries}) != len(request.entries):
+            fail("SCHEMA_INVALID", "Glossary entry IDs must be unique within a collection.")
+        existing = db.execute("SELECT kind FROM entities WHERE id=?", (policy_id,)).fetchone()
+        if existing:
+            old, _ = self.r.entity(db, policy_id, kind="policy")
+            if (old["scope"], old["scope_id"]) != (request.scope, request.scope_id):
+                fail("POLICY_CONFLICT", "A collection's scope is fixed; copy it to create another scope.")
+        record = {"schema_version": 1, "policy_id": policy_id, **request.model_dump(exclude={"expected_revision"}),
+                  "revision": request.expected_revision + 1, "updated_at": now()}
+        revision = self.r.put_entity(db, policy_id, "policy", record, request.expected_revision, project_id)
+        return {"policy": record, "entity_version": revision}
+
+    def _revision(self, db, policy_id, revision):
+        self.r.entity(db, policy_id, kind="policy")
+        row = db.execute("""SELECT json_extract(a.content,'$.record_id') FROM events e
+            JOIN artifacts a ON a.hash=e.artifact_ref
+            WHERE e.entity_id=? AND e.kind='policy.saved' AND json_extract(a.content,'$.version')=?""",
+            (policy_id, revision)).fetchone()
+        if not row:
+            fail("NOT_FOUND", "This collection revision does not exist.", 404)
+        policy = self.r.load(db, row[0], kind="policy")
+        if policy['policy_id'] != policy_id or policy['revision'] != revision:
+            fail("HASH_MISMATCH", "The collection revision does not match its retained history.", 500)
+        return policy, row[0]
+
+    def revision(self, policy_id, revision):
+        with self.r.connection() as db:
+            policy, record_id = self._revision(db, policy_id, revision)
+            return {"policy": policy, "record_id": record_id}
+
+    def history(self, policy_id, before=0, limit=50):
+        if before < 0 or not 1 <= limit <= 100:
+            fail("SCHEMA_INVALID", "Choose a valid history page.")
+        with self.r.connection() as db:
+            current, _ = self.r.entity(db, policy_id, kind="policy")
+            rows = db.execute("""SELECT json_extract(a.content,'$.version') AS revision,
+                json_extract(a.content,'$.record_id') AS record_id, e.created_at,
+                json_extract(p.content,'$.name') AS name,
+                json_array_length(json_extract(p.content,'$.entries')) AS entry_count
+                FROM events e JOIN artifacts a ON a.hash=e.artifact_ref
+                JOIN records r ON r.id=json_extract(a.content,'$.record_id')
+                JOIN artifacts p ON p.hash=r.artifact_ref
+                WHERE e.entity_id=? AND e.kind='policy.saved'
+                AND (?=0 OR json_extract(a.content,'$.version') < ?)
+                ORDER BY revision DESC LIMIT ?""", (policy_id, before, before, limit + 1)).fetchall()
+            items = [dict(row) for row in rows[:limit]]
+            return {"current_revision": current['revision'], "items": items,
+                    "next_before": items[-1]['revision'] if len(rows) > limit else None}
+
+    def restore(self, policy_id, revision, expected_revision, operation_id):
+        payload = {"action": "restore_policy", "policy_id": policy_id, "revision": revision,
+                   "expected_revision": expected_revision}
+        with self.r.transaction() as db:
+            previous = self.r.operation(db, operation_id, payload)
+            if previous is not None:
+                return previous
+            policy, record_id = self._revision(db, policy_id, revision)
+            request = PolicyInput.model_validate({key: policy[key] for key in PolicyInput.model_fields if key in policy}
+                                                | {"expected_revision": expected_revision})
+            result = self._save(db, policy_id, request)
+            self.r.event(db, policy_id, "policy.restored", {"restored_record_id": record_id,
+                "restored_revision": revision, "new_revision": result['policy']['revision'], "actor": "local-user"})
+            self.r.finish_operation(db, operation_id, payload, result)
+            return result
+
+    def select_shared(self, project_id, collection_ids, expected_version, operation_id):
+        payload = {"project_id": project_id, "collection_ids": collection_ids, "expected_version": expected_version}
+        with self.r.transaction() as db:
+            previous = self.r.operation(db, operation_id, payload)
+            if previous is not None:
+                return previous
+            self.r.entity(db, project_id, Project, "project")
+            if collection_ids is not None:
+                if len(collection_ids) != len(set(collection_ids)):
+                    fail("SCHEMA_INVALID", "Choose each shared collection once.")
+                for policy_id in collection_ids:
+                    policy, _ = self.r.entity(db, policy_id, kind="policy")
+                    if policy['scope'] != 'global':
+                        fail("POLICY_CONFLICT", "Only library collections can be selected for sharing.")
+            version = self.r.save_setting(db, project_id, "shared_policies", collection_ids, expected_version)
+            result = {"selection": collection_ids, "selection_version": version}
+            self.r.finish_operation(db, operation_id, payload, result)
+            return result
+
+    def context(self, edition_id):
+        with self.r.connection() as db:
+            db.execute('BEGIN')
+            edition = self.w.edition(db, edition_id)
+            selection, version = self.r.setting(db, edition.project_id, "shared_policies", None)
+            return {"effective": self.effective(db, edition), "selection": selection, "selection_version": version}
+
+    def usage(self, policy_id):
+        with self.r.connection() as db:
+            db.execute('BEGIN')
+            policy, _ = self.r.entity(db, policy_id, kind="policy")
+            editions = self.r.entities(db, "translation_edition")
+            projects = {project['project_id']: project for project in self.r.entities(db, "project")}
+            selections = {}
+            items = []
+            for edition in editions:
+                project_id = edition['project_id']
+                if policy['scope'] == 'project' and policy['scope_id'] != project_id:
+                    continue
+                if policy['scope'] == 'edition' and policy['scope_id'] != edition['translation_edition_id']:
+                    continue
+                if policy['scope'] == 'global':
+                    if project_id not in selections:
+                        selections[project_id] = self.r.setting(db, project_id, 'shared_policies', None)[0]
+                    if selections[project_id] is not None and policy_id not in selections[project_id]:
+                        continue
+                items.append({"project_id": project_id, "project_title": projects[project_id]['title'],
+                    "edition_id": edition['translation_edition_id'], "edition_name": edition['name'],
+                    "language": edition['target_language'], "text_version_id": edition['text_version_id']})
+            return {"policy_id": policy_id, "active": policy['active'], "editions": items}
 
     def effective(self, db, edition: TranslationEdition) -> dict:
         selection, _ = self.r.setting(db, edition.project_id, "shared_policies", None)

@@ -6,6 +6,7 @@ import {wordBoundaries} from './token_boundaries';
 import './style.css';
 import {Appearance} from './appearance';
 import {ResearchPane} from './research';
+import {PolicyPane} from './policies';
 import {DictionaryPane} from './dictionaries';
 import {BackupPane} from './backups';
 import {Publications} from './publications';
@@ -14,7 +15,7 @@ import {SourceEditor, type SourceDraftState} from './source_editor';
 import {api, button, clientId, dialog, el, field, input, notify, operation, report, select} from './client';
 import {DraftSession, pendingDrafts, undoPassage} from './drafts';
 import {capture, extractMarks, insertPlainText, readText, renderText, restoreSelection, type TextSelection} from './text';
-import type {Alignment, Annotation, Draft, Edition, GlossaryEntry, Job, Pair, Phonetic, Policy, Project, ProjectDetail, Row, RunDetail, SegmentState, SourceVersion, Token} from './types';
+import type {Alignment, Annotation, Draft, Edition, Job, Pair, Phonetic, Project, ProjectDetail, Row, RunDetail, SegmentState, SourceVersion, Token} from './types';
 
 const passageFilters=[['all','All passages'],['untranslated','Untranslated'],['draft','Drafts'],['alignment','Alignment needs attention'],['ai_findings','AI findings'],['policy_updates','Glossary / guideline updates'],['not_ready','Not Ready'],['ready','Ready']] as const;
 const searchScopes=[['all','Text & annotations'],['source','Tibetan source'],['target','This translation'],['annotations','Annotations']] as const;
@@ -507,25 +508,9 @@ class Workbench {
     const reason = input('', 'Reason for the correction'); container.append(field('Editorial explanation', reason), button('Save phonetic revision', async () => { const saved = await api<Phonetic>(`/source-editions/${sourceId}/phonetics/${segmentId}`, 'PUT', {operation_id: operation(), expected_revision: revision.revision, text: readText(text), reason: reason.value}); this.phonetics.set(segmentId, saved); const line = this.scroll.querySelector(`[data-phonetic-segment="${segmentId}"]`); if (line) line.textContent = saved.output_text; await this.renderPanel(); }, 'primary'));
   }
   private async policyPanel(container = this.inspectorBody) {
-    const policies = await api<Policy[]>('/policies'); const projectId = this.project?.project.project_id; const relevant = policies.filter(p => p.scope === 'global' || p.scope_id === projectId || p.scope_id === this.edition?.translation_edition_id);
-    const menu = select([{label: 'New project collection', value: ''}, ...relevant.map(p => ({label: `${p.name} · ${p.scope}`, value: p.policy_id}))], relevant[0]?.policy_id ?? ''); const content = el('div'); container.append(field('Collection', menu), content);
-    const render = () => {
-      content.replaceChildren(); const old = relevant.find(p => p.policy_id === menu.value); const value: Policy = structuredClone(old ?? {policy_id: operation(), name: 'Translation policy', scope: projectId ? 'project' : 'global', scope_id: projectId ?? null, revision: 0, entries: [], guidelines: {translation: '', terminology: '', style: '', context: ''}, active: true});
-      const name = input(value.name); content.append(field('Collection name', name));
-      if (this.panel === 'guidelines') {
-        for (const [key, label] of [['translation', 'Translation instructions'], ['terminology', 'Terminology conventions'], ['style', 'Style and voice'], ['context', 'Project context']] as const) { const editor = el('div', 'guideline-editor editable'); editor.contentEditable = 'true'; editor.role = 'textbox'; editor.ariaMultiLine = 'true'; editor.textContent = value.guidelines[key]; editor.dataset.placeholder = key === 'style' ? 'Define your English or target-language style…' : 'Add instructions…'; editor.setAttribute('aria-label', label); editor.oninput = () => { value.guidelines[key] = readText(editor); }; content.append(field(label, editor)); }
-      } else {
-        const search = input('', 'Filter glossary'); const entries = el('div', 'glossary-entries'); content.append(search, entries); const renderEntries = () => { entries.replaceChildren(); for (const entry of value.entries.filter(e => `${e.headword} ${e.preferred} ${e.definition}`.toLowerCase().includes(search.value.toLowerCase()))) {
-          const details = el('details', 'glossary-entry'); details.open = !entry.headword; const summary = el('summary'); summary.append(el('span', 'tibetan', entry.headword || 'New term'), el('span', '', entry.preferred)); details.append(summary);
-          const headword = input(entry.headword); headword.classList.add('tibetan'); headword.oninput = () => { entry.headword = headword.value; };
-          const preferred = input(entry.preferred); preferred.oninput = () => { entry.preferred = preferred.value; }; details.append(field('Tibetan term', headword), field('Preferred translation', preferred));
-          for (const [key, label] of [['definition', 'Definition'], ['context', 'Usage context'], ['rationale', 'Rationale'], ['phonetic', 'Phonetic exception']] as const) { const editor = input(entry[key]); editor.oninput = () => { entry[key] = editor.value; }; details.append(field(label, editor)); }
-          for (const [key, label] of [['aliases', 'Aliases'], ['allowed', 'Allowed renderings'], ['discouraged', 'Discouraged renderings']] as const) { const editor = input(entry[key].join('; ')); editor.onchange = () => { entry[key] = editor.value.split(';').map(v => v.trim()).filter(Boolean); }; details.append(field(label, editor, 'Separate alternatives with semicolons.')); }
-          const mandatory = input(); mandatory.type = 'checkbox'; mandatory.checked = entry.mandatory; mandatory.onchange = () => { entry.mandatory = mandatory.checked; }; details.append(field('Mandatory rendering', mandatory), button(entry.active ? 'Retire term' : 'Reactivate term', () => { entry.active = !entry.active; renderEntries(); }, 'quiet')); entries.append(details);
-        } }; search.oninput = renderEntries; renderEntries(); content.append(button('+ Add term', () => { const entry: GlossaryEntry = {entry_id: operation(), headword: '', preferred: '', language: this.edition?.target_language ?? 'en', aliases: [], allowed: [], discouraged: [], definition: '', context: '', rationale: '', references: [], phonetic: '', mandatory: true, active: true}; value.entries.push(entry); search.value = ''; renderEntries(); }, 'quiet'));
-      }
-      content.append(button('Save policy revision', async () => { const saved = await api<{policy: Policy}>(`/policies/${value.policy_id}`, 'PUT', {name: name.value, scope: value.scope, scope_id: value.scope_id, expected_revision: value.revision, entries: value.entries, guidelines: value.guidelines, active: value.active}); notify('Policy revision saved. Existing translations remain unchanged.'); const impact = await api<{affected: unknown[]}>(`/policies/${saved.policy.policy_id}/impact`); if (impact.affected.length) notify(`${impact.affected.length} passages need policy review.`); await this.renderPanel(); }, 'primary'));
-    }; menu.onchange = render; render();
+    if (!this.project || !this.edition) return;
+    const root = el('div', 'policy-pane'); container.replaceChildren(root);
+    await new PolicyPane(root, this.panel, this.project.project.project_id, this.edition, this.appearance.libraryId).mount();
   }
 }
 void new Workbench().start().catch(report);
