@@ -19,6 +19,8 @@ from .annotations import Annotations
 from .appearance_settings import AppearanceSettings
 from .backups import MAX_ARCHIVE, Backups, fsync_directory
 from .contracts import (
+    AlignmentDecision,
+    AlignmentRepairInput,
     AnnotationSave,
     AppearancePresetApply,
     AppearancePresetFile,
@@ -72,6 +74,7 @@ from .policies import Policies
 from .projects import Projects
 from .publications import Publications
 from .reading import Reading
+from .realignment import Realignment
 from .research import Research
 from .resource_worker import ResourceWorker
 from .source_editing import SourceEditing
@@ -93,6 +96,8 @@ class Services:
         self.resource_worker = ResourceWorker(self.dictionaries)
         self.research = Research(self)
         self.pipeline = Pipeline(self)
+        self.realignment = Realignment(self)
+        self.editor.on_saved = self.realignment.on_saved
         self.phonetics = self.pipeline.phonetics
         self.backups = Backups(self.workspace)
         self.appearance = AppearanceSettings(self.workspace)
@@ -334,6 +339,18 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     @app.put("/api/sources/{version_id}/segments/{segment_id}/formatting")
     def formatting(version_id: str, segment_id: int, body: FormattingInput):
         return services.editor.formatting(version_id, segment_id, body)
+
+    @app.get('/api/editions/{edition_id}/segments/{segment_id}/alignment-proposals')
+    def alignment_proposals(edition_id: str, segment_id: int):
+        return services.realignment.list(edition_id, segment_id)
+
+    @app.post('/api/editions/{edition_id}/segments/{segment_id}/alignment-proposals')
+    def alignment_prepare(edition_id: str, segment_id: int, body: AlignmentRepairInput):
+        return services.realignment.prepare(edition_id, segment_id, body)
+
+    @app.post('/api/alignment-proposals/{request_id}/decide')
+    def alignment_decide(request_id: str, body: AlignmentDecision):
+        return services.realignment.decide(request_id, body)
 
     @app.get("/api/policies")
     def policies():

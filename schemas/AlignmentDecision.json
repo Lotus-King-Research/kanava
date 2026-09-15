@@ -1,0 +1,32 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "operation_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Operation Id",
+      "type": "string"
+    },
+    "client_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Client Id",
+      "type": "string"
+    },
+    "decision": {
+      "enum": [
+        "accept",
+        "decline"
+      ],
+      "title": "Decision",
+      "type": "string"
+    }
+  },
+  "required": [
+    "operation_id",
+    "client_id",
+    "decision"
+  ],
+  "title": "AlignmentDecision",
+  "type": "object"
+}

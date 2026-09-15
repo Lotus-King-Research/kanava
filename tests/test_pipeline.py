@@ -197,3 +197,27 @@ def test_interactive_research_runs_between_completed_pipeline_segments(queued):
     pipeline.run_next()
     assert pipeline.detail(project['job_id'])['job']['state']=='completed'
     assert len([c for c in fixture.calls if c[0]=='translation'])==2
+
+
+def test_mapping_requests_run_between_translation_passages(queued):
+    from test_realignment import MappingCli, request
+    s, pipeline, fixture, project = queued
+    item = None
+
+    def enqueue(operation):
+        nonlocal item
+        if operation == 'review' and item is None:
+            item = request(s, project['editions'][0]['translation_edition_id'])
+
+    fixture.during_call = enqueue
+    assert pipeline.run_next()
+    assert pipeline.detail(project['job_id'])['run']['completed_segments'] == 1
+    assert pipeline.detail(project['job_id'])['run']['state'] == 'queued'
+    mapping_cli = MappingCli(s)
+    pipeline.cli = mapping_cli
+    assert pipeline.run_next()
+    assert pipeline.detail(item['job_id'])['job']['state'] == 'completed'
+    pipeline.cli = fixture
+    assert pipeline.run_next()
+    assert pipeline.detail(project['job_id'])['job']['state'] == 'completed'
+    assert len([c for c in fixture.calls if c[0] == 'translation']) == 2

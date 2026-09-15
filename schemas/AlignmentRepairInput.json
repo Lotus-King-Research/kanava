@@ -1,0 +1,35 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "operation_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Operation Id",
+      "type": "string"
+    },
+    "expected_sequence": {
+      "minimum": 0,
+      "title": "Expected Sequence",
+      "type": "integer"
+    },
+    "expected_parent_revision": {
+      "minimum": 0,
+      "title": "Expected Parent Revision",
+      "type": "integer"
+    },
+    "expected_source_snapshot_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Expected Source Snapshot Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "operation_id",
+    "expected_sequence",
+    "expected_parent_revision",
+    "expected_source_snapshot_id"
+  ],
+  "title": "AlignmentRepairInput",
+  "type": "object"
+}

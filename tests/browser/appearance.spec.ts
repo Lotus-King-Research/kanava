@@ -69,9 +69,10 @@ test('live typography retains the logical scroll anchor and restores the editing
   await page.getByRole('button',{name:'Appearance',exact:true}).first().click();
   await page.getByLabel('Edit appearance for',{exact:true}).selectOption('project');
   await page.locator('.text-scroll').evaluate(node=>{node.scrollTop=1200;});
-  const before=await page.locator('.text-scroll').evaluate(node=>{const top=node.getBoundingClientRect().top;const row=[...node.querySelectorAll<HTMLElement>('.segment-row')].find(r=>r.getBoundingClientRect().bottom>top)!;return{id:row.dataset.segment,top:row.getBoundingClientRect().top};});
+  // Retain the text anchor; changing glyph metrics can move its surrounding row box.
+  const before=await page.locator('.text-scroll').evaluate(node=>{const top=node.getBoundingClientRect().top;const row=[...node.querySelectorAll<HTMLElement>('.segment-row')].find(r=>r.getBoundingClientRect().bottom>top)!;const source=row.querySelector('.source-text')!;const range=document.createRange();range.setStart(source.firstChild!,0);range.collapse(true);return{id:row.dataset.segment,top:range.getBoundingClientRect().top};});
   await change(page,'bo-size','37');
-  const after=await page.locator(`[data-segment="${before.id}"]`).evaluate(node=>node.getBoundingClientRect().top);expect(Math.abs(after-before.top)).toBeLessThan(2);
+  const after=await page.locator(`[data-segment="${before.id}"] .source-text`).evaluate(node=>{const range=document.createRange();range.setStart(node.firstChild!,0);range.collapse(true);return range.getBoundingClientRect().top;});expect(Math.abs(after-before.top)).toBeLessThan(2);
   await page.keyboard.press('Escape');await expect(editor).toBeFocused();
   const caret=await editor.evaluate(node=>{const s=getSelection()!;return{inside:node.contains(s.anchorNode),offset:s.anchorOffset};});expect(caret).toEqual({inside:true,offset:9});
 });

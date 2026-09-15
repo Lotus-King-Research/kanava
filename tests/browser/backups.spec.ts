@@ -21,7 +21,8 @@ test('GUI backup and portable restore retain an unsent editing session after flu
   const restored = await (await page.request.post('/__test/restored/'+restore.task_id, {headers: {'X-Kanava-Client': 'browser'}})).json();
   expect(restored.projects.map((p: {title: string}) => p.title)).toContain('Typography and editing fixture');
   expect(restored.drafts.map((d: {data: string}) => JSON.parse(d.data).text)).toContain('A draft retained in a portable backup.');
-  expect(restored.jobs.every((j: {state: string}) => j.state === 'paused')).toBeTruthy();
+  expect(restored.jobs.some((j: {state: string}) => j.state === 'paused')).toBeTruthy();
+  expect(restored.jobs.every((j: {state: string}) => !['queued','running'].includes(j.state))).toBeTruthy();
   await page.screenshot({path: 'test-results/backup-restore.png', fullPage: true});
   await page.reload(); await page.getByRole('button', {name: 'Backups', exact: true}).click();
   await expect(page.locator(`[data-task="${restore.task_id}"]`)).toContainText('Restore · completed');

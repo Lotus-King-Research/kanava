@@ -1121,3 +1121,28 @@ class SourceTokenCorrection(Model):
     expected_preference_version: Offset
     boundaries: list[Positive]
     reason: Annotated[str, Field(min_length=1)]
+
+
+class AlignmentRepairInput(Model):
+    operation_id: Identity
+    expected_sequence: Offset
+    expected_parent_revision: Offset
+    expected_source_snapshot_id: Identity
+
+
+class AlignmentResponse(Model):
+    request_id: Identity
+    translation_edition_id: Identity
+    text_version_id: Identity
+    segment_id: Positive
+    source_token_snapshot_id: Identity
+    target_text_sha256: Hash
+    alignment: list[AlignmentGroup]
+    reason: Annotated[str, Field(min_length=1)]
+    uncertainty: list[str]
+
+
+class AlignmentDecision(Model):
+    operation_id: Identity
+    client_id: Identity
+    decision: Literal['accept', 'decline']

@@ -47,6 +47,7 @@ REVIEW_RUBRIC = {
 class Editor:
     def __init__(self, workspace: Workspace, policies: Policies, translations: Translations):
         self.w, self.r, self.p, self.t = workspace, workspace.repo, policies, translations
+        self.on_saved = None
 
     @staticmethod
     def _marks(text: str, marks: list[Mark]):
@@ -90,16 +91,26 @@ class Editor:
             fail("ARTIFACT_MISSING", "Suggestion and memory edits need their retained origin.")
         if request.provenance_ref:
             self.r.content(db, request.provenance_ref)
+        previous_row = db.execute('SELECT record_id FROM drafts WHERE edition_id=? AND segment_id=?', (edition_id, segment_id)).fetchone()
+        provenance = ({'schema_version': 1, 'kind': 'human_draft_edit'} if request.origin == 'human'
+                      else self.r.document(db, request.provenance_ref))
+        provenance_ref = self.r.artifact(db, {**provenance, 'actor': 'local-user', 'action': request.action,
+            'operation_id': request.operation_id, 'client_id': request.client_id,
+            'input_provenance_ref': request.provenance_ref,
+            'previous_draft_ref': self.r.reference(db, previous_row[0]) if previous_row else None,
+            'previous_pair_ref': self.r.reference(db, head['pair_revision_id']) if head else None})
         draft = Draft(project_id=edition.project_id, translation_edition_id=edition_id, text_version_id=edition.text_version_id,
                       segment_id=segment_id, client_id=request.client_id, sequence=sequence + 1, base_revision=revision,
                       text=text, text_sha256=digest(text), source_token_snapshot_id=snapshot_id, alignment=request.alignment,
                       alignment_valid=valid, diagnostics=diagnostics, marks=request.marks, origin=request.origin,
-                      provenance_ref=request.provenance_ref, updated_at=now())
+                      provenance_ref=provenance_ref, updated_at=now())
         self._write_draft(db, draft)
         changed = not head or text != head["target_text"] or request.alignment != self._head_alignment(head) or snapshot_id != head["source_token_snapshot_id"] or [m.model_dump() for m in request.marks] != self._retained_marks(db, head)
         if changed:
             db.execute("UPDATE ready SET ready=0 WHERE edition_id=? AND segment_id=?", (edition_id, segment_id))
         self.w.audit(db, edition_id, "draft.saved", {"segment_id": segment_id, "sequence": draft.sequence, "client_id": request.client_id, "action": request.action})
+        if self.on_saved:
+            self.on_saved(db, edition, draft, current, head)
         return draft
 
     @staticmethod
