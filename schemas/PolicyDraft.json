@@ -1,0 +1,356 @@
+{
+  "$defs": {
+    "GlossaryDraftEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "entry_id": {
+          "maxLength": 160,
+          "minLength": 1,
+          "title": "Entry Id",
+          "type": "string"
+        },
+        "headword": {
+          "default": "",
+          "title": "Headword",
+          "type": "string"
+        },
+        "aliases": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Aliases",
+          "type": "array"
+        },
+        "language": {
+          "default": "en",
+          "title": "Language",
+          "type": "string"
+        },
+        "preferred": {
+          "default": "",
+          "title": "Preferred",
+          "type": "string"
+        },
+        "allowed": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Allowed",
+          "type": "array"
+        },
+        "discouraged": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Discouraged",
+          "type": "array"
+        },
+        "definition": {
+          "default": "",
+          "title": "Definition",
+          "type": "string"
+        },
+        "context": {
+          "default": "",
+          "title": "Context",
+          "type": "string"
+        },
+        "rationale": {
+          "default": "",
+          "title": "Rationale",
+          "type": "string"
+        },
+        "references": {
+          "items": {
+            "$ref": "#/$defs/Reference"
+          },
+          "title": "References",
+          "type": "array"
+        },
+        "phonetic": {
+          "default": "",
+          "title": "Phonetic",
+          "type": "string"
+        },
+        "mandatory": {
+          "default": true,
+          "title": "Mandatory",
+          "type": "boolean"
+        },
+        "active": {
+          "default": true,
+          "title": "Active",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "entry_id"
+      ],
+      "title": "GlossaryDraftEntry",
+      "type": "object"
+    },
+    "Guidelines": {
+      "additionalProperties": false,
+      "properties": {
+        "translation": {
+          "default": "",
+          "title": "Translation",
+          "type": "string"
+        },
+        "terminology": {
+          "default": "",
+          "title": "Terminology",
+          "type": "string"
+        },
+        "style": {
+          "default": "",
+          "title": "Style",
+          "type": "string"
+        },
+        "context": {
+          "default": "",
+          "title": "Context",
+          "type": "string"
+        }
+      },
+      "title": "Guidelines",
+      "type": "object"
+    },
+    "PolicyDraftContent": {
+      "additionalProperties": false,
+      "properties": {
+        "policy_id": {
+          "maxLength": 160,
+          "minLength": 1,
+          "title": "Policy Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "scope": {
+          "enum": [
+            "global",
+            "project",
+            "edition"
+          ],
+          "title": "Scope",
+          "type": "string"
+        },
+        "scope_id": {
+          "anyOf": [
+            {
+              "maxLength": 160,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Scope Id"
+        },
+        "revision": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Revision",
+          "type": "integer"
+        },
+        "entries": {
+          "items": {
+            "$ref": "#/$defs/GlossaryDraftEntry"
+          },
+          "title": "Entries",
+          "type": "array"
+        },
+        "guidelines": {
+          "$ref": "#/$defs/Guidelines"
+        },
+        "active": {
+          "default": true,
+          "title": "Active",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "policy_id",
+        "name",
+        "scope"
+      ],
+      "title": "PolicyDraftContent",
+      "type": "object"
+    },
+    "Reference": {
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "author": {
+          "default": "",
+          "title": "Author",
+          "type": "string"
+        },
+        "url": {
+          "default": "",
+          "title": "Url",
+          "type": "string"
+        },
+        "locator": {
+          "default": "",
+          "title": "Locator",
+          "type": "string"
+        },
+        "passage": {
+          "default": "",
+          "title": "Passage",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title"
+      ],
+      "title": "Reference",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "draft_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Draft Id",
+      "type": "string"
+    },
+    "client_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Client Id",
+      "type": "string"
+    },
+    "project_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Project Id",
+      "type": "string"
+    },
+    "translation_edition_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Translation Edition Id",
+      "type": "string"
+    },
+    "sequence": {
+      "minimum": 1,
+      "title": "Sequence",
+      "type": "integer"
+    },
+    "state": {
+      "enum": [
+        "active",
+        "applied",
+        "discarded"
+      ],
+      "title": "State",
+      "type": "string"
+    },
+    "policy": {
+      "$ref": "#/$defs/PolicyDraftContent"
+    },
+    "base_policy_ref": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Base Policy Ref"
+    },
+    "recovered_from_ref": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Recovered From Ref"
+    },
+    "merge_preview_ref": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Merge Preview Ref"
+    },
+    "applied_result_ref": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Applied Result Ref"
+    },
+    "applied_from_sequence": {
+      "anyOf": [
+        {
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Applied From Sequence"
+    },
+    "created_at": {
+      "title": "Created At",
+      "type": "string"
+    },
+    "updated_at": {
+      "title": "Updated At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "draft_id",
+    "client_id",
+    "project_id",
+    "translation_edition_id",
+    "sequence",
+    "state",
+    "policy",
+    "base_policy_ref",
+    "created_at",
+    "updated_at"
+  ],
+  "title": "PolicyDraft",
+  "type": "object"
+}

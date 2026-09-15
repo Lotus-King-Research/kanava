@@ -68,7 +68,7 @@ test('shared collection selection distinguishes all, none and selected and survi
 test('a delayed policy save cannot replace another panel or edition', async ({page}) => {
   const {project} = await open(page);await page.getByRole('textbox', {name: 'Style and voice', exact: true}).fill('The original edition policy.');
   let release!: () => void;const held = new Promise<void>(resolve => {release = resolve;});let received!: () => void;const sent = new Promise<void>(resolve => {received = resolve;});
-  await page.route('**/api/policies/*', async route => {if (route.request().method() !== 'PUT') return route.continue();const response = await route.fetch();received();await held;await route.fulfill({response});});
+  await page.route('**/api/policy-drafts/*/apply', async route => {const response = await route.fetch();received();await held;await route.fulfill({response});});
   await page.getByRole('button', {name: 'Save policy revision', exact: true}).click();await sent;
   const current = await page.getByLabel('Translation edition', {exact: true}).inputValue();const other = project.editions.find((e: any) => e.translation_edition_id !== current).translation_edition_id;
   await page.getByLabel('Translation edition', {exact: true}).selectOption(other);await page.getByRole('button', {name: 'Notes', exact: true}).click();
@@ -97,8 +97,8 @@ test('a stale policy save retains the local draft for comparison and recovery', 
 
 test('a lost policy-save acknowledgement replays the same operation after reload', async ({page}) => {
   await open(page);await page.getByRole('textbox', {name: 'Style and voice', exact: true}).fill('Recover the committed policy.');
-  let policyId = '';await page.route('**/api/policies/*', async route => {if (route.request().method() !== 'PUT') return route.continue();policyId = route.request().url().split('/').at(-1)!;await route.fetch();await route.abort('failed');});
-  await page.getByRole('button', {name: 'Save policy revision', exact: true}).click();await expect(page.getByText('Failed to fetch', {exact: true})).toBeVisible();await page.unroute('**/api/policies/*');
+  let policyId = '';await page.route('**/api/policy-drafts/*/apply', async route => {const response = await route.fetch();policyId = (await response.json()).policy.policy_id;await route.abort('failed');});
+  await page.getByRole('button', {name: 'Save policy revision', exact: true}).click();await expect(page.getByText('Failed to fetch', {exact: true})).toBeVisible();await page.unroute('**/api/policy-drafts/*/apply');
   await page.reload();await page.getByRole('button', {name: 'Guidelines', exact: true}).click();await expect(page.getByRole('textbox', {name: 'Style and voice', exact: true})).toHaveText('Recover the committed policy.');await save(page, 1);
   expect((await (await page.request.get(`/api/policies/${policyId}/history`)).json()).items).toHaveLength(1);
 });

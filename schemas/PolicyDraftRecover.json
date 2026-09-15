@@ -1,0 +1,36 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "client_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Client Id",
+      "type": "string"
+    },
+    "expected_sequence": {
+      "minimum": 1,
+      "title": "Expected Sequence",
+      "type": "integer"
+    },
+    "project_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Project Id",
+      "type": "string"
+    },
+    "translation_edition_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Translation Edition Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "client_id",
+    "expected_sequence",
+    "project_id",
+    "translation_edition_id"
+  ],
+  "title": "PolicyDraftRecover",
+  "type": "object"
+}

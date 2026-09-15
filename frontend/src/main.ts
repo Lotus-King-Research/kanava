@@ -1,3 +1,4 @@
+import {flushPolicies, pendingPolicies} from './policy_drafts';
 import {clearAlignmentHighlight, highlightAlignment} from './alignment_selection';
 import {alignmentProposals} from './alignment_proposals';
 import {reviewPane} from './reviews';
@@ -48,7 +49,7 @@ class Workbench {
       if (event.key === 'Escape' && !document.querySelector('dialog[open]')) this.closePanel();
       if ((event.metaKey || event.ctrlKey) && event.key === 's') { event.preventDefault(); void this.flush(true).then(() => notify('Drafts and appearance saved.')).catch(report); }
     });
-    window.addEventListener('beforeunload', event => { if ([...this.sessions.values()].some(s => s.dirty) || this.appearance.pending || this.sourceEditor?.pending) { event.preventDefault(); void this.flush().catch(report); } });
+    window.addEventListener('beforeunload', event => { if ([...this.sessions.values()].some(s => s.dirty) || this.appearance.pending || this.sourceEditor?.pending || pendingPolicies()) { event.preventDefault(); void this.flush().catch(report); } });
     document.addEventListener('paste', event => { const target = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>('[contenteditable]') : null; if (target && !event.defaultPrevented) { event.preventDefault(); insertPlainText(target, event.clipboardData?.getData('text/plain') ?? ''); } });
     document.addEventListener('selectionchange', () => {
       this.showAlignedSelection();
@@ -62,7 +63,7 @@ class Workbench {
     window.setInterval(() => void this.pollProcessing().catch(() => {}), 1500);
     const pending = await pendingDrafts(); if (pending.length) notify(`${pending.length} local draft${pending.length === 1 ? '' : 's'} available for recovery. Open the corresponding passage to review.`);
   }
-  private async flush(includeAppearance = false) { await this.sourceEditor?.flush(); await this.viewport?.flush(); await Promise.all([...this.sessions.values()].map(s => s.flush()).concat(includeAppearance ? [this.appearance.save()] : [])); if ([...this.sessions.values()].some(s => s.conflicted)) throw new Error('A draft has a save conflict. Its local recovery copy is retained.'); }
+  private async flush(includeAppearance = false) { await flushPolicies(); await this.sourceEditor?.flush(); await this.viewport?.flush(); await Promise.all([...this.sessions.values()].map(s => s.flush()).concat(includeAppearance ? [this.appearance.save()] : [])); if ([...this.sessions.values()].some(s => s.conflicted)) throw new Error('A draft has a save conflict. Its local recovery copy is retained.'); }
   private async reloadLibrary() { this.projects = await api<Project[]>('/projects'); this.renderLibrary(); }
   private renderLibrary() {
     this.sidebar.replaceChildren(); const masthead = el('div', 'masthead'); masthead.append(el('span', 'wordmark', 'kanava'), el('span', 'caption', 'A place for translation'));
@@ -312,7 +313,7 @@ class Workbench {
       if (this.active === state.segment.segment_id && this.activeState) Object.assign(this.activeState,result);
     }
   }
-  private async openPanel(name: string) { this.returnFocus = document.activeElement as HTMLElement; this.panel = name; if (name === 'appearance') this.appearance.retainCaret(); this.inspector.hidden = false; await this.renderPanel(); }
+  private async openPanel(name: string) { await flushPolicies(); this.returnFocus = document.activeElement as HTMLElement; this.panel = name; if (name === 'appearance') this.appearance.retainCaret(); this.inspector.hidden = false; await this.renderPanel(); }
   private closePanel() { this.inspector.hidden = true; this.inspector.inert = true; if (this.panel !== 'appearance' || !this.appearance.restoreCaret()) this.returnFocus?.focus(); }
   private async renderPanel() {
     const replacement = el('div', 'inspector-body'); this.inspectorBody.replaceWith(replacement); this.inspectorBody = replacement;

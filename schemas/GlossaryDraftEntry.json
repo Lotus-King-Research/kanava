@@ -1,0 +1,125 @@
+{
+  "$defs": {
+    "Reference": {
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "author": {
+          "default": "",
+          "title": "Author",
+          "type": "string"
+        },
+        "url": {
+          "default": "",
+          "title": "Url",
+          "type": "string"
+        },
+        "locator": {
+          "default": "",
+          "title": "Locator",
+          "type": "string"
+        },
+        "passage": {
+          "default": "",
+          "title": "Passage",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title"
+      ],
+      "title": "Reference",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "entry_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Entry Id",
+      "type": "string"
+    },
+    "headword": {
+      "default": "",
+      "title": "Headword",
+      "type": "string"
+    },
+    "aliases": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Aliases",
+      "type": "array"
+    },
+    "language": {
+      "default": "en",
+      "title": "Language",
+      "type": "string"
+    },
+    "preferred": {
+      "default": "",
+      "title": "Preferred",
+      "type": "string"
+    },
+    "allowed": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Allowed",
+      "type": "array"
+    },
+    "discouraged": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Discouraged",
+      "type": "array"
+    },
+    "definition": {
+      "default": "",
+      "title": "Definition",
+      "type": "string"
+    },
+    "context": {
+      "default": "",
+      "title": "Context",
+      "type": "string"
+    },
+    "rationale": {
+      "default": "",
+      "title": "Rationale",
+      "type": "string"
+    },
+    "references": {
+      "items": {
+        "$ref": "#/$defs/Reference"
+      },
+      "title": "References",
+      "type": "array"
+    },
+    "phonetic": {
+      "default": "",
+      "title": "Phonetic",
+      "type": "string"
+    },
+    "mandatory": {
+      "default": true,
+      "title": "Mandatory",
+      "type": "boolean"
+    },
+    "active": {
+      "default": true,
+      "title": "Active",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "entry_id"
+  ],
+  "title": "GlossaryDraftEntry",
+  "type": "object"
+}

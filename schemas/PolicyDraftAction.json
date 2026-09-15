@@ -1,0 +1,22 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "client_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Client Id",
+      "type": "string"
+    },
+    "expected_sequence": {
+      "minimum": 1,
+      "title": "Expected Sequence",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "client_id",
+    "expected_sequence"
+  ],
+  "title": "PolicyDraftAction",
+  "type": "object"
+}

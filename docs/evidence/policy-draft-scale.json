@@ -1,0 +1,13 @@
+{
+  "fixture": "Synthetic backend draft/backup benchmark; not GUI typing performance",
+  "entries": 100001,
+  "save_seconds": 2.4211,
+  "backup_and_restore_seconds": 4.0938,
+  "all_fields_equal_after_restore": true,
+  "last_entry_preserved": true,
+  "unfinished_rendering_preserved": true,
+  "policy_revisions_applied": 0,
+  "distinct_restored_library": true,
+  "integrity_audit": "passed",
+  "platform": "macOS-26.6.2-arm64-arm-64bit"
+}

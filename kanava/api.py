@@ -41,6 +41,10 @@ from .contracts import (
     MemoryReuse,
     PhoneticEdit,
     PhoneticException,
+    PolicyDraftAction,
+    PolicyDraftMerge,
+    PolicyDraftRecover,
+    PolicyDraftSave,
     PolicyImportAccept,
     PolicyImportInput,
     PolicyImportMapping,
@@ -77,6 +81,7 @@ from .errors import KanavaError, fail
 from .memory import Memory
 from .pipeline import Pipeline
 from .policies import Policies
+from .policy_drafts import PolicyDrafts
 from .policy_imports import PolicyImports
 from .projects import Projects
 from .publications import Publications
@@ -96,6 +101,7 @@ class Services:
         self.source_editing = SourceEditing(self.projects)
         self.policies = Policies(self.workspace)
         self.policy_imports = PolicyImports(self)
+        self.policy_drafts = PolicyDrafts(self)
         self.translations = Translations(self.workspace, self.policies)
         self.editor = Editor(self.workspace, self.policies, self.translations)
         self.annotations = Annotations(self.workspace)
@@ -393,6 +399,38 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     @app.post("/api/policy-imports/previews/{preview_id}/accept")
     def accept_policy_import(preview_id: str, body: PolicyImportAccept, x_operation_id: str = Header()):
         return services.policy_imports.accept(preview_id, body.acknowledge_findings, x_operation_id)
+
+    @app.get("/api/editions/{edition_id}/policy-drafts")
+    def policy_draft_list(edition_id: str, before: int = 0, limit: int = 30):
+        return services.policy_drafts.list(edition_id, before, limit)
+
+    @app.get("/api/policy-drafts/{draft_id}")
+    def policy_draft(draft_id: str):
+        return services.policy_drafts.get(draft_id)
+
+    @app.put("/api/policy-drafts/{draft_id}")
+    def save_policy_draft(draft_id: str, body: PolicyDraftSave, x_operation_id: str = Header()):
+        return services.policy_drafts.save(draft_id, body, x_operation_id)
+
+    @app.post("/api/policy-drafts/{draft_id}/apply")
+    def apply_policy_draft(draft_id: str, body: PolicyDraftAction, x_operation_id: str = Header()):
+        return services.policy_drafts.action(draft_id, body, x_operation_id, 'apply')
+
+    @app.post("/api/policy-drafts/{draft_id}/discard")
+    def discard_policy_draft(draft_id: str, body: PolicyDraftAction, x_operation_id: str = Header()):
+        return services.policy_drafts.action(draft_id, body, x_operation_id, 'discard')
+
+    @app.post("/api/policy-drafts/{draft_id}/copy")
+    def copy_policy_draft(draft_id: str, body: PolicyDraftRecover, x_operation_id: str = Header()):
+        return services.policy_drafts.action(draft_id, body, x_operation_id, 'copy')
+
+    @app.post("/api/policy-drafts/{draft_id}/compare")
+    def compare_policy_draft(draft_id: str, body: PolicyDraftAction, x_operation_id: str = Header()):
+        return services.policy_drafts.compare(draft_id, body, x_operation_id)
+
+    @app.post("/api/policy-drafts/{draft_id}/merge")
+    def merge_policy_draft(draft_id: str, body: PolicyDraftMerge, x_operation_id: str = Header()):
+        return services.policy_drafts.merge(draft_id, body, x_operation_id)
 
     @app.get("/api/policies")
     def policies():

@@ -37,6 +37,7 @@ from .contracts import (
     CharacterProfile,
     Manifest,
     PairRevision,
+    PolicyDraft,
     SourceDraft,
     SourceLineage,
     TextVersion,
@@ -244,6 +245,18 @@ def audit_database(path):
                 seen_children.update(b)
             if seen_parents != parent_segments.keys() or seen_children != child_segments.keys():
                 fail('BACKUP_INTEGRITY', 'Source correspondence omits a source segment.')
+        for row in db.execute("SELECT id FROM records WHERE kind='policy_draft'"):
+            draft = PolicyDraft.model_validate(record(row[0]))
+            edition_row = db.execute("SELECT data FROM entities WHERE id=? AND kind='translation_edition'", (draft.translation_edition_id,)).fetchone()
+            if not edition_row or json.loads(edition_row[0])['project_id'] != draft.project_id:
+                fail('BACKUP_INTEGRITY', 'A policy draft belongs to a missing or different edition.')
+            if draft.base_policy_ref:
+                base = json.loads(db.execute('SELECT content FROM artifacts WHERE hash=?', (draft.base_policy_ref,)).fetchone()[0])
+                if (base.get('policy_id'), base.get('revision'), base.get('scope'), base.get('scope_id')) != (draft.policy.policy_id, draft.policy.revision, draft.policy.scope, draft.policy.scope_id):
+                    fail('BACKUP_INTEGRITY', 'A policy draft differs from its retained collection base.')
+            elif draft.policy.revision:
+                fail('BACKUP_INTEGRITY', 'An existing collection draft requires its retained base.')
+
         for row in db.execute("SELECT id FROM records WHERE kind='token_snapshot'"):
             snapshot = TokenSnapshot.model_validate(record(row[0]))
             text = "".join(token.text for token in snapshot.tokens)

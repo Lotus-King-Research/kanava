@@ -387,6 +387,63 @@ class PolicyInput(Model):
     active: bool = True
 
 
+class GlossaryDraftEntry(GlossaryEntry):
+    headword: str = ""
+    preferred: str = ""
+    language: str = "en"
+
+
+class PolicyDraftContent(Model):
+    policy_id: Identity
+    name: str
+    scope: Literal["global", "project", "edition"]
+    scope_id: Identity | None = None
+    revision: Offset = 0
+    entries: list[GlossaryDraftEntry] = Field(default_factory=list)
+    guidelines: Guidelines = Field(default_factory=Guidelines)
+    active: bool = True
+
+
+class PolicyDraftSave(Model):
+    client_id: Identity
+    project_id: Identity
+    translation_edition_id: Identity
+    expected_sequence: Offset
+    policy: PolicyDraftContent
+
+
+class PolicyDraftAction(Model):
+    client_id: Identity
+    expected_sequence: Positive
+
+
+class PolicyDraftRecover(PolicyDraftAction):
+    project_id: Identity
+    translation_edition_id: Identity
+
+
+class PolicyDraftMerge(PolicyDraftAction):
+    preview_id: Identity
+    choices: dict[str, Literal["local", "current"]] = Field(default_factory=dict)
+
+
+class PolicyDraft(ArtifactModel):
+    draft_id: Identity
+    client_id: Identity
+    project_id: Identity
+    translation_edition_id: Identity
+    sequence: Positive
+    state: Literal["active", "applied", "discarded"]
+    policy: PolicyDraftContent
+    base_policy_ref: Hash | None
+    recovered_from_ref: Hash | None = None
+    merge_preview_ref: Hash | None = None
+    applied_result_ref: Hash | None = None
+    applied_from_sequence: Positive | None = None
+    created_at: str
+    updated_at: str
+
+
 class PolicyImportInput(Model):
     text: str
     format: Literal["csv", "tsv", "json"]

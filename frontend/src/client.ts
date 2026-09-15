@@ -4,7 +4,7 @@ export class ApiError extends Error {
 export const clientId = sessionStorage.getItem('kanava-client') ?? crypto.randomUUID();
 sessionStorage.setItem('kanava-client', clientId);
 export const operation = () => crypto.randomUUID();
-export async function api<T>(path: string, method = 'GET', body?: unknown, op = operation()): Promise<T> {
+export async function api<T>(path: string, method = 'GET', body?: unknown, op: string = operation()): Promise<T> {
   const response = await fetch('/api' + path, { method, headers: { 'Content-Type': 'application/json', 'X-Kanava-Client': clientId, 'X-Operation-Id': op }, body: body === undefined ? undefined : JSON.stringify(body) });
   if (!response.ok) {
     const data = await response.json().catch(() => ({code: 'CONNECTION_ERROR', message: 'The local service could not complete this operation.'}));
