@@ -194,3 +194,22 @@ def register_completion_routes(app, services):
     @app.put('/api/source-editions/{source_id}/phonetic-exceptions')
     def save_phonetic_exceptions(source_id: str, body: PhoneticExceptionsSave):
         return services.phonetic_editing.exceptions(source_id, body.text_version_id, body)
+
+    from .history_pages import HistoryPages
+    histories = HistoryPages(services)
+
+    @app.get('/api/projects/{project_id}/jobs-page')
+    def job_history_page(project_id: str, before: int = 0, limit: int = 30, kind: str | None = None):
+        return histories.jobs(project_id, before, limit, kind)
+
+    @app.get('/api/jobs/{job_id}/summary')
+    def job_summary(job_id: str):
+        return histories.job(job_id, include_steps=False)
+
+    @app.get('/api/jobs/{job_id}/steps-page')
+    def job_steps_page(job_id: str, before: int = 0, limit: int = 40):
+        return histories.job(job_id, before, limit)
+
+    @app.get('/api/editions/{edition_id}/segments/{segment_id}/history-page')
+    def translation_history_page(edition_id: str, segment_id: int, before: int = 0, limit: int = 30):
+        return histories.revisions(edition_id, segment_id, before, limit)

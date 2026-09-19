@@ -1,3 +1,4 @@
+import {processingHistory} from './processing_history';
 import {EditorialPane, type Note, type NoteInput} from './editorial';
 import {ManagementDialog, compareSource} from './management';
 import {projectSearch, type ProjectMatch} from './project_search';
@@ -440,8 +441,28 @@ class Workbench {
     const session = this.sessions.get(id); if (!session) throw new Error('This passage could not be opened for editing.'); return session;
   }
   private async historyPanel(container = this.inspectorBody) {
-    if (!this.edition || !this.active) return; const eid = this.edition.translation_edition_id, id = this.active; const values = await api<Pair[]>(`/editions/${eid}/segments/${id}/history`);
-    for (const pair of values) { const item = el('article', 'history-entry'); item.append(el('h3', '', `Revision ${pair.revision}`), el('small', 'muted', `${pair.origin} · ${new Date(pair.created_at).toLocaleString()}`), el('div', 'translation-preview', pair.target_text), button('Restore as a new draft', async () => { const session = await this.editableSession(id, eid); await session.flush(); const draft = await api<Draft>(`/editions/${eid}/segments/${id}/restore/${pair.revision}`, 'POST', {client_id: clientId, operation_id: operation(), expected_sequence: session.sequence, expected_parent_revision: session.revision, text: '', alignment: null, marks: [], origin: 'human', provenance_ref: null}); session.replace(draft); notify('Historical text restored as a draft; accepted history is retained.'); }, 'quiet')); container.append(item); }
+    if (!this.edition || !this.active) return;
+    const eid = this.edition.translation_edition_id, id = this.active, root = el('section', 'translation-history'); container.append(root);
+    let before = 0, loading = false;
+    const more = button('Older translation revisions', () => load(), 'quiet');
+    const load = async () => {
+      if (loading) return; loading = true; more.disabled = true;
+      try {
+        const page = await api<{items: Pair[]; next_before: number | null}>(`/editions/${eid}/segments/${id}/history-page?before=${before}&limit=30`);
+        if (!root.isConnected || this.edition?.translation_edition_id !== eid || this.active !== id) return;
+        more.remove();
+        for (const pair of page.items) {
+          const item = el('article', 'history-entry');
+          item.append(el('h3', '', `Revision ${pair.revision}`), el('small', 'muted', `${pair.origin} · ${new Date(pair.created_at).toLocaleString()}`), el('div', 'translation-preview', pair.target_text), button('Restore as a new draft', async () => {
+            const session = await this.editableSession(id, eid); await session.flush();
+            const draft = await api<Draft>(`/editions/${eid}/segments/${id}/restore/${pair.revision}`, 'POST', {client_id: clientId, operation_id: operation(), expected_sequence: session.sequence, expected_parent_revision: session.revision, text: '', alignment: null, marks: [], origin: 'human', provenance_ref: null});
+            session.replace(draft); notify('Historical text restored as a draft; accepted history is retained.');
+          }, 'quiet')); root.append(item);
+        }
+        before = page.next_before ?? 0; if (page.next_before !== null) root.append(more);
+      } finally {loading = false; more.disabled = false;}
+    };
+    await load();
   }
   private researchPanel(container = this.inspectorBody) {
     if (!this.project || !this.edition || !this.active) return;
@@ -576,13 +597,16 @@ class Workbench {
     if (this.polling || !this.project || !this.edition) return;
     this.polling = true; const projectId = this.project.project.project_id, eid = this.edition.translation_edition_id, textVersionId = this.edition.text_version_id;
     try {
-      const jobs = await api<Job[]>(`/projects/${projectId}/jobs`);
+      const [recent, pipelines] = await Promise.all([
+        api<{items: Job[]}>(`/projects/${projectId}/jobs-page?limit=30`),
+        api<{items: Job[]}>(`/projects/${projectId}/jobs-page?kind=pipeline&limit=1`)]);
+      const jobs = [...recent.items, ...pipelines.items.filter(p => !recent.items.some(j => j.id === p.id))];
       if (this.project?.project.project_id !== projectId || this.edition?.translation_edition_id !== eid) return;
       const changed = jobs.some(job => this.jobs.find(old => old.id === job.id)?.updated_at !== job.updated_at);
       this.jobs = jobs;
       const processingJob = jobs.find(job => job.kind === 'pipeline');
       if (processingJob) {
-        const detail = await api<RunDetail>(`/jobs/${processingJob.id}`); if (this.project?.project.project_id !== projectId || this.edition?.translation_edition_id !== eid) return; this.runDetails.set(processingJob.id, detail);
+        const detail = await api<RunDetail>(`/jobs/${processingJob.id}/summary`); if (this.project?.project.project_id !== projectId || this.edition?.translation_edition_id !== eid) return; this.runDetails.set(processingJob.id, detail);
         const run = detail.run; this.processingLabel.textContent = run ? `${run.current_stage.replaceAll('_', ' ')} · ${run.completed_segments}/${run.total_segments || '…'}` : `Processing · ${processingJob.state}`;
         if (detail.job.state === 'blocked' || detail.job.state === 'failed') this.processingLabel.textContent = `Processing needs attention · ${run?.error?.code.toLowerCase().replaceAll('_', ' ') ?? detail.job.state}`;
         if (this.panel === 'processing' && !this.inspector.hidden && changed) await this.renderPanel();
@@ -599,25 +623,10 @@ class Workbench {
     } finally { this.polling = false; }
   }
   private async processingPanel(container = this.inspectorBody) {
-    if (!this.project || !this.edition) { container.append(el('p', 'muted', 'Open a project to view its processing runs.')); return; }
-    const projectId = this.project.project.project_id;
-    const jobs = await api<Job[]>(`/projects/${projectId}/jobs`);
-    container.append(el('p', 'muted', 'Machine stages run sequentially through Astra 6 with extra-high reasoning. Your editing and review remain available while processing runs.'));
-    container.append(button('Check CLI connection', async () => { const result = await api<{cli_version: string; authentication: string}>('/execution/preflight'); notify(`${result.cli_version} · signed in through ${result.authentication}`); }, 'quiet'));
-    for (const job of jobs) {
-      const detail = await api<RunDetail>(`/jobs/${job.id}`); const card = el('article', 'run-card');
-      card.append(el('p', 'eyebrow', `${job.kind} · ${job.state}`), el('h3', '', detail.run?.current_stage.replaceAll('_', ' ') ?? 'Queued for processing'));
-      if (detail.run) { const progress = el('progress'); progress.max = Math.max(1, detail.run.total_segments); progress.value = detail.run.completed_segments; progress.setAttribute('aria-label', 'Completed passages'); card.append(progress, el('p', 'muted', `${detail.run.completed_segments} of ${detail.run.total_segments} passages · ${detail.run.failed_segments} with failed stages`)); }
-      if (detail.run?.error) card.append(el('p', 'finding', detail.run.error.message));
-      if (detail.worker_error) card.append(el('p', 'muted', detail.worker_error));
-      const actions = el('div', 'panel-actions');
-      for (const action of (['running', 'queued'].includes(job.state) ? ['pause', 'cancel'] : ['paused', 'cancelled', 'failed', 'blocked'].includes(job.state) ? ['resume', 'cancel'] : [])) actions.append(button(action[0].toUpperCase() + action.slice(1), async () => { await api(`/jobs/${job.id}/control`, 'POST', {action}); await this.renderPanel(); }, 'quiet'));
-      card.append(actions); const steps = el('details'); steps.append(el('summary', '', 'Stage details'));
-      for (const step of detail.steps) { const item = el('div', 'step-status'); item.append(el('span', '', step.key), el('span', 'muted', step.state)); if (step.error) item.append(el('small', 'finding', step.error.message)); steps.append(item); }
-      card.append(steps); container.append(card);
-    }
-    const edition = this.edition;
-    container.append(button('Process missing translations', async () => { await api(`/projects/${projectId}/process`, 'POST', {source_edition_id: edition.source_edition_id, edition_ids: this.project!.editions.filter(e => e.source_edition_id === edition.source_edition_id).map(e => e.translation_edition_id)}); await this.renderPanel(); }, 'primary'));
+    if (!this.project || !this.edition) {container.append(el('p', 'muted', 'Open a project to view its processing runs.')); return;}
+    const project = this.project, edition = this.edition, root = el('section', 'processing-workbench'); container.append(root);
+    await processingHistory(root, project.project.project_id, edition.source_edition_id,
+      project.editions.filter(e => e.source_edition_id === edition.source_edition_id).map(e => e.translation_edition_id), () => this.renderPanel());
   }
   private async phoneticsPanel() {
     if (!this.edition || !this.active) return;

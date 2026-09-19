@@ -286,7 +286,12 @@ export class PolicyPane {
     let selectionSequence = 0;
     const page = async (before = 0) => {const result = await api<History>(`/policies/${policy.policy_id}/history?before=${before}`);for (const item of result.items) list.append(button(`Revision ${item.revision} · ${item.name} · ${item.entry_count} terms`, async () => {
       const sequence = ++selectionSequence;const historical = await api<{policy: Policy}>(`/policies/${policy.policy_id}/revisions/${item.revision}`);if (!modal.isConnected || sequence !== selectionSequence) return;preview.replaceChildren();
-      const comparison = el('div', 'policy-comparison');for (const [title, value] of [[`Opened revision ${policy.revision}`, policy], [`Revision ${item.revision}`, historical.policy]] as const) {const side = el('section');side.append(el('h3', '', title), el('p', '', value.name + (value.active ? ' · active' : ' · retired')));for (const [key, label] of sections) side.append(el('h4', '', label), el('p', 'policy-prose', value.guidelines[key] || 'Empty'));for (const entry of value.entries) {const term = el('article', 'history-entry');term.append(el('h4', '', `${entry.headword} → ${entry.preferred} · ${entry.language}${entry.active ? '' : ' · retired'}`));for (const [label, text] of [['Aliases', entry.aliases.join('; ')], ['Allowed', entry.allowed.join('; ')], ['Discouraged', entry.discouraged.join('; ')], ['Definition', entry.definition], ['Context', entry.context], ['Rationale', entry.rationale], ['Phonetic exception', entry.phonetic], ['Mandatory', entry.mandatory ? 'Yes' : 'No'], ...entry.references.map(ref => ['Reference', [ref.title, ref.author, ref.url, ref.locator, ref.passage].filter(Boolean).join(' · ')])]) if (text) term.append(el('p', 'policy-prose', `${label}: ${text}`));side.append(term);}comparison.append(side);}preview.append(comparison);
+      const comparison = el('div', 'policy-comparison');
+      for (const [title, value] of [[`Opened revision ${policy.revision}`, policy], [`Revision ${item.revision}`, historical.policy]] as const) {
+        const side = el('section'); side.append(el('h3', '', title));
+        this.previewPolicy(side, value); comparison.append(side);
+      }
+      preview.append(comparison);
       const restoreOperation = operation();
       if (item.revision !== policy.revision) preview.append(button('Restore as new revision', async () => {
         if (this.dirty || this.current?.policy_id !== policy.policy_id || this.current.revision !== policy.revision) throw new Error('Save or discard the current policy edits before restoring a revision.');

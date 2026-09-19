@@ -20,6 +20,9 @@ class Memory:
                   edition_id TEXT NOT NULL, version_id TEXT NOT NULL, segment_id INTEGER NOT NULL,
                   source_text TEXT NOT NULL, target_text TEXT NOT NULL, search_text TEXT NOT NULL);
                 CREATE INDEX IF NOT EXISTS memory_edition ON memory_index(edition_id,segment_id);
+                CREATE TABLE IF NOT EXISTS memory_rank_index(
+                  record_id TEXT PRIMARY KEY REFERENCES records(id), policy_ref TEXT, created_at TEXT NOT NULL);
+
                 CREATE VIRTUAL TABLE IF NOT EXISTS memory_search USING fts5(search_text, tokenize='trigram');
             ''')
 
@@ -48,6 +51,20 @@ class Memory:
                 memory_row = db.execute('SELECT rowid FROM memory_index WHERE record_id=?', (row['id'],)).fetchone()[0]
                 db.execute('INSERT INTO memory_search(rowid,search_text) VALUES(?,?)', (memory_row, search))
         db.execute("INSERT INTO metadata VALUES('memory_cursor',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (str(through),))
+
+        # Immutable rank attributes are decoded once at indexing, not for
+        # every candidate on every search. This projection also backfills older
+        # libraries without altering their retained translation records.
+        rank_cursor = db.execute("SELECT value FROM metadata WHERE key='memory_rank_cursor'").fetchone()
+        rank_after = int(rank_cursor[0]) if rank_cursor else 0
+        rank_through = db.execute('SELECT coalesce(max(rowid),0) FROM memory_index').fetchone()[0]
+        if rank_through > rank_after:
+            db.execute("""INSERT OR IGNORE INTO memory_rank_index
+                SELECT m.record_id,json_extract(a.content,'$.policy_snapshot_ref'),
+                coalesce(json_extract(a.content,'$.created_at'),json_extract(a.content,'$.updated_at'),'')
+                FROM memory_index m JOIN records r ON r.id=m.record_id JOIN artifacts a ON a.hash=r.artifact_ref
+                WHERE m.rowid>? AND m.rowid<=?""", (rank_after, rank_through))
+            db.execute("INSERT INTO metadata VALUES('memory_rank_cursor',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (str(rank_through),))
 
     @staticmethod
     def _score(query, source, target):
@@ -130,19 +147,36 @@ class Memory:
         # authorities only for the returned page. No fixed candidate cap hides
         # older work, and repeated policy/source combinations are checked once.
         limit, offset = max(1, min(limit, 100)), max(0, offset)
-        rows = db.execute("""SELECT m.record_id,m.kind,m.edition_id,m.segment_id,m.source_text,m.target_text,
+        sql = """SELECT m.record_id,m.kind,m.edition_id,m.segment_id,m.source_text,m.target_text,
             h.record_id head_id,h.revision head_revision,hr.target_text head_text,d.record_id draft_id,
             ready.ready ready_value,ready.revision ready_revision,ready.policy_ref ready_policy_ref,
-            json_extract(a.content,'$.policy_snapshot_ref') policy_ref,
-            coalesce(json_extract(a.content,'$.created_at'),json_extract(a.content,'$.updated_at'),'') created_at,
+            rank.policy_ref,rank.created_at,
             EXISTS(SELECT 1 FROM events ev WHERE ev.entity_id=m.record_id AND ev.kind='review.created') reviewed
             FROM memory_index m JOIN entities e ON e.id=m.edition_id
-            JOIN records r ON r.id=m.record_id JOIN artifacts a ON a.hash=r.artifact_ref
+            JOIN memory_rank_index rank ON rank.record_id=m.record_id
             LEFT JOIN heads h ON h.edition_id=m.edition_id AND h.segment_id=m.segment_id
             LEFT JOIN revisions hr ON hr.id=h.record_id
             LEFT JOIN drafts d ON d.edition_id=m.edition_id AND d.segment_id=m.segment_id
             LEFT JOIN ready ON ready.edition_id=m.edition_id AND ready.segment_id=m.segment_id
-            WHERE """ + ' AND '.join(clauses), args)
+            WHERE """ + ' AND '.join(clauses)
+        if not approximate and policy is None and not db.execute('SELECT 1 FROM ready WHERE ready=1 LIMIT 1').fetchone():
+            # Without Ready marks or a requested policy comparison, the entire
+            # literal ranking is SQL-expressible. Sort/page lightweight rows in
+            # SQLite instead of materializing all historical matches in Python.
+            db.create_function('unicode_fold', 1, str.casefold, deterministic=True)
+            count = db.execute('SELECT count(*) FROM memory_index m JOIN entities e ON e.id=m.edition_id WHERE '
+                + ' AND '.join(clauses), args).fetchone()[0]
+            selected = db.execute("""SELECT record_id,
+                CASE WHEN unicode_fold(source_text)=? OR unicode_fold(target_text)=? THEN 1.0 ELSE 0.95 END score
+                FROM (""" + sql + """) ORDER BY score DESC,
+                (kind='pair_revision' AND reviewed) DESC,
+                coalesce(CASE WHEN kind='draft' THEN draft_id=record_id ELSE head_id=record_id END,0) DESC,
+                created_at DESC,record_id DESC LIMIT ? OFFSET ?""", [query, query, *args, limit, offset]).fetchall()
+            values = [{**self.describe(db, row['record_id']), 'score': row['score'],
+                'match': 'exact' if row['score'] == 1 else 'literal'} for row in selected]
+            return {'entries': values, 'matched': count, 'candidate_limit_reached': False,
+                    'ranking_scope': 'all_literal_matches', 'next_offset': offset + limit if count > offset + limit else None}
+        rows = db.execute(sql, args)
         count, policies, compatible_cache, readiness_cache, editions = 0, {}, {}, {}, {}
         def candidates():
             nonlocal count

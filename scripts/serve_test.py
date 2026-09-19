@@ -200,6 +200,24 @@ if __name__ == '__main__':
                 db.execute("UPDATE jobs SET state='completed' WHERE id=?",(row['job_id'],))
             return result
 
+        @app.post('/__test/history/project')
+        def history_fixture():
+            services = app.state.services
+            project = seed(services, title=identity('Bounded history fixture '), operation_id=identity('history-fixture_'))
+            pid = project['project']['project_id']
+            with services.workspace.repo.transaction() as db:
+                for index in range(65):
+                    job_id, run_id = identity('fixture_job_'), identity('fixture_run_')
+                    run = {'schema_version': 1, 'current_stage': 'retained_fixture', 'current_segment': 1,
+                        'total_segments': 1, 'completed_segments': 1, 'failed_segments': 0, 'state': 'completed', 'error': None}
+                    services.workspace.repo.put_entity(db, run_id, 'pipeline_run', run, 0, pid)
+                    db.execute('INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?,?,?)', (job_id, pid, run_id, 'review', '{}', 'completed', None, None, now(), now()))
+                    if index == 64:
+                        for step in range(85):
+                            services.workspace.repo.put_entity(db, identity('fixture_step_'), 'run_step',
+                                {'key': f'fixture-step-{step}', 'operation': 'fixture', 'state': 'completed', 'error': None, 'attempt_ids': []}, 0, run_id)
+            return project
+
         # Only publication work is enabled in this temporary fixture library.
         # Keep the server and its renderer inside the TemporaryDirectory lifetime.
         app.state.services.publication_tasks.start()

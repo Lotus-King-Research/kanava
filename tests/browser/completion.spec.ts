@@ -180,3 +180,31 @@ test('publication preview uses current settings without saving a publication sna
   expect(await (await page.request.get(`/api/projects/${p.project.project_id}/publications`)).json()).toHaveLength(0);
   await page.screenshot({path: 'test-results/completion-unsaved-preview.png'});
 });
+
+
+test('policy revision comparison pages both complete collections without dropping final terms', async ({page}) => {
+  const p = await open(page), id = 'history-' + crypto.randomUUID();
+  const entries = Array.from({length: 80}, (_, index) => ({entry_id: 'term-' + index,
+    headword: 'བོད་ ' + index, preferred: 'Retained term ' + index, definition: 'Exact definition ' + index}));
+  const headers = {'X-Kanava-Client': 'history-test', 'X-Operation-Id': crypto.randomUUID()};
+  const first = {name: id, scope: 'project', scope_id: p.project.project_id, expected_revision: 0, entries};
+  expect((await page.request.put(`/api/policies/${id}`, {headers, data: first})).ok()).toBeTruthy();
+  const nextEntries = entries.map(entry => ({...entry})); nextEntries[79].preferred = 'Revised final term';
+  expect((await page.request.put(`/api/policies/${id}`, {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()},
+    data: {...first, expected_revision: 1, entries: nextEntries}})).ok()).toBeTruthy();
+  await page.getByRole('button', {name: 'Glossary', exact: true}).click();
+  await page.getByLabel('Collection', {exact: true}).selectOption(id);
+  await expect(page.locator('.policy-save-status')).toHaveText('Saved revision 2');
+  await page.getByRole('button', {name: 'Revision history', exact: true}).click();
+  const modal = page.getByRole('dialog', {name: 'Collection revision history', exact: true});
+  await modal.getByRole('button', {name: /^Revision 1 ·/}).click();
+  await expect(modal.locator('.policy-comparison .history-entry')).toHaveCount(60);
+  const sides = modal.locator('.policy-comparison > section');
+  for (const side of [sides.nth(0), sides.nth(1)]) {
+    await side.getByRole('button', {name: 'Next draft terms', exact: true}).click();
+    await side.getByRole('button', {name: 'Next draft terms', exact: true}).click();
+    await expect(side.locator('.history-entry')).toHaveCount(20);
+  }
+  await expect(sides.nth(0)).toContainText('Revised final term');
+  await expect(sides.nth(1)).toContainText('Retained term 79');
+});

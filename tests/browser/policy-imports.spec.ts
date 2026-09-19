@@ -66,3 +66,30 @@ test('large imported collections page every term and retain edits beyond the fir
   const policy = (await (await page.request.get('/api/policies')).json()).find((c: any) => c.scope_id === p.project.project_id);
   expect(policy.entries).toHaveLength(126);expect(policy.entries[0].preferred).toBe('Tibetan 0');expect(policy.entries[125].preferred).toBe('Final retained term');
 });
+
+
+test('a delayed replacement preview cannot accept the previous import snapshot', async ({page}) => {
+  const {p, modal} = await open(page);
+  await map(page, 'Tibetan,English\nབོད་,Tibetan');
+  await page.getByRole('button', {name: 'Preview import', exact: true}).click();
+  await expect(modal.getByRole('button', {name: 'Accept import', exact: true})).toBeEnabled();
+  const oldReport = await modal.getByRole('link', {name: 'Download complete import report'}).getAttribute('href');
+  let release!: () => void, observed!: () => void;
+  const held = new Promise<void>(resolve => {release = resolve;});
+  const started = new Promise<void>(resolve => {observed = resolve;});
+  await page.route('**/api/policy-imports/previews', async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    observed(); await held; await route.continue();
+  });
+  await page.getByRole('button', {name: 'Preview import', exact: true}).click(); await started;
+  await expect(modal.getByRole('button', {name: 'Accept import', exact: true})).toHaveCount(0);
+  await expect(modal).toContainText('Generating import preview');
+  release();
+  await expect(modal.getByRole('button', {name: 'Accept import', exact: true})).toBeEnabled();
+  await expect(modal.getByRole('link', {name: 'Download complete import report'})).not.toHaveAttribute('href', oldReport!);
+  await modal.getByRole('button', {name: 'Accept import', exact: true}).click();
+  await expect(modal).toHaveCount(0);
+  const collections = await (await page.request.get('/api/policies')).json();
+  const own = collections.filter((policy: any) => policy.scope_id === p.project.project_id);
+  expect(own).toHaveLength(1); expect(own[0].entries).toHaveLength(1); expect(own[0].revision).toBe(1);
+});

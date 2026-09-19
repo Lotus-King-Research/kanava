@@ -42,7 +42,10 @@ test('source recovery retains exact clipboard Unicode after transport failure an
 });
 
 test('two source windows explicitly resolve a stale revision and retain the displaced immutable draft',async({page,browser})=>{
-  const p=await fixture(page),first=await edit(page);const otherContext=await browser.newContext();const other=await otherContext.newPage();await other.goto('http://127.0.0.1:8754/');await other.getByRole('button',{name:new RegExp(p.project.title)}).click();await other.getByRole('button',{name:'Original source',exact:true}).click();await other.getByRole('button',{name:'Resume source draft',exact:true}).click();const second=other.getByRole('textbox',{name:'Source draft passage 1',exact:true});
+  const p=await fixture(page),first=await edit(page);
+  // A fresh browser restores the acknowledged portable source-draft choice.
+  await expect.poll(async()=>(await(await page.request.get(`/api/projects/${p.project.project_id}/workspace`)).json()).preferences.sourceDraftId).toBeTruthy();
+  const otherContext=await browser.newContext();const other=await otherContext.newPage();await other.goto('http://127.0.0.1:8754/');await other.getByRole('button',{name:new RegExp(p.project.title)}).click();const second=other.getByRole('textbox',{name:'Source draft passage 1',exact:true});await expect(second).toBeVisible();
   await first.fill('བོད་གསར།');await saved(page);await second.fill('བོད་རྙིང།');await expect(other.locator('.source-edit-status')).toContainText('conflict');await other.getByRole('button',{name:'Review local recovery',exact:true}).click();await expect(other.getByRole('dialog')).toContainText('བོད་གསར།');await expect(other.getByRole('dialog')).toContainText('བོད་རྙིང།');await other.getByRole('button',{name:'Restore local source draft',exact:true}).click();await saved(other);
   await page.reload();await expect(first).toHaveText('བོད་རྙིང།');await otherContext.close();
 });

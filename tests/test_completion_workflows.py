@@ -259,3 +259,24 @@ def test_portable_restore_keeps_editorial_search_and_workspace_dependencies(proj
     assert restored.management.preferences(pid)['preferences']['inspector_width'] == 570
     assert restored.project_search.search(pid, 'Portable')['entries'][0]['annotation_id'] == 'portable-note'
     audit_database(restored.workspace.repo.path)
+
+
+def test_literal_sql_rank_matches_policy_aware_rank_and_backfills_legacy_index(project):
+    s, _, _, eid = project
+    s.editor.on_saved = None
+    for sequence, text in enumerate(['Tibetan Straße.', 'Tibetan strasse.', 'Tibetan text.']):
+        s.editor.save(eid, 1, DraftSave(client_id='fixture', operation_id=f'rank-{sequence}',
+            expected_sequence=sequence, expected_parent_revision=1, text=text))
+    with s.workspace.repo.connection() as db:
+        policy = s.policies.effective(db, s.workspace.edition(db, eid))
+    fast = s.memory.search('Tibetan', edition_id=eid)
+    general = s.memory.search('Tibetan', edition_id=eid, policy=policy)
+    assert [e['record_id'] for e in fast['entries']] == [e['record_id'] for e in general['entries']]
+    assert len(s.memory.search('STRASSE', edition_id=eid)['entries']) == 2
+    with s.workspace.repo.transaction() as db:
+        db.execute('DROP TABLE memory_rank_index')
+        db.execute("DELETE FROM metadata WHERE key='memory_rank_cursor'")
+    from kanava.memory import Memory
+    s.memory = Memory(s.workspace, s.policies, s.editor)
+    restored = s.memory.search('Tibetan', edition_id=eid)
+    assert [e['record_id'] for e in restored['entries']] == [e['record_id'] for e in fast['entries']]

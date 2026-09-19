@@ -75,7 +75,7 @@ test('reader retains failed position saves, survives reload, and keeps empty sea
   await expect(page.getByText('No matching passages.', {exact: true})).toBeVisible();
   await expect(page.locator('.reading-unit')).toHaveCount(0);
   // Observe two normal processing polls; neither may replace a deliberate empty search.
-  let jobPolls = 0; page.on('response', response => { if (/\/projects\/[^/]+\/jobs$/.test(response.url())) jobPolls++; });
+  let jobPolls = 0; page.on('response', response => { const url = new URL(response.url()); if (/\/projects\/[^/]+\/jobs-page$/.test(url.pathname) && !url.searchParams.has('kind')) jobPolls++; });
   await expect.poll(() => jobPolls, {timeout: 6000}).toBeGreaterThanOrEqual(2);
   await expect(page.getByText('No matching passages.', {exact: true})).toBeVisible();
   expect(errors).toEqual([]);

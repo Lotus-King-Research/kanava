@@ -1,0 +1,67 @@
+{
+  "repository": "Esukhia/bophono",
+  "commit": "0c7872d1f467f4306f4a9ee3416f2d0e85ad8e06",
+  "files": [
+    {
+      "path": "tests/KVP_corrections.csv",
+      "git_blob": "d76b1424ccc64d91306aa3790e398f89746db005",
+      "sha256": "07ddbc9e81301ed1e94b69a68a6de1b103b314daa7174d48ad2bff15dc2f3e4e",
+      "url": "https://raw.githubusercontent.com/Esukhia/bophono/0c7872d1f467f4306f4a9ee3416f2d0e85ad8e06/tests/KVP_corrections.csv"
+    },
+    {
+      "path": "tests/new-requirements.csv",
+      "git_blob": "7b9a3d758f6a789d6845a80e47c3641749aa8ee0",
+      "sha256": "cfaa990020c499f7a8227e9ef5dd13249ef98bb3429f99a31de1041c401b1976",
+      "url": "https://raw.githubusercontent.com/Esukhia/bophono/0c7872d1f467f4306f4a9ee3416f2d0e85ad8e06/tests/new-requirements.csv"
+    },
+    {
+      "path": "tests/test_KVP_au.py",
+      "git_blob": "67cbc6020ae92f6a904d3ab79ea85cd3cd769401",
+      "sha256": "7bd77ee273b8a235632dac2189477a2f57f2f5e7701c95dbe606b98fd37afc0d",
+      "url": "https://raw.githubusercontent.com/Esukhia/bophono/0c7872d1f467f4306f4a9ee3416f2d0e85ad8e06/tests/test_KVP_au.py"
+    },
+    {
+      "path": "tests/test_KVP_corrections.py",
+      "git_blob": "7637199ceb9dfecf6fd5700e59430d454aa915f3",
+      "sha256": "9ea2146ccdc6c6dfd5fb80f5c39e06ce87083c6e7e7dfc00a834dbfac44ae4ad",
+      "url": "https://raw.githubusercontent.com/Esukhia/bophono/0c7872d1f467f4306f4a9ee3416f2d0e85ad8e06/tests/test_KVP_corrections.py"
+    },
+    {
+      "path": "tests/test_KVP_kangki_lodro.py",
+      "git_blob": "f40874c5db512db6ce91e9134a64b205db395a6f",
+      "sha256": "513dfd3af778941b487a7aec71861ab0ccc17a3c72348dbf723d682043e25872",
+      "url": "https://raw.githubusercontent.com/Esukhia/bophono/0c7872d1f467f4306f4a9ee3416f2d0e85ad8e06/tests/test_KVP_kangki_lodro.py"
+    },
+    {
+      "path": "tests/test_KVP_new_requirements_csv.py",
+      "git_blob": "cd9a5ca58d60d0c4034b6eeafb72a65cc7492c4e",
+      "sha256": "9af823bee8615e3f39a722c353cb0b2effd5fdab9ab2f2b9a59a71bdf0587530",
+      "url": "https://raw.githubusercontent.com/Esukhia/bophono/0c7872d1f467f4306f4a9ee3416f2d0e85ad8e06/tests/test_KVP_new_requirements_csv.py"
+    },
+    {
+      "path": "tests/test_KVP_requests_october_2025.py",
+      "git_blob": "7283f12e42673a340d457c8645baef4f4131c980",
+      "sha256": "ed4ca1ebb0b750e99da843d9ddc1910c77a275b90e603d3362af9fa6c1f3be75",
+      "url": "https://raw.githubusercontent.com/Esukhia/bophono/0c7872d1f467f4306f4a9ee3416f2d0e85ad8e06/tests/test_KVP_requests_october_2025.py"
+    },
+    {
+      "path": "tests/test_KVP_wasur.py",
+      "git_blob": "6bbed0d53d99dcfd678720a11a8b94e0066c316d",
+      "sha256": "9fcbd7cfedd807920ab4754387d64c188074af650657ae65acd2d4e941abbd89",
+      "url": "https://raw.githubusercontent.com/Esukhia/bophono/0c7872d1f467f4306f4a9ee3416f2d0e85ad8e06/tests/test_KVP_wasur.py"
+    },
+    {
+      "path": "tests/test_helpers.py",
+      "git_blob": "8340bf996dcbdf0ca0d4db2c862a2f78202e785e",
+      "sha256": "b9c3ac360e293fbaa4eb8ce1bbc808c986c59875eed52c861fe95af71a7d93fe",
+      "url": "https://raw.githubusercontent.com/Esukhia/bophono/0c7872d1f467f4306f4a9ee3416f2d0e85ad8e06/tests/test_helpers.py"
+    },
+    {
+      "path": "tests/wasur_cases.csv",
+      "git_blob": "5ce81effb24524d09d3d6f45f71b74c800e94776",
+      "sha256": "d0a8ae5542d108ad0c9f12685bfd4fa11e7d3f3793056d6b01e526c03fe2f3a4",
+      "url": "https://raw.githubusercontent.com/Esukhia/bophono/0c7872d1f467f4306f4a9ee3416f2d0e85ad8e06/tests/wasur_cases.csv"
+    }
+  ],
+  "license_sha256": "aa0c6da04722717de892a0ea3c30077fdd5e19f5cf3fd144b10f82b7dfe01bc1"
+}
