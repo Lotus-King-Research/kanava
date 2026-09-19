@@ -65,6 +65,7 @@ export class TextViewport {
     const recovered = pending?.text_version_id === index.text_version_id && Number.isSafeInteger(pending.segment_id) && Number.isSafeInteger(pending.offset) && pending.offset >= 0 && Number.isFinite(pending.inset) && Math.abs(pending.inset) <= 2000 && ['source', 'target', 'phonetic'].includes(pending.side) && Object.hasOwn(layouts, pending.layout);
     this.position = recovered ? pending : state.position;
     if (this.position?.text_version_id !== index.text_version_id) this.position = null;
+    if (this.editor && this.position?.side === 'phonetic') this.position = {...this.position, side: 'source', offset: 0};
     this.layout = this.position?.layout && this.position.layout in layouts ? this.position.layout : 'target_source';
     this.indices = new Map(index.items.map((item, i) => [item.segment_id, i]));
     this.scroll.replaceChildren(this.toolbar, this.canvas); this.scroll.classList.toggle('reader-view', !this.editor); this.scroll.classList.add(this.editor ? 'continuous-editor' : 'continuous-reader'); this.scroll.dataset.virtualized = 'true';
@@ -94,8 +95,16 @@ export class TextViewport {
     const css = getComputedStyle(this.scroll); const values = new Map<string, number>(); const v = (name: string) => { if (!values.has(name)) values.set(name, parseFloat(css.getPropertyValue('--' + name))); return values.get(name)!; }; const width = Math.min(this.canvas.clientWidth || 700, v('reader-measure'));
     return (item: Item) => { const ratio = item.formatting.startsWith('h') ? v('heading-scale') * v(item.formatting + '-ratio') : 1;
     const lines = (length: number, prefix: string, scale = 1) => Math.max(1, Math.ceil(length * v(prefix + '-size') * scale * .48 / Math.max(120, width))) * v(prefix + '-size') * scale * v(prefix + '-leading');
-    if (this.editor) { const sourceWidth = Math.min(v('source-width'), this.canvas.clientWidth * .6); const targetWidth = Math.max(120, Math.min(v('target-width'), this.canvas.clientWidth - sourceWidth - v('gutter') - 3 * v('row-padding')));
+    if (this.editor) { const usable = Math.max(160, this.canvas.clientWidth - 3 * v('row-padding') - 2);
+      const sourceWidth = Math.max(80, usable * v('source-width') / 100); const targetWidth = Math.max(80, Math.min(v('target-width'), usable - sourceWidth - v('gutter')));
       const block = (length: number, prefix: string, w: number) => Math.max(1, Math.ceil(length * v(prefix + '-size') * ratio * .48 / w)) * v(prefix + '-size') * ratio * v(prefix + '-leading');
+      if (!this.editor.dataPath) {
+        const stacked = matchMedia('(max-width:760px)').matches;
+        const source = block(item.source_length, 'bo', stacked ? usable : sourceWidth), target = block(item.target_length || 24, 'target', stacked ? usable : targetWidth) + 46;
+        const rhythm = v(item.type === 'verse' ? 'verse-rhythm' : 'paragraph-rhythm');
+        const padding = item.formatting.startsWith('h') ? v('heading-before') + v('heading-after') + v('segment-spacing') : v('row-padding') + v('segment-spacing') * rhythm;
+        return (stacked ? source + target + v('pair-spacing') : Math.max(source, target)) + padding + 2;
+      }
       return Math.max(block(item.source_length, 'bo', sourceWidth) + v('bo-spacing') + v('phonetic-size') * v('phonetic-leading'), block(item.target_length || 24, 'target', targetWidth) + v('control-height')) + 2 * v('row-padding') + v('segment-spacing'); }
     return 2 * v('row-padding') + v('control-height') + (ratio > 1 ? v('heading-before') + v('heading-after') : v('segment-spacing')) +
       (this.layout !== 'source' ? lines(item.target_length || 22, 'target', ratio) + v('target-spacing') : 0) +
@@ -240,6 +249,23 @@ export class TextViewport {
     if (!Number.isInteger(id) || !this.indices.has(id)) { notify('That passage is outside the current reading results.'); return; }
     this.position = position ? {...position, text_version_id: this.index.text_version_id, layout: this.layout} : this.start(id);
     this.place(this.position); this.renderWindow(); this.changed(); await this.ensure(id);
+  }
+  async reveal(id: number, side: Side = 'target', atEnd = false) {
+    if (!this.mounted.has(id) || !this.cache.has(id)) await this.jump(id);
+    const node = this.mounted.get(id)?.querySelector<HTMLElement>(`[data-reader-part="${side}"]`);
+    if (!node) return;
+    const offset = atEnd ? Array.from(node.textContent ?? '').length : 0;
+    const rect = this.textRange(node, offset).getBoundingClientRect();
+    const top = this.visibleTop() + 12, bottom = this.scroll.getBoundingClientRect().bottom - 24;
+    const delta = rect.top < top ? rect.top - top : rect.bottom > bottom ? rect.bottom - bottom : 0;
+    if (Math.abs(delta) > 1) this.scroll.scrollTo({top: this.scroll.scrollTop + delta,
+      behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
+  }
+  preserveLayout() {
+    // A motion anchor belongs to this layout change, not a later window resize.
+    const anchor = this.capturePosition(undefined, true);
+    if (anchor) this.position = anchor;
+    this.retained = null; this.expectedScroll = this.scroll.scrollTop;
   }
   location() { return this.position; }
   refresh() {

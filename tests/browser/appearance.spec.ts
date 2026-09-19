@@ -1,8 +1,8 @@
 import {test, expect, type Page} from '@playwright/test';
 
 async function open(page: Page) {
-  const response = await page.request.post('/__test/appearance/project', {headers: {'X-Kanava-Client': 'browser-fixture'}}); expect(response.ok()).toBeTruthy(); const fixture = await response.json();
-  await page.goto('/'); await page.getByRole('button', {name: /Appearance acceptance fixture/}).click();
+  const response = await page.request.post('/__test/appearance/project?unique=true', {headers: {'X-Kanava-Client': 'browser-fixture'}}); expect(response.ok()).toBeTruthy(); const fixture = await response.json();
+  await page.goto('/'); await page.getByRole('button', {name: new RegExp(fixture.project.title)}).click();
   await page.getByRole('button', {name: 'Appearance', exact: true}).first().click(); return fixture.project.project_id as string;
 }
 async function change(page: Page, key: string, value: string) {
@@ -68,11 +68,14 @@ test('live typography retains the logical scroll anchor and restores the editing
   await editor.evaluate(node=>{const range=document.createRange();range.setStart(node.firstChild!,9);range.collapse(true);const selection=getSelection()!;selection.removeAllRanges();selection.addRange(range);document.dispatchEvent(new Event('selectionchange'));});
   await page.getByRole('button',{name:'Appearance',exact:true}).first().click();
   await page.getByLabel('Edit appearance for',{exact:true}).selectOption('project');
-  await page.locator('.text-scroll').evaluate(node=>{node.scrollTop=1200;});
+  await page.evaluate(async()=>{await Promise.all(document.getAnimations().map(a=>a.finished.catch(()=>{})));});
+  // Compact pairs keep more passages visible: scroll a full screen past the retained caret.
+  await page.locator('.text-scroll').evaluate(node=>{node.scrollTop += node.clientHeight;});
+  await expect.poll(() => editor.evaluate(node => node.getBoundingClientRect().bottom - document.querySelector('.reading-toolbar')!.getBoundingClientRect().bottom)).toBeLessThan(0);
   // Scrolling hydrates virtual rows asynchronously; measure the first visible text once mounted.
-  await page.waitForFunction(()=>{const node=document.querySelector('.text-scroll')!;const top=node.getBoundingClientRect().top;return [...node.querySelectorAll<HTMLElement>('.segment-row')].find(r=>r.getBoundingClientRect().bottom>top)?.querySelector('.source-text')?.firstChild;});
+  await page.waitForFunction(()=>{const node=document.querySelector('.text-scroll')!;const top=Math.max(node.getBoundingClientRect().top, node.querySelector('.reading-toolbar')!.getBoundingClientRect().bottom);return [...node.querySelectorAll<HTMLElement>('.segment-row')].find(r=>r.getBoundingClientRect().bottom>top+2)?.querySelector('.source-text')?.firstChild;});
   // Retain the text anchor; changing glyph metrics can move its surrounding row box.
-  const before=await page.locator('.text-scroll').evaluate(node=>{const top=node.getBoundingClientRect().top;const row=[...node.querySelectorAll<HTMLElement>('.segment-row')].find(r=>r.getBoundingClientRect().bottom>top)!;const source=row.querySelector('.source-text')!;const range=document.createRange();range.setStart(source.firstChild!,0);range.collapse(true);return{id:row.dataset.segment,top:range.getBoundingClientRect().top};});
+  const before=await page.locator('.text-scroll').evaluate(node=>{const top=Math.max(node.getBoundingClientRect().top, node.querySelector('.reading-toolbar')!.getBoundingClientRect().bottom);const row=[...node.querySelectorAll<HTMLElement>('.segment-row')].find(r=>r.getBoundingClientRect().bottom>top+2)!;const source=row.querySelector('.source-text')!;const range=document.createRange();range.setStart(source.firstChild!,0);range.collapse(true);return{id:row.dataset.segment,top:range.getBoundingClientRect().top};});
   await change(page,'bo-size','37');
   const after=await page.locator(`[data-segment="${before.id}"] .source-text`).evaluate(node=>{const range=document.createRange();range.setStart(node.firstChild!,0);range.collapse(true);return range.getBoundingClientRect().top;});expect(Math.abs(after-before.top)).toBeLessThan(2);
   await page.keyboard.press('Escape');await expect(editor).toBeFocused();

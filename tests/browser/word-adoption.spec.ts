@@ -45,7 +45,7 @@ test('a changed preferred grouping rejects the displayed comparison', async ({pa
   await page.getByRole('button', {name: 'Adopt preferred grouping', exact: true}).click();
   await expect(page.getByText('The preferred word grouping changed. Reopen Alignment to compare it again.', {exact: true})).toBeVisible();
   const after = await state(page, eid); expect(after.head).toEqual(before.head); expect(after.draft).toBeNull();
-  await alignment(page).click(); await page.getByRole('button', {name: 'Adopt preferred grouping', exact: true}).click();
+  if (await alignment(page).getAttribute('aria-pressed') === 'true') await alignment(page).click(); await alignment(page).click(); await page.getByRole('button', {name: 'Adopt preferred grouping', exact: true}).click();
   await expect(page.locator('.word-adoption')).toHaveCount(0);
   expect((await state(page, eid)).source_tokens.tokens[0].end).toBe(1);
 });
