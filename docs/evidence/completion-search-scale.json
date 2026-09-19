@@ -1,0 +1,73 @@
+{
+  "fixture": {
+    "segments": 20000,
+    "source_scalars": 2039998,
+    "library_projects": 100,
+    "retained_translations": 22000,
+    "synthetic": true
+  },
+  "machine": {
+    "platform": "macOS-26.6.2-arm64-arm-64bit",
+    "processor": "arm"
+  },
+  "conditions": "Warm local storage after explicit index construction; three serial trials per query; no model calls.",
+  "fixture_seconds": 8.358936290955171,
+  "initial_index_seconds": 3.1270290000829846,
+  "queries": {
+    "memory_broad_literal": {
+      "milliseconds": [
+        116.94483307655901,
+        116.47445906419307,
+        113.83912502788007
+      ],
+      "returned": 30,
+      "matched": 22000
+    },
+    "memory_oldest_page": {
+      "milliseconds": [
+        138.67083296645433,
+        139.78541700635105,
+        134.7290410194546
+      ],
+      "returned": 10,
+      "matched": 22000
+    },
+    "memory_rare_literal": {
+      "milliseconds": [
+        5.136084044352174,
+        5.543874925933778,
+        5.065666977316141
+      ],
+      "returned": 1,
+      "matched": 1
+    },
+    "project_broad_literal": {
+      "milliseconds": [
+        27.818917063996196,
+        28.076375019736588,
+        28.74045807402581
+      ],
+      "returned": 30,
+      "matched": 20000
+    },
+    "project_rare_literal": {
+      "milliseconds": [
+        6.431290996260941,
+        6.2821670435369015,
+        5.89845806825906
+      ],
+      "returned": 1,
+      "matched": 1
+    },
+    "corpus_rare_literal": {
+      "milliseconds": [
+        54.96616696473211,
+        55.74420792981982,
+        56.63241690490395
+      ],
+      "returned": 1,
+      "matched": 1
+    }
+  },
+  "budgets_passed": true
+}

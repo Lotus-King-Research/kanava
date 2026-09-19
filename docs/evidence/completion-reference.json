@@ -1,0 +1,1502 @@
+{
+  "checked_at": "2026-09-19T09:20:57.517119+00:00",
+  "copy_only": true,
+  "model_calls": 0,
+  "human_reviews_created": 0,
+  "ready_marks_created": 0,
+  "original_library": "/Users/mikkokotila/dev/kanava/.kanava/reference-run",
+  "copy_library": "/Users/mikkokotila/dev/Kanava-completion-20260919/.kanava/completion-evidence/final-pass/reference-library",
+  "source": {
+    "scalars": 6843,
+    "sha256": "286de7f30b5c72e141ba39091ec36953fbdbb8c680610b0a76d897f131bba011",
+    "segments": 146,
+    "retained_html_sha256": "58816b825df7a98b56f35d12536ee118a7f345b73c8a7a44cd58eaf3a536615e",
+    "import_url": "https://www.lotsawahouse.org/bo/tibetan-masters/longchen-rabjam/lama-yangtik-cloud-banks-space",
+    "reextraction_equal": true,
+    "reextraction_manifest_equal": true,
+    "headings": [
+      {
+        "index": 0,
+        "tag": "h2",
+        "source_start": 0,
+        "source_end": 42,
+        "text_sha256": "4ed35c0180f3439b1d9447bb2056d319a6ae3df44ad75c9423c156d73952365c",
+        "html": "<h2><em>༄༅། །རྟོག་མེད་ནམ་མཁའ་སྤྲིན་ཕུང་བཞུགས་སོ། །</em></h2>"
+      }
+    ],
+    "source_notes": [],
+    "extraction_diagnostics": []
+  },
+  "reviews": {
+    "counts": {
+      "ai:pass": 284,
+      "ai:uncertain": 7,
+      "ai:changes_requested": 1,
+      "human:pass": 1
+    },
+    "ready_marks": 0,
+    "findings": [
+      {
+        "reviewer_kind": "ai",
+        "edition": "Word translation",
+        "segment_id": 49,
+        "revision": 1,
+        "source": "གྲུབ་གསལ་འཕེལ་འགྲིབ་མེད་པ།",
+        "translation": "Accomplished and luminous, without increase or decrease.",
+        "outcome": "uncertain",
+        "findings": [
+          {
+            "code": "ambiguous_reading",
+            "note": "“Accomplished and luminous” is plausible, but the compressed གྲུབ་གསལ་ does not unambiguously indicate two coordinated qualities. The surrounding context leaves the reported ambiguity unresolved.",
+            "source_token_ids": [
+              1,
+              2
+            ],
+            "suggestion": null,
+            "target_spans": [
+              {
+                "end": 25,
+                "start": 0
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "reviewer_kind": "ai",
+        "edition": "Readable translation",
+        "segment_id": 49,
+        "revision": 1,
+        "source": "གྲུབ་གསལ་འཕེལ་འགྲིབ་མེད་པ།",
+        "translation": "Complete and luminous, neither increasing nor diminishing.",
+        "outcome": "uncertain",
+        "findings": [
+          {
+            "code": "ambiguous_reading",
+            "note": "“Complete and luminous” plausibly renders གྲུབ་གསལ་, but the compressed construction does not clearly establish two coordinate qualities. The surrounding source does not resolve the recorded grammatical ambiguity.",
+            "source_token_ids": [
+              1,
+              2
+            ],
+            "suggestion": null,
+            "target_spans": [
+              {
+                "end": 21,
+                "start": 0
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "reviewer_kind": "ai",
+        "edition": "Word translation",
+        "segment_id": 88,
+        "revision": 1,
+        "source": "དེ་ལ་ལུས་ཀྱི་གནད་རྣམ་སྣང་གི་ཆོས་བདུན།",
+        "translation": "Here, the key point of the body is the seven aspects of Vairocana.",
+        "outcome": "changes_requested",
+        "findings": [
+          {
+            "code": "terminology",
+            "note": "རྣམ་སྣང་གི་ཆོས་བདུན denotes Vairocana’s seven-point meditation posture. “Seven aspects of Vairocana” obscures this specific bodily instruction.",
+            "source_token_ids": [
+              6,
+              7,
+              8,
+              9
+            ],
+            "suggestion": "the seven-point posture of Vairocana",
+            "target_spans": [
+              {
+                "end": 65,
+                "start": 35
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "reviewer_kind": "ai",
+        "edition": "Word translation",
+        "segment_id": 105,
+        "revision": 1,
+        "source": "རྟོག་པར་འགྱུས་ན་ཉོན་མོངས་རང་ག",
+        "translation": "If it stirs into thought, afflictions are as usual.",
+        "outcome": "uncertain",
+        "findings": [
+          {
+            "code": "ambiguous_reading",
+            "note": "ཉོན་མོངས་རང་ག is elliptical: 'ordinary afflictions' is plausible, but the implied predicate remains unclear. The surrounding list does not conclusively establish the reading 'are as usual.'",
+            "source_token_ids": [
+              4,
+              5
+            ],
+            "suggestion": null,
+            "target_spans": [
+              {
+                "end": 50,
+                "start": 26
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "reviewer_kind": "ai",
+        "edition": "Word translation",
+        "segment_id": 113,
+        "revision": 1,
+        "source": "མངོན་དུ་གྱུར་པ་ལ་མཁན་པོ་འདུག་གམ་མི་འདུག་བརྟགས་ནས་འདོར་ལེན་བྱའོ། །",
+        "translation": "Regarding becoming manifest, examine whether an observer is present or not, then reject or accept.",
+        "outcome": "uncertain",
+        "findings": [
+          {
+            "code": "ambiguous_reading",
+            "note": "The meditation context supports reading མཁན་པོ་ as an agent or meditator, but does not securely establish the narrower meaning 'observer.' This term remains uncertain.",
+            "source_token_ids": [
+              4
+            ],
+            "suggestion": null,
+            "target_spans": [
+              {
+                "end": 56,
+                "start": 48
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "reviewer_kind": "ai",
+        "edition": "Readable translation",
+        "segment_id": 113,
+        "revision": 1,
+        "source": "མངོན་དུ་གྱུར་པ་ལ་མཁན་པོ་འདུག་གམ་མི་འདུག་བརྟགས་ནས་འདོར་ལེན་བྱའོ། །",
+        "translation": "When it becomes manifest, check whether there is an observer or not, then reject or accept.",
+        "outcome": "uncertain",
+        "findings": [
+          {
+            "code": "ambiguous_reading",
+            "note": "མཁན་པོ་ plausibly denotes a doer or knowing subject in this meditation context. “Observer” is a reasonable interpretation, but its precise sense remains uncertain, as the translation’s existing note acknowledges.",
+            "source_token_ids": [
+              4
+            ],
+            "suggestion": null,
+            "target_spans": [
+              {
+                "end": 60,
+                "start": 52
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "reviewer_kind": "ai",
+        "edition": "Word translation",
+        "segment_id": 132,
+        "revision": 1,
+        "source": "སོར་གཞག་རིག་སྟོང་རྗེས་མེད་ཀྱི་ངང་ལ་ཡེ་ཡིན་རྫོགས་པ་ཆེན་པོར་ཐག་བཅད་ནས། བཟོ་མེད་རེ་དོགས་དང་བྲལ་བར་རང་བཞག་པས། བློ་བདེ་ཆོས་ཉིད་དུ་གྲོལ་བ་གཞི་གདོད་མའི་གནས་ལུགས་ལ། ད་ལྟར་གྱི་རིག་པ་རང་གནས་ཆེན་པོར་ངོ་འཕྲོད་ནས། རྩོལ་སྒྲུབ་བཅོས་བསླད་མེད་པར་ཐ་མལ་གྱིན་འདར་གློད་པས། ཆོས་སྐུ་རང་གནས་ཆེན་པོར་ལ་ཟློ་བ་ནི། གཉུག་མ་ལྷུན་གྲུབ་ཆེན་པོའི་འབྲས་བུའོ། །",
+        "translation": "Having determined that the state of empty awareness, left as it is and leaving no trace, is the Great Perfection that has always been, one rests naturally without fabrication, free from hope and fear. Through this, with the mind at ease and liberated into the nature of reality, one recognizes present awareness in its great natural abiding within the primordial ground's natural condition. Then, relaxing in an ordinary state without striving, accomplishment, alteration, or distortion, one reaches final resolution in the great natural abiding of the body of reality. This is the fruition of great innate spontaneous presence.",
+        "outcome": "uncertain",
+        "findings": [
+          {
+            "code": "ambiguous_reading",
+            "note": "The existing ambiguity note is warranted: ཐ་མལ་ supports “ordinary,” but གྱིན་འདར་ remains unclear. “In an ordinary state” is therefore provisional; the source reading needs verification.",
+            "source_token_ids": [
+              42,
+              43,
+              44
+            ],
+            "suggestion": null,
+            "target_spans": [
+              {
+                "end": 426,
+                "start": 406
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "reviewer_kind": "ai",
+        "edition": "Readable translation",
+        "segment_id": 132,
+        "revision": 1,
+        "source": "སོར་གཞག་རིག་སྟོང་རྗེས་མེད་ཀྱི་ངང་ལ་ཡེ་ཡིན་རྫོགས་པ་ཆེན་པོར་ཐག་བཅད་ནས། བཟོ་མེད་རེ་དོགས་དང་བྲལ་བར་རང་བཞག་པས། བློ་བདེ་ཆོས་ཉིད་དུ་གྲོལ་བ་གཞི་གདོད་མའི་གནས་ལུགས་ལ། ད་ལྟར་གྱི་རིག་པ་རང་གནས་ཆེན་པོར་ངོ་འཕྲོད་ནས། རྩོལ་སྒྲུབ་བཅོས་བསླད་མེད་པར་ཐ་མལ་གྱིན་འདར་གློད་པས། ཆོས་སྐུ་རང་གནས་ཆེན་པོར་ལ་ཟློ་བ་ནི། གཉུག་མ་ལྷུན་གྲུབ་ཆེན་པོའི་འབྲས་བུའོ། །",
+        "translation": "Once you are certain that empty awareness, left just as it is and leaving no trace, is the Great Perfection that has always been, you rest naturally, free from contrivance, hope, and fear. Your mind is then at ease, liberated into the nature of reality. In the natural state of the primordial ground, you recognize present awareness in its vast natural presence. Then, by relaxing in an ordinary state without striving for attainment or altering or distorting anything, you settle decisively in the vast natural presence of the body of reality. This is the fruition of great innate spontaneous presence.",
+        "outcome": "uncertain",
+        "findings": [
+          {
+            "code": "ambiguous_reading",
+            "note": "The recorded ambiguity remains unresolved: ཐ་མལ་གྱིན་འདར་ is textually unclear. “In an ordinary state” is contextually plausible but requires verification against another source witness.",
+            "source_token_ids": [
+              42,
+              43,
+              44
+            ],
+            "suggestion": null,
+            "target_spans": [
+              {
+                "end": 401,
+                "start": 381
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "mapping_proposals": [
+    {
+      "request_id": "alignment_7bb77067595b44cf8ba91715895b0a3f",
+      "segment_id": 1,
+      "edition_id": "edition_6ff5024099294e338eaf23114f1a1ccc",
+      "state": "pending",
+      "result_ref": "2546e112dcb323e13eb8cbb547446eff41446a13ac70adb513a9394d09eba849",
+      "base_matches_current": true,
+      "human_decision_required": true
+    },
+    {
+      "request_id": "alignment_37e9e83908114265a4649d0d033bae5a",
+      "segment_id": 1,
+      "edition_id": "edition_cc1a0eedc6954d2db54df0535e94c37a",
+      "state": "pending",
+      "result_ref": "fdad38b86e8c3cf8d6e57fdf542b4ee944dc107805b7f79fb5707281a051013e",
+      "base_matches_current": true,
+      "human_decision_required": true
+    }
+  ],
+  "initial_retained_data_audit": {
+    "objects": {},
+    "counts": {
+      "artifacts": 40399,
+      "records": 18931,
+      "entities": 766,
+      "events": 17894,
+      "drafts": 2,
+      "revisions": 292,
+      "segments": 146,
+      "settings": 444
+    },
+    "checkpoint": 18931,
+    "incomplete": [],
+    "library_id": "library_031664290c0a4446856b1f682b1f04b2"
+  },
+  "publications": [
+    {
+      "layout": "target",
+      "mode": "draft",
+      "units": 146,
+      "task_id": "publication_task_1b589b9133bf4758938ee7b80b0aa1ee",
+      "publication_id": "publication_cbcd0a45f0114fd28184abe00fa8d73f",
+      "formats": {
+        "html": {
+          "path": "/Users/mikkokotila/dev/Kanava-completion-20260919/.kanava/completion-evidence/final-pass/reference-outputs/target.html",
+          "sha256": "bc3938892d4970a9e1f1552e7149362c4d7818d5a63082990c0c48e99ae07f13",
+          "bytes": 3397481,
+          "all_components_found_in_order": true,
+          "unmatched_components": [],
+          "extracted_scalars": 37152,
+          "normalization": "Only whitespace removed for wrap comparison; no Unicode normalization."
+        },
+        "docx": {
+          "path": "/Users/mikkokotila/dev/Kanava-completion-20260919/.kanava/completion-evidence/final-pass/reference-outputs/target.docx",
+          "sha256": "8d5bdadfcc1ff7be9b98710edb8ce05cf152e6f8ef40c146b329716077932b9f",
+          "bytes": 1778254,
+          "all_components_found_in_order": true,
+          "unmatched_components": [],
+          "extracted_scalars": 12526,
+          "normalization": "Only whitespace removed for wrap comparison; no Unicode normalization."
+        },
+        "pdf": {
+          "path": "/Users/mikkokotila/dev/Kanava-completion-20260919/.kanava/completion-evidence/final-pass/reference-outputs/target.pdf",
+          "sha256": "22e18bf86ae7317985e4d798f4ba7c2bbdf349a789b93ea84d1b5dba99306b5b",
+          "bytes": 365568,
+          "pages": 39,
+          "decoder": "Poppler pdftotext -layout, body crop, ActualText-aware",
+          "all_components_found_in_order": true,
+          "unmatched_components": [],
+          "extracted_scalars": 24126,
+          "normalization": "Only whitespace removed for wrap comparison; no Unicode normalization.",
+          "pypdf_diagnostic_nul_count": 81
+        },
+        "text": {
+          "path": "/Users/mikkokotila/dev/Kanava-completion-20260919/.kanava/completion-evidence/final-pass/reference-outputs/target.txt",
+          "sha256": "6042e79ee5ea71a2491a0b425ed6b9cd1cf8fbc0b4a7822e7c91a02b6d108aff",
+          "bytes": 24440,
+          "all_components_found_in_order": true,
+          "unmatched_components": [],
+          "extracted_scalars": 24314,
+          "normalization": "Only whitespace removed for wrap comparison; no Unicode normalization."
+        },
+        "markdown": {
+          "path": "/Users/mikkokotila/dev/Kanava-completion-20260919/.kanava/completion-evidence/final-pass/reference-outputs/target.md",
+          "sha256": "f9de13e96bca82d5f108986d8d82837d19350f165217996aaca169e0acdee554",
+          "bytes": 25315,
+          "all_components_found_in_order": true,
+          "unmatched_components": [],
+          "extracted_scalars": 25189,
+          "normalization": "Only whitespace removed for wrap comparison; no Unicode normalization."
+        }
+      }
+    },
+    {
+      "layout": "target_phonetics",
+      "mode": "draft",
+      "units": 146,
+      "task_id": "publication_task_be872c662c664bee8423e7c92974517d",
+      "publication_id": "publication_009fd3be2384409295136480558a4bfb",
+      "formats": {
+        "html": {
+          "path": "/Users/mikkokotila/dev/Kanava-completion-20260919/.kanava/completion-evidence/final-pass/reference-outputs/target_phonetics.html",
+          "sha256": "53472264a8fa9ac83562bef5ac8c1e2ff3f89f8e8d53b3336fd52056ba0b3a7d",
+          "bytes": 3409119,
+          "all_components_found_in_order": true,
+          "unmatched_components": [],
+          "extracted_scalars": 43539,
+          "normalization": "Only whitespace removed for wrap comparison; no Unicode normalization."
+        },
+        "docx": {
+          "path": "/Users/mikkokotila/dev/Kanava-completion-20260919/.kanava/completion-evidence/final-pass/reference-outputs/target_phonetics.docx",
+          "sha256": "3a00f05ab0675d6a75ef4ef81ad9e98f285d1e6c44a1440a99e5c4e7a1af7cf4",
+          "bytes": 1785454,
+          "all_components_found_in_order": true,
+          "unmatched_components": [],
+          "extracted_scalars": 18913,
+          "normalization": "Only whitespace removed for wrap comparison; no Unicode normalization."
+        },
+        "pdf": {
+          "path": "/Users/mikkokotila/dev/Kanava-completion-20260919/.kanava/completion-evidence/final-pass/reference-outputs/target_phonetics.pdf",
+          "sha256": "32e87dd778dd7f292840565693a20115f9c69292d462edcbb39bfaaeae7e44be",
+          "bytes": 443300,
+          "pages": 51,
+          "decoder": "Poppler pdftotext -layout, body crop, ActualText-aware",
+          "all_components_found_in_order": true,
+          "unmatched_components": [],
+          "extracted_scalars": 30568,
+          "normalization": "Only whitespace removed for wrap comparison; no Unicode normalization.",
+          "pypdf_diagnostic_nul_count": 105
+        },
+        "text": {
+          "path": "/Users/mikkokotila/dev/Kanava-completion-20260919/.kanava/completion-evidence/final-pass/reference-outputs/target_phonetics.txt",
+          "sha256": "9363999b5503f765f0db710858ffc13df68ccbd63db779bc02d48116bcb07314",
+          "bytes": 31260,
+          "all_components_found_in_order": true,
+          "unmatched_components": [],
+          "extracted_scalars": 30701,
+          "normalization": "Only whitespace removed for wrap comparison; no Unicode normalization."
+        },
+        "markdown": {
+          "path": "/Users/mikkokotila/dev/Kanava-completion-20260919/.kanava/completion-evidence/final-pass/reference-outputs/target_phonetics.md",
+          "sha256": "d69752135d93f6be4437c53818ba8103f9b284a8cc5060b3ce6bdec9c5ad77f2",
+          "bytes": 32658,
+          "all_components_found_in_order": true,
+          "unmatched_components": [],
+          "extracted_scalars": 32099,
+          "normalization": "Only whitespace removed for wrap comparison; no Unicode normalization."
+        }
+      }
+    },
+    {
+      "layout": "target_phonetics_source",
+      "mode": "draft",
+      "units": 146,
+      "task_id": "publication_task_858440137c8743e5a6253b9c23a99e88",
+      "publication_id": "publication_b8c980b645784cd39a94f30380205e58",
+      "formats": {
+        "html": {
+          "path": "/Users/mikkokotila/dev/Kanava-completion-20260919/.kanava/completion-evidence/final-pass/reference-outputs/target_phonetics_source.html",
+          "sha256": "d09b8c6fc46a91f2fc393a8dae7b76d6d8deb4835a12e96354dc5f631b6d165e",
+          "bytes": 3433858,
+          "all_components_found_in_order": true,
+          "unmatched_components": [],
+          "extracted_scalars": 50432,
+          "normalization": "Only whitespace removed for wrap comparison; no Unicode normalization."
+        },
+        "docx": {
+          "path": "/Users/mikkokotila/dev/Kanava-completion-20260919/.kanava/completion-evidence/final-pass/reference-outputs/target_phonetics_source.docx",
+          "sha256": "d606f057a47ecff916ba7cb24fb6ecfdd30f4f046ccb2d95c8ca04ab4507ca12",
+          "bytes": 1798209,
+          "all_components_found_in_order": true,
+          "unmatched_components": [],
+          "extracted_scalars": 25806,
+          "normalization": "Only whitespace removed for wrap comparison; no Unicode normalization."
+        },
+        "pdf": {
+          "path": "/Users/mikkokotila/dev/Kanava-completion-20260919/.kanava/completion-evidence/final-pass/reference-outputs/target_phonetics_source.pdf",
+          "sha256": "b7c6c127fbd5feadccd187978c230680774f381e85fb7226fa2c96d771e991d2",
+          "bytes": 704411,
+          "pages": 78,
+          "decoder": "Poppler pdftotext -layout, body crop, ActualText-aware",
+          "all_components_found_in_order": true,
+          "unmatched_components": [],
+          "extracted_scalars": 38325,
+          "normalization": "Only whitespace removed for wrap comparison; no Unicode normalization.",
+          "pypdf_diagnostic_nul_count": 260
+        },
+        "text": {
+          "path": "/Users/mikkokotila/dev/Kanava-completion-20260919/.kanava/completion-evidence/final-pass/reference-outputs/target_phonetics_source.txt",
+          "sha256": "d9b13f921741c9d43fdb055eb95674857d8ee51ed6c24cd56dfa765fbf002674",
+          "bytes": 51473,
+          "all_components_found_in_order": true,
+          "unmatched_components": [],
+          "extracted_scalars": 37594,
+          "normalization": "Only whitespace removed for wrap comparison; no Unicode normalization."
+        },
+        "markdown": {
+          "path": "/Users/mikkokotila/dev/Kanava-completion-20260919/.kanava/completion-evidence/final-pass/reference-outputs/target_phonetics_source.md",
+          "sha256": "7559c64eb68a5049cf525b43d3bdbfff21730c6c01c62f4de617c10d83b647f9",
+          "bytes": 53163,
+          "all_components_found_in_order": true,
+          "unmatched_components": [],
+          "extracted_scalars": 39284,
+          "normalization": "Only whitespace removed for wrap comparison; no Unicode normalization."
+        }
+      }
+    },
+    {
+      "layout": "source",
+      "mode": "draft",
+      "units": 146,
+      "task_id": "publication_task_8279d5fe97bd4eb4b7aed48616a5159e",
+      "publication_id": "publication_158841d304124e7386877555cda9ae8f",
+      "formats": {
+        "html": {
+          "path": "/Users/mikkokotila/dev/Kanava-completion-20260919/.kanava/completion-evidence/final-pass/reference-outputs/source.html",
+          "sha256": "56f8b44a63069deccbe0dd4f9838e19d30f767dbaa99298203708e66c518313e",
+          "bytes": 3390259,
+          "all_components_found_in_order": true,
+          "unmatched_components": [],
+          "extracted_scalars": 20335,
+          "normalization": "Only whitespace removed for wrap comparison; no Unicode normalization."
+        },
+        "docx": {
+          "path": "/Users/mikkokotila/dev/Kanava-completion-20260919/.kanava/completion-evidence/final-pass/reference-outputs/source.docx",
+          "sha256": "2a974989d5e83cda6e4cee448a6c4f8f92ef735a7546a40564d1852f3ad67ff9",
+          "bytes": 1776852,
+          "all_components_found_in_order": true,
+          "unmatched_components": [],
+          "extracted_scalars": 6998,
+          "normalization": "Only whitespace removed for wrap comparison; no Unicode normalization."
+        },
+        "pdf": {
+          "path": "/Users/mikkokotila/dev/Kanava-completion-20260919/.kanava/completion-evidence/final-pass/reference-outputs/source.pdf",
+          "sha256": "372aa3f5233a4830e5073bd8eedf0f8a326cbe77d69faeb7c1e99edab023e98d",
+          "bytes": 308073,
+          "pages": 23,
+          "decoder": "Poppler pdftotext -layout, body crop, ActualText-aware",
+          "all_components_found_in_order": true,
+          "unmatched_components": [],
+          "extracted_scalars": 8021,
+          "normalization": "Only whitespace removed for wrap comparison; no Unicode normalization.",
+          "pypdf_diagnostic_nul_count": 156
+        },
+        "text": {
+          "path": "/Users/mikkokotila/dev/Kanava-completion-20260919/.kanava/completion-evidence/final-pass/reference-outputs/source.txt",
+          "sha256": "7f1c6f73d38748d81d42d73b5cfc36e0de840ed63c64de0e2aab46d3f8dbaf13",
+          "bytes": 20541,
+          "all_components_found_in_order": true,
+          "unmatched_components": [],
+          "extracted_scalars": 7129,
+          "normalization": "Only whitespace removed for wrap comparison; no Unicode normalization."
+        },
+        "markdown": {
+          "path": "/Users/mikkokotila/dev/Kanava-completion-20260919/.kanava/completion-evidence/final-pass/reference-outputs/source.md",
+          "sha256": "b13a7a931987d7023d09a6a525d0f42d6808280f7b46d3e28bca306a905e572f",
+          "bytes": 20546,
+          "all_components_found_in_order": true,
+          "unmatched_components": [],
+          "extracted_scalars": 7134,
+          "normalization": "Only whitespace removed for wrap comparison; no Unicode normalization."
+        }
+      }
+    },
+    {
+      "layout": "target_source",
+      "mode": "draft",
+      "units": 146,
+      "task_id": "publication_task_42c40fd162394f86936eba2f75a7d181",
+      "publication_id": "publication_26f1cd56f0054562b065512c691062ac",
+      "formats": {
+        "html": {
+          "path": "/Users/mikkokotila/dev/Kanava-completion-20260919/.kanava/completion-evidence/final-pass/reference-outputs/target_source.html",
+          "sha256": "4881e3f95b10cd451ad5df69f712ead0cc3564e38321afc6a37d4bf7e29e9583",
+          "bytes": 3422220,
+          "all_components_found_in_order": true,
+          "unmatched_components": [],
+          "extracted_scalars": 44045,
+          "normalization": "Only whitespace removed for wrap comparison; no Unicode normalization."
+        },
+        "docx": {
+          "path": "/Users/mikkokotila/dev/Kanava-completion-20260919/.kanava/completion-evidence/final-pass/reference-outputs/target_source.docx",
+          "sha256": "9ece2548aef038cae9636cd11fbb2cf6142be3781c03527f53918c5ee3ff5a0f",
+          "bytes": 1790302,
+          "all_components_found_in_order": true,
+          "unmatched_components": [],
+          "extracted_scalars": 19419,
+          "normalization": "Only whitespace removed for wrap comparison; no Unicode normalization."
+        },
+        "pdf": {
+          "path": "/Users/mikkokotila/dev/Kanava-completion-20260919/.kanava/completion-evidence/final-pass/reference-outputs/target_source.pdf",
+          "sha256": "9558e2035e48ff9b2c528bb780b2856e27df274088da74c2d5a006a386ee2491",
+          "bytes": 622460,
+          "pages": 66,
+          "decoder": "Poppler pdftotext -layout, body crop, ActualText-aware",
+          "all_components_found_in_order": true,
+          "unmatched_components": [],
+          "extracted_scalars": 31882,
+          "normalization": "Only whitespace removed for wrap comparison; no Unicode normalization.",
+          "pypdf_diagnostic_nul_count": 236
+        },
+        "text": {
+          "path": "/Users/mikkokotila/dev/Kanava-completion-20260919/.kanava/completion-evidence/final-pass/reference-outputs/target_source.txt",
+          "sha256": "184d24ed0a038cee58fede3626e826b523065019c86f7d1456efe745f34ad590",
+          "bytes": 44653,
+          "all_components_found_in_order": true,
+          "unmatched_components": [],
+          "extracted_scalars": 31207,
+          "normalization": "Only whitespace removed for wrap comparison; no Unicode normalization."
+        },
+        "markdown": {
+          "path": "/Users/mikkokotila/dev/Kanava-completion-20260919/.kanava/completion-evidence/final-pass/reference-outputs/target_source.md",
+          "sha256": "259ae07ee18a18c7a73b2e5036e004cf13e6c78a295a1e53bee952851a75855b",
+          "bytes": 45820,
+          "all_components_found_in_order": true,
+          "unmatched_components": [],
+          "extracted_scalars": 32374,
+          "normalization": "Only whitespace removed for wrap comparison; no Unicode normalization."
+        }
+      }
+    }
+  ],
+  "final_publication_guard": {
+    "rejected": true,
+    "diagnostics": [
+      {
+        "code": "NOT_READY",
+        "path": "segments.1",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.2",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.3",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.4",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.5",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.6",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.7",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.8",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.9",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.10",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.11",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.12",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.13",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.14",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.15",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.16",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.17",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.18",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.19",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.20",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.21",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.22",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.23",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.24",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.25",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.26",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.27",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.28",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.29",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.30",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.31",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.32",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.33",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.34",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.35",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.36",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.37",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.38",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.39",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.40",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.41",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.42",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.43",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.44",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.45",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.46",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.47",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.48",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.49",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.50",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.51",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.52",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.53",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.54",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.55",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.56",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.57",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.58",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.59",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.60",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.61",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.62",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.63",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.64",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.65",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.66",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.67",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.68",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.69",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.70",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.71",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.72",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.73",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.74",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.75",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.76",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.77",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.78",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.79",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.80",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.81",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.82",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.83",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.84",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.85",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.86",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.87",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.88",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.89",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.90",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.91",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.92",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.93",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.94",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.95",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.96",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.97",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.98",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.99",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.100",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.101",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.102",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.103",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.104",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.105",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.106",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.107",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.108",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.109",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.110",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.111",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.112",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.113",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.114",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.115",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.116",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.117",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.118",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.119",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.120",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.121",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.122",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.123",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.124",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.125",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.126",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.127",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.128",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.129",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.130",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.131",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.132",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.133",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.134",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.135",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.136",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.137",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.138",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.139",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.140",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.141",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.142",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.143",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.144",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.145",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      },
+      {
+        "code": "NOT_READY",
+        "path": "segments.146",
+        "message": "This exact translation has not been marked Ready under the selected policy.",
+        "severity": "error"
+      }
+    ]
+  },
+  "after_retained_data_audit": {
+    "objects": {},
+    "counts": {
+      "artifacts": 40480,
+      "records": 18956,
+      "entities": 771,
+      "events": 17914,
+      "drafts": 2,
+      "revisions": 292,
+      "segments": 146,
+      "settings": 444
+    },
+    "checkpoint": 18956,
+    "incomplete": [],
+    "library_id": "library_031664290c0a4446856b1f682b1f04b2"
+  },
+  "heads_drafts_reviews_ready_unchanged": true,
+  "restore": {
+    "state": "completed",
+    "archive_sha256": "4e2ac530ad09fc90cba25787a716f8b924d0e95484ebc0c9eda15f4d94876888",
+    "archive_bytes": 46167759,
+    "retained_work_equal": true,
+    "audit": {
+      "objects": {},
+      "counts": {
+        "artifacts": 40490,
+        "records": 18961,
+        "entities": 772,
+        "events": 17919,
+        "drafts": 2,
+        "revisions": 292,
+        "segments": 146,
+        "settings": 444
+      },
+      "checkpoint": 18961,
+      "incomplete": [],
+      "library_id": "library_7c9b5dbe3afe4e139408b20768240bca"
+    },
+    "publication_count": 6
+  },
+  "original_library_files_unchanged": true,
+  "limits": [
+    "No human Ready or semantic-review approval is implied by structural validation.",
+    "Native operating-system IME and native Word rendering are separate acceptance gates.",
+    "PDF extraction uses ActualText-aware, layout-preserving body extraction; only whitespace is removed for wrapping comparisons. Visual inspection is recorded separately.",
+    "The external English reference was not added to any retained model input."
+  ]
+}

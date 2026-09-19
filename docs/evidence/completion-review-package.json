@@ -1,0 +1,229 @@
+{
+  "schema_version": 1,
+  "reviewer_kind": "assistant_ai",
+  "status": "unapplied_decision_package",
+  "human_ready_marks_created": 0,
+  "source_sha256": "286de7f30b5c72e141ba39091ec36953fbdbb8c680610b0a76d897f131bba011",
+  "readable_passages_examined": 146,
+  "word_scope": "existing flagged passages and title mapping",
+  "cases": [
+    {
+      "code": "title_consistency",
+      "note": "Choose one coherent title; review the inferred colon and spatial relation before accepting mapping.",
+      "edition": "Word translation",
+      "segment_id": 1,
+      "pair_revision_id": "pair_9cf3f462e64042ceaaadfdd68a05046d",
+      "revision": 1,
+      "translation_edition_id": "edition_6ff5024099294e338eaf23114f1a1ccc",
+      "text_version_id": "text_05906b359ef34cf69cd3f77d2a4e6eec",
+      "target_text": "Herein is Nonconceptuality: A Cloud Mass in the Sky.",
+      "target_sha256": "a29f4ff8570f462cf24ad0d2a074c7289c85354d019ce91c38a127ec6f83d1a1"
+    },
+    {
+      "code": "title_consistency",
+      "note": "Choose one coherent title; review the inferred colon and spatial relation before accepting mapping.",
+      "edition": "Readable translation",
+      "segment_id": 1,
+      "pair_revision_id": "pair_3c0d282c9e5c4f7e82ede1d0ed864643",
+      "revision": 1,
+      "translation_edition_id": "edition_cc1a0eedc6954d2db54df0535e94c37a",
+      "text_version_id": "text_05906b359ef34cf69cd3f77d2a4e6eec",
+      "target_text": "Here is Nonconceptuality: A Bank of Clouds in the Sky.",
+      "target_sha256": "918e1b13792316871078c79de56dcd28369e68b0576e66efdda45f6070bed06b"
+    },
+    {
+      "code": "title_consistency",
+      "note": "Choose one coherent title; review the inferred colon and spatial relation before accepting mapping.",
+      "edition": "Word translation",
+      "segment_id": 5,
+      "pair_revision_id": "pair_ad26f83d90b24bb9bb3a2c36325d41e5",
+      "revision": 1,
+      "translation_edition_id": "edition_6ff5024099294e338eaf23114f1a1ccc",
+      "text_version_id": "text_05906b359ef34cf69cd3f77d2a4e6eec",
+      "target_text": "I shall make clear “Cloud Banks in the Sky”.",
+      "target_sha256": "7308e321ea9655f8de5064aded27b5b2369b1b9cacc8de75b341f904879f56f1"
+    },
+    {
+      "code": "title_consistency",
+      "note": "Choose one coherent title; review the inferred colon and spatial relation before accepting mapping.",
+      "edition": "Readable translation",
+      "segment_id": 5,
+      "pair_revision_id": "pair_72146f28ba6143a386988177dc9b66bd",
+      "revision": 1,
+      "translation_edition_id": "edition_cc1a0eedc6954d2db54df0535e94c37a",
+      "text_version_id": "text_05906b359ef34cf69cd3f77d2a4e6eec",
+      "target_text": "I will explain “Cloud Banks in the Sky”.",
+      "target_sha256": "4736d034a97e6afc3f0de546e0a8f4c900324d917f4689664abcc404c01d5bd7"
+    },
+    {
+      "code": "title_consistency",
+      "note": "Choose one coherent title; review the inferred colon and spatial relation before accepting mapping.",
+      "edition": "Word translation",
+      "segment_id": 143,
+      "pair_revision_id": "pair_e2a39dab81f342559c539a2bd28dcf36",
+      "revision": 1,
+      "translation_edition_id": "edition_6ff5024099294e338eaf23114f1a1ccc",
+      "text_version_id": "text_05906b359ef34cf69cd3f77d2a4e6eec",
+      "target_text": "From the instructions on the key points of the Secret Heart Essence, the practice manual for taking nonconceptuality as the path, called \"A Mass of Clouds in the Sky\", composed by Longchen Rabjam, a yogin of the supreme vehicle, at Gangri Thökar, is complete.",
+      "target_sha256": "d9f15eaca7e8c6f06fc3dcf1c7b6721741a2109f39cb23423ab2f3ab4ca10a71"
+    },
+    {
+      "code": "title_consistency",
+      "note": "Choose one coherent title; review the inferred colon and spatial relation before accepting mapping.",
+      "edition": "Readable translation",
+      "segment_id": 143,
+      "pair_revision_id": "pair_803141fa31374dde9e0f9a3c1a29919c",
+      "revision": 1,
+      "translation_edition_id": "edition_cc1a0eedc6954d2db54df0535e94c37a",
+      "text_version_id": "text_05906b359ef34cf69cd3f77d2a4e6eec",
+      "target_text": "Here ends \"A Mass of Clouds in the Sky\", a practice manual for taking freedom from conceptual thought as the path, from the essential instructions of the Secret Heart Essence, composed at Gangri Thökar by Longchen Rabjam, a yogin of the supreme vehicle.",
+      "target_sha256": "e5a06d39504cf4217d991b5bffab7a69bbfc2823aae27da439e2a4740d16c995"
+    },
+    {
+      "code": "ambiguous_compound",
+      "note": "Retain uncertainty in the compressed compound and its modification structure.",
+      "edition": "Word translation",
+      "segment_id": 49,
+      "pair_revision_id": "pair_56e73365db354414a4c90c180b82d597",
+      "revision": 1,
+      "translation_edition_id": "edition_6ff5024099294e338eaf23114f1a1ccc",
+      "text_version_id": "text_05906b359ef34cf69cd3f77d2a4e6eec",
+      "target_text": "Accomplished and luminous, without increase or decrease.",
+      "target_sha256": "36278834cf0eca045a815dcc1e358f130d38592360755f358a987ce8532084ba"
+    },
+    {
+      "code": "ambiguous_compound",
+      "note": "Retain uncertainty in the compressed compound and its modification structure.",
+      "edition": "Readable translation",
+      "segment_id": 49,
+      "pair_revision_id": "pair_b8c3f184f5db4b718f65fd76ebae0d2c",
+      "revision": 1,
+      "translation_edition_id": "edition_cc1a0eedc6954d2db54df0535e94c37a",
+      "text_version_id": "text_05906b359ef34cf69cd3f77d2a4e6eec",
+      "target_text": "Complete and luminous, neither increasing nor diminishing.",
+      "target_sha256": "b5c3d690b5aaeabd167bf5de541d5a8ac199b22f64a9e44731f128678cffb06e"
+    },
+    {
+      "code": "posture_terminology",
+      "note": "Review the exact unapplied terminology replacement.",
+      "edition": "Word translation",
+      "segment_id": 88,
+      "pair_revision_id": "pair_bd5f23cbfc7147718aea2983fc67a244",
+      "revision": 1,
+      "translation_edition_id": "edition_6ff5024099294e338eaf23114f1a1ccc",
+      "text_version_id": "text_05906b359ef34cf69cd3f77d2a4e6eec",
+      "target_text": "Here, the key point of the body is the seven aspects of Vairocana.",
+      "target_sha256": "4f32f443b32b855554d8363e8de0336e064ffe0757a0c59c541884113cee50c3",
+      "replacement": {
+        "start": 35,
+        "end": 65,
+        "old_text": "the seven aspects of Vairocana",
+        "new_text": "the seven-point posture of Vairocana"
+      }
+    },
+    {
+      "code": "elliptical_predicate",
+      "note": "Review the supplied continuing predicate in both editions, including the previously unflagged Readable edition.",
+      "edition": "Word translation",
+      "segment_id": 105,
+      "pair_revision_id": "pair_2805ab669c27450bb60a2311dffb8f44",
+      "revision": 1,
+      "translation_edition_id": "edition_6ff5024099294e338eaf23114f1a1ccc",
+      "text_version_id": "text_05906b359ef34cf69cd3f77d2a4e6eec",
+      "target_text": "If it stirs into thought, afflictions are as usual.",
+      "target_sha256": "71de88707af1f3a629bbf5bca4faf0cc19751bbb1ea437e8c6a805e53aef0eaf"
+    },
+    {
+      "code": "elliptical_predicate",
+      "note": "Review the supplied continuing predicate in both editions, including the previously unflagged Readable edition.",
+      "edition": "Readable translation",
+      "segment_id": 105,
+      "pair_revision_id": "pair_e32a0162d95d4ef297ec70049c6f1d74",
+      "revision": 1,
+      "translation_edition_id": "edition_cc1a0eedc6954d2db54df0535e94c37a",
+      "text_version_id": "text_05906b359ef34cf69cd3f77d2a4e6eec",
+      "target_text": "If the mind stirs into thought, afflictions remain as usual.",
+      "target_sha256": "1d74ef204f4e38dd8c2cd75a3fc9dbd3914191ed8d7340c545a367fbbee99eeb"
+    },
+    {
+      "code": "agent_reading",
+      "note": "Decide whether observer is too narrow for the source agent expression.",
+      "edition": "Word translation",
+      "segment_id": 113,
+      "pair_revision_id": "pair_4ff143aca0d345bb9fd08a2646319497",
+      "revision": 1,
+      "translation_edition_id": "edition_6ff5024099294e338eaf23114f1a1ccc",
+      "text_version_id": "text_05906b359ef34cf69cd3f77d2a4e6eec",
+      "target_text": "Regarding becoming manifest, examine whether an observer is present or not, then reject or accept.",
+      "target_sha256": "53d5369ea9feef931933d123aad429a0bad0ddf1c66b49aa7612fdd0ba4f5dcb"
+    },
+    {
+      "code": "agent_reading",
+      "note": "Decide whether observer is too narrow for the source agent expression.",
+      "edition": "Readable translation",
+      "segment_id": 113,
+      "pair_revision_id": "pair_5658aad998544802a75d593814ad2472",
+      "revision": 1,
+      "translation_edition_id": "edition_cc1a0eedc6954d2db54df0535e94c37a",
+      "text_version_id": "text_05906b359ef34cf69cd3f77d2a4e6eec",
+      "target_text": "When it becomes manifest, check whether there is an observer or not, then reject or accept.",
+      "target_sha256": "4da2d71b55e23fbb31840317b836b3b818898f321c1dac60b4ac6f162a228f4d"
+    },
+    {
+      "code": "fruition_comparison",
+      "note": "Check the difference between moving away and addition/removal; no automatic substitution.",
+      "edition": "Readable translation",
+      "segment_id": 131,
+      "pair_revision_id": "pair_959e3734ea96458e96224ec30f4185f8",
+      "revision": 1,
+      "translation_edition_id": "edition_cc1a0eedc6954d2db54df0535e94c37a",
+      "text_version_id": "text_05906b359ef34cf69cd3f77d2a4e6eec",
+      "target_text": "Since it is completely free, be confident that there is no need to move away from this very state of freedom;",
+      "target_sha256": "f179d2625ed1b363e4768a6af12b2a788b5e5b3c89b0689d0b8a354dcda474d1"
+    },
+    {
+      "code": "source_witness_required",
+      "note": "Collate the unclear Tibetan phrase against an independent witness; do not emend silently.",
+      "edition": "Word translation",
+      "segment_id": 132,
+      "pair_revision_id": "pair_93fb8dc2de1e4051a9fd79c8c10f8155",
+      "revision": 1,
+      "translation_edition_id": "edition_6ff5024099294e338eaf23114f1a1ccc",
+      "text_version_id": "text_05906b359ef34cf69cd3f77d2a4e6eec",
+      "target_text": "Having determined that the state of empty awareness, left as it is and leaving no trace, is the Great Perfection that has always been, one rests naturally without fabrication, free from hope and fear. Through this, with the mind at ease and liberated into the nature of reality, one recognizes present awareness in its great natural abiding within the primordial ground's natural condition. Then, relaxing in an ordinary state without striving, accomplishment, alteration, or distortion, one reaches final resolution in the great natural abiding of the body of reality. This is the fruition of great innate spontaneous presence.",
+      "target_sha256": "ee6d81b99dbd62e433f51df30229af857f04c83dd1eb4304b10c69e218daacf7"
+    },
+    {
+      "code": "source_witness_required",
+      "note": "Collate the unclear Tibetan phrase against an independent witness; do not emend silently.",
+      "edition": "Readable translation",
+      "segment_id": 132,
+      "pair_revision_id": "pair_52ea520d034e40078378fe0b5d69c595",
+      "revision": 1,
+      "translation_edition_id": "edition_cc1a0eedc6954d2db54df0535e94c37a",
+      "text_version_id": "text_05906b359ef34cf69cd3f77d2a4e6eec",
+      "target_text": "Once you are certain that empty awareness, left just as it is and leaving no trace, is the Great Perfection that has always been, you rest naturally, free from contrivance, hope, and fear. Your mind is then at ease, liberated into the nature of reality. In the natural state of the primordial ground, you recognize present awareness in its vast natural presence. Then, by relaxing in an ordinary state without striving for attainment or altering or distorting anything, you settle decisively in the vast natural presence of the body of reality. This is the fruition of great innate spontaneous presence.",
+      "target_sha256": "0efaed326bb5586aae512de867e58ba9b52b15c499b0d0c9d7b25b9720f3f89c"
+    }
+  ],
+  "mapping_proposals": [
+    {
+      "request_id": "alignment_7bb77067595b44cf8ba91715895b0a3f",
+      "segment_id": 1,
+      "edition_id": "edition_6ff5024099294e338eaf23114f1a1ccc",
+      "state": "pending",
+      "result_ref": "2546e112dcb323e13eb8cbb547446eff41446a13ac70adb513a9394d09eba849",
+      "base_matches_current": true,
+      "human_decision_required": true
+    },
+    {
+      "request_id": "alignment_37e9e83908114265a4649d0d033bae5a",
+      "segment_id": 1,
+      "edition_id": "edition_cc1a0eedc6954d2db54df0535e94c37a",
+      "state": "pending",
+      "result_ref": "fdad38b86e8c3cf8d6e57fdf542b4ee944dc107805b7f79fb5707281a051013e",
+      "base_matches_current": true,
+      "human_decision_required": true
+    }
+  ]
+}

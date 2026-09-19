@@ -4,6 +4,12 @@ A local Tibetan translation workbench. A project holds one source text, its deri
 
 **Implementation is in progress.** [SPEC.md](SPEC.md) defines the full scope; [the implementation ledger](docs/IMPLEMENTATION.md) records current evidence and remaining work. The complete product has not yet passed all acceptance gates.
 
+## Completion workbench update
+
+The [19 September verification record](docs/COMPLETION-VERIFICATION.md) covers editorial notes and Pedurma, bibliography and witnesses, edition/archive management, cross-edition search, portable workspace choices, guideline presets and recovery history, phonetic drafts, unsaved publication previews and cancellable export tasks. Processing and translation histories use bounded pages. Rich policy prose retains bold, italic and link ranges with undo; keyboard commands guard composition and exact suggestion/Ready identities. Large-glossary editing and both literal and policy-aware approximate memory retrieval have measured scale evidence.
+
+The [reference review package](docs/REFERENCE-REVIEW-20260919.md) contains unapplied editorial decisions. The original reference library was not edited. Human Ready decisions and successful fresh live research remain separate acceptance gates; the live research check encountered a CLI account usage limit. The ledger identifies other unverified specification work rather than declaring every gate complete.
+
 ## Run locally
 
 Requires Python 3.12+, uv, and Node.js 20.19+ or 22.12+.

@@ -1,0 +1,36 @@
+{
+  "copy_only": true,
+  "preflight": {
+    "schema_version": 1,
+    "executable": "/opt/homebrew/bin/codex",
+    "cli_version": "codex-cli 0.154.0",
+    "authentication": "ChatGPT",
+    "requested_model": "gpt-6-astra",
+    "requested_reasoning": "xhigh",
+    "context_window": 272000,
+    "effective_context_window": 258400,
+    "model_metadata_ref": "8add4ac8d13c0d4384507dc1cb490e136fb46a0157ec223303bbbeba33abeb59",
+    "checked_at": "2026-09-19T08:43:56.974Z"
+  },
+  "actions": [
+    {
+      "action": "keyword",
+      "state": "blocked",
+      "error": "{\"code\":\"RATE_LIMITED\",\"message\":\"Codex reported a usage or rate limit. Resume this run when the account is available.\",\"path\":\"run\",\"severity\":\"error\"}"
+    }
+  ],
+  "human_reviews_created": 0,
+  "ready_marks_created": 0,
+  "limits": [
+    "AI explanations and suggestions are not human semantic approval.",
+    "Effective model/reasoning identity is not independently reported by this CLI."
+  ],
+  "protected_work_unchanged": true,
+  "original_library_files_unchanged": true,
+  "completed_model_calls": 0,
+  "retained_attempt_ids": [
+    "attempt_080a8ed54cc14e5683d02854b86d6148",
+    "attempt_fc8d8649ecfb4e79a095061d7479859b"
+  ],
+  "automatic_retries": 0
+}

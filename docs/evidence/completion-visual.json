@@ -1,0 +1,111 @@
+{
+  "checked_at": "2026-09-19T07:38:02.974938+00:00",
+  "viewport": {
+    "width": 1500,
+    "height": 1000
+  },
+  "pdf_samples": {
+    "target": 1,
+    "target_phonetics": 1,
+    "target_phonetics_source": 2,
+    "source": 2,
+    "target_source": 2
+  },
+  "observations": [
+    "Selected samples show legible Tibetan stacks and Latin diacritics.",
+    "Selected PDF components are in the requested order with readable draft warnings.",
+    "No clipping or overlapping component text was observed in the selected PDF samples.",
+    "Reference editor/reader and editorial/processing panels were inspected at 1500 by 1000.",
+    "Three final boundary screenshots retain Tibetan stacks and Latin diacritics without overlapping component text; unbroken project titles now wrap within their panes. Viewport-edge cropping is scrollable, not missing document text.",
+    "Page 2 of each final regenerated PDF was inspected with Poppler. Requested components and draft labels are readable; no overlapping or clipped text was observed in those samples."
+  ],
+  "limits": [
+    "Representative pages, not every page or every typography combination.",
+    "No native Microsoft Word or operating-system IME certification.",
+    "Current copied typography and per-passage draft warnings produce long draft exports."
+  ],
+  "images": [
+    {
+      "path": "completion-visual/reference-editor.png",
+      "sha256": "500180ec3154a24b854bddbd7bacde0e205c5076f57b3a7e19213e768ff85c10"
+    },
+    {
+      "path": "completion-visual/reference-editorial-panel.png",
+      "sha256": "75d989ac8bab87076d5e481301f562778d8954b03742bcdcf7a1a64c30936a33"
+    },
+    {
+      "path": "completion-visual/reference-processing.png",
+      "sha256": "27fefb93833f9a19a06f11c58c654a6583e0deea56bdc7d8fec36edfe99829bd"
+    },
+    {
+      "path": "completion-visual/reference-reader.png",
+      "sha256": "e7c3a4a6bb99c0cde7b59f6c19cc8c4c00e8ca454bbe17e10cea13675f2549f6"
+    },
+    {
+      "path": "completion-visual/source.png",
+      "sha256": "f1131d68803f2dd55e082d0d380ca2d201f5331a579d23f3f47231dfb8f42e3d"
+    },
+    {
+      "path": "completion-visual/target.png",
+      "sha256": "a0846bb09492c089a7c836d2840341a4d856bbd5e21644e322666e13aa48f55e"
+    },
+    {
+      "path": "completion-visual/target_phonetics.png",
+      "sha256": "900829f4737dc529e6ab3f9ee08949417bb190fe42fab1ea098ebd5a13c77308"
+    },
+    {
+      "path": "completion-visual/target_phonetics_source.png",
+      "sha256": "4bdc8d32f27568ffbcc9aba4bdcc808e46c997aa75288f8ae77b8768e921c423"
+    },
+    {
+      "path": "completion-visual/target_source.png",
+      "sha256": "e56b08ba6fd952cbb220cba49800d47abb40db09e9d77bc0c5023011b52979ae"
+    },
+    {
+      "path": "completion-visual/typography-boundary-compact.png",
+      "sha256": "488368fea7a0bbfdf201557fbe9c2d05d8d55272d455732420be42d74cec4ae4"
+    },
+    {
+      "path": "completion-visual/typography-boundary-large-open.png",
+      "sha256": "fcbb2df4288f692545e546261b1a1aa1376929f028946f07f35dd6228c9d171a"
+    },
+    {
+      "path": "completion-visual/typography-boundary-large-dense.png",
+      "sha256": "3582dd019fe48564e06b41fe34540f4b324bdaffcdfdb7ac79048ee5c4c7ad20"
+    },
+    {
+      "path": "completion-visual/final-target-page-2.png",
+      "sha256": "542fec566289b066286d2532a7b2defb3c73a438d701ffd6ff019acc98152c03"
+    },
+    {
+      "path": "completion-visual/final-target_phonetics-page-2.png",
+      "sha256": "d32f6eeef4e7061674951f91ea49da86ff320808a897e0b39fbe0a503ed2e8d4"
+    },
+    {
+      "path": "completion-visual/final-target_phonetics_source-page-2.png",
+      "sha256": "59d0ea0da402871daf50d5e36ecd77db4b2d3ad11853e59cd223f2865651ba88"
+    },
+    {
+      "path": "completion-visual/final-source-page-2.png",
+      "sha256": "b1a74aedadf26a42655bf8223963e9908c73dbec528e801cdc8e0f7d5592cffd"
+    },
+    {
+      "path": "completion-visual/final-target_source-page-2.png",
+      "sha256": "465e93c580ab7d716d414af50e964e75264da6ce3bd43aaeeb04a8178799f4c1"
+    }
+  ],
+  "final_boundary_inspection_at": "2026-09-19T09:23:03.213482+00:00",
+  "final_boundary_profiles": [
+    "compact",
+    "large-open",
+    "large-dense"
+  ],
+  "final_pdf_inspection_at": "2026-09-19T09:26:29.018261+00:00",
+  "final_pdf_samples": {
+    "target": 2,
+    "target_phonetics": 2,
+    "target_phonetics_source": 2,
+    "source": 2,
+    "target_source": 2
+  }
+}
