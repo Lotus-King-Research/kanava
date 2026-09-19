@@ -7,21 +7,41 @@ export interface PolicyAction {label: string; patches: PolicyPatch[]; beforeFocu
 export interface PolicyHistory {undo: PolicyAction[]; redo: PolicyAction[]; focus?: PolicyFocus}
 export const emptyPolicyHistory = (): PolicyHistory => ({undo: [], redo: []});
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+const entryIndexes = new WeakMap<Policy, {array: Policy['entries']; length: number; entries: Map<string, Policy['entries'][number]>}>();
+const dirtyEntries = new WeakMap<Policy, Set<string>>();
+export function indexPolicyEntries(policy: Policy) {
+  let cached = entryIndexes.get(policy);
+  if (!cached || cached.array !== policy.entries || cached.length !== policy.entries.length) {
+    cached = {array: policy.entries, length: policy.entries.length, entries: new Map(policy.entries.map(e => [e.entry_id, e]))};
+    entryIndexes.set(policy, cached);
+  }
+  return cached.entries;
+}
+export function drainPolicyEntries(policy: Policy) {
+  const dirty = dirtyEntries.get(policy) ?? new Set<string>(), entries = indexPolicyEntries(policy);
+  const changes = [...dirty].map(id => ({id, entry: entries.get(id) ?? null, index: entries.has(id) ? policy.entries.indexOf(entries.get(id)!) : -1}));
+  dirty.clear(); return changes;
+}
+function changedEntry(policy: Policy, id: string) {let dirty = dirtyEntries.get(policy); if (!dirty) dirtyEntries.set(policy, dirty = new Set()); dirty.add(id);}
+
 export function policyAt(policy: Policy, path: PolicyPath): unknown {
   let node: any = policy;let keys = path;
-  if (keys[0] === 'entries' && keys.length > 1) {node = policy.entries.find(e => e.entry_id === keys[1]);keys = keys.slice(2);}
+  if (keys[0] === 'entries' && keys.length > 1) {node = indexPolicyEntries(policy).get(keys[1]);keys = keys.slice(2);}
   for (const key of keys) node = node?.[key];return node ?? null;
 }
 function assign(policy: Policy, patch: PolicyPatch, value: unknown) {
   const path = patch.path;
+  if (path[0] === 'entries' && path.length > 1) changedEntry(policy, path[1]);
   if (path[0] === 'entries' && path.length === 2) {
     const index = policy.entries.findIndex(e => e.entry_id === path[1]);
     if (index >= 0) {if (value === null) policy.entries.splice(index, 1);else policy.entries[index] = structuredClone(value) as Policy['entries'][number];}
     else if (value !== null) policy.entries.splice(Math.min(patch.index ?? policy.entries.length, policy.entries.length), 0, structuredClone(value) as Policy['entries'][number]);
+    entryIndexes.delete(policy);
     return;
   }
   let node: any = policy;let keys = path;
-  if (keys[0] === 'entries') {node = policy.entries.find(e => e.entry_id === keys[1]);keys = keys.slice(2);}
+  if (keys[0] === 'entries') {node = indexPolicyEntries(policy).get(keys[1]);keys = keys.slice(2);}
   for (const key of keys.slice(0, -1)) node = node[key];node[keys.at(-1)!] = structuredClone(value);
 }
 export function recordPolicy(history: PolicyHistory, action: PolicyAction) {

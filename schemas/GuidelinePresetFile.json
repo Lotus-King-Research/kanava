@@ -1,0 +1,55 @@
+{
+  "$defs": {
+    "Guidelines": {
+      "additionalProperties": false,
+      "properties": {
+        "translation": {
+          "default": "",
+          "title": "Translation",
+          "type": "string"
+        },
+        "terminology": {
+          "default": "",
+          "title": "Terminology",
+          "type": "string"
+        },
+        "style": {
+          "default": "",
+          "title": "Style",
+          "type": "string"
+        },
+        "context": {
+          "default": "",
+          "title": "Context",
+          "type": "string"
+        }
+      },
+      "title": "Guidelines",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "name": {
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    },
+    "guidelines": {
+      "$ref": "#/$defs/Guidelines"
+    }
+  },
+  "required": [
+    "name",
+    "guidelines"
+  ],
+  "title": "GuidelinePresetFile",
+  "type": "object"
+}

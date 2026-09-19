@@ -229,7 +229,7 @@ class Research:
                 segment_id=result.segment_id, translation_edition_id=result.translation_edition_id,
                 revision=base['revision'] or None, draft_sequence=base['draft_sequence'] or None, start=selected['start'], end=selected['end'],
                 anchor_text=selected['selected_text'], tags=['AI explanation' if result.response else 'Local examples'])
-            record = {'schema_version': 1, 'annotation_id': annotation_id, 'project_id': result.project_id, 'revision': 1,
+            record = {'schema_version': 1, 'annotation_id': annotation_id, 'project_id': result.project_id, 'annotation_revision': 1,
                 **note.model_dump(), 'research_result_id': result_id, 'research_result_ref': self.r.reference(db, result_id),
                 'anchor_ref': base['record_ref'] if selected['side']=='target' else self.r.reference(db, result.text_version_id),
                 'anchor_text_sha256': digest(base['text'] if selected['side']=='target' else context['target_segment']['source_text']), 'updated_at': now()}

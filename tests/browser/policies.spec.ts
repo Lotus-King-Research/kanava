@@ -79,9 +79,9 @@ test('a delayed policy save cannot replace another panel or edition', async ({pa
 test('a delayed policy load stays out of the panel opened afterwards', async ({page}) => {
   await open(page);await page.getByRole('button', {name: 'Notes', exact: true}).click();
   let release!: () => void;const held = new Promise<void>(resolve => {release = resolve;});let received!: () => void;const sent = new Promise<void>(resolve => {received = resolve;});
-  await page.route('**/api/policies', async route => {const response = await route.fetch();received();await held;await route.fulfill({response});});
+  await page.route('**/api/policies?summary=true', async route => {const response = await route.fetch();received();await held;await route.fulfill({response});});
   await page.getByRole('button', {name: 'Glossary', exact: true}).click();await sent;await page.getByRole('button', {name: 'Notes', exact: true}).click();
-  const delivered = page.waitForResponse(r => r.url().endsWith('/api/policies'));release();await delivered;await expect(page.locator('.policy-pane')).toHaveCount(0);await expect(page.locator('.inspector-header h2')).toHaveText('Notes & apparatus');
+  const delivered = page.waitForResponse(r => r.url().endsWith('/api/policies?summary=true'));release();await delivered;await expect(page.locator('.policy-pane')).toHaveCount(0);await expect(page.locator('.inspector-header h2')).toHaveText('Notes & apparatus');
 });
 
 test('a stale policy save retains the local draft for comparison and recovery', async ({page}) => {

@@ -1,0 +1,175 @@
+"""Incremental, rebuildable project search with exact scalar occurrence cursors."""
+from __future__ import annotations
+
+import json
+
+from .errors import fail
+from .integrity import digest, json_bytes
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS memory_document_index(
+ doc_key TEXT PRIMARY KEY, project_id TEXT NOT NULL, kind TEXT NOT NULL,
+ edition_id TEXT, version_id TEXT, segment_id INTEGER, record_id TEXT NOT NULL,
+ text_hash TEXT NOT NULL, text TEXT NOT NULL, binding TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS memory_document_project ON memory_document_index(project_id,kind,doc_key);
+CREATE VIRTUAL TABLE IF NOT EXISTS memory_document_search USING fts5(text,tokenize='trigram');
+"""
+
+
+def install_search_schema(db):
+    db.executescript(SCHEMA)
+
+
+class ProjectSearch:
+    def __init__(self, services):
+        self.s, self.w, self.r = services, services.workspace, services.workspace.repo
+
+    def _put(self, db, key, project_id, kind, record_id, text, binding):
+        encoded = json_bytes(binding).decode()
+        fingerprint = digest(text)
+        prior = db.execute('SELECT rowid,record_id,text_hash,binding FROM memory_document_index WHERE doc_key=?', (key,)).fetchone()
+        if prior and tuple(prior)[1:] == (record_id, fingerprint, encoded):
+            return False
+        if prior:
+            db.execute('DELETE FROM memory_document_search WHERE rowid=?', (prior['rowid'],))
+            db.execute('UPDATE memory_document_index SET record_id=?,text_hash=?,text=?,binding=? WHERE doc_key=?',
+                       (record_id, fingerprint, text, encoded, key))
+            rowid = prior['rowid']
+        else:
+            rowid = db.execute('INSERT INTO memory_document_index VALUES(?,?,?,?,?,?,?,?,?,?)',
+                (key, project_id, kind, binding.get('translation_edition_id'), binding.get('text_version_id'),
+                 binding.get('segment_id'), record_id, fingerprint, text, encoded)).lastrowid
+        db.execute('INSERT INTO memory_document_search(rowid,text) VALUES(?,?)', (rowid, text))
+        return True
+
+    def _source(self, db, source, version_id):
+        version = self.w.version(db, version_id)
+        manifest = db.execute('SELECT record_id FROM manifests WHERE text_version_id=?', (version_id,)).fetchone()
+        source_key = 'source:' + version_id + ':'
+        full_key = source_key + '000000000000'
+        changed = False
+        if manifest:
+            old = db.execute('SELECT rowid FROM memory_document_index WHERE doc_key=?', (full_key,)).fetchone()
+            if old:
+                db.execute('DELETE FROM memory_document_search WHERE rowid=?', (old[0],))
+                db.execute('DELETE FROM memory_document_index WHERE doc_key=?', (full_key,))
+                changed = True
+            for row in db.execute('SELECT segment_id,source_text FROM segments WHERE text_version_id=? ORDER BY segment_id', (version_id,)):
+                key = source_key + str(row['segment_id']).zfill(12)
+                if db.execute('SELECT 1 FROM memory_document_index WHERE doc_key=?', (key,)).fetchone():
+                    continue
+                binding = {'source_edition_id': source['source_edition_id'], 'text_version_id': version_id,
+                           'translation_edition_id': None, 'segment_id': row['segment_id'], 'side': 'source'}
+                changed |= self._put(db, key, source['project_id'], 'source', manifest['record_id'], row['source_text'], binding)
+        elif not db.execute('SELECT 1 FROM memory_document_index WHERE doc_key=?', (full_key,)).fetchone():
+            binding = {'source_edition_id': source['source_edition_id'], 'text_version_id': version_id,
+                       'translation_edition_id': None, 'segment_id': None, 'side': 'source'}
+            changed |= self._put(db, full_key, source['project_id'], 'source', version_id, version.source_text, binding)
+        return changed
+
+    def sync(self):
+        with self.r.transaction() as db:
+            saved = db.execute("SELECT value FROM metadata WHERE key='memory_project_cursor'").fetchone()
+            after = int(saved[0]) if saved else 0
+            through = db.execute('SELECT coalesce(max(rowid),0) FROM records').fetchone()[0]
+            if through == after:
+                return
+            changed, targets, sources, annotations = False, set(), {}, set()
+            records = db.execute("SELECT id,kind,artifact_ref FROM records WHERE rowid>? AND rowid<=? "
+                "AND kind IN ('source_edition','manifest','pair_revision','draft','annotation') ORDER BY rowid", (after, through))
+            for row in records:
+                kind = row['kind']
+                value = self.r.document(db, row['artifact_ref'])
+                if kind == 'source_edition':
+                    for version_id in {value['base_text_version_id'], value['active_text_version_id']}:
+                        sources.setdefault(version_id, value)
+                elif kind == 'manifest':
+                    version_id = value['text_version_id']
+                    owner = db.execute("SELECT data FROM entities WHERE kind='source_edition' AND "
+                        "(json_extract(data,'$.base_text_version_id')=? OR json_extract(data,'$.active_text_version_id')=?) "
+                        "ORDER BY json_extract(data,'$.is_original') DESC,rowid LIMIT 1", (version_id, version_id)).fetchone()
+                    if owner:
+                        sources.setdefault(version_id, json.loads(owner[0]))
+                elif kind in {'draft', 'pair_revision'}:
+                    targets.add((value['translation_edition_id'], value['segment_id']))
+                else:
+                    annotations.add(value['annotation_id'])
+            for version_id, owner in sources.items():
+                changed |= self._source(db, owner, version_id)
+            for edition_id, segment_id in sorted(targets):
+                edition = self.w.edition(db, edition_id)
+                draft = db.execute('SELECT record_id,data FROM drafts WHERE edition_id=? AND segment_id=?', (edition_id, segment_id)).fetchone()
+                head = self.w.head(db, edition_id, segment_id)
+                if draft:
+                    value, record_id = json.loads(draft['data']), draft['record_id']
+                elif head:
+                    value, record_id = head, head['pair_revision_id']
+                else:
+                    continue
+                binding = {'source_edition_id': edition.source_edition_id, 'text_version_id': edition.text_version_id,
+                           'translation_edition_id': edition_id, 'segment_id': segment_id, 'side': 'target',
+                           'revision': value.get('base_revision', value.get('revision', 0)),
+                           'draft_sequence': value.get('sequence')}
+                changed |= self._put(db, 'target:' + edition_id + ':' + str(segment_id).zfill(12), edition.project_id,
+                    'target', record_id, value.get('text', value.get('target_text', '')), binding)
+            for annotation_id in sorted(annotations):
+                note, revision = self.r.entity(db, annotation_id, kind='annotation')
+                record_id = db.execute('SELECT record_id FROM entities WHERE id=?', (annotation_id,)).fetchone()[0]
+                binding = {'annotation_id': annotation_id, 'annotation_revision': revision,
+                    'text_version_id': note['text_version_id'], 'segment_id': note['segment_id'],
+                    'translation_edition_id': note['translation_edition_id'], 'side': 'annotation', 'note_type': note['type']}
+                for field in ('body', 'raw_apparatus', 'anchor_text'):
+                    changed |= self._put(db, 'annotation:' + annotation_id + ':' + field, note['project_id'],
+                        'annotations', record_id, note.get(field, ''), {**binding, 'field': field})
+            db.execute("INSERT INTO metadata VALUES('memory_project_cursor',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (str(through),))
+            if changed:
+                db.execute("INSERT INTO metadata VALUES('memory_project_generation','1') ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1")
+
+    def search(self, project_id, query, *, scope='all', after_key='', after_start=0, generation=None, limit=30):
+        if not query or not query.strip() or len(query) > 1000 or '\x00' in query:
+            fail('SCHEMA_INVALID', 'Search needs 1–1,000 literal Unicode characters without NUL.')
+        if scope not in {'all', 'source', 'target', 'annotations'} or after_start < 0:
+            fail('SCHEMA_INVALID', 'Invalid project-search scope or cursor.')
+        self.sync()
+        with self.r.connection() as db:
+            db.execute('BEGIN')
+            self.r.entity(db, project_id, kind='project')
+            stored = db.execute("SELECT value FROM metadata WHERE key='memory_project_generation'").fetchone()
+            current = int(stored[0]) if stored else 0
+            if generation is not None and generation != current:
+                fail('SEARCH_STALE', 'Project text changed after this search page. Refresh before continuing.', 409)
+            clauses, args = ['d.project_id=?', 'instr(d.text,?)>0'], [project_id, query]
+            if scope != 'all':
+                clauses.append('d.kind=?')
+                args.append(scope)
+            if len(query) >= 3:
+                clauses.append('d.rowid IN (SELECT rowid FROM memory_document_search WHERE memory_document_search MATCH ?)')
+                args.append('"' + query.replace('"', '""') + '"')
+            where = ' AND '.join(clauses)
+            total = db.execute('SELECT count(*) FROM memory_document_index d WHERE ' + where, args).fetchone()[0]
+            rows = db.execute('SELECT d.* FROM memory_document_index d WHERE ' + where +
+                              ' AND d.doc_key>=? ORDER BY d.doc_key', [*args, after_key])
+            size, matches = max(1, min(limit, 100)), []
+            for row in rows:
+                at = after_start if row['doc_key'] == after_key else 0
+                while (at := row['text'].find(query, at)) >= 0:
+                    binding = json.loads(row['binding'])
+                    start, end = at, at + len(query)
+                    preview_start = max(0, start - 80)
+                    match = {**binding, 'project_id': project_id, 'kind': row['kind'], 'doc_key': row['doc_key'],
+                        'record_id': row['record_id'], 'record_ref': self.r.reference(db, row['record_id']),
+                        'text_sha256': row['text_hash'], 'start': start, 'end': end, 'matched_text': query,
+                        'preview': row['text'][preview_start:end + 80], 'preview_start': preview_start}
+                    if binding.get('translation_edition_id'):
+                        match['edition_name'] = self.w.edition(db, binding['translation_edition_id']).name
+                    if row['kind'] == 'source':
+                        owner, _ = self.r.entity(db, binding['source_edition_id'], kind='source_edition')
+                        match['source_name'] = owner['name']
+                    matches.append(match)
+                    if len(matches) > size:
+                        previous = matches[size - 1]
+                        return {'entries': matches[:size], 'matching_documents': total, 'generation': current,
+                            'next': {'after_key': previous['doc_key'], 'after_start': previous['start'] + 1}}
+                    at += 1
+            return {'entries': matches, 'matching_documents': total, 'generation': current, 'next': None}

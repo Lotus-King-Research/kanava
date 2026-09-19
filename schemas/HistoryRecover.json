@@ -1,0 +1,36 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "operation_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Operation Id",
+      "type": "string"
+    },
+    "client_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Client Id",
+      "type": "string"
+    },
+    "record_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Record Id",
+      "type": "string"
+    },
+    "expected_version": {
+      "minimum": 1,
+      "title": "Expected Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "operation_id",
+    "client_id",
+    "record_id",
+    "expected_version"
+  ],
+  "title": "HistoryRecover",
+  "type": "object"
+}

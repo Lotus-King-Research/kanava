@@ -1,0 +1,259 @@
+import {api, button, clientId, dialog, el, field, input, notify, operation, report, select} from './client';
+import {readText} from './text';
+import type {SourceDraftState} from './source_editor';
+import './completion.css';
+
+export interface Citation {title: string; author: string; url: string; locator: string; passage: string}
+export interface Reading {witness: string; witness_id?: string | null; reading: string; locator: string}
+export interface NoteInput {
+  type: 'research' | 'editorial' | 'pedurma'; body: string; anchor_side: 'source' | 'target';
+  draft_sequence: number | null; text_version_id: string | null; segment_id: number | null;
+  translation_edition_id: string | null; revision: number | null; start: number | null; end: number | null;
+  anchor_text: string; reference: Citation | null; reference_ids: string[]; tags: string[];
+  lemma: string; original_marker: string; raw_apparatus: string; variants: Reading[];
+  parent_annotation_id: string | null; state: 'open' | 'resolved'; reattachment_reason: string;
+}
+export interface Note extends NoteInput {anchor_text_sha256: string | null; annotation_id: string; entity_version: number; anchor_status: string; updated_at: string; actor?: string}
+interface Resource {reference_id?: string; witness_id?: string; reference?: Citation; siglum?: string; description?: string; active: boolean; entity_version: number}
+interface Page<T> {entries: T[]; next_before: number | null; total?: number}
+export interface EditorialHost {
+  projectId: string; sourceId: string; libraryId: string;
+  anchor(): Promise<Partial<NoteInput>>;
+  openDraft(draft: SourceDraftState, passage?: number): Promise<void>;
+  navigate(note: Note): Promise<void>;
+}
+const empty = (): NoteInput => ({type: 'research', body: '', anchor_side: 'source', draft_sequence: null,
+  text_version_id: null, segment_id: null, translation_edition_id: null, revision: null, start: null, end: null,
+  anchor_text: '', reference: null, reference_ids: [], tags: [], lemma: '', original_marker: '', raw_apparatus: '',
+  variants: [], parent_annotation_id: null, state: 'open', reattachment_reason: ''});
+const noteInput = (note: Partial<NoteInput>): NoteInput => {
+  const result = empty();
+  for (const key of Object.keys(result) as (keyof NoteInput)[]) if (key in note) Object.assign(result, {[key]: note[key]});
+  return result;
+};
+function prose(text: string, label: string, className = '') {
+  const node = el('div', 'note-editor editable completion-prose ' + className);
+  node.contentEditable = 'plaintext-only'; node.role = 'textbox'; node.ariaMultiLine = 'true';
+  node.setAttribute('aria-label', label); node.textContent = text; return node;
+}
+
+export class EditorialPane {
+  constructor(private root: HTMLElement, private host: EditorialHost) {}
+  async mount() {
+    const filters = el('div', 'panel-actions');
+    const kind = select(['all', 'research', 'editorial', 'pedurma'].map(value => ({value, label: value === 'all' ? 'All note types' : value})), 'all');
+    kind.setAttribute('aria-label', 'Annotation type filter');
+    const state = select(['all', 'open', 'resolved'].map(value => ({value, label: value === 'all' ? 'All note states' : value})), 'all');
+    state.setAttribute('aria-label', 'Annotation state filter');
+    const query = input('', 'Search notes literally…'); query.setAttribute('aria-label', 'Search notes');
+    const list = el('div'), nav = el('div', 'panel-actions'), count = el('p', 'muted');
+    const actions = el('div', 'panel-actions'); actions.append(
+      button('New note', () => this.edit(), 'primary'),
+      button('Bibliography', () => this.resources('bibliography'), 'quiet'),
+      button('Witnesses', () => this.resources('witness'), 'quiet'));
+    filters.append(kind, state, query); this.root.replaceChildren(actions, filters, count, list, nav);
+    let sequence = 0;
+    const load = async (before = 0) => {
+      const request = ++sequence;
+      const params = new URLSearchParams({query: query.value, before: String(before), limit: '30'});
+      if (kind.value !== 'all') params.set('kind', kind.value);
+      if (state.value !== 'all') params.set('state', state.value);
+      const result = await api<Page<Note>>(`/projects/${this.host.projectId}/editorial/notes?${params}`);
+      if (request !== sequence || !this.root.isConnected) return;
+      count.textContent = `${result.total} notes · only this page is loaded`;
+      list.replaceChildren(...result.entries.map(note => this.card(note))); nav.replaceChildren();
+      if (before) nav.append(button('Newest notes', () => load(), 'quiet'));
+      if (result.next_before !== null) nav.append(button('Older notes', () => load(result.next_before!), 'quiet'));
+      if (!result.entries.length) list.append(el('p', 'muted', 'No notes match these filters.'));
+    };
+    kind.onchange = state.onchange = query.onchange = () => void load().catch(report);
+    await load();
+  }
+  async showNote(annotationId: string, selection?: {field: string; start: number; end: number; text_sha256: string}) {
+    const note = await api<Note>(`/projects/${this.host.projectId}/editorial/notes/${annotationId}`);
+    if (!this.root.isConnected) return;
+    const card = this.card(note);
+    if (selection) {
+      const node = card.querySelector<HTMLElement>(`[data-note-field="${selection.field}"]`);
+      if (!node) throw new Error('The matched annotation field is no longer available. Refresh search.');
+      const text = node.textContent ?? '';
+      const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+      const hash = [...new Uint8Array(bytes)].map(value => value.toString(16).padStart(2, '0')).join('');
+      if (hash !== selection.text_sha256) throw new Error('The annotation changed after search. Refresh before navigating.');
+      const scalars = Array.from(text); node.replaceChildren(document.createTextNode(scalars.slice(0, selection.start).join('')), el('mark', '', scalars.slice(selection.start, selection.end).join('')), document.createTextNode(scalars.slice(selection.end).join('')));
+    }
+    this.root.replaceChildren(button('Back to all notes', () => this.mount(), 'quiet'), card);
+  }
+  private card(note: Note) {
+    const card = el('article', 'annotation completion-card');
+    card.append(el('p', 'eyebrow', `${note.type} · ${note.state} · ${note.anchor_status}`));
+    if (note.parent_annotation_id) card.append(el('small', 'muted', 'Reply to ' + note.parent_annotation_id));
+    if (note.anchor_text) {const anchor = el('blockquote', note.anchor_side === 'source' ? 'tibetan' : '', note.anchor_text); anchor.dataset.noteField = 'anchor_text'; card.append(anchor);}
+    const body = el('div', 'completion-prose', note.body); body.dataset.noteField = 'body'; card.append(body);
+    if (note.tags.length) card.append(el('small', 'muted', note.tags.join(' · ')));
+    if (note.reference) card.append(el('p', 'muted', `${note.reference.title} · ${note.reference.locator}`), el('blockquote', '', note.reference.passage));
+    if (note.raw_apparatus) {const raw = el('p', 'completion-prose tibetan', note.raw_apparatus); raw.dataset.noteField = 'raw_apparatus'; card.append(raw);}
+    for (const [index, variant] of note.variants.entries()) {
+      const row = el('section', 'completion-card'); row.append(el('small', 'muted', `${variant.witness} · ${variant.locator}`), el('p', 'tibetan', variant.reading));
+      row.append(button('Apply variant to source draft', () => this.variant(note, index), 'quiet')); card.append(row);
+    }
+    const actions = el('div', 'panel-actions'); actions.append(
+      button('Edit note', () => this.edit(note), 'quiet'),
+      button(note.state === 'open' ? 'Resolve note' : 'Reopen note', async () => {
+        await this.save(note.annotation_id, note.entity_version, {...noteInput(note), state: note.state === 'open' ? 'resolved' : 'open'});
+        await this.mount();
+      }, 'quiet'), button('Reply', () => this.edit(undefined, note), 'quiet'),
+      button('Note history', () => this.history(note), 'quiet'));
+    if (note.segment_id) actions.append(button('Open anchored passage', () => this.host.navigate(note), 'quiet'));
+    actions.append(button('Reattach to current selection', async () => {
+      const anchor = await this.host.anchor();
+      if (anchor.start === null || anchor.start === undefined) throw new Error('Select the exact replacement anchor first.');
+      const modal = dialog('Review annotation reattachment', true); const reason = input('', 'Reason for the new anchor');
+      modal.append(el('h3', '', 'Retained anchor'), el('blockquote', '', note.anchor_text), el('h3', '', 'New exact selection'), el('blockquote', '', anchor.anchor_text ?? ''), field('Reattachment reason', reason),
+        button('Confirm exact reattachment', async () => {
+          await api(`/projects/${this.host.projectId}/annotations/${note.annotation_id}/reattach`, 'POST', {
+            operation_id: operation(), expected_revision: note.entity_version, anchor: {...noteInput(note), ...anchor}, reason: reason.value});
+          modal.close(); await this.mount();
+        }, 'primary'));
+    }, 'quiet'));
+    card.append(actions, el('small', 'muted', `Note revision ${note.entity_version} · ${note.actor ?? 'retained local author'} · ${new Date(note.updated_at).toLocaleString()}`));
+    return card;
+  }
+  private save(id: string, version: number, value: NoteInput, op = operation()) {
+    return api<Note>(`/projects/${this.host.projectId}/annotations/${id}`, 'PUT', {operation_id: op, expected_revision: version, annotation: value});
+  }
+  private async edit(note?: Note, parent?: Note) {
+    const anchor = note ? {} : parent ? noteInput(parent) : await this.host.anchor();
+    let draft = noteInput(note ?? {...empty(), ...anchor, ...(parent ? {body: '', parent_annotation_id: parent.annotation_id} : {})});
+    const modal = dialog(note ? 'Edit annotation' : parent ? 'Reply to annotation' : 'New annotation', true);
+    const id = note?.annotation_id ?? operation(), version = note?.entity_version ?? 0;
+    const journalKey = `kanava-note:${this.host.libraryId}:${this.host.projectId}:${note?.annotation_id ?? 'new'}`;
+    let op = operation(), pendingValue = '';
+    const type = select(['research', 'editorial', 'pedurma'].map(value => ({value, label: value === 'research' ? 'Research reference / note' : value === 'editorial' ? 'Editorial comment' : 'Pedurma apparatus'})), draft.type);
+    type.disabled = !!parent;
+    const body = prose(draft.body, 'Note text'), tags = input(draft.tags.join(', '));
+    const scope = select([{value: 'captured', label: 'Captured passage / selection'}, {value: 'project', label: 'Project-level note'}], draft.segment_id ? 'captured' : 'project');
+    scope.disabled = !!note || !!parent;
+    const lemma = input(draft.lemma), marker = input(draft.original_marker), raw = prose(draft.raw_apparatus, 'Raw apparatus', 'tibetan');
+    const variants = el('div'), apparatus = el('section');
+    const collect = (): NoteInput => ({...draft, type: type.value as NoteInput['type'], body: readText(body), tags: tags.value.split(',').map(v => v.trim()).filter(Boolean),
+      ...(scope.value === 'project' && !note && !parent ? {anchor_side: 'source' as const, text_version_id: null, segment_id: null, translation_edition_id: null, revision: null, draft_sequence: null, start: null, end: null, anchor_text: ''} : {}),
+      lemma: type.value === 'pedurma' ? lemma.value : '', original_marker: type.value === 'pedurma' ? marker.value : '',
+      raw_apparatus: type.value === 'pedurma' ? readText(raw) : '', variants: type.value === 'pedurma' ? draft.variants : []});
+    const journal = () => { try { localStorage.setItem(journalKey, JSON.stringify({base: version, value: collect()})); } catch { notify('The local note recovery copy could not be saved.', true); } };
+    const renderVariants = () => {
+      variants.replaceChildren();
+      for (const [index, v] of draft.variants.entries()) {
+        const box = el('div', 'completion-card'), witness = input(v.witness), reading = prose(v.reading, 'Variant reading', 'tibetan'), locator = input(v.locator);
+        witness.disabled = !!v.witness_id;
+        witness.oninput = () => { v.witness = witness.value; journal(); };
+        reading.oninput = () => { v.reading = readText(reading); journal(); };
+        locator.oninput = () => { v.locator = locator.value; journal(); };
+        box.append(field('Witness siglum', witness), field('Reading', reading), field('Locator', locator), button('Remove variant', () => { draft.variants.splice(index, 1); renderVariants(); journal(); }, 'quiet'));
+        variants.append(box);
+      }
+    };
+    const chooseWitness = async () => {
+      await this.pickResource('witness', item => { draft.variants.push({witness_id: item.witness_id, witness: item.siglum!, reading: '', locator: ''}); renderVariants(); journal(); });
+    };
+    apparatus.append(field('Lemma', lemma), field('Original marker', marker), field('Raw apparatus', raw), variants,
+      button('Add witness reading', chooseWitness, 'quiet'), button('Add unregistered witness reading', () => { draft.variants.push({witness: '', reading: '', locator: ''}); renderVariants(); journal(); }, 'quiet'));
+    apparatus.hidden = type.value !== 'pedurma'; type.onchange = () => { apparatus.hidden = type.value !== 'pedurma'; journal(); }; renderVariants();
+    const references = el('div');
+    const renderReferences = () => { references.replaceChildren(); for (const rid of draft.reference_ids) references.append(el('p', 'muted', rid), button('Remove reference', () => { draft.reference_ids = draft.reference_ids.filter(x => x !== rid); renderReferences(); journal(); }, 'quiet')); };
+    renderReferences();
+    const save = button('Save note', async () => {
+      const value = collect(), encoded = JSON.stringify(value); if (encoded !== pendingValue) { op = operation(); pendingValue = encoded; }
+      save.disabled = true;
+      try { await this.save(id, version, value, op); localStorage.removeItem(journalKey); modal.close(); if (this.root.isConnected) await this.mount(); }
+      finally { save.disabled = false; }
+    }, 'primary');
+    modal.append(field('Note type', type), field('Anchor scope', scope), el('blockquote', '', draft.anchor_text || 'No selected range; the note uses the captured passage or project scope.'),
+      field('Note body', body), field('Tags, comma separated', tags), apparatus, references,
+      button('Attach bibliography reference', () => this.pickResource('bibliography', item => { if (!draft.reference_ids.includes(item.reference_id!)) draft.reference_ids.push(item.reference_id!); renderReferences(); journal(); }), 'quiet'),
+      el('p', 'muted', 'Unsubmitted text is journaled in this browser. Save note records an immutable library revision.'), save);
+    modal.addEventListener('input', journal);
+    try {
+      const recovered = JSON.parse(localStorage.getItem(journalKey) ?? 'null') as {base: number; value: NoteInput} | null;
+      if (recovered) modal.append(button('Review recovered note draft', () => {
+        const compare = dialog('Recovered note draft', true); compare.append(el('p', 'muted', `Recovery base ${recovered.base}; current note ${version}. Review differences before saving.`), el('div', 'completion-prose', recovered.value.body),
+          button('Use recovered note content', () => { draft = {...noteInput(recovered.value), ...Object.fromEntries(['anchor_side','draft_sequence','text_version_id','segment_id','translation_edition_id','revision','start','end','anchor_text'].map(key => [key, (note ?? anchor)[key as keyof typeof anchor]]).filter(([,v]) => v !== undefined))}; body.textContent = draft.body; tags.value = draft.tags.join(', '); lemma.value = draft.lemma; marker.value = draft.original_marker; raw.textContent = draft.raw_apparatus; type.value = draft.type; apparatus.hidden = draft.type !== 'pedurma'; renderVariants(); renderReferences(); journal(); compare.close(); }, 'primary'));
+      }, 'recovery'));
+    } catch { notify('The local note recovery journal is unreadable; it was not applied.', true); }
+    body.focus();
+  }
+  private async history(note: Note) {
+    const modal = dialog('Annotation revision history', true), rows = el('div'), nav = el('div', 'panel-actions'); modal.append(rows, nav);
+    const load = async (before = 0) => {
+      const page = await api<Page<{entity_version: number; created_at: string; value: Note}>>(`/projects/${this.host.projectId}/editorial/${note.annotation_id}/history?before=${before}`);
+      rows.replaceChildren(); nav.replaceChildren();
+      for (const entry of page.entries) {
+        const card = el('article', 'completion-card'); card.append(el('h3', '', `Note revision ${entry.entity_version}`), el('blockquote', '', entry.value.anchor_text), el('div', 'completion-prose', entry.value.body), el('small', 'muted', `${entry.value.state} · ${entry.created_at}`));
+        card.append(button('Restore content as new note revision', async () => {
+          const value = {...noteInput(entry.value), reattachment_reason: 'Explicit restoration of note revision ' + entry.entity_version};
+          await this.save(note.annotation_id, note.entity_version, value); modal.close(); await this.mount();
+        }, 'quiet')); rows.append(card);
+      }
+      if (before) nav.append(button('Newest revisions', () => load(), 'quiet'));
+      if (page.next_before !== null) nav.append(button('Earlier revisions', () => load(page.next_before!), 'quiet'));
+    }; await load();
+  }
+  private async pickResource(kind: 'bibliography' | 'witness', pick: (item: Resource) => void) {
+    const modal = dialog(kind === 'bibliography' ? 'Choose bibliography reference' : 'Choose witness'), list = el('div'), nav = el('div'); modal.append(list, nav);
+    const load = async (before = 0) => {
+      const page = await api<Page<Resource>>(`/projects/${this.host.projectId}/editorial/resources/${kind}?before=${before}`);
+      list.replaceChildren(); nav.replaceChildren();
+      for (const item of page.entries) list.append(button((item.siglum ?? item.reference!.title) + (item.active ? '' : ' · retired'), () => { pick(item); modal.close(); }, 'quiet'));
+      if (page.next_before !== null) nav.append(button('More resources', () => load(page.next_before!), 'quiet'));
+      if (!page.entries.length) list.append(el('p', 'muted', 'Create a bibliography reference or witness first.'));
+    }; await load();
+  }
+  async resources(kind: 'bibliography' | 'witness') {
+    const modal = dialog(kind === 'bibliography' ? 'Project bibliography' : 'Project witnesses', true), list = el('div'), nav = el('div');
+    const edit = (item?: Resource) => {
+      const form = dialog(kind === 'bibliography' ? 'Edit bibliography reference' : 'Edit witness', true);
+      const rid = item?.reference_id ?? null, wid = item?.witness_id ?? operation();
+      const title = input(item?.reference?.title ?? item?.siglum ?? ''), author = input(item?.reference?.author ?? ''), url = input(item?.reference?.url ?? ''), locator = input(item?.reference?.locator ?? ''), passage = prose(item?.reference?.passage ?? item?.description ?? '', kind === 'bibliography' ? 'Retained reference passage' : 'Witness description');
+      let referenceId: string | null = kind === 'witness' ? rid : null;
+      form.append(field(kind === 'bibliography' ? 'Reference title' : 'Witness siglum', title));
+      if (kind === 'bibliography') form.append(field('Author', author), field('URL or local reference', url), field('Locator', locator));
+      else form.append(button('Choose witness bibliography reference', () => this.pickResource('bibliography', selected => { referenceId = selected.reference_id!; notify('Reference selected: ' + selected.reference!.title); }), 'quiet'));
+      form.append(field(kind === 'bibliography' ? 'Exact supplied passage' : 'Description', passage), button('Save resource', async () => {
+        const base = {operation_id: operation(), expected_version: item?.entity_version ?? 0, active: item?.active ?? true};
+        if (kind === 'bibliography') await api(`/projects/${this.host.projectId}/bibliography/${rid ?? wid}`, 'PUT', {...base, reference: {title: title.value, author: author.value, url: url.value, locator: locator.value, passage: readText(passage)}});
+        else await api(`/projects/${this.host.projectId}/witnesses/${wid}`, 'PUT', {...base, siglum: title.value, description: readText(passage), reference_id: referenceId});
+        form.close(); await load();
+      }, 'primary'));
+    };
+    const load = async (before = 0) => {
+      const page = await api<Page<Resource>>(`/projects/${this.host.projectId}/editorial/resources/${kind}?before=${before}`);
+      list.replaceChildren(); nav.replaceChildren();
+      for (const item of page.entries) {
+        const card = el('article', 'completion-card'); card.append(el('h3', '', item.siglum ?? item.reference!.title), el('p', 'completion-prose', item.description ?? item.reference!.passage), el('small', 'muted', `Revision ${item.entity_version} · ${item.active ? 'active' : 'retired'}`), button('Edit resource', () => edit(item), 'quiet'));
+        card.append(button(item.active ? 'Retire resource' : 'Reactivate resource', async () => {
+          const base = {operation_id: operation(), expected_version: item.entity_version, active: !item.active};
+          if (kind === 'bibliography') await api(`/projects/${this.host.projectId}/bibliography/${item.reference_id}`, 'PUT', {...base, reference: item.reference});
+          else await api(`/projects/${this.host.projectId}/witnesses/${item.witness_id}`, 'PUT', {...base, siglum: item.siglum, description: item.description, reference_id: item.reference_id ?? null});
+          await load(before);
+        }, 'quiet')); list.append(card);
+      }
+      if (before) nav.append(button('Newest resources', () => load(), 'quiet'));
+      if (page.next_before !== null) nav.append(button('Older resources', () => load(page.next_before!), 'quiet'));
+    };
+    modal.append(button('New resource', () => edit(), 'primary'), list, nav); await load();
+  }
+  private async variant(note: Note, index: number) {
+    const modal = dialog('Review source variant', true), variant = note.variants[index];
+    const drafts = await api<SourceDraftState[]>(`/projects/${this.host.projectId}/source-drafts`);
+    const existing = drafts.find(d => d.state === 'editing' && [d.parent_source_edition_id, d.working_source_edition_id].includes(this.host.sourceId));
+    modal.append(el('h3', '', 'Original reading'), el('blockquote', 'tibetan', note.anchor_text), el('h3', '', variant.witness + ' · ' + variant.locator), el('blockquote', 'tibetan', variant.reading),
+      el('p', 'muted', existing ? 'This adds the exact variant to the existing source draft. Conflicting passage edits will be rejected.' : 'This creates a derived source draft. Original source and accepted translations remain unchanged.'),
+      button('Create reviewed variant draft', async () => {
+        const draft = await api<SourceDraftState>(`/projects/${this.host.projectId}/annotations/${note.annotation_id}/variant-draft`, 'POST', {
+          operation_id: operation(), client_id: clientId, expected_annotation_revision: note.entity_version,
+          source_edition_id: this.host.sourceId, variant_index: index,
+          expected_source_draft_id: existing?.source_draft_id ?? null, expected_source_draft_revision: existing?.entity_version ?? 0});
+        modal.close(); await this.host.openDraft(draft, note.segment_id ?? undefined);
+      }, 'primary'));
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "operation_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Operation Id",
+      "type": "string"
+    },
+    "language": {
+      "maxLength": 63,
+      "pattern": "^[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*$",
+      "title": "Language",
+      "type": "string"
+    },
+    "source_edition_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Source Edition Id",
+      "type": "string"
+    },
+    "expected_text_version_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Expected Text Version Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "operation_id",
+    "language",
+    "source_edition_id",
+    "expected_text_version_id"
+  ],
+  "title": "LanguageCreate",
+  "type": "object"
+}

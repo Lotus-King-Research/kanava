@@ -3,15 +3,16 @@ import inspect
 import json
 from pathlib import Path
 
-from kanava import contracts
+from kanava import completion_contracts, contracts
 from kanava.appearance import REGISTRY
 
 root = Path(__file__).resolve().parent.parent
 schema_dir = root / 'schemas'
 schema_dir.mkdir(exist_ok=True)
-for name, model in inspect.getmembers(contracts, inspect.isclass):
-    if issubclass(model, contracts.Model) and model.__module__ == contracts.__name__:
-        (schema_dir / (name + '.json')).write_text(json.dumps(model.model_json_schema(), ensure_ascii=False, indent=2) + '\n')
+for module in (contracts, completion_contracts):
+    for name, model in inspect.getmembers(module, inspect.isclass):
+        if issubclass(model, contracts.Model) and model.__module__ == module.__name__:
+            (schema_dir / (name + '.json')).write_text(json.dumps(model.model_json_schema(), ensure_ascii=False, indent=2) + '\n')
 lines = ['/* Generated from kanava.appearance.REGISTRY; edit the registry, not this file. */', ':root {']
 for parameter in REGISTRY:
     value = str(parameter.default) + (parameter.unit if parameter.type == 'number' else '')

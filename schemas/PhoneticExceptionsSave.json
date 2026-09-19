@@ -1,0 +1,67 @@
+{
+  "$defs": {
+    "PhoneticException": {
+      "additionalProperties": false,
+      "properties": {
+        "entry_id": {
+          "maxLength": 160,
+          "minLength": 1,
+          "title": "Entry Id",
+          "type": "string"
+        },
+        "source": {
+          "minLength": 1,
+          "title": "Source",
+          "type": "string"
+        },
+        "phonetic": {
+          "minLength": 1,
+          "title": "Phonetic",
+          "type": "string"
+        }
+      },
+      "required": [
+        "entry_id",
+        "source",
+        "phonetic"
+      ],
+      "title": "PhoneticException",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "text_version_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Text Version Id",
+      "type": "string"
+    },
+    "operation_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Operation Id",
+      "type": "string"
+    },
+    "expected_version": {
+      "minimum": 0,
+      "title": "Expected Version",
+      "type": "integer"
+    },
+    "entries": {
+      "items": {
+        "$ref": "#/$defs/PhoneticException"
+      },
+      "title": "Entries",
+      "type": "array"
+    }
+  },
+  "required": [
+    "text_version_id",
+    "operation_id",
+    "expected_version",
+    "entries"
+  ],
+  "title": "PhoneticExceptionsSave",
+  "type": "object"
+}

@@ -200,4 +200,10 @@ if __name__ == '__main__':
                 db.execute("UPDATE jobs SET state='completed' WHERE id=?",(row['job_id'],))
             return result
 
-        uvicorn.run(app, host='127.0.0.1', port=8754, log_level='warning')
+        # Only publication work is enabled in this temporary fixture library.
+        # Keep the server and its renderer inside the TemporaryDirectory lifetime.
+        app.state.services.publication_tasks.start()
+        try:
+            uvicorn.run(app, host='127.0.0.1', port=8754, log_level='warning')
+        finally:
+            app.state.services.publication_tasks.stop()

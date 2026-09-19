@@ -1,0 +1,158 @@
+{
+  "$defs": {
+    "WorkspacePreferences": {
+      "additionalProperties": false,
+      "properties": {
+        "view": {
+          "default": "editor",
+          "enum": [
+            "editor",
+            "reader"
+          ],
+          "title": "View",
+          "type": "string"
+        },
+        "editionId": {
+          "anyOf": [
+            {
+              "maxLength": 160,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Editionid"
+        },
+        "projectSourceId": {
+          "anyOf": [
+            {
+              "maxLength": 160,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Projectsourceid"
+        },
+        "projectSourceVersion": {
+          "anyOf": [
+            {
+              "maxLength": 160,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Projectsourceversion"
+        },
+        "sourceDraftId": {
+          "anyOf": [
+            {
+              "maxLength": 160,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sourcedraftid"
+        },
+        "searchQuery": {
+          "default": "",
+          "maxLength": 1000,
+          "title": "Searchquery",
+          "type": "string"
+        },
+        "searchScope": {
+          "default": "all",
+          "enum": [
+            "all",
+            "source",
+            "target",
+            "annotations"
+          ],
+          "title": "Searchscope",
+          "type": "string"
+        },
+        "passageFilter": {
+          "default": "all",
+          "enum": [
+            "all",
+            "untranslated",
+            "draft",
+            "alignment",
+            "ai_findings",
+            "policy_updates",
+            "not_ready",
+            "ready"
+          ],
+          "title": "Passagefilter",
+          "type": "string"
+        },
+        "sidebar_width": {
+          "anyOf": [
+            {
+              "maximum": 480,
+              "minimum": 180,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sidebar Width"
+        },
+        "inspector_width": {
+          "anyOf": [
+            {
+              "maximum": 900,
+              "minimum": 300,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Inspector Width"
+        },
+        "sidebar_collapsed": {
+          "default": false,
+          "title": "Sidebar Collapsed",
+          "type": "boolean"
+        }
+      },
+      "title": "WorkspacePreferences",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "expected_version": {
+      "minimum": 0,
+      "title": "Expected Version",
+      "type": "integer"
+    },
+    "preferences": {
+      "$ref": "#/$defs/WorkspacePreferences"
+    }
+  },
+  "required": [
+    "expected_version",
+    "preferences"
+  ],
+  "title": "WorkspaceSave",
+  "type": "object"
+}

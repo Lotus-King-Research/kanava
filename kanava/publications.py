@@ -25,6 +25,12 @@ from .integrity import digest, json_bytes, validate_alignment, validate_manifest
 from .storage import identity, now
 
 
+class _UnsavedPreview(Exception):
+    def __init__(self, document, style, fonts, total, start):
+        self.document, self.style, self.fonts = document, style, fonts
+        self.total, self.start = total, start
+
+
 class Publications:
     def __init__(self, services):
         self.s = services
@@ -172,7 +178,7 @@ class Publications:
                           anchor_status=status, data={k: v for k, v in annotation.items() if k != 'entity_version'}))
         return sorted(values, key=lambda a: (a.segment_id or 0, a.annotation_id))
 
-    def capture(self, project_id: str, request: PublicationRequest, operation_id: str):
+    def capture(self, project_id: str, request: PublicationRequest, operation_id: str, *, _preview=None):
         payload = {'project_id': project_id, 'request': request.model_dump()}
         with self.r.transaction() as db:
             previous = self.r.operation(db, operation_id, payload)
@@ -198,7 +204,10 @@ class Publications:
             policy = self.s.policies.effective(db, edition) if edition else None
             policy_ref = self.r.artifact(db, policy) if policy else None
             units = []
-            for segment in manifest.segments:
+            selected_segments = manifest.segments if _preview is None else manifest.segments[_preview[0]:_preview[0] + _preview[1]]
+            if _preview is not None and not selected_segments:
+                fail("SCHEMA_INVALID", "The preview page is outside this source.")
+            for segment in selected_segments:
                 target = self.target(db, edition, segment, policy) if edition else dict(target_text=None, target_marks=[], pair_revision_ref=None,
                          draft_ref=None, policy_snapshot_ref=None, ready_event_ref=None, ready=False, diagnostics=[])
                 phonetic_ref, phonetic_text, phonetic_diagnostics = self.phonetic(db, source, segment) if needs_phonetics else (None, None, [])
@@ -228,11 +237,31 @@ class Publications:
                         layout=request.layout, mode=request.mode, policy_snapshot_ref=policy_ref,
                         style_profile_ref=self.r.artifact(db, appearance), font_manifest_ref=font_manifest_ref, fonts=fonts,
                         units=units, annotations=annotations, diagnostics=diagnostics, created_at=now())
+            if _preview is not None:
+                raise _UnsavedPreview(document, appearance, {font.filename: self.r.content(db, font.content_ref) for font in fonts}, len(manifest.segments), _preview[0])
             self.r.record(db, document.document_id, 'publication_document', document)
             self.r.finish_operation(db, operation_id, payload, document.model_dump())
             return document
 
-    def render(self, project_id, request: PublicationRender, operation_id):
+    def preview(self, project_id, request, start=0, limit=30):
+        if start < 0 or not 1 <= limit <= 100:
+            fail('SCHEMA_INVALID', 'Choose a valid bounded preview page.')
+        from .publication_render import render_html
+        try:
+            # The capture transaction is deliberately rolled back before rendering.
+            # Even font/style artifacts and operation records are not committed.
+            self.capture(project_id, request.model_copy(update={'mode': 'draft'}), identity('preview_'), _preview=(start, limit))
+        except _UnsavedPreview as result:
+            return {'html': render_html(result.document, result.style, result.fonts).decode('utf-8'),
+                'total_units': result.total, 'start': result.start, 'shown_units': len(result.document.units),
+                'next_start': result.start + len(result.document.units) if result.start + len(result.document.units) < result.total else None,
+                'diagnostics': [d.model_dump() for d in result.document.diagnostics],
+                'mode': 'unsaved_draft_preview', 'requested_mode': request.mode,
+                'text_version_id': result.document.text_version_id,
+                'preview_content_sha256': digest(json_bytes([u.model_dump() for u in result.document.units]))}
+        raise RuntimeError('The preview transaction did not roll back.')
+
+    def render(self, project_id, request: PublicationRender, operation_id, *, guard=None, completed=None):
         from . import publication_render as renderer
         formats = request.formats
         if len(set(formats)) != len(formats):
@@ -255,6 +284,9 @@ class Publications:
         from . import publication_content
         extra_sources = {'shared_content': publication_content.SOURCE_AT_IMPORT}
         for format_ in formats:
+            if guard:
+                with self.r.connection() as db:
+                    guard(db)
             if format_ == 'docx':
                 from . import publication_docx
                 try:
@@ -280,6 +312,8 @@ class Publications:
             previous = self.r.operation(db, operation_id, payload)
             if previous is not None:
                 return PublicationSnapshot.model_validate(previous)
+            if guard:
+                guard(db)
             profile_ref = self.r.artifact(db, {'schema_version': 1, 'version': renderer.VERSION,
                            'renderer_source_ref': self.r.artifact(db, renderer.SOURCE_AT_IMPORT, 'text/x-python'),
                            'runtime': runtime, 'implementation_refs': {name: self.r.artifact(db, content) for name, content in extra_sources.items()},
@@ -291,6 +325,8 @@ class Publications:
             self.r.record(db, snapshot.publication_id, 'publication', snapshot)
             self.w.audit(db, project_id, 'publication.created', {'publication_ref': self.r.reference(db, snapshot.publication_id)})
             self.r.finish_operation(db, operation_id, payload, snapshot.model_dump())
+            if completed:
+                completed(db, snapshot)
             return snapshot
 
     def list(self, project_id):

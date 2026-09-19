@@ -141,12 +141,16 @@ class Policies:
             result[row[0]] = self.effective(db, edition)
         return result
 
-    def context(self, edition_id):
+    def context(self, edition_id, summary=False):
         with self.r.connection() as db:
             db.execute('BEGIN')
             edition = self.w.edition(db, edition_id)
             selection, version = self.r.setting(db, edition.project_id, "shared_policies", None)
-            return {"effective": self.effective(db, edition), "selection": selection, "selection_version": version}
+            effective = self.effective(db, edition)
+            if summary:
+                effective = {**effective, 'entry_count': len(effective['entries']), 'entries': [],
+                    'collections': [{**{k: v for k, v in p.items() if k != 'entries'}, 'entries': [], 'entry_count': len(p['entries'])} for p in effective['collections']]}
+            return {"effective": effective, "selection": selection, "selection_version": version}
 
     def usage(self, policy_id):
         with self.r.connection() as db:
@@ -276,8 +280,11 @@ class Policies:
                                      "source": source, "target": head["target_text"], **status})
             return {"policy_id": policy_id, "affected": affected}
 
-    def list(self):
+    def list(self, summary=False):
         with self.r.connection() as db:
+            if summary:
+                return [{**json.loads(row['data']), 'entries': [], 'entry_count': row['entry_count'], 'entity_version': row['version']}
+                    for row in db.execute("SELECT json_remove(data,'$.entries') data,json_array_length(data,'$.entries') entry_count,version FROM entities WHERE kind='policy' ORDER BY updated_at DESC,id")]
             return self.r.entities(db, "policy")
 
     def import_json(self, text: str, scope: str, scope_id: str | None, accept: bool = False,

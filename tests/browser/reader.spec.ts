@@ -1,4 +1,5 @@
 import {test, expect} from '@playwright/test';
+import {selectView} from './view_helpers';
 
 test('reader keeps logical grouping, all layouts, saved position, and exact editing navigation', async ({page}) => {
   const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
@@ -34,7 +35,7 @@ test('reader keeps logical grouping, all layouts, saved position, and exact edit
 test('reader typography preserves a Tibetan selection and logical scroll anchor', async ({page}) => {
   await page.request.post('/__test/appearance/project', {headers: {'X-Kanava-Client': 'reader'}});
   await page.goto('/'); await page.getByRole('button', {name: /Appearance acceptance fixture/}).click();
-  await page.getByRole('button', {name: 'Reader', exact: true}).click();
+  await selectView(page, 'reader');
   await page.getByLabel('Go to passage').fill('15'); await page.getByRole('button', {name: 'Go', exact: true}).click();
   const source = page.locator('.reading-unit[data-segment="15"] .source-text'); await expect(source).toBeVisible();
   await source.evaluate(node => { const range = document.createRange(); range.selectNodeContents(node); const selected = getSelection()!; selected.removeAllRanges(); selected.addRange(range); });
@@ -57,7 +58,7 @@ test('reader retains failed position saves, survives reload, and keeps empty sea
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
   await page.request.post('/__test/appearance/project', {headers: {'X-Kanava-Client': 'reader'}});
   await page.goto('/'); await page.getByRole('button', {name: /Appearance acceptance fixture/}).click();
-  await page.getByRole('button', {name: 'Reader', exact: true}).click();
+  await selectView(page, 'reader');
   const edition = await page.getByLabel('Translation edition', {exact: true}).inputValue();
   let failures = 0;
   await page.route('**/reading-position', async route => { if (route.request().method() === 'PUT') { failures++; await route.abort('failed'); } else await route.continue(); });

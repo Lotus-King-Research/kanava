@@ -102,6 +102,8 @@ class Services:
         self.policies = Policies(self.workspace)
         self.policy_imports = PolicyImports(self)
         self.policy_drafts = PolicyDrafts(self)
+        from .policy_extras import PolicyExtras
+        self.policy_extras = PolicyExtras(self)
         self.translations = Translations(self.workspace, self.policies)
         self.editor = Editor(self.workspace, self.policies, self.translations)
         self.annotations = Annotations(self.workspace)
@@ -116,10 +118,20 @@ class Services:
         self.editor.on_committed = self.pipeline.queue_review
         self.policies.on_changed = self.pipeline.policy_changed
         self.phonetics = self.pipeline.phonetics
+        from .phonetic_editing import PhoneticEditing
+        self.phonetic_editing = PhoneticEditing(self)
         self.backups = Backups(self.workspace)
         self.appearance = AppearanceSettings(self.workspace)
         self.publications = Publications(self)
+        from .publication_tasks import PublicationTasks
+        self.publication_tasks = PublicationTasks(self)
         self.reading = Reading(self)
+        from .editorial import Editorial
+        from .management import Management
+        self.editorial = Editorial(self)
+        self.management = Management(self)
+        from .project_search import ProjectSearch
+        self.project_search = ProjectSearch(self)
 
 
 def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=None, enable_workers=True) -> FastAPI:
@@ -131,11 +143,12 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
             services.pipeline.start()
             services.resource_worker.start()
             services.backups.start()
+            services.publication_tasks.start()
         try:
             yield
         finally:
             if enable_workers:
-                await asyncio.gather(asyncio.to_thread(services.pipeline.stop), asyncio.to_thread(services.resource_worker.stop), asyncio.to_thread(services.backups.stop))
+                await asyncio.gather(asyncio.to_thread(services.pipeline.stop), asyncio.to_thread(services.resource_worker.stop), asyncio.to_thread(services.backups.stop), asyncio.to_thread(services.publication_tasks.stop))
 
     app = FastAPI(title="Kanava", version=__version__, docs_url=None, redoc_url=None, lifespan=lifecycle)
     app.state.services = services
@@ -433,8 +446,8 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
         return services.policy_drafts.merge(draft_id, body, x_operation_id)
 
     @app.get("/api/policies")
-    def policies():
-        return services.policies.list()
+    def policies(summary: bool = False):
+        return services.policies.list(summary)
 
     @app.put("/api/policies/{policy_id}")
     def save_policy(policy_id: str, body: PolicyInput, x_operation_id: str = Header()):
@@ -461,8 +474,8 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
         return services.policies.select_shared(project_id, body.collection_ids, body.expected_version, x_operation_id)
 
     @app.get("/api/editions/{edition_id}/policy-context")
-    def policy_context(edition_id: str):
-        return services.policies.context(edition_id)
+    def policy_context(edition_id: str, summary: bool = False):
+        return services.policies.context(edition_id, summary)
 
     @app.get("/api/policies/{policy_id}/impact")
     def impact(policy_id: str):
@@ -795,6 +808,9 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
                 fail("ARTIFACT_MISSING", "The requested artifact is unavailable.", 404)
             from fastapi.responses import Response
             return Response(w.repo.content(db, ref), media_type=row[0], headers={"Content-Disposition": "attachment", "Cache-Control": "no-store"})
+
+    from .completion_api import register_completion_routes
+    register_completion_routes(app, services)
 
     dist = Path(__file__).resolve().parent.parent / "frontend" / "dist"
     if (dist / "assets").is_dir():

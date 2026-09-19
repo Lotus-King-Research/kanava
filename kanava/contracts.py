@@ -326,6 +326,7 @@ class Reference(Model):
 
 
 class Variant(Model):
+    witness_id: Identity | None = None
     witness: str
     reading: str
     locator: str = ""
@@ -349,6 +350,8 @@ class AnnotationInput(Model):
     original_marker: str = ""
     raw_apparatus: str = ""
     variants: list[Variant] = Field(default_factory=list)
+    reference_ids: list[Identity] = Field(default_factory=list)
+    reattachment_reason: str = ""
     parent_annotation_id: Identity | None = None
     state: Literal["open", "resolved"] = "open"
 

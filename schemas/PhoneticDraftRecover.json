@@ -1,0 +1,55 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "operation_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Operation Id",
+      "type": "string"
+    },
+    "client_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Client Id",
+      "type": "string"
+    },
+    "text_version_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Text Version Id",
+      "type": "string"
+    },
+    "expected_version": {
+      "minimum": 0,
+      "title": "Expected Version",
+      "type": "integer"
+    },
+    "expected_head_revision": {
+      "minimum": 1,
+      "title": "Expected Head Revision",
+      "type": "integer"
+    },
+    "recovery_draft_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Recovery Draft Id",
+      "type": "string"
+    },
+    "expected_recovery_version": {
+      "minimum": 1,
+      "title": "Expected Recovery Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "operation_id",
+    "client_id",
+    "text_version_id",
+    "expected_version",
+    "expected_head_revision",
+    "recovery_draft_id",
+    "expected_recovery_version"
+  ],
+  "title": "PhoneticDraftRecover",
+  "type": "object"
+}

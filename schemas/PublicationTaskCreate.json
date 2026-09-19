@@ -1,0 +1,54 @@
+{
+  "$defs": {
+    "PublicationRender": {
+      "additionalProperties": false,
+      "properties": {
+        "document_id": {
+          "maxLength": 160,
+          "minLength": 1,
+          "title": "Document Id",
+          "type": "string"
+        },
+        "formats": {
+          "items": {
+            "enum": [
+              "html",
+              "text",
+              "markdown",
+              "docx",
+              "pdf"
+            ],
+            "type": "string"
+          },
+          "maxItems": 5,
+          "minItems": 1,
+          "title": "Formats",
+          "type": "array"
+        }
+      },
+      "required": [
+        "document_id"
+      ],
+      "title": "PublicationRender",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "operation_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Operation Id",
+      "type": "string"
+    },
+    "render": {
+      "$ref": "#/$defs/PublicationRender"
+    }
+  },
+  "required": [
+    "operation_id",
+    "render"
+  ],
+  "title": "PublicationTaskCreate",
+  "type": "object"
+}

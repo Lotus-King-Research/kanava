@@ -163,6 +163,20 @@
           "title": "Variants",
           "type": "array"
         },
+        "reference_ids": {
+          "items": {
+            "maxLength": 160,
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Reference Ids",
+          "type": "array"
+        },
+        "reattachment_reason": {
+          "default": "",
+          "title": "Reattachment Reason",
+          "type": "string"
+        },
         "parent_annotation_id": {
           "anyOf": [
             {
@@ -231,6 +245,20 @@
     "Variant": {
       "additionalProperties": false,
       "properties": {
+        "witness_id": {
+          "anyOf": [
+            {
+              "maxLength": 160,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Witness Id"
+        },
         "witness": {
           "title": "Witness",
           "type": "string"

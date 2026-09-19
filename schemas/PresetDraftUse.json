@@ -1,0 +1,42 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "operation_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Operation Id",
+      "type": "string"
+    },
+    "client_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Client Id",
+      "type": "string"
+    },
+    "expected_sequence": {
+      "minimum": 1,
+      "title": "Expected Sequence",
+      "type": "integer"
+    },
+    "preset_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Preset Id",
+      "type": "string"
+    },
+    "preset_revision": {
+      "minimum": 1,
+      "title": "Preset Revision",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "operation_id",
+    "client_id",
+    "expected_sequence",
+    "preset_id",
+    "preset_revision"
+  ],
+  "title": "PresetDraftUse",
+  "type": "object"
+}

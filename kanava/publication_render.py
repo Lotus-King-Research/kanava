@@ -17,7 +17,7 @@ from .appearance import REGISTRY, validate
 from .contracts import PublicationDocument
 from .publication_content import components, note_text
 
-VERSION = "kanava-publication-1"
+VERSION = "kanava-publication-2"
 SOURCE_AT_IMPORT = Path(__file__).read_bytes()
 FONT_FAMILIES = {
     "NotoSerifTibetan.ttf": ("Noto Serif Tibetan", "normal", "100 900"),
@@ -76,17 +76,18 @@ def stylesheet(style, fonts, document=None):
         ("phonetic-family", "phonetic-weight"),
         ("heading-family", "heading-weight"),
     ]
-    for name, (family, italic, _) in FONT_FAMILIES.items():
-        weights = {values[weight] for font, weight in roles if values[font] == family}
-        if family == "Noto Serif Tibetan":
-            weights.add(values["heading-weight"])
-        if weights:
-            weights.add(700)  # Rich bold marks have a real bundled face.
-        for weight in sorted(weights):
-            encoded = base64.b64encode(static_font(fonts[name], weight)).decode("ascii")
-            css.append(
-                f'@font-face{{font-family:"{family}";font-style:{italic};font-weight:{weight};src:url(data:font/ttf;base64,{encoded}) format("truetype");font-display:block}}'
-            )
+    families = {values[font] for font, _ in roles} | {"Noto Serif Tibetan"}
+    for name, (family, italic, weight_range) in FONT_FAMILIES.items():
+        if family not in families:
+            continue
+        # Chromium's native variable-font renderer is shared by previews, HTML
+        # and PDF. Retain the exact pinned font bytes instead of instantiating
+        # every weight in Python on the latency-sensitive preview path.
+        # Word still receives static, weight-aliased faces through docx_fonts.
+        encoded = base64.b64encode(fonts[name]).decode("ascii")
+        css.append(
+            f'@font-face{{font-family:"{family}";font-style:{italic};font-weight:{weight_range};src:url(data:font/ttf;base64,{encoded}) format("truetype");font-display:block}}'
+        )
     bindings = []
     for parameter in REGISTRY:
         value = values[parameter.key]

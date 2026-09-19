@@ -1,0 +1,51 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "operation_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Operation Id",
+      "type": "string"
+    },
+    "client_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Client Id",
+      "type": "string"
+    },
+    "expected_version": {
+      "minimum": 1,
+      "title": "Expected Version",
+      "type": "integer"
+    },
+    "expected_content_hash": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Expected Content Hash",
+      "type": "string"
+    },
+    "name": {
+      "maxLength": 500,
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    },
+    "mode": {
+      "default": "drafts",
+      "enum": [
+        "drafts",
+        "blank"
+      ],
+      "title": "Mode",
+      "type": "string"
+    }
+  },
+  "required": [
+    "operation_id",
+    "client_id",
+    "expected_version",
+    "expected_content_hash",
+    "name"
+  ],
+  "title": "EditionDuplicate",
+  "type": "object"
+}

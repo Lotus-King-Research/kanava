@@ -1,0 +1,31 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "operation_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Operation Id",
+      "type": "string"
+    },
+    "expected_version": {
+      "minimum": 1,
+      "title": "Expected Version",
+      "type": "integer"
+    },
+    "action": {
+      "enum": [
+        "cancel",
+        "retry"
+      ],
+      "title": "Action",
+      "type": "string"
+    }
+  },
+  "required": [
+    "operation_id",
+    "expected_version",
+    "action"
+  ],
+  "title": "PublicationTaskControl",
+  "type": "object"
+}

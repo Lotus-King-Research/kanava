@@ -1,0 +1,29 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "operation_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Operation Id",
+      "type": "string"
+    },
+    "text": {
+      "maxLength": 8388608,
+      "minLength": 1,
+      "title": "Text",
+      "type": "string"
+    },
+    "filename": {
+      "default": "guidelines.json",
+      "maxLength": 500,
+      "title": "Filename",
+      "type": "string"
+    }
+  },
+  "required": [
+    "operation_id",
+    "text"
+  ],
+  "title": "GuidelinePresetImport",
+  "type": "object"
+}

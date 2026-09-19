@@ -1,4 +1,4 @@
-"""Research, editorial and Pedurma records with explicit immutable text anchors."""
+"""Revisioned editorial content with exact, independently retained anchor identity."""
 from __future__ import annotations
 
 from .contracts import AnnotationSave, Project
@@ -7,102 +7,160 @@ from .errors import fail
 from .integrity import digest
 from .storage import now
 
+ANCHOR_FIELDS = ('anchor_side', 'draft_sequence', 'text_version_id', 'segment_id',
+                 'translation_edition_id', 'revision', 'start', 'end', 'anchor_text')
+
 
 class Annotations:
     def __init__(self, workspace: Workspace):
         self.w, self.r = workspace, workspace.repo
 
     def save(self, project_id: str, annotation_id: str, request: AnnotationSave):
-        payload = {"project_id": project_id, "annotation_id": annotation_id, "request": request.model_dump()}
         with self.r.transaction() as db:
-            previous = self.r.operation(db, request.operation_id, payload)
-            if previous is not None:
-                return previous
-            self.r.entity(db, project_id, Project, "project")
-            a = request.annotation
-            if not (a.body.strip() or a.raw_apparatus.strip() or a.variants or a.reference):
-                fail("SCHEMA_INVALID", "A note needs content, a reference, or a variant reading.")
-            if a.parent_annotation_id:
-                parent, _ = self.r.entity(db, a.parent_annotation_id, kind="annotation")
-                if parent["project_id"] != project_id:
-                    fail("TARGET_MISMATCH", "An annotation reply belongs to its parent's project.")
-            if a.type != "pedurma" and (a.variants or a.lemma or a.original_marker or a.raw_apparatus):
-                fail("SCHEMA_INVALID", "Variant readings and apparatus fields belong to Pedurma notes.")
-            if any(not v.witness.strip() or not v.reading.strip() for v in a.variants):
-                fail("SCHEMA_INVALID", "Each variant needs a witness and its reading.")
-            anchor_ref, text = None, None
-            if a.text_version_id:
-                sources = self.r.entities(db, "source_edition", project_id)
-                pending = [s['active_text_version_id'] for s in sources]
-                versions = {s['base_text_version_id'] for s in sources}
-                while pending:
-                    version_id = pending.pop()
-                    if version_id in versions:
-                        continue
-                    versions.add(version_id)
-                    parent = self.w.version(db, version_id).parent_text_version_id
-                    if parent:
-                        pending.append(parent)
-                if a.text_version_id not in versions:
-                    fail("TARGET_MISMATCH", "The annotation source version belongs to another project.")
-                if a.segment_id is not None:
-                    text = self.w.segment(db, a.text_version_id, a.segment_id).source_text
-                    anchor_ref = self.r.reference(db, a.text_version_id)
-            elif a.segment_id is not None:
-                fail("SCHEMA_INVALID", "A segment anchor needs its exact source version.")
-            if a.translation_edition_id:
-                edition = self.w.edition(db, a.translation_edition_id)
-                if edition.project_id != project_id or edition.text_version_id != a.text_version_id:
-                    fail("TARGET_MISMATCH", "The annotation edition and source version disagree.")
-            if a.anchor_side == "target":
-                if not a.translation_edition_id or a.segment_id is None:
-                    fail("SCHEMA_INVALID", "A translation anchor needs an edition and segment.")
-                if a.draft_sequence is not None:
-                    draft = self.w.draft(db, a.translation_edition_id, a.segment_id)
-                    if draft is None or draft["sequence"] != a.draft_sequence:
-                        fail("DRAFT_CONFLICT", "The translation changed before this annotation was saved.", 409)
-                    text, anchor_ref = draft["text"], self.r.artifact(db, draft)
-                else:
-                    row = db.execute("SELECT id FROM revisions WHERE edition_id=? AND segment_id=? AND revision=?",
-                                     (a.translation_edition_id, a.segment_id, a.revision)).fetchone()
-                    if row is None:
-                        fail("ARTIFACT_MISSING", "The annotation's translation revision is unavailable.")
-                    pair = self.r.load(db, row[0], kind="pair_revision")
-                    text, anchor_ref = pair["target_text"], self.r.reference(db, row[0])
-            if (a.start is None) != (a.end is None):
-                fail("SCHEMA_INVALID", "An annotation range needs both start and end offsets.")
-            if a.start is not None:
-                if text is None or not 0 <= a.start <= a.end <= len(text) or text[a.start:a.end] != a.anchor_text:
-                    fail("ANNOTATION_ANCHOR_UNRESOLVED", "The selected passage no longer matches its exact annotation range.", 409)
-            elif a.anchor_text:
-                fail("SCHEMA_INVALID", "Quoted anchor text needs its exact range.")
-            if request.expected_revision:
-                current, _ = self.r.entity(db, annotation_id, kind="annotation")
-                if current["project_id"] != project_id:
-                    fail("TARGET_MISMATCH", "The annotation belongs to another project.")
-            record = {"schema_version": 1, "annotation_id": annotation_id, "project_id": project_id,
-                      "revision": request.expected_revision + 1, "anchor_ref": anchor_ref,
-                      "anchor_text_sha256": digest(text) if text is not None else None,
-                      **a.model_dump(), "updated_at": now()}
-            revision = self.r.put_entity(db, annotation_id, "annotation", record, request.expected_revision, project_id)
-            result = {**record, "entity_version": revision}
-            self.r.finish_operation(db, request.operation_id, payload, result)
-            return result
+            return self.save_in(db, project_id, annotation_id, request)
+
+    def save_in(self, db, project_id, annotation_id, request):
+        payload = {'project_id': project_id, 'annotation_id': annotation_id, 'request': request.model_dump()}
+        previous = self.r.operation(db, request.operation_id, payload)
+        if previous is not None:
+            return previous
+        self.r.entity(db, project_id, Project, 'project')
+        a = request.annotation
+        old = None
+        if request.expected_revision:
+            old, old_version = self.r.entity(db, annotation_id, kind='annotation')
+            if old['project_id'] != project_id:
+                fail('TARGET_MISMATCH', 'The annotation belongs to another project.')
+            if old_version != request.expected_revision:
+                fail('REVISION_CONFLICT', 'This note changed in another window.', 409)
+        if not (a.body.strip() or a.raw_apparatus.strip() or a.variants or a.reference or a.reference_ids):
+            fail('SCHEMA_INVALID', 'A note needs content, a reference, or a variant reading.')
+        if a.type != 'pedurma' and (a.variants or a.lemma or a.original_marker or a.raw_apparatus):
+            fail('SCHEMA_INVALID', 'Variant readings and apparatus fields belong to Pedurma notes.')
+        if any(not v.witness.strip() or not v.reading.strip() for v in a.variants):
+            fail('SCHEMA_INVALID', 'Each variant needs a witness and its reading.')
+        parent_id, seen = a.parent_annotation_id, {annotation_id}
+        while parent_id:
+            if parent_id in seen:
+                fail('ANNOTATION_CYCLE', 'Replies cannot form a cycle.')
+            seen.add(parent_id)
+            parent, _ = self.r.entity(db, parent_id, kind='annotation')
+            if parent['project_id'] != project_id or parent['type'] != a.type:
+                fail('TARGET_MISMATCH', 'A reply must use its parent’s project and annotation type.')
+            parent_id = parent.get('parent_annotation_id')
+        if len(a.reference_ids) != len(set(a.reference_ids)):
+            fail('SCHEMA_INVALID', 'Choose each bibliography reference once.')
+        reference_refs, witness_refs = [], []
+        for ref_id in a.reference_ids:
+            reference, _ = self.r.entity(db, ref_id, kind='bibliography')
+            if reference['project_id'] != project_id:
+                fail('TARGET_MISMATCH', 'The bibliography reference belongs to another project.')
+            record = db.execute('SELECT record_id FROM entities WHERE id=?', (ref_id,)).fetchone()[0]
+            reference_refs.append(self.r.reference(db, record))
+        unchanged_variants = old is not None and old.get('variants') == [v.model_dump() for v in a.variants]
+        for variant in a.variants:
+            if variant.witness_id and not unchanged_variants:
+                witness, _ = self.r.entity(db, variant.witness_id, kind='witness')
+                if witness['project_id'] != project_id or witness['siglum'] != variant.witness:
+                    fail('TARGET_MISMATCH', 'The witness identity and displayed siglum must agree.')
+                record = db.execute('SELECT record_id FROM entities WHERE id=?', (variant.witness_id,)).fetchone()[0]
+                witness_refs.append(self.r.reference(db, record))
+        # A body/lifecycle edit can retain an unresolved, immutable historical anchor.
+        same_anchor = old is not None and all(old.get(k) == getattr(a, k) for k in ANCHOR_FIELDS)
+        old_anchor_ref = None
+        if same_anchor:
+            anchor_ref, text_hash = old['anchor_ref'], old['anchor_text_sha256']
+        else:
+            if old and not a.reattachment_reason.strip():
+                fail('ANNOTATION_ANCHOR_UNRESOLVED', 'Explain an explicit change of annotation anchor.', 409)
+            anchor_ref, text = self._anchor(db, project_id, a)
+            text_hash = digest(text) if text is not None else None
+            if old:
+                record = db.execute('SELECT record_id FROM entities WHERE id=?', (annotation_id,)).fetchone()[0]
+                old_anchor_ref = self.r.reference(db, record)
+        if old and old.get('reference_ids', []) == a.reference_ids:
+            reference_refs = old.get('reference_refs', reference_refs)
+        if old and old.get('variants') == [v.model_dump() for v in a.variants]:
+            witness_refs = old.get('witness_refs', witness_refs)
+        attribution = {k: old[k] for k in ('research_result_id', 'research_result_ref') if old and k in old}
+        record = {**attribution, 'schema_version': 1, 'annotation_id': annotation_id, 'project_id': project_id,
+                  **a.model_dump(), 'annotation_revision': request.expected_revision + 1,
+                  'anchor_ref': anchor_ref, 'anchor_text_sha256': text_hash,
+                  'previous_anchor_ref': old_anchor_ref, 'reference_refs': reference_refs,
+                  'witness_refs': witness_refs, 'actor': 'local-user', 'updated_at': now()}
+        revision = self.r.put_entity(db, annotation_id, 'annotation', record, request.expected_revision, project_id)
+        result = {**record, 'entity_version': revision}
+        self.r.finish_operation(db, request.operation_id, payload, result)
+        return result
+
+    def _anchor(self, db, project_id, a):
+        anchor_ref, text = None, None
+        if a.text_version_id:
+            pending = [v for s in self.r.entities(db, 'source_edition', project_id)
+                       for v in (s['base_text_version_id'], s['active_text_version_id'])]
+            versions = set()
+            while pending:
+                version_id = pending.pop()
+                if version_id in versions:
+                    continue
+                versions.add(version_id)
+                parent = self.w.version(db, version_id).parent_text_version_id
+                if parent:
+                    pending.append(parent)
+            if a.text_version_id not in versions:
+                fail('TARGET_MISMATCH', 'The annotation source version belongs to another project.')
+            if a.segment_id is not None:
+                text = self.w.segment(db, a.text_version_id, a.segment_id).source_text
+                anchor_ref = self.r.reference(db, a.text_version_id)
+        elif a.segment_id is not None:
+            fail('SCHEMA_INVALID', 'A segment anchor needs its exact source version.')
+        if a.translation_edition_id:
+            edition = self.w.edition(db, a.translation_edition_id)
+            if edition.project_id != project_id or edition.text_version_id != a.text_version_id:
+                fail('TARGET_MISMATCH', 'The annotation edition and source version disagree.')
+        if a.anchor_side == 'target':
+            if not a.translation_edition_id or a.segment_id is None:
+                fail('SCHEMA_INVALID', 'A translation anchor needs an edition and segment.')
+            if a.draft_sequence is not None:
+                draft = self.w.draft(db, a.translation_edition_id, a.segment_id)
+                if draft is None or draft['sequence'] != a.draft_sequence:
+                    fail('DRAFT_CONFLICT', 'The translation changed before this annotation was saved.', 409)
+                text, anchor_ref = draft['text'], self.r.artifact(db, draft)
+            else:
+                row = db.execute('SELECT id FROM revisions WHERE edition_id=? AND segment_id=? AND revision=?',
+                                 (a.translation_edition_id, a.segment_id, a.revision)).fetchone()
+                if row is None:
+                    fail('ARTIFACT_MISSING', 'The annotation’s translation revision is unavailable.')
+                pair = self.r.load(db, row[0], kind='pair_revision')
+                text, anchor_ref = pair['target_text'], self.r.reference(db, row[0])
+        if (a.start is None) != (a.end is None):
+            fail('SCHEMA_INVALID', 'An annotation range needs both start and end offsets.')
+        if a.start is not None:
+            if text is None or not 0 <= a.start <= a.end <= len(text) or text[a.start:a.end] != a.anchor_text:
+                fail('ANNOTATION_ANCHOR_UNRESOLVED', 'The selected passage no longer matches its exact annotation range.', 409)
+        elif a.anchor_text:
+            fail('SCHEMA_INVALID', 'Quoted anchor text needs its exact range.')
+        return anchor_ref, text
 
     def list(self, project_id: str, edition_id: str | None = None, segment_id: int | None = None):
         with self.r.connection() as db:
-            values = self.r.entities(db, "annotation", project_id)
+            # Legacy API remains compatible; the editorial workbench uses paged endpoints.
+            sql, args = "SELECT id FROM entities WHERE project_id=? AND kind='annotation'", [project_id]
+            if edition_id:
+                sql += " AND (json_extract(data,'$.translation_edition_id') IS NULL OR json_extract(data,'$.translation_edition_id')=?)"
+                args.append(edition_id)
+            if segment_id is not None:
+                sql += " AND json_extract(data,'$.segment_id')=?"
+                args.append(segment_id)
             results = []
-            for annotation in values:
-                if edition_id and annotation["translation_edition_id"] not in {None, edition_id}:
-                    continue
-                if segment_id is not None and annotation["segment_id"] != segment_id:
-                    continue
+            for row in db.execute(sql + ' ORDER BY updated_at DESC,id', args):
+                annotation, version = self.r.entity(db, row['id'], kind='annotation')
                 stale = False
-                if annotation["anchor_side"] == "target":
-                    draft = self.w.draft(db, annotation["translation_edition_id"], annotation["segment_id"])
-                    head = self.w.head(db, annotation["translation_edition_id"], annotation["segment_id"])
-                    current_text = draft["text"] if draft else head["target_text"] if head else ""
-                    stale = digest(current_text) != annotation["anchor_text_sha256"]
-                results.append({**annotation, "anchor_status": "unresolved" if stale else "attached" if annotation["anchor_ref"] else "project"})
+                if annotation['anchor_side'] == 'target':
+                    draft = self.w.draft(db, annotation['translation_edition_id'], annotation['segment_id'])
+                    head = self.w.head(db, annotation['translation_edition_id'], annotation['segment_id'])
+                    current = draft['text'] if draft else head['target_text'] if head else ''
+                    stale = digest(current) != annotation['anchor_text_sha256']
+                results.append({**annotation, 'entity_version': version,
+                                'anchor_status': 'unresolved' if stale else 'attached' if annotation['anchor_ref'] else 'project'})
             return results

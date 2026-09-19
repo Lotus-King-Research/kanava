@@ -828,13 +828,15 @@ class Backups:
                 for row in db.execute("SELECT id FROM jobs WHERE state IN ('running','queued')").fetchall():
                     db.execute("UPDATE jobs SET state='paused',updated_at=? WHERE id=?", (now(), row[0]))
                     restored.event(db, row[0], "restore.paused", {"archive_id": manifest.archive_id})
-                for kind in ["pipeline_run", "dictionary_task", "backup_task"]:
+                for kind in ["pipeline_run", "dictionary_task", "backup_task", "publication_task"]:
                     for item in restored.entities(db, kind):
                         if item.get("state") not in {"running", "queued"}:
                             continue
                         record_id = item.get("pipeline_run_id") or item.get("task_id")
                         value, version = restored.entity(db, record_id, kind=kind)
-                        value["state"] = "paused" if kind == "pipeline_run" else "cancelled"
+                        value["state"] = "paused" if kind in {"pipeline_run", "publication_task"} else "cancelled"
+                        if kind == "publication_task":
+                            value["attempt_id"] = None
                         value["updated_at"] = now()
                         restored.put_entity(db, record_id, kind, value, version, value.get("project_id"))
                 _, version = restored.setting(db, "global", "backup")

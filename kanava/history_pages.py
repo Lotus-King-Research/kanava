@@ -1,0 +1,59 @@
+"""Bounded history readers; accepted records remain immutable and reachable."""
+from __future__ import annotations
+
+from .errors import fail
+
+
+class HistoryPages:
+    def __init__(self, services):
+        self.s, self.r = services, services.workspace.repo
+
+    @staticmethod
+    def bounds(before, limit):
+        if before < 0 or not 1 <= limit <= 100:
+            fail('SCHEMA_INVALID', 'History requires a nonnegative cursor and a page size of 1–100.')
+
+    def jobs(self, project_id, before=0, limit=30, kind=None):
+        self.bounds(before, limit)
+        if kind not in {None, 'pipeline', 'research', 'alignment', 'review'}:
+            fail('SCHEMA_INVALID', 'Unknown processing-history kind.')
+        with self.r.connection() as db:
+            self.r.entity(db, project_id, kind='project')
+            where, args = 'project_id=?', [project_id]
+            if kind:
+                where += ' AND kind=?'
+                args.append(kind)
+            total = db.execute('SELECT count(*) FROM jobs WHERE ' + where, args).fetchone()[0]
+            rows = db.execute('SELECT rowid,id,run_id,kind,state,error,created_at,updated_at FROM jobs WHERE '
+                + where + ' AND (?=0 OR rowid<?) ORDER BY rowid DESC LIMIT ?',
+                [*args, before, before, limit + 1]).fetchall()
+            return {'items': [dict(row) for row in rows[:limit]], 'total': total,
+                    'next_before': rows[limit - 1]['rowid'] if len(rows) > limit else None}
+
+    def job(self, job_id, before=0, limit=40, include_steps=True):
+        self.bounds(before, limit)
+        with self.r.connection() as db:
+            job = db.execute('SELECT * FROM jobs WHERE id=?', (job_id,)).fetchone()
+            if not job:
+                fail('NOT_FOUND', 'Run not found.', 404)
+            run = None
+            if job['run_id'] and db.execute('SELECT 1 FROM entities WHERE id=?', (job['run_id'],)).fetchone():
+                run, _ = self.r.entity(db, job['run_id'], kind='pipeline_run')
+            rows = db.execute("SELECT rowid,id FROM entities WHERE project_id=? AND kind='run_step' "
+                'AND (?=0 OR rowid<?) ORDER BY rowid DESC LIMIT ?',
+                (job['run_id'], before, before, limit + 1)).fetchall() if include_steps else []
+            steps = [self.r.entity(db, row['id'], kind='run_step')[0] for row in rows[:limit]]
+            return {'job': dict(job), 'run': run, 'steps': steps,
+                    'next_before': rows[limit - 1]['rowid'] if len(rows) > limit else None,
+                    'worker_error': self.s.pipeline.worker_error}
+
+    def revisions(self, edition_id, segment_id, before=0, limit=30):
+        self.bounds(before, limit)
+        with self.r.connection() as db:
+            edition = self.s.workspace.edition(db, edition_id)
+            self.s.workspace.segment(db, edition.text_version_id, segment_id)
+            rows = db.execute('SELECT id,revision FROM revisions WHERE edition_id=? AND segment_id=? '
+                'AND (?=0 OR revision<?) ORDER BY revision DESC LIMIT ?',
+                (edition_id, segment_id, before, before, limit + 1)).fetchall()
+            return {'items': [self.r.load(db, row['id'], kind='pair_revision') for row in rows[:limit]],
+                    'next_before': rows[limit - 1]['revision'] if len(rows) > limit else None}

@@ -1,6 +1,7 @@
 """Literal local corpus and bilingual memory over every retained translation version."""
 from __future__ import annotations
 
+import heapq
 import json
 from difflib import SequenceMatcher
 
@@ -21,6 +22,10 @@ class Memory:
                 CREATE INDEX IF NOT EXISTS memory_edition ON memory_index(edition_id,segment_id);
                 CREATE VIRTUAL TABLE IF NOT EXISTS memory_search USING fts5(search_text, tokenize='trigram');
             ''')
+
+        from .project_search import install_search_schema
+        with self.r.connection() as db:
+            install_search_schema(db)
 
     def sync(self, db):
         # Rebuildable projection, indexed in the same transaction as the search snapshot.
@@ -121,21 +126,61 @@ class Memory:
         if language:
             clauses.append("json_extract(e.data,'$.target_language')=?")
             args.append(language)
-        # Candidate limit is visible; never imply an exhaustive approximate result set.
-        rows = db.execute('SELECT m.record_id,m.source_text,m.target_text FROM memory_index m JOIN entities e ON e.id=m.edition_id WHERE '
-                          + ' AND '.join(clauses) + ' ORDER BY m.rowid DESC LIMIT 1001', args).fetchall()
-        scored = [(self._score(query, row['source_text'], row['target_text']), row['record_id']) for row in rows[:1000]]
-        scored.sort(reverse=True)
+        # Rank lightweight projections; load and verify full historical
+        # authorities only for the returned page. No fixed candidate cap hides
+        # older work, and repeated policy/source combinations are checked once.
+        limit, offset = max(1, min(limit, 100)), max(0, offset)
+        rows = db.execute("""SELECT m.record_id,m.kind,m.edition_id,m.segment_id,m.source_text,m.target_text,
+            h.record_id head_id,h.revision head_revision,hr.target_text head_text,d.record_id draft_id,
+            ready.ready ready_value,ready.revision ready_revision,ready.policy_ref ready_policy_ref,
+            json_extract(a.content,'$.policy_snapshot_ref') policy_ref,
+            coalesce(json_extract(a.content,'$.created_at'),json_extract(a.content,'$.updated_at'),'') created_at,
+            EXISTS(SELECT 1 FROM events ev WHERE ev.entity_id=m.record_id AND ev.kind='review.created') reviewed
+            FROM memory_index m JOIN entities e ON e.id=m.edition_id
+            JOIN records r ON r.id=m.record_id JOIN artifacts a ON a.hash=r.artifact_ref
+            LEFT JOIN heads h ON h.edition_id=m.edition_id AND h.segment_id=m.segment_id
+            LEFT JOIN revisions hr ON hr.id=h.record_id
+            LEFT JOIN drafts d ON d.edition_id=m.edition_id AND d.segment_id=m.segment_id
+            LEFT JOIN ready ON ready.edition_id=m.edition_id AND ready.segment_id=m.segment_id
+            WHERE """ + ' AND '.join(clauses), args)
+        count, policies, compatible_cache, readiness_cache, editions = 0, {}, {}, {}, {}
+        def candidates():
+            nonlocal count
+            for row in rows:
+                score = self._score(query, row['source_text'], row['target_text']) if approximate else (
+                    1.0 if query in (row['source_text'].casefold(), row['target_text'].casefold()) else .95)
+                if score < .3:
+                    continue
+                current = row['draft_id'] == row['record_id'] if row['kind'] == 'draft' else row['head_id'] == row['record_id']
+                ready = bool(current and row['target_text'] == row['head_text'] and row['ready_value']
+                             and row['ready_revision'] == row['head_revision'])
+                if ready:
+                    key = (row['edition_id'], row['source_text'], row['ready_policy_ref'])
+                    if key not in readiness_cache:
+                        if row['edition_id'] not in editions:
+                            editions[row['edition_id']] = self.w.edition(db, row['edition_id'])
+                        readiness_cache[key] = not self.p.status(db, editions[row['edition_id']], row['source_text'], row['ready_policy_ref'])['outdated']
+                    ready = readiness_cache[key]
+                compatible = None
+                if policy is not None and row['policy_ref']:
+                    key = (row['policy_ref'], row['source_text'])
+                    if key not in compatible_cache:
+                        if row['policy_ref'] not in policies:
+                            policies[row['policy_ref']] = self.r.document(db, row['policy_ref'])
+                        compatible_cache[key] = self.p.fingerprint(policies[row['policy_ref']], row['source_text']) == self.p.fingerprint(policy, row['source_text'])
+                    compatible = compatible_cache[key]
+                reviewed = row['kind'] == 'pair_revision' and bool(row['reviewed'])
+                count += 1
+                rank = (score, compatible is True, ready, reviewed, bool(current), row['created_at'], row['record_id'])
+                yield rank, row['record_id'], score
+        selected = heapq.nlargest(offset + limit, candidates(), key=lambda item: item[0])
         values = []
-        for score, record_id in scored:
-            if score < .3:
-                continue
+        for _, record_id, score in selected[offset:offset + limit]:
             value = self.describe(db, record_id, policy)
             values.append({**value, 'score': score, 'match': 'exact' if score == 1 else 'literal' if score == .95 else 'approximate'})
-        values.sort(key=lambda v: (v['score'], v['compatible_policy'] is True, v['ready'], v['reviewed'], v['current'], v['created_at'] or ''), reverse=True)
-        limit, offset = max(1, min(limit, 100)), max(0, offset)
-        return {'entries': values[offset:offset+limit], 'matched': len(values), 'candidate_limit_reached': len(rows) > 1000,
-                'next_offset': offset + limit if len(values) > offset + limit else None}
+        return {'entries': values, 'matched': count, 'candidate_limit_reached': False,
+                'ranking_scope': 'retrieved_trigrams' if approximate else 'all_literal_matches',
+                'next_offset': offset + limit if count > offset + limit else None}
 
     def search(self, query, **kwargs):
         with self.r.transaction() as db:
@@ -145,24 +190,35 @@ class Memory:
         if not query.strip() or len(query) > 1000:
             fail('SCHEMA_INVALID', 'Search needs between 1 and 1,000 characters.')
         limit, offset = max(1, min(limit, 100)), max(0, offset)
-        # Exact source occurrences, including repeated occurrences and retained source editions.
-        hits = []
+        # Retain every historical source version, including intermediate
+        # ancestors. Page the returned hits without retaining the complete hit set.
+        hits, matched = [], 0
         for source in self.r.entities(db, 'source_edition'):
             project, _ = self.r.entity(db, source['project_id'], kind='project')
-            for version_id in dict.fromkeys([source['base_text_version_id'], source['active_text_version_id']]):
+            pending = list(dict.fromkeys([source['base_text_version_id'], source['active_text_version_id']]))
+            seen = set()
+            while pending:
+                version_id = pending.pop()
+                if version_id in seen:
+                    continue
+                seen.add(version_id)
                 version = self.w.version(db, version_id)
+                if version.parent_text_version_id:
+                    pending.append(version.parent_text_version_id)
                 position = 0
                 while (position := version.source_text.find(query, position)) >= 0:
-                    segment_row = db.execute('SELECT segment_id,data FROM segments WHERE text_version_id=? '
-                        "AND json_extract(data,'$.source_start')<=? AND json_extract(data,'$.source_end')>=? LIMIT 1",
-                        (version_id, position, position+len(query))).fetchone()
-                    hits.append({'kind': 'corpus', 'project_id': source['project_id'], 'project_title': project['title'],
-                        'source_edition_id': source['source_edition_id'], 'source_edition_name': source['name'], 'text_version_id': version_id,
-                        'record_ref': self.r.reference(db, version_id), 'segment_id': segment_row[0] if segment_row else None,
-                        'source_start': position, 'source_end': position+len(query), 'matched_text': query,
-                        'source_text': json.loads(segment_row[1])['source_text'] if segment_row else version.source_text[max(0,position-150):position+len(query)+150]})
-                    position += len(query)
-        return {'entries': hits[offset:offset+limit], 'matched': len(hits), 'next_offset': offset+limit if len(hits)>offset+limit else None}
+                    if offset <= matched < offset + limit:
+                        segment_row = db.execute('SELECT segment_id,data FROM segments WHERE text_version_id=? '
+                            "AND json_extract(data,'$.source_start')<=? AND json_extract(data,'$.source_end')>=? LIMIT 1",
+                            (version_id, position, position + len(query))).fetchone()
+                        hits.append({'kind': 'corpus', 'project_id': source['project_id'], 'project_title': project['title'],
+                            'source_edition_id': source['source_edition_id'], 'source_edition_name': source['name'], 'text_version_id': version_id,
+                            'record_ref': self.r.reference(db, version_id), 'segment_id': segment_row[0] if segment_row else None,
+                            'source_start': position, 'source_end': position + len(query), 'matched_text': query,
+                            'source_text': json.loads(segment_row[1])['source_text'] if segment_row else version.source_text[max(0,position-150):position+len(query)+150]})
+                    matched += 1
+                    position += 1
+        return {'entries': hits, 'matched': matched, 'next_offset': offset + limit if matched > offset + limit else None}
 
     def corpus(self, query, **kwargs):
         with self.r.connection() as db:
