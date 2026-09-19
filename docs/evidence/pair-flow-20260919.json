@@ -1,0 +1,82 @@
+{
+  "checked_at": "2026-09-19T13:50:30.537760+00:00",
+  "code_commit": "ccb3d3746f9b597ff2ecf96cf4db494c5bcfeebf",
+  "backend_passed": 373,
+  "browser_passed": 147,
+  "repeated_pair_flow_passed": 32,
+  "build_typecheck_lint_whitespace": "passed",
+  "model_calls": 0,
+  "original_database_unchanged": true,
+  "original_database_sha256": "34b77e4e8213f32bcc19adb866705c0ea58d4c42b5be7699b9b03e44c590df46",
+  "reference_visual": {
+    "checked_at": "2026-09-19T13:50:30.307Z",
+    "library": "isolated reference copy",
+    "errors": [],
+    "rhythm": {
+      "gap_px": 76,
+      "line_height_px": 32.3,
+      "row_height_px": 108.28125
+    }
+  },
+  "motion_ms": 240,
+  "reduced_motion_supported": true,
+  "files": [
+    {
+      "path": "backend.txt",
+      "sha256": "7f3324fe7c3d8225e6cfbb1ad163032345dae56304583536e9b34e905b2debd6"
+    },
+    {
+      "path": "browser.txt",
+      "sha256": "15bb9389b9b75e33b239d3aab924c3292673d1e48488ee10c8c62a846dc7b712"
+    },
+    {
+      "path": "repeated.txt",
+      "sha256": "a319cc143f9ba2bdb8fa6fec185b588812333796084d3e0ba9c7703b2cd48511"
+    },
+    {
+      "path": "build.txt",
+      "sha256": "f65606a031ba61ac470f73de4778c9a075beef2f2862948f25ad17edbb351c1c"
+    },
+    {
+      "path": "flow-final.png",
+      "sha256": "8d58b42b29ae2e2cbd838c6ffb010cb03f70b675ecd3498727f503e5717fd501"
+    },
+    {
+      "path": "row-final.png",
+      "sha256": "378a2c4ad39df2a360be4b9a490a5b3188e82afd808f930b051c023da8835fa8"
+    },
+    {
+      "path": "boundaries-final.png",
+      "sha256": "d7e66d8ab676fce6f925a21e30706a739174e9f50bebd3bb1bba1cdcb820adad"
+    },
+    {
+      "path": "alignment-final.png",
+      "sha256": "35484bea36ffbe47ab65252c2fbfd3f0d5a0916bdf12e491e2f6143ab4291638"
+    },
+    {
+      "path": "flow-1440.png",
+      "sha256": "d516a02952691ecfc8fab9e8ad903c71f05b31f409ce74ba8aff6f0fb4dd8298"
+    },
+    {
+      "path": "flow-narrow.png",
+      "sha256": "d0a0bc49857cfa7fb9fa06ed71fc33f076d2ff391f53df6478ca34b62b47eb1e"
+    },
+    {
+      "path": "visual.json",
+      "sha256": "fd08ecb9281c8f60e5e593fd885f155e16b7b0dd78055394f54cc3d9754b7c27"
+    },
+    {
+      "path": "pair-flow-motion.json",
+      "sha256": "84f15dc6bb9946fbab1e5618c4b5076e340c2138e9aa8b4d774ab40bea97913e"
+    },
+    {
+      "path": "pair-flow-collapse.json",
+      "sha256": "a7a6e8876253ae75dfe6089a851489936d10202c7da9ff1c41ea89f6dd5c49bf"
+    }
+  ],
+  "scope": "Continuous pair editor; no original translation/review mutations.",
+  "limits": [
+    "Chromium browser checks on this Mac; not certification of every browser or operating-system IME.",
+    "Reference spacing depends on retained typography; user appearance controls remain available."
+  ]
+}

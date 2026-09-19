@@ -6,6 +6,8 @@ A local Tibetan translation workbench. A project holds one source text, its deri
 
 ## Completion workbench update
 
+The continuous editor now uses a quiet three-icon action rail, reversible word-boundary/alignment tools, compact pair spacing and reduced-motion-aware transitions. See the [pair-row refinement and verification record](docs/PAIR-FLOW-20260919.md).
+
 The subsequent [QC pass](docs/QC-20260919.md) fixes draft/recovery races, independent note journals, annotation validation and pinned bibliography exports, with 373 backend and 131 browser tests passing.
 
 The [19 September verification record](docs/COMPLETION-VERIFICATION.md) covers editorial notes and Pedurma, bibliography and witnesses, edition/archive management, cross-edition search, portable workspace choices, guideline presets and recovery history, phonetic drafts, unsaved publication previews and cancellable export tasks. Processing and translation histories use bounded pages. Rich policy prose retains bold, italic and link ranges with undo; keyboard commands guard composition and exact suggestion/Ready identities. Large-glossary editing and both literal and policy-aware approximate memory retrieval have measured scale evidence.

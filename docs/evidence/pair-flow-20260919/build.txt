@@ -1,0 +1,18 @@
+
+> kanava@0.1.0 prebuild
+> uv run --quiet python scripts/export_contracts.py
+
+
+> kanava@0.1.0 build
+> tsc --noEmit && vite build
+
+vite v7.3.6 building client environment for production...
+transforming...
+✓ 40 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                          0.45 kB │ gzip:  0.30 kB
+dist/assets/policy_worker-BTf2b0-I.js    5.44 kB
+dist/assets/index-B_51_ayq.css          40.80 kB │ gzip:  7.82 kB
+dist/assets/index-Ch50NJ0D.js          287.94 kB │ gzip: 82.81 kB
+✓ built in 464ms

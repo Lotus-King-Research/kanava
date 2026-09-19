@@ -6,6 +6,8 @@ The [QC pass](QC-20260919.md) fixes additional draft/recovery, multi-tab note, a
 
 ## Current state — 19 September 2026
 
+The [continuous pair-row refinement](PAIR-FLOW-20260919.md) records the latest editor interaction and motion checks (373 backend tests; 147 browser tests).
+
 The completion worktree implements the editorial, edition-management, project-search, policy-recovery, phonetic-editing, publication-task and bounded-history workflows described below. It has fresh automated, real-reference and scale evidence. **A passing implementation regression is not certification of the full product or human approval of a translation.**
 
 [Completion verification](COMPLETION-VERIFICATION.md) is the current detailed record. [The earlier ledger](IMPLEMENTATION-HISTORY-20260915.md) preserves the development checkpoints through 15 September; its intermediate counts and outstanding-item descriptions are historical, not the current state.
