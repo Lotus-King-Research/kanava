@@ -9,6 +9,7 @@ from .contracts import Guidelines, PolicyInput, Project, TranslationEdition
 from .domain import Workspace
 from .errors import fail
 from .integrity import digest, json_bytes
+from .policy_prose import semantic_entry
 from .storage import now
 
 BASELINE = "Preserve the source's meaning, qualifications, negation and uncertainty. Use modern, readable language. User style is otherwise unspecified."
@@ -208,7 +209,7 @@ class Policies:
                     candidates[key] = [item]
                 elif current[0]["precedence"] == rank:
                     candidates[key].append(item)
-            sections = {key: value for key, value in collection["guidelines"].items() if value.strip()}
+            sections = {key: value for key, value in collection["guidelines"].items() if key != "prose_marks" and value.strip()}
             if sections:
                 guides.append({"collection_id": collection["policy_id"], "precedence": rank, "sections": sections})
         entries = []
@@ -232,7 +233,7 @@ class Policies:
 
     def fingerprint(self, snapshot: dict, source: str) -> str:
         # Collection version changes alone do not invalidate unrelated segments.
-        entries = [{k: v for k, v in e.items() if k not in {"collection_revision", "collection_id", "entry_id"}}
+        entries = [semantic_entry(e)
                    for e in self.applicable(snapshot, source)]
         sections = [{"precedence": g["precedence"], "sections": g["sections"]} for g in snapshot["guidelines"]]
         return digest(json_bytes({"baseline": snapshot["baseline"], "language": snapshot["target_language"],

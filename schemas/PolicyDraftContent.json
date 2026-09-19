@@ -81,6 +81,23 @@
           "default": true,
           "title": "Active",
           "type": "boolean"
+        },
+        "prose_marks": {
+          "additionalProperties": {
+            "items": {
+              "$ref": "#/$defs/Mark"
+            },
+            "type": "array"
+          },
+          "propertyNames": {
+            "enum": [
+              "definition",
+              "context",
+              "rationale"
+            ]
+          },
+          "title": "Prose Marks",
+          "type": "object"
         }
       },
       "required": [
@@ -111,9 +128,70 @@
           "default": "",
           "title": "Context",
           "type": "string"
+        },
+        "prose_marks": {
+          "additionalProperties": {
+            "items": {
+              "$ref": "#/$defs/Mark"
+            },
+            "type": "array"
+          },
+          "propertyNames": {
+            "enum": [
+              "translation",
+              "terminology",
+              "style",
+              "context"
+            ]
+          },
+          "title": "Prose Marks",
+          "type": "object"
         }
       },
       "title": "Guidelines",
+      "type": "object"
+    },
+    "Mark": {
+      "additionalProperties": false,
+      "properties": {
+        "start": {
+          "minimum": 0,
+          "title": "Start",
+          "type": "integer"
+        },
+        "end": {
+          "minimum": 0,
+          "title": "End",
+          "type": "integer"
+        },
+        "kind": {
+          "enum": [
+            "bold",
+            "italic",
+            "link"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "href": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Href"
+        }
+      },
+      "required": [
+        "start",
+        "end",
+        "kind"
+      ],
+      "title": "Mark",
       "type": "object"
     },
     "Reference": {
@@ -142,6 +220,13 @@
           "default": "",
           "title": "Passage",
           "type": "string"
+        },
+        "passage_marks": {
+          "items": {
+            "$ref": "#/$defs/Mark"
+          },
+          "title": "Passage Marks",
+          "type": "array"
         }
       },
       "required": [

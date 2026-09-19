@@ -72,6 +72,16 @@ if __name__ == '__main__':
                     s.projects.tokenize(version, segment, ['ཆོས་','ཀྱི་','དབྱིངས','།'],ref)
             return p
 
+        @app.post('/__test/context/overflow')
+        def create_context_overflow_fixture():
+            from scripts.acceptance_fixtures import context_overflow
+            return context_overflow(app.state.services)
+
+        @app.post('/__test/typography/boundaries')
+        def create_typography_boundary_fixture():
+            from scripts.acceptance_fixtures import typography_fixture
+            return typography_fixture(app.state.services)
+
         @app.post('/__test/alignment/project')
         def create_alignment_fixture():
             return seed(app.state.services, identity('Alignment fixture '), identity('alignment-fixture_'))

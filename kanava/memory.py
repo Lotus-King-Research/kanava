@@ -3,16 +3,23 @@ from __future__ import annotations
 
 import heapq
 import json
+from collections import OrderedDict
 from difflib import SequenceMatcher
+from functools import lru_cache
+from threading import RLock
 
 from .contracts import DraftSave, MemoryReuse
 from .errors import fail
+from .integrity import digest, json_bytes
+from .policy_matching import PolicyMatcher
 from .storage import identity
 
 
 class Memory:
     def __init__(self, workspace, policies, editor):
         self.w, self.r, self.p, self.editor = workspace, workspace.repo, policies, editor
+        self._compiled_policies = OrderedDict()
+        self._compiled_lock = RLock()
         with self.r.connection() as db:
             db.executescript('''
                 CREATE TABLE IF NOT EXISTS memory_index(
@@ -67,6 +74,7 @@ class Memory:
             db.execute("INSERT INTO metadata VALUES('memory_rank_cursor',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (str(rank_through),))
 
     @staticmethod
+    @lru_cache(maxsize=65536)
     def _score(query, source, target):
         texts = [source.casefold(), target.casefold()]
         if query in texts:
@@ -81,7 +89,31 @@ class Memory:
             scores.append(SequenceMatcher(None, query, text[start:start + len(query)], autojunk=False).ratio() * .9)
         return max(scores)
 
-    def describe(self, db, record_id, policy=None):
+    def _compile_policy(self, snapshot, reference=None):
+        key = reference or digest(json_bytes(snapshot))
+        with self._compiled_lock:
+            if key in self._compiled_policies:
+                self._compiled_policies.move_to_end(key)
+                return self._compiled_policies[key]
+        matcher = PolicyMatcher(snapshot)
+        with self._compiled_lock:
+            self._compiled_policies[key] = matcher
+            if len(self._compiled_policies) > 4:
+                self._compiled_policies.popitem(last=False)
+        return matcher
+
+    def _matcher(self, db, reference, matchers):
+        if reference not in matchers:
+            matchers[reference] = self._compile_policy(self.r.document(db, reference), reference)
+        return matchers[reference]
+
+    def _edition_matcher(self, db, edition_id, matchers):
+        if edition_id not in matchers:
+            edition = self.w.edition(db, edition_id)
+            matchers[edition_id] = self._compile_policy(self.p.effective(db, edition))
+        return matchers[edition_id]
+
+    def describe(self, db, record_id, policy=None, comparisons=None):
         row = db.execute('SELECT * FROM memory_index WHERE record_id=?', (record_id,)).fetchone()
         if not row:
             fail('NOT_FOUND', 'This retained record is not a translation memory entry.', 404)
@@ -95,18 +127,30 @@ class Memory:
         same_head = bool(head and row['target_text'] == head['target_text'])
         ready = bool(same_head and ready_row and ready_row['ready'] and ready_row['revision'] == head['revision'])
         if ready:
-            ready = not self.p.status(db, edition, row['source_text'], ready_row['policy_ref'])['outdated']
+            if comparisons is None:
+                ready = not self.p.status(db, edition, row['source_text'], ready_row['policy_ref'])['outdated']
+            else:
+                retained = self._matcher(db, ready_row['policy_ref'], comparisons['retained'])
+                current_policy = self._edition_matcher(db, row['edition_id'], comparisons['editions'])
+                ready = retained.equivalent(current_policy, row['source_text'])
         was_ready = False
         if row['kind'] == 'pair_revision':
-            for event in db.execute("SELECT artifact_ref FROM events WHERE entity_id=? AND kind='ready.changed'", (row['edition_id'],)):
+            event = db.execute("SELECT ev.artifact_ref FROM events ev JOIN artifacts a ON a.hash=ev.artifact_ref "
+                "WHERE ev.entity_id=? AND ev.kind='ready.changed' AND json_extract(a.content,'$.segment_id')=? "
+                "AND json_extract(a.content,'$.revision')=? AND json_extract(a.content,'$.ready')=1 LIMIT 1",
+                (row['edition_id'], row['segment_id'], value['revision'])).fetchone()
+            if event:
                 event_data = self.r.document(db, event[0])
-                if event_data.get('segment_id') == row['segment_id'] and event_data.get('revision') == value['revision'] and event_data.get('ready'):
-                    was_ready = True
-                    break
+                was_ready = bool(event_data.get('segment_id') == row['segment_id']
+                    and event_data.get('revision') == value['revision'] and event_data.get('ready'))
         policy_ref = value.get('policy_snapshot_ref')
         compatible = None
         if policy is not None and policy_ref:
-            compatible = self.p.fingerprint(self.r.document(db, policy_ref), row['source_text']) == self.p.fingerprint(policy, row['source_text'])
+            if comparisons is None:
+                compatible = self.p.fingerprint(self.r.document(db, policy_ref), row['source_text']) == self.p.fingerprint(policy, row['source_text'])
+            else:
+                retained = self._matcher(db, policy_ref, comparisons['retained'])
+                compatible = retained.equivalent(comparisons['query'], row['source_text'])
         reviewed = bool(row['kind'] == 'pair_revision' and db.execute("SELECT 1 FROM events WHERE entity_id=? AND kind='review.created' LIMIT 1", (record_id,)).fetchone())
         return {'record_id': record_id, 'record_ref': self.r.reference(db, record_id), 'kind': row['kind'],
                 'project_id': edition.project_id, 'project_title': project['title'], 'source_edition_id': edition.source_edition_id,
@@ -159,7 +203,11 @@ class Memory:
             LEFT JOIN drafts d ON d.edition_id=m.edition_id AND d.segment_id=m.segment_id
             LEFT JOIN ready ON ready.edition_id=m.edition_id AND ready.segment_id=m.segment_id
             WHERE """ + ' AND '.join(clauses)
-        if not approximate and policy is None and not db.execute('SELECT 1 FROM ready WHERE ready=1 LIMIT 1').fetchone():
+        ready_sql, ready_args = 'SELECT 1 FROM ready WHERE ready=1', []
+        if edition_id:
+            ready_sql += ' AND edition_id=?'
+            ready_args.append(edition_id)
+        if not approximate and policy is None and not db.execute(ready_sql + ' LIMIT 1', ready_args).fetchone():
             # Without Ready marks or a requested policy comparison, the entire
             # literal ranking is SQL-expressible. Sort/page lightweight rows in
             # SQLite instead of materializing all historical matches in Python.
@@ -177,7 +225,8 @@ class Memory:
             return {'entries': values, 'matched': count, 'candidate_limit_reached': False,
                     'ranking_scope': 'all_literal_matches', 'next_offset': offset + limit if count > offset + limit else None}
         rows = db.execute(sql, args)
-        count, policies, compatible_cache, readiness_cache, editions = 0, {}, {}, {}, {}
+        count, compatible_cache, readiness_cache = 0, {}, {}
+        comparisons = {'retained': {}, 'editions': {}, 'query': self._compile_policy(policy) if policy is not None else None}
         def candidates():
             nonlocal count
             for row in rows:
@@ -191,17 +240,16 @@ class Memory:
                 if ready:
                     key = (row['edition_id'], row['source_text'], row['ready_policy_ref'])
                     if key not in readiness_cache:
-                        if row['edition_id'] not in editions:
-                            editions[row['edition_id']] = self.w.edition(db, row['edition_id'])
-                        readiness_cache[key] = not self.p.status(db, editions[row['edition_id']], row['source_text'], row['ready_policy_ref'])['outdated']
+                        retained = self._matcher(db, row['ready_policy_ref'], comparisons['retained'])
+                        current_policy = self._edition_matcher(db, row['edition_id'], comparisons['editions'])
+                        readiness_cache[key] = retained.equivalent(current_policy, row['source_text'])
                     ready = readiness_cache[key]
                 compatible = None
                 if policy is not None and row['policy_ref']:
                     key = (row['policy_ref'], row['source_text'])
                     if key not in compatible_cache:
-                        if row['policy_ref'] not in policies:
-                            policies[row['policy_ref']] = self.r.document(db, row['policy_ref'])
-                        compatible_cache[key] = self.p.fingerprint(policies[row['policy_ref']], row['source_text']) == self.p.fingerprint(policy, row['source_text'])
+                        retained = self._matcher(db, row['policy_ref'], comparisons['retained'])
+                        compatible_cache[key] = retained.equivalent(comparisons['query'], row['source_text'])
                     compatible = compatible_cache[key]
                 reviewed = row['kind'] == 'pair_revision' and bool(row['reviewed'])
                 count += 1
@@ -210,7 +258,7 @@ class Memory:
         selected = heapq.nlargest(offset + limit, candidates(), key=lambda item: item[0])
         values = []
         for _, record_id, score in selected[offset:offset + limit]:
-            value = self.describe(db, record_id, policy)
+            value = self.describe(db, record_id, policy, comparisons)
             values.append({**value, 'score': score, 'match': 'exact' if score == 1 else 'literal' if score == .95 else 'approximate'})
         return {'entries': values, 'matched': count, 'candidate_limit_reached': False,
                 'ranking_scope': 'retrieved_trigrams' if approximate else 'all_literal_matches',

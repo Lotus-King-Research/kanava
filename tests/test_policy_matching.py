@@ -1,0 +1,76 @@
+from copy import deepcopy
+from random import Random
+
+from test_research_memory import library as library
+
+from kanava.contracts import GlossaryEntry, PolicyInput, ReadyInput, ReviewResponse
+from kanava.policy_matching import PolicyMatcher
+
+
+def sample_snapshot():
+    words = ['a', 'ab', 'aba', 'ba', '[a]', 'a+b', 'བོད་', 'e\u0301', '🪷']
+    rng = Random(1729)
+    words += [''.join(rng.choices('abcབོད་🪷', k=rng.randint(1, 8))) for _ in range(140)]
+    entries = [{**GlossaryEntry(entry_id=f'term-{i}', headword=word, preferred=f'Rendering {i}',
+                aliases=['', word + 'x']).model_dump(), 'precedence': i % 3,
+                'collection_id': 'retained', 'collection_revision': 1}
+               for i, word in enumerate(words)]
+    return {'entries': entries, 'baseline': {'fidelity': 'exact'}, 'target_language': 'en',
+            'guidelines': [{'precedence': 0, 'sections': {'style': 'A retained style'}}]}
+
+
+def test_compiled_and_fallback_matchers_equal_literal_policy_contract(library):
+    s, _, _, _ = library
+    snapshot = sample_snapshot()
+    matcher, fallback = PolicyMatcher(snapshot), PolicyMatcher(snapshot)
+    fallback.gate = None
+    rng = Random(821)
+    sources = ['ababa [a] a+b 🪷 e\u0301 བོད་', '', 'does not match these Tibetan terms']
+    sources += [''.join(rng.choices('abcd[]+བོད་🪷e\u0301 ', k=100)) for _ in range(300)]
+    for source in sources:
+        expected = s.policies.applicable(snapshot, source)
+        assert matcher.applicable(source) == expected
+        assert fallback.applicable(source) == expected
+        assert matcher.fingerprint(source) == s.policies.fingerprint(snapshot, source)
+        assert fallback.fingerprint(source) == s.policies.fingerprint(snapshot, source)
+
+
+def test_compiled_snapshot_is_independent_of_later_mutations_and_cache_keys(library):
+    s, _, _, _ = library
+    snapshot = sample_snapshot()
+    retained = deepcopy(snapshot)
+    compiled = s.memory._compile_policy(snapshot)
+    snapshot['entries'][0]['headword'] = 'Replacement'
+    snapshot['guidelines'][0]['sections']['style'] = 'Changed style'
+    later = s.memory._compile_policy(snapshot)
+    assert later is not compiled
+    assert compiled.fingerprint('ababa') == s.policies.fingerprint(retained, 'ababa')
+    assert later.fingerprint('ababa') == s.policies.fingerprint(snapshot, 'ababa')
+    assert not compiled.equivalent(later, 'ababa')
+
+
+def test_warm_policy_and_similarity_caches_never_cache_ready_or_review_state(library):
+    s, p, eid, pair = library
+    policy = s.policies.context(eid)['effective']
+    before = s.memory.search('Tibetan', approximate=True, policy=policy)['entries'][0]
+    assert not before['ready'] and not before['reviewed']
+    s.editor.review(pair['pair_revision_id'], ReviewResponse(outcome='pass', findings=[]), 'human')
+    s.editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'fixture-ready')
+    reviewed = s.memory.search('Tibetan', approximate=True, policy=policy)['entries'][0]
+    assert reviewed['ready'] and reviewed['reviewed'] and reviewed['was_ready']
+    s.policies.save('changed-style', PolicyInput(name='Changed policy fixture', scope='project',
+        scope_id=p['project']['project_id'], guidelines={'style': 'Different current instructions'}), 'change')
+    outdated = s.memory.search('Tibetan', approximate=True, policy=policy)['entries'][0]
+    assert not outdated['ready'] and outdated['was_ready'] and outdated['compatible_policy']
+    current = s.policies.context(eid)['effective']
+    fresh = s.memory.search('Tibetan', approximate=True, policy=current)['entries'][0]
+    assert not fresh['compatible_policy'] and not fresh['ready']
+
+
+def test_policy_cache_is_bounded_without_truncating_matching():
+    matcher = PolicyMatcher({'entries': [], 'baseline': {}, 'target_language': 'en', 'guidelines': []})
+    expected = matcher.fingerprint('initial')
+    for number in range(33000):
+        assert matcher.fingerprint(str(number)) == expected
+    assert len(matcher.sources) == 32768
+    assert matcher.fingerprint('initial') == expected

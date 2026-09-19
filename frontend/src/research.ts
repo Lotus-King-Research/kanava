@@ -76,7 +76,7 @@ export class ResearchPane {
       if (response.uncertainty.length) { container.append(el('h4', '', 'Uncertainty')); for (const text of response.uncertainty) container.append(el('p', 'finding', text)); }
     }
     for (const proposal of detail.proposals) {
-      const card = el('article', 'suggestion'); card.append(el('small', 'muted', proposal.state), el('del', 'before', proposal.old_text), el('ins', 'after', proposal.new_text), el('p', '', proposal.reason));
+      const card = el('article', 'suggestion'); card.tabIndex = 0; card.setAttribute('aria-label', 'Research suggestion'); card.append(el('small', 'muted', proposal.state), el('del', 'before', proposal.old_text), el('ins', 'after', proposal.new_text), el('p', '', proposal.reason));
       if (['pending', 'conflicted'].includes(proposal.state)) { const decisions = el('div', 'panel-actions'); decisions.append(button('Accept', async () => { await origin.decide(proposal.proposal_id, 'accept'); await reload(); }, 'primary'), button('Decline', async () => { await origin.decide(proposal.proposal_id, 'decline'); await reload(); }, 'quiet')); card.append(decisions); }
       container.append(card);
     }

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 Positive = Annotated[int, Field(ge=1)]
 Offset = Annotated[int, Field(ge=0)]
@@ -317,12 +317,31 @@ class ReadyInput(Model):
     ready: bool = True
 
 
+def validate_prose_marks(text: str, marks: list[Mark]) -> None:
+    """Presentation ranges are scalar offsets into exact retained plain text."""
+    from urllib.parse import urlsplit
+    for mark in marks:
+        if not 0 <= mark.start < mark.end <= len(text):
+            raise ValueError("A prose formatting range must lie within its exact text.")
+        if mark.kind == "link":
+            if not mark.href or urlsplit(mark.href).scheme.lower() not in {"https", "http", "mailto"}:
+                raise ValueError("Prose links require an http, https or mailto URL.")
+        elif mark.href is not None:
+            raise ValueError("Only a link mark may have a URL.")
+
+
 class Reference(Model):
     title: str
     author: str = ""
     url: str = ""
     locator: str = ""
     passage: str = ""
+    passage_marks: list[Mark] = Field(default_factory=list, exclude_if=lambda value: not value)
+
+    @model_validator(mode="after")
+    def valid_prose(self):
+        validate_prose_marks(self.passage, self.passage_marks)
+        return self
 
 
 class Variant(Model):
@@ -371,6 +390,13 @@ class GlossaryEntry(Model):
     phonetic: str = ""
     mandatory: bool = True
     active: bool = True
+    prose_marks: dict[Literal["definition", "context", "rationale"], list[Mark]] = Field(default_factory=dict, exclude_if=lambda value: not value)
+
+    @model_validator(mode="after")
+    def valid_prose(self):
+        for name, marks in self.prose_marks.items():
+            validate_prose_marks(getattr(self, name), marks)
+        return self
 
 
 class Guidelines(Model):
@@ -378,6 +404,13 @@ class Guidelines(Model):
     terminology: str = ""
     style: str = ""
     context: str = ""
+    prose_marks: dict[Literal["translation", "terminology", "style", "context"], list[Mark]] = Field(default_factory=dict, exclude_if=lambda value: not value)
+
+    @model_validator(mode="after")
+    def valid_prose(self):
+        for name, marks in self.prose_marks.items():
+            validate_prose_marks(getattr(self, name), marks)
+        return self
 
 
 class PolicyInput(Model):

@@ -26,7 +26,7 @@ export function reviewPane(editionId: string, segmentId: number, initial: Segmen
     }
     for (const finding of state.terminology_findings) content.append(el('p', 'finding', finding.message));
     for (const proposal of state.proposals) {
-      const card = el('article', 'suggestion'); card.dataset.proposalId = proposal.proposal_id;
+      const card = el('article', 'suggestion'); card.tabIndex = 0; card.setAttribute('aria-label', 'Translation suggestion'); card.dataset.proposalId = proposal.proposal_id;
       card.append(el('p', 'eyebrow', proposal.state), el('p', '', proposal.reason), el('small', 'muted', 'BEFORE'),
         el('div', 'before translation-preview', proposal.old_text || 'Insertion'), el('small', 'muted', 'AFTER'),
         el('div', 'after translation-preview', proposal.new_text || 'Deletion'));

@@ -6,3 +6,12 @@
 .completion-search-hit mark{background:var(--selection);color:var(--foreground)}
 .workspace-size-controls{display:flex;gap:var(--space);flex-wrap:wrap}
 @media(max-width:800px){.completion-comparison{grid-template-columns:1fr}}
+
+::highlight(kanava-group){background:var(--selection);text-decoration:underline}
+.policy-formatting{flex-wrap:wrap;margin-block:var(--space)}
+.policy-formatting input{max-width:100%}
+.suggestion:focus-visible{outline:var(--focus-ring) solid var(--accent-text);outline-offset:var(--space)}
+
+/* Long unbroken project titles must wrap rather than leave the navigation pane. */
+.project-heading { min-width: 0; }
+.project-heading h1, .project-title { overflow-wrap: anywhere; }

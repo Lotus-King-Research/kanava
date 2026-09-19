@@ -1,10 +1,14 @@
 import {api, button, clientId, dialog, el, field, input, operation} from './client';
-import {readText} from './text';
+import {readText, renderText} from './text';
+import {policyProse, bindPolicyText, restorePolicyFocus} from './policy_text';
+import {changePolicyFields, emptyPolicyHistory, movePolicyHistory} from './policy_history';
+import {policyComposing} from './policy_drafts';
 import type {Policy} from './types';
 type Guidelines = Policy['guidelines'];
 import type {PolicyDraft} from './policy_drafts';
 export interface GuidelinePreset {preset_id: string; name: string; guidelines: Guidelines; active: boolean; entity_version: number; preset_ref?: string}
-const sections: [keyof Guidelines, string][] = [['translation', 'Translation instructions'], ['terminology', 'Terminology conventions'], ['style', 'Target-language style'], ['context', 'Project context']];
+type ProseKey = Exclude<keyof Guidelines, 'prose_marks'>;
+const sections: [ProseKey, string][] = [['translation', 'Translation instructions'], ['terminology', 'Terminology conventions'], ['style', 'Target-language style'], ['context', 'Project context']];
 function download(name: string, value: unknown) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2)], {type: 'application/json'}));
   const link = el('a'); link.href = url; link.download = name.replace(/[^a-zA-Z0-9_-]+/g, '-') + '.json'; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -14,11 +18,19 @@ export async function guidelinePresets(current: Guidelines, apply: (preset: Guid
   const edit = (preset?: GuidelinePreset, duplicate = false) => {
     const form = dialog(preset && !duplicate ? 'Edit guideline preset' : 'Create guideline preset', true);
     const name = input(preset ? preset.name + (duplicate ? ' copy' : '') : ''), guidelines = structuredClone(preset?.guidelines ?? current);
-    const nodes = new Map<keyof Guidelines, HTMLElement>();
+    const nodes = new Map<ProseKey, HTMLElement>();
+    const history = emptyPolicyHistory(), holder: Policy = {policy_id: 'preset-draft', name: '', revision: 0, scope: 'project', scope_id: null, active: true, entries: [], guidelines};
     form.append(field('Preset name', name));
-    for (const [key, label] of sections) {const prose = el('div', 'policy-prose editable completion-prose', guidelines[key]); prose.contentEditable = 'plaintext-only'; prose.role = 'textbox'; prose.ariaMultiLine = 'true'; nodes.set(key, prose); form.append(field(label, prose));}
+    for (const [key, label] of sections) {
+      const prose = policyProse(guidelines[key], '', guidelines.prose_marks?.[key]);nodes.set(key, prose);form.append(field(label, prose));
+      bindPolicyText(prose, ['guidelines', key], (text, beforeFocus, afterFocus, group, marks) => {changePolicyFields(holder, history, [{path: ['guidelines', key], after: text}, {path: ['guidelines', 'prose_marks', key], after: marks?.length ? marks : null}], label, {beforeFocus, afterFocus, group});}, () => {}, label);
+    }
+    const travel = (direction: 'undo' | 'redo') => {if (policyComposing() || !movePolicyHistory(holder, history, direction)) return;for (const [key, node] of nodes) {renderText(node, guidelines[key], guidelines.prose_marks?.[key]);if (/[\r\n]$/.test(guidelines[key])) node.append(el('br'));}if (history.focus) restorePolicyFocus(form, history.focus);};
+    form.addEventListener('keydown', event => {if (!(event.metaKey || event.ctrlKey) || event.altKey || event.isComposing || policyComposing()) return;const key = event.key.toLowerCase();if (key === 'z' || key === 'y') {event.preventDefault();event.stopPropagation();travel(key === 'y' || event.shiftKey ? 'redo' : 'undo');}});
+    form.append(button('Undo preset prose', () => travel('undo'), 'quiet'), button('Redo preset prose', () => travel('redo'), 'quiet'));
     const op = operation(), id = preset && !duplicate ? preset.preset_id : operation();
     form.append(button('Save guideline preset', async () => {
+      if (policyComposing()) throw new Error('Finish composing the current text before saving the preset.');
       for (const [key, node] of nodes) guidelines[key] = readText(node);
       await api(`/guideline-presets/${id}`, 'PUT', {operation_id: op, expected_version: preset && !duplicate ? preset.entity_version : 0, name: name.value, guidelines, active: preset?.active ?? true});
       form.close(); await load();
@@ -32,7 +44,7 @@ export async function guidelinePresets(current: Guidelines, apply: (preset: Guid
       card.append(button('Compare and apply preset', () => {
         const preview = dialog('Review guideline preset', true), columns = el('div', 'completion-comparison');
         for (const [heading, value] of [['Current draft', current], [preset.name, preset.guidelines]] as const) {
-          const side = el('section'); side.append(el('h3', '', heading)); for (const [key, label] of sections) side.append(el('h4', '', label), el('div', 'completion-prose', value[key] || 'Empty')); columns.append(side);
+          const side = el('section'); side.append(el('h3', '', heading)); for (const [key, label] of sections) {const prose = el('div', 'completion-prose');renderText(prose, value[key] || 'Empty', value.prose_marks?.[key]);side.append(el('h4', '', label), prose);} columns.append(side);
         }
         preview.append(columns, el('p', 'muted', 'Applying changes only an unapplied policy draft. Translations and human Ready history are not rewritten.'), button('Apply preset to draft', async () => {await apply(preset); preview.close(); modal.close();}, 'primary'));
       }, 'quiet'), button('Edit preset', () => edit(preset), 'quiet'), button('Duplicate preset', () => edit(preset, true), 'quiet'),

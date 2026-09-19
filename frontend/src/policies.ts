@@ -3,7 +3,7 @@ import {guidelinePresets, policyRecoveryHistory, policyImpact, type PolicyImpact
 import {api, ApiError, button, clientId, dialog, el, field, input, notify, operation, report, select} from './client';
 import {importPolicies} from './policy_imports';
 import {policyConflictLabel, policyValue} from './policy_display';
-import {changePolicy, indexPolicyEntries, emptyPolicyHistory, movePolicyHistory, recordPolicy, type PolicyPath, type PolicyFocus, type PolicyAction} from './policy_history';
+import {applyPolicyProseChoice, changePolicyFields, changePolicy, indexPolicyEntries, emptyPolicyHistory, movePolicyHistory, recordPolicy, type PolicyPath, type PolicyFocus, type PolicyAction} from './policy_history';
 import {bindPolicyText, policyProse, restorePolicyFocus} from './policy_text';
 import {PolicyDraftSession, findBackgroundPolicyJournal, policyComposing, savedPolicyHistory, policyContent, policyJournals, retainPolicyJournal, type PolicyDraft, type PolicyJournal, type PolicyDraftSummary} from './policy_drafts';
 import type {Edition, GlossaryEntry, Policy} from './types';
@@ -102,7 +102,15 @@ export class PolicyPane {
     if (this.draft) this.draft.onStatus = status;
     try {localStorage.setItem(this.contextKey, value.policy_id);localStorage.setItem(this.contextKey + ':draft', this.draft?.journal.draft_id ?? '');} catch { /* Durable drafts remain discoverable in the library. */ }
     const change = (path: PolicyPath, after: unknown, label: string, options: Partial<PolicyAction> = {}) => {if (changePolicy(value, history, path, after, label, options)) remember();};
-    const text = (node: HTMLElement, path: PolicyPath, label: string, convert: (text: string) => unknown = value => value) => bindPolicyText(node, path, (content, beforeFocus, afterFocus, group) => change(path, convert(content), label, {beforeFocus, afterFocus, group}), () => void this.draft?.flush().catch(report));
+    const text = (node: HTMLElement, path: PolicyPath, label: string, convert: (text: string) => unknown = value => value) => {
+      const rich = node.classList.contains('policy-prose');
+      const marksPath = path.at(-1) === 'passage' ? [...path.slice(0, -1), 'passage_marks'] : [...path.slice(0, -1), 'prose_marks', path.at(-1)!];
+      bindPolicyText(node, path, (content, beforeFocus, afterFocus, group, marks) => {
+        const options = {beforeFocus, afterFocus, group};
+        if (!rich) change(path, convert(content), label, options);
+        else if (changePolicyFields(value, history, [{path, after: content}, {path: marksPath, after: marks?.length ? marks : null}], label, options)) remember();
+      }, () => void this.draft?.flush().catch(report), rich ? label : undefined);
+    };
     const travel = async (direction: 'undo' | 'redo') => {
       if (this.historyBusy || policyComposing()) return;this.historyBusy = true;
       try {
@@ -124,14 +132,14 @@ export class PolicyPane {
     if (this.mode === 'guidelines') {
       this.content.append(button('Guideline presets', () => guidelinePresets(value.guidelines, async preset => {
         if (!this.root.isConnected || this.current !== value) throw new Error('The policy changed while the preset was open. Review it in the current panel.');
-        const patches = sections.map(([key]) => ({path: ['guidelines', key] as PolicyPath, before: value.guidelines[key], after: preset.guidelines[key]}));
+        const patches = [...sections.map(([key]) => ({path: ['guidelines', key] as PolicyPath, before: value.guidelines[key], after: preset.guidelines[key]})), {path: ['guidelines', 'prose_marks'], before: value.guidelines.prose_marks ?? null, after: preset.guidelines.prose_marks ?? null}];
         recordPolicy(history, {label: 'Apply guideline preset', patches, at: Date.now(), beforeFocus: {path: ['guidelines', 'translation']}, afterFocus: {path: ['guidelines', 'translation']}});
         value.guidelines = structuredClone(preset.guidelines); remember(); await this.draft!.flush();
         const editing = this.draft!;
         await api(`/policy-drafts/${editing.journal.draft_id}/preset-use`, 'POST', {operation_id: operation(), client_id: clientId, expected_sequence: editing.journal.sequence, preset_id: preset.preset_id, preset_revision: preset.entity_version});
         if (this.root.isConnected && this.current === value) await this.edit(undefined, editing);
       }), 'quiet'));
-      for (const [key, label] of sections) {const editor = policyProse(value.guidelines[key], key === 'style' ? 'Define your English or target-language style…' : 'Add instructions…');text(editor, ['guidelines', key], label);this.content.append(field(label, editor));}
+      for (const [key, label] of sections) {const editor = policyProse(value.guidelines[key], key === 'style' ? 'Define your English or target-language style…' : 'Add instructions…', value.guidelines.prose_marks?.[key]);text(editor, ['guidelines', key], label);this.content.append(field(label, editor));}
     } else this.terms(value, change, text, focus);
     const actions = el('div', 'panel-actions');
     actions.append(button('Save policy revision', async () => {
@@ -169,7 +177,7 @@ export class PolicyPane {
     }
   }
   private previewPolicy(root: HTMLElement, policy: Policy) {
-    root.append(el('h3', '', policy.name));for (const [key, label] of sections) root.append(el('h4', '', label), el('div', 'policy-prose', policy.guidelines[key] || 'Empty'));
+    root.append(el('h3', '', policy.name));for (const [key, label] of sections) {root.append(el('h4', '', label));policyValue(root, {text: policy.guidelines[key] || 'Empty', marks: policy.guidelines.prose_marks?.[key] ?? []});}
     let page = 0;const terms = el('div');root.append(terms);const render = () => {terms.replaceChildren();for (const entry of policy.entries.slice(page * 30, (page + 1) * 30)) {const card = el('article', 'history-entry');card.append(el('h4', 'tibetan', entry.headword || 'Unfinished term'));policyValue(card, {...entry, headword: ''});terms.append(card);}const previous = button('Previous draft terms', () => {page--;render();}, 'quiet'), next = button('Next draft terms', () => {page++;render();}, 'quiet');previous.disabled = page === 0;next.disabled = (page + 1) * 30 >= policy.entries.length;terms.append(previous, el('span', 'muted', `${policy.entries.length} terms`), next);};render();
   }
   private async recoveryHistory() {
@@ -217,7 +225,7 @@ export class PolicyPane {
     const preview = await editing.compare();if (!this.root.isConnected || this.draft !== editing) return;
     const modal = dialog('Compare policy changes', true);modal.append(el('p', 'muted', `Saved revision ${preview.current_revision}. Independent field changes are combined. Choose every conflicting field, then review the merged draft before applying it.`));
     const choices: Record<string, string> = {};const list = el('div'), combinedContent = el('div');let page = 0;
-    const renderCombined = () => {const candidate = structuredClone(preview.candidate);for (const c of preview.conflicts) {const chosen = choices[c.conflict_id];if (!chosen) continue;const value = structuredClone(chosen === 'local' ? c.local : c.current);if (c.path[0] === 'guidelines') candidate.guidelines[c.path[1] as keyof Policy['guidelines']] = value as string;else if (c.path[0] === 'entries') {const index = candidate.entries.findIndex(e => e.entry_id === c.path[1]);if (c.path.length === 2) {if (index >= 0) candidate.entries.splice(index, 1);if (value) candidate.entries.push(value as GlossaryEntry);} else if (index >= 0) Object.assign(candidate.entries[index], {[c.path[2]]: value});} else Object.assign(candidate, {[c.path[0]]: value});}const entries = new Map(candidate.entries.map(e => [e.entry_id, e]));candidate.entries = preview.entry_order.flatMap(id => entries.has(id) ? [entries.get(id)!] : []);combinedContent.replaceChildren();this.previewPolicy(combinedContent, candidate);};
+    const renderCombined = () => {const candidate = structuredClone(preview.candidate);for (const c of preview.conflicts) {const chosen = choices[c.conflict_id];if (!chosen) continue;const value = structuredClone(chosen === 'local' ? c.local : c.current);if (c.path.at(-1) === '__prose__') applyPolicyProseChoice(candidate, c.path, value);else if (c.path[0] === 'guidelines') candidate.guidelines[c.path[1] as keyof Policy['guidelines']] = value as string;else if (c.path[0] === 'entries') {const index = candidate.entries.findIndex(e => e.entry_id === c.path[1]);if (c.path.length === 2) {if (index >= 0) candidate.entries.splice(index, 1);if (value) candidate.entries.push(value as GlossaryEntry);} else if (index >= 0) Object.assign(candidate.entries[index], {[c.path[2]]: value});} else Object.assign(candidate, {[c.path[0]]: value});}const entries = new Map(candidate.entries.map(e => [e.entry_id, e]));candidate.entries = preview.entry_order.flatMap(id => entries.has(id) ? [entries.get(id)!] : []);combinedContent.replaceChildren();this.previewPolicy(combinedContent, candidate);};
     const render = () => {
       list.replaceChildren();
       for (const conflict of preview.conflicts.slice(page * 20, (page + 1) * 20)) {
@@ -255,7 +263,7 @@ export class PolicyPane {
         const details = el('details', 'glossary-entry');details.open = !entry.headword || view.open.has(entry.entry_id);details.ontoggle = () => {if (details.isConnected) {if (details.open) view.open.add(entry.entry_id);else view.open.delete(entry.entry_id);}};
         const summary = el('summary');const source = el('span', 'tibetan', entry.headword || 'New term');const target = el('span', '', entry.preferred);summary.append(source, target);details.append(summary);
         for (const [key, label] of [['headword', 'Tibetan term'], ['preferred', 'Preferred translation'], ['language', 'Target language'], ['definition', 'Definition'], ['context', 'Usage context'], ['rationale', 'Rationale'], ['phonetic', 'Phonetic exception']] as const) {
-          const control = ['definition', 'context', 'rationale'].includes(key) ? policyProse(entry[key]) : input(entry[key]);if (key === 'headword') control.classList.add('tibetan');
+          const control = ['definition', 'context', 'rationale'].includes(key) ? policyProse(entry[key], '', entry.prose_marks?.[key as 'definition' | 'context' | 'rationale']) : input(entry[key]);if (key === 'headword') control.classList.add('tibetan');
           text(control, path(key), label);control.addEventListener('input', () => {source.textContent = entry.headword || 'New term';target.textContent = entry.preferred;});control.addEventListener('compositionend', () => {source.textContent = entry.headword || 'New term';target.textContent = entry.preferred;});details.append(field(label, control));
         }
         for (const [key, label] of [['aliases', 'Aliases'], ['allowed', 'Allowed renderings'], ['discouraged', 'Discouraged renderings']] as const) {const control = input(entry[key].join('; '));text(control, path(key), label, content => content.split(';').map(v => v.trim()).filter(Boolean));details.append(field(label, control, 'Separate alternatives with semicolons.'));}
@@ -263,7 +271,7 @@ export class PolicyPane {
         const refs = el('div');const renderRefs = () => {
           refs.replaceChildren();for (const [index, reference] of entry.references.entries()) {
             const group = el('div', 'control-group');for (const [key, label] of [['title', 'Reference title'], ['author', 'Reference author'], ['url', 'Reference URL'], ['locator', 'Reference locator'], ['passage', 'Referenced passage']] as const) {
-              const control = key === 'passage' ? policyProse(reference[key]) : input(reference[key]);text(control, [...path('references'), String(index), key], label);group.append(field(label, control));
+              const control = key === 'passage' ? policyProse(reference[key], '', reference.passage_marks) : input(reference[key]);text(control, [...path('references'), String(index), key], label);group.append(field(label, control));
             }
             group.append(button('Remove reference', () => {change(path('references'), entry.references.filter((_, i) => i !== index), 'Remove reference', {beforeFocus: {path: [...path('references'), String(index), 'title']}, afterFocus: {path: path('references')}});renderRefs();}, 'quiet'));refs.append(group);
           }

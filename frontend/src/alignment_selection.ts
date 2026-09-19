@@ -1,7 +1,7 @@
 import {capture, readText, textPoint} from './text';
 import type {SegmentState, Token} from './types';
 
-export function clearAlignmentHighlight(){CSS.highlights?.delete('kanava-aligned');}
+export function clearAlignmentHighlight(){CSS.highlights?.delete('kanava-aligned');CSS.highlights?.delete('kanava-group');}
 export function highlightAlignment(state:SegmentState,source:HTMLElement,target:HTMLElement,selected:HTMLElement){
   clearAlignmentHighlight();const range=capture(selected);if(!range||range.start===range.end)return;
   const groups=state.draft?(state.draft.alignment_valid?state.draft.alignment:null):state.head?.alignment;

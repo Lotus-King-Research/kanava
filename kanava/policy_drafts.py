@@ -6,6 +6,7 @@ from copy import deepcopy
 from .contracts import PolicyDraft, PolicyDraftContent, PolicyInput
 from .errors import fail
 from .integrity import digest, json_bytes
+from .policy_prose import prose_part, set_prose
 from .storage import identity, now
 
 
@@ -128,7 +129,7 @@ class PolicyDrafts:
             draft, _ = self._load(db, draft_id)
             self._guard(draft, request)
             local = draft.policy.model_dump()
-            blank = {**local, 'name': '', 'entries': [], 'guidelines': {k: '' for k in local['guidelines']}, 'active': True}
+            blank = {**local, 'name': '', 'entries': [], 'guidelines': {k: '' for k in local['guidelines'] if k != 'prose_marks'}, 'active': True}
             base = self.r.document(db, draft.base_policy_ref) if draft.base_policy_ref else blank
             exists = db.execute("SELECT record_id FROM entities WHERE id=? AND kind='policy'", (local['policy_id'],)).fetchone()
             current = self.r.load(db, exists[0], kind='policy') if exists else blank
@@ -146,14 +147,26 @@ class PolicyDrafts:
             candidate = {**local, 'revision': current.get('revision', 0)}
             for key in ('name', 'active'):
                 candidate[key] = merge([key], base[key], local[key], current[key])
-            candidate['guidelines'] = {key: merge(['guidelines', key], base['guidelines'][key], value, current['guidelines'][key]) for key, value in local['guidelines'].items()}
+            candidate['guidelines'] = {}
+            for key in ('translation', 'terminology', 'style', 'context'):
+                parts = [prose_part(value['guidelines'], key) for value in (base, local, current)]
+                if any(part['marks'] for part in parts):
+                    set_prose(candidate['guidelines'], key, merge(['guidelines', key, '__prose__'], *parts))
+                else:
+                    candidate['guidelines'][key] = merge(['guidelines', key], *(part['text'] for part in parts))
             maps = [{e['entry_id']: e for e in value['entries']} for value in (base, local, current)]
             order = list(dict.fromkeys([e['entry_id'] for e in current['entries']] + [e['entry_id'] for e in local['entries']] + list(maps[0])))
             entries = {}
             for eid in order:
                 a, b, c = (items.get(eid) for items in maps)
                 if a is not None and b is not None and c is not None:
-                    entries[eid] = {key: merge(['entries', eid, key], a[key], b[key], c[key]) for key in b}
+                    entry = {key: merge(['entries', eid, key], a.get(key), b[key], c.get(key)) for key in b if key != 'prose_marks'}
+                    for key in ('definition', 'context', 'rationale'):
+                        parts = [prose_part(value, key) for value in (a, b, c)]
+                        if any(part['marks'] for part in parts):
+                            conflicts[:] = [item for item in conflicts if item['path'] != ['entries', eid, key]]
+                            set_prose(entry, key, merge(['entries', eid, key, '__prose__'], *parts))
+                    entries[eid] = entry
                 else:
                     entries[eid] = merge(['entries', eid], a, b, c)
             candidate['entries'] = [entries[eid] for eid in order if entries[eid] is not None]
@@ -187,7 +200,10 @@ class PolicyDrafts:
             entries = {e['entry_id']: e for e in candidate['entries']}
             for conflict in preview['conflicts']:
                 path, chosen = conflict['path'], conflict[request.choices[conflict['conflict_id']]]
-                if path[0] == 'entries':
+                if path[-1] == '__prose__':
+                    container = candidate['guidelines'] if path[0] == 'guidelines' else entries[path[1]]
+                    set_prose(container, path[-2], chosen)
+                elif path[0] == 'entries':
                     if len(path) == 2:
                         entries[path[1]] = chosen
                     else:

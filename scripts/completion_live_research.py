@@ -18,6 +18,7 @@ def main():
     parser.add_argument('--library-copy', type=Path, required=True)
     parser.add_argument('--evidence', type=Path, required=True)
     parser.add_argument('--allow-cli', action='store_true')
+    parser.add_argument('--resume-blocked', action='store_true', help='Explicitly resume the retained blocked check; automatic retries remain disabled.')
     args = parser.parse_args()
     original, copy = args.original.resolve(), args.library_copy.resolve()
     if not args.allow_cli or original == copy or copy.is_relative_to(original) or original.is_relative_to(copy):
@@ -60,7 +61,13 @@ def main():
         prepared = s.research.prepare(project['project_id'], request)
         print('Prepared live action:', action, prepared['request_id'], flush=True)
         if prepared['job_id']:
-            s.pipeline.run_next()
+            status = s.pipeline.detail(prepared['job_id'])
+            if status['job']['state'] == 'blocked' and args.resume_blocked:
+                s.pipeline.control(prepared['job_id'], 'resume')
+                status = s.pipeline.detail(prepared['job_id'])
+                print('Resumed the retained request explicitly:', prepared['request_id'], flush=True)
+            if status['job']['state'] == 'queued':
+                s.pipeline.run_next()
             status = s.pipeline.detail(prepared['job_id'])
             if status['job']['state'] != 'completed':
                 results.append({'action': action, 'state': status['job']['state'], 'error': status['job']['error']})

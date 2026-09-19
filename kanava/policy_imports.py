@@ -102,7 +102,7 @@ class PolicyImports:
                 if word not in {'true', 'false', 'yes', 'no', '1', '0'}:
                     raise ValueError(f'{field} must be true/false, yes/no or 1/0.')
                 value = word in {'true', 'yes', '1'}
-            elif field == 'references' and isinstance(value, str):
+            elif field in {'references', 'prose_marks'} and isinstance(value, str):
                 value = json.loads(value)
             if field.startswith('reference_'):
                 reference[field.removeprefix('reference_')] = value

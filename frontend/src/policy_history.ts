@@ -42,14 +42,17 @@ function assign(policy: Policy, patch: PolicyPatch, value: unknown) {
   }
   let node: any = policy;let keys = path;
   if (keys[0] === 'entries') {node = indexPolicyEntries(policy).get(keys[1]);keys = keys.slice(2);}
-  for (const key of keys.slice(0, -1)) node = node[key];node[keys.at(-1)!] = structuredClone(value);
+  for (const key of keys.slice(0, -1)) node = node[key] ??= {};
+  const last = keys.at(-1)!;
+  if (value === null && (path.includes('prose_marks') || last === 'passage_marks')) delete node[last];
+  else node[last] = structuredClone(value);
 }
 export function recordPolicy(history: PolicyHistory, action: PolicyAction) {
   action.patches = action.patches.filter(p => !equal(p.before, p.after));if (!action.patches.length) return false;
   const last = history.undo.at(-1);
-  if (action.group && last?.group === action.group && action.at - last.at < 800 && !history.redo.length && last.patches.length === 1 && action.patches.length === 1 && equal(last.patches[0].path, action.patches[0].path) && equal(last.patches[0].after, action.patches[0].before)) {
-    last.patches[0].after = structuredClone(action.patches[0].after);last.afterFocus = action.afterFocus;last.at = action.at;
-    if (equal(last.patches[0].before, last.patches[0].after)) history.undo.pop();
+  if (action.group && last?.group === action.group && action.at - last.at < 800 && !history.redo.length && last.patches.length === action.patches.length && last.patches.every((p, i) => equal(p.path, action.patches[i].path) && equal(p.after, action.patches[i].before))) {
+    last.patches.forEach((p, i) => {p.after = structuredClone(action.patches[i].after);});last.afterFocus = action.afterFocus;last.at = action.at;
+    if (last.patches.every(p => equal(p.before, p.after))) history.undo.pop();
   } else history.undo.push(structuredClone(action));
   history.redo = [];delete history.focus;return true;
 }
@@ -57,6 +60,13 @@ export function changePolicy(policy: Policy, history: PolicyHistory, path: Polic
   const patch = {path, before: structuredClone(policyAt(policy, path)), after: structuredClone(after), index: path[0] === 'entries' && path.length === 2 ? policy.entries.length : undefined};
   if (equal(patch.before, patch.after)) return false;
   recordPolicy(history, {label, patches: [patch], at: Date.now(), ...options});assign(policy, patch, after);return true;
+}
+export function changePolicyFields(policy: Policy, history: PolicyHistory, fields: {path: PolicyPath; after: unknown}[], label: string, options: Partial<PolicyAction> = {}) {
+  const patches = fields.map(({path, after}) => ({path, before: structuredClone(policyAt(policy, path)), after: structuredClone(after)}));
+  const action = {label, patches, at: Date.now(), ...options};
+  if (!recordPolicy(history, action)) return false;
+  for (const patch of action.patches) assign(policy, patch, patch.after);
+  return true;
 }
 export function movePolicyHistory(policy: Policy, history: PolicyHistory, direction: 'undo' | 'redo') {
   const from = history[direction], action = from.at(-1);if (!action) return false;
@@ -71,7 +81,19 @@ export function mergedPolicyPatches(before: Policy, after: Policy): PolicyPatch[
   const patches: PolicyPatch[] = [];const add = (path: PolicyPath, a: unknown, b: unknown, index?: number) => {if (!equal(a, b)) patches.push({path, before: structuredClone(a), after: structuredClone(b), index});};
   for (const key of ['name', 'scope', 'scope_id', 'active'] as const) add([key], before[key], after[key]);
   for (const key of ['translation', 'terminology', 'style', 'context'] as const) add(['guidelines', key], before.guidelines[key], after.guidelines[key]);
+  add(['guidelines', 'prose_marks'], before.guidelines.prose_marks ?? null, after.guidelines.prose_marks ?? null);
   const old = new Map(before.entries.map((e, i) => [e.entry_id, {entry: e, index: i}]));
   for (const [index, entry] of after.entries.entries()) {add(['entries', entry.entry_id], old.get(entry.entry_id)?.entry ?? null, entry, index);old.delete(entry.entry_id);}
   for (const {entry, index} of old.values()) add(['entries', entry.entry_id], entry, null, index);return patches;
+}
+
+export function applyPolicyProseChoice(policy: Policy, path: PolicyPath, chosen: any) {
+  const container: any = path[0] === 'guidelines' ? policy.guidelines : policy.entries.find(entry => entry.entry_id === path[1]);
+  if (!container) throw new Error('The prose field no longer exists in this comparison.');
+  const field = path.at(-2)!;
+  container[field] = chosen.text;
+  const marks = container.prose_marks ??= {};
+  if (chosen.marks.length) marks[field] = structuredClone(chosen.marks);
+  else delete marks[field];
+  if (!Object.keys(marks).length) delete container.prose_marks;
 }
