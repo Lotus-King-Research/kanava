@@ -62,7 +62,12 @@ export async function loadWorkspace(projectId: string, libraryId: string): Promi
 export function updateWorkspace(projectId: string, patch: Partial<WorkspacePreferences>) {
   const state = states.get(projectId); if (!state) return;
   state.preferences = {...state.preferences, ...patch}; state.dirty = !equal(state.preferences, state.base);
-  if (!state.dirty) return; retain(state); clearTimeout(state.timer);
+  clearTimeout(state.timer);
+  if (!state.dirty) {
+    if (state.flight) retain(state); else localStorage.removeItem(state.key);
+    return;
+  }
+  retain(state);
   state.timer = setTimeout(() => void saveWorkspace(projectId).catch(error => notify(error instanceof Error ? error.message : 'Workspace save failed.', true)), 350);
 }
 async function saveWorkspace(projectId: string): Promise<void> {

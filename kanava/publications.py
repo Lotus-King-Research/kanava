@@ -17,6 +17,7 @@ from .contracts import (
     PublicationRequest,
     PublicationSnapshot,
     PublicationUnit,
+    Reference,
     SourceEdition,
     ValidationRecord,
 )
@@ -173,7 +174,16 @@ class Publications:
                 anchor_text = unit.source_text if annotation['anchor_side'] == 'source' else unit.target_text
                 if anchor_text is None or digest(anchor_text) != annotation['anchor_text_sha256']:
                     status = 'unresolved'
-            values.append(PublicationAnnotation(annotation_id=annotation['annotation_id'],
+            bibliography = []
+            ids, refs = annotation.get('reference_ids', []), annotation.get('reference_refs', [])
+            if len(ids) != len(refs):
+                fail('ARTIFACT_MISSING', 'An included note lacks its pinned bibliography dependencies.')
+            for reference_id, reference_ref in zip(ids, refs, strict=True):
+                retained = self.r.document(db, reference_ref)
+                if retained.get('project_id') != project_id or retained.get('reference_id') != reference_id:
+                    fail('TARGET_MISMATCH', 'The included bibliography does not match its retained identity.')
+                bibliography.append(Reference.model_validate(retained['reference']))
+            values.append(PublicationAnnotation(bibliography=bibliography, annotation_id=annotation['annotation_id'],
                           annotation_ref=self.entity_ref(db, annotation['annotation_id']), segment_id=annotation['segment_id'],
                           anchor_status=status, data={k: v for k, v in annotation.items() if k != 'entity_version'}))
         return sorted(values, key=lambda a: (a.segment_id or 0, a.annotation_id))

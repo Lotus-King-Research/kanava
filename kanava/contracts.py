@@ -1098,6 +1098,7 @@ class PublicationAnnotation(Model):
     segment_id: Positive | None
     anchor_status: Literal['attached', 'project', 'unresolved']
     data: dict
+    bibliography: list[Reference] = Field(default_factory=list, exclude_if=lambda value: not value)
 
 
 class PublicationFont(Model):

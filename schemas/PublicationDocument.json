@@ -115,6 +115,13 @@
           "additionalProperties": true,
           "title": "Data",
           "type": "object"
+        },
+        "bibliography": {
+          "items": {
+            "$ref": "#/$defs/Reference"
+          },
+          "title": "Bibliography",
+          "type": "array"
         }
       },
       "required": [
@@ -341,6 +348,47 @@
         "diagnostics"
       ],
       "title": "PublicationUnit",
+      "type": "object"
+    },
+    "Reference": {
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "author": {
+          "default": "",
+          "title": "Author",
+          "type": "string"
+        },
+        "url": {
+          "default": "",
+          "title": "Url",
+          "type": "string"
+        },
+        "locator": {
+          "default": "",
+          "title": "Locator",
+          "type": "string"
+        },
+        "passage": {
+          "default": "",
+          "title": "Passage",
+          "type": "string"
+        },
+        "passage_marks": {
+          "items": {
+            "$ref": "#/$defs/Mark"
+          },
+          "title": "Passage Marks",
+          "type": "array"
+        }
+      },
+      "required": [
+        "title"
+      ],
+      "title": "Reference",
       "type": "object"
     }
   },

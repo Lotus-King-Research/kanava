@@ -27,6 +27,8 @@ def note_text(annotation):
     reference = data.get("reference")
     if reference:
         parts.extend(reference.get(key, "") for key in ["author", "title", "locator", "passage", "url"])
+    for reference in annotation.bibliography:
+        parts.extend(getattr(reference, key) for key in ['author', 'title', 'locator', 'passage', 'url'])
     parts.extend(data.get(key, "") for key in ["original_marker", "lemma", "raw_apparatus"])
     parts.extend(
         f"{v['witness']}: {v['reading']}" + (f" ({v['locator']})" if v.get("locator") else "")

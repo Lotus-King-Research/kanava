@@ -1,9 +1,10 @@
-import {api, button, clientId, dialog, el, field, input, notify, operation, report, select} from './client';
+import {api, ApiError, button, clientId, dialog, el, field, input, notify, operation, report, select} from './client';
 import {readText} from './text';
 import type {SourceDraftState} from './source_editor';
+import type {Mark} from './types';
 import './completion.css';
 
-export interface Citation {title: string; author: string; url: string; locator: string; passage: string}
+export interface Citation {title: string; author: string; url: string; locator: string; passage: string; passage_marks?: Mark[]}
 export interface Reading {witness: string; witness_id?: string | null; reading: string; locator: string}
 export interface NoteInput {
   type: 'research' | 'editorial' | 'pedurma'; body: string; anchor_side: 'source' | 'target';
@@ -119,16 +120,16 @@ export class EditorialPane {
     card.append(actions, el('small', 'muted', `Note revision ${note.entity_version} · ${note.actor ?? 'retained local author'} · ${new Date(note.updated_at).toLocaleString()}`));
     return card;
   }
-  private save(id: string, version: number, value: NoteInput, op = operation()) {
+  private save(id: string, version: number, value: NoteInput, op: string = operation()) {
     return api<Note>(`/projects/${this.host.projectId}/annotations/${id}`, 'PUT', {operation_id: op, expected_revision: version, annotation: value});
   }
   private async edit(note?: Note, parent?: Note) {
     const anchor = note ? {} : parent ? noteInput(parent) : await this.host.anchor();
     let draft = noteInput(note ?? {...empty(), ...anchor, ...(parent ? {body: '', parent_annotation_id: parent.annotation_id} : {})});
     const modal = dialog(note ? 'Edit annotation' : parent ? 'Reply to annotation' : 'New annotation', true);
-    const id = note?.annotation_id ?? operation(), version = note?.entity_version ?? 0;
-    const journalKey = `kanava-note:${this.host.libraryId}:${this.host.projectId}:${note?.annotation_id ?? 'new'}`;
-    let op = operation(), pendingValue = '';
+    let id = note?.annotation_id ?? operation(), version = note?.entity_version ?? 0;
+    let journalKey = `kanava-note:${this.host.libraryId}:${this.host.projectId}:${note?.annotation_id ?? 'new'}`;
+    let pending: {op: string; version: number; value: NoteInput} | null = null;
     const type = select(['research', 'editorial', 'pedurma'].map(value => ({value, label: value === 'research' ? 'Research reference / note' : value === 'editorial' ? 'Editorial comment' : 'Pedurma apparatus'})), draft.type);
     type.disabled = !!parent;
     const body = prose(draft.body, 'Note text'), tags = input(draft.tags.join(', '));
@@ -140,7 +141,7 @@ export class EditorialPane {
       ...(scope.value === 'project' && !note && !parent ? {anchor_side: 'source' as const, text_version_id: null, segment_id: null, translation_edition_id: null, revision: null, draft_sequence: null, start: null, end: null, anchor_text: ''} : {}),
       lemma: type.value === 'pedurma' ? lemma.value : '', original_marker: type.value === 'pedurma' ? marker.value : '',
       raw_apparatus: type.value === 'pedurma' ? readText(raw) : '', variants: type.value === 'pedurma' ? draft.variants : []});
-    const journal = () => { try { localStorage.setItem(journalKey, JSON.stringify({base: version, value: collect()})); } catch { notify('The local note recovery copy could not be saved.', true); } };
+    const journal = () => { try { localStorage.setItem(journalKey, JSON.stringify({id, base: version, value: collect(), pending})); } catch { notify('The local note recovery copy could not be saved.', true); } };
     const renderVariants = () => {
       variants.replaceChildren();
       for (const [index, v] of draft.variants.entries()) {
@@ -163,10 +164,21 @@ export class EditorialPane {
     const renderReferences = () => { references.replaceChildren(); for (const rid of draft.reference_ids) references.append(el('p', 'muted', rid), button('Remove reference', () => { draft.reference_ids = draft.reference_ids.filter(x => x !== rid); renderReferences(); journal(); }, 'quiet')); };
     renderReferences();
     const save = button('Save note', async () => {
-      const value = collect(), encoded = JSON.stringify(value); if (encoded !== pendingValue) { op = operation(); pendingValue = encoded; }
-      save.disabled = true;
-      try { await this.save(id, version, value, op); localStorage.removeItem(journalKey); modal.close(); if (this.root.isConnected) await this.mount(); }
-      finally { save.disabled = false; }
+      pending ??= {op: operation(), version, value: structuredClone(collect())};
+      const sent = pending; journal(); save.disabled = true; scope.disabled = true;
+      try {
+        const saved = await this.save(id, sent.version, sent.value, sent.op);
+        version = saved.entity_version; pending = null;
+        const oldKey = journalKey; journalKey = `kanava-note:${this.host.libraryId}:${this.host.projectId}:${id}`;
+        if (oldKey !== journalKey) localStorage.removeItem(oldKey);
+        if (JSON.stringify(collect()) !== JSON.stringify(sent.value)) {
+          journal(); notify('Note revision saved. Newer edits remain in this draft; save again to checkpoint them.');
+        } else {localStorage.removeItem(journalKey); modal.close();}
+        if (this.root.isConnected && !modal.isConnected) await this.mount();
+      } catch (error) {
+        if (error instanceof ApiError && error.status >= 400 && error.status < 500) {pending = null; journal();}
+        throw error;
+      } finally {save.disabled = false; scope.disabled = version > 0 || !!parent;}
     }, 'primary');
     modal.append(field('Note type', type), field('Anchor scope', scope), el('blockquote', '', draft.anchor_text || 'No selected range; the note uses the captured passage or project scope.'),
       field('Note body', body), field('Tags, comma separated', tags), apparatus, references,
@@ -174,10 +186,10 @@ export class EditorialPane {
       el('p', 'muted', 'Unsubmitted text is journaled in this browser. Save note records an immutable library revision.'), save);
     modal.addEventListener('input', journal);
     try {
-      const recovered = JSON.parse(localStorage.getItem(journalKey) ?? 'null') as {base: number; value: NoteInput} | null;
+      const recovered = JSON.parse(localStorage.getItem(journalKey) ?? 'null') as {id?: string; base: number; value: NoteInput; pending?: {op: string; version: number; value: NoteInput} | null} | null;
       if (recovered) modal.append(button('Review recovered note draft', () => {
         const compare = dialog('Recovered note draft', true); compare.append(el('p', 'muted', `Recovery base ${recovered.base}; current note ${version}. Review differences before saving.`), el('div', 'completion-prose', recovered.value.body),
-          button('Use recovered note content', () => { draft = {...noteInput(recovered.value), ...Object.fromEntries(['anchor_side','draft_sequence','text_version_id','segment_id','translation_edition_id','revision','start','end','anchor_text'].map(key => [key, (note ?? anchor)[key as keyof typeof anchor]]).filter(([,v]) => v !== undefined))}; body.textContent = draft.body; tags.value = draft.tags.join(', '); lemma.value = draft.lemma; marker.value = draft.original_marker; raw.textContent = draft.raw_apparatus; type.value = draft.type; apparatus.hidden = draft.type !== 'pedurma'; renderVariants(); renderReferences(); journal(); compare.close(); }, 'primary'));
+          button('Use recovered note content', () => { if (recovered.pending && recovered.id && (!note || recovered.id === note.annotation_id)) {id = recovered.id; pending = recovered.pending;} draft = {...noteInput(recovered.value), ...Object.fromEntries(['anchor_side','draft_sequence','text_version_id','segment_id','translation_edition_id','revision','start','end','anchor_text'].map(key => [key, (note ?? anchor)[key as keyof typeof anchor]]).filter(([,v]) => v !== undefined))}; body.textContent = draft.body; tags.value = draft.tags.join(', '); lemma.value = draft.lemma; marker.value = draft.original_marker; raw.textContent = draft.raw_apparatus; type.value = draft.type; apparatus.hidden = draft.type !== 'pedurma'; renderVariants(); renderReferences(); journal(); compare.close(); }, 'primary'));
       }, 'recovery'));
     } catch { notify('The local note recovery journal is unreadable; it was not applied.', true); }
     body.focus();
@@ -220,7 +232,7 @@ export class EditorialPane {
       else form.append(button('Choose witness bibliography reference', () => this.pickResource('bibliography', selected => { referenceId = selected.reference_id!; notify('Reference selected: ' + selected.reference!.title); }), 'quiet'));
       form.append(field(kind === 'bibliography' ? 'Exact supplied passage' : 'Description', passage), button('Save resource', async () => {
         const base = {operation_id: operation(), expected_version: item?.entity_version ?? 0, active: item?.active ?? true};
-        if (kind === 'bibliography') await api(`/projects/${this.host.projectId}/bibliography/${rid ?? wid}`, 'PUT', {...base, reference: {title: title.value, author: author.value, url: url.value, locator: locator.value, passage: readText(passage)}});
+        if (kind === 'bibliography') await api(`/projects/${this.host.projectId}/bibliography/${rid ?? wid}`, 'PUT', {...base, reference: {title: title.value, author: author.value, url: url.value, locator: locator.value, passage: readText(passage), passage_marks: readText(passage) === item?.reference?.passage ? item.reference.passage_marks ?? [] : []}});
         else await api(`/projects/${this.host.projectId}/witnesses/${wid}`, 'PUT', {...base, siglum: title.value, description: readText(passage), reference_id: referenceId});
         form.close(); await load();
       }, 'primary'));

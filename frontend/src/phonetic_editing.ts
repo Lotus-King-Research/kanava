@@ -1,32 +1,40 @@
-import {api, button, clientId, dialog, el, field, input, operation, report} from './client';
+import {api, ApiError, button, clientId, dialog, el, field, input, operation, report} from './client';
 import {readText} from './text';
 import type {Phonetic} from './types';
 interface Draft {draft_id: string; base_revision: number; text: string; reason: string; state: string; entity_version: number; client_id: string; text_version_id: string}
 interface State {current: Phonetic | null; draft: Draft | null; version: number; recoverable: {id: string; version: number; client_id: string; base_revision: number}[]; next_before: number | null; candidate_next_before: number | null; candidates: (Phonetic & {candidate_id: string})[]}
 interface EditValue {text: string; reason: string}
+interface AcceptAttempt {operation_id: string; client_id: string; text_version_id: string; expected_version: number}
 interface Attempt extends EditValue {operation_id: string; client_id: string; text_version_id: string; expected_version: number; base_revision: number}
 const sessions = new Map<string, PhoneticSession>();
 export const phoneticComposing = () => [...sessions.values()].some(s => s.composing);
-export const pendingPhonetics = () => [...sessions.values()].some(s => s.dirty || s.attempt || s.flight);
+export const pendingPhonetics = () => [...sessions.values()].some(s => s.dirty || s.attempt || s.flight || s.headFlight || s.acceptance);
 export async function flushPhonetics() {await Promise.all([...sessions.values()].map(s => s.flush()));}
 
 class PhoneticSession {
   version: number; base: number; text: string; reason: string; composing = false; dirty = false;
+  active: boolean; recovery?: Promise<void>; headFlight?: Promise<void>; acceptance: AcceptAttempt | null = null;
   attempt: Attempt | null = null; flight?: Promise<void>; timer?: ReturnType<typeof setTimeout>;
   changed = () => {}; history: EditValue[]; cursor = 0; saved: EditValue;
   constructor(readonly path: string, readonly versionId: string, readonly key: string, state: State) {
     this.version = state.version; const draft = state.draft?.state === 'active' ? state.draft : null;
+    this.active = !!draft;
     this.base = draft?.base_revision ?? state.current!.revision;
     this.text = draft?.text ?? state.current!.output_text; this.reason = draft?.reason ?? '';
     this.saved = {text: this.text, reason: this.reason}; this.history = [this.saved];
   }
   retain() {
     localStorage.setItem(this.key, JSON.stringify({text: this.text, reason: this.reason, version: this.version,
-      base: this.base, dirty: this.dirty, attempt: this.attempt, history: this.history, cursor: this.cursor}));
+      base: this.base, dirty: this.dirty, attempt: this.attempt, acceptance: this.acceptance, history: this.history, cursor: this.cursor}));
   }
   async recoverJournal() {
     const raw = localStorage.getItem(this.key); if (!raw) return;
-    const local = JSON.parse(raw) as {text: string; reason: string; version: number; base: number; dirty: boolean; attempt: Attempt | null; history: EditValue[]; cursor: number};
+    const local = JSON.parse(raw) as {text: string; reason: string; version: number; base: number; dirty: boolean; attempt: Attempt | null; acceptance?: AcceptAttempt | null; history: EditValue[]; cursor: number};
+    if (local.acceptance) {
+      Object.assign(this, {text: local.text, reason: local.reason, dirty: local.dirty, attempt: local.attempt,
+        acceptance: local.acceptance, version: local.version, base: local.base, history: local.history, cursor: local.cursor});
+      await this.accept(); return;
+    }
     if (local.base === this.base && (local.version === this.version || local.attempt?.expected_version === this.version - 1)) {
       if (!local.dirty && !local.attempt && (local.text !== this.text || local.reason !== this.reason)) return;
       Object.assign(this, {text: local.text, reason: local.reason, dirty: local.dirty, attempt: local.attempt, history: local.history, cursor: local.cursor});
@@ -62,9 +70,45 @@ class PhoneticSession {
     const next = this.cursor + direction; if (next < 0 || next >= this.history.length) return;
     this.cursor = next; this.edit(this.history[next], false); this.changed();
   }
+  reconcile(state: State) {
+    if (!state.current || this.dirty || this.attempt || this.flight || this.headFlight || this.acceptance || state.draft?.state === 'active') return;
+    if (this.base === state.current.revision && this.version === state.version) return;
+    this.base = state.current.revision; this.version = state.version; this.active = false;
+    this.text = state.current.output_text; this.reason = ''; this.saved = {text: this.text, reason: this.reason};
+    this.history = [this.saved]; this.cursor = 0; this.retain();
+  }
+  async accept(): Promise<void> {
+    if (this.headFlight) return this.headFlight;
+    this.headFlight = (async () => {
+      if (!this.acceptance) {
+        await this.flushDraft();
+        if (!this.active) {this.dirty = true; this.retain(); await this.flushDraft();}
+        this.acceptance = {operation_id: operation(), text_version_id: this.versionId, client_id: clientId, expected_version: this.version};
+        this.retain();
+      }
+      const result = await api<{revision: Phonetic; draft: Draft}>(this.path + '/draft/accept', 'POST', this.acceptance);
+      this.acceptance = null;
+      this.version = result.draft.entity_version; this.base = result.revision.revision; this.active = false;
+      this.saved = {text: result.draft.text, reason: result.draft.reason};
+      // Typing during acceptance belongs to a later draft, not the accepted checkpoint.
+      this.dirty = this.text !== this.saved.text || this.reason !== this.saved.reason;
+      this.retain(); this.changed();
+    })();
+    try {await this.headFlight;} catch (error) {
+      if (error instanceof ApiError && error.status >= 400 && error.status < 500) {this.acceptance = null; this.retain();}
+      throw error;
+    } finally {this.headFlight = undefined; this.changed();}
+    if (!this.composing) await this.flushDraft();
+  }
   async flush(): Promise<void> {
+    if (this.recovery) await this.recovery;
+    if (this.headFlight) await this.headFlight;
+    if (this.acceptance) return this.accept();
+    return this.flushDraft();
+  }
+  private async flushDraft(): Promise<void> {
     clearTimeout(this.timer); if (this.composing) throw new Error('Finish phonetic composition before navigating.');
-    if (this.flight) {await this.flight; if (this.dirty || this.attempt) await this.flush(); return;}
+    if (this.flight) {await this.flight; if (this.dirty || this.attempt) await this.flushDraft(); return;}
     if (!this.dirty && !this.attempt) return;
     this.flight = (async () => {
       while (this.dirty || this.attempt) {
@@ -72,7 +116,7 @@ class PhoneticSession {
           expected_version: this.version, base_revision: this.base, text: this.text, reason: this.reason};
         this.retain(); const sent = this.attempt;
         const saved = await api<Draft>(this.path + '/draft', 'PUT', sent);
-        this.version = saved.entity_version; this.base = saved.base_revision; this.saved = {text: saved.text, reason: saved.reason};
+        this.active = true; this.version = saved.entity_version; this.base = saved.base_revision; this.saved = {text: saved.text, reason: saved.reason};
         this.attempt = null; this.dirty = this.text !== saved.text || this.reason !== saved.reason; this.retain(); this.changed();
       }
     })();
@@ -89,14 +133,22 @@ export async function phoneticEditor(root: HTMLElement, libraryId: string, sourc
     root.replaceChildren(el('p', 'muted', 'KVP phonetics are not generated for this exact source passage.'), button('Generate KVP phonetics', async () => {await api(path + '/generate', 'POST', {}); await phoneticEditor(root, libraryId, sourceId, versionId, segment, refreshed);}, 'primary')); return;
   }
   let session = sessions.get(key);
-  if (!session) {session = new PhoneticSession(path, versionId, key, state); await session.recoverJournal(); sessions.set(key, session);}
+  if (!session) {
+    session = new PhoneticSession(path, versionId, key, state); sessions.set(key, session);
+    const created = session;
+    created.recovery = created.recoverJournal().catch(error => {
+      if (sessions.get(key) === created) sessions.delete(key); throw error;
+    }).finally(() => {created.recovery = undefined;});
+  }
+  if (session.recovery) await session.recovery;
   if (!root.isConnected) return;
+  session.reconcile(state);
   const edit = session;
   const text = el('div', 'phonetics editable completion-prose', edit.text); text.contentEditable = 'plaintext-only'; text.role = 'textbox'; text.ariaMultiLine = 'true';
   const reason = input(edit.reason), status = el('p', 'phonetic-save-status muted'), actions = el('div', 'panel-actions');
   const undo = button('Undo phonetic edit', () => {edit.move(-1); text.textContent = edit.text; reason.value = edit.reason;}, 'quiet');
   const redo = button('Redo phonetic edit', () => {edit.move(1); text.textContent = edit.text; reason.value = edit.reason;}, 'quiet');
-  edit.changed = () => {if (!root.isConnected) return; status.textContent = edit.flight ? 'Saving phonetic draft…' : edit.dirty || edit.attempt ? 'Phonetic draft needs saving' : 'Phonetic draft saved'; undo.disabled = edit.cursor === 0; redo.disabled = edit.cursor === edit.history.length - 1;};
+  edit.changed = () => {if (!root.isConnected) return; status.textContent = edit.flight || edit.headFlight ? 'Saving phonetic draft…' : edit.dirty || edit.attempt || edit.acceptance ? 'Phonetic draft needs saving' : 'Phonetic draft saved'; undo.disabled = edit.cursor === 0; redo.disabled = edit.cursor === edit.history.length - 1;};
   const changed = () => edit.edit({text: readText(text), reason: reason.value});
   text.oninput = () => {if (!edit.composing) changed();}; reason.oninput = changed;
   text.addEventListener('compositionstart', () => {edit.composing = true; clearTimeout(edit.timer);});
@@ -106,10 +158,7 @@ export async function phoneticEditor(root: HTMLElement, libraryId: string, sourc
   text.onkeydown = event => {if ((event.metaKey || event.ctrlKey) && ['z', 'y'].includes(event.key.toLowerCase()) && !event.isComposing) {event.preventDefault(); event.stopPropagation(); move(event.key.toLowerCase() === 'y' || event.shiftKey ? 1 : -1);}};
   text.onbeforeinput = event => {if (event.inputType === 'historyUndo' || event.inputType === 'historyRedo') {event.preventDefault(); event.stopPropagation(); move(event.inputType === 'historyUndo' ? -1 : 1);}};
   actions.append(undo, redo, button('Retry phonetic draft save', () => edit.flush(), 'quiet'), button('Accept phonetic correction', async () => {
-    if (!edit.dirty && !edit.attempt && state.draft?.state !== 'active') {edit.dirty = true; edit.retain();}
-    await edit.flush();
-    const result = await api<{revision: Phonetic; draft: Draft}>(path + '/draft/accept', 'POST', {operation_id: operation(), text_version_id: versionId, client_id: clientId, expected_version: edit.version});
-    edit.version = result.draft.entity_version; edit.base = result.revision.revision; edit.dirty = false; edit.attempt = null; edit.retain();
+    await edit.accept();
     await refreshed(); if (root.isConnected) await phoneticEditor(root, libraryId, sourceId, versionId, segment, refreshed);
   }, 'primary'));
   root.replaceChildren(el('p', 'muted', `KVP revision ${state.current.revision} · ${state.current.origin}. Editing saves a draft; acceptance appends an immutable phonetic correction, never a translation Ready mark.`),

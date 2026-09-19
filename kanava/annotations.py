@@ -33,6 +33,10 @@ class Annotations:
                 fail('TARGET_MISMATCH', 'The annotation belongs to another project.')
             if old_version != request.expected_revision:
                 fail('REVISION_CONFLICT', 'This note changed in another window.', 409)
+        if old and old['type'] != a.type and db.execute(
+                "SELECT 1 FROM entities WHERE kind='annotation' AND json_extract(data,'$.parent_annotation_id')=? LIMIT 1",
+                (annotation_id,)).fetchone():
+            fail('ANNOTATION_TYPE_CONFLICT', 'A note with replies cannot change type. Keep the reply thread intact.', 409)
         if not (a.body.strip() or a.raw_apparatus.strip() or a.variants or a.reference or a.reference_ids):
             fail('SCHEMA_INVALID', 'A note needs content, a reference, or a variant reading.')
         if a.type != 'pedurma' and (a.variants or a.lemma or a.original_marker or a.raw_apparatus):
@@ -125,6 +129,8 @@ class Annotations:
                 draft = self.w.draft(db, a.translation_edition_id, a.segment_id)
                 if draft is None or draft['sequence'] != a.draft_sequence:
                     fail('DRAFT_CONFLICT', 'The translation changed before this annotation was saved.', 409)
+                if a.revision is not None and a.revision != draft['base_revision']:
+                    fail('TARGET_MISMATCH', 'The annotation revision does not match its captured draft base.')
                 text, anchor_ref = draft['text'], self.r.artifact(db, draft)
             else:
                 row = db.execute('SELECT id FROM revisions WHERE edition_id=? AND segment_id=? AND revision=?',

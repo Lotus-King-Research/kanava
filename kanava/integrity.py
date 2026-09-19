@@ -45,7 +45,10 @@ def digest(data: bytes | str) -> str:
 def json_bytes(value: BaseModel | dict | list) -> bytes:
     if isinstance(value, BaseModel):
         value = value.model_dump(mode="json")
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    try:
+        return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    except UnicodeError:
+        fail("SOURCE_INVALID_UTF8", "Structured text contains an isolated surrogate and cannot be retained as UTF-8.")
 
 
 @lru_cache(maxsize=1)

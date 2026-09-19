@@ -163,8 +163,8 @@ class Memory:
 
     def search_in(self, db, query, *, approximate=False, language=None, edition_id=None, policy=None, limit=30, offset=0):
         query = query.strip().casefold()
-        if not query or len(query) > 1000:
-            fail('SCHEMA_INVALID', 'Search needs between 1 and 1,000 characters.')
+        if not query or len(query) > 1000 or '\x00' in query:
+            fail('SCHEMA_INVALID', 'Search needs 1–1,000 characters without NUL.')
         self.sync(db)
         clauses, args = [], []
         if len(query) >= 3:
