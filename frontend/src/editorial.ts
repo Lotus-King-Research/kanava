@@ -128,7 +128,8 @@ export class EditorialPane {
     let draft = noteInput(note ?? {...empty(), ...anchor, ...(parent ? {body: '', parent_annotation_id: parent.annotation_id} : {})});
     const modal = dialog(note ? 'Edit annotation' : parent ? 'Reply to annotation' : 'New annotation', true);
     let id = note?.annotation_id ?? operation(), version = note?.entity_version ?? 0;
-    let journalKey = `kanava-note:${this.host.libraryId}:${this.host.projectId}:${note?.annotation_id ?? 'new'}`;
+    const legacyKey = `kanava-note:${this.host.libraryId}:${this.host.projectId}:${note?.annotation_id ?? 'new'}`;
+    let journalKey = `${legacyKey}:${clientId}`, recoveredLegacy: string | null = null;
     let pending: {op: string; version: number; value: NoteInput} | null = null;
     const type = select(['research', 'editorial', 'pedurma'].map(value => ({value, label: value === 'research' ? 'Research reference / note' : value === 'editorial' ? 'Editorial comment' : 'Pedurma apparatus'})), draft.type);
     type.disabled = !!parent;
@@ -169,12 +170,14 @@ export class EditorialPane {
       try {
         const saved = await this.save(id, sent.version, sent.value, sent.op);
         version = saved.entity_version; pending = null;
-        const oldKey = journalKey; journalKey = `kanava-note:${this.host.libraryId}:${this.host.projectId}:${id}`;
+        if (recoveredLegacy !== null && localStorage.getItem(legacyKey) === recoveredLegacy) localStorage.removeItem(legacyKey);
+        recoveredLegacy = null;
+        const oldKey = journalKey; journalKey = `kanava-note:${this.host.libraryId}:${this.host.projectId}:${id}:${clientId}`;
         if (oldKey !== journalKey) localStorage.removeItem(oldKey);
         if (JSON.stringify(collect()) !== JSON.stringify(sent.value)) {
           journal(); notify('Note revision saved. Newer edits remain in this draft; save again to checkpoint them.');
         } else {localStorage.removeItem(journalKey); modal.close();}
-        if (this.root.isConnected && !modal.isConnected) await this.mount();
+        if (this.root.isConnected && !modal.open) await this.mount();
       } catch (error) {
         if (error instanceof ApiError && error.status >= 400 && error.status < 500) {pending = null; journal();}
         throw error;
@@ -186,10 +189,11 @@ export class EditorialPane {
       el('p', 'muted', 'Unsubmitted text is journaled in this browser. Save note records an immutable library revision.'), save);
     modal.addEventListener('input', journal);
     try {
-      const recovered = JSON.parse(localStorage.getItem(journalKey) ?? 'null') as {id?: string; base: number; value: NoteInput; pending?: {op: string; version: number; value: NoteInput} | null} | null;
+      const localRaw = localStorage.getItem(journalKey), legacyRaw = localRaw === null ? localStorage.getItem(legacyKey) : null;
+      const recovered = JSON.parse(localRaw ?? legacyRaw ?? 'null') as {id?: string; base: number; value: NoteInput; pending?: {op: string; version: number; value: NoteInput} | null} | null;
       if (recovered) modal.append(button('Review recovered note draft', () => {
         const compare = dialog('Recovered note draft', true); compare.append(el('p', 'muted', `Recovery base ${recovered.base}; current note ${version}. Review differences before saving.`), el('div', 'completion-prose', recovered.value.body),
-          button('Use recovered note content', () => { if (recovered.pending && recovered.id && (!note || recovered.id === note.annotation_id)) {id = recovered.id; pending = recovered.pending;} draft = {...noteInput(recovered.value), ...Object.fromEntries(['anchor_side','draft_sequence','text_version_id','segment_id','translation_edition_id','revision','start','end','anchor_text'].map(key => [key, (note ?? anchor)[key as keyof typeof anchor]]).filter(([,v]) => v !== undefined))}; body.textContent = draft.body; tags.value = draft.tags.join(', '); lemma.value = draft.lemma; marker.value = draft.original_marker; raw.textContent = draft.raw_apparatus; type.value = draft.type; apparatus.hidden = draft.type !== 'pedurma'; renderVariants(); renderReferences(); journal(); compare.close(); }, 'primary'));
+          button('Use recovered note content', () => { recoveredLegacy = legacyRaw; if (recovered.pending && recovered.id && (!note || recovered.id === note.annotation_id)) {id = recovered.id; pending = recovered.pending;} draft = {...noteInput(recovered.value), ...Object.fromEntries(['anchor_side','draft_sequence','text_version_id','segment_id','translation_edition_id','revision','start','end','anchor_text'].map(key => [key, (note ?? anchor)[key as keyof typeof anchor]]).filter(([,v]) => v !== undefined))}; body.textContent = draft.body; tags.value = draft.tags.join(', '); lemma.value = draft.lemma; marker.value = draft.original_marker; raw.textContent = draft.raw_apparatus; type.value = draft.type; apparatus.hidden = draft.type !== 'pedurma'; renderVariants(); renderReferences(); journal(); compare.close(); }, 'primary'));
       }, 'recovery'));
     } catch { notify('The local note recovery journal is unreadable; it was not applied.', true); }
     body.focus();

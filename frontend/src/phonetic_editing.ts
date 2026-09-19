@@ -128,7 +128,7 @@ export async function phoneticEditor(root: HTMLElement, libraryId: string, sourc
   const path = `/source-editions/${sourceId}/phonetics/${segment}`;
   const key = `kanava-phonetic:${libraryId}:${versionId}:${segment}:${clientId}`;
   const query = new URLSearchParams({text_version_id: versionId, client_id: clientId});
-  const state = await api<State>(path + '/editor?' + query); if (!root.isConnected) return;
+  let state = await api<State>(path + '/editor?' + query); if (!root.isConnected) return;
   if (!state.current) {
     root.replaceChildren(el('p', 'muted', 'KVP phonetics are not generated for this exact source passage.'), button('Generate KVP phonetics', async () => {await api(path + '/generate', 'POST', {}); await phoneticEditor(root, libraryId, sourceId, versionId, segment, refreshed);}, 'primary')); return;
   }
@@ -141,7 +141,8 @@ export async function phoneticEditor(root: HTMLElement, libraryId: string, sourc
     }).finally(() => {created.recovery = undefined;});
   }
   if (session.recovery) await session.recovery;
-  if (!root.isConnected) return;
+  if (session.version !== state.version) state = await api<State>(path + '/editor?' + query);
+  if (!root.isConnected || !state.current) return;
   session.reconcile(state);
   const edit = session;
   const text = el('div', 'phonetics editable completion-prose', edit.text); text.contentEditable = 'plaintext-only'; text.role = 'textbox'; text.ariaMultiLine = 'true';

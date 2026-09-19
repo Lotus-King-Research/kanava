@@ -26,7 +26,7 @@ test('QC typing while phonetic acceptance responds is retained as a new draft', 
   });
   await page.getByRole('button', {name: 'Accept phonetic correction', exact: true}).click(); await sent;
   await text.fill('Later typing must survive.'); release();
-  await page.unrouteAll({behavior: 'wait'});
+  // Keep interception installed while the follow-up draft request is acknowledged.
   await expect(text).toHaveText('Later typing must survive.'); await saved(page);
   const current = await (await page.request.get(path)).json();
   expect(current.revision.output_text).toBe('First accepted rendering.');
@@ -112,7 +112,7 @@ test('QC note typing after Save stays open and checkpoints as the next revision'
     const response = await route.fetch(); entered(); await hold; await route.fulfill({response});
   });
   await modal.getByRole('button', {name: 'Save note', exact: true}).click(); await sent;
-  await body.fill('The later note typing must survive.'); release(); await page.unrouteAll({behavior: 'wait'});
+  await body.fill('The later note typing must survive.'); release();
   await expect(modal).toBeVisible(); await expect(body).toHaveText('The later note typing must survive.');
   await expect(modal.getByRole('button', {name: 'Save note', exact: true})).toBeEnabled();
   await modal.getByRole('button', {name: 'Save note', exact: true}).click(); await expect(modal).toHaveCount(0);
@@ -124,7 +124,7 @@ test('QC note typing after Save stays open and checkpoints as the next revision'
 test('QC bibliography metadata edits preserve unchanged quotation formatting', async ({page}) => {
   const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
   const marks = [{start: 0, end: 6, kind: 'bold', href: null}];
-  const ref = await page.request.put(`/api/projects/${p.project.project_id}/bibliography/qc-formatted`, {
+  const ref = await page.request.put(`/api/projects/${p.project.project_id}/bibliography/${p.project.project_id}-qc-formatted`, {
     headers, data: {operation_id: crypto.randomUUID(), expected_version: 0,
       reference: {title: 'Original reference', passage: 'Quoted source.', passage_marks: marks}}});
   expect(ref.ok()).toBeTruthy();
@@ -190,4 +190,70 @@ test('QC rejected empty note can be corrected and saved', async ({page}) => {
   await modal.getByRole('button', {name: 'Save note', exact: true}).click(); await expect(modal).toHaveCount(0);
   const result = await (await page.request.get(`/api/projects/${p.project.project_id}/editorial/notes`)).json();
   expect(result.entries).toHaveLength(1); expect(result.entries[0].body).toBe('The missing note content.');
+});
+
+test('QC unsaved note journals stay independent in two tabs of the same browser', async ({page}) => {
+  const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
+  const other = await page.context().newPage();
+  async function openNote(tab: Page) {
+    await tab.goto('/'); await tab.getByRole('button', {name: new RegExp(p.project.title)}).click();
+    await tab.getByRole('button', {name: 'Notes', exact: true}).click();
+    await tab.getByRole('button', {name: 'New note', exact: true}).click();
+    return tab.getByRole('dialog', {name: 'New annotation', exact: true});
+  }
+  const first = await openNote(page); await first.getByRole('textbox', {name: 'Note body', exact: true}).fill('First tab unsaved note.');
+  const second = await openNote(other); await second.getByRole('textbox', {name: 'Note body', exact: true}).fill('Second tab unsaved note.');
+  await first.getByRole('button', {name: 'Close', exact: true}).click();
+  await second.getByRole('button', {name: 'Close', exact: true}).click();
+  for (const [tab, expected] of [[page, 'First tab unsaved note.'], [other, 'Second tab unsaved note.']] as const) {
+    const modal = await openNote(tab);
+    await modal.getByRole('button', {name: 'Review recovered note draft', exact: true}).click();
+    await tab.getByRole('button', {name: 'Use recovered note content', exact: true}).click();
+    await expect(modal.getByRole('textbox', {name: 'Note body', exact: true})).toHaveText(expected);
+    await modal.getByRole('button', {name: 'Close', exact: true}).click();
+  }
+  const result = await (await page.request.get(`/api/projects/${p.project.project_id}/editorial/notes`)).json();
+  expect(result.entries).toHaveLength(0); await other.close();
+});
+
+test('QC legacy unscoped note journals migrate only after explicit recovery and save', async ({page}) => {
+  const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
+  await page.goto('/'); await page.getByRole('button', {name: new RegExp(p.project.title)}).click();
+  await page.getByRole('button', {name: 'Notes', exact: true}).click();
+  await page.getByRole('button', {name: 'New note', exact: true}).click();
+  let modal = page.getByRole('dialog', {name: 'New annotation', exact: true});
+  await modal.getByRole('textbox', {name: 'Note body', exact: true}).fill('Legacy browser note.');
+  await modal.getByRole('button', {name: 'Close', exact: true}).click();
+  const legacy = await page.evaluate(pid => {
+    const client = sessionStorage.getItem('kanava-client')!;
+    const key = Object.keys(localStorage).find(k => k.startsWith('kanava-note:') && k.includes(pid) && k.endsWith(':new:' + client))!;
+    const old = key.slice(0, -client.length - 1), value = JSON.parse(localStorage.getItem(key)!);
+    delete value.id; delete value.pending; localStorage.setItem(old, JSON.stringify(value)); localStorage.removeItem(key); return old;
+  }, p.project.project_id);
+  await page.reload(); await page.getByRole('button', {name: 'Notes', exact: true}).click();
+  await page.getByRole('button', {name: 'New note', exact: true}).click();
+  modal = page.getByRole('dialog', {name: 'New annotation', exact: true});
+  await modal.getByRole('button', {name: 'Review recovered note draft', exact: true}).click();
+  await page.getByRole('button', {name: 'Use recovered note content', exact: true}).click();
+  await expect(modal.getByRole('textbox', {name: 'Note body', exact: true})).toHaveText('Legacy browser note.');
+  expect(await page.evaluate(key => localStorage.getItem(key), legacy)).not.toBeNull();
+  await modal.getByRole('button', {name: 'Save note', exact: true}).click(); await expect(modal).toHaveCount(0);
+  expect(await page.evaluate(key => localStorage.getItem(key), legacy)).toBeNull();
+});
+
+test('QC replay after a pre-commit connection loss displays the newly accepted phonetic head', async ({page}) => {
+  const {path, text} = await phonetics(page); let allow = false;
+  await text.fill('Acceptance not yet received by server.');
+  await page.getByRole('textbox', {name: 'Reason for phonetic correction', exact: true}).fill('QC pre-commit recovery');
+  await saved(page);
+  await page.route('**/phonetics/1/draft/accept', route => allow ? route.continue() : route.abort('failed'));
+  await page.getByRole('button', {name: 'Accept phonetic correction', exact: true}).click();
+  await expect(page.locator('#notifications')).toContainText('Failed to fetch');
+  expect((await (await page.request.get(path)).json()).revision.revision).toBe(1);
+  await page.reload(); allow = true;
+  await page.getByRole('button', {name: 'Inspect passage 1', exact: true}).click();
+  await page.locator('.segment-row[data-segment="1"]').getByRole('button', {name: 'Alignment', exact: true}).click();
+  await page.getByRole('button', {name: 'Edit KVP phonetics', exact: true}).click();
+  await expect(page.locator('.phonetic-workbench')).toContainText('KVP revision 2');
+  expect((await (await page.request.get(path)).json()).revision.revision).toBe(2);
 });
