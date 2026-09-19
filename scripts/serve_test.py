@@ -54,9 +54,11 @@ if __name__ == '__main__':
         seed(app.state.services)
 
         @app.post('/__test/appearance/project')
-        def create_appearance_fixture():
+        def create_appearance_fixture(unique: bool = False):
             s = app.state.services
-            p = s.projects.create(ProjectCreate(title='Appearance acceptance fixture', text='\n\n'.join(['ཆོས་ཀྱི་དབྱིངས།'] * 30)), 'appearance-fixture')
+            title = identity('Position recovery fixture ') if unique else 'Appearance acceptance fixture'
+            operation_id = identity('appearance-fixture_') if unique else 'appearance-fixture'
+            p = s.projects.create(ProjectCreate(title=title, text='\n\n'.join(['ཆོས་ཀྱི་དབྱིངས།'] * 30)), operation_id)
             with s.workspace.repo.transaction() as db:
                 ref = s.workspace.repo.artifact(db, {'schema_version': 1, 'actor': 'appearance browser fixture'})
             version = p['source_edition']['active_text_version_id']

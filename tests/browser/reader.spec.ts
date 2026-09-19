@@ -56,10 +56,15 @@ test('reader typography preserves a Tibetan selection and logical scroll anchor'
 
 test('reader retains failed position saves, survives reload, and keeps empty searches stable', async ({page}) => {
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
-  await page.request.post('/__test/appearance/project', {headers: {'X-Kanava-Client': 'reader'}});
-  await page.goto('/'); await page.getByRole('button', {name: /Appearance acceptance fixture/}).click();
+  const project = await (await page.request.post('/__test/appearance/project?unique=true', {headers: {'X-Kanava-Client': 'reader'}})).json();
+  await page.goto('/'); await page.getByRole('button', {name: new RegExp(project.project.title)}).click();
+  await expect(page.locator('.project-heading h1')).toHaveText(project.project.title);
   await selectView(page, 'reader');
   const edition = await page.getByLabel('Translation edition', {exact: true}).inputValue();
+  // Establish an acknowledged starting position so the injected write failure is real.
+  await expect(page.getByLabel('Reading layout')).toBeVisible();
+  await page.getByLabel('Go to passage').fill('1'); await page.getByRole('button', {name: 'Go', exact: true}).click();
+  await expect.poll(async () => (await (await page.request.get(`/api/editions/${edition}/reading-position`)).json()).position?.segment_id).toBe(1);
   let failures = 0;
   await page.route('**/reading-position', async route => { if (route.request().method() === 'PUT') { failures++; await route.abort('failed'); } else await route.continue(); });
   await page.getByLabel('Go to passage').fill('22'); await page.getByRole('button', {name: 'Go', exact: true}).click();
@@ -67,6 +72,10 @@ test('reader retains failed position saves, survives reload, and keeps empty sea
   await page.getByRole('button', {name: 'Editor', exact: true}).click();
   expect(failures).toBeLessThan(8);
   await page.getByRole('button', {name: 'Reader', exact: true}).click();
+  // The view transition has its own durable workspace acknowledgement. Keep
+  // position writes failing until Reader is actually reopened, then test reload.
+  await expect(page.getByLabel('Reading layout')).toBeVisible();
+  expect(failures).toBeLessThan(8);
   await page.unroute('**/reading-position'); await page.reload();
   await expect(page.getByLabel('Reading layout')).toBeVisible();
   await expect.poll(async () => (await (await page.request.get(`/api/editions/${edition}/reading-position`)).json()).position?.segment_id).toBe(22);
