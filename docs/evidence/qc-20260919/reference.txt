@@ -1,0 +1,6 @@
+Reference publication: target 39 PDF pages
+Reference publication: target_phonetics 51 PDF pages
+Reference publication: target_phonetics_source 78 PDF pages
+Reference publication: source 23 PDF pages
+Reference publication: target_source 66 PDF pages
+Reference report: .kanava/qc-20260919/reference.json

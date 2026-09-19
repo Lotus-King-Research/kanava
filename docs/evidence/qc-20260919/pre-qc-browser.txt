@@ -1,0 +1,281 @@
+
+Running 11 tests using 1 worker
+
+[1/11] tests/browser/qc.spec.ts:16:1 › QC typing while phonetic acceptance responds is retained as a new draft
+  1) tests/browser/qc.spec.ts:16:1 › QC typing while phonetic acceptance responds is retained as a new draft 
+
+    Error: expect(locator).toHaveText(expected) failed
+
+    Locator:  getByRole('textbox', { name: 'Phonetic text', exact: true })
+    Expected: "Later typing must survive."
+    Received: "First accepted rendering."
+    Timeout:  5000ms
+
+    Call log:
+      - Expect "toHaveText" with timeout 5000ms
+      - waiting for getByRole('textbox', { name: 'Phonetic text', exact: true })
+        9 × locator resolved to <div role="textbox" aria-multiline="true" contenteditable="plaintext-only" class="phonetics editable completion-prose" aria-labelledby="label-8fe7ff71-0464-4776-989c-c89b9b622472">First accepted rendering.</div>
+          - unexpected value "First accepted rendering."
+
+
+      34 |   await page.locator('.segment-row[data-segment="1"]').getByRole('button', {name: 'Alignment', exact: true}).click();
+      35 |   await page.getByRole('button', {name: 'Edit KVP phonetics', exact: true}).click();
+    > 36 |   await expect(text).toHaveText('Later typing must survive.');
+         |                      ^
+      37 | });
+      38 |
+      39 | test('QC accepting an engine candidate refreshes a clean phonetic session', async ({page}) => {
+        at /private/tmp/kanava-qc-baseline-20260919/tests/browser/qc.spec.ts:36:22
+
+    Error Context: test-results/qc-QC-typing-while-phoneti-78295--is-retained-as-a-new-draft/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/qc-QC-typing-while-phoneti-78295--is-retained-as-a-new-draft/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/qc-QC-typing-while-phoneti-78295--is-retained-as-a-new-draft/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+[2/11] tests/browser/qc.spec.ts:39:1 › QC accepting an engine candidate refreshes a clean phonetic session
+  2) tests/browser/qc.spec.ts:39:1 › QC accepting an engine candidate refreshes a clean phonetic session 
+
+    Error: expect(locator).toHaveText(expected) failed
+
+    Locator:  getByRole('textbox', { name: 'Phonetic text', exact: true })
+    Expected: "bö yik."
+    Received: "Human corrected text."
+    Timeout:  5000ms
+
+    Call log:
+      - Expect "toHaveText" with timeout 5000ms
+      - waiting for getByRole('textbox', { name: 'Phonetic text', exact: true })
+        2 × locator resolved to <div role="textbox" aria-multiline="true" contenteditable="plaintext-only" class="phonetics editable completion-prose" aria-labelledby="label-07e9fcba-e9ad-4a75-b870-6c8dc578a671">Human corrected text.</div>
+          - unexpected value "Human corrected text."
+        7 × locator resolved to <div role="textbox" aria-multiline="true" contenteditable="plaintext-only" class="phonetics editable completion-prose" aria-labelledby="label-8cce28bf-ab90-4440-87a3-2ff125eb96c8">Human corrected text.</div>
+          - unexpected value "Human corrected text."
+
+
+      47 |   await page.getByRole('button', {name: 'Accept reviewed phonetic candidate', exact: true}).click();
+      48 |   await expect.poll(async () => (await (await page.request.get(path)).json()).revision.revision).toBe(3);
+    > 49 |   await expect(text).toHaveText(original);
+         |                      ^
+      50 |   await text.fill('A correction after candidate adoption.'); await saved(page);
+      51 |   await expect(page.locator('.phonetic-workbench .finding')).toHaveCount(0);
+      52 | });
+        at /private/tmp/kanava-qc-baseline-20260919/tests/browser/qc.spec.ts:49:22
+
+    Error Context: test-results/qc-QC-accepting-an-engine--91aea-es-a-clean-phonetic-session/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/qc-QC-accepting-an-engine--91aea-es-a-clean-phonetic-session/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/qc-QC-accepting-an-engine--91aea-es-a-clean-phonetic-session/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+[3/11] tests/browser/qc.spec.ts:54:1 › QC reverting workspace controls before debounce leaves no phantom recovery journal
+  3) tests/browser/qc.spec.ts:54:1 › QC reverting workspace controls before debounce leaves no phantom recovery journal 
+
+    Error: expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 3
+
+    - Array []
+    + Array [
+    +   "kanava-workspace-journal:library_d37a659d82d24d5ea6aa59c7f47fecac:project_c17dfd8958ca4fbc831fb5091f9dfe74",
+    + ]
+
+      65 |   await page.getByRole('button', {name: 'Save workspace layout', exact: true}).click();
+      66 |   expect(await page.evaluate(pid => Object.keys(localStorage).filter(key =>
+    > 67 |     key.startsWith('kanava-workspace-journal:') && key.endsWith(':' + pid)), p.project.project_id)).toEqual([]);
+         |                                                                                                     ^
+      68 |   await page.reload();
+      69 |   await expect(page.getByRole('textbox', {name: 'Translation passage 1', exact: true})).toBeVisible();
+      70 |   await expect(page.getByRole('dialog', {name: 'Recover workspace choices', exact: true})).toHaveCount(0);
+        at /private/tmp/kanava-qc-baseline-20260919/tests/browser/qc.spec.ts:67:101
+
+    Error Context: test-results/qc-QC-reverting-workspace--f8945-no-phantom-recovery-journal/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/qc-QC-reverting-workspace--f8945-no-phantom-recovery-journal/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/qc-QC-reverting-workspace--f8945-no-phantom-recovery-journal/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+[4/11] tests/browser/qc.spec.ts:73:37 › QC lost phonetic acceptance acknowledgement replays exactly once, reload=false
+  4) tests/browser/qc.spec.ts:73:37 › QC lost phonetic acceptance acknowledgement replays exactly once, reload=false 
+
+    Error: expect(received).toBeGreaterThanOrEqual(expected)
+
+    Expected: >= 2
+    Received:    1
+
+      90 |   await saved(page);
+      91 |   // Reload also flushes beforeunload; that aborted request must replay the same identity.
+    > 92 |   expect(payloads.length).toBeGreaterThanOrEqual(2); expect(payloads.length).toBeLessThanOrEqual(reload ? 3 : 2);
+         |                           ^
+      93 |   for (const payload of payloads) expect(payload).toEqual(payloads[0]);
+      94 |   const current = await (await page.request.get(path)).json();
+      95 |   expect(current.revision.revision).toBe(2); expect(current.revision.output_text).toBe('Explicitly accepted despite lost response.');
+        at /private/tmp/kanava-qc-baseline-20260919/tests/browser/qc.spec.ts:92:27
+
+    Error Context: test-results/qc-QC-lost-phonetic-accept-97e92-s-exactly-once-reload-false/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/qc-QC-lost-phonetic-accept-97e92-s-exactly-once-reload-false/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/qc-QC-lost-phonetic-accept-97e92-s-exactly-once-reload-false/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+[5/11] tests/browser/qc.spec.ts:73:37 › QC lost phonetic acceptance acknowledgement replays exactly once, reload=true
+  5) tests/browser/qc.spec.ts:73:37 › QC lost phonetic acceptance acknowledgement replays exactly once, reload=true 
+
+    Error: expect(locator).toHaveText(expected) failed
+
+    Locator: locator('.phonetic-save-status')
+    Expected: "Phonetic draft saved"
+    Timeout: 5000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toHaveText" with timeout 5000ms
+      - waiting for locator('.phonetic-save-status')
+
+
+      12 |   await expect(text).toBeVisible(); return {p, path, text};
+      13 | }
+    > 14 | const saved = async (page: Page) => expect(page.locator('.phonetic-save-status')).toHaveText('Phonetic draft saved');
+         |                                                                                   ^
+      15 |
+      16 | test('QC typing while phonetic acceptance responds is retained as a new draft', async ({page}) => {
+      17 |   const {path, text} = await phonetics(page);
+        at saved (/private/tmp/kanava-qc-baseline-20260919/tests/browser/qc.spec.ts:14:83)
+        at /private/tmp/kanava-qc-baseline-20260919/tests/browser/qc.spec.ts:90:9
+
+    Error Context: test-results/qc-QC-lost-phonetic-accept-2a04e-ys-exactly-once-reload-true/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/qc-QC-lost-phonetic-accept-2a04e-ys-exactly-once-reload-true/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/qc-QC-lost-phonetic-accept-2a04e-ys-exactly-once-reload-true/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+[6/11] tests/browser/qc.spec.ts:100:1 › QC note typing after Save stays open and checkpoints as the next revision
+  6) tests/browser/qc.spec.ts:100:1 › QC note typing after Save stays open and checkpoints as the next revision 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByRole('dialog', { name: 'New annotation', exact: true })
+    Expected: visible
+    Timeout: 5000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 5000ms
+      - waiting for getByRole('dialog', { name: 'New annotation', exact: true })
+
+
+      114 |   await modal.getByRole('button', {name: 'Save note', exact: true}).click(); await sent;
+      115 |   await body.fill('The later note typing must survive.'); release(); await page.unrouteAll({behavior: 'wait'});
+    > 116 |   await expect(modal).toBeVisible(); await expect(body).toHaveText('The later note typing must survive.');
+          |                       ^
+      117 |   await expect(modal.getByRole('button', {name: 'Save note', exact: true})).toBeEnabled();
+      118 |   await modal.getByRole('button', {name: 'Save note', exact: true}).click(); await expect(modal).toHaveCount(0);
+      119 |   const result = await (await page.request.get(`/api/projects/${p.project.project_id}/editorial/notes`)).json();
+        at /private/tmp/kanava-qc-baseline-20260919/tests/browser/qc.spec.ts:116:23
+
+    Error Context: test-results/qc-QC-note-typing-after-Sa-66180-points-as-the-next-revision/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/qc-QC-note-typing-after-Sa-66180-points-as-the-next-revision/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/qc-QC-note-typing-after-Sa-66180-points-as-the-next-revision/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+[7/11] tests/browser/qc.spec.ts:124:1 › QC bibliography metadata edits preserve unchanged quotation formatting
+  7) tests/browser/qc.spec.ts:124:1 › QC bibliography metadata edits preserve unchanged quotation formatting 
+
+    Error: expect(received).toEqual(expected) // deep equality
+
+    Expected: [{"end": 6, "href": null, "kind": "bold", "start": 0}]
+    Received: undefined
+
+      138 |   const data = await (await page.request.get(`/api/projects/${p.project.project_id}/editorial/resources/bibliography`)).json();
+      139 |   expect(data.entries[0].reference.title).toBe('Corrected reference title');
+    > 140 |   expect(data.entries[0].reference.passage_marks).toEqual(marks);
+          |                                                   ^
+      141 | });
+      142 |
+      143 | for (const reload of [false, true]) test(`QC uncertain note save replays its original identity, reload=${reload}`, async ({page}) => {
+        at /private/tmp/kanava-qc-baseline-20260919/tests/browser/qc.spec.ts:140:51
+
+    Error Context: test-results/qc-QC-bibliography-metadat-003ec-hanged-quotation-formatting/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/qc-QC-bibliography-metadat-003ec-hanged-quotation-formatting/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/qc-QC-bibliography-metadat-003ec-hanged-quotation-formatting/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+[8/11] tests/browser/qc.spec.ts:143:37 › QC uncertain note save replays its original identity, reload=false
+[9/11] tests/browser/qc.spec.ts:143:37 › QC uncertain note save replays its original identity, reload=true
+  8) tests/browser/qc.spec.ts:143:37 › QC uncertain note save replays its original identity, reload=true 
+
+    Error: expect(received).toHaveLength(expected)
+
+    Expected length: 1
+    Received length: 2
+    Received array:  [{"actor": "local-user", "anchor_ref": null, "anchor_side": "source", "anchor_status": "project", "anchor_text": "", "anchor_text_sha256": null, "annotation_id": "fac0f347-ec69-4d0e-99ce-0b47408bb58d", "annotation_revision": 1, "body": "A saved note whose response was lost.", "draft_sequence": null, "end": null, "entity_version": 1, "lemma": "", "original_marker": "", "parent_annotation_id": null, "previous_anchor_ref": null, "project_id": "project_0bfa02d2d76d4e1aab83d6f1ca4fdd01", "raw_apparatus": "", "reattachment_reason": "", "reference": null, "reference_ids": [], "reference_refs": [], "revision": null, "schema_version": 1, "segment_id": null, "start": null, "state": "open", "tags": [], "text_version_id": null, "translation_edition_id": null, "type": "research", "updated_at": "2026-09-19T10:09:37.445Z", "variants": [], "witness_refs": []}, {"actor": "local-user", "anchor_ref": null, "anchor_side": "source", "anchor_status": "project", "anchor_text": "", "anchor_text_sha256": null, "annotation_id": "379ba8bd-3ff4-4854-9c06-85477d551ec1", "annotation_revision": 1, "body": "A saved note whose response was lost.", "draft_sequence": null, "end": null, "entity_version": 1, "lemma": "", "original_marker": "", "parent_annotation_id": null, "previous_anchor_ref": null, "project_id": "project_0bfa02d2d76d4e1aab83d6f1ca4fdd01", "raw_apparatus": "", "reattachment_reason": "", "reference": null, "reference_ids": [], "reference_refs": [], "revision": null, "schema_version": 1, "segment_id": null, "start": null, "state": "open", "tags": [], "text_version_id": null, "translation_edition_id": null, "type": "research", "updated_at": "2026-09-19T10:09:37.047Z", "variants": [], "witness_refs": []}]
+
+      165 |   await modal.getByRole('button', {name: 'Save note', exact: true}).click(); await expect(modal).toHaveCount(0);
+      166 |   const result = await (await page.request.get(`/api/projects/${p.project.project_id}/editorial/notes`)).json();
+    > 167 |   expect(result.entries).toHaveLength(1); expect(result.entries[0].entity_version).toBe(1);
+          |                          ^
+      168 |   expect(sent).toHaveLength(2); expect(sent[0]).toEqual(sent[1]);
+      169 | });
+      170 |
+        at /private/tmp/kanava-qc-baseline-20260919/tests/browser/qc.spec.ts:167:26
+
+    Error Context: test-results/qc-QC-uncertain-note-save--ff820-iginal-identity-reload-true/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/qc-QC-uncertain-note-save--ff820-iginal-identity-reload-true/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/qc-QC-uncertain-note-save--ff820-iginal-identity-reload-true/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+[10/11] tests/browser/qc.spec.ts:171:1 › QC rejected phonetic acceptance can be corrected without replaying invalid input
+[11/11] tests/browser/qc.spec.ts:181:1 › QC rejected empty note can be corrected and saved
+  8 failed
+    tests/browser/qc.spec.ts:16:1 › QC typing while phonetic acceptance responds is retained as a new draft 
+    tests/browser/qc.spec.ts:39:1 › QC accepting an engine candidate refreshes a clean phonetic session 
+    tests/browser/qc.spec.ts:54:1 › QC reverting workspace controls before debounce leaves no phantom recovery journal 
+    tests/browser/qc.spec.ts:73:37 › QC lost phonetic acceptance acknowledgement replays exactly once, reload=false 
+    tests/browser/qc.spec.ts:73:37 › QC lost phonetic acceptance acknowledgement replays exactly once, reload=true 
+    tests/browser/qc.spec.ts:100:1 › QC note typing after Save stays open and checkpoints as the next revision 
+    tests/browser/qc.spec.ts:124:1 › QC bibliography metadata edits preserve unchanged quotation formatting 
+    tests/browser/qc.spec.ts:143:37 › QC uncertain note save replays its original identity, reload=true 
+  3 passed (44.0s)

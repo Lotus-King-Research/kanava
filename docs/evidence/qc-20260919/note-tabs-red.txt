@@ -1,0 +1,42 @@
+
+Running 1 test using 1 worker
+
+[1/1] tests/browser/qc.spec.ts:195:1 › QC unsaved note journals stay independent in two tabs of the same browser
+  1) tests/browser/qc.spec.ts:195:1 › QC unsaved note journals stay independent in two tabs of the same browser 
+
+    Error: expect(locator).toHaveText(expected) failed
+
+    Locator:  getByRole('dialog', { name: 'New annotation', exact: true }).getByRole('textbox', { name: 'Note body', exact: true })
+    Expected: "First tab unsaved note."
+    Received: "Second tab unsaved note."
+    Timeout:  5000ms
+
+    Call log:
+      - Expect "toHaveText" with timeout 5000ms
+      - waiting for getByRole('dialog', { name: 'New annotation', exact: true }).getByRole('textbox', { name: 'Note body', exact: true })
+        9 × locator resolved to <div role="textbox" aria-multiline="true" aria-label="Note text" contenteditable="plaintext-only" class="note-editor editable completion-prose " aria-labelledby="label-8490ece3-aab4-442d-b432-143dd519225a">Second tab unsaved note.</div>
+          - unexpected value "Second tab unsaved note."
+
+
+      210 |     await modal.getByRole('button', {name: 'Review recovered note draft', exact: true}).click();
+      211 |     await tab.getByRole('button', {name: 'Use recovered note content', exact: true}).click();
+    > 212 |     await expect(modal.getByRole('textbox', {name: 'Note body', exact: true})).toHaveText(expected);
+          |                                                                                ^
+      213 |     await modal.getByRole('button', {name: 'Close', exact: true}).click();
+      214 |   }
+      215 |   const result = await (await page.request.get(`/api/projects/${p.project.project_id}/editorial/notes`)).json();
+        at /Users/mikkokotila/dev/Kanava-completion-20260919/tests/browser/qc.spec.ts:212:80
+
+    Error Context: test-results/qc-QC-unsaved-note-journal-16639-wo-tabs-of-the-same-browser/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/qc-QC-unsaved-note-journal-16639-wo-tabs-of-the-same-browser/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/qc-QC-unsaved-note-journal-16639-wo-tabs-of-the-same-browser/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+  1 failed
+    tests/browser/qc.spec.ts:195:1 › QC unsaved note journals stay independent in two tabs of the same browser 

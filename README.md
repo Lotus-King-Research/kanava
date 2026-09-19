@@ -6,6 +6,8 @@ A local Tibetan translation workbench. A project holds one source text, its deri
 
 ## Completion workbench update
 
+The subsequent [QC pass](docs/QC-20260919.md) fixes draft/recovery races, independent note journals, annotation validation and pinned bibliography exports, with 373 backend and 131 browser tests passing.
+
 The [19 September verification record](docs/COMPLETION-VERIFICATION.md) covers editorial notes and Pedurma, bibliography and witnesses, edition/archive management, cross-edition search, portable workspace choices, guideline presets and recovery history, phonetic drafts, unsaved publication previews and cancellable export tasks. Processing and translation histories use bounded pages. Rich policy prose retains bold, italic and link ranges with undo; keyboard commands guard composition and exact suggestion/Ready identities. Large-glossary editing and both literal and policy-aware approximate memory retrieval have measured scale evidence.
 
 The [reference review package](docs/REFERENCE-REVIEW-20260919.md) contains unapplied editorial decisions. The original reference library was not edited. Human Ready decisions and successful fresh live research remain separate acceptance gates; the live research check encountered a CLI account usage limit. The ledger identifies other unverified specification work rather than declaring every gate complete.

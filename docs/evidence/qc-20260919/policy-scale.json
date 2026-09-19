@@ -1,0 +1,28 @@
+{
+  "fixture": {
+    "entries": 100001,
+    "synthetic": true
+  },
+  "machine": {
+    "cpu": "Apple M1 Max",
+    "platform": "darwin",
+    "memory_gb": 64
+  },
+  "conditions": "Warm collection and input surfaces. Initial collection load, resource acquisition and durable-save completion excluded from interaction measurements.",
+  "literal_search_ms": 24.09999990463257,
+  "typing_to_frame_ms": [
+    2.100000023841858,
+    6.700000047683716,
+    3.399999976158142,
+    8.199999928474426,
+    4.5,
+    1.399999976158142,
+    5.799999952316284,
+    2.5
+  ],
+  "durable_save_ms": 9961.290459,
+  "last_entry_reloaded": true,
+  "undo_reloaded": true,
+  "failed_save_recovered": true,
+  "mounted_terms": 1
+}

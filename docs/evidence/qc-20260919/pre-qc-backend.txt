@@ -1,0 +1,225 @@
+FFFFFF                                                                   [100%]
+=================================== FAILURES ===================================
+____________ test_target_annotation_rejects_invented_base_revision _____________
+
+project = (<kanava.api.Services object at 0x10a362900>, {'project': {'schema_version': 1, 'project_id': 'project_ed4af3d846c2403...ce6dcba74f07b122736aec3e1f5a'}, 'project_ed4af3d846c2403388d2482e41bcbd5f', 'edition_ecba0e07306348648711faae7ef76abe')
+
+    def test_target_annotation_rejects_invented_base_revision(project):  # noqa: F811
+        s, p, pid, eid = project
+        s.editor.save(eid, 1, DraftSave(operation_id='qc-draft', client_id='qc',
+            expected_sequence=0, expected_parent_revision=1, text='Exact draft text.'))
+        annotation = AnnotationInput(type='editorial', body='Retained note', anchor_side='target',
+            text_version_id=p['source_edition']['active_text_version_id'], segment_id=1,
+            translation_edition_id=eid, draft_sequence=1, revision=999,
+            start=0, end=5, anchor_text='Exact')
+>       with pytest.raises(KanavaError) as error:
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       Failed: DID NOT RAISE KanavaError
+
+tests/test_qc_integrity.py:19: Failed
+____ test_publication_includes_exact_pinned_bibliography_not_newer_revision ____
+
+project = (<kanava.api.Services object at 0x10a449280>, {'project': {'schema_version': 1, 'project_id': 'project_41c11eaad60b4c0...05c11cd946b5ba78fa11a44a102e'}, 'project_41c11eaad60b4c058aeb66286963be54', 'edition_e18fc47ccbe24d30beeff348b030c777')
+
+    def test_publication_includes_exact_pinned_bibliography_not_newer_revision(project):  # noqa: F811
+        s, p, pid, eid = project
+        s.editorial.save_reference(pid, 'qc-ref', BibliographySave(operation_id='qc-ref-1', expected_version=0,
+            reference=Reference(title='Original bibliography title', author='Original author',
+                                locator='folio 12', passage='Retained quoted passage.')))
+        s.annotations.save(pid, 'qc-note', AnnotationSave(operation_id='qc-note', expected_revision=0,
+            annotation=AnnotationInput(type='research', body='A referenced note.', reference_ids=['qc-ref'])))
+        s.editorial.save_reference(pid, 'qc-ref', BibliographySave(operation_id='qc-ref-2', expected_version=1,
+            reference=Reference(title='Newer bibliography title', passage='Changed quotation.')))
+        document = s.publications.capture(pid, PublicationRequest(
+            source_edition_id=p['source_edition']['source_edition_id'], translation_edition_id=eid,
+            layout='target_source', mode='draft', annotation_types=['research']), 'qc-publication')
+        rendered = note_text(document.annotations[0])
+>       assert 'Original bibliography title' in rendered
+E       AssertionError: assert 'Original bibliography title' in 'A referenced note.'
+
+tests/test_qc_integrity.py:37: AssertionError
+_______________ test_memory_rejects_nul_without_sql_errors[\x00] _______________
+
+project = (<kanava.api.Services object at 0x10a468c80>, {'project': {'schema_version': 1, 'project_id': 'project_74c02033843f405...682602624729b66ebd45fba8b472'}, 'project_74c02033843f405f950155f7a85f17fd', 'edition_52d08742dd2a4827b3c3dfbcbd761f62')
+query = '\x00'
+
+    @pytest.mark.parametrize('query', ['\x00', 'abc\x00def'])
+    def test_memory_rejects_nul_without_sql_errors(project, query):  # noqa: F811
+        s, _, _, _ = project
+>       with pytest.raises(KanavaError) as error:
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       Failed: DID NOT RAISE KanavaError
+
+tests/test_qc_integrity.py:46: Failed
+____________ test_memory_rejects_nul_without_sql_errors[abc\x00def] ____________
+
+project = (<kanava.api.Services object at 0x10a4680e0>, {'project': {'schema_version': 1, 'project_id': 'project_1a11bff24ca647e...d192223d4575901d5e1796061d9f'}, 'project_1a11bff24ca647ecb38d32758795fab5', 'edition_46bc71db80b24f8b82081de7222fee1a')
+query = 'abc\x00def'
+
+    @pytest.mark.parametrize('query', ['\x00', 'abc\x00def'])
+    def test_memory_rejects_nul_without_sql_errors(project, query):  # noqa: F811
+        s, _, _, _ = project
+        with pytest.raises(KanavaError) as error:
+>           s.memory.search(query)
+
+tests/test_qc_integrity.py:47: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+kanava/memory.py:269: in search
+    return self.search_in(db, query, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <kanava.memory.Memory object at 0x10a468890>
+db = <sqlite3.Connection object at 0x10a4e95d0>, query = 'abc\x00def'
+approximate = False, language = None, edition_id = None, policy = None
+limit = 30, offset = 0
+
+    def search_in(self, db, query, *, approximate=False, language=None, edition_id=None, policy=None, limit=30, offset=0):
+        query = query.strip().casefold()
+        if not query or len(query) > 1000:
+            fail('SCHEMA_INVALID', 'Search needs between 1 and 1,000 characters.')
+        self.sync(db)
+        clauses, args = [], []
+        if len(query) >= 3:
+            terms = [query]
+            if approximate:
+                step = max(1, (len(query) - 2) // 12)
+                terms = list(dict.fromkeys(query[i:i+3] for i in range(0, len(query)-2, step)))[:16]
+            expression = ' OR '.join('"' + term.replace('"', '""') + '"' for term in terms)
+            clauses.append('m.rowid IN (SELECT rowid FROM memory_search WHERE memory_search MATCH ?)')
+            args.append(expression)
+        else:
+            clauses.append('instr(m.search_text,?)>0')
+            args.append(query)
+        if not approximate:
+            clauses.append('instr(m.search_text,?)>0')
+            args.append(query)
+        if edition_id:
+            clauses.append('m.edition_id=?')
+            args.append(edition_id)
+        if language:
+            clauses.append("json_extract(e.data,'$.target_language')=?")
+            args.append(language)
+        # Rank lightweight projections; load and verify full historical
+        # authorities only for the returned page. No fixed candidate cap hides
+        # older work, and repeated policy/source combinations are checked once.
+        limit, offset = max(1, min(limit, 100)), max(0, offset)
+        sql = """SELECT m.record_id,m.kind,m.edition_id,m.segment_id,m.source_text,m.target_text,
+            h.record_id head_id,h.revision head_revision,hr.target_text head_text,d.record_id draft_id,
+            ready.ready ready_value,ready.revision ready_revision,ready.policy_ref ready_policy_ref,
+            rank.policy_ref,rank.created_at,
+            EXISTS(SELECT 1 FROM events ev WHERE ev.entity_id=m.record_id AND ev.kind='review.created') reviewed
+            FROM memory_index m JOIN entities e ON e.id=m.edition_id
+            JOIN memory_rank_index rank ON rank.record_id=m.record_id
+            LEFT JOIN heads h ON h.edition_id=m.edition_id AND h.segment_id=m.segment_id
+            LEFT JOIN revisions hr ON hr.id=h.record_id
+            LEFT JOIN drafts d ON d.edition_id=m.edition_id AND d.segment_id=m.segment_id
+            LEFT JOIN ready ON ready.edition_id=m.edition_id AND ready.segment_id=m.segment_id
+            WHERE """ + ' AND '.join(clauses)
+        ready_sql, ready_args = 'SELECT 1 FROM ready WHERE ready=1', []
+        if edition_id:
+            ready_sql += ' AND edition_id=?'
+            ready_args.append(edition_id)
+        if not approximate and policy is None and not db.execute(ready_sql + ' LIMIT 1', ready_args).fetchone():
+            # Without Ready marks or a requested policy comparison, the entire
+            # literal ranking is SQL-expressible. Sort/page lightweight rows in
+            # SQLite instead of materializing all historical matches in Python.
+            db.create_function('unicode_fold', 1, str.casefold, deterministic=True)
+>           count = db.execute('SELECT count(*) FROM memory_index m JOIN entities e ON e.id=m.edition_id WHERE '
+                + ' AND '.join(clauses), args).fetchone()[0]
+E           sqlite3.OperationalError: unterminated string
+
+kanava/memory.py:215: OperationalError
+_____ test_isolated_surrogate_note_is_rejected_without_partial_persistence _____
+
+project = (<kanava.api.Services object at 0x10a44aa50>, {'project': {'schema_version': 1, 'project_id': 'project_b6729c09bcf24ef...2026ec4e4d0daf384d0ede8cf79d'}, 'project_b6729c09bcf24ef7b9259780f4197089', 'edition_8ea4a24d06e24233b3e6c5836862ada5')
+
+    def test_isolated_surrogate_note_is_rejected_without_partial_persistence(project):  # noqa: F811
+        s, _, pid, _ = project
+        r = s.workspace.repo
+        with r.connection() as db:
+            before = [db.execute(f'SELECT count(*) FROM {table}').fetchone()[0]
+                      for table in ('records', 'artifacts', 'entities', 'events')]
+        with pytest.raises(KanavaError) as error:
+>           s.annotations.save(pid, 'invalid-unicode', AnnotationSave(operation_id='bad-note',
+                expected_revision=0, annotation=AnnotationInput(type='editorial', body='bad \ud800 text')))
+
+tests/test_qc_integrity.py:58: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+kanava/annotations.py:20: in save
+    return self.save_in(db, project_id, annotation_id, request)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+kanava/annotations.py:91: in save_in
+    revision = self.r.put_entity(db, annotation_id, 'annotation', record, request.expected_revision, project_id)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+kanava/storage.py:234: in put_entity
+    self.record(db, snapshot_id, kind, value)
+kanava/storage.py:185: in record
+    ref = self.artifact(db, value)
+          ^^^^^^^^^^^^^^^^^^^^^^^^
+kanava/storage.py:161: in artifact
+    data = json_bytes(value)
+           ^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+value = {'schema_version': 1, 'annotation_id': 'invalid-unicode', 'project_id': 'project_b6729c09bcf24ef7b9259780f4197089', 'anchor_side': 'source', ...}
+
+    def json_bytes(value: BaseModel | dict | list) -> bytes:
+        if isinstance(value, BaseModel):
+            value = value.model_dump(mode="json")
+>       return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       UnicodeEncodeError: 'utf-8' codec can't encode character '\ud800' in position 176: surrogates not allowed
+
+kanava/integrity.py:48: UnicodeEncodeError
+__________ test_bibliography_exports_and_restore_retain_quoted_source __________
+
+project = (<kanava.api.Services object at 0x10a4690d0>, {'project': {'schema_version': 1, 'project_id': 'project_f4219063822b42b...8f2fa2f84d76b92a42d199d70753'}, 'project_f4219063822b42bbbdb49ef0bc5bb775', 'edition_6477e641769442b4bef72ab09e946864')
+tmp_path = PosixPath('/private/tmp/pytest-of-mikkokotila/pytest-37/test_bibliography_exports_and_0')
+
+    def test_bibliography_exports_and_restore_retain_quoted_source(project, tmp_path):  # noqa: F811
+        import io
+    
+        from docx import Document
+        from pypdf import PdfReader
+        from test_backups import completed, upload
+    
+        from kanava.api import Services
+        from kanava.contracts import PublicationDocument, PublicationRender
+        s, p, pid, eid = project
+        s.editorial.save_reference(pid, 'export-ref', BibliographySave(operation_id='export-ref', expected_version=0,
+            reference=Reference(title='Pinned bibliography', author='QC author', locator='folio 12', passage='Exact retained quotation.')))
+        s.annotations.save(pid, 'export-note', AnnotationSave(operation_id='export-note', expected_revision=0,
+            annotation=AnnotationInput(type='research', body='Referenced note.', reference_ids=['export-ref'])))
+        document = s.publications.capture(pid, PublicationRequest(source_edition_id=p['source_edition']['source_edition_id'],
+            translation_edition_id=eid, layout='target_source', annotation_types=['research'], mode='draft'), 'export-doc')
+        snapshot = s.publications.render(pid, PublicationRender(document_id=document.document_id,
+            formats=['html', 'docx', 'pdf', 'text', 'markdown']), 'export-snapshot')
+        for fmt in ['html', 'docx', 'pdf', 'text', 'markdown']:
+            _, data = s.publications.output(snapshot.publication_id, fmt)
+            text = ('\n'.join(p.text for p in Document(io.BytesIO(data)).paragraphs) if fmt == 'docx' else
+                    '\n'.join(p.extract_text() for p in PdfReader(io.BytesIO(data)).pages) if fmt == 'pdf' else data.decode())
+            for expected in ['Pinned bibliography', 'QC author', 'folio 12', 'Exact retained quotation.']:
+                needle = expected.replace('.', r'\.') if fmt == 'markdown' else expected
+>               assert needle in text, (fmt, expected)
+E               AssertionError: ('html', 'Pinned bibliography')
+E               assert 'Pinned bibliography' in '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-...ILITY TO USE THE FONT SOFTWARE OR FROM\nOTHER DEALINGS IN THE FONT SOFTWARE.\n</pre></details></article></body></html>'
+
+tests/test_qc_integrity.py:91: AssertionError
+=============================== warnings summary ===============================
+.venv/lib/python3.12/site-packages/fastapi/testclient.py:1
+  /private/tmp/kanava-qc-baseline-20260919/.venv/lib/python3.12/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+.venv/lib/python3.12/site-packages/starlette/testclient.py:53
+  /private/tmp/kanava-qc-baseline-20260919/.venv/lib/python3.12/site-packages/starlette/testclient.py:53: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = Callable[[], AbstractContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/test_qc_integrity.py::test_target_annotation_rejects_invented_base_revision
+FAILED tests/test_qc_integrity.py::test_publication_includes_exact_pinned_bibliography_not_newer_revision
+FAILED tests/test_qc_integrity.py::test_memory_rejects_nul_without_sql_errors[\x00]
+FAILED tests/test_qc_integrity.py::test_memory_rejects_nul_without_sql_errors[abc\x00def]
+FAILED tests/test_qc_integrity.py::test_isolated_surrogate_note_is_rejected_without_partial_persistence
+FAILED tests/test_qc_integrity.py::test_bibliography_exports_and_restore_retain_quoted_source

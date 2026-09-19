@@ -1,0 +1,39 @@
+{
+  "synthetic": true,
+  "model_calls": 0,
+  "owner_library_accessed": false,
+  "pinned_bibliography_retained": true,
+  "files": [
+    {
+      "format": "html",
+      "path": "/Users/mikkokotila/dev/Kanava-completion-20260919/.kanava/qc-20260919/bibliography-smoke/bibliography.html",
+      "sha256": "e630bcc1e8775f175f7b2044d99dd5d39406ace6e7fe69bc5d6bf1107214d0eb",
+      "bytes": 3352216
+    },
+    {
+      "format": "docx",
+      "path": "/Users/mikkokotila/dev/Kanava-completion-20260919/.kanava/qc-20260919/bibliography-smoke/bibliography.docx",
+      "sha256": "819d7bb497d611ac24530cbd37f13bed59192a1c1244677a4ac00a06c416da7f",
+      "bytes": 1765146
+    },
+    {
+      "format": "pdf",
+      "path": "/Users/mikkokotila/dev/Kanava-completion-20260919/.kanava/qc-20260919/bibliography-smoke/bibliography.pdf",
+      "sha256": "9a1201359f6c7a4f4461bb11962d2ec6a3b82ad08914ef015d539f15cbe1d8d6",
+      "bytes": 112106
+    },
+    {
+      "format": "text",
+      "path": "/Users/mikkokotila/dev/Kanava-completion-20260919/.kanava/qc-20260919/bibliography-smoke/bibliography.txt",
+      "sha256": "648abefa20f6ebf5e41c7f967b0eb9e6670b650dd9098d8613f47b1605c34039",
+      "bytes": 801
+    },
+    {
+      "format": "markdown",
+      "path": "/Users/mikkokotila/dev/Kanava-completion-20260919/.kanava/qc-20260919/bibliography-smoke/bibliography.md",
+      "sha256": "2ef87e22a9a9710f43e8cb33a8569fd12185566aab0158c04e1767e3c6c7ea0e",
+      "bytes": 840
+    }
+  ],
+  "note": "Visual sampling does not certify native Word layout or every font setting."
+}

@@ -1,0 +1,11 @@
+{
+  "checked_at": "2026-09-19T10:34:35.947Z",
+  "health_status": 200,
+  "source_rows_visible": 7,
+  "translation_rows_visible": 7,
+  "errors": [],
+  "library": ".kanava/completion-evidence/final-pass/reference-library",
+  "original_library_opened": false,
+  "health_library": "/Users/mikkokotila/dev/Kanava-completion-20260919/.kanava/completion-evidence/final-pass/reference-library",
+  "code_commit": "ea669d7ed56f3852de878b819e57a1e210de18b3"
+}

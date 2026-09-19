@@ -1,5 +1,9 @@
 # Implementation and acceptance evidence
 
+## Subsequent QC — 19 September 2026
+
+The [QC pass](QC-20260919.md) fixes additional draft/recovery, multi-tab note, annotation and publication-reference defects. Its final verification passes 373 backend tests, 131 browser tests and the separate 100,001-term glossary test. The earlier completion evidence below remains historical; the QC report records the newer code checkpoint and measurements.
+
 ## Current state — 19 September 2026
 
 The completion worktree implements the editorial, edition-management, project-search, policy-recovery, phonetic-editing, publication-task and bounded-history workflows described below. It has fresh automated, real-reference and scale evidence. **A passing implementation regression is not certification of the full product or human approval of a translation.**
