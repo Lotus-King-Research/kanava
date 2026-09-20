@@ -1,0 +1,8 @@
+
+Running 4 tests using 1 worker
+
+[1/4] tests/browser/editor.spec.ts:60:1 › 20,000-passage editor keeps typing mounted, recycles idle rows and retains late-passage drafts
+[2/4] tests/browser/history-pages.spec.ts:4:1 › processing history pages every run and lazily pages exact stage records
+[3/4] tests/browser/reader-scale.spec.ts:6:1 › 100-project corpus reads 20,000 passages continuously with a bounded DOM and warm navigation
+[4/4] tests/browser/source.spec.ts:54:1 › 20,000-passage source workspace keeps bounded rows and durable edits at the end of the text
+  4 passed (23.0s)

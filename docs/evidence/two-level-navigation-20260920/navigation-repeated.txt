@@ -1,0 +1,28 @@
+
+Running 24 tests using 1 worker
+
+[1/24] tests/browser/navigation-polish.spec.ts:10:1 › a delayed Library search cannot replace newer results or expose stale choices
+[2/24] tests/browser/navigation-polish.spec.ts:25:1 › Library pages every text and a keyboard choice opens its exact project
+[3/24] tests/browser/navigation-polish.spec.ts:43:1 › keyboard formatting uses the selected pair and preserves its exact Unicode range
+[4/24] tests/browser/navigation-polish.spec.ts:54:1 › the navigator cannot open an old viewport while a reader transition saves pending text
+[5/24] tests/browser/navigation-polish.spec.ts:67:1 › menu reversals and reduced motion leave a single truthful application menu
+[6/24] tests/browser/navigation.spec.ts:6:1 › two chrome rows replace the sidebar; toolbar actions are icons and pair styling belongs to every pair
+[7/24] tests/browser/navigation.spec.ts:23:1 › a style choice on an inactive pair never styles the active pair instead
+[8/24] tests/browser/navigation.spec.ts:30:1 › hamburger keeps library utilities available with keyboard navigation and reversible motion
+[9/24] tests/browser/navigation.spec.ts:39:1 › Library finds text inside a working translation and reopens it without losing the current draft
+[10/24] tests/browser/navigation.spec.ts:48:1 › compact navigator retains passage jumps and reader layouts without a third permanent row
+[11/24] tests/browser/navigation.spec.ts:55:1 › formatting icons preserve the exact target selection and never style Tibetan instead
+[12/24] tests/browser/navigation.spec.ts:65:1 › keyboard reader toggle retains focus and narrow chrome stays one accessible row
+[13/24] tests/browser/navigation-polish.spec.ts:10:1 › a delayed Library search cannot replace newer results or expose stale choices
+[14/24] tests/browser/navigation-polish.spec.ts:25:1 › Library pages every text and a keyboard choice opens its exact project
+[15/24] tests/browser/navigation-polish.spec.ts:43:1 › keyboard formatting uses the selected pair and preserves its exact Unicode range
+[16/24] tests/browser/navigation-polish.spec.ts:54:1 › the navigator cannot open an old viewport while a reader transition saves pending text
+[17/24] tests/browser/navigation-polish.spec.ts:67:1 › menu reversals and reduced motion leave a single truthful application menu
+[18/24] tests/browser/navigation.spec.ts:6:1 › two chrome rows replace the sidebar; toolbar actions are icons and pair styling belongs to every pair
+[19/24] tests/browser/navigation.spec.ts:23:1 › a style choice on an inactive pair never styles the active pair instead
+[20/24] tests/browser/navigation.spec.ts:30:1 › hamburger keeps library utilities available with keyboard navigation and reversible motion
+[21/24] tests/browser/navigation.spec.ts:39:1 › Library finds text inside a working translation and reopens it without losing the current draft
+[22/24] tests/browser/navigation.spec.ts:48:1 › compact navigator retains passage jumps and reader layouts without a third permanent row
+[23/24] tests/browser/navigation.spec.ts:55:1 › formatting icons preserve the exact target selection and never style Tibetan instead
+[24/24] tests/browser/navigation.spec.ts:65:1 › keyboard reader toggle retains focus and narrow chrome stays one accessible row
+  24 passed (37.7s)

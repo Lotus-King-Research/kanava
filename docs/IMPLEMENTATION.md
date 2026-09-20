@@ -1,5 +1,7 @@
 # Implementation and acceptance evidence
 
+Latest navigation: [sidebar-free two-level workbench](TWO-LEVEL-NAVIGATION-20260920.md), with 379 backend tests and 159 browser tests passing.
+
 ## Subsequent QC — 19 September 2026
 
 The [QC pass](QC-20260919.md) fixes additional draft/recovery, multi-tab note, annotation and publication-reference defects. Its final verification passes 373 backend tests, 131 browser tests and the separate 100,001-term glossary test. The earlier completion evidence below remains historical; the QC report records the newer code checkpoint and measurements.
