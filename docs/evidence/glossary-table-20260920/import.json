@@ -1,0 +1,11 @@
+{
+  "source_sha256": "b50e0513652f77638d70018f1831ceb9fa7545acaee93e822ef3047e6f20b996",
+  "supplied_rows": 222,
+  "added_rows": 222,
+  "total_rows": 222,
+  "policy_revision": 2,
+  "all_eight_columns_exact": true,
+  "original_text_and_ready_unchanged": true,
+  "new_review_jobs_paused": 160,
+  "model_calls": 0
+}

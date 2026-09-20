@@ -1,0 +1,32 @@
+
+Running 28 tests using 1 worker
+
+[1/28] tests/browser/glossary-table.spec.ts:12:1 › empty collection becomes an eight-column full-area table and saves without a Save button
+[2/28] tests/browser/glossary-table.spec.ts:23:1 › multi-row paste creates extra rows, preserves all eight exact cells and undoes as one change
+[3/28] tests/browser/glossary-table.spec.ts:32:1 › empty-slot overflow inserts before populated rows rather than overwriting them
+[4/28] tests/browser/glossary-table.spec.ts:38:1 › lost save acknowledgement replays exactly once after reload and retains later typing
+[5/28] tests/browser/glossary-table.spec.ts:47:1 › cell conflicts retain local work and require explicit comparison before replacement
+[6/28] tests/browser/glossary-table.spec.ts:55:1 › an open table and uncertain checkpoint recover after a browser reload without duplicate rows
+[7/28] tests/browser/glossary-table.spec.ts:64:1 › large pasted collections keep a bounded table and preserve late-row edits
+[8/28] tests/browser/glossary-table.spec.ts:72:1 › Tibetan composition saves only its completed cell and keyboard navigation grows the table
+[9/28] tests/browser/glossary-table.spec.ts:79:1 › removing selected rows and undo restores their original order
+[10/28] tests/browser/glossary-table.spec.ts:86:1 › a definitive save rejection can be corrected without replaying the rejected checkpoint
+[11/28] tests/browser/glossary-table.spec.ts:93:1 › CSV import keeps column order, quoted commas and multiline notes exactly
+[12/28] tests/browser/glossary-table.spec.ts:100:1 › single-column rows pasted into a blank row grow the table, while merged cells are rejected
+[13/28] tests/browser/glossary-table.spec.ts:108:1 › keyboard cell navigation reveals the last column without scrolling the page or hiding Close
+[14/28] tests/browser/glossary-table.spec.ts:115:1 › collection loading keeps its initial placeholder read-only
+[15/28] tests/browser/glossary-table.spec.ts:12:1 › empty collection becomes an eight-column full-area table and saves without a Save button
+[16/28] tests/browser/glossary-table.spec.ts:23:1 › multi-row paste creates extra rows, preserves all eight exact cells and undoes as one change
+[17/28] tests/browser/glossary-table.spec.ts:32:1 › empty-slot overflow inserts before populated rows rather than overwriting them
+[18/28] tests/browser/glossary-table.spec.ts:38:1 › lost save acknowledgement replays exactly once after reload and retains later typing
+[19/28] tests/browser/glossary-table.spec.ts:47:1 › cell conflicts retain local work and require explicit comparison before replacement
+[20/28] tests/browser/glossary-table.spec.ts:55:1 › an open table and uncertain checkpoint recover after a browser reload without duplicate rows
+[21/28] tests/browser/glossary-table.spec.ts:64:1 › large pasted collections keep a bounded table and preserve late-row edits
+[22/28] tests/browser/glossary-table.spec.ts:72:1 › Tibetan composition saves only its completed cell and keyboard navigation grows the table
+[23/28] tests/browser/glossary-table.spec.ts:79:1 › removing selected rows and undo restores their original order
+[24/28] tests/browser/glossary-table.spec.ts:86:1 › a definitive save rejection can be corrected without replaying the rejected checkpoint
+[25/28] tests/browser/glossary-table.spec.ts:93:1 › CSV import keeps column order, quoted commas and multiline notes exactly
+[26/28] tests/browser/glossary-table.spec.ts:100:1 › single-column rows pasted into a blank row grow the table, while merged cells are rejected
+[27/28] tests/browser/glossary-table.spec.ts:108:1 › keyboard cell navigation reveals the last column without scrolling the page or hiding Close
+[28/28] tests/browser/glossary-table.spec.ts:115:1 › collection loading keeps its initial placeholder read-only
+  28 passed (1.5m)

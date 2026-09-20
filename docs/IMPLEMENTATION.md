@@ -1,5 +1,7 @@
 # Implementation and acceptance evidence
 
+Latest glossary workflow: [autosaving eight-column collection tables](GLOSSARY-TABLE-20260920.md), with 387 backend tests, 173 browser tests, 28 repeated table cases and the retained 100,001-term regression passing.
+
 Latest navigation: [sidebar-free two-level workbench](TWO-LEVEL-NAVIGATION-20260920.md), with 379 backend tests and 159 browser tests passing.
 
 ## Subsequent QC — 19 September 2026

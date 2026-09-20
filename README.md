@@ -6,6 +6,8 @@ A local Tibetan translation workbench. A project holds one source text, its deri
 
 ## Completion workbench update
 
+The [glossary table editor](docs/GLOSSARY-TABLE-20260920.md) opens collections across the editor area, with eight deliberate columns, automatic saving, expanding spreadsheet paste, row undo and conflict recovery.
+
 The [two-level navigation update](docs/TWO-LEVEL-NAVIGATION-20260920.md) replaces the sidebar with searchable Library navigation and an application menu. The editor has one icon toolbar; passage styling belongs to each pair.
 
 The continuous editor now uses a quiet three-icon action rail, reversible word-boundary/alignment tools, compact pair spacing and reduced-motion-aware transitions. See the [pair-row refinement and verification record](docs/PAIR-FLOW-20260919.md).
