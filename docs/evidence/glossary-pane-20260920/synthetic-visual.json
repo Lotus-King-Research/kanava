@@ -1,0 +1,27 @@
+{
+  "synthetic": true,
+  "metrics": [
+    {
+      "viewport": 1440,
+      "page_width": 1440,
+      "pane_width": 350,
+      "heading": "Glossary",
+      "visible_quick_inputs": 2
+    },
+    {
+      "viewport": 1024,
+      "page_width": 1024,
+      "pane_width": 420,
+      "heading": "Glossary",
+      "visible_quick_inputs": 2
+    },
+    {
+      "viewport": 740,
+      "page_width": 740,
+      "pane_width": 420,
+      "heading": "Glossary",
+      "visible_quick_inputs": 2
+    }
+  ],
+  "errors": []
+}

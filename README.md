@@ -6,6 +6,8 @@ A local Tibetan translation workbench. A project holds one source text, its deri
 
 ## Completion workbench update
 
+The [Glossary pane refinement](docs/GLOSSARY-PANE-20260920.md) puts project collection choice, quick word entry, table editing, attributed Padma reference search, and actionable recovery in one consistent pane. Icon tooltips appear after 1.1 seconds.
+
 The [glossary table editor](docs/GLOSSARY-TABLE-20260920.md) opens collections across the editor area, with eight deliberate columns, automatic saving, expanding spreadsheet paste, row undo and conflict recovery.
 
 The [two-level navigation update](docs/TWO-LEVEL-NAVIGATION-20260920.md) replaces the sidebar with searchable Library navigation and an application menu. The editor has one icon toolbar; passage styling belongs to each pair.

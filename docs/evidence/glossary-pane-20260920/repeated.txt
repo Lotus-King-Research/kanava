@@ -1,0 +1,22 @@
+
+Running 18 tests using 1 worker
+
+[1/18] tests/browser/glossary-pane.spec.ts:15:1 › glossary is consistent and collection-first; help replaces only the pane content
+[2/18] tests/browser/glossary-pane.spec.ts:27:1 › quick entry saves one word and optional fields; search opens that exact table row
+[3/18] tests/browser/glossary-pane.spec.ts:38:1 › Padma collections are visible without pretending unavailable files are installed
+[4/18] tests/browser/glossary-pane.spec.ts:49:1 › icon tooltip appears only after more than one second and dismisses on activation
+[5/18] tests/browser/glossary-pane.spec.ts:56:1 › an uncertain quick addition replays once and keeps the next word being typed
+[6/18] tests/browser/glossary-pane.spec.ts:70:1 › creating a glossary selects it for the project and all-collection search stays attributed
+[7/18] tests/browser/glossary-pane.spec.ts:83:1 › recovery link opens actionable recovery and incomplete rows continue safely in the table
+[8/18] tests/browser/glossary-pane.spec.ts:95:1 › Enter adds a complete word and rejected input can be corrected without a stuck retry
+[9/18] tests/browser/glossary-pane.spec.ts:109:1 › duplicating a collection with unfinished rows replays one atomic creation after a lost response
+[10/18] tests/browser/glossary-pane.spec.ts:15:1 › glossary is consistent and collection-first; help replaces only the pane content
+[11/18] tests/browser/glossary-pane.spec.ts:27:1 › quick entry saves one word and optional fields; search opens that exact table row
+[12/18] tests/browser/glossary-pane.spec.ts:38:1 › Padma collections are visible without pretending unavailable files are installed
+[13/18] tests/browser/glossary-pane.spec.ts:49:1 › icon tooltip appears only after more than one second and dismisses on activation
+[14/18] tests/browser/glossary-pane.spec.ts:56:1 › an uncertain quick addition replays once and keeps the next word being typed
+[15/18] tests/browser/glossary-pane.spec.ts:70:1 › creating a glossary selects it for the project and all-collection search stays attributed
+[16/18] tests/browser/glossary-pane.spec.ts:83:1 › recovery link opens actionable recovery and incomplete rows continue safely in the table
+[17/18] tests/browser/glossary-pane.spec.ts:95:1 › Enter adds a complete word and rejected input can be corrected without a stuck retry
+[18/18] tests/browser/glossary-pane.spec.ts:109:1 › duplicating a collection with unfinished rows replays one atomic creation after a lost response
+  18 passed (33.8s)

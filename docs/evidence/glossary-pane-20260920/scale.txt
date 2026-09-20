@@ -1,0 +1,5 @@
+
+Running 1 test using 1 worker
+
+[1/1] tests/scale/policy-scale.spec.ts:30:1 › 100,001 terms retain last-entry typing, undo, reload and recovery within interaction budgets
+  1 passed (1.4m)
