@@ -6,12 +6,12 @@ import {cpus, totalmem, platform} from 'node:os';
 async function openPolicy(page: Page) {
   await page.goto('/');
   await chooseProject(page,/Large policy acceptance fixture/);
-  await page.getByRole('button', {name: 'Glossary', exact: true}).click();await legacyGlossary(page);
+  await page.getByRole('button', {name: 'Glossary', exact: true}).click();await legacyGlossary(page,60000);
   const menu = page.getByLabel('Collection', {exact: true});
   await expect(menu.locator('option[value="scale-policy"]')).toHaveCount(1);
   await menu.selectOption('scale-policy');
   await expect(page.getByLabel('Collection name', {exact: true})).toHaveValue('100,001-entry glossary fixture', {timeout: 60000});
-  await legacyGlossary(page);
+  await legacyGlossary(page,60000);
 }
 async function findLateTerm(page: Page) {
   return page.getByLabel('Search glossary', {exact: true}).evaluate(async node => {

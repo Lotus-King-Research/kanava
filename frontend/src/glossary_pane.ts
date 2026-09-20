@@ -64,7 +64,7 @@ export class GlossaryPane {
     })();
     manage.append(menu);
     const current=this.current;
-    manage.append(el('p','glossary-collection-state muted',!current?'Create a collection to start.':current.kind==='padma'?'Padma reference · read-only'+(current.installed?'':' · not downloaded'):current.id===this.data.selected_id?'In use for this project · '+(current.count??0)+' words':current.editable?'Collection for this translation edition':'From another project · browse or copy'));
+    manage.append(el('p','glossary-collection-state muted',!current?'Create a collection to start.':current.kind==='padma'?'Padma reference · read-only'+(current.installed?'':' · not downloaded'):current.id===this.data.selected_id?'In use for this project · '+(current.count??0)+(current.count===1?' word':' words'):current.editable?'Collection for this translation edition':'From another project · browse or copy'));
     if(current?.kind==='glossary'&&current.editable){
       const table=iconButton('table','Edit collection',()=>this.actions.table(current.id));table.classList.add('glossary-edit-collection');table.setAttribute('aria-pressed','false');
       table.append(el('span','','Edit table'));const open=el('div','glossary-table-launch');open.append(table,el('small','muted','All eight columns · autosaved'));manage.append(open);
@@ -112,7 +112,7 @@ export class GlossaryPane {
       const attempted=quick.attempt;
       try{const result=await api<{rows:unknown[]}>(`/policies/${collection}/table`,'PATCH',attempted,attempted.operation_id);
         if(JSON.stringify(quick.cells)===JSON.stringify(attempted.patches[0].after)){quick.cells=Array(8).fill('');controls.forEach(c=>c.value='');}
-        delete quick.attempt;retain();note.textContent='Word added · saved';if(this.current?.id===collection){this.current.count=result.rows.length;const line=this.content.querySelector('.glossary-collection-state');if(line)line.textContent='In use for this project · '+result.rows.length+' words';}
+        delete quick.attempt;retain();note.textContent='Word added · saved';if(this.current?.id===collection){this.current.count=result.rows.length;const line=this.content.querySelector('.glossary-collection-state');if(line)line.textContent='In use for this project · '+result.rows.length+(result.rows.length===1?' word':' words');}
         if(this.root.isConnected){controls[0].focus({preventScroll:true});await this.search();}
       }catch(error){if(error instanceof ApiError&&error.status>=400&&error.status<500&&![408,409,429].includes(error.status)){delete quick.attempt;retain();note.textContent='Word not added. Check the fields and try again.';}else note.textContent='Not confirmed yet. Retry Add word; the same addition will not be duplicated.';report(error);}
       finally{this.quickBusy=false;state();}
