@@ -25,10 +25,21 @@ from .completion_contracts import (
     WorkspaceSave,
 )
 from .contracts import PublicationRequest
+from .glossary_tables import TableSave
 
 
 def register_completion_routes(app, services):
     management, editorial = services.management, services.editorial
+
+    @app.get("/api/policies/{policy_id}/table")
+    def glossary_table(policy_id: str):
+        from .glossary_tables import read
+        return read(services, policy_id)
+
+    @app.patch("/api/policies/{policy_id}/table")
+    def save_glossary_table(policy_id: str, body: TableSave):
+        from .glossary_tables import save
+        return save(services, policy_id, body)
 
     @app.get("/api/library")
     def library(query: str = "", offset: int = 0, limit: int = 40):

@@ -1,15 +1,17 @@
 import {test, expect, type Page} from '@playwright/test';
+import {chooseProject,legacyGlossary} from '../browser/navigation_helpers';
 import {writeFile} from 'node:fs/promises';
 import {cpus, totalmem, platform} from 'node:os';
 
 async function openPolicy(page: Page) {
   await page.goto('/');
-  await page.getByRole('button', {name: /Large policy acceptance fixture/}).click();
+  await chooseProject(page,/Large policy acceptance fixture/);
   await page.getByRole('button', {name: 'Glossary', exact: true}).click();
   const menu = page.getByLabel('Collection', {exact: true});
   await expect(menu.locator('option[value="scale-policy"]')).toHaveCount(1);
   await menu.selectOption('scale-policy');
   await expect(page.getByLabel('Collection name', {exact: true})).toHaveValue('100,001-entry glossary fixture', {timeout: 60000});
+  await legacyGlossary(page);
 }
 async function findLateTerm(page: Page) {
   return page.getByLabel('Search glossary', {exact: true}).evaluate(async node => {

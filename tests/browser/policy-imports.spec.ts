@@ -1,9 +1,10 @@
+import {legacyGlossary} from './navigation_helpers';
 import {chooseProject} from './navigation_helpers';
 import {test, expect, type Page} from '@playwright/test';
 const headers = {'X-Kanava-Client': 'policy-import-fixture'};
 async function open(page: Page) {
   const p = await (await page.request.post('/__test/alignment/project', {headers})).json();await page.goto('/');
-  await chooseProject(page, new RegExp(p.project.title));await page.getByRole('button', {name: 'Glossary', exact: true}).click();
+  await chooseProject(page, new RegExp(p.project.title));await page.getByRole('button', {name: 'Glossary', exact: true}).click();await legacyGlossary(page);
   await page.getByRole('button', {name: 'Import collection', exact: true}).click();return {p, modal: page.getByRole('dialog', {name: 'Import glossary or guidelines', exact: true})};
 }
 async function map(page: Page, raw: string) {

@@ -32,12 +32,13 @@ export class PolicyPane {
   private draft: PolicyDraftSession | null = null;
   private editSequence = 0;
   private historyBusy = false;
+  private legacyOpen = false;
   private updateHistoryStatus?: () => void;
   private termView = {search: '', lifecycle: 'all', order: 'stored', page: 0, open: new Set<string>()};
   private readonly content = el('div', 'policy-editor');
   private readonly status = el('p', 'muted policy-save-status');
   private get contextKey() {return `kanava-policy-choice:${this.library}:${clientId}:${this.projectId}:${this.edition.translation_edition_id}`;}
-  constructor(private root: HTMLElement, private mode: string, private projectId: string, private edition: Edition, private library: string, private navigate?: (mode: string) => Promise<void>, private navigateImpact?: (impact: PolicyImpact) => Promise<void>) {}
+  constructor(private root: HTMLElement, private mode: string, private projectId: string, private edition: Edition, private library: string, private navigate?: (mode: string) => Promise<void>, private navigateImpact?: (impact: PolicyImpact) => Promise<void>, private editCollection?: (policy: Policy) => Promise<void>) {}
 
   async mount() {
     [this.policies, this.context] = await Promise.all([api<Policy[]>('/policies?summary=true'), api<Context>(`/editions/${this.edition.translation_edition_id}/policy-context?summary=true`)]);
@@ -140,7 +141,11 @@ export class PolicyPane {
         if (this.root.isConnected && this.current === value) await this.edit(undefined, editing);
       }), 'quiet'));
       for (const [key, label] of sections) {const editor = policyProse(value.guidelines[key], key === 'style' ? 'Define your English or target-language style…' : 'Add instructions…', value.guidelines.prose_marks?.[key]);text(editor, ['guidelines', key], label);this.content.append(field(label, editor));}
-    } else this.terms(value, change, text, focus);
+    } else {
+      if(this.editCollection)this.content.append(button(value.revision?'Edit collection':'Create collection and edit',async()=>{let saved=value;if(this.draft||!value.revision){if(!this.draft)remember();const editing=this.draft!;saved=await editing.apply();await this.acceptSaved(saved,editing);}await this.editCollection!(saved);},'primary glossary-edit-collection'));
+      this.content.append(el('p','muted',`${value.entries.length} entries · Edit the eight-column table with automatic saving.`));
+      const legacy=el('details','legacy-entry-editor');legacy.append(el('summary','','Advanced entry metadata and recovery'));legacy.open=this.legacyOpen||focus?.path[0]==='entries';legacy.ontoggle=()=>{if(legacy.isConnected)this.legacyOpen=legacy.open;};this.content.append(legacy);this.terms(value,change,text,focus,legacy);
+    }
     const actions = el('div', 'panel-actions');
     actions.append(button('Save policy revision', async () => {
       if (!this.draft) remember();const editing = this.draft!;this.content.inert = true;
@@ -247,13 +252,13 @@ export class PolicyPane {
       if (this.draft !== editing) throw new Error('Return to this draft before merging it.');await editing.merge(preview, choices);if (!modal.isConnected || !this.root.isConnected || this.draft !== editing) return;await this.edit(undefined, editing);modal.close();
     }, 'primary'));
   }
-  private terms(value: Policy, change: (path: PolicyPath, after: unknown, label: string, options?: Partial<PolicyAction>) => void, text: (node: HTMLElement, path: PolicyPath, label: string, convert?: (text: string) => unknown) => void, focus?: PolicyFocus) {
+  private terms(value: Policy, change: (path: PolicyPath, after: unknown, label: string, options?: Partial<PolicyAction>) => void, text: (node: HTMLElement, path: PolicyPath, label: string, convert?: (text: string) => unknown) => void, focus?: PolicyFocus, container: HTMLElement = this.content) {
     const view = this.termView;
     if (focus?.path[0] === 'entries' && focus.path.length > 1) {view.search = '';view.lifecycle = 'all';view.order = 'stored';const index = value.entries.findIndex(e => e.entry_id === focus.path[1]);if (index >= 0) {view.page = Math.floor(index / 50);view.open.add(focus.path[1]);}}
     const search = input(view.search, 'Filter glossary');const lifecycle = select([{value: 'all', label: 'All terms'}, {value: 'active', label: 'Active terms'}, {value: 'retired', label: 'Retired terms'}], view.lifecycle);
     const pages = el('div', 'panel-actions');const order = select([{value: 'stored', label: 'Collection order'}, {value: 'source', label: 'Tibetan term'}, {value: 'target', label: 'Preferred translation'}], view.order);const entries = el('div', 'glossary-entries');
     const render = () => {
-      entries.replaceChildren();const query = search.value.toLocaleLowerCase();let filtered = value.entries.filter(e => [e.headword, e.preferred, e.definition, e.language, e.context, e.rationale, ...e.aliases].some(v => v.toLocaleLowerCase().includes(query)) && (lifecycle.value === 'all' || e.active === (lifecycle.value === 'active')));
+      entries.replaceChildren();const query = search.value.toLocaleLowerCase();let filtered = value.entries.filter(e => [e.headword, e.preferred, e.definition, e.language, e.context, e.rationale, e.grammatical_forms??'', e.related_entries??'', e.status??'', ...e.aliases].some(v => v.toLocaleLowerCase().includes(query)) && (lifecycle.value === 'all' || e.active === (lifecycle.value === 'active')));
       if (order.value !== 'stored') filtered = [...filtered].sort((a, b) => (order.value === 'source' ? a.headword : a.preferred).localeCompare(order.value === 'source' ? b.headword : b.preferred));
       view.page = Math.min(view.page, Math.max(0, Math.ceil(filtered.length / 50) - 1));
       const previous = button('Previous terms', () => {view.page--;render();}, 'quiet'), next = button('Next terms', () => {view.page++;render();}, 'quiet');
@@ -287,7 +292,7 @@ export class PolicyPane {
       change(['entries', entry.entry_id], entry, 'Add term', {beforeFocus: {path: ['entries']}, afterFocus: {path: ['entries', entry.entry_id, 'headword']}});
       search.value = view.search = '';lifecycle.value = view.lifecycle = 'all';order.value = view.order = 'stored';view.page = Math.floor((value.entries.length - 1) / 50);render();restorePolicyFocus(this.content, {path: ['entries', entry.entry_id, 'headword']});
     }, 'quiet');add.dataset.policyField = JSON.stringify(['entries']);
-    this.content.append(field('Search glossary', search), field('Term status', lifecycle), field('Sort terms', order), pages, entries, add);render();
+    container.append(field('Search glossary', search), field('Term status', lifecycle), field('Sort terms', order), pages, entries, add);render();
   }
   private async history(policy: Policy) {
     const modal = dialog('Collection revision history', true);const list = el('div', 'policy-history');const preview = el('div');modal.append(el('p', 'muted', 'Restoring creates a new revision. Previous revisions and translations remain retained.'), list, preview);

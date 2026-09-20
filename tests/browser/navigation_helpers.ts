@@ -25,3 +25,9 @@ export async function menuCommand(page:Page,name:string) {
   if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
   await page.getByRole('menuitem',{name,exact:true}).click();await expect(page.getByRole('menu',{name:'Application menu',exact:true})).toBeHidden();
 }
+
+/** Existing metadata/recovery regressions deliberately use the secondary editor. */
+export async function legacyGlossary(page:Page) {
+  const details=page.locator('.legacy-entry-editor');await expect(details).toBeVisible();
+  if(await details.getAttribute('open')===null)await details.locator(':scope > summary').click();
+}

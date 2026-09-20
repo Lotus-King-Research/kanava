@@ -50,6 +50,21 @@
           "title": "Definition",
           "type": "string"
         },
+        "grammatical_forms": {
+          "default": "",
+          "title": "Grammatical Forms",
+          "type": "string"
+        },
+        "related_entries": {
+          "default": "",
+          "title": "Related Entries",
+          "type": "string"
+        },
+        "status": {
+          "default": "",
+          "title": "Status",
+          "type": "string"
+        },
         "context": {
           "default": "",
           "title": "Context",

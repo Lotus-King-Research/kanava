@@ -1,3 +1,4 @@
+import {legacyGlossary} from './navigation_helpers';
 import {chooseProject} from './navigation_helpers';
 import {test, expect, type Page} from '@playwright/test';
 const headers = {'X-Kanava-Client': 'policy-management-fixture'};
@@ -18,14 +19,14 @@ test('policy editing recovers across panel switches and reload, with terms, refe
   const {eid} = await open(page);
   await page.getByLabel('Collection name', {exact: true}).fill('Working terminology');
   await page.getByRole('textbox', {name: 'Style and voice', exact: true}).fill('Use plain, precise English.');
-  await page.getByRole('button', {name: 'Glossary', exact: true}).click();
+  await page.getByRole('button', {name: 'Glossary', exact: true}).click();await legacyGlossary(page);
   await page.getByRole('button', {name: '+ Add term', exact: true}).click();
   await page.getByLabel('Tibetan term', {exact: true}).fill('བོད་');await page.getByLabel('Preferred translation', {exact: true}).fill('Tibetan');
   await page.getByLabel('Target language', {exact: true}).fill('en');
   await page.getByLabel('Aliases', {exact: true}).fill('bod');
   await page.getByRole('button', {name: 'Add reference', exact: true}).click();await page.getByLabel('Reference title', {exact: true}).fill('Terminology note');
   await page.getByLabel('Referenced passage', {exact: true}).fill('An exact supplied quotation.');
-  await page.reload();await page.getByRole('button', {name: 'Glossary', exact: true}).click();
+  await page.reload();await page.getByRole('button', {name: 'Glossary', exact: true}).click();await legacyGlossary(page);
   await page.locator('.glossary-entry summary').click();await expect(page.getByLabel('Aliases', {exact: true})).toHaveValue('bod');
   await expect(page.getByLabel('Referenced passage', {exact: true})).toHaveText('An exact supplied quotation.');await save(page, 1);
   await page.getByRole('button', {name: 'Guidelines', exact: true}).click();await expect(page.getByRole('textbox', {name: 'Style and voice', exact: true})).toHaveText('Use plain, precise English.');
@@ -53,11 +54,11 @@ test('history compares complete retained policies, restores as a new revision an
 test('shared collection selection distinguishes all, none and selected and survives reload', async ({page}) => {
   const {project, eid} = await open(page);const policyId = 'shared-' + crypto.randomUUID();
   expect((await page.request.put(`/api/policies/${policyId}`, {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()}, data: {name: policyId, scope: 'global'}})).ok()).toBeTruthy();
-  await page.getByRole('button', {name: 'Glossary', exact: true}).click();await page.getByText('Shared collections for this project', {exact: true}).click();
+  await page.getByRole('button', {name: 'Glossary', exact: true}).click();await legacyGlossary(page);await page.getByText('Shared collections for this project', {exact: true}).click();
   await page.getByLabel('Shared collection selection', {exact: true}).selectOption('selected');await page.getByLabel(policyId, {exact: true}).uncheck();
   await page.getByRole('button', {name: 'Apply shared collections', exact: true}).click();
   await expect.poll(async () => (await (await page.request.get(`/api/editions/${eid}/policy-context`)).json()).selection).not.toContain(policyId);
-  await page.reload();await page.getByRole('button', {name: 'Glossary', exact: true}).click();await page.getByText('Shared collections for this project', {exact: true}).click();
+  await page.reload();await page.getByRole('button', {name: 'Glossary', exact: true}).click();await legacyGlossary(page);await page.getByText('Shared collections for this project', {exact: true}).click();
   await expect(page.getByLabel('Shared collection selection', {exact: true})).toHaveValue('selected');await page.getByLabel(policyId, {exact: true}).check();
   await page.getByRole('button', {name: 'Apply shared collections', exact: true}).click();
   await expect.poll(async () => (await (await page.request.get(`/api/policies/${policyId}/usage`)).json()).editions.filter((e: any) => e.project_id === project.project.project_id).length).toBe(2);

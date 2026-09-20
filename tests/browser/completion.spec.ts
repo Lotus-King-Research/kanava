@@ -1,3 +1,4 @@
+import {legacyGlossary} from './navigation_helpers';
 import {chooseProject} from './navigation_helpers';
 import {test, expect, type Page} from '@playwright/test';
 async function open(page: Page) {
@@ -193,7 +194,7 @@ test('policy revision comparison pages both complete collections without droppin
   const nextEntries = entries.map(entry => ({...entry})); nextEntries[79].preferred = 'Revised final term';
   expect((await page.request.put(`/api/policies/${id}`, {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()},
     data: {...first, expected_revision: 1, entries: nextEntries}})).ok()).toBeTruthy();
-  await page.getByRole('button', {name: 'Glossary', exact: true}).click();
+  await page.getByRole('button', {name: 'Glossary', exact: true}).click();await legacyGlossary(page);
   await page.getByLabel('Collection', {exact: true}).selectOption(id);
   await expect(page.locator('.policy-save-status')).toHaveText('Saved revision 2');
   await page.getByRole('button', {name: 'Revision history', exact: true}).click();

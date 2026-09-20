@@ -1,0 +1,64 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "entry_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Entry Id",
+      "type": "string"
+    },
+    "before": {
+      "anyOf": [
+        {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 8,
+          "minItems": 8,
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Before"
+    },
+    "after": {
+      "anyOf": [
+        {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 8,
+          "minItems": 8,
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "After"
+    },
+    "after_id": {
+      "anyOf": [
+        {
+          "maxLength": 160,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "After Id"
+    }
+  },
+  "required": [
+    "entry_id",
+    "before",
+    "after"
+  ],
+  "title": "TablePatch",
+  "type": "object"
+}

@@ -384,6 +384,9 @@ class GlossaryEntry(Model):
     allowed: list[str] = Field(default_factory=list)
     discouraged: list[str] = Field(default_factory=list)
     definition: str = ""
+    grammatical_forms: str = Field(default="", exclude_if=lambda value: not value)
+    related_entries: str = Field(default="", exclude_if=lambda value: not value)
+    status: str = Field(default="", exclude_if=lambda value: not value)
     context: str = ""
     rationale: str = ""
     references: list[Reference] = Field(default_factory=list)

@@ -1,3 +1,4 @@
+import {legacyGlossary} from './navigation_helpers';
 import {chooseProject} from './navigation_helpers';
 import {test, expect, type Page, type Locator} from '@playwright/test';
 const headers = {'X-Kanava-Client': 'kanava-local-v1'};
@@ -57,7 +58,7 @@ test('rich guidelines retain exact Unicode, backwards ranges, reload undo and im
 
 test('glossary definitions and reference passages preserve links and emphasis through term undo', async ({page}) => {
   await open(page);
-  await page.getByRole('button', {name: 'Glossary', exact: true}).click();
+  await page.getByRole('button', {name: 'Glossary', exact: true}).click();await legacyGlossary(page);
   await page.getByRole('button', {name: '+ Add term', exact: true}).click();
   await box(page, 'Tibetan term').fill('བོད་');
   await box(page, 'Preferred translation').fill('Tibetan');

@@ -1,0 +1,33 @@
+/* The collection is a working surface, not a second application window. */
+.workspace{position:relative}
+.glossary-table-workspace{position:absolute;inset:0;z-index:8;display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--background);color:var(--foreground);outline:none}
+.glossary-table-header{display:flex;align-items:center;gap:16px;min-height:64px;padding:12px 22px;border-bottom:1px solid var(--border);flex:none;flex-wrap:wrap}
+.glossary-table-header h2{font:500 18px/1.5 var(--target-family),serif;margin:0;max-width:36ch;overflow-wrap:anywhere}
+.glossary-table-status{font:400 12px/1.5 var(--ui-family),sans-serif;color:var(--muted)}
+.glossary-table-actions{display:flex;align-items:center;gap:5px;margin-left:auto;flex-wrap:wrap}
+.glossary-table-actions input[type=number]{width:52px;min-height:30px;height:30px;padding:3px 6px;font-size:12px}
+.glossary-table-actions button{font-size:12px;min-height:30px}
+.glossary-table-header .glossary-table-close{font:300 25px/1 var(--ui-family),sans-serif;min-height:32px;height:32px;width:32px;padding:0;flex:none;margin-left:6px}
+.glossary-grid-scroll{flex:1;min-height:0;overflow:auto;scrollbar-gutter:stable;overscroll-behavior:contain;scrollbar-color:var(--border) transparent}
+.glossary-grid{width:100%;min-width:1280px;border-collapse:separate;border-spacing:0;table-layout:fixed;font:400 13px/1.65 var(--target-family),var(--bo-family),serif}
+.glossary-grid thead th{position:sticky;top:0;z-index:3;height:56px;text-align:left;padding:10px 12px;background:var(--background);border-bottom:1px solid var(--border);font:500 11px/1.6 var(--ui-family),sans-serif;color:var(--muted);vertical-align:middle}
+.glossary-grid thead th:first-child{width:44px;padding:8px;text-align:center}
+.glossary-grid thead th:nth-child(2){width:14%}.glossary-grid thead th:nth-child(3){width:12%}.glossary-grid thead th:nth-child(4){width:16%}
+.glossary-grid td{padding:0;vertical-align:top;border-right:1px solid color-mix(in srgb,var(--foreground) 6%,transparent);border-bottom:1px solid color-mix(in srgb,var(--foreground) 8%,transparent)}
+.glossary-grid tr[data-entry]{height:116px}
+.glossary-grid .glossary-cell{display:block;width:100%;height:115px;min-height:115px;max-height:115px;resize:none;overflow:auto;scrollbar-width:thin;padding:12px 11px;border:0;border-radius:0;background:transparent;box-shadow:none;color:var(--foreground);font:inherit;line-height:1.65;white-space:pre-wrap;outline:none;transition:background-color 150ms ease,box-shadow 150ms ease}
+.glossary-grid .glossary-cell.tibetan{font:400 18px/1.95 var(--bo-family),serif}
+.glossary-grid .glossary-cell:focus{background:color-mix(in srgb,var(--foreground) 3%,transparent);box-shadow:inset 0 0 0 1px var(--accent-text)}
+.glossary-grid .grid-row-number{width:44px;text-align:center;vertical-align:top;padding:12px 4px;border-bottom:1px solid color-mix(in srgb,var(--foreground) 8%,transparent);font:400 11px/1.5 var(--ui-family),sans-serif;color:var(--muted)}
+.grid-row-number input{display:block;width:12px;height:12px;min-height:0;margin:2px auto 10px;accent-color:var(--accent-text)}
+.glossary-grid tr[data-selected=true]{background:color-mix(in srgb,var(--accent-text) 7%,transparent)}
+.glossary-grid tr[data-incomplete=true] .grid-row-number{color:var(--accent-text)}
+.glossary-grid .grid-spacer td{padding:0;border:0}
+.glossary-grid .glossary-empty td{height:220px;text-align:center;vertical-align:middle;font:400 14px/1.7 var(--ui-family),sans-serif;color:var(--muted)}
+.glossary-table-footer{display:flex;gap:16px;align-items:center;padding:10px 22px;border-top:1px solid var(--border);font:400 11px/1.6 var(--ui-family),sans-serif;color:var(--muted);min-height:42px;flex:none}
+.glossary-table-footer button{font-size:12px}.glossary-conflict{padding:12px 0;border-top:1px solid var(--border);white-space:pre-wrap}
+.glossary-edit-collection{width:100%;margin:12px 0}.legacy-entry-editor{margin-top:16px;border-top:1px solid var(--border);padding-top:12px}
+@media(prefers-reduced-motion:reduce){.glossary-grid .glossary-cell{transition:none}}
+.glossary-table-header{position:relative;padding-right:64px}
+.glossary-table-header .glossary-table-close{position:absolute;right:16px;top:14px;margin:0}
+@media(max-width:1100px){.glossary-table-actions{flex-basis:100%;margin-left:0}.glossary-table-footer{flex-wrap:wrap}}

@@ -23,6 +23,7 @@ import {PairDisclosure, InspectorMotion} from './surface_motion';
 import {Appearance} from './appearance';
 import {ResearchPane} from './research';
 import {PolicyPane} from './policies';
+import {GlossaryTable} from './glossary_table';
 import {DictionaryPane} from './dictionaries';
 import {BackupPane} from './backups';
 import {Publications} from './publications';
@@ -38,6 +39,10 @@ const searchScopes=[['all','Text & annotations'],['source','Tibetan source'],['t
 
 class Workbench {
   private editorialPane: EditorialPane | null = null;
+  private glossaryTable: GlossaryTable | null = null;
+  private tableFocus: HTMLElement | null = null;
+  private tableInspector = false;
+  private tableOpening = false;
   private searchQuery=''; private searchScope='all'; private passageFilter='all';
   private unresolvedFlight=false;
   private viewport: TextViewport | null = null;
@@ -71,13 +76,14 @@ class Workbench {
     new ResizeObserver(()=>this.root.style.setProperty('--app-bar-offset',this.appbar.getBoundingClientRect().height+'px')).observe(this.appbar);
     const heading = el('header', 'inspector-header'); heading.append(this.inspectorTitle, button('Close', () => this.closePanel(), 'quiet')); this.inspector.append(heading, this.inspectorBody);
     document.addEventListener('keydown', event => {
+      if (this.glossaryTable) return;
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || (policyComposing() || phoneticComposing()) || [...this.sessions.values()].some(s => s.composing)) return;
       if (document.querySelector('dialog[open], .floating-panel:popover-open')) return;
       if (!this.sourceEditor && workbenchKey(event, {research: () => this.keyboardPanel('research'), alignment: async () => {if (this.active && this.edition) await this.toggleAlignment(this.active, this.edition.translation_edition_id);}, appearance: () => this.openPanel('appearance'), ready: async () => {if (this.active) await this.markReady(this.active);}, unresolved: direction => this.moveUnresolved(direction), mapping: direction => {if (this.panel === 'alignment' && this.inspectorMotion.open) this.inspectorBody.querySelector('.mapping-navigation')?.dispatchEvent(new CustomEvent('kanava-mapping-step', {detail: direction}));}})) return;
       if (event.key === 'Escape' && !document.querySelector('dialog[open]')) {if (this.boundary?.wanted && (!this.inspectorMotion.open || this.boundary.disclosure.node.contains(document.activeElement))) void this.closeWordBoundaries(); else void this.closePanel();}
       if ((event.metaKey || event.ctrlKey) && event.key === 's') { event.preventDefault(); void this.flush(true).then(() => notify('Drafts and appearance saved.')).catch(report); }
     });
-    window.addEventListener('beforeunload', event => { if ([...this.sessions.values()].some(s => s.dirty) || this.appearance.pending || this.sourceEditor?.pending || pendingPolicies() || workspacePending() || pendingPhonetics()) { event.preventDefault(); void this.flush().catch(report); } });
+    window.addEventListener('beforeunload', event => { if (this.glossaryTable?.pending || [...this.sessions.values()].some(s => s.dirty) || this.appearance.pending || this.sourceEditor?.pending || pendingPolicies() || workspacePending() || pendingPhonetics()) { event.preventDefault(); void this.flush().catch(report); } });
     document.addEventListener('paste', event => { const target = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>('[contenteditable]') : null; if (target && !event.defaultPrevented) { event.preventDefault(); insertPlainText(target, event.clipboardData?.getData('text/plain') ?? ''); } });
     document.addEventListener('selectionchange', () => {
       this.showAlignedSelection();
@@ -95,7 +101,7 @@ class Workbench {
     window.setInterval(() => void this.pollProcessing().catch(() => {}), 1500);
     const pending = await pendingDrafts(); if (pending.length) notify(`${pending.length} local draft${pending.length === 1 ? '' : 's'} available for recovery. Open the corresponding passage to review.`);
   }
-  private async flush(includeAppearance = false) { await flushPhonetics(); await flushWorkspace(); await flushPolicies(); await this.sourceEditor?.flush(); await this.viewport?.flush(); await Promise.all([...this.sessions.values()].map(s => s.flush()).concat(includeAppearance ? [this.appearance.save()] : [])); if ([...this.sessions.values()].some(s => s.conflicted)) throw new Error('A draft has a save conflict. Its local recovery copy is retained.'); }
+  private async flush(includeAppearance = false) { await this.glossaryTable?.flush(); await flushPhonetics(); await flushWorkspace(); await flushPolicies(); await this.sourceEditor?.flush(); await this.viewport?.flush(); await Promise.all([...this.sessions.values()].map(s => s.flush()).concat(includeAppearance ? [this.appearance.save()] : [])); if ([...this.sessions.values()].some(s => s.conflicted)) throw new Error('A draft has a save conflict. Its local recovery copy is retained.'); }
   private async reloadLibrary() {this.projects=await api<Project[]>('/projects');}
   private async openLibrary() {
     if(this.libraryModal?.open){this.libraryBrowser?.focus();return;}
@@ -146,6 +152,7 @@ class Workbench {
     modal.append(metadata, field('Source', mode), text, url, el('p', 'muted', 'The imported source is retained unchanged. Corrections create a source edition.'), submit); text.focus();
   }
   private async openProject(id: string) {
+    await this.closeGlossaryTable(false);
     clearAlignmentHighlight();
     await this.flush(); this.sourceEditor?.dispose(); this.sourceEditor = null; const sequence = ++this.loadSequence; const project = await api<ProjectDetail>(`/projects/${id}`); if (sequence !== this.loadSequence) return;
     let saved: {view?: 'editor' | 'reader'; editionId?: string; projectSourceId?: string; projectSourceVersion?: string; sourceDraftId?: string | null; searchQuery?:string; searchScope?:string; passageFilter?:string} = {};
@@ -161,6 +168,7 @@ class Workbench {
     if (!this.edition) { this.viewport?.dispose(); this.viewport = null; this.sessions.clear(); this.top.replaceChildren(button('Manage editions', () => this.manage(), 'primary')); this.scroll.replaceChildren(el('p', 'muted', 'All translation editions are archived. Restore an edition from Manage editions.')); return; }
     if (saved.sourceDraftId) { const draft = await api<SourceDraftState>(`/source-drafts/${saved.sourceDraftId}`); if (draft.project_id === id && draft.state === 'editing') { await this.startSourceDraft(draft); return; } }
     await this.loadRows();
+    const tableId=localStorage.getItem(this.glossaryTableKey());if(tableId&&this.project?.project.project_id===id)await this.openGlossaryTable(tableId);
   }
   private renderHeader() {
     this.toolbarObserver?.disconnect();this.top.removeAttribute('data-overflow-left');this.top.removeAttribute('data-overflow-right');this.menu?.dispose();this.navigation?.dispose();this.navigation=null;this.top.replaceChildren();this.appbar.replaceChildren();
@@ -470,6 +478,7 @@ class Workbench {
     } finally {if (this.alignmentIntent === intent) this.alignmentIntent = null; this.syncPairControls();}
   }
   private async openPanel(name: string) {
+    await this.closeGlossaryTable(false);
     const ticket = ++this.panelIntent;
     await flushPolicies(); if (ticket !== this.panelIntent) return;
     this.returnFocus = document.activeElement as HTMLElement; this.panel = name;
@@ -824,6 +833,31 @@ class Workbench {
     });
   }
 
+  private glossaryTableKey(){return `kanava-glossary-table:${this.appearance.libraryId}:${clientId}:${this.project?.project.project_id}`;}
+  private async openGlossaryTable(policyId:string) {
+    if(!this.edition||this.tableOpening)return;this.tableOpening=true;
+    try {
+    if(this.glossaryTable){await this.closeGlossaryTable(false);}
+    await this.flush();this.tableFocus=document.activeElement as HTMLElement;this.tableInspector=this.inspectorMotion.open;
+    const table=new GlossaryTable(policyId,this.appearance.libraryId,this.edition.target_language,()=>this.closeGlossaryTable());
+    this.glossaryTable=table;localStorage.setItem(this.glossaryTableKey(),policyId);this.top.inert=true;this.scroll.inert=true;this.top.setAttribute('aria-hidden','true');this.scroll.setAttribute('aria-hidden','true');
+    this.main.append(table.root);void this.inspectorMotion.set(false);this.syncToolbar();
+    const duration=matchMedia('(prefers-reduced-motion: reduce)').matches?0:180;
+    table.root.animate({opacity:[0,1],transform:['translateY(4px)','translateY(0)']},{duration,easing:'cubic-bezier(.22,1,.36,1)'});
+    try{await table.mount();}catch(error){await this.closeGlossaryTable(false);throw error;}
+    }finally{this.tableOpening=false;}
+  }
+  private async closeGlossaryTable(restore=true) {
+    const table=this.glossaryTable;if(!table)return;
+    await table.flush();if(this.glossaryTable!==table)return;
+    localStorage.removeItem(this.glossaryTableKey());table.root.inert=true;
+    const duration=matchMedia('(prefers-reduced-motion: reduce)').matches?0:150;
+    await table.root.animate({opacity:[1,0],transform:['translateY(0)','translateY(3px)']},{duration,easing:'ease-out'}).finished;
+    table.dispose();localStorage.removeItem(this.glossaryTableKey());this.glossaryTable=null;this.top.inert=false;this.scroll.inert=false;this.top.removeAttribute('aria-hidden');this.scroll.removeAttribute('aria-hidden');
+    if(restore&&this.tableInspector){await this.inspectorMotion.set(true);await this.renderPanel();}
+    if(restore)(this.tableFocus?.isConnected?this.tableFocus:this.inspector.querySelector<HTMLElement>('.glossary-edit-collection'))?.focus({preventScroll:true});this.syncToolbar();
+  }
+
   private async policyPanel(container = this.inspectorBody) {
     if (!this.project || !this.edition) return;
     const root = el('div', 'policy-pane'); container.replaceChildren(root);
@@ -834,7 +868,7 @@ class Workbench {
         translation_edition_id: impact.translation_edition_id, segment_id: impact.segment_id, start: impact.occurrences[0]?.start ?? 0,
         end: impact.occurrences[0]?.end ?? Array.from(impact.source_text).length, matched_text: impact.occurrences[0]?.term ?? impact.source_text, preview: '', preview_start: 0});
       await this.openPanel('alignment');
-    }).mount();
+    }, policy => this.openGlossaryTable(policy.policy_id)).mount();
   }
 }
 void new Workbench().start().catch(report);
