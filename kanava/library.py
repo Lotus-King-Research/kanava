@@ -1,0 +1,42 @@
+"""Bounded library navigation over project metadata and retained working text."""
+from __future__ import annotations
+
+from .errors import fail
+from .integrity import strict_text
+
+
+def browse(services, query='', offset=0, limit=40):
+    query = strict_text(query).strip().casefold()
+    if len(query) > 1000 or '\x00' in query or offset < 0 or not 1 <= limit <= 100:
+        fail('SCHEMA_INVALID', 'Use a valid library page and a query of at most 1,000 characters without NUL.')
+    r = services.workspace.repo
+    # Empty browsing never builds the text index. Search uses the existing
+    # rebuildable projection; it does not alter retained texts or reviews.
+    if query:
+        services.project_search.sync()
+    with r.connection() as db:
+        db.execute('BEGIN')
+        db.create_function('unicode_fold', 1, lambda value: (value or '').casefold(), deterministic=True)
+        clauses, args = ["e.kind='project'", "json_extract(e.data,'$.archived')=0"], []
+        if query:
+            text_clauses = ["d.kind IN ('source','target')", 'instr(unicode_fold(d.text),?)>0']
+            text_args = [query]
+            # Only active source versions and non-archived translation editions
+            # appear in navigation; historical search stays in the research UI.
+            text_clauses.append("""((d.kind='source' AND EXISTS (SELECT 1 FROM entities s
+                WHERE s.kind='source_edition' AND s.project_id=d.project_id
+                AND json_extract(s.data,'$.active_text_version_id')=d.version_id
+                AND coalesce(json_extract(s.data,'$.archived'),0)=0)) OR
+                (d.kind='target' AND EXISTS (SELECT 1 FROM entities t WHERE t.id=d.edition_id
+                AND coalesce(json_extract(t.data,'$.archived'),0)=0)))""")
+            metadata = "unicode_fold(coalesce(json_extract(e.data,'$.title'),'') || char(10) || coalesce(json_extract(e.data,'$.author'),'') || char(10) || coalesce(json_extract(e.data,'$.description'),''))"
+            clauses.append(f'(instr({metadata},?)>0 OR e.id IN (SELECT d.project_id FROM memory_document_index d WHERE ' + ' AND '.join(text_clauses) + '))')
+            args = [query, *text_args]
+        where = ' AND '.join(clauses)
+        total = db.execute('SELECT count(*) FROM entities e WHERE ' + where, args).fetchone()[0]
+        rows = db.execute('SELECT e.id FROM entities e WHERE ' + where + ' ORDER BY e.updated_at DESC,e.id LIMIT ? OFFSET ?', [*args, limit, offset]).fetchall()
+        entries = []
+        for row in rows:
+            value, version = r.entity(db, row['id'], kind='project')
+            entries.append({**value, 'entity_version': version})
+        return {'entries': entries, 'total': total, 'next_offset': offset + limit if offset + limit < total else None}

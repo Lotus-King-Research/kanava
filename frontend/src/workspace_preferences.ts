@@ -94,26 +94,22 @@ async function saveWorkspace(projectId: string): Promise<void> {
   try {await state.flight;} finally {state.flight = undefined;}
 }
 export async function flushWorkspace() {await Promise.all([...states.keys()].map(saveWorkspace));}
-export function applyWorkspace(projectId: string, sidebar: HTMLElement, inspector: HTMLElement) {
+export function applyWorkspace(projectId: string, inspector: HTMLElement) {
   const prefs = states.get(projectId)?.preferences; if (!prefs) return;
-  sidebar.hidden = prefs.sidebar_collapsed;
-  if (prefs.sidebar_width === null) sidebar.style.removeProperty('width'); else sidebar.style.width = prefs.sidebar_width + 'px';
   if (prefs.inspector_width === null) inspector.style.removeProperty('width'); else inspector.style.width = prefs.inspector_width + 'px';
 }
-export function workspaceDialog(projectId: string, sidebar: HTMLElement, inspector: HTMLElement, closed: () => void) {
+export function workspaceDialog(projectId: string, inspector: HTMLElement, closed: () => void) {
   const state = states.get(projectId); if (!state) return;
   const modal = dialog('Workspace layout');
-  const set = (patch: Partial<WorkspacePreferences>) => {updateWorkspace(projectId, patch); applyWorkspace(projectId, sidebar, inspector);};
-  for (const [key, label, min, max, node] of [['sidebar_width', 'Library pane width', 180, 480, sidebar], ['inspector_width', 'Context pane width', 300, 900, inspector]] as const) {
-    const control = input(String(state.preferences[key] ?? Math.round(node.getBoundingClientRect().width || (key === 'sidebar_width' ? 260 : 420))));
+  const set = (patch: Partial<WorkspacePreferences>) => {updateWorkspace(projectId, patch); applyWorkspace(projectId, inspector);};
+  for (const [key, label, min, max, node] of [['inspector_width', 'Context pane width', 300, 900, inspector]] as const) {
+    const control = input(String(state.preferences[key] ?? Math.round(node.getBoundingClientRect().width || 420)));
     control.type = 'range'; control.min = String(min); control.max = String(max); control.step = '1';
     const value = el('output', '', control.value + ' px');
     control.oninput = () => {value.textContent = control.value + ' px'; set({[key]: Number(control.value)});};
     modal.append(field(label, control, 'Arrow keys resize one pixel at a time. Unset values inherit appearance settings.'), value,
       button('Inherit ' + label.toLowerCase(), () => set({[key]: null}), 'quiet'));
   }
-  const collapsed = document.createElement('input'); collapsed.type = 'checkbox'; collapsed.checked = state.preferences.sidebar_collapsed;
-  collapsed.onchange = () => set({sidebar_collapsed: collapsed.checked}); modal.append(field('Hide library pane', collapsed),
-    button('Save workspace layout', async () => {await flushWorkspace(); modal.close();}, 'primary'));
+  modal.append(button('Save workspace layout', async () => {await flushWorkspace(); modal.close();}, 'primary'));
   modal.addEventListener('close', closed);
 }

@@ -45,7 +45,7 @@ export class TextViewport {
   private afterAppearance = () => this.reflow();
   private fontsLoaded = () => this.reflow();
   constructor(private scroll: HTMLElement, private edition: Edition, private libraryId: string,
-    private inspect: (id: number, pane: string) => Promise<void>, private edit: (position: ReadingPosition) => Promise<void>, private editor?: EditorAdapter, private refreshView?:()=>Promise<void>) {}
+    private inspect: (id: number, pane: string) => Promise<void>, private edit: (position: ReadingPosition) => Promise<void>, private editor?: EditorAdapter, private refreshView?:()=>Promise<void>,private controls?:HTMLElement) {}
   get segmentId() { return this.position?.segment_id ?? this.index.items[0]?.segment_id ?? 1; }
   get count() { return this.index.items.length; }
   get total() { return this.index.total; }
@@ -68,15 +68,15 @@ export class TextViewport {
     if (this.editor && this.position?.side === 'phonetic') this.position = {...this.position, side: 'source', offset: 0};
     this.layout = this.position?.layout && this.position.layout in layouts ? this.position.layout : 'target_source';
     this.indices = new Map(index.items.map((item, i) => [item.segment_id, i]));
-    this.scroll.replaceChildren(this.toolbar, this.canvas); this.scroll.classList.toggle('reader-view', !this.editor); this.scroll.classList.add(this.editor ? 'continuous-editor' : 'continuous-reader'); this.scroll.dataset.virtualized = 'true';
+    if(this.controls){this.controls.replaceChildren(this.toolbar);this.scroll.replaceChildren(this.notice,this.canvas);}else this.scroll.replaceChildren(this.toolbar,this.canvas); this.scroll.classList.toggle('reader-view', !this.editor); this.scroll.classList.add(this.editor ? 'continuous-editor' : 'continuous-reader'); this.scroll.dataset.virtualized = 'true';
     const layout = select(Object.entries(layouts).map(([value, label]) => ({value, label})), this.layout);
     layout.onchange = () => { this.retained = this.capturePosition(); this.layout = layout.value as Layout; if (this.position) this.position.layout = this.layout; for (const node of this.mounted.values()) this.observer.unobserve(node); this.mounted.clear(); this.canvas.replaceChildren(); this.reflow(); this.changed(); };
     const outline = select([{value: '', label: 'Contents'}, ...index.items.filter(item => item.heading).map(item => ({value: String(item.segment_id), label: `${'· '.repeat(Math.max(0, Number(item.formatting[1]) - 1))}${item.heading}`}))], '');
-    outline.setAttribute('aria-label', this.editor ? 'Editor contents' : 'Reading contents'); outline.onchange = () => { if (outline.value) this.jump(Number(outline.value)); };
+    outline.setAttribute('aria-label', this.editor ? 'Editor contents' : 'Reading contents'); outline.onchange = () => { if (outline.value) void this.jump(Number(outline.value)).then(()=>this.controls?.dispatchEvent(new Event('kanava:navigate'))); };
     const passage = input('1'); passage.type = 'number'; passage.min = '1'; passage.max = String(index.total); passage.setAttribute('aria-label', 'Go to passage');
-    const go = () => this.jump(passage.valueAsNumber); passage.addEventListener('keydown', event => { if (event.key === 'Enter') go(); });
+    const go = async () => {if(!Number.isInteger(passage.valueAsNumber)||!this.contains(passage.valueAsNumber)){notify('That passage is outside the current reading results.');return;}await this.jump(passage.valueAsNumber);this.controls?.dispatchEvent(new Event('kanava:navigate'));}; passage.addEventListener('keydown', event => { if (event.key === 'Enter') go(); });
     const jump = el('div', 'reading-jump'); jump.append(passage, button('Go', go, 'quiet'));
-    this.status.setAttribute('role', 'status'); this.notice.setAttribute('role', 'status'); this.toolbar.append(this.editor ? el('span', 'eyebrow', this.editor?.label ?? 'Tibetan · ' + this.edition.name) : field('Reading layout', layout), outline, jump, button('Refresh text', () => this.refresh(), 'quiet'), this.status, this.notice);
+    this.status.setAttribute('role', 'status'); this.notice.setAttribute('role', 'status'); this.toolbar.append(this.editor ? el('span', 'eyebrow', this.editor?.label ?? 'Tibetan · ' + this.edition.name) : field('Reading layout', layout), outline, jump, button('Refresh text', async () => {this.controls?.dispatchEvent(new Event('kanava:navigate'));await this.refresh();}, 'quiet'), this.status);if(!this.controls)this.toolbar.append(this.notice);
     this.canvas.setAttribute('role', 'document'); this.canvas.setAttribute('aria-label', `${this.edition.name} · working text`);
     if (!index.items.length) {
       this.canvas.append(el('p', 'muted', index.total ? 'No matching passages.' : 'The source is awaiting segmentation.'));
@@ -111,7 +111,7 @@ export class TextViewport {
       (this.layout.includes('phonetics') ? lines(item.source_length, 'phonetic') + v('phonetic-spacing') : 0) +
       (this.layout === 'source' || this.layout.endsWith('_source') ? lines(item.source_length, 'bo', ratio) + v('bo-spacing') : 0); };
   }
-  private visibleTop() { return Math.max(this.scroll.getBoundingClientRect().top, this.toolbar.getBoundingClientRect().bottom); }
+  private visibleTop() { return this.controls ? this.scroll.getBoundingClientRect().top : Math.max(this.scroll.getBoundingClientRect().top, this.toolbar.getBoundingClientRect().bottom); }
   private contentTop() { return this.canvas.getBoundingClientRect().top - this.scroll.getBoundingClientRect().top + this.scroll.scrollTop; }
   private schedule() { if (!this.frame && this.alive) this.frame = requestAnimationFrame(() => { this.frame = 0; this.renderWindow(); }); }
   private pinned(node: HTMLElement) { const selection = getSelection(); return !!this.editor?.retain(Number(node.dataset.segment)) || node.contains(document.activeElement) || !!this.savedSelection?.startContainer.isConnected && this.savedSelection.intersectsNode(node) || !!selection?.rangeCount && !selection.isCollapsed && selection.getRangeAt(0).intersectsNode(node); }
@@ -248,7 +248,9 @@ export class TextViewport {
   async jump(id: number, position?: ReadingPosition) {
     if (!Number.isInteger(id) || !this.indices.has(id)) { notify('That passage is outside the current reading results.'); return; }
     this.position = position ? {...position, text_version_id: this.index.text_version_id, layout: this.layout} : this.start(id);
-    this.place(this.position); this.renderWindow(); this.changed(); await this.ensure(id);
+    const requested=this.position;this.place(requested);this.renderWindow();this.changed();await this.ensure(id);
+    // Hydration can retain the same measured row height; still align the real glyph anchor.
+    if(this.alive&&this.position===requested)this.place(requested);
   }
   async reveal(id: number, side: Side = 'target', atEnd = false) {
     if (!this.mounted.has(id) || !this.cache.has(id)) await this.jump(id);
@@ -287,5 +289,5 @@ export class TextViewport {
       finally { this.saving = null; if (succeeded && this.dirty && this.alive) this.saveTimer = window.setTimeout(() => void this.flush(), 500); }
     })(); await this.saving;
   }
-  dispose() { this.alive = false; this.observer.disconnect(); this.surfaceObserver.disconnect(); cancelAnimationFrame(this.frame); clearTimeout(this.saveTimer); this.scroll.removeEventListener('scroll', this.onScroll); document.removeEventListener('selectionchange', this.onSelection); document.removeEventListener('kanava:retain-selection', this.keepSelection); document.removeEventListener('kanava:before-appearance', this.beforeAppearance); document.removeEventListener('kanava:after-appearance', this.afterAppearance); document.fonts.removeEventListener('loadingdone', this.fontsLoaded); for (const id of this.mounted.keys()) this.editor?.release(id); this.scroll.classList.remove('continuous-reader', 'continuous-editor'); delete this.scroll.dataset.virtualized; }
+  dispose() { this.alive = false; this.toolbar.remove(); this.observer.disconnect(); this.surfaceObserver.disconnect(); cancelAnimationFrame(this.frame); clearTimeout(this.saveTimer); this.scroll.removeEventListener('scroll', this.onScroll); document.removeEventListener('selectionchange', this.onSelection); document.removeEventListener('kanava:retain-selection', this.keepSelection); document.removeEventListener('kanava:before-appearance', this.beforeAppearance); document.removeEventListener('kanava:after-appearance', this.afterAppearance); document.fonts.removeEventListener('loadingdone', this.fontsLoaded); for (const id of this.mounted.keys()) this.editor?.release(id); this.scroll.classList.remove('continuous-reader', 'continuous-editor'); delete this.scroll.dataset.virtualized; }
 }

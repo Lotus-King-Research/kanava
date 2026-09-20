@@ -1,3 +1,4 @@
+import {chooseProject, showNavigation} from './navigation_helpers';
 import {test, expect} from '@playwright/test';
 const headers = {'X-Kanava-Client': 'kanava-local-v1'};
 
@@ -6,7 +7,7 @@ test('context overflow retains full source, editable drafts and explicit resume 
   expect(response.ok()).toBeTruthy(); const p = await response.json();
   expect(p.subprocesses_started).toBe(0);
   await page.goto('/');
-  await page.getByRole('button', {name: new RegExp(p.project.title)}).click();
+  await chooseProject(page, new RegExp(p.project.title));
   const target = page.getByRole('textbox', {name: 'Translation passage 1', exact: true});
   await target.fill('Still editable: 🪷 e\u0301');
   await expect(page.locator('[data-segment="1"] .save-status')).toContainText('Saved');
@@ -38,8 +39,8 @@ for (const profile of typography) test(`mixed Tibetan stacks retain exact editab
   const pref = await page.request.put('/api/appearance/preferences', {headers, data: {
     project_id: pid, layer: 'project', expected_version: 0, data: {values: profile.values}}});
   expect(pref.ok()).toBeTruthy();
-  await page.goto('/'); await page.getByRole('button', {name: new RegExp(p.project.title)}).click();
-  await page.getByLabel('Go to passage', {exact: true}).fill('2');
+  await page.goto('/'); await chooseProject(page, new RegExp(p.project.title));
+  await showNavigation(page); await page.getByLabel('Go to passage', {exact: true}).fill('2');
   await page.getByRole('button', {name: 'Go', exact: true}).click();
   const row = page.locator('[data-segment="2"]'), source = row.locator('.source-text');
   const target = page.getByRole('textbox', {name: 'Translation passage 2', exact: true});
@@ -47,13 +48,13 @@ for (const profile of typography) test(`mixed Tibetan stacks retain exact editab
   await target.fill(text); await expect(row.locator('.save-status')).toContainText('Saved');
   await expect(source).toHaveCSS('font-size', `${profile.values['bo-size']}px`);
   expect(await source.textContent()).toBe(p.passages[1]);
-  for (const surface of [source, target, page.locator('.project-link.selected .project-title'), page.locator('.project-heading h1')]) {
+  for (const surface of [source, target]) {
     const size = await surface.evaluate(node => ({client: node.clientWidth, scroll: node.scrollWidth}));
     expect(size.client).toBeGreaterThan(0); expect(size.scroll).toBeLessThanOrEqual(size.client + 1);
   }
   await page.getByRole('button', {name: 'Reader', exact: true}).click();
   await expect(page.getByRole('button', {name: 'Editor', exact: true})).toBeVisible();
-  await page.getByLabel('Go to passage', {exact: true}).fill('2');
+  await showNavigation(page); await page.getByLabel('Go to passage', {exact: true}).fill('2');
   await page.getByRole('button', {name: 'Go', exact: true}).click();
   await expect(page.locator('.reading-unit[data-segment="2"] .target-text')).toHaveText(text);
   await page.screenshot({path: `test-results/typography-boundary-${profile.name}.png`});

@@ -1,9 +1,10 @@
+import {chooseProject} from './navigation_helpers';
 import {test, expect, type Page} from '@playwright/test';
 const headers = {'X-Kanava-Client': 'word-adoption-fixture'};
 const ctrl = process.platform === 'darwin' ? 'Meta' : 'Control';
 async function open(page: Page) {
   const project = await (await page.request.post('/__test/alignment/project', {headers})).json();
-  await page.goto('/'); await page.getByRole('button', {name: new RegExp(project.project.title)}).click();
+  await page.goto('/'); await chooseProject(page, new RegExp(project.project.title));
   await expect(page.getByRole('textbox', {name: 'Translation passage 1', exact: true})).toBeVisible();
   const eid = await page.getByLabel('Translation edition', {exact: true}).inputValue();
   const other = project.editions.find((e: any) => e.translation_edition_id !== eid).translation_edition_id;

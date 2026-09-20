@@ -1,3 +1,4 @@
+import {chooseProject, menuCommand} from './navigation_helpers';
 import {test, expect, type Page} from '@playwright/test';
 const headers = {'X-Kanava-Client': 'kanava-local-v1'};
 async function fixture(page: Page) {
@@ -5,7 +6,7 @@ async function fixture(page: Page) {
 }
 async function open(page: Page, p: any) {
   await page.goto('/');
-  await page.getByRole('button', {name: new RegExp(p.project.title)}).click();
+  await chooseProject(page, new RegExp(p.project.title));
   const target = page.getByRole('textbox', {name: 'Translation passage 1', exact: true});
   await expect(target).toBeVisible(); await target.click();
   return target;
@@ -42,7 +43,7 @@ test('relationship keys highlight exact source and target occurrences without sa
 test('Ready shortcuts are suppressed in dialogs and composition and execute only once per keypress', async ({page}) => {
   const p = await fixture(page); const target = await open(page, p);
   const eid = await page.getByLabel('Translation edition', {exact: true}).inputValue();
-  await page.getByRole('button', {name: 'Keyboard shortcuts', exact: true}).click();
+  await menuCommand(page, 'Keyboard shortcuts');
   const help = page.getByRole('dialog', {name: 'Keyboard shortcuts', exact: true});
   await page.keyboard.press('ControlOrMeta+Alt+Enter');
   expect((await state(page, eid)).ready).toBe(false);

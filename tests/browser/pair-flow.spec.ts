@@ -1,9 +1,10 @@
+import {chooseProject, showNavigation} from './navigation_helpers';
 import {test, expect, type Page} from '@playwright/test';
 import {writeFile} from 'node:fs/promises';
 const headers = {'X-Kanava-Client': 'pair-flow-fixture'};
 async function open(page: Page) {
   const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
-  await page.goto('/'); await page.getByRole('button', {name: new RegExp(p.project.title)}).click();
+  await page.goto('/'); await chooseProject(page, new RegExp(p.project.title));
   await expect(page.getByRole('textbox', {name: 'Translation passage 1', exact: true})).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
   return p;
@@ -15,7 +16,7 @@ test('pair row is text-first with three accessible icon toggles and no phonetics
   await open(page); const pair = row(page);
   await expect(pair.locator('.pair-tools button')).toHaveCount(3);
   await expect(pair.locator('.pair-tools svg')).toHaveCount(3);
-  expect(await pair.locator('.pair-tools').innerText()).toBe('');
+  expect(await pair.locator('.pair-tools button').allInnerTexts()).toEqual(['','','']);
   await expect(pair.locator('.phonetics, [data-reader-part="phonetic"]')).toHaveCount(0);
   await expect(pair.getByRole('button', {name: /^(Previous|Next)$/})).toHaveCount(0);
   for (const label of ['Word boundaries', 'Alignment', 'Mark Ready']) await expect(pair.getByRole('button', {name: label, exact: true})).toHaveAttribute('aria-pressed', 'false');
@@ -222,9 +223,9 @@ test('opening Alignment during an inline expansion settles to the exact natural 
 
 test('a completed disclosure never leaves an old scroll anchor behind after navigation', async ({page}) => {
   const p = await (await page.request.post('/__test/appearance/project?unique=true', {headers})).json();
-  await page.goto('/'); await page.getByRole('button', {name: new RegExp(p.project.title)}).click();
+  await page.goto('/'); await chooseProject(page, new RegExp(p.project.title));
   const go = async (id: number) => {
-    await page.getByLabel('Go to passage').fill(String(id));
+    await showNavigation(page); await page.getByLabel('Go to passage').fill(String(id));
     await page.getByRole('button', {name: 'Go', exact: true}).click();
     await expect(row(page, id).locator('.source-text')).toBeVisible();
   };

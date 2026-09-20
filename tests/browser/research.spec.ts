@@ -1,8 +1,9 @@
+import {chooseProject} from './navigation_helpers';
 import {test, expect, type Page} from '@playwright/test';
 
 async function openOriginal(page: Page) {
   await page.goto('/');
-  await page.getByRole('button', {name: /Typography and editing fixture/}).click();
+  await chooseProject(page, /Typography and editing fixture/);
   const projects = await (await page.request.get('/api/projects')).json();
   const project = projects.find((p: {title: string}) => p.title === 'Typography and editing fixture');
   const detail = await (await page.request.get(`/api/projects/${project.project_id}`)).json();

@@ -1,3 +1,4 @@
+import {chooseProject, showNavigation} from './navigation_helpers';
 import {test, expect} from '@playwright/test';
 import {selectView} from './view_helpers';
 
@@ -5,16 +6,16 @@ test('reader keeps logical grouping, all layouts, saved position, and exact edit
   const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
   const fixtureResponse = await page.request.post('/__test/appearance/project', {headers: {'X-Kanava-Client': 'reader'}});
   const fixture = await fixtureResponse.json();
-  await page.goto('/'); await page.getByRole('button', {name: /Appearance acceptance fixture/}).click();
+  await page.goto('/'); await chooseProject(page, /Appearance acceptance fixture/);
   const edition = await page.getByLabel('Translation edition', {exact: true}).inputValue();
   await page.getByRole('button', {name: 'Reader', exact: true}).click();
   await expect(page.locator('.reading-unit[data-segment="1"] .source-text')).toHaveText('ཆོས་ཀྱི་དབྱིངས།');
   const first = page.locator('.reading-unit[data-segment="1"]');
   expect(await first.locator('[data-reader-part]').evaluateAll(nodes => nodes.map(node => (node as HTMLElement).dataset.readerPart))).toEqual(['target', 'source']);
   await expect(page.getByRole('button', {name: 'Next passages'})).toHaveCount(0);
-  await page.getByLabel('Reading layout').selectOption('target_phonetics_source');
+  await showNavigation(page); await page.getByLabel('Reading layout').selectOption('target_phonetics_source');
   await expect(first.locator('[data-reader-part]')).toHaveCount(3);
-  await page.getByLabel('Go to passage').fill('24'); await page.getByRole('button', {name: 'Go', exact: true}).click();
+  await showNavigation(page); await page.getByLabel('Go to passage').fill('24'); await page.getByRole('button', {name: 'Go', exact: true}).click();
   const chosen = page.locator('.reading-unit[data-segment="24"]'); await expect(chosen.locator('.source-text')).toBeVisible();
   await expect.poll(async () => {
     const state = await (await page.request.get(`/api/editions/${edition}/reading-position`)).json(); return state.position?.segment_id;
@@ -34,9 +35,9 @@ test('reader keeps logical grouping, all layouts, saved position, and exact edit
 
 test('reader typography preserves a Tibetan selection and logical scroll anchor', async ({page}) => {
   await page.request.post('/__test/appearance/project', {headers: {'X-Kanava-Client': 'reader'}});
-  await page.goto('/'); await page.getByRole('button', {name: /Appearance acceptance fixture/}).click();
+  await page.goto('/'); await chooseProject(page, /Appearance acceptance fixture/);
   await selectView(page, 'reader');
-  await page.getByLabel('Go to passage').fill('15'); await page.getByRole('button', {name: 'Go', exact: true}).click();
+  await showNavigation(page); await page.getByLabel('Go to passage').fill('15'); await page.getByRole('button', {name: 'Go', exact: true}).click();
   const source = page.locator('.reading-unit[data-segment="15"] .source-text'); await expect(source).toBeVisible();
   await source.evaluate(node => { const range = document.createRange(); range.selectNodeContents(node); const selected = getSelection()!; selected.removeAllRanges(); selected.addRange(range); });
   const before = await source.evaluate(node => { const range = document.createRange(); range.setStart(node.firstChild!, 0); range.collapse(true); return range.getBoundingClientRect().top; });
@@ -57,30 +58,30 @@ test('reader typography preserves a Tibetan selection and logical scroll anchor'
 test('reader retains failed position saves, survives reload, and keeps empty searches stable', async ({page}) => {
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
   const project = await (await page.request.post('/__test/appearance/project?unique=true', {headers: {'X-Kanava-Client': 'reader'}})).json();
-  await page.goto('/'); await page.getByRole('button', {name: new RegExp(project.project.title)}).click();
-  await expect(page.locator('.project-heading h1')).toHaveText(project.project.title);
+  await page.goto('/'); await chooseProject(page, new RegExp(project.project.title));
+  await expect(page.locator('#app')).toHaveAttribute('data-project',project.project.project_id);
   await selectView(page, 'reader');
   const edition = await page.getByLabel('Translation edition', {exact: true}).inputValue();
   // Establish an acknowledged starting position so the injected write failure is real.
-  await expect(page.getByLabel('Reading layout')).toBeVisible();
-  await page.getByLabel('Go to passage').fill('1'); await page.getByRole('button', {name: 'Go', exact: true}).click();
+  await expect(page.locator('.continuous-reader')).toBeVisible();
+  await showNavigation(page); await page.getByLabel('Go to passage').fill('1'); await page.getByRole('button', {name: 'Go', exact: true}).click();
   await expect.poll(async () => (await (await page.request.get(`/api/editions/${edition}/reading-position`)).json()).position?.segment_id).toBe(1);
   let failures = 0;
   await page.route('**/reading-position', async route => { if (route.request().method() === 'PUT') { failures++; await route.abort('failed'); } else await route.continue(); });
-  await page.getByLabel('Go to passage').fill('22'); await page.getByRole('button', {name: 'Go', exact: true}).click();
+  await showNavigation(page); await page.getByLabel('Go to passage').fill('22'); await page.getByRole('button', {name: 'Go', exact: true}).click();
   await expect(page.locator('.reader-recovery')).toHaveText('Reading position remains in local recovery.');
   await page.getByRole('button', {name: 'Editor', exact: true}).click();
   expect(failures).toBeLessThan(8);
   await page.getByRole('button', {name: 'Reader', exact: true}).click();
   // The view transition has its own durable workspace acknowledgement. Keep
   // position writes failing until Reader is actually reopened, then test reload.
-  await expect(page.getByLabel('Reading layout')).toBeVisible();
+  await expect(page.locator('.continuous-reader')).toBeVisible();
   expect(failures).toBeLessThan(8);
   await page.unroute('**/reading-position'); await page.reload();
-  await expect(page.getByLabel('Reading layout')).toBeVisible();
+  await expect(page.locator('.continuous-reader')).toBeVisible();
   await expect.poll(async () => (await (await page.request.get(`/api/editions/${edition}/reading-position`)).json()).position?.segment_id).toBe(22);
-  await page.getByRole('textbox', {name: 'Search text', exact: true}).fill('not-a-passage-000');
-  await page.getByRole('textbox', {name: 'Search text', exact: true}).press('Enter');
+  await page.getByRole('searchbox', {name: 'Search text', exact: true}).fill('not-a-passage-000');
+  await page.getByRole('searchbox', {name: 'Search text', exact: true}).press('Enter');
   await expect(page.getByText('No matching passages.', {exact: true})).toBeVisible();
   await expect(page.locator('.reading-unit')).toHaveCount(0);
   // Observe two normal processing polls; neither may replace a deliberate empty search.
@@ -93,7 +94,7 @@ test('reader retains failed position saves, survives reload, and keeps empty sea
 test('a reader opened before segmentation shows arriving passages automatically', async ({page}) => {
   const response = await page.request.post('/api/projects', {headers: {'X-Kanava-Client': 'reader-fixture', 'X-Operation-Id': 'waiting-reader-fixture'}, data: {title: 'Waiting reader fixture', text: 'བོད།'}});
   expect(response.ok(), await response.text()).toBeTruthy(); const fixture = await response.json();
-  await page.goto('/'); await page.getByRole('button', {name: /Waiting reader fixture/}).click();
+  await page.goto('/'); await chooseProject(page, /Waiting reader fixture/);
   await page.getByRole('button', {name: 'Reader', exact: true}).click();
   await expect(page.getByText('The source is awaiting segmentation.', {exact: true})).toBeVisible();
   await page.request.post(`/__test/reader/segment/${fixture.project.project_id}/${fixture.source_edition.active_text_version_id}`, {headers: {'X-Kanava-Client': 'reader-fixture'}});

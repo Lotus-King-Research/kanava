@@ -1,3 +1,4 @@
+import {chooseProject, menuCommand} from './navigation_helpers';
 import {test, expect} from '@playwright/test';
 
 function tsv(rows: string[][]) { const quote = (value: string) => '"'+value.replaceAll('"','""')+'"'; return ['Tibetan\tDescription', ...rows.map(row => row.map(quote).join('\t'))].join('\n'); }
@@ -6,7 +7,7 @@ test('dictionary import, Wylie lookup, source preferences and safe expanded entr
   const errors: string[] = []; const external: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('request', request => { if (request.url().startsWith('https://example.com/')) external.push(request.url()); });
-  await page.goto('/'); await page.getByRole('button', {name: 'Dictionaries', exact: true}).click();
+  await page.goto('/'); await menuCommand(page, 'Dictionaries');
   await expect(page.getByText('Upstream file is identical to 84000.', {exact: true})).toBeVisible();
   await page.getByRole('button', {name: 'Only Lotus King', exact: true}).click();
   const row = page.locator('.dictionary-source').filter({has: page.getByRole('checkbox', {name: 'Lotus King', exact: true})});
@@ -41,14 +42,14 @@ test('dictionary import, Wylie lookup, source preferences and safe expanded entr
   await page.screenshot({path: 'test-results/padma-dictionary.png', fullPage: true});
   const persisted = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().includes('/dictionary_preferences'));
   await page.getByLabel('Lookup mode', {exact: true}).selectOption('exact'); await persisted;
-  await page.reload(); await page.getByRole('button', {name: 'Dictionaries', exact: true}).click();
+  await page.reload(); await menuCommand(page, 'Dictionaries');
   await expect(page.getByLabel('Lookup mode', {exact: true})).toHaveValue('exact');
   await expect(page.locator('.dictionary-resources > summary')).toContainText('1 selected · 1 installed');
   expect(errors).toEqual([]);
 });
 
 test('AI word lookup remains the default and Padma mode uses the captured Tibetan selection', async ({page}) => {
-  await page.goto('/'); await page.getByRole('button', {name: /Typography and editing fixture/}).click();
+  await page.goto('/'); await chooseProject(page, /Typography and editing fixture/);
   await page.locator('.source-text').first().evaluate(node => {
     const range=document.createRange();range.setStart(node.firstChild!,0);range.setEnd(node.firstChild!,4);
     const selection=getSelection()!;selection.removeAllRanges();selection.addRange(range);document.dispatchEvent(new Event('selectionchange'));

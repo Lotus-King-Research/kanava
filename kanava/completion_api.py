@@ -30,6 +30,11 @@ from .contracts import PublicationRequest
 def register_completion_routes(app, services):
     management, editorial = services.management, services.editorial
 
+    @app.get("/api/library")
+    def library(query: str = "", offset: int = 0, limit: int = 40):
+        from .library import browse
+        return browse(services, query, offset, limit)
+
     @app.patch('/api/projects/{project_id}/management')
     def manage_project(project_id: str, body: ProjectManage):
         return management.update_project(project_id, body)

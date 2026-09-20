@@ -1,10 +1,11 @@
+import {chooseProject} from './navigation_helpers';
 import {test, expect, type Page, type Locator} from '@playwright/test';
 const headers = {'X-Kanava-Client': 'kanava-local-v1'};
 const box = (page: Page, name: string) => page.getByRole('textbox', {name, exact: true});
 async function open(page: Page) {
   const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
   await page.goto('/');
-  await page.getByRole('button', {name: new RegExp(p.project.title)}).click();
+  await chooseProject(page, new RegExp(p.project.title));
   await page.getByRole('button', {name: 'Guidelines', exact: true}).click();
   await expect(box(page, 'Style and voice')).toBeVisible();
   return p;

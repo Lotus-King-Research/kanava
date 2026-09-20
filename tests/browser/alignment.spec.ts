@@ -1,6 +1,7 @@
+import {chooseProject} from './navigation_helpers';
 import {test,expect,type Page,type Locator} from '@playwright/test';
 const ctrl=process.platform==='darwin'?'Meta':'Control';
-async function open(page:Page){const response=await page.request.post('/__test/alignment/project',{headers:{'X-Kanava-Client':'alignment-tests'}});expect(response.ok()).toBeTruthy();const p=await response.json();await page.goto('/');await page.getByRole('button',{name:new RegExp(p.project.title)}).click();await expect(page.getByRole('textbox',{name:'Translation passage 1',exact:true})).toBeVisible();return p;}
+async function open(page:Page){const response=await page.request.post('/__test/alignment/project',{headers:{'X-Kanava-Client':'alignment-tests'}});expect(response.ok()).toBeTruthy();const p=await response.json();await page.goto('/');await chooseProject(page, new RegExp(p.project.title));await expect(page.getByRole('textbox',{name:'Translation passage 1',exact:true})).toBeVisible();return p;}
 async function select(node:Locator,start:number,end:number){await node.evaluate((node,offsets)=>{const r=document.createRange();r.setStart(node.firstChild!,offsets[0]);r.setEnd(node.firstChild!,offsets[1]);getSelection()!.removeAllRanges();getSelection()!.addRange(r);node.dispatchEvent(new MouseEvent('mouseup',{bubbles:true}));},[start,end]);}
 async function highlighted(page:Page){return page.evaluate(()=>Array.from(CSS.highlights.get('kanava-aligned')??[]).map(r=>({text:(r as Range).toString(),start:r.startOffset,end:r.endOffset})));}
 

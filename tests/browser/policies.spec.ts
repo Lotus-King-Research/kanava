@@ -1,8 +1,9 @@
+import {chooseProject} from './navigation_helpers';
 import {test, expect, type Page} from '@playwright/test';
 const headers = {'X-Kanava-Client': 'policy-management-fixture'};
 async function open(page: Page) {
   const project = await (await page.request.post('/__test/alignment/project', {headers})).json();
-  await page.goto('/');await page.getByRole('button', {name: new RegExp(project.project.title)}).click();
+  await page.goto('/');await chooseProject(page, new RegExp(project.project.title));
   await expect(page.getByRole('textbox', {name: 'Translation passage 1', exact: true})).toBeVisible();
   await page.getByRole('button', {name: 'Guidelines', exact: true}).click();
   await expect(page.getByRole('textbox', {name: 'Style and voice', exact: true})).toBeVisible();
@@ -107,7 +108,7 @@ test('policy recovery remains independent in two browser windows', async ({page,
   const {project} = await open(page);await page.getByRole('textbox', {name: 'Style and voice', exact: true}).fill('Saved starting policy.');await save(page, 1);
   const policyId = await page.getByLabel('Collection', {exact: true}).inputValue();const second = await context.newPage();
   try {
-    await second.goto('/');await second.getByRole('button', {name: new RegExp(project.project.title)}).click();await second.getByRole('button', {name: 'Guidelines', exact: true}).click();await second.getByLabel('Collection', {exact: true}).selectOption(policyId);
+    await second.goto('/');await chooseProject(second, new RegExp(project.project.title));await second.getByRole('button', {name: 'Guidelines', exact: true}).click();await second.getByLabel('Collection', {exact: true}).selectOption(policyId);
     await second.getByRole('textbox', {name: 'Style and voice', exact: true}).fill('Second window unsaved policy.');
     await page.getByRole('textbox', {name: 'Style and voice', exact: true}).fill('First window accepted policy.');await save(page, 2);
     await second.reload();await second.getByRole('button', {name: 'Guidelines', exact: true}).click();await expect(second.getByRole('textbox', {name: 'Style and voice', exact: true})).toHaveText('Second window unsaved policy.');

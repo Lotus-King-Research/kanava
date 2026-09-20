@@ -1,9 +1,10 @@
+import {chooseProject, showNavigation} from './navigation_helpers';
 import {test, expect, type Page} from '@playwright/test';
 const headers = {'X-Kanava-Client': 'passage-search-fixture'};
 const ctrl = process.platform === 'darwin' ? 'Meta' : 'Control';
 async function open(page: Page) {
   const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
-  await page.goto('/'); await page.getByRole('button', {name: new RegExp(p.project.title)}).click();
+  await page.goto('/'); await chooseProject(page, new RegExp(p.project.title));
   await expect(page.getByRole('textbox', {name: 'Translation passage 1', exact: true})).toBeVisible();
   const eid = await page.getByLabel('Translation edition', {exact: true}).inputValue();
   for (const segment of [2, 4]) expect((await page.request.post(`/api/editions/${eid}/segments/${segment}/ready`, {
@@ -73,7 +74,7 @@ test('refresh rechecks the current filter after an explicit Ready decision', asy
   await open(page);await filter(page,'not_ready');await expect.poll(()=>rows(page)).toEqual([1,3]);
   await page.locator('[data-segment="1"]').getByRole('button',{name:'Mark Ready',exact:true}).click();
   await expect(page.getByText('Passage marked Ready.',{exact:true})).toBeVisible();
-  await page.getByRole('button',{name:'Refresh text',exact:true}).click();await expect.poll(()=>rows(page)).toEqual([3]);
+  await showNavigation(page);await showNavigation(page);await page.getByRole('button',{name:'Refresh text',exact:true}).click();await expect.poll(()=>rows(page)).toEqual([3]);
   await page.getByRole('button',{name:'Reader',exact:true}).click();
   await expect(page.locator('.reading-unit')).toHaveCount(1);await expect(page.locator('.reading-unit')).toHaveAttribute('data-segment','3');
 });
@@ -81,7 +82,7 @@ test('refresh rechecks the current filter after an explicit Ready decision', asy
 
 test('initial translation uncertainty is visible in findings and the Ready acknowledgement',async({page})=>{
   const p=await(await page.request.post('/__test/search/uncertain',{headers})).json();await page.goto('/');
-  await page.getByRole('button',{name:new RegExp(p.project.title)}).click();await filter(page,'ai_findings');
+  await chooseProject(page, new RegExp(p.project.title));await filter(page,'ai_findings');
   await expect.poll(()=>rows(page)).toEqual([1]);await page.locator('[data-segment="1"]').getByRole('button',{name:'Alignment',exact:true}).click();
   await expect(page.locator('.translation-uncertainty')).toContainText('Retained source uncertainty from the initial translation fixture.');
   await page.locator('[data-segment="1"]').getByRole('button',{name:'Mark Ready',exact:true}).click();

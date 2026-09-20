@@ -1,10 +1,11 @@
+import {chooseProject} from './navigation_helpers';
 import {test, expect, type Page} from '@playwright/test';
 const headers = {'X-Kanava-Client': 'qc-regression'};
 async function phonetics(page: Page) {
   const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
   const path = `/api/source-editions/${p.source_edition.source_edition_id}/phonetics/1`;
   await page.request.post(path + '/generate', {headers, data: {}});
-  await page.goto('/'); await page.getByRole('button', {name: new RegExp(p.project.title)}).click();
+  await page.goto('/'); await chooseProject(page, new RegExp(p.project.title));
   await page.getByRole('button', {name: 'Inspect passage 1', exact: true}).click();
   await page.locator('.segment-row[data-segment="1"]').getByRole('button', {name: 'Alignment', exact: true}).click();
   await page.getByRole('button', {name: 'Edit KVP phonetics', exact: true}).click();
@@ -53,16 +54,19 @@ test('QC accepting an engine candidate refreshes a clean phonetic session', asyn
 
 test('QC reverting workspace controls before debounce leaves no phantom recovery journal', async ({page}) => {
   const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
-  await page.goto('/'); await page.getByRole('button', {name: new RegExp(p.project.title)}).click();
+  await page.goto('/'); await chooseProject(page, new RegExp(p.project.title));
   await page.getByRole('button', {name: 'Workspace', exact: true}).click();
-  await page.getByRole('button', {name: 'Save workspace layout', exact: true}).click();
+  await page.getByRole('button', {name: 'Save workspace layout', exact: true}).click();await expect(page.getByRole('dialog',{name:'Workspace layout',exact:true})).toHaveCount(0);
   await page.getByRole('button', {name: 'Workspace', exact: true}).click();
-  await page.getByLabel('Hide library pane', {exact: true}).evaluate((node: HTMLInputElement) => {
-    const value = node.checked;
-    node.checked = !value; node.dispatchEvent(new Event('change', {bubbles: true}));
-    node.checked = value; node.dispatchEvent(new Event('change', {bubbles: true}));
+  const width=page.getByLabel('Context pane width',{exact:true});
+  await width.fill('500');await width.dispatchEvent('input');
+  await page.getByRole('button',{name:'Save workspace layout',exact:true}).click();
+  await page.getByRole('button',{name:'Workspace',exact:true}).click();
+  await page.getByLabel('Context pane width',{exact:true}).evaluate((node:HTMLInputElement)=>{
+    const value=node.value;node.value='600';node.dispatchEvent(new Event('input',{bubbles:true}));
+    node.value=value;node.dispatchEvent(new Event('input',{bubbles:true}));
   });
-  await page.getByRole('button', {name: 'Save workspace layout', exact: true}).click();
+  await page.getByRole('button', {name: 'Save workspace layout', exact: true}).click();await expect(page.getByRole('dialog',{name:'Workspace layout',exact:true})).toHaveCount(0);
   expect(await page.evaluate(pid => Object.keys(localStorage).filter(key =>
     key.startsWith('kanava-workspace-journal:') && key.endsWith(':' + pid)), p.project.project_id)).toEqual([]);
   await page.reload();
@@ -99,7 +103,7 @@ for (const reload of [false, true]) test(`QC lost phonetic acceptance acknowledg
 
 test('QC note typing after Save stays open and checkpoints as the next revision', async ({page}) => {
   const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
-  await page.goto('/'); await page.getByRole('button', {name: new RegExp(p.project.title)}).click();
+  await page.goto('/'); await chooseProject(page, new RegExp(p.project.title));
   await page.getByRole('button', {name: 'Notes', exact: true}).click();
   await page.getByRole('button', {name: 'New note', exact: true}).click();
   const modal = page.getByRole('dialog', {name: 'New annotation', exact: true});
@@ -128,7 +132,7 @@ test('QC bibliography metadata edits preserve unchanged quotation formatting', a
     headers, data: {operation_id: crypto.randomUUID(), expected_version: 0,
       reference: {title: 'Original reference', passage: 'Quoted source.', passage_marks: marks}}});
   expect(ref.ok()).toBeTruthy();
-  await page.goto('/'); await page.getByRole('button', {name: new RegExp(p.project.title)}).click();
+  await page.goto('/'); await chooseProject(page, new RegExp(p.project.title));
   await page.getByRole('button', {name: 'Notes', exact: true}).click();
   await page.getByRole('button', {name: 'Bibliography', exact: true}).click();
   await page.getByRole('button', {name: 'Edit resource', exact: true}).click();
@@ -142,7 +146,7 @@ test('QC bibliography metadata edits preserve unchanged quotation formatting', a
 
 for (const reload of [false, true]) test(`QC uncertain note save replays its original identity, reload=${reload}`, async ({page}) => {
   const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
-  await page.goto('/'); await page.getByRole('button', {name: new RegExp(p.project.title)}).click();
+  await page.goto('/'); await chooseProject(page, new RegExp(p.project.title));
   await page.getByRole('button', {name: 'Notes', exact: true}).click();
   await page.getByRole('button', {name: 'New note', exact: true}).click();
   let modal = page.getByRole('dialog', {name: 'New annotation', exact: true});
@@ -180,7 +184,7 @@ test('QC rejected phonetic acceptance can be corrected without replaying invalid
 
 test('QC rejected empty note can be corrected and saved', async ({page}) => {
   const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
-  await page.goto('/'); await page.getByRole('button', {name: new RegExp(p.project.title)}).click();
+  await page.goto('/'); await chooseProject(page, new RegExp(p.project.title));
   await page.getByRole('button', {name: 'Notes', exact: true}).click();
   await page.getByRole('button', {name: 'New note', exact: true}).click();
   const modal = page.getByRole('dialog', {name: 'New annotation', exact: true});
@@ -196,7 +200,7 @@ test('QC unsaved note journals stay independent in two tabs of the same browser'
   const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
   const other = await page.context().newPage();
   async function openNote(tab: Page) {
-    await tab.goto('/'); await tab.getByRole('button', {name: new RegExp(p.project.title)}).click();
+    await tab.goto('/'); await chooseProject(tab, new RegExp(p.project.title));
     await tab.getByRole('button', {name: 'Notes', exact: true}).click();
     await tab.getByRole('button', {name: 'New note', exact: true}).click();
     return tab.getByRole('dialog', {name: 'New annotation', exact: true});
@@ -218,7 +222,7 @@ test('QC unsaved note journals stay independent in two tabs of the same browser'
 
 test('QC legacy unscoped note journals migrate only after explicit recovery and save', async ({page}) => {
   const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
-  await page.goto('/'); await page.getByRole('button', {name: new RegExp(p.project.title)}).click();
+  await page.goto('/'); await chooseProject(page, new RegExp(p.project.title));
   await page.getByRole('button', {name: 'Notes', exact: true}).click();
   await page.getByRole('button', {name: 'New note', exact: true}).click();
   let modal = page.getByRole('dialog', {name: 'New annotation', exact: true});

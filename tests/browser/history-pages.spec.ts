@@ -1,3 +1,4 @@
+import {chooseProject} from './navigation_helpers';
 import {test, expect} from '@playwright/test';
 
 test('processing history pages every run and lazily pages exact stage records', async ({page}) => {
@@ -8,7 +9,7 @@ test('processing history pages every run and lazily pages exact stage records', 
     if (/\/jobs$/.test(url.pathname) || /\/jobs\/[^/]+$/.test(url.pathname)) legacy.push(url.pathname);
     if (url.pathname.endsWith('/steps-page')) stageRequests++;
   });
-  await page.goto('/'); await page.getByRole('button', {name: new RegExp(project.project.title)}).click();
+  await page.goto('/'); await chooseProject(page, new RegExp(project.project.title));
   await page.getByRole('button', {name: 'Processing', exact: true}).click();
   await expect(page.locator('.run-card')).toHaveCount(20); expect(stageRequests).toBe(0);
   const first = page.locator('.run-card').first();

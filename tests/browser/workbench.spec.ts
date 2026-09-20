@@ -1,9 +1,10 @@
+import {chooseProject} from './navigation_helpers';
 import {test, expect} from '@playwright/test';
 
 test('inline draft, local persistence, typography controls and exact source branching', async ({page}) => {
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
   await page.goto('/');
-  await page.getByRole('button', {name: /Typography and editing fixture/}).click();
+  await chooseProject(page, /Typography and editing fixture/);
   const target = page.getByRole('textbox', {name: 'Translation passage 1', exact: true});
   await expect(target).toHaveText('Tibetan text.');
   await target.fill('Tibetan writing.');
@@ -38,7 +39,7 @@ test('inline draft, local persistence, typography controls and exact source bran
 });
 
 test('raw paste imports exact Unicode and blank style stays blank', async ({page}) => {
-  await page.goto('/'); await page.getByRole('button', {name: '+ New translation', exact: false}).click();
+  await page.goto('/'); await page.getByRole('button', {name: 'New translation', exact: false}).click();
   await page.getByLabel('Title', {exact: true}).fill('Exact Unicode import');
   const text = 'བོད་ e\u0301 😃\nཆོས།'; await page.getByRole('textbox', {name: 'Tibetan source', exact: true}).fill(text);
   await page.getByRole('button', {name: 'Create project', exact: true}).click();
@@ -52,7 +53,7 @@ test('raw paste imports exact Unicode and blank style stays blank', async ({page
 });
 
 test('clipboard import preserves BOM, CRLF, combining marks and trailing blank lines', async ({page}) => {
-  await page.goto('/');await page.getByRole('button',{name:'+ New translation',exact:false}).click();await page.getByLabel('Title',{exact:true}).fill('Exact clipboard bytes');
+  await page.goto('/');await page.getByRole('button',{name:'New translation',exact:false}).click();await page.getByLabel('Title',{exact:true}).fill('Exact clipboard bytes');
   const text='\uFEFFཆོས་ e\u0301 😀\r\n\r\nབོད།\r\n\r\n';const source=page.getByRole('textbox',{name:'Tibetan source',exact:true});await source.focus();
   await source.evaluate((node,text)=>{const clipboard=new DataTransfer();clipboard.setData('text/plain',text);node.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:clipboard}));},text);
   await page.getByRole('button',{name:'Create project',exact:true}).click();await expect(page.locator('.source-preview .tibetan')).toBeVisible();

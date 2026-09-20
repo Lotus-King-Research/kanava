@@ -1,8 +1,9 @@
+import {chooseProject} from './navigation_helpers';
 import {test, expect, type Page} from '@playwright/test';
 async function open(page: Page) {
   const response = await page.request.post('/__test/alignment/project', {headers: {'X-Kanava-Client': 'browser-test'}});
   expect(response.ok()).toBeTruthy(); const project = await response.json();
-  await page.goto('/'); await page.getByRole('button', {name: new RegExp(project.project.title)}).click();
+  await page.goto('/'); await chooseProject(page, new RegExp(project.project.title));
   await expect(page.getByRole('textbox', {name: 'Translation passage 1', exact: true})).toHaveText('Tibetan text.');
   return project;
 }
@@ -87,7 +88,7 @@ test('workspace pane sizes and edition choice recover in a fresh browser', async
   await modal.getByRole('button', {name: 'Save workspace layout', exact: true}).click();
   const context = await browser.newContext(); const fresh = await context.newPage();
   try {
-    await fresh.goto('http://127.0.0.1:8754/'); await fresh.getByRole('button', {name: new RegExp(p.project.title)}).click();
+    await fresh.goto('http://127.0.0.1:8754/'); await chooseProject(fresh, new RegExp(p.project.title));
     await expect(fresh.getByLabel('Translation edition', {exact: true})).toHaveValue(p.editions[0].translation_edition_id);
     await fresh.getByRole('button', {name: 'Notes', exact: true}).click();
     await expect(fresh.locator('.inspector')).toHaveCSS('width', '560px');

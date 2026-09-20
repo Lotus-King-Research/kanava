@@ -1,11 +1,12 @@
+import {chooseProject, showNavigation} from './navigation_helpers';
 import {test, expect, type Page} from '@playwright/test';
 import {writeFile} from 'node:fs/promises';
 import {cpus, platform, totalmem} from 'node:os';
 const ctrl = process.platform === 'darwin' ? 'Meta' : 'Control';
 async function open(page: Page) {
   await page.request.post('/__test/appearance/project', {headers:{'X-Kanava-Client':'editor'}});
-  await page.goto('/'); await page.getByRole('button',{name:/Appearance acceptance fixture/}).click();
-  await page.getByLabel('Go to passage').fill('1'); await page.getByRole('button',{name:'Go',exact:true}).click();
+  await page.goto('/'); await chooseProject(page, /Appearance acceptance fixture/);
+  await showNavigation(page); await page.getByLabel('Go to passage').fill('1'); await page.getByRole('button',{name:'Go',exact:true}).click();
   return page.getByRole('textbox',{name:'Translation passage 1',exact:true});
 }
 
@@ -58,19 +59,19 @@ test('failed saves recover exact rich text and are retried without inventing a c
 
 test('20,000-passage editor keeps typing mounted, recycles idle rows and retains late-passage drafts', async ({page}) => {
   test.setTimeout(120000);const fixture=await(await page.request.post('/__test/reader/scale',{headers:{'X-Kanava-Client':'editor-scale'},timeout:60000})).json();
-  await page.goto('/');await page.getByRole('button',{name:/Long reading acceptance fixture/}).click();
-  const before=performance.now();await page.getByLabel('Go to passage').fill('19500');await page.getByRole('button',{name:'Go',exact:true}).click();
+  await page.goto('/');await chooseProject(page, /Long reading acceptance fixture/);
+  const before=performance.now();await showNavigation(page); await page.getByLabel('Go to passage').fill('19500');await page.getByRole('button',{name:'Go',exact:true}).click();
   const target=page.getByRole('textbox',{name:'Translation passage 19500',exact:true});await expect(target).toBeVisible();const navigation=performance.now()-before;
-  await expect.poll(()=>page.locator('[data-segment="19500"] .source-text').evaluate(node=>{const range=document.createRange();range.setStart(node.firstChild!,0);range.collapse(true);return range.getBoundingClientRect().top-document.querySelector('.reading-toolbar')!.getBoundingClientRect().bottom;})).toBeGreaterThanOrEqual(-1);
+  await expect.poll(()=>page.locator('[data-segment="19500"] .source-text').evaluate(node=>{const range=document.createRange();range.setStart(node.firstChild!,0);range.collapse(true);return range.getBoundingClientRect().top-Math.max(document.querySelector('.text-scroll')!.getBoundingClientRect().top,document.querySelector('.text-scroll .reading-toolbar')?.getBoundingClientRect().bottom??0);})).toBeGreaterThanOrEqual(-1);
   await target.fill('A draft at passage 19500.');await expect(page.locator('[data-segment="19500"] .save-status')).toContainText('Saved');
   await target.evaluate(node=>node.dataset.retained='original-node');
   await page.locator('.text-scroll').evaluate(node=>{node.scrollTop+=6000;});
   await expect(target).toHaveAttribute('data-retained','original-node');await expect(target).toBeFocused();
   await page.keyboard.type(' Kept.');await expect(target).toContainText('Kept.');
-  await page.getByLabel('Go to passage').fill('1');await page.getByRole('button',{name:'Go',exact:true}).click();
+  await showNavigation(page); await page.getByLabel('Go to passage').fill('1');await page.getByRole('button',{name:'Go',exact:true}).click();
   await page.getByRole('textbox',{name:'Translation passage 1',exact:true}).click();
   await expect(target).toHaveCount(0);expect(await page.locator('.editing-unit').count()).toBeLessThan(120);
-  await page.getByLabel('Go to passage').fill('19500');await page.getByRole('button',{name:'Go',exact:true}).click();await expect(target).toHaveText('A draft at passage 19500. Kept.');
+  await showNavigation(page); await page.getByLabel('Go to passage').fill('19500');await page.getByRole('button',{name:'Go',exact:true}).click();await expect(target).toHaveText('A draft at passage 19500. Kept.');
   await target.press(`${ctrl}+z`);await expect(target).toHaveText('A draft at passage 19500.');
   await page.screenshot({path:'test-results/editor-scale.png'});
   await writeFile('test-results/editor-scale.json',JSON.stringify({fixture:fixture.scale,machine:{cpu:cpus()[0].model,platform:platform(),memory_gb:totalmem()/1024**3},warm_passage_navigation_ms:navigation,mounted_rows:await page.locator('.editing-unit').count()},null,2)+'\n');expect(navigation).toBeLessThan(1000);
@@ -145,6 +146,6 @@ test('two browser windows retain both drafts through an explicit rich-text confl
 
 test('the first saved edit keeps undo when an idle tokenized passage is recycled', async ({page}) => {
   await open(page);const first=page.getByRole('textbox',{name:'Translation passage 5',exact:true});await first.fill('First translation.');await expect(page.locator('[data-segment="5"] .save-status')).toContainText('Saved');
-  await page.getByLabel('Go to passage').fill('30');await page.getByRole('button',{name:'Go',exact:true}).click();await page.getByRole('textbox',{name:'Translation passage 30',exact:true}).click();await expect(first).toHaveCount(0);
-  await page.getByLabel('Go to passage').fill('5');await page.getByRole('button',{name:'Go',exact:true}).click();await expect(first).toHaveText('First translation.');await first.press(`${ctrl}+z`);await expect(first).toBeEmpty();
+  await showNavigation(page); await page.getByLabel('Go to passage').fill('30');await page.getByRole('button',{name:'Go',exact:true}).click();await page.getByRole('textbox',{name:'Translation passage 30',exact:true}).click();await expect(first).toHaveCount(0);
+  await showNavigation(page); await page.getByLabel('Go to passage').fill('5');await page.getByRole('button',{name:'Go',exact:true}).click();await expect(first).toHaveText('First translation.');await first.press(`${ctrl}+z`);await expect(first).toBeEmpty();
 });

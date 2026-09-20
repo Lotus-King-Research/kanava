@@ -1,3 +1,4 @@
+import {chooseProject} from './navigation_helpers';
 import {test, expect} from '@playwright/test';
 import {writeFile} from 'node:fs/promises';
 
@@ -60,7 +61,7 @@ test('all five HTML, DOCX and PDF layouts render from frozen text with offline T
 test('publication GUI saves current text, keeps old previews, gates final, and exposes print typography', async ({page}) => {
   test.setTimeout(90000);
   await page.goto('/');
-  await page.getByRole('button', {name: /Typography and editing fixture/}).click();
+  await chooseProject(page, /Typography and editing fixture/);
   const editor = page.getByRole('textbox', {name: 'Translation passage 1', exact: true});
   await editor.fill('The exact draft at publication time.');
   await page.getByRole('button', {name: 'Publish', exact: true}).click();

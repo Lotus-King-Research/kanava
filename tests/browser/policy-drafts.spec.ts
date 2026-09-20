@@ -1,8 +1,9 @@
+import {chooseProject} from './navigation_helpers';
 import {test, expect, type Page} from '@playwright/test';
 const headers = {'X-Kanava-Client': 'policy-draft-fixture', 'X-Operation-Id': 'unused'};
 async function open(page: Page, project?: any) {
   const p = project ?? await (await page.request.post('/__test/alignment/project', {headers})).json();
-  await page.goto('/');await page.getByRole('button', {name: new RegExp(p.project.title)}).click();await page.getByRole('button', {name: 'Guidelines', exact: true}).click();
+  await page.goto('/');await chooseProject(page, new RegExp(p.project.title));await page.getByRole('button', {name: 'Guidelines', exact: true}).click();
   await expect(page.getByRole('textbox', {name: 'Style and voice', exact: true})).toBeVisible();return p;
 }
 async function draftSaved(page: Page) {await expect(page.locator('.policy-save-status')).toHaveText('Draft saved in library · save a policy revision to apply it.');}

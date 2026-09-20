@@ -1,0 +1,28 @@
+import {button} from './client';
+export const paths = {
+  plus: ['M12 5v14M5 12h14'],
+  menu: ['M4 6h16M4 12h16M4 18h16'],
+  edition: ['M8 3H4v14h4M8 7h8v14H8zM16 5h6M19 2v6'],
+  source: ['M8 3h9a2 2 0 0 1 2 2v16l-3-2-3 2-3-2-3 2V5a2 2 0 0 0-4 0v3h4M10 8h6M10 12h6'],
+  reader: ['M12 6c-3-2-6-2-9-2v14c3 0 6 0 9 2 3-2 6-2 9-2V4c-3 0-6 0-9 2Zm0 0v14'],
+  editor: ['m4 16-1 5 5-1L20 8l-4-4L4 16Zm10-10 4 4'],
+  research: ['M14 5H4v15h12v-6M7 9h3M7 13h3M17 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm3 7 3 3'],
+  notes: ['M4 4h16v13H9l-5 4V4ZM8 8h8M8 12h5'],
+  undo: ['m8 4-5 5 5 5M3 9h10a7 7 0 0 1 0 14'],
+  redo: ['m16 4 5 5-5 5M21 9H11a7 7 0 0 0 0 14'],
+  bold: ['M7 4v16h7a4 4 0 0 0 0-8H7h6a4 4 0 0 0 0-8H7Z'],
+  italic: ['M11 4h8M5 20h8M15 4 9 20'],
+  link: ['m10 13 4-4M8 15l-2 2a4 4 0 0 1-6-6l5-5a4 4 0 0 1 6 0M13 9l2-2a4 4 0 1 1 6 6l-5 5a4 4 0 0 1-6 0'],
+  previous: ['m6 13 6-6 6 6M12 7v13M5 3h14'],
+  next: ['m6 11 6 6 6-6M12 17V4M5 21h14'],
+  search: ['M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14Zm5 12 6 6'],
+  navigate: ['M9 5h11M9 12h11M9 19h11M3 5h1M3 12h1M3 19h1'],
+} as const;
+export type NavigationIcon = keyof typeof paths;
+export function setIcon(control: HTMLElement, name: NavigationIcon) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  for (const [key, value] of Object.entries({viewBox:'0 0 24 24',fill:'none',stroke:'currentColor','stroke-width':'1.5','stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true',focusable:'false'})) svg.setAttribute(key,value);
+  for (const d of paths[name]) {const path = document.createElementNS(svg.namespaceURI,'path');path.setAttribute('d',d);svg.append(path);}
+  control.replaceChildren(svg);
+}
+export function iconButton(name: NavigationIcon, label: string, action: () => void | Promise<void>) {const control=button('',action,'quiet icon-control');setIcon(control,name);control.setAttribute('aria-label',label);control.title=label;control.dataset.action=name;control.addEventListener('mousedown',event=>{if(event.button===0)event.preventDefault();});return control;}

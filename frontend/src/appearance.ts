@@ -188,7 +188,7 @@ export class Appearance {
     for (const group of [...new Set(this.parameters.map(p => p.group))]) {
       const details = el('details', 'control-group'); details.open = ['Tibetan', 'Translation'].includes(group); details.append(el('summary', '', group));
       details.append(button('Reset group', async () => { const values = {...this.values}; this.parameters.filter(p => p.group === group).forEach(p => delete values[p.key]); this.replace(values); await this.save(); this.panel(container); }, 'quiet'));
-      for (const p of this.parameters.filter(p => p.group === group)) {
+      for (const p of this.parameters.filter(p => p.group === group && p.key !== 'sidebar-width')) {
         let control: HTMLElement;
         if (p.type === 'select') { const menu = select(p.options!.map(v => ({label: v, value: v})), String(this.effective(p.key))); menu.onchange = () => this.change(p.key, menu.value); control = menu; }
         else if (p.type === 'color') { const value = input(String(this.effective(p.key))); value.type = 'color'; value.oninput = () => this.change(p.key, value.value); control = value; }

@@ -1,6 +1,7 @@
+import {chooseProject} from './navigation_helpers';
 import {test,expect,type Page} from '@playwright/test';
 const ctrl=process.platform==='darwin'?'Meta':'Control',headers={'X-Kanava-Client':'realignment-tests'};
-async function open(page:Page){const result=await page.request.post('/__test/alignment/project',{headers});expect(result.ok()).toBeTruthy();const project=await result.json();await page.goto('/');await page.getByRole('button',{name:new RegExp(project.project.title)}).click();await expect(page.getByRole('textbox',{name:'Translation passage 1',exact:true})).toBeVisible();return page.getByLabel('Translation edition',{exact:true}).inputValue();}
+async function open(page:Page){const result=await page.request.post('/__test/alignment/project',{headers});expect(result.ok()).toBeTruthy();const project=await result.json();await page.goto('/');await chooseProject(page, new RegExp(project.project.title));await expect(page.getByRole('textbox',{name:'Translation passage 1',exact:true})).toBeVisible();return page.getByLabel('Translation edition',{exact:true}).inputValue();}
 async function proposals(page:Page,eid:string){return (await page.request.get(`/api/editions/${eid}/segments/1/alignment-proposals`)).json();}
 async function edit(page:Page){const target=page.getByRole('textbox',{name:'Translation passage 1',exact:true});await target.fill('An edited translation.');await expect(page.locator('[data-segment="1"] .save-status')).toContainText('Saved');await page.locator('[data-segment="1"]').getByRole('button',{name:'Alignment',exact:true}).click();return target;}
 

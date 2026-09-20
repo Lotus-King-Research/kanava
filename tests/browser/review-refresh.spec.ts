@@ -1,8 +1,9 @@
+import {chooseProject} from './navigation_helpers';
 import {test, expect, type Page} from '@playwright/test';
 const headers = {'X-Kanava-Client': 'review-refresh-fixture'};
 async function open(page: Page) {
   const project = await (await page.request.post('/__test/alignment/project', {headers})).json();
-  await page.goto('/'); await page.getByRole('button', {name: new RegExp(project.project.title)}).click();
+  await page.goto('/'); await chooseProject(page, new RegExp(project.project.title));
   const eid = await page.getByLabel('Translation edition', {exact: true}).inputValue();
   await page.locator('[data-segment="1"]').getByRole('button', {name: 'Alignment', exact: true}).click();
   return {eid, other: project.editions.find((e: any) => e.translation_edition_id !== eid).translation_edition_id};
