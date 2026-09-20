@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 
-from .contracts import PolicyDraft, PolicyDraftContent, PolicyInput
+from .contracts import PolicyDraft, PolicyDraftContent
 from .errors import fail
 from .integrity import digest, json_bytes
 from .policy_prose import prose_part, set_prose
@@ -113,7 +113,8 @@ class PolicyDrafts:
                     content = draft.policy.model_dump()
                     content['expected_revision'] = content.pop('revision')
                     policy_id = content.pop('policy_id')
-                    result = self.s.policies._save(db, policy_id, PolicyInput.model_validate(content))
+                    from .glossary_tables import apply_policy_draft
+                    result = apply_policy_draft(self.s, db, policy_id, content)
                     draft.state, draft.applied_from_sequence = 'applied', draft.sequence
                     draft.applied_result_ref = self.r.artifact(db, result)
                     self._write(db, draft, version)

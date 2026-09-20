@@ -54,15 +54,15 @@ test('history compares complete retained policies, restores as a new revision an
 test('shared collection selection distinguishes all, none and selected and survives reload', async ({page}) => {
   const {project, eid} = await open(page);const policyId = 'shared-' + crypto.randomUUID();
   expect((await page.request.put(`/api/policies/${policyId}`, {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()}, data: {name: policyId, scope: 'global'}})).ok()).toBeTruthy();
-  await page.getByRole('button', {name: 'Glossary', exact: true}).click();await legacyGlossary(page);await page.getByText('Shared collections for this project', {exact: true}).click();
+  await page.getByRole('button', {name: 'Glossary', exact: true}).click();await legacyGlossary(page);await page.getByText('Shared glossary collections for this project', {exact: true}).click();
   await page.getByLabel('Shared collection selection', {exact: true}).selectOption('selected');await page.getByLabel(policyId, {exact: true}).uncheck();
   await page.getByRole('button', {name: 'Apply shared collections', exact: true}).click();
   await expect.poll(async () => (await (await page.request.get(`/api/editions/${eid}/policy-context`)).json()).selection).not.toContain(policyId);
-  await page.reload();await page.getByRole('button', {name: 'Glossary', exact: true}).click();await legacyGlossary(page);await page.getByText('Shared collections for this project', {exact: true}).click();
+  await page.reload();await page.getByRole('button', {name: 'Glossary', exact: true}).click();await legacyGlossary(page);await page.getByText('Shared glossary collections for this project', {exact: true}).click();
   await expect(page.getByLabel('Shared collection selection', {exact: true})).toHaveValue('selected');await page.getByLabel(policyId, {exact: true}).check();
   await page.getByRole('button', {name: 'Apply shared collections', exact: true}).click();
   await expect.poll(async () => (await (await page.request.get(`/api/policies/${policyId}/usage`)).json()).editions.filter((e: any) => e.project_id === project.project.project_id).length).toBe(2);
-  await page.getByText('Shared collections for this project', {exact: true}).click();await page.getByLabel('Shared collection selection', {exact: true}).selectOption('all');
+  await page.getByText('Shared glossary collections for this project', {exact: true}).click();await page.getByLabel('Shared collection selection', {exact: true}).selectOption('all');
   await page.getByRole('button', {name: 'Apply shared collections', exact: true}).click();
   await expect.poll(async () => (await (await page.request.get(`/api/editions/${eid}/policy-context`)).json()).selection).toBeNull();
 });
@@ -81,9 +81,9 @@ test('a delayed policy save cannot replace another panel or edition', async ({pa
 test('a delayed policy load stays out of the panel opened afterwards', async ({page}) => {
   await open(page);await page.getByRole('button', {name: 'Notes', exact: true}).click();
   let release!: () => void;const held = new Promise<void>(resolve => {release = resolve;});let received!: () => void;const sent = new Promise<void>(resolve => {received = resolve;});
-  await page.route('**/api/policies?summary=true', async route => {const response = await route.fetch();received();await held;await route.fulfill({response});});
+  await page.route('**/api/projects/*/glossary?edition_id=*', async route => {const response = await route.fetch();received();await held;await route.fulfill({response});});
   await page.getByRole('button', {name: 'Glossary', exact: true}).click();await sent;await page.getByRole('button', {name: 'Notes', exact: true}).click();
-  const delivered = page.waitForResponse(r => r.url().endsWith('/api/policies?summary=true'));release();await delivered;await expect(page.locator('.policy-pane')).toHaveCount(0);await expect(page.locator('.inspector-header h2')).toHaveText('Notes & apparatus');
+  const delivered = page.waitForResponse(r => r.url().includes('/glossary?edition_id='));release();await delivered;await expect(page.locator('.policy-pane')).toHaveCount(0);await expect(page.locator('.inspector-header h2')).toHaveText('Notes & apparatus');
 });
 
 test('a stale policy save retains the local draft for comparison and recovery', async ({page}) => {

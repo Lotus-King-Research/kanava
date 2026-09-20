@@ -111,6 +111,8 @@ def save(services, policy_id, request: TableSave):
         rows = [entries[key] for key in order]
         valid, incomplete = [], []
         for row in rows:
+            if not row.get('language'):
+                row['language'] = request.language
             (valid if row['headword'].strip() and row['preferred'].strip() else incomplete).append(row)
         projected = [GlossaryEntry.model_validate(row) for row in valid]
         old = [GlossaryEntry.model_validate(row) for row in policy['entries']]
@@ -128,3 +130,25 @@ def save(services, policy_id, request: TableSave):
         result = _view(policy, rows, version)
         r.finish_operation(db, request.operation_id, payload, result)
         return result
+
+
+def apply_policy_draft(services, db, policy_id, content):
+    """Complete terms apply; unfinished rows remain editable in the collection."""
+    r = services.workspace.repo
+    rows = content['entries']
+    complete = [row for row in rows if row['headword'].strip() and row['preferred'].strip()]
+    incomplete = [row for row in rows if not row['headword'].strip() or not row['preferred'].strip()]
+    result = services.policies._save(db, policy_id, PolicyInput.model_validate({**content, 'entries': complete}))
+    table, version = r.setting(db, policy_id, 'glossary_table', {})
+    partial = {row['entry_id']: row for row in table.get('incomplete_rows', [])}
+    for row in rows:
+        partial.pop(row['entry_id'], None)
+    partial.update({row['entry_id']: row for row in incomplete})
+    if partial or table:
+        ids = [row['entry_id'] for row in rows]
+        known = set(ids)
+        ids.extend(key for key in partial if key not in known)
+        r.save_setting(db, policy_id, 'glossary_table', {
+            **table, 'schema_version': 1, 'policy_revision': result['policy']['revision'],
+            'incomplete_rows': list(partial.values()), 'order': ids}, version)
+    return result

@@ -1,5 +1,15 @@
 import {button} from './client';
 export const paths = {
+  info: ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Z', 'M12 11v6M12 7v.1'],
+  table: ['M3 4h18v16H3zM3 9h18M9 9v11M15 9v11'],
+  history: ['M3 11a9 9 0 1 1 3 8M3 5v6h6M12 7v6l4 2'],
+  copy: ['M8 8h13v13H8zM16 8V3H3v13h5'],
+  download: ['M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4'],
+  upload: ['M12 16V4m-5 5 5-5 5 5M4 17v4h16v-4'],
+  refresh: ['M20 10a8 8 0 0 0-14-5L3 8M3 3v5h5M4 14a8 8 0 0 0 14 5l3-3M21 21v-5h-5'],
+  check: ['m5 12 4 4L19 6'],
+  close: ['m6 6 12 12M18 6 6 18'],
+
   plus: ['M12 5v14M5 12h14'],
   menu: ['M4 6h16M4 12h16M4 18h16'],
   edition: ['M8 3H4v14h4M8 7h8v14H8zM16 5h6M19 2v6'],

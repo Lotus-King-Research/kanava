@@ -6,7 +6,7 @@ import {cpus, totalmem, platform} from 'node:os';
 async function openPolicy(page: Page) {
   await page.goto('/');
   await chooseProject(page,/Large policy acceptance fixture/);
-  await page.getByRole('button', {name: 'Glossary', exact: true}).click();
+  await page.getByRole('button', {name: 'Glossary', exact: true}).click();await legacyGlossary(page);
   const menu = page.getByLabel('Collection', {exact: true});
   await expect(menu.locator('option[value="scale-policy"]')).toHaveCount(1);
   await menu.selectOption('scale-policy');

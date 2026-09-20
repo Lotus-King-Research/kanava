@@ -1,3 +1,4 @@
+import {compactPolicyActions} from './compact_policy_actions';
 import {backgroundSummaries, backgroundJournal, type BackgroundSummary} from './policy_background';
 import {guidelinePresets, policyRecoveryHistory, policyImpact, type PolicyImpact} from './policy_extras';
 import {api, ApiError, button, clientId, dialog, el, field, input, notify, operation, report, select} from './client';
@@ -41,18 +42,22 @@ export class PolicyPane {
   constructor(private root: HTMLElement, private mode: string, private projectId: string, private edition: Edition, private library: string, private navigate?: (mode: string) => Promise<void>, private navigateImpact?: (impact: PolicyImpact) => Promise<void>, private editCollection?: (policy: Policy) => Promise<void>) {}
 
   async mount() {
+    if(this.mode==='glossary')compactPolicyActions(this.root);
     [this.policies, this.context] = await Promise.all([api<Policy[]>('/policies?summary=true'), api<Context>(`/editions/${this.edition.translation_edition_id}/policy-context?summary=true`)]);
     if (!this.root.isConnected) return;
     try {this.choice = localStorage.getItem(this.contextKey) ?? '';} catch { /* Saving will report unavailable storage. */ }
     await this.migrateLegacy();this.render();
     const [retained, journals] = await Promise.all([api<{items: PolicyDraftSummary[]; next_before: number | null}>(`/editions/${this.edition.translation_edition_id}/policy-drafts`), policyJournals(this.library)]);
-    if (this.root.isConnected) {const ids = new Set(retained.items.map(d => d.id));for (const j of journals) if (j.policy.scope === 'global' || j.project_id === this.projectId && (j.policy.scope === 'project' || j.policy.scope_id === this.edition.translation_edition_id)) ids.add(j.draft_id);if (ids.size) this.root.prepend(el('p', 'muted', `${ids.size}${retained.next_before ? '+' : ''} unfinished policy drafts available for recovery.`));}
+    if (this.root.isConnected) {const ids = new Set(retained.items.map(d => d.id));for (const j of journals) if (j.policy.scope === 'global' || j.project_id === this.projectId && (j.policy.scope === 'project' || j.policy.scope_id === this.edition.translation_edition_id)) ids.add(j.draft_id);if (ids.size) this.root.prepend(button(`${ids.size}${retained.next_before ? '+' : ''} unfinished drafts · Review and recover`, () => this.recoveries(), 'quiet glossary-recovery-link'));}
   }
+  async openRecovery() {await this.recoveries();}
+  async openHistory(id?:string) {const value=id?this.relevant().find(p=>p.policy_id===id):this.current;if(value?.revision)await this.history(await completePolicy(value));}
+  async openImport() {await this.draft?.flush();importPolicies(this.projectId,this.edition,this.relevant(),async policy=>{this.current=policy;await this.acceptSaved(policy,null);});}
   private relevant() {return this.policies.filter(p => p.scope === 'global' || p.scope_id === this.projectId || p.scope_id === this.edition.translation_edition_id);}
   private render() {
     this.root.replaceChildren();
-    const shared = el('details', 'control-group');shared.append(el('summary', '', 'Shared collections for this project'));
-    const mode = select([{value: 'all', label: 'All library collections'}, {value: 'selected', label: 'Selected collections only'}], this.context.selection === null ? 'all' : 'selected');
+    const shared = el('details', 'control-group');shared.append(el('summary', '', 'Shared glossary collections for this project'));
+    const mode = select([{value: 'all', label: 'All shared glossary collections'}, {value: 'selected', label: 'Selected glossary collections only'}], this.context.selection === null ? 'all' : 'selected');
     const choices = el('div'); const selected = new Set(this.context.selection ?? this.policies.filter(p => p.scope === 'global').map(p => p.policy_id));
     for (const policy of this.policies.filter(p => p.scope === 'global')) {
       const box = input();box.type = 'checkbox';box.checked = selected.has(policy.policy_id);box.onchange = () => box.checked ? selected.add(policy.policy_id) : selected.delete(policy.policy_id);
@@ -124,7 +129,7 @@ export class PolicyPane {
     this.content.onbeforeinput = event => {if (event.inputType === 'historyUndo' || event.inputType === 'historyRedo') {event.preventDefault();event.stopPropagation();if (!event.isComposing && !policyComposing()) void travel(event.inputType === 'historyUndo' ? 'undo' : 'redo').catch(report);}};
     status();this.content.replaceChildren();const historyBar = el('div', 'panel-actions policy-undo');historyBar.append(undo, redo, historyStatus);this.content.append(historyBar);
     const name = input(value.name);text(name, ['name'], 'Collection name');this.content.append(field('Collection name', name));
-    const scope = select([{value: 'global', label: 'Library · reusable in projects'}, {value: 'project', label: 'This project'}, {value: 'edition', label: 'This translation edition'}], value.scope);scope.disabled = value.revision > 0;scope.dataset.policyField = JSON.stringify(['scope']);
+    const scope = select([{value: 'global', label: 'Shared glossary · reusable in projects'}, {value: 'project', label: 'This project'}, {value: 'edition', label: 'This translation edition'}], value.scope);scope.disabled = value.revision > 0;scope.dataset.policyField = JSON.stringify(['scope']);
     scope.onchange = () => {const scopeId = scope.value === 'global' ? null : scope.value === 'project' ? this.projectId : this.edition.translation_edition_id;recordPolicy(history, {label: 'Collection scope', at: Date.now(), patches: [{path: ['scope'], before: value.scope, after: scope.value}, {path: ['scope_id'], before: value.scope_id, after: scopeId}], beforeFocus: {path: ['scope']}, afterFocus: {path: ['scope']}});value.scope = scope.value;value.scope_id = scopeId;remember();};this.content.append(field('Collection scope', scope));
     const active = input();active.type = 'checkbox';active.checked = value.active;active.dataset.policyField = JSON.stringify(['active']);active.onchange = () => change(['active'], active.checked, 'Collection active', {beforeFocus: {path: ['active']}, afterFocus: {path: ['active']}});this.content.append(field('Collection active', active));
     if (old) this.content.append(el('p', 'muted', this.context.effective.collections.some(p => p.policy_id === old.policy_id) ? 'Applied to this edition. Edition overrides take precedence over project and shared terms.' : 'This collection is not applied to this edition.'));

@@ -30,7 +30,7 @@ class Policies:
             self.r.finish_operation(db, operation_id, payload, result)
             return result
 
-    def _save(self, db, policy_id, request):
+    def _save(self, db, policy_id, request, *, notify=True):
         project_id = None
         if request.scope == "global":
             if request.scope_id is not None:
@@ -48,11 +48,11 @@ class Policies:
             old, _ = self.r.entity(db, policy_id, kind="policy")
             if (old["scope"], old["scope_id"]) != (request.scope, request.scope_id):
                 fail("POLICY_CONFLICT", "A collection's scope is fixed; copy it to create another scope.")
-        before = self.review_context(db, request.scope, request.scope_id) if self.on_changed else {}
+        before = self.review_context(db, request.scope, request.scope_id) if self.on_changed and notify else {}
         record = {"schema_version": 1, "policy_id": policy_id, **request.model_dump(exclude={"expected_revision"}),
                   "revision": request.expected_revision + 1, "updated_at": now()}
         revision = self.r.put_entity(db, policy_id, "policy", record, request.expected_revision, project_id)
-        if self.on_changed:
+        if self.on_changed and notify:
             self.on_changed(db, before)
         return {"policy": record, "entity_version": revision}
 
@@ -179,6 +179,7 @@ class Policies:
 
     def effective(self, db, edition: TranslationEdition, override: dict | None = None) -> dict:
         selection, _ = self.r.setting(db, edition.project_id, "shared_policies", None)
+        glossary_choice, glossary_version = self.r.setting(db, edition.project_id, "glossary_selection", {})
         collections = []
         available = self.r.entities(db, "policy")
         if override is not None:
@@ -189,7 +190,7 @@ class Policies:
             scope = item["scope"]
             if ((scope == "project" and item["scope_id"] != edition.project_id)
                     or (scope == "edition" and item["scope_id"] != edition.translation_edition_id)
-                    or (scope == "global" and selection is not None and item["policy_id"] not in selection)):
+                    or (scope == "global" and selection is not None and item["policy_id"] not in selection and item["policy_id"] != glossary_choice.get("collection_id"))):
                 continue
             item.pop("entity_version", None)
             # An exact copy is retained in every effective snapshot, independently of mutable selection.
@@ -200,6 +201,8 @@ class Policies:
         for collection in collections:
             rank = {"global": 0, "project": 1, "edition": 2}[collection["scope"]]
             for entry in collection["entries"]:
+                if glossary_version and collection["scope"] != "edition" and collection["policy_id"] != glossary_choice.get("collection_id"):
+                    continue
                 if not entry["active"] or entry["language"].lower() != edition.target_language.lower():
                     continue
                 key = (entry["headword"], entry["context"])
@@ -210,6 +213,8 @@ class Policies:
                 elif current[0]["precedence"] == rank:
                     candidates[key].append(item)
             sections = {key: value for key, value in collection["guidelines"].items() if key != "prose_marks" and value.strip()}
+            if collection["scope"] == "global" and selection is not None and collection["policy_id"] not in selection:
+                sections = {}  # A glossary-only choice does not enable otherwise excluded shared instructions.
             if sections:
                 guides.append({"collection_id": collection["policy_id"], "precedence": rank, "sections": sections})
         entries = []

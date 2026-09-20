@@ -13,6 +13,7 @@ export class GlossaryTable {
   private selected=new Set<string>();private anchor:{row:string;column:number}|null=null;private lastChecked=0;
   private mounted=new Map<string,HTMLTableRowElement>();private frame=0;private rowHeight=116;private alive=true;private loading:Promise<void>|null=null;
   constructor(policyId:string,library:string,language:string,private closed:()=>Promise<void>){this.session=new GlossarySession(policyId,library,language);}
+  focusEntry(id:string){this.focus(id,0);}
   get pending(){return this.session.pending;}
   async mount(){
     this.root.setAttribute('aria-label','Glossary collection table');this.root.tabIndex=-1;

@@ -28,7 +28,7 @@ export function keyboardHelp() {
 export function workbenchKey(event: KeyboardEvent, commands: WorkbenchCommands) {
   if (event.defaultPrevented || event.isComposing || !(event.metaKey || event.ctrlKey) || !event.altKey) return false;
   const target = event.target instanceof HTMLElement ? event.target : null, key = event.key.toLowerCase();
-  if (target?.closest('[data-policy-field], .phonetic-editing, dialog') && key !== ',') return false;
+  if (target?.closest('[data-policy-field], .phonetic-editing, .glossary-pane, dialog') && key !== ',') return false;
   const decisions: Record<string, string> = {y: 'Accept', n: 'Decline'};
   if (key in decisions) {
     const card = target?.closest('.suggestion');

@@ -29,6 +29,8 @@ from .glossary_tables import TableSave
 
 
 def register_completion_routes(app, services):
+    from .glossary_browser import register_routes
+    register_routes(app, services)
     management, editorial = services.management, services.editorial
 
     @app.get("/api/policies/{policy_id}/table")

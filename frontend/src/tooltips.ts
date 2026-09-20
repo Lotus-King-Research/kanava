@@ -1,0 +1,63 @@
+import {el} from './client';
+
+/** Delayed, accessible labels for icon-only controls. */
+export function installTooltips() {
+  const tip = el('div', 'icon-tooltip');
+  tip.id = 'kanava-icon-tooltip';
+  tip.role = 'tooltip';
+  tip.popover = 'manual';
+  document.body.append(tip);
+  let target: HTMLElement | null = null;
+  let timer = 0;
+  const hide = () => {
+    clearTimeout(timer);
+    if (tip.matches(':popover-open')) tip.hidePopover();
+    if (target) {
+      const ids = (target.getAttribute('aria-describedby') ?? '').split(' ').filter(id => id && id !== tip.id);
+      if (ids.length) target.setAttribute('aria-describedby', ids.join(' '));
+      else target.removeAttribute('aria-describedby');
+    }
+    target = null;
+  };
+  const show = (node: HTMLElement) => {
+    if (node === target) return;
+    hide();
+    target = node;
+    if (node.title) {
+      node.dataset.tooltip = node.title;
+      node.removeAttribute('title');
+    }
+    timer = window.setTimeout(() => {
+      if (target !== node || !node.isConnected || node.closest('[inert]')) return;
+      const text = node.dataset.tooltip || node.getAttribute('aria-label');
+      if (!text) return;
+      tip.textContent = text;
+      tip.showPopover();
+      tip.animate({opacity:[0,1],transform:['translateY(2px)','translateY(0)']},{duration:matchMedia('(prefers-reduced-motion: reduce)').matches?0:120,easing:'ease-out'});
+      const rect = node.getBoundingClientRect();
+      tip.style.left = Math.max(8, Math.min(rect.left + rect.width / 2 - tip.offsetWidth / 2, innerWidth - tip.offsetWidth - 8)) + 'px';
+      tip.style.top = (rect.bottom + 8 + tip.offsetHeight < innerHeight ? rect.bottom + 8 : rect.top - tip.offsetHeight - 8) + 'px';
+      node.setAttribute('aria-describedby', [node.getAttribute('aria-describedby'), tip.id].filter(Boolean).join(' '));
+    }, 1100);
+  };
+  const control = (event: Event) => {
+    const node = event.target instanceof Element ? event.target.closest<HTMLElement>('button') : null;
+    return node && (node.querySelector('svg') || node.classList.contains('glossary-table-close')) ? node : null;
+  };
+  document.addEventListener('pointerover', event => {
+    const node = control(event);
+    if (node) show(node);
+  });
+  document.addEventListener('pointerout', event => {
+    if (target && !target.contains(event.relatedTarget as Node)) hide();
+  });
+  document.addEventListener('focusin', event => {
+    const node = control(event);
+    if (node) show(node); else hide();
+  });
+  document.addEventListener('focusout', hide);
+  document.addEventListener('pointerdown', hide, true);
+  document.addEventListener('keydown', event => { if (event.key === 'Escape') hide(); });
+  document.addEventListener('scroll', hide, true);
+  window.addEventListener('blur', hide);
+}

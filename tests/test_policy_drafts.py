@@ -45,9 +45,12 @@ def test_incomplete_drafts_are_durable_separate_from_effective_policy_and_idempo
     assert restarted.policy_drafts.get('draft').policy == policy
     assert s.policies.list() == [] and s.policies.context(eid)['effective']['collections'] == []
     assert s.policy_drafts.list(eid)['items'][0]['id'] == 'draft'
-    with pytest.raises(ValueError):
-        s.policy_drafts.action('draft', action(), 'apply-invalid', 'apply')
-    assert s.policy_drafts.get('draft').state == 'active'
+    applied = s.policy_drafts.action('draft', action(), 'apply-incomplete', 'apply')
+    assert applied['policy']['entries'] == []
+    from kanava.glossary_tables import read
+    table = read(s, 'policy')
+    assert table['incomplete'] == 1 and table['rows'][0]['cells'][:2] == ['', '']
+    assert s.policy_drafts.get('draft').state == 'applied'
     with s.workspace.repo.connection() as db:
         assert db.execute("SELECT count(*) FROM jobs WHERE kind='review'").fetchone()[0] == 0
 

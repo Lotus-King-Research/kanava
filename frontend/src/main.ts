@@ -23,6 +23,8 @@ import {PairDisclosure, InspectorMotion} from './surface_motion';
 import {Appearance} from './appearance';
 import {ResearchPane} from './research';
 import {PolicyPane} from './policies';
+import {GlossaryPane} from './glossary_pane';
+import {installTooltips} from './tooltips';
 import {GlossaryTable} from './glossary_table';
 import {DictionaryPane} from './dictionaries';
 import {BackupPane} from './backups';
@@ -40,6 +42,7 @@ const searchScopes=[['all','Text & annotations'],['source','Tibetan source'],['t
 class Workbench {
   private editorialPane: EditorialPane | null = null;
   private glossaryTable: GlossaryTable | null = null;
+  private glossaryPane: GlossaryPane | null = null;
   private tableFocus: HTMLElement | null = null;
   private tableInspector = false;
   private tableOpening = false;
@@ -72,9 +75,10 @@ class Workbench {
   private loadSequence = 0; private returnFocus: HTMLElement | null = null;
 
   async start() {
+    installTooltips();
     this.inspector.id = 'passage-inspector'; this.root.append(this.appbar,this.body);this.body.append(this.main,this.inspectorMotion.shell); this.main.append(this.top, this.scroll); this.inspector.hidden = true;
     new ResizeObserver(()=>this.root.style.setProperty('--app-bar-offset',this.appbar.getBoundingClientRect().height+'px')).observe(this.appbar);
-    const heading = el('header', 'inspector-header'); heading.append(this.inspectorTitle, button('Close', () => this.closePanel(), 'quiet')); this.inspector.append(heading, this.inspectorBody);
+    const heading = el('header', 'inspector-header'); const info=iconButton('info','About Glossary',()=>{this.inspectorBody.querySelector('.glossary-pane')?.dispatchEvent(new Event('glossary:help'));});info.classList.add('glossary-info');info.hidden=true;info.setAttribute('aria-pressed','false');info.setAttribute('aria-expanded','false');heading.append(this.inspectorTitle,info, button('Close', () => this.closePanel(), 'quiet')); this.inspector.append(heading, this.inspectorBody);
     document.addEventListener('keydown', event => {
       if (this.glossaryTable) return;
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || (policyComposing() || phoneticComposing()) || [...this.sessions.values()].some(s => s.composing)) return;
@@ -501,7 +505,8 @@ class Workbench {
       this.renderedPanel = binding;
       requestAnimationFrame(() => {if (replacement.isConnected && replacement.childElementCount && this.inspectorMotion.open && !matchMedia('(prefers-reduced-motion: reduce)').matches) replacement.animate({opacity: [.45, 1]}, {duration: 140, easing: 'ease-out'});});
     }
-    this.inspector.inert = false; this.inspector.dataset.panel = this.panel; this.inspectorTitle.textContent = ({backups: 'Library backups', dictionaries: 'Padma dictionaries', processing: 'Processing', phonetics: 'Transliteration · KVP', appearance: 'Appearance', alignment: 'Alignment', history: 'Revision history', research: 'Research', notes: 'Notes & apparatus', glossary: 'Terminology', guidelines: 'Translation guidelines'} as Record<string, string>)[this.panel]; this.inspectorBody.replaceChildren();
+    this.inspector.inert = false; this.inspector.dataset.panel = this.panel; this.inspectorTitle.textContent = ({backups: 'Library backups', dictionaries: 'Padma dictionaries', processing: 'Processing', phonetics: 'Transliteration · KVP', appearance: 'Appearance', alignment: 'Alignment', history: 'Revision history', research: 'Research', notes: 'Notes & apparatus', glossary: 'Glossary', guidelines: 'Translation guidelines'} as Record<string, string>)[this.panel]; this.inspectorBody.replaceChildren();
+    const glossaryInfo=this.inspector.querySelector<HTMLElement>('.glossary-info');if(glossaryInfo){glossaryInfo.hidden=this.panel!=='glossary';glossaryInfo.setAttribute('aria-pressed','false');glossaryInfo.setAttribute('aria-expanded','false');}
     if (this.panel === 'processing') { await this.processingPanel(); return; }
     if (this.panel === 'phonetics') { await this.phoneticsPanel(); return; }
     if (this.panel === 'backups') { await this.flush(); if (replacement.isConnected) await new BackupPane().mount(replacement, () => this.flush(true)); return; }
@@ -834,7 +839,7 @@ class Workbench {
   }
 
   private glossaryTableKey(){return `kanava-glossary-table:${this.appearance.libraryId}:${clientId}:${this.project?.project.project_id}`;}
-  private async openGlossaryTable(policyId:string) {
+  private async openGlossaryTable(policyId:string,entryId?:string) {
     if(!this.edition||this.tableOpening)return;this.tableOpening=true;
     try {
     if(this.glossaryTable){await this.closeGlossaryTable(false);}
@@ -844,7 +849,7 @@ class Workbench {
     this.main.append(table.root);void this.inspectorMotion.set(false);this.syncToolbar();
     const duration=matchMedia('(prefers-reduced-motion: reduce)').matches?0:180;
     table.root.animate({opacity:[0,1],transform:['translateY(4px)','translateY(0)']},{duration,easing:'cubic-bezier(.22,1,.36,1)'});
-    try{await table.mount();}catch(error){await this.closeGlossaryTable(false);throw error;}
+    try{await table.mount();if(entryId)table.focusEntry(entryId);}catch(error){await this.closeGlossaryTable(false);throw error;}
     }finally{this.tableOpening=false;}
   }
   private async closeGlossaryTable(restore=true) {
@@ -861,14 +866,25 @@ class Workbench {
   private async policyPanel(container = this.inspectorBody) {
     if (!this.project || !this.edition) return;
     const root = el('div', 'policy-pane'); container.replaceChildren(root);
-    await new PolicyPane(root, this.panel, this.project.project.project_id, this.edition, this.appearance.libraryId, mode => this.openPanel(mode), async impact => {
+    if(this.panel==='glossary') {
+      this.glossaryPane=new GlossaryPane(root,this.project.project.project_id,this.edition,this.appearance.libraryId,{
+        table:(id,entry)=>this.openGlossaryTable(id,entry),
+        legacy:node=>this.mountPolicy(node,'glossary'),
+        dictionaries:()=>this.openPanel('dictionaries'),
+      });
+      await this.glossaryPane.mount();return;
+    }
+    await this.mountPolicy(root,this.panel);
+  }
+  private async mountPolicy(root:HTMLElement, mode:string) {
+    const pane = new PolicyPane(root, mode, this.project!.project.project_id, this.edition!, this.appearance.libraryId, async mode => {await this.openPanel(mode);if(mode==='glossary')await this.glossaryPane?.showLegacy();}, async impact => {
       await this.flush(); if (this.project?.project.project_id !== impact.project_id) await this.openProject(impact.project_id);
       await this.navigateProjectMatch({project_id: impact.project_id, kind: 'source', side: 'source', doc_key: '', record_id: '', record_ref: '',
         text_sha256: impact.source_sha256, text_version_id: impact.text_version_id, source_edition_id: impact.source_edition_id,
         translation_edition_id: impact.translation_edition_id, segment_id: impact.segment_id, start: impact.occurrences[0]?.start ?? 0,
         end: impact.occurrences[0]?.end ?? Array.from(impact.source_text).length, matched_text: impact.occurrences[0]?.term ?? impact.source_text, preview: '', preview_start: 0});
       await this.openPanel('alignment');
-    }, policy => this.openGlossaryTable(policy.policy_id)).mount();
+    }, policy => this.openGlossaryTable(policy.policy_id));await pane.mount();return pane;
   }
 }
 void new Workbench().start().catch(report);

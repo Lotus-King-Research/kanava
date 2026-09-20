@@ -1,0 +1,34 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "name": {
+      "title": "Name",
+      "type": "string"
+    },
+    "source_id": {
+      "anyOf": [
+        {
+          "maxLength": 160,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Source Id"
+    },
+    "expected_selection_version": {
+      "minimum": 0,
+      "title": "Expected Selection Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "name",
+    "expected_selection_version"
+  ],
+  "title": "GlossaryCreate",
+  "type": "object"
+}

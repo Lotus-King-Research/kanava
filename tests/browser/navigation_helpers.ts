@@ -28,6 +28,8 @@ export async function menuCommand(page:Page,name:string) {
 
 /** Existing metadata/recovery regressions deliberately use the secondary editor. */
 export async function legacyGlossary(page:Page) {
+  const advanced=page.getByRole('button',{name:'Advanced',exact:true});await expect(advanced).toBeVisible();if(await advanced.getAttribute('aria-expanded')!=='true')await advanced.click();
+  const compatibility=page.locator('.glossary-compatibility');if(await compatibility.getAttribute('open')===null)await compatibility.locator(':scope > summary').click();
   const details=page.locator('.legacy-entry-editor');await expect(details).toBeVisible();
   if(await details.getAttribute('open')===null)await details.locator(':scope > summary').click();
 }
