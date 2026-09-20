@@ -1,6 +1,6 @@
 import {expect,type Page} from '@playwright/test';
 
-export async function chooseProject(page:Page,name:string|RegExp) {
+export async function chooseProject(page:Page,name:string|RegExp,timeout=5000) {
   const search=page.getByRole('searchbox',{name:'Search projects',exact:true});
   if(!await search.isVisible())await page.getByRole('button',{name:'Library',exact:true}).click();
   await expect(search).toBeVisible();
@@ -10,7 +10,7 @@ export async function chooseProject(page:Page,name:string|RegExp) {
   await expect(choice).toBeVisible();await expect(page.locator('.library-browser[aria-busy="true"]')).toHaveCount(0);
   const id=await choice.getAttribute('data-project');await choice.click();
   await expect(page.locator('#app')).toHaveAttribute('data-project',id!);
-  await expect(page.locator('.library-dialog')).toHaveCount(0);
+  await expect(page.locator('.library-dialog')).toHaveCount(0,{timeout});
   await expect.poll(async()=>await page.locator('.source-edit-workspace').isVisible()||await page.getByRole('button',{name:'Navigate passages',exact:true}).isEnabled()).toBe(true);
 }
 export async function showNavigation(page:Page) {
