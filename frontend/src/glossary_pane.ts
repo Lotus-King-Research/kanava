@@ -207,7 +207,7 @@ export class GlossaryPane {
       submitted??={name:name.value,source_id:source,expected_selection_version:this.data.selection_version};
       try{
         const result=await api<{selected_id:string;selection_version:number}>(this.endpoint+'/collections','POST',submitted,operationId);
-        Object.assign(this.data,result);this.collection=result.selected_id;modal.close();await this.refresh();
+        Object.assign(this.data,result);this.collection=result.selected_id;await this.refresh();modal.close();
       }catch(error){
         if(error instanceof ApiError&&error.status>=400&&error.status<500&&![408,429].includes(error.status)){submitted=null;name.disabled=false;}
         throw error;
