@@ -14,18 +14,23 @@ ANCHOR_FIELDS = ('anchor_side', 'draft_sequence', 'text_version_id', 'segment_id
 class Annotations:
     def __init__(self, workspace: Workspace):
         self.w, self.r = workspace, workspace.repo
+        self.on_saved = None
 
     def save(self, project_id: str, annotation_id: str, request: AnnotationSave):
         with self.r.transaction() as db:
             return self.save_in(db, project_id, annotation_id, request)
 
-    def save_in(self, db, project_id, annotation_id, request):
+    def save_in(self, db, project_id, annotation_id, request, *, actor="local-user", notify=True, extra=None):
         payload = {'project_id': project_id, 'annotation_id': annotation_id, 'request': request.model_dump()}
         previous = self.r.operation(db, request.operation_id, payload)
         if previous is not None:
             return previous
         self.r.entity(db, project_id, Project, 'project')
         a = request.annotation
+        if a.state == 'closed' and not a.parent_annotation_id and not a.closure_reason.strip():
+            fail('SCHEMA_INVALID', 'A closed thread needs a reason; use Completed when its request was addressed.')
+        if a.parent_annotation_id and a.assigned_to == 'translator':
+            fail('SCHEMA_INVALID', 'Assign the original post, not an individual comment, to Translator.')
         old = None
         if request.expected_revision:
             old, old_version = self.r.entity(db, annotation_id, kind='annotation')
@@ -72,7 +77,14 @@ class Annotations:
         # A body/lifecycle edit can retain an unresolved, immutable historical anchor.
         same_anchor = old is not None and all(old.get(k) == getattr(a, k) for k in ANCHOR_FIELDS)
         old_anchor_ref = None
-        if same_anchor:
+        inherited = None
+        if not old and a.parent_annotation_id:
+            inherited, _ = self.r.entity(db, a.parent_annotation_id, kind='annotation')
+            if any(inherited.get(k) != getattr(a, k) for k in ANCHOR_FIELDS):
+                fail('TARGET_MISMATCH', 'A reply must remain attached to the same passage and edition as its parent.')
+        if inherited:
+            anchor_ref, text_hash = inherited['anchor_ref'], inherited['anchor_text_sha256']
+        elif same_anchor:
             anchor_ref, text_hash = old['anchor_ref'], old['anchor_text_sha256']
         else:
             if old and not a.reattachment_reason.strip():
@@ -86,15 +98,19 @@ class Annotations:
             reference_refs = old.get('reference_refs', reference_refs)
         if old and old.get('variants') == [v.model_dump() for v in a.variants]:
             witness_refs = old.get('witness_refs', witness_refs)
-        attribution = {k: old[k] for k in ('research_result_id', 'research_result_ref') if old and k in old}
+        attribution = {k: old[k] for k in ('research_result_id', 'research_result_ref', 'execution_ref', 'translator_result', 'translator_job_id') if old and k in old}
         record = {**attribution, 'schema_version': 1, 'annotation_id': annotation_id, 'project_id': project_id,
                   **a.model_dump(), 'annotation_revision': request.expected_revision + 1,
                   'anchor_ref': anchor_ref, 'anchor_text_sha256': text_hash,
                   'previous_anchor_ref': old_anchor_ref, 'reference_refs': reference_refs,
-                  'witness_refs': witness_refs, 'actor': 'local-user', 'updated_at': now()}
+                  'witness_refs': witness_refs, 'actor': old.get('actor', 'local-user') if old else actor,
+                  'created_at': old.get('created_at', old['updated_at']) if old else now(),
+                  'last_actor': actor, 'updated_at': now(), **(extra or {})}
         revision = self.r.put_entity(db, annotation_id, 'annotation', record, request.expected_revision, project_id)
         result = {**record, 'entity_version': revision}
         self.r.finish_operation(db, request.operation_id, payload, result)
+        if notify and self.on_saved:
+            self.on_saved(db, old, result)
         return result
 
     def _anchor(self, db, project_id, a):

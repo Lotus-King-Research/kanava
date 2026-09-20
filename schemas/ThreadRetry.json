@@ -1,0 +1,29 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "operation_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Operation Id",
+      "type": "string"
+    },
+    "edition_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Edition Id",
+      "type": "string"
+    },
+    "expected_revision": {
+      "minimum": 0,
+      "title": "Expected Revision",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "operation_id",
+    "edition_id",
+    "expected_revision"
+  ],
+  "title": "ThreadRetry",
+  "type": "object"
+}

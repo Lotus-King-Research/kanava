@@ -132,6 +132,11 @@ class Services:
         self.management = Management(self)
         from .project_search import ProjectSearch
         self.project_search = ProjectSearch(self)
+        from .note_tasks import NoteTasks
+        from .note_threads import NoteThreads
+        self.note_threads = NoteThreads(self)
+        self.note_tasks = NoteTasks(self)
+        self.annotations.on_saved = self.note_tasks.changed
 
 
 def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=None, enable_workers=True) -> FastAPI:

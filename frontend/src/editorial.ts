@@ -12,7 +12,7 @@ export interface NoteInput {
   translation_edition_id: string | null; revision: number | null; start: number | null; end: number | null;
   anchor_text: string; reference: Citation | null; reference_ids: string[]; tags: string[];
   lemma: string; original_marker: string; raw_apparatus: string; variants: Reading[];
-  parent_annotation_id: string | null; state: 'open' | 'resolved'; reattachment_reason: string;
+  parent_annotation_id: string | null; state: 'open' | 'resolved' | 'completed' | 'closed'; assigned_to?: 'reviewer' | 'translator'; closure_reason?: string; reattachment_reason: string;
 }
 export interface Note extends NoteInput {anchor_text_sha256: string | null; annotation_id: string; entity_version: number; anchor_status: string; updated_at: string; actor?: string}
 interface Resource {reference_id?: string; witness_id?: string; reference?: Citation; siglum?: string; description?: string; active: boolean; entity_version: number}
@@ -26,7 +26,7 @@ export interface EditorialHost {
 const empty = (): NoteInput => ({type: 'research', body: '', anchor_side: 'source', draft_sequence: null,
   text_version_id: null, segment_id: null, translation_edition_id: null, revision: null, start: null, end: null,
   anchor_text: '', reference: null, reference_ids: [], tags: [], lemma: '', original_marker: '', raw_apparatus: '',
-  variants: [], parent_annotation_id: null, state: 'open', reattachment_reason: ''});
+  variants: [], parent_annotation_id: null, state: 'open', assigned_to: 'reviewer', closure_reason: '', reattachment_reason: ''});
 const noteInput = (note: Partial<NoteInput>): NoteInput => {
   const result = empty();
   for (const key of Object.keys(result) as (keyof NoteInput)[]) if (key in note) Object.assign(result, {[key]: note[key]});
@@ -44,7 +44,7 @@ export class EditorialPane {
     const filters = el('div', 'panel-actions');
     const kind = select(['all', 'research', 'editorial', 'pedurma'].map(value => ({value, label: value === 'all' ? 'All note types' : value})), 'all');
     kind.setAttribute('aria-label', 'Annotation type filter');
-    const state = select(['all', 'open', 'resolved'].map(value => ({value, label: value === 'all' ? 'All note states' : value})), 'all');
+    const state = select(['all', 'open', 'completed', 'closed'].map(value => ({value, label: value === 'all' ? 'All note states' : value})), 'all');
     state.setAttribute('aria-label', 'Annotation state filter');
     const query = input('', 'Search notes literally…'); query.setAttribute('aria-label', 'Search notes');
     const list = el('div'), nav = el('div', 'panel-actions'), count = el('p', 'muted');
@@ -87,7 +87,7 @@ export class EditorialPane {
   }
   private card(note: Note) {
     const card = el('article', 'annotation completion-card');
-    card.append(el('p', 'eyebrow', `${note.type} · ${note.state} · ${note.anchor_status}`));
+    card.append(el('p', 'eyebrow', `${note.type} · ${note.state==='resolved'?'completed':note.state} · ${note.anchor_status}`));
     if (note.parent_annotation_id) card.append(el('small', 'muted', 'Reply to ' + note.parent_annotation_id));
     if (note.anchor_text) {const anchor = el('blockquote', note.anchor_side === 'source' ? 'tibetan' : '', note.anchor_text); anchor.dataset.noteField = 'anchor_text'; card.append(anchor);}
     const body = el('div', 'completion-prose', note.body); body.dataset.noteField = 'body'; card.append(body);
@@ -100,8 +100,8 @@ export class EditorialPane {
     }
     const actions = el('div', 'panel-actions'); actions.append(
       button('Edit note', () => this.edit(note), 'quiet'),
-      button(note.state === 'open' ? 'Resolve note' : 'Reopen note', async () => {
-        await this.save(note.annotation_id, note.entity_version, {...noteInput(note), state: note.state === 'open' ? 'resolved' : 'open'});
+      button(note.state === 'open' ? 'Complete note' : 'Reopen note', async () => {
+        await this.save(note.annotation_id, note.entity_version, {...noteInput(note), state: note.state === 'open' ? 'completed' : 'open', closure_reason:''});
         await this.mount();
       }, 'quiet'), button('Reply', () => this.edit(undefined, note), 'quiet'),
       button('Note history', () => this.history(note), 'quiet'));
@@ -125,7 +125,7 @@ export class EditorialPane {
   }
   private async edit(note?: Note, parent?: Note) {
     const anchor = note ? {} : parent ? noteInput(parent) : await this.host.anchor();
-    let draft = noteInput(note ?? {...empty(), ...anchor, ...(parent ? {body: '', parent_annotation_id: parent.annotation_id} : {})});
+    let draft = noteInput(note ?? {...empty(), ...anchor, ...(parent ? {body: '', parent_annotation_id: parent.annotation_id, assigned_to:'reviewer',state:'open',closure_reason:''} : {})});
     const modal = dialog(note ? 'Edit annotation' : parent ? 'Reply to annotation' : 'New annotation', true);
     let id = note?.annotation_id ?? operation(), version = note?.entity_version ?? 0;
     const legacyKey = `kanava-note:${this.host.libraryId}:${this.host.projectId}:${note?.annotation_id ?? 'new'}`;

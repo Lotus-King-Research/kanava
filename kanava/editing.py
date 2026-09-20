@@ -96,7 +96,7 @@ class Editor:
         previous_row = db.execute('SELECT record_id FROM drafts WHERE edition_id=? AND segment_id=?', (edition_id, segment_id)).fetchone()
         provenance = ({'schema_version': 1, 'kind': 'human_draft_edit'} if request.origin == 'human'
                       else self.r.document(db, request.provenance_ref))
-        provenance_ref = self.r.artifact(db, {**provenance, 'actor': 'local-user', 'action': request.action,
+        provenance_ref = self.r.artifact(db, {**provenance, 'actor': 'translator-ai' if request.origin == 'ai_annotation' else 'local-user', 'action': request.action,
             'operation_id': request.operation_id, 'client_id': request.client_id,
             'input_provenance_ref': request.provenance_ref,
             'previous_draft_ref': self.r.reference(db, previous_row[0]) if previous_row else None,

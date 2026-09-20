@@ -1,0 +1,73 @@
+{
+  "$defs": {
+    "ResearchEdit": {
+      "additionalProperties": false,
+      "properties": {
+        "start": {
+          "minimum": 0,
+          "title": "Start",
+          "type": "integer"
+        },
+        "end": {
+          "minimum": 0,
+          "title": "End",
+          "type": "integer"
+        },
+        "old_text": {
+          "title": "Old Text",
+          "type": "string"
+        },
+        "new_text": {
+          "title": "New Text",
+          "type": "string"
+        },
+        "reason": {
+          "minLength": 1,
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "start",
+        "end",
+        "old_text",
+        "new_text",
+        "reason"
+      ],
+      "title": "ResearchEdit",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "body": {
+      "maxLength": 100000,
+      "minLength": 1,
+      "title": "Body",
+      "type": "string"
+    },
+    "outcome": {
+      "enum": [
+        "completed",
+        "needs_review"
+      ],
+      "title": "Outcome",
+      "type": "string"
+    },
+    "edits": {
+      "items": {
+        "$ref": "#/$defs/ResearchEdit"
+      },
+      "maxItems": 50,
+      "title": "Edits",
+      "type": "array"
+    }
+  },
+  "required": [
+    "body",
+    "outcome",
+    "edits"
+  ],
+  "title": "AnnotationResponse",
+  "type": "object"
+}

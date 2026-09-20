@@ -15,7 +15,7 @@ class HistoryPages:
 
     def jobs(self, project_id, before=0, limit=30, kind=None):
         self.bounds(before, limit)
-        if kind not in {None, 'pipeline', 'research', 'alignment', 'review'}:
+        if kind not in {None, 'pipeline', 'research', 'alignment', 'review', 'annotation'}:
             fail('SCHEMA_INVALID', 'Unknown processing-history kind.')
         with self.r.connection() as db:
             self.r.entity(db, project_id, kind='project')

@@ -1,3 +1,4 @@
+import {legacyNotes} from './navigation_helpers';
 import {legacyGlossary} from './navigation_helpers';
 import {chooseProject} from './navigation_helpers';
 import {test, expect, type Page} from '@playwright/test';
@@ -11,15 +12,15 @@ async function open(page: Page) {
 
 test('editorial notes support lifecycle, replies, bounded history and project anchors', async ({page}) => {
   const p = await open(page);
-  await page.getByRole('button', {name: 'Notes', exact: true}).click();
+  await page.getByRole('button', {name: 'Notes', exact: true}).click();await legacyNotes(page);
   await page.getByRole('button', {name: 'New note', exact: true}).click();
   const form = page.getByRole('dialog', {name: 'New annotation', exact: true});
   await form.getByLabel('Note type', {exact: true}).selectOption('editorial');
   await form.getByRole('textbox', {name: 'Note body', exact: true}).fill('Review the exact rendering.');
   await form.getByRole('button', {name: 'Save note', exact: true}).click();
   await expect(page.locator('.annotation')).toContainText('Review the exact rendering.');
-  await page.getByRole('button', {name: 'Resolve note', exact: true}).click();
-  await expect(page.locator('.annotation .eyebrow')).toContainText('resolved');
+  await page.getByRole('button', {name: 'Complete note', exact: true}).click();
+  await expect(page.locator('.annotation .eyebrow')).toContainText('completed');
   await page.getByRole('button', {name: 'Reopen note', exact: true}).click();
   await page.getByRole('button', {name: 'Reply', exact: true}).click();
   await page.getByRole('dialog', {name: 'Reply to annotation'}).getByRole('textbox', {name: 'Note body', exact: true}).fill('A retained reply.');
@@ -91,7 +92,7 @@ test('workspace pane sizes and edition choice recover in a fresh browser', async
   try {
     await fresh.goto('http://127.0.0.1:8754/'); await chooseProject(fresh, new RegExp(p.project.title));
     await expect(fresh.getByLabel('Translation edition', {exact: true})).toHaveValue(p.editions[0].translation_edition_id);
-    await fresh.getByRole('button', {name: 'Notes', exact: true}).click();
+    await fresh.getByRole('button', {name: 'Notes', exact: true}).click();await legacyNotes(fresh);
     await expect(fresh.locator('.inspector')).toHaveCSS('width', '560px');
   } finally {await context.close();}
 });

@@ -1,5 +1,7 @@
 import {processingHistory} from './processing_history';
 import {EditorialPane, type Note, type NoteInput} from './editorial';
+import {ThreadPane} from './note_threads';
+import {flushThreadInput,threadComposing} from './thread_composer';
 import {ManagementDialog, compareSource} from './management';
 import {projectSearch, type ProjectMatch} from './project_search';
 import {phoneticEditor, flushPhonetics, pendingPhonetics, phoneticComposing} from './phonetic_editing';
@@ -41,6 +43,11 @@ const searchScopes=[['all','Text & annotations'],['source','Tibetan source'],['t
 
 class Workbench {
   private editorialPane: EditorialPane | null = null;
+  private threadPane: ThreadPane | null = null;
+  private annotationTarget: {id:number;eid:string}|null=null;
+  private annotationIntent: {id:number;eid:string}|null=null;
+  private noteCounts=new Map<number,{total:number;open:number}>();
+  private noteCountEdition='';private noteCountAt=0;private noteCountBusy=false;
   private glossaryTable: GlossaryTable | null = null;
   private glossaryPane: GlossaryPane | null = null;
   private tableFocus: HTMLElement | null = null;
@@ -76,18 +83,20 @@ class Workbench {
 
   async start() {
     installTooltips();
+    document.addEventListener('kanava:notes-changed',()=>void this.refreshNoteCounts(true).catch(report));
+    document.addEventListener('kanava:note-counts-refresh',()=>void this.refreshNoteCounts().catch(report));
     this.inspector.id = 'passage-inspector'; this.root.append(this.appbar,this.body);this.body.append(this.main,this.inspectorMotion.shell); this.main.append(this.top, this.scroll); this.inspector.hidden = true;
     new ResizeObserver(()=>this.root.style.setProperty('--app-bar-offset',this.appbar.getBoundingClientRect().height+'px')).observe(this.appbar);
-    const heading = el('header', 'inspector-header'); const info=iconButton('info','About Glossary',()=>{this.inspectorBody.querySelector('.glossary-pane')?.dispatchEvent(new Event('glossary:help'));});info.classList.add('glossary-info');info.hidden=true;info.setAttribute('aria-pressed','false');info.setAttribute('aria-expanded','false');heading.append(this.inspectorTitle,info, button('Close', () => this.closePanel(), 'quiet')); this.inspector.append(heading, this.inspectorBody);
+    const heading = el('header', 'inspector-header'); const info=iconButton('info','About Glossary',()=>{this.inspectorBody.querySelector('.glossary-pane')?.dispatchEvent(new Event('glossary:help'));});info.classList.add('glossary-info');info.hidden=true;info.setAttribute('aria-pressed','false');info.setAttribute('aria-expanded','false');heading.append(this.inspectorTitle,info, iconButton('close', 'Close', () => this.closePanel())); this.inspector.append(heading, this.inspectorBody);
     document.addEventListener('keydown', event => {
       if (this.glossaryTable) return;
-      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || (policyComposing() || phoneticComposing()) || [...this.sessions.values()].some(s => s.composing)) return;
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || (policyComposing() || phoneticComposing() || threadComposing()) || [...this.sessions.values()].some(s => s.composing)) return;
       if (document.querySelector('dialog[open], .floating-panel:popover-open')) return;
       if (!this.sourceEditor && workbenchKey(event, {research: () => this.keyboardPanel('research'), alignment: async () => {if (this.active && this.edition) await this.toggleAlignment(this.active, this.edition.translation_edition_id);}, appearance: () => this.openPanel('appearance'), ready: async () => {if (this.active) await this.markReady(this.active);}, unresolved: direction => this.moveUnresolved(direction), mapping: direction => {if (this.panel === 'alignment' && this.inspectorMotion.open) this.inspectorBody.querySelector('.mapping-navigation')?.dispatchEvent(new CustomEvent('kanava-mapping-step', {detail: direction}));}})) return;
       if (event.key === 'Escape' && !document.querySelector('dialog[open]')) {if (this.boundary?.wanted && (!this.inspectorMotion.open || this.boundary.disclosure.node.contains(document.activeElement))) void this.closeWordBoundaries(); else void this.closePanel();}
       if ((event.metaKey || event.ctrlKey) && event.key === 's') { event.preventDefault(); void this.flush(true).then(() => notify('Drafts and appearance saved.')).catch(report); }
     });
-    window.addEventListener('beforeunload', event => { if (this.glossaryTable?.pending || [...this.sessions.values()].some(s => s.dirty) || this.appearance.pending || this.sourceEditor?.pending || pendingPolicies() || workspacePending() || pendingPhonetics()) { event.preventDefault(); void this.flush().catch(report); } });
+    window.addEventListener('beforeunload', event => { if (threadComposing() || this.glossaryTable?.pending || [...this.sessions.values()].some(s => s.dirty) || this.appearance.pending || this.sourceEditor?.pending || pendingPolicies() || workspacePending() || pendingPhonetics()) { event.preventDefault(); void this.flush().catch(report); } });
     document.addEventListener('paste', event => { const target = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>('[contenteditable]') : null; if (target && !event.defaultPrevented) { event.preventDefault(); insertPlainText(target, event.clipboardData?.getData('text/plain') ?? ''); } });
     document.addEventListener('selectionchange', () => {
       this.showAlignedSelection();
@@ -105,7 +114,7 @@ class Workbench {
     window.setInterval(() => void this.pollProcessing().catch(() => {}), 1500);
     const pending = await pendingDrafts(); if (pending.length) notify(`${pending.length} local draft${pending.length === 1 ? '' : 's'} available for recovery. Open the corresponding passage to review.`);
   }
-  private async flush(includeAppearance = false) { await this.glossaryTable?.flush(); await flushPhonetics(); await flushWorkspace(); await flushPolicies(); await this.sourceEditor?.flush(); await this.viewport?.flush(); await Promise.all([...this.sessions.values()].map(s => s.flush()).concat(includeAppearance ? [this.appearance.save()] : [])); if ([...this.sessions.values()].some(s => s.conflicted)) throw new Error('A draft has a save conflict. Its local recovery copy is retained.'); }
+  private async flush(includeAppearance = false) { await flushThreadInput(); await this.glossaryTable?.flush(); await flushPhonetics(); await flushWorkspace(); await flushPolicies(); await this.sourceEditor?.flush(); await this.viewport?.flush(); await Promise.all([...this.sessions.values()].map(s => s.flush()).concat(includeAppearance ? [this.appearance.save()] : [])); if ([...this.sessions.values()].some(s => s.conflicted)) throw new Error('A draft has a save conflict. Its local recovery copy is retained.'); }
   private async reloadLibrary() {this.projects=await api<Project[]>('/projects');}
   private async openLibrary() {
     if(this.libraryModal?.open){this.libraryBrowser?.focus();return;}
@@ -333,6 +342,8 @@ class Workbench {
         if(this.viewport!==viewport)return;const position=viewport.location();await this.flush();if(this.viewport!==viewport)return;
         await this.loadRows();if(position&&this.viewport?.contains(position.segment_id))await this.viewport.jump(position.segment_id,position);
       },this.navigation?.body);
+    if(this.annotationTarget&&this.annotationTarget.eid!==this.edition?.translation_edition_id&&this.panel==='annotations'){this.annotationTarget=null;void this.closePanel(false);}
+    void this.refreshNoteCounts(true).catch(report);
     this.viewport = viewport; const navigation=this.navigation; if(navigation)navigation.trigger.disabled=true; await viewport.mount(query,this.searchScope,this.passageFilter); if (sequence !== this.loadSequence) viewport.dispose(); else {if(navigation===this.navigation&&navigation)navigation.trigger.disabled=false;this.syncToolbar();}
   }
   private renderRow(row: Row, unit: ViewUnit) {
@@ -358,7 +369,9 @@ class Workbench {
         const boundaries = pairTool('boundaries', 'Word boundaries', () => this.editWordBoundaries(row.segment.segment_id, eid));
         boundaries.setAttribute('aria-expanded', 'false'); boundaries.setAttribute('aria-controls', `word-boundaries-${eid}-${row.segment.segment_id}`);
         const style=select([{value:'body',label:'Paragraph'},...[1,2,3,4,5].map(rank=>({value:'h'+rank,label:'Heading '+rank})),{value:'citation',label:'Citation'},{value:'colophon',label:'Colophon'}],row.formatting??row.segment.initial_formatting);style.className='pair-style';style.setAttribute('aria-label',`Passage style ${row.segment.segment_id}`);style.title='Passage style · source and translation';style.onchange=()=>void this.changeFormatting(style.value,style,session.row,eid).catch(report);
-        tools.append(boundaries, map, ready, style); actions.append(status, tools);
+        const annotations=pairTool('annotations','Annotations',()=>this.toggleAnnotations(row.segment.segment_id,eid));
+        annotations.setAttribute('aria-expanded','false');annotations.setAttribute('aria-controls','passage-inspector');
+        tools.append(boundaries, map, annotations, ready, style); actions.append(status, tools);
         const conflict = button('Resolve save conflict', async () => {
           if (session.failed) { await session.flush(); conflict.hidden = !session.failed && !session.conflicted; return; }
           const modal = dialog('Resolve saved and local text', true);
@@ -435,7 +448,7 @@ class Workbench {
     const eid = this.edition.translation_edition_id; const state = await api<SegmentState>(`/editions/${eid}/segments/${id}`); if (this.active !== id || this.edition?.translation_edition_id !== eid) return; this.activeState = state; this.syncToolbar();
     this.showAlignedSelection();
     this.syncPairControls();this.syncToolbar();
-    if (render && this.inspectorMotion.open && ['alignment', 'history', 'research', 'notes'].includes(this.panel)) await this.renderPanel();
+    if (render && this.inspectorMotion.open && ['alignment', 'history', 'research'].includes(this.panel)) await this.renderPanel();
   }
   private formatRow(article: HTMLElement, format: string) {
     article.dataset.format = format;const style=article.querySelector<HTMLSelectElement>('.pair-style');if(style&&!style.disabled)style.value=format;
@@ -467,6 +480,11 @@ class Workbench {
       const alignment = this.alignmentIntent?.id === id && this.alignmentIntent.eid === eid || this.inspectorMotion.open && this.panel === 'alignment' && this.active === id;
       toolState(row.querySelector('.source-word-action'), !!boundaries, boundaries ? 'Close word boundaries' : 'Word boundaries');
       toolState(row.querySelector('.alignment-action'), !!alignment, alignment ? 'Close alignment' : 'Alignment');
+      const notes=this.annotationIntent?.id===id&&this.annotationIntent.eid===eid||this.inspectorMotion.open&&this.panel==='annotations'&&this.annotationTarget?.id===id&&this.annotationTarget.eid===eid;
+      const control=row.querySelector<HTMLElement>('.annotation-action'),count=this.noteCountEdition===eid?this.noteCounts.get(id):undefined;
+      toolState(control,!!notes,(notes?'Close annotations':'Annotations')+(count?` · ${count.total} threads, ${count.open} open`:''));
+      if(control){control.dataset.hasNotes=String(!!count?.total);control.dataset.open=String(!!count?.open);}
+
     }
   }
   private async toggleAlignment(id: number, eid: string) {
@@ -491,21 +509,23 @@ class Workbench {
     const moving = this.inspectorMotion.set(true); this.syncPairControls();this.syncToolbar();
     await this.renderPanel(); await moving;
   }
-  private closePanel(restoreFocus = true) {
-    this.panelIntent++; this.alignmentIntent = null;
+  private async closePanel(restoreFocus = true) {
+    await flushThreadInput();
+    this.panelIntent++; this.alignmentIntent = null; this.annotationIntent = null;
     const moving = this.inspectorMotion.set(false); this.syncPairControls();this.syncToolbar(); clearAlignmentHighlight();
     if (restoreFocus && (this.panel !== 'appearance' || !this.appearance.restoreCaret())) this.returnFocus?.focus({preventScroll: true});
     return moving;
   }
   private async renderPanel() {
     if (!this.inspectorMotion.open) return;
+    this.threadPane?.dispose();this.threadPane=null;
     const replacement = el('div', 'inspector-body'); this.inspectorBody.replaceWith(replacement); this.inspectorBody = replacement;
     const binding = `${this.panel}:${this.edition?.translation_edition_id}:${this.active}`;
     if (binding !== this.renderedPanel) {
       this.renderedPanel = binding;
       requestAnimationFrame(() => {if (replacement.isConnected && replacement.childElementCount && this.inspectorMotion.open && !matchMedia('(prefers-reduced-motion: reduce)').matches) replacement.animate({opacity: [.45, 1]}, {duration: 140, easing: 'ease-out'});});
     }
-    this.inspector.inert = false; this.inspector.dataset.panel = this.panel; this.inspectorTitle.textContent = ({backups: 'Library backups', dictionaries: 'Padma dictionaries', processing: 'Processing', phonetics: 'Transliteration · KVP', appearance: 'Appearance', alignment: 'Alignment', history: 'Revision history', research: 'Research', notes: 'Notes & apparatus', glossary: 'Glossary', guidelines: 'Translation guidelines'} as Record<string, string>)[this.panel]; this.inspectorBody.replaceChildren();
+    this.inspector.inert = false; this.inspector.dataset.panel = this.panel; this.inspectorTitle.textContent = ({backups: 'Library backups', dictionaries: 'Padma dictionaries', processing: 'Processing', phonetics: 'Transliteration · KVP', appearance: 'Appearance', alignment: 'Alignment', history: 'Revision history', research: 'Research', notes: 'Notes', annotations: 'Notes', glossary: 'Glossary', guidelines: 'Translation guidelines'} as Record<string, string>)[this.panel]; this.inspectorBody.replaceChildren();
     const glossaryInfo=this.inspector.querySelector<HTMLElement>('.glossary-info');if(glossaryInfo){glossaryInfo.hidden=this.panel!=='glossary';glossaryInfo.setAttribute('aria-pressed','false');glossaryInfo.setAttribute('aria-expanded','false');}
     if (this.panel === 'processing') { await this.processingPanel(); return; }
     if (this.panel === 'phonetics') { await this.phoneticsPanel(); return; }
@@ -513,7 +533,7 @@ class Workbench {
     if (this.panel === 'dictionaries') { await new DictionaryPane().mount(this.inspectorBody, this.selected?.text ?? ''); return; }
     if (this.panel === 'appearance') { this.appearance.panel(this.inspectorBody); return; }
     if (this.panel === 'glossary' || this.panel === 'guidelines') { await this.policyPanel(); return; }
-    if (this.panel === 'notes') { await this.notesPanel(); return; }
+    if (this.panel === 'notes' || this.panel === 'annotations') { await this.notesPanel(); return; }
     if (!this.active || !this.edition) { this.inspectorBody.append(el('p', 'muted', 'Select a passage to begin.')); return; }
     if (this.panel === 'history') { await this.historyPanel(); return; }
     if (this.panel === 'research') { this.researchPanel(); return; }
@@ -707,7 +727,32 @@ class Workbench {
       },
     });
   }
-  private async notesPanel(container = this.inspectorBody) {
+  private async refreshNoteCounts(force=false){
+    const eid=this.edition?.translation_edition_id;if(!eid||this.noteCountBusy||!force&&this.noteCountEdition===eid&&Date.now()-this.noteCountAt<3500)return;
+    this.noteCountBusy=true;
+    try{const result=await api<{counts:{segment_id:number;total:number;open:number}[]}>(`/editions/${eid}/note-counts`);
+      if(this.edition?.translation_edition_id!==eid)return;this.noteCountEdition=eid;this.noteCountAt=Date.now();this.noteCounts=new Map(result.counts.map(r=>[r.segment_id,r]));this.syncPairControls();
+    }finally{this.noteCountBusy=false;}
+  }
+  private async toggleAnnotations(id:number,eid:string){
+    if(this.edition?.translation_edition_id!==eid)return;
+    if(this.annotationIntent?.id===id&&this.annotationIntent.eid===eid||this.panel==='annotations'&&this.inspectorMotion.open&&this.annotationTarget?.id===id&&this.annotationTarget.eid===eid){await this.closePanel();return;}
+    const intent={id,eid};this.annotationIntent=intent;this.syncPairControls();
+    try{await this.sessions.get(id)?.flush();if(this.annotationIntent!==intent)return;await this.activate(id,false);
+      if(this.annotationIntent!==intent||this.edition?.translation_edition_id!==eid)return;this.annotationTarget=intent;await this.openPanel('annotations');
+    }finally{if(this.annotationIntent===intent)this.annotationIntent=null;this.syncPairControls();}
+  }
+  private async notesPanel(container=this.inspectorBody){
+    if(!this.project||!this.edition)return;const project=this.project.project.project_id,edition=this.edition;
+    const id=this.panel==='annotations'&&this.annotationTarget?.eid===edition.translation_edition_id?this.annotationTarget.id:null;
+    const root=el('section','notes-workbench');container.replaceChildren(root);
+    const pane=new ThreadPane(root,{projectId:project,editionId:edition.translation_edition_id,libraryId:this.appearance.libraryId,segmentId:id,
+      prepare:async()=>{await this.flush();if(this.project?.project.project_id!==project||this.edition?.translation_edition_id!==edition.translation_edition_id)throw new Error('Return to this project and edition before posting. Your note draft is kept.');},
+      allNotes:()=>this.openPanel('notes'),navigate:async note=>{await this.navigateNote(note);if(note.segment_id&&this.edition?.text_version_id===note.text_version_id){this.annotationTarget={id:note.segment_id,eid:this.edition.translation_edition_id};await this.openPanel('annotations');}},advanced:area=>this.legacyNotesPanel(area)});
+    this.threadPane=pane;await pane.mount();
+  }
+
+  private async legacyNotesPanel(container:HTMLElement = this.inspectorBody) {
     if (!this.project || !this.edition) return;
     const projectId = this.project.project.project_id, edition = this.edition;
     const ownedRoot = el('section', 'editorial-workbench'); container.replaceChildren(ownedRoot);
@@ -737,6 +782,7 @@ class Workbench {
     await this.flush();
     if (match.kind === 'annotations') {
       await this.openPanel('notes');
+      this.threadPane?.dispose();this.threadPane=null;await this.legacyNotesPanel();
       await this.editorialPane?.showNote(match.annotation_id!, {field: match.field!, start: match.start, end: match.end, text_sha256: match.text_sha256});
       return;
     }
@@ -801,6 +847,7 @@ class Workbench {
         api<{items: Job[]}>(`/projects/${projectId}/jobs-page?kind=pipeline&limit=1`)]);
       const jobs = [...recent.items, ...pipelines.items.filter(p => !recent.items.some(j => j.id === p.id))];
       if (this.project?.project.project_id !== projectId || this.edition?.translation_edition_id !== eid) return;
+      void this.refreshNoteCounts().catch(()=>{});
       const changed = jobs.some(job => this.jobs.find(old => old.id === job.id)?.updated_at !== job.updated_at);
       this.jobs = jobs;
       const processingJob = jobs.find(job => job.kind === 'pipeline');

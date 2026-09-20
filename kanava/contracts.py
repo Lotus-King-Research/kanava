@@ -225,7 +225,7 @@ class PairRevision(ArtifactModel):
     source_sha256: Hash
     revision: Positive
     parent_revision: Offset
-    origin: Literal["ai", "human", "accepted_suggestion", "memory_reuse"]
+    origin: Literal["ai", "human", "accepted_suggestion", "memory_reuse", "ai_annotation"]
     change_record_ref: Hash
     request_id: Identity | None
     attempt_id: Identity | None
@@ -256,7 +256,7 @@ class DraftSave(Model):
     source_token_snapshot_id: Identity | None = None
     alignment: list[AlignmentGroup] | None = None
     marks: list[Mark] = Field(default_factory=list)
-    origin: Literal["human", "accepted_suggestion", "memory_reuse"] = "human"
+    origin: Literal["human", "accepted_suggestion", "memory_reuse", "ai_annotation"] = "human"
     provenance_ref: Hash | None = None
 
 
@@ -372,7 +372,9 @@ class AnnotationInput(Model):
     reference_ids: list[Identity] = Field(default_factory=list)
     reattachment_reason: str = ""
     parent_annotation_id: Identity | None = None
-    state: Literal["open", "resolved"] = "open"
+    state: Literal["open", "resolved", "completed", "closed"] = "open"
+    assigned_to: Literal["reviewer", "translator"] = Field(default="reviewer", exclude_if=lambda v: v == "reviewer")
+    closure_reason: str = Field(default="", exclude_if=lambda v: not v)
 
 
 class GlossaryEntry(Model):
@@ -605,7 +607,7 @@ class Draft(ArtifactModel):
     alignment_valid: bool
     diagnostics: list[Diagnostic]
     marks: list[Mark]
-    origin: Literal["human", "accepted_suggestion", "memory_reuse"]
+    origin: Literal["human", "accepted_suggestion", "memory_reuse", "ai_annotation"]
     provenance_ref: Hash | None
     updated_at: str
     policy_snapshot_ref: Hash | None = None

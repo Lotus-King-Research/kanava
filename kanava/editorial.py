@@ -111,7 +111,7 @@ class Editorial:
             return self._describe(db, note, version)
 
     def notes(self, project_id, *, kind=None, state=None, query='', before=0, limit=40, segment_id=None):
-        if kind not in {None, 'research', 'editorial', 'pedurma'} or state not in {None, 'open', 'resolved'}:
+        if kind not in {None, 'research', 'editorial', 'pedurma'} or state not in {None, 'open', 'resolved', 'completed', 'closed'}:
             fail('SCHEMA_INVALID', 'Unknown annotation filter.')
         if len(query) > 1000:
             fail('SCHEMA_INVALID', 'Use a query of at most 1,000 characters.')
@@ -119,7 +119,9 @@ class Editorial:
         if kind:
             clauses.append("json_extract(data,'$.type')=?")
             args.append(kind)
-        if state:
+        if state in {'completed', 'resolved'}:
+            clauses.append("json_extract(data,'$.state') IN ('completed','resolved')")
+        elif state:
             clauses.append("json_extract(data,'$.state')=?")
             args.append(state)
         if segment_id is not None:

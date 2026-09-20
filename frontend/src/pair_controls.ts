@@ -1,13 +1,14 @@
 import {button} from './client';
 
-type Tool = 'boundaries' | 'alignment' | 'ready';
+type Tool = 'boundaries' | 'alignment' | 'ready' | 'annotations';
 const paths: Record<Tool, string[]> = {
+  annotations: ['M4 4h16v13H9l-5 4V4Z','M8 8h8M8 12h5'],
   boundaries: ['M4 7h4M4 12h4M4 17h4M16 7h4M16 12h4M16 17h4', 'M12 5v14'],
   alignment: ['M4 7h4M16 7h4M4 17h4M16 17h4', 'M8 7c5 0 3 10 8 10M8 17c5 0 3-10 8-10'],
   ready: ['M20.5 12a8.5 8.5 0 1 1-17 0 8.5 8.5 0 0 1 17 0', 'm8 12 2.6 2.7L16 9'],
 };
 export function pairTool(tool: Tool, label: string, action: () => void | Promise<void>) {
-  const control = button('', action, `quiet pair-tool ${tool === 'ready' ? 'ready-action' : tool === 'boundaries' ? 'source-word-action' : 'alignment-action'}`);
+  const control = button('', action, `quiet pair-tool ${tool === 'ready' ? 'ready-action' : tool === 'boundaries' ? 'source-word-action' : tool === 'annotations' ? 'annotation-action' : 'alignment-action'}`);
   control.dataset.tool = tool; control.setAttribute('aria-label', label);
   control.dataset.tooltip = label; control.setAttribute('aria-pressed', 'false');
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');

@@ -1,0 +1,38 @@
+"""Commands for the shared project/pair note threads and their bounded AI work."""
+from typing import Annotated, Literal
+
+from pydantic import Field
+
+from .contracts import Identity, Model, Offset, Positive, ResearchEdit
+
+
+class ThreadPost(Model):
+    operation_id: Identity
+    note_id: Identity
+    edition_id: Identity
+    segment_id: Positive | None = None
+    parent_id: Identity | None = None
+    body: Annotated[str, Field(min_length=1, max_length=100000)]
+    assigned_to: Literal['reviewer', 'translator'] = 'reviewer'
+
+
+class ThreadUpdate(Model):
+    operation_id: Identity
+    edition_id: Identity
+    expected_revision: Positive
+    body: Annotated[str, Field(min_length=1, max_length=100000)] | None = None
+    assigned_to: Literal['reviewer', 'translator'] | None = None
+    state: Literal['open', 'completed', 'closed'] | None = None
+    reason: str = ''
+
+
+class ThreadRetry(Model):
+    operation_id: Identity
+    edition_id: Identity
+    expected_revision: Offset
+
+
+class AnnotationResponse(Model):
+    body: Annotated[str, Field(min_length=1, max_length=100000)]
+    outcome: Literal['completed', 'needs_review']
+    edits: Annotated[list[ResearchEdit], Field(max_length=50)]

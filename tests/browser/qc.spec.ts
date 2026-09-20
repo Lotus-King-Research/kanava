@@ -1,3 +1,4 @@
+import {legacyNotes} from './navigation_helpers';
 import {chooseProject} from './navigation_helpers';
 import {test, expect, type Page} from '@playwright/test';
 const headers = {'X-Kanava-Client': 'qc-regression'};
@@ -104,7 +105,7 @@ for (const reload of [false, true]) test(`QC lost phonetic acceptance acknowledg
 test('QC note typing after Save stays open and checkpoints as the next revision', async ({page}) => {
   const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
   await page.goto('/'); await chooseProject(page, new RegExp(p.project.title));
-  await page.getByRole('button', {name: 'Notes', exact: true}).click();
+  await page.getByRole('button', {name: 'Notes', exact: true}).click();await legacyNotes(page);
   await page.getByRole('button', {name: 'New note', exact: true}).click();
   const modal = page.getByRole('dialog', {name: 'New annotation', exact: true});
   const body = modal.getByRole('textbox', {name: 'Note body', exact: true});
@@ -133,7 +134,7 @@ test('QC bibliography metadata edits preserve unchanged quotation formatting', a
       reference: {title: 'Original reference', passage: 'Quoted source.', passage_marks: marks}}});
   expect(ref.ok()).toBeTruthy();
   await page.goto('/'); await chooseProject(page, new RegExp(p.project.title));
-  await page.getByRole('button', {name: 'Notes', exact: true}).click();
+  await page.getByRole('button', {name: 'Notes', exact: true}).click();await legacyNotes(page);
   await page.getByRole('button', {name: 'Bibliography', exact: true}).click();
   await page.getByRole('button', {name: 'Edit resource', exact: true}).click();
   await page.getByRole('textbox', {name: 'Reference title', exact: true}).fill('Corrected reference title');
@@ -147,7 +148,7 @@ test('QC bibliography metadata edits preserve unchanged quotation formatting', a
 for (const reload of [false, true]) test(`QC uncertain note save replays its original identity, reload=${reload}`, async ({page}) => {
   const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
   await page.goto('/'); await chooseProject(page, new RegExp(p.project.title));
-  await page.getByRole('button', {name: 'Notes', exact: true}).click();
+  await page.getByRole('button', {name: 'Notes', exact: true}).click();await legacyNotes(page);
   await page.getByRole('button', {name: 'New note', exact: true}).click();
   let modal = page.getByRole('dialog', {name: 'New annotation', exact: true});
   await modal.getByRole('textbox', {name: 'Note body', exact: true}).fill('A saved note whose response was lost.');
@@ -160,7 +161,7 @@ for (const reload of [false, true]) test(`QC uncertain note save replays its ori
   await modal.getByRole('button', {name: 'Save note', exact: true}).click();
   await expect(page.locator('#notifications')).toContainText('Failed to fetch');
   if (reload) {
-    await page.reload(); await page.getByRole('button', {name: 'Notes', exact: true}).click();
+    await page.reload(); await page.getByRole('button', {name: 'Notes', exact: true}).click();await legacyNotes(page);
     await page.getByRole('button', {name: 'New note', exact: true}).click();
     await page.getByRole('button', {name: 'Review recovered note draft', exact: true}).click();
     await page.getByRole('button', {name: 'Use recovered note content', exact: true}).click();
@@ -185,7 +186,7 @@ test('QC rejected phonetic acceptance can be corrected without replaying invalid
 test('QC rejected empty note can be corrected and saved', async ({page}) => {
   const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
   await page.goto('/'); await chooseProject(page, new RegExp(p.project.title));
-  await page.getByRole('button', {name: 'Notes', exact: true}).click();
+  await page.getByRole('button', {name: 'Notes', exact: true}).click();await legacyNotes(page);
   await page.getByRole('button', {name: 'New note', exact: true}).click();
   const modal = page.getByRole('dialog', {name: 'New annotation', exact: true});
   await modal.getByRole('button', {name: 'Save note', exact: true}).click();
@@ -201,7 +202,7 @@ test('QC unsaved note journals stay independent in two tabs of the same browser'
   const other = await page.context().newPage();
   async function openNote(tab: Page) {
     await tab.goto('/'); await chooseProject(tab, new RegExp(p.project.title));
-    await tab.getByRole('button', {name: 'Notes', exact: true}).click();
+    await tab.getByRole('button', {name: 'Notes', exact: true}).click();await legacyNotes(tab);
     await tab.getByRole('button', {name: 'New note', exact: true}).click();
     return tab.getByRole('dialog', {name: 'New annotation', exact: true});
   }
@@ -223,7 +224,7 @@ test('QC unsaved note journals stay independent in two tabs of the same browser'
 test('QC legacy unscoped note journals migrate only after explicit recovery and save', async ({page}) => {
   const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
   await page.goto('/'); await chooseProject(page, new RegExp(p.project.title));
-  await page.getByRole('button', {name: 'Notes', exact: true}).click();
+  await page.getByRole('button', {name: 'Notes', exact: true}).click();await legacyNotes(page);
   await page.getByRole('button', {name: 'New note', exact: true}).click();
   let modal = page.getByRole('dialog', {name: 'New annotation', exact: true});
   await modal.getByRole('textbox', {name: 'Note body', exact: true}).fill('Legacy browser note.');
@@ -234,7 +235,7 @@ test('QC legacy unscoped note journals migrate only after explicit recovery and 
     const old = key.slice(0, -client.length - 1), value = JSON.parse(localStorage.getItem(key)!);
     delete value.id; delete value.pending; localStorage.setItem(old, JSON.stringify(value)); localStorage.removeItem(key); return old;
   }, p.project.project_id);
-  await page.reload(); await page.getByRole('button', {name: 'Notes', exact: true}).click();
+  await page.reload(); await page.getByRole('button', {name: 'Notes', exact: true}).click();await legacyNotes(page);
   await page.getByRole('button', {name: 'New note', exact: true}).click();
   modal = page.getByRole('dialog', {name: 'New annotation', exact: true});
   await modal.getByRole('button', {name: 'Review recovered note draft', exact: true}).click();

@@ -74,7 +74,7 @@ test('a delayed policy save cannot replace another panel or edition', async ({pa
   await page.getByRole('button', {name: 'Save policy revision', exact: true}).click();await sent;
   const current = await page.getByLabel('Translation edition', {exact: true}).inputValue();const other = project.editions.find((e: any) => e.translation_edition_id !== current).translation_edition_id;
   await page.getByLabel('Translation edition', {exact: true}).selectOption(other);await page.getByRole('button', {name: 'Notes', exact: true}).click();
-  release();await expect(page.getByText('Policy revision saved.', {exact: true})).toBeVisible();await expect(page.locator('.inspector-header h2')).toHaveText('Notes & apparatus');await expect(page.locator('.policy-pane')).toHaveCount(0);
+  release();await expect(page.getByText('Policy revision saved.', {exact: true})).toBeVisible();await expect(page.locator('.inspector-header h2')).toHaveText('Notes');await expect(page.locator('.policy-pane')).toHaveCount(0);
 });
 
 
@@ -83,7 +83,7 @@ test('a delayed policy load stays out of the panel opened afterwards', async ({p
   let release!: () => void;const held = new Promise<void>(resolve => {release = resolve;});let received!: () => void;const sent = new Promise<void>(resolve => {received = resolve;});
   await page.route('**/api/projects/*/glossary?edition_id=*', async route => {const response = await route.fetch();received();await held;await route.fulfill({response});});
   await page.getByRole('button', {name: 'Glossary', exact: true}).click();await sent;await page.getByRole('button', {name: 'Notes', exact: true}).click();
-  const delivered = page.waitForResponse(r => r.url().includes('/glossary?edition_id='));release();await delivered;await expect(page.locator('.policy-pane')).toHaveCount(0);await expect(page.locator('.inspector-header h2')).toHaveText('Notes & apparatus');
+  const delivered = page.waitForResponse(r => r.url().includes('/glossary?edition_id='));release();await delivered;await expect(page.locator('.policy-pane')).toHaveCount(0);await expect(page.locator('.inspector-header h2')).toHaveText('Notes');
 });
 
 test('a stale policy save retains the local draft for comparison and recovery', async ({page}) => {

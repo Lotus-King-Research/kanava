@@ -1,0 +1,88 @@
+import {api,ApiError,button,clientId,dialog,el,operation} from './client';
+import {iconButton} from './navigation_icons';
+import type {Note} from './editorial';
+
+export interface ComposeHost {projectId:string;editionId:string;libraryId:string;segmentId:number|null;prepare?:()=>Promise<void>;posted:()=>Promise<void>}
+const composingInputs=new Set<HTMLElement>();
+export function threadComposing(){return composingInputs.size>0;}
+export async function flushThreadInput(){while(composingInputs.size)await new Promise<void>(resolve=>{const node=composingInputs.keys().next().value!;node.addEventListener('compositionend',()=>resolve(),{once:true});});}
+type Role='reviewer'|'translator';
+interface Attempt {op:string;id:string;body:string;assigned:Role;revision:number}
+interface Journal {body:string;assigned:Role;attempt?:Attempt;baseRevision?:number;baseBody?:string}
+/** Submitted messages and newer typing never share a mutable request object. */
+export class ThreadComposer {
+  readonly root=el('section','thread-composer');readonly text=el('textarea','thread-input');
+  private status=el('span','thread-compose-status');private hint=el('p','thread-assignment-hint');
+  private assigned:Role='reviewer';private attempt?:Attempt;private busy=false;private composing=false;
+  private reviewer=iconButton('reviewer','Assign to Reviewer',()=>this.assign('reviewer'));
+  private translator=iconButton('translator','Assign to Translator · AI',()=>this.assign('translator'));
+  private send:HTMLButtonElement;private editBase=0;private editOriginal='';
+  private conflict=iconButton('history','Compare changed post',()=>this.compare());
+  readonly key:string;
+  constructor(private host:ComposeHost,private parent?:Note,private edit?:Note){
+    this.send=iconButton('send',edit?'Save edited post':parent?'Post comment':'Post annotation',()=>this.submit());
+    this.key=`kanava-thread:${host.libraryId}:${clientId}:${host.projectId}:${host.editionId}:${host.segmentId??'project'}:${edit?.annotation_id??('new:'+ (parent?.annotation_id??'root'))}`;
+    this.text.rows=3;this.text.setAttribute('aria-label',edit?'Edit post':parent?'Write a comment':'Write an annotation');
+    this.text.placeholder=parent?'Add to the conversation…':'What needs attention in this passage?';
+    if(host.segmentId===null&&!parent)this.text.placeholder='Add a project-wide note…';
+    this.text.value=edit?.body??'';this.assigned=edit?.assigned_to??'reviewer';this.editBase=edit?.entity_version??0;this.editOriginal=edit?.body??'';
+    try{const saved=JSON.parse(localStorage.getItem(this.key)??'null') as Journal|null;if(saved){this.text.value=saved.body;this.assigned=saved.assigned;this.attempt=saved.attempt;this.editBase=saved.baseRevision??this.editBase;this.editOriginal=saved.baseBody??this.editOriginal;}}catch{this.status.textContent='The local recovery copy could not be read.';}
+    const rail=el('div','thread-compose-rail'),roles=el('div','thread-role-group');roles.role='group';roles.setAttribute('aria-label','New annotation assignment');
+    if(!parent&&!edit)roles.append(this.reviewer,this.translator);this.conflict.hidden=true;rail.append(roles,this.status,this.conflict,this.send);this.root.append(this.text,rail,this.hint);
+    this.text.addEventListener('compositionstart',()=>{this.composing=true;composingInputs.add(this.text);this.sync();});
+    this.text.addEventListener('compositionend',()=>{this.composing=false;composingInputs.delete(this.text);this.retain();this.sync();});
+    this.text.addEventListener('input',event=>{if(!(event as InputEvent).isComposing&&!this.composing){if(this.status.textContent!=='Draft kept on this device')this.status.textContent='Draft kept on this device';this.retain();}this.sync();});
+    this.root.addEventListener('keydown',event=>{if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)&&!event.altKey&&!event.repeat&&!event.isComposing&&!this.composing){event.preventDefault();event.stopPropagation();void this.submit();}});
+    this.status.role='status';this.sync();
+    if(this.attempt)this.status.textContent='Post unconfirmed · send again to reconcile';
+    else if(this.text.value&&!edit)this.status.textContent='Recovered unsent draft';
+  }
+  private assign(role:Role){this.assigned=role;this.retain();this.sync();}
+  private retain(){
+    try{if(this.text.value||this.attempt)localStorage.setItem(this.key,JSON.stringify({body:this.text.value,assigned:this.assigned,attempt:this.attempt,baseRevision:this.editBase,baseBody:this.editOriginal}));else localStorage.removeItem(this.key);}
+    catch{this.status.textContent='Local recovery unavailable · keep this pane open';}
+  }
+  private sync(){
+    this.send.disabled=this.busy||this.composing||(!this.text.value.trim()&&!this.attempt);
+    this.send.setAttribute('aria-busy',String(this.busy));
+    this.reviewer.setAttribute('aria-pressed',String(this.assigned==='reviewer'));this.translator.setAttribute('aria-pressed',String(this.assigned==='translator'));
+    this.hint.hidden=!!this.parent||!!this.edit||this.assigned!=='translator';
+    this.hint.textContent='Translator starts automatically. Any changes are saved as an AI draft, never marked Ready.';
+  }
+  focus(){this.text.focus({preventScroll:true});}
+  async submit(){
+    if(this.busy||this.composing||!this.text.value.trim()&&!this.attempt)return;
+    this.attempt??={op:operation(),id:this.edit?.annotation_id??operation(),body:this.text.value,assigned:this.assigned,revision:this.editBase};
+    const sent=this.attempt;this.busy=true;this.retain();this.status.textContent='Posting…';this.sync();
+    try{
+      await this.host.prepare?.();
+      let saved:Note;
+      const path=`/projects/${this.host.projectId}/threads`;
+      if(this.edit)saved=await api<Note>(path+'/'+sent.id,'PATCH',{operation_id:sent.op,edition_id:this.host.editionId,expected_revision:sent.revision,body:sent.body});
+      else saved=await api<Note>(path,'POST',{operation_id:sent.op,note_id:sent.id,edition_id:this.host.editionId,
+        segment_id:this.host.segmentId,parent_id:this.parent?.annotation_id??null,body:sent.body,assigned_to:sent.assigned});
+      const unchanged=this.text.value===sent.body&&this.assigned===sent.assigned;
+      this.attempt=undefined;
+      if(this.edit){this.edit=saved;this.editBase=saved.entity_version;this.editOriginal=saved.body;if(unchanged)this.root.dispatchEvent(new CustomEvent('thread:edited',{detail:saved}));}
+      else if(unchanged)this.text.value='';
+      this.status.textContent=unchanged?'Posted':'Posted · newer typing kept';this.retain();if(this.edit&&unchanged)localStorage.removeItem(this.key);this.conflict.hidden=true;
+      document.dispatchEvent(new Event('kanava:notes-changed'));
+      await this.host.posted();
+      if(unchanged&&!this.edit&&this.root.isConnected)this.focus();
+    }catch(error){
+      this.conflict.hidden=!(this.edit&&error instanceof ApiError&&error.status===409);
+      if(error instanceof ApiError&&error.status>=400&&error.status<500){this.attempt=undefined;this.retain();}
+      this.status.textContent=error instanceof ApiError&&error.status===409?'This post changed elsewhere. Your draft is kept; reopen the post to compare.':error instanceof ApiError?error.message:'Post unconfirmed · send again to reconcile; your draft is kept';
+    }finally{this.busy=false;this.sync();}
+  }
+  private async compare(){
+    if(!this.edit||this.busy)return;
+    const current=await api<Note>(`/projects/${this.host.projectId}/editorial/notes/${this.edit.annotation_id}`);
+    if(!this.root.isConnected)return;
+    const modal=dialog('Compare post changes',true);
+    modal.append(el('h3','','Saved post'),el('p','thread-prose',current.body),el('h3','','Your recovered draft'),el('p','thread-prose',this.text.value),
+      button('Use saved post',()=>{this.edit=current;this.editBase=current.entity_version;this.editOriginal=current.body;this.text.value=current.body;this.attempt=undefined;localStorage.removeItem(this.key);this.conflict.hidden=true;modal.close();this.root.dispatchEvent(new CustomEvent('thread:edited',{detail:current}));},'quiet'),
+      button('Save my version',async()=>{this.edit=current;this.editBase=current.entity_version;this.editOriginal=current.body;this.attempt=undefined;this.retain();modal.close();await this.submit();},'primary'));
+  }
+
+}

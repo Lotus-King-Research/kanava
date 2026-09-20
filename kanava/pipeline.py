@@ -186,7 +186,7 @@ class Pipeline:
 
     def run_next(self):
         with self.r.transaction() as db:
-            row = db.execute("SELECT * FROM jobs WHERE state='queued' AND kind IN ('pipeline','research','alignment','review') AND (kind!='alignment' OR json_extract(payload,'$.available_at')<=?) ORDER BY CASE kind WHEN 'research' THEN 0 WHEN 'alignment' THEN 1 WHEN 'review' THEN 2 ELSE 3 END,created_at,id LIMIT 1", (now(),)).fetchone()
+            row = db.execute("SELECT * FROM jobs WHERE state='queued' AND kind IN ('pipeline','research','alignment','review','annotation') AND (kind!='alignment' OR json_extract(payload,'$.available_at')<=?) ORDER BY CASE kind WHEN 'annotation' THEN 0 WHEN 'research' THEN 0 WHEN 'alignment' THEN 1 WHEN 'review' THEN 2 ELSE 3 END,created_at,id LIMIT 1", (now(),)).fetchone()
             if not row:
                 return False
             payload = json.loads(row['payload'])
@@ -209,7 +209,9 @@ class Pipeline:
             with self.r.connection() as db:
                 profile = ExecutionProfile.model_validate_json(self.r.content(db, run.execution_profile_ref))
             preflight = self.cli.preflight(profile)
-            if row['kind'] == 'research':
+            if row['kind'] == 'annotation':
+                self.s.note_tasks.process(self, run, profile, preflight, payload)
+            elif row['kind'] == 'research':
                 self.s.research.process(self, run, profile, preflight, payload)
             elif row['kind'] == 'alignment':
                 self.s.realignment.process(self, run, profile, preflight, payload)
@@ -518,7 +520,7 @@ class Pipeline:
                     self.w.audit(db, run.job_id, 'pipeline.segment_failed', {'segment_id': segment.segment_id, 'error': exc.payload()})
             run = self._update(run, completed_segments=completed, failed_segments=failed)
             with self.r.connection() as db:
-                interactive = db.execute("SELECT 1 FROM jobs WHERE state='queued' AND (kind IN ('research','review') OR kind='alignment' AND json_extract(payload,'$.available_at')<=?) LIMIT 1", (now(),)).fetchone()
+                interactive = db.execute("SELECT 1 FROM jobs WHERE state='queued' AND (kind IN ('research','review','annotation') OR kind='alignment' AND json_extract(payload,'$.available_at')<=?) LIMIT 1", (now(),)).fetchone()
             if interactive and segment.segment_id != manifest.segments[-1].segment_id:
                 self._update(run, state='queued')
                 raise Interrupted()

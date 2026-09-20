@@ -44,6 +44,8 @@ CREATE TABLE IF NOT EXISTS entities(
 CREATE INDEX IF NOT EXISTS entity_project ON entities(project_id,kind);
 CREATE INDEX IF NOT EXISTS alignment_request_target ON entities(
  json_extract(data,'$.translation_edition_id'),json_extract(data,'$.segment_id')) WHERE kind='alignment_request';
+CREATE INDEX IF NOT EXISTS annotation_thread_parent ON entities(json_extract(data,'$.parent_annotation_id')) WHERE kind='annotation';
+CREATE INDEX IF NOT EXISTS annotation_pair ON entities(project_id,json_extract(data,'$.text_version_id'),json_extract(data,'$.segment_id')) WHERE kind='annotation';
 CREATE TABLE IF NOT EXISTS events(
  sequence INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT NOT NULL UNIQUE,
  entity_id TEXT NOT NULL, kind TEXT NOT NULL, artifact_ref TEXT NOT NULL REFERENCES artifacts(hash), created_at TEXT NOT NULL

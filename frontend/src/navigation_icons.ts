@@ -1,5 +1,13 @@
 import {button} from './client';
 export const paths = {
+  reviewer: ['M12 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM4 21v-3a8 6 0 0 1 16 0v3'],
+  translator: ['m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5L12 3Z'],
+  reply: ['m9 5-6 6 6 6M3 11h10a8 8 0 0 1 8 8'],
+  send: ['m3 3 18 9-18 9 4-9-4-9ZM7 12h14'],
+  filter: ['M4 6h16M7 12h10M10 18h4'],
+  pause: ['M8 4v16M16 4v16'],
+  play: ['m6 3 14 9-14 9V3Z'],
+  open: ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Z'],
   info: ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Z', 'M12 11v6M12 7v.1'],
   table: ['M3 4h18v16H3zM3 9h18M9 9v11M15 9v11'],
   history: ['M3 11a9 9 0 1 1 3 8M3 5v6h6M12 7v6l4 2'],

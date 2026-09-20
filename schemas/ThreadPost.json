@@ -1,0 +1,73 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "operation_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Operation Id",
+      "type": "string"
+    },
+    "note_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Note Id",
+      "type": "string"
+    },
+    "edition_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Edition Id",
+      "type": "string"
+    },
+    "segment_id": {
+      "anyOf": [
+        {
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Segment Id"
+    },
+    "parent_id": {
+      "anyOf": [
+        {
+          "maxLength": 160,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Parent Id"
+    },
+    "body": {
+      "maxLength": 100000,
+      "minLength": 1,
+      "title": "Body",
+      "type": "string"
+    },
+    "assigned_to": {
+      "default": "reviewer",
+      "enum": [
+        "reviewer",
+        "translator"
+      ],
+      "title": "Assigned To",
+      "type": "string"
+    }
+  },
+  "required": [
+    "operation_id",
+    "note_id",
+    "edition_id",
+    "body"
+  ],
+  "title": "ThreadPost",
+  "type": "object"
+}

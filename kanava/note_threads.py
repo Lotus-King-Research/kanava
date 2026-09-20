@@ -1,0 +1,222 @@
+"""One annotation store: project notes and pair notes are views of the same threads."""
+from __future__ import annotations
+
+import json
+
+from .annotations import ANCHOR_FIELDS
+from .contracts import AnnotationInput, AnnotationSave
+from .errors import fail
+from .integrity import strict_text
+
+
+def note_input(note):
+    return {key: note[key] for key in AnnotationInput.model_fields if key in note}
+
+
+def thread_state(note):
+    return 'completed' if note['state'] == 'resolved' else note['state']
+
+
+class NoteThreads:
+    def __init__(self, services):
+        self.s, self.w, self.r = services, services.workspace, services.workspace.repo
+
+    def edition(self, db, project_id, edition_id):
+        edition = self.w.edition(db, edition_id)
+        if edition.project_id != project_id:
+            fail('TARGET_MISMATCH', 'This note belongs to a different project.')
+        return edition
+
+    def root(self, db, note_id):
+        note, version = self.r.entity(db, note_id, kind='annotation')
+        seen = set()
+        while note.get('parent_annotation_id'):
+            if note_id in seen:
+                fail('ANNOTATION_CYCLE', 'This thread contains a cycle.')
+            seen.add(note_id)
+            note_id = note['parent_annotation_id']
+            note, version = self.r.entity(db, note_id, kind='annotation')
+        return note, version
+
+    def messages(self, db, root_id, *, after=None, limit=None):
+        sql = """WITH RECURSIVE thread(id,depth) AS (
+            SELECT ?,0 UNION ALL SELECT e.id,t.depth+1 FROM entities e JOIN thread t
+            ON json_extract(e.data,'$.parent_annotation_id')=t.id WHERE e.kind='annotation')
+            SELECT e.rowid,e.id,e.version,e.data,t.depth FROM thread t JOIN entities e ON e.id=t.id"""
+        args = [root_id]
+        if after is not None:
+            sql += ' WHERE t.depth>0 AND e.rowid>?'
+            args.append(after)
+        sql += ' ORDER BY e.rowid'
+        if limit is not None:
+            sql += ' LIMIT ?'
+            args.append(limit)
+        return db.execute(sql, args).fetchall()
+
+    def count(self, db, root_id):
+        return db.execute("""WITH RECURSIVE thread(id) AS (
+            SELECT ? UNION ALL SELECT e.id FROM entities e JOIN thread t
+            ON json_extract(e.data,'$.parent_annotation_id')=t.id WHERE e.kind='annotation')
+            SELECT count(*)-1 FROM thread""", (root_id,)).fetchone()[0]
+
+    def describe(self, db, note, version):
+        value = self.s.editorial._describe(db, note, version)
+        activity = db.execute("""WITH RECURSIVE thread(id) AS (
+            SELECT ? UNION ALL SELECT e.id FROM entities e JOIN thread t
+            ON json_extract(e.data,'$.parent_annotation_id')=t.id WHERE e.kind='annotation')
+            SELECT count(*)-1 replies,sum(e.version) revision,max(e.updated_at) updated
+            FROM thread t JOIN entities e ON e.id=t.id""", (note['annotation_id'],)).fetchone()
+        count = activity['replies']
+        work, _ = self.r.setting(db, note['annotation_id'], 'annotation_work', {})
+        job = db.execute('SELECT id,state,error,updated_at FROM jobs WHERE id=?', (work.get('job_id'),)).fetchone()
+        task = dict(job) if job else None
+        if task:
+            task['error'] = json.loads(task['error']) if task['error'] else None
+        return {**value, 'state': thread_state(note), 'assigned_to': note.get('assigned_to', 'reviewer'),
+                'reply_count': count, 'task': task,
+                'activity': f"{count}:{activity['revision']}:{activity['updated']}",
+                'edition_name': self.w.edition(db, note['translation_edition_id']).name if note.get('translation_edition_id') else None}
+
+    def list(self, project_id, edition_id, *, scope='all', segment_id=None, state='all', query='', before=0, limit=20):
+        if scope not in {'all', 'project', 'pair'} or state not in {'all', 'open', 'completed', 'closed'} or before < 0 or not 1 <= limit <= 50:
+            fail('SCHEMA_INVALID', 'Choose a valid note filter and page.')
+        query = strict_text(query)
+        if len(query) > 1000 or '\x00' in query:
+            fail('SCHEMA_INVALID', 'Search with at most 1,000 characters.')
+        with self.r.connection() as db:
+            db.execute('BEGIN')
+            edition = self.edition(db, project_id, edition_id)
+            clauses = ["e.project_id=?", "e.kind='annotation'", "json_extract(e.data,'$.parent_annotation_id') IS NULL"]
+            args = [project_id]
+            if scope == 'pair':
+                if segment_id is None:
+                    fail('SCHEMA_INVALID', 'Choose a passage for pair notes.')
+                self.w.segment(db, edition.text_version_id, segment_id)
+                clauses.extend(["json_extract(e.data,'$.segment_id')=?", "json_extract(e.data,'$.text_version_id')=?",
+                                "(json_extract(e.data,'$.translation_edition_id') IS NULL OR json_extract(e.data,'$.translation_edition_id')=?)"])
+                args.extend([segment_id, edition.text_version_id, edition_id])
+            elif scope == 'project':
+                clauses.append("json_extract(e.data,'$.segment_id') IS NULL")
+            if state != 'all':
+                clauses.append("json_extract(e.data,'$.state') IN ('completed','resolved')" if state == 'completed' else "json_extract(e.data,'$.state')=?")
+                if state != 'completed':
+                    args.append(state)
+            db.create_function('unicode_fold', 1, lambda v: (v or '').casefold(), deterministic=True)
+            if query:
+                clauses.append("""e.id IN (WITH RECURSIVE matches(id,parent) AS (
+                    SELECT id,json_extract(data,'$.parent_annotation_id') FROM entities WHERE kind='annotation' AND project_id=?
+                    AND instr(unicode_fold(json_extract(data,'$.body')),?)>0 UNION
+                    SELECT p.id,json_extract(p.data,'$.parent_annotation_id') FROM entities p JOIN matches m ON p.id=m.parent)
+                    SELECT id FROM matches)""")
+                args.extend([project_id, query.casefold()])
+            where = ' AND '.join(clauses)
+            total = db.execute('SELECT count(*) FROM entities e WHERE ' + where, args).fetchone()[0]
+            rows = db.execute('SELECT e.rowid,e.id FROM entities e WHERE ' + where +
+                              ' AND (?=0 OR e.rowid<?) ORDER BY e.rowid DESC LIMIT ?', [*args, before, before, limit + 1]).fetchall()
+            entries = [self.describe(db, *self.r.entity(db, row['id'], kind='annotation')) for row in rows[:limit]]
+            return {'entries': entries, 'total': total, 'next_before': rows[limit-1]['rowid'] if len(rows) > limit else None}
+
+    def comments(self, project_id, note_id, after=0, limit=30):
+        if after < 0 or not 1 <= limit <= 100:
+            fail('SCHEMA_INVALID', 'Choose a valid comment page.')
+        with self.r.connection() as db:
+            db.execute('BEGIN')
+            root, version = self.root(db, note_id)
+            if root['project_id'] != project_id:
+                fail('TARGET_MISMATCH', 'This thread belongs to another project.')
+            rows = self.messages(db, root['annotation_id'], after=after, limit=limit + 1)
+            entries = [{**json.loads(row['data']), 'entity_version': row['version'], 'depth': row['depth'], 'cursor': row['rowid']} for row in rows[:limit]]
+            return {'thread': self.describe(db, root, version), 'entries': entries,
+                    'next_after': rows[limit-1]['rowid'] if len(rows) > limit else None}
+
+    def post(self, project_id, request):
+        payload = {'action': 'thread_post', 'project_id': project_id, **request.model_dump()}
+        with self.r.transaction() as db:
+            prior = self.r.operation(db, request.operation_id, payload)
+            if prior is not None:
+                return prior
+            edition = self.edition(db, project_id, request.edition_id)
+            value = {'type': 'editorial', 'body': request.body, 'assigned_to': request.assigned_to}
+            if request.parent_id:
+                parent, _ = self.r.entity(db, request.parent_id, kind='annotation')
+                if parent['project_id'] != project_id:
+                    fail('TARGET_MISMATCH', 'A reply must belong to this project.')
+                value.update({key: parent.get(key) for key in ANCHOR_FIELDS})
+                value.update(type=parent['type'], parent_annotation_id=request.parent_id, assigned_to='reviewer')
+            elif request.segment_id is not None:
+                self.w.segment(db, edition.text_version_id, request.segment_id)
+                value.update(text_version_id=edition.text_version_id, segment_id=request.segment_id,
+                             translation_edition_id=edition.translation_edition_id)
+            if not request.parent_id:
+                self.r.save_setting(db, request.note_id, 'annotation_edition', request.edition_id, 0)
+            result = self.s.annotations.save_in(db, project_id, request.note_id, AnnotationSave(
+                operation_id='post_' + request.note_id, expected_revision=0, annotation=AnnotationInput.model_validate(value)))
+            self.r.finish_operation(db, request.operation_id, payload, result)
+        self.s.pipeline.wake.set()
+        return result
+
+    def update(self, project_id, note_id, request):
+        payload = {'action': 'thread_update', 'project_id': project_id, 'note_id': note_id, **request.model_dump()}
+        with self.r.transaction() as db:
+            prior = self.r.operation(db, request.operation_id, payload)
+            if prior is not None:
+                return prior
+            self.edition(db, project_id, request.edition_id)
+            note, version = self.r.entity(db, note_id, kind='annotation')
+            if note['project_id'] != project_id:
+                fail('TARGET_MISMATCH', 'This note belongs to another project.')
+            if note.get('parent_annotation_id') and (request.state is not None or request.assigned_to is not None):
+                fail('SCHEMA_INVALID', 'Assignment and status belong to the original post, not a comment.')
+            if version != request.expected_revision:
+                fail('REVISION_CONFLICT', 'This note changed in another window. Refresh it before deciding.', 409)
+            value = note_input(note)
+            for name in ('body', 'assigned_to', 'state'):
+                if getattr(request, name) is not None:
+                    value[name] = getattr(request, name)
+            if request.state == 'closed' and not request.reason.strip():
+                fail('SCHEMA_INVALID', 'Explain why this thread is being closed without completion.')
+            if request.state is not None:
+                value['closure_reason'] = request.reason if request.state == 'closed' else ''
+            if value == note_input(note):
+                result = {**note, 'entity_version': version}
+                self.r.finish_operation(db, request.operation_id, payload, result)
+                return result
+            if request.assigned_to == 'translator':
+                eid = note.get('translation_edition_id') or request.edition_id
+                _, setting_version = self.r.setting(db, note_id, 'annotation_edition', None)
+                self.r.save_setting(db, note_id, 'annotation_edition', eid, setting_version)
+            result = self.s.annotations.save_in(db, project_id, note_id, AnnotationSave(
+                operation_id='update_' + request.operation_id, expected_revision=request.expected_revision,
+                annotation=AnnotationInput.model_validate(value)))
+            self.r.finish_operation(db, request.operation_id, payload, result)
+        self.s.pipeline.wake.set()
+        return result
+
+    def counts(self, edition_id):
+        with self.r.connection() as db:
+            db.execute('BEGIN')
+            edition = self.w.edition(db, edition_id)
+            rows = db.execute("""SELECT json_extract(data,'$.segment_id') segment_id,count(*) total,
+                sum(json_extract(data,'$.state')='open') open FROM entities WHERE kind='annotation'
+                AND project_id=? AND json_extract(data,'$.text_version_id')=?
+                AND (json_extract(data,'$.translation_edition_id') IS NULL OR json_extract(data,'$.translation_edition_id')=?)
+                AND json_extract(data,'$.parent_annotation_id') IS NULL AND json_extract(data,'$.segment_id') IS NOT NULL
+                GROUP BY json_extract(data,'$.segment_id')""", (edition.project_id, edition.text_version_id, edition_id)).fetchall()
+            return {'counts': [dict(row) for row in rows]}
+
+    def retry(self, project_id, note_id, request):
+        payload = {'action': 'thread_retry', 'project_id': project_id, 'note_id': note_id, **request.model_dump()}
+        with self.r.transaction() as db:
+            prior = self.r.operation(db, request.operation_id, payload)
+            if prior is not None:
+                return prior
+            self.edition(db, project_id, request.edition_id)
+            note, version = self.root(db, note_id)
+            if note['project_id'] != project_id or version != request.expected_revision:
+                fail('REVISION_CONFLICT', 'The thread changed. Refresh it before retrying.', 409)
+            if thread_state(note) != 'open' or note.get('assigned_to') != 'translator':
+                fail('REVISION_CONFLICT', 'Reopen this thread and assign it to Translator before retrying.', 409)
+            result = self.s.note_tasks.enqueue(db, note, request.edition_id, explicit=True)
+            self.r.finish_operation(db, request.operation_id, payload, result)
+        self.s.pipeline.wake.set()
+        return result

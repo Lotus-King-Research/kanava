@@ -194,7 +194,8 @@
         "ai",
         "human",
         "accepted_suggestion",
-        "memory_reuse"
+        "memory_reuse",
+        "ai_annotation"
       ],
       "title": "Origin",
       "type": "string"

@@ -195,9 +195,25 @@
           "default": "open",
           "enum": [
             "open",
-            "resolved"
+            "resolved",
+            "completed",
+            "closed"
           ],
           "title": "State",
+          "type": "string"
+        },
+        "assigned_to": {
+          "default": "reviewer",
+          "enum": [
+            "reviewer",
+            "translator"
+          ],
+          "title": "Assigned To",
+          "type": "string"
+        },
+        "closure_reason": {
+          "default": "",
+          "title": "Closure Reason",
           "type": "string"
         }
       },

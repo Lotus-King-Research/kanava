@@ -53,6 +53,12 @@ if __name__ == '__main__':
         app = create_app(Path(temp) / "library", enable_workers=False, allowed_origins=['http://127.0.0.1:8754'])
         seed(app.state.services)
 
+        @app.post('/__test/annotations/run')
+        def run_annotation_fixture():
+            from kanava.pipeline import Pipeline
+            from scripts.annotation_fixture import NoteCli
+            return {'processed': Pipeline(app.state.services, NoteCli(app.state.services)).run_next()}
+
         @app.post('/__test/appearance/project')
         def create_appearance_fixture(unique: bool = False):
             s = app.state.services
