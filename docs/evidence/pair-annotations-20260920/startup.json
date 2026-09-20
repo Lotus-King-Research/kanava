@@ -1,0 +1,13 @@
+{
+  "checked_at": "2026-09-20T17:10:24.422Z",
+  "main": "e51e0601fba2e66bae770834ed717465d0d044bd",
+  "health": "ok",
+  "pair_icon": true,
+  "thread_scope": true,
+  "project_notes": true,
+  "help": true,
+  "close_toggle": true,
+  "live_note_writes": 0,
+  "live_model_requests": 0,
+  "errors": []
+}

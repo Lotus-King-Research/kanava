@@ -1,0 +1,27 @@
+{
+  "metrics": [
+    {
+      "width": 1500,
+      "page": 1500,
+      "pane": 350,
+      "pair_tools": 246,
+      "thread_actions": 29
+    },
+    {
+      "width": 1024,
+      "page": 1024,
+      "pane": 420,
+      "pair_tools": 246,
+      "thread_actions": 29
+    },
+    {
+      "width": 740,
+      "page": 740,
+      "pane": 420,
+      "pair_tools": 242,
+      "thread_actions": 29
+    }
+  ],
+  "errors": [],
+  "synthetic": true
+}

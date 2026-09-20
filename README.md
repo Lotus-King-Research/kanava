@@ -6,13 +6,15 @@ A local Tibetan translation workbench. A project holds one source text, its deri
 
 ## Completion workbench update
 
+The [pair annotation update](docs/PAIR-ANNOTATIONS-20260920.md) connects every pair to the shared Notes system, with threaded comments, reviewer/translator assignment, distinct completion and closure states, and automatic attributed AI drafts.
+
 The [Glossary pane refinement](docs/GLOSSARY-PANE-20260920.md) puts project collection choice, quick word entry, table editing, attributed Padma reference search, and actionable recovery in one consistent pane. Icon tooltips appear after 1.1 seconds.
 
 The [glossary table editor](docs/GLOSSARY-TABLE-20260920.md) opens collections across the editor area, with eight deliberate columns, automatic saving, expanding spreadsheet paste, row undo and conflict recovery.
 
 The [two-level navigation update](docs/TWO-LEVEL-NAVIGATION-20260920.md) replaces the sidebar with searchable Library navigation and an application menu. The editor has one icon toolbar; passage styling belongs to each pair.
 
-The continuous editor now uses a quiet three-icon action rail, reversible word-boundary/alignment tools, compact pair spacing and reduced-motion-aware transitions. See the [pair-row refinement and verification record](docs/PAIR-FLOW-20260919.md).
+The continuous editor now uses a quiet icon action rail, reversible word-boundary/alignment tools, compact pair spacing and reduced-motion-aware transitions. See the [pair-row refinement and verification record](docs/PAIR-FLOW-20260919.md).
 
 The subsequent [QC pass](docs/QC-20260919.md) fixes draft/recovery races, independent note journals, annotation validation and pinned bibliography exports, with 373 backend and 131 browser tests passing.
 

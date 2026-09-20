@@ -1,5 +1,7 @@
 # Implementation and acceptance evidence
 
+Latest notes workflow: [pair annotations and shared Notes](PAIR-ANNOTATIONS-20260920.md). Verification: 416 backend tests, 196 browser tests and 28 repeated focused cases.
+
 Latest glossary workflow: [collection-first Glossary pane](GLOSSARY-PANE-20260920.md). Verification records 397 backend tests, 182 browser tests, 18 focused repeated cases, and the separate 100,001-term compatibility test.
 
 Latest glossary workflow: [autosaving eight-column collection tables](GLOSSARY-TABLE-20260920.md), with 387 backend tests, 173 browser tests, 28 repeated table cases and the retained 100,001-term regression passing.
