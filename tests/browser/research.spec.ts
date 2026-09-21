@@ -42,7 +42,8 @@ test('local examples retain origins, pin notes, and search all translation versi
   await expect(page.getByText('No matching retained text.', {exact: true})).toBeVisible();
   await page.getByLabel('Research mode').selectOption('corpus');
   const occurrences=new Set<string>();
-  for(let pageIndex=0;pageIndex<20;pageIndex++){
+  // Earlier tests add source texts: follow actual pagination, not a fixed page ceiling.
+  while(occurrences.size<4){
     await expect(page.locator('.reference-entry').first()).toBeVisible();
     for(const text of await page.locator('.reference-entry').filter({hasText:'Typography and editing fixture'}).allTextContents())occurrences.add(text);
     const more=page.getByRole('button',{name:'More results',exact:true});if(!await more.isVisible())break;
