@@ -86,6 +86,8 @@ test('version controls cannot trigger Ready and failed saves are not shown as pe
   await page.getByRole('textbox',{name:'Translation passage 1',exact:true}).fill('Not yet saved.');await expect(pair(page).locator('.save-status')).toContainText('Save failed');
   await pane(page).getByRole('button',{name:'Refresh versions',exact:true}).click();await expect(pane(page).locator('.version-entry')).toHaveCount(1);
   await expect(page.getByRole('textbox',{name:'Translation passage 1',exact:true})).toHaveText('Not yet saved.');
+  await open(page,2);await pair(page,1).getByRole('button',{name:'Versions',exact:true}).click();await expect(pane(page).locator('.version-context')).toContainText('Passage 02');
+  await expect(pair(page,1).getByRole('button',{name:'Versions',exact:true})).toHaveAttribute('aria-expanded','false');await expect(pair(page,2).getByRole('button',{name:'Versions',exact:true})).toHaveAttribute('aria-expanded','true');
 });
 
 test('mouse opening and closing Versions preserves the exact translation selection',async({page})=>{

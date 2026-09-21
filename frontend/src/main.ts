@@ -686,7 +686,7 @@ class Workbench {
       if(this.versionsMotion.open&&!matchMedia('(prefers-reduced-motion: reduce)').matches)pane.root.animate({opacity:[.35,1]},{duration:140,easing:'ease-out'});
       const moving=this.versionsMotion.set(true);this.syncPairControls();await pane.mount();await moving;
       if(keyboard&&ticket===this.versionIntent)pane.root.querySelector<HTMLElement>('[aria-label="Close versions"]')?.focus({preventScroll:true});
-    }catch(error){if(ticket===this.versionIntent&&!this.versionsMotion.open){this.versionWanted=false;this.syncPairControls();}throw error;}
+    }catch(error){if(ticket===this.versionIntent){const shown=this.versionsPane;this.versionWanted=!!shown&&this.versionsMotion.open;this.versionTarget=this.versionWanted&&shown?{id:shown.segmentId,eid:shown.editionId}:null;this.syncPairControls();}throw error;}
   }
   private async closeVersions(restore=true){
     if(!this.versionWanted&&!this.versionsMotion.open&&!this.versionsPane)return;
