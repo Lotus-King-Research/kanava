@@ -43,12 +43,18 @@ class Policies:
             project_id = edition.project_id
         if len({e.entry_id for e in request.entries}) != len(request.entries):
             fail("SCHEMA_INVALID", "Glossary entry IDs must be unique within a collection.")
+        old = None
         existing = db.execute("SELECT kind FROM entities WHERE id=?", (policy_id,)).fetchone()
         if existing:
             old, _ = self.r.entity(db, policy_id, kind="policy")
             if (old["scope"], old["scope_id"]) != (request.scope, request.scope_id):
                 fail("POLICY_CONFLICT", "A collection's scope is fixed; copy it to create another scope.")
-        before = self.review_context(db, request.scope, request.scope_id) if self.on_changed and notify else {}
+        sections = ('translation', 'terminology', 'style', 'context')
+        had_instructions = bool(old and (old['entries'] or any(old['guidelines'].get(key, '').strip() for key in sections)))
+        has_instructions = bool(request.entries or any(getattr(request.guidelines, key).strip() for key in sections))
+        # Creating or renaming an empty collection cannot change any passage's
+        # translation policy. Avoid walking every project's review context.
+        before = self.review_context(db, request.scope, request.scope_id) if self.on_changed and notify and (had_instructions or has_instructions) else {}
         record = {"schema_version": 1, "policy_id": policy_id, **request.model_dump(exclude={"expected_revision"}),
                   "revision": request.expected_revision + 1, "updated_at": now()}
         revision = self.r.put_entity(db, policy_id, "policy", record, request.expected_revision, project_id)
