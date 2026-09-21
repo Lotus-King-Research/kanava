@@ -114,7 +114,7 @@ test('refresh during an older-page request keeps history paging usable',async({p
   await more.click();await sent;await expect(more).toBeDisabled();
   await pane(page).getByRole('button',{name:'Refresh versions',exact:true}).click();
   await expect(pane(page)).not.toHaveAttribute('aria-busy','true');await expect(more).toBeEnabled();
-  release();await page.unroute('**/versions?before=*');await more.click();
+  const returned=page.waitForResponse(r=>r.url().includes('/versions?before='));release();await returned;await page.unroute('**/versions?before=*');await more.click();
   await expect(pane(page).locator('.version-entry')).toHaveCount(24);
   expect(new Set(await pane(page).locator('.version-entry').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('data-version')))).size).toBe(24);
 });
