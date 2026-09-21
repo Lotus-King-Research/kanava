@@ -1,5 +1,7 @@
 # Implementation and acceptance evidence
 
+Latest notes update: [optional assignment toggles](NOTE-ASSIGNMENT-20260921.md); 433 backend tests and 213 browser tests passed.
+
 Latest pair history: [all saved translation versions](TRANSLATION-VERSIONS-20260921.md), with 427 backend tests, 209 browser tests and 26 repeated version cases passing.
 
 Latest notes workflow: [pair annotations and shared Notes](PAIR-ANNOTATIONS-20260920.md). Verification: 416 backend tests, 196 browser tests and 28 repeated focused cases.

@@ -1,0 +1,16 @@
+{
+  "implementation_commit": "754af7a16e67ce9f14996a1a9a0938c9291b19e2",
+  "backend_tests": 433,
+  "browser_tests": 213,
+  "repeated_assignment_cases": 6,
+  "live_model_requests": 0,
+  "files_sha256": {
+    "evidence/note-assignment-20260921/backend.txt": "91275b686d59b36b8edc9c9437faab42be00fe20c506b8b1cfc6d58839c6af04",
+    "evidence/note-assignment-20260921/browser.txt": "24f34919ff203a60427d018c507aa803dc2e0b76b8c89e8aab1385aea23474f7",
+    "evidence/note-assignment-20260921/build.txt": "ea34b5136786aac697d5a77802a13ed3e058d94af366a8add72b467110fbed7b",
+    "evidence/note-assignment-20260921/collection-regression.txt": "ddeab76c4bef54609a56ec7cf66619b1058095f653f56b867bda1666294890e5",
+    "evidence/note-assignment-20260921/data-safety.json": "30eb700d65c8d0914565985e16cd0a45a0f787aaa1a19cf44a6afee6cf2f75df",
+    "evidence/note-assignment-20260921/repeated.txt": "8b1828a1b323a393f266dab5c727cdb85bba6d2b35f4652df8d11997a7fd1911",
+    "evidence/note-assignment-20260921/startup.json": "d66955c2672634fbba541fd26ca1a0ff8c5f8f174c014b4d586228b06ebd78fb"
+  }
+}

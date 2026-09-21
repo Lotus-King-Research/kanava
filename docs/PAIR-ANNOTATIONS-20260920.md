@@ -1,5 +1,7 @@
 # Pair annotations and shared Notes — 20 September 2026
 
+Subsequent update: [optional assignment toggles](NOTE-ASSIGNMENT-20260921.md) allow Unassigned and default new posts to Translator. The initial Reviewer default described below is historical.
+
 Implementation checkpoint: `e51e0601fba2e66bae770834ed717465d0d044bd`. Verification uses isolated libraries and a deterministic AI fixture, never live requests against the user's translation.
 
 ## Interaction
