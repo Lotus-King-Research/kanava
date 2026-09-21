@@ -1,0 +1,9 @@
+
+Running 5 tests using 1 worker
+
+[1/5] tests/browser/pair-flow.spec.ts:214:1 › opening Alignment during an inline expansion settles to the exact natural content height
+[2/5] tests/browser/pair-flow.spec.ts:214:1 › opening Alignment during an inline expansion settles to the exact natural content height
+[3/5] tests/browser/pair-flow.spec.ts:214:1 › opening Alignment during an inline expansion settles to the exact natural content height
+[4/5] tests/browser/pair-flow.spec.ts:214:1 › opening Alignment during an inline expansion settles to the exact natural content height
+[5/5] tests/browser/pair-flow.spec.ts:214:1 › opening Alignment during an inline expansion settles to the exact natural content height
+  5 passed (15.2s)

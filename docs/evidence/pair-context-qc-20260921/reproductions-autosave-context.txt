@@ -1,0 +1,82 @@
+
+Running 2 tests using 1 worker
+
+[1/2] tests/browser/pair-context-qc.spec.ts:7:1 › QC an uncertain pair autosave replays exactly once and preserves later typing
+  1) tests/browser/pair-context-qc.spec.ts:7:1 › QC an uncertain pair autosave replays exactly once and preserves later typing 
+
+    Error: expect(locator).toContainText(expected) failed
+
+    Locator: locator('.pair-row[data-segment="1"]').locator('.save-status')
+    Expected substring: "Saved"
+    Received string:    "Save conflict · local copy retained"
+    Timeout: 5000ms
+
+    Call log:
+      - Expect "toContainText" with timeout 5000ms
+      - waiting for locator('.pair-row[data-segment="1"]').locator('.save-status')
+        2 × locator resolved to <span class="save-status">Save failed · local copy retained</span>
+          - unexpected value "Save failed · local copy retained"
+        7 × locator resolved to <span class="save-status">Save conflict · local copy retained</span>
+          - unexpected value "Save conflict · local copy retained"
+
+
+      11 |   await text.fill('First durable checkpoint.');await sent;await text.fill('Later exact é བོད་ wording.');release();
+      12 |   await expect(row(page).locator('.save-status')).toContainText('Save failed');await row(page).getByRole('button',{name:'Retry save',exact:true}).click();
+    > 13 |   await expect(row(page).locator('.save-status')).toContainText('Saved');await expect(text).toHaveText('Later exact é བོད་ wording.');
+         |                                                   ^
+      14 |   const versions=await(await page.request.get(`/api/editions/${eid}/segments/1/versions`)).json();expect(versions.total).toBe(3);expect(versions.items.map((v:any)=>v.text)).toEqual(['Later exact é བོད་ wording.','First durable checkpoint.','Tibetan text.']);
+      15 |   expect(operations).toHaveLength(3);expect(operations[0]).toBe(operations[1]);expect(operations[2]).not.toBe(operations[0]);
+      16 | });
+        at /Users/mikkokotila/dev/Kanava-pair-context-qc-20260921/tests/browser/pair-context-qc.spec.ts:13:51
+
+    Error Context: .kanava/pair-context-qc/edge-results/pair-context-qc-QC-an-unce-d1daa--and-preserves-later-typing/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    .kanava/pair-context-qc/edge-results/pair-context-qc-QC-an-unce-d1daa--and-preserves-later-typing/trace.zip
+    Usage:
+
+        npx playwright show-trace .kanava/pair-context-qc/edge-results/pair-context-qc-QC-an-unce-d1daa--and-preserves-later-typing/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+[2/2] tests/browser/pair-context-qc.spec.ts:18:1 › QC switching projects dismisses the old context panes without losing note drafts
+  2) tests/browser/pair-context-qc.spec.ts:18:1 › QC switching projects dismisses the old context panes without losing note drafts 
+
+    Error: expect(locator).toBeHidden() failed
+
+    Locator:  locator('.inspector')
+    Expected: hidden
+    Received: visible
+    Timeout:  5000ms
+
+    Call log:
+      - Expect "toBeHidden" with timeout 5000ms
+      - waiting for locator('.inspector')
+        9 × locator resolved to <aside class="inspector" data-panel="notes" id="passage-inspector">…</aside>
+          - unexpected value "visible"
+
+
+      20 |   await page.getByRole('button',{name:'Notes',exact:true}).click();const composer=page.getByRole('textbox',{name:'Write an annotation',exact:true});await composer.fill('Draft belonging only to the first project.');
+      21 |   await row(page).getByRole('button',{name:'Versions',exact:true}).click();await expect(page.locator('.version-inspector')).toBeVisible();
+    > 22 |   await chooseProject(page,new RegExp(second.project.title));await expect(page.locator('.inspector')).toBeHidden();await expect(page.locator('.version-inspector')).toHaveCount(0);
+         |                                                                                                       ^
+      23 |   await page.getByRole('button',{name:'Notes',exact:true}).click();await expect(composer).toHaveValue('');
+      24 |   await chooseProject(page,new RegExp(first.project.title));await page.getByRole('button',{name:'Notes',exact:true}).click();await expect(composer).toHaveValue('Draft belonging only to the first project.');
+      25 | });
+        at /Users/mikkokotila/dev/Kanava-pair-context-qc-20260921/tests/browser/pair-context-qc.spec.ts:22:103
+
+    Error Context: .kanava/pair-context-qc/edge-results/pair-context-qc-QC-switchi-18e20--without-losing-note-drafts/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    .kanava/pair-context-qc/edge-results/pair-context-qc-QC-switchi-18e20--without-losing-note-drafts/trace.zip
+    Usage:
+
+        npx playwright show-trace .kanava/pair-context-qc/edge-results/pair-context-qc-QC-switchi-18e20--without-losing-note-drafts/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+  2 failed
+    tests/browser/pair-context-qc.spec.ts:7:1 › QC an uncertain pair autosave replays exactly once and preserves later typing 
+    tests/browser/pair-context-qc.spec.ts:18:1 › QC switching projects dismisses the old context panes without losing note drafts 

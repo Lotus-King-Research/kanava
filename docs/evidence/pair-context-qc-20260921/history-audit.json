@@ -1,0 +1,8 @@
+{
+  "isolated_snapshot": true,
+  "pairs": 292,
+  "retained_checkpoints": 304,
+  "max_pair_checkpoints": 7,
+  "all_string_hashes_verified": true,
+  "live_model_requests": 0
+}

@@ -1,0 +1,12 @@
+{
+  "checked_at": "2026-09-21T09:19:01.570Z",
+  "segment": 1,
+  "pair_tools": true,
+  "version_hashes_verified": 7,
+  "read_only_format_guard": true,
+  "notes_versions_coexist": true,
+  "content_unchanged": true,
+  "content_writes": [],
+  "live_model_requests": 0,
+  "errors": []
+}
