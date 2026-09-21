@@ -24,7 +24,7 @@
 .thread-comment-header .icon-control{margin-left:auto}.thread-comment .thread-prose{font-size:calc(var(--ui-size)*.95)}.thread-reply-context{margin:6px 0 10px;padding-left:10px;border-left:1px solid var(--border);color:var(--muted);font-size:calc(var(--ui-size)*.87);max-height:65px;overflow:auto}
 .thread-result{font-size:calc(var(--ui-size)*.87);color:var(--muted);margin:10px 0}.thread-result>summary{cursor:pointer}.thread-result>small{display:block;margin-top:10px}
 .thread-empty{line-height:1.8;padding:12px 0 18px}.thread-paging{display:flex;justify-content:center}.thread-advanced-toggle{width:100%;text-align:left;padding:13px 0;border-top:1px solid var(--thread-rule);color:var(--muted);font-size:calc(var(--ui-size)*.9)}
-.annotation-action{position:relative}.annotation-action[data-has-notes=true]::after{content:'';position:absolute;top:3px;right:3px;width:4px;height:4px;border-radius:50%;background:var(--muted)}.annotation-action[data-open=true]::after{background:var(--accent-text)}
+.annotation-action{position:relative}.annotation-action[data-has-notes=true]::before{content:'';position:absolute;top:3px;right:3px;width:4px;height:4px;border-radius:50%;background:var(--muted)}.annotation-action[data-open=true]::before{background:var(--accent-text)}
 @media(pointer:coarse){.thread-pane .icon-control{width:38px;height:38px;min-height:38px}.thread-actions{gap:3px}.thread-action-group+.thread-action-group{padding-left:3px}}
 @media(prefers-reduced-motion:reduce){.thread-input{transition:none}}
 

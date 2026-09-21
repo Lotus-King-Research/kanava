@@ -86,3 +86,11 @@ test('QC simultaneous boundary and alignment loads retain both exact pair contex
     await expect(row(page).getByRole('button',{name:'Word boundaries',exact:true})).toHaveAttribute('aria-expanded','true');await expect(row(page).getByRole('button',{name:'Alignment',exact:true})).toHaveAttribute('aria-expanded','true');
   } finally {releaseFirst();releaseSecond();}
 });
+
+test('QC annotation presence is visibly indicated without an early or duplicate tooltip',async({page})=>{
+  const p=await setup(page),eid=await page.getByLabel('Translation edition',{exact:true}).inputValue();
+  const response=await page.request.post(`/api/projects/${p.project.project_id}/threads`,{headers,data:{operation_id:crypto.randomUUID(),note_id:crypto.randomUUID(),edition_id:eid,segment_id:1,body:'Visible unresolved annotation.',assigned_to:'reviewer'}});expect(response.ok()).toBe(true);
+  const icon=row(page).getByRole('button',{name:'Annotations',exact:true});await icon.click();await expect(icon).toHaveAttribute('data-has-notes','true');await icon.click();
+  await expect.poll(()=>icon.evaluate(n=>['::before','::after'].some(pseudo=>{const s=getComputedStyle(n,pseudo);return s.content==='""'&&s.display!=='none'&&Number(s.opacity)>0&&parseFloat(s.width)>=3&&parseFloat(s.height)>=3;}))).toBe(true);
+  await icon.hover();await page.waitForTimeout(600);await expect(page.getByRole('tooltip')).not.toBeVisible();await expect(page.getByRole('tooltip')).toContainText('1 thread, 1 open',{timeout:3000});
+});

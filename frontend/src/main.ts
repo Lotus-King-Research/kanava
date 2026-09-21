@@ -510,7 +510,7 @@ class Workbench {
       toolState(row.querySelector('.version-action'),this.versionWanted&&this.versionTarget?.id===id&&this.versionTarget.eid===eid,this.versionWanted&&this.versionTarget?.id===id&&this.versionTarget.eid===eid?'Close versions':'Translation versions');
       const notes=this.annotationIntent?.id===id&&this.annotationIntent.eid===eid||this.inspectorMotion.open&&this.panel==='annotations'&&this.annotationTarget?.id===id&&this.annotationTarget.eid===eid;
       const control=row.querySelector<HTMLElement>('.annotation-action'),count=this.noteCountEdition===eid?this.noteCounts.get(id):undefined;
-      toolState(control,!!notes,(notes?'Close annotations':'Annotations')+(count?` · ${count.total} threads, ${count.open} open`:''));
+      toolState(control,!!notes,(notes?'Close annotations':'Annotations')+(count?` · ${count.total} ${count.total===1?'thread':'threads'}, ${count.open} open`:''));
       if(control){control.dataset.hasNotes=String(!!count?.total);control.dataset.open=String(!!count?.open);}
 
     }
