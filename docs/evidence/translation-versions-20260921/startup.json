@@ -1,0 +1,13 @@
+{
+  "checked_at": "2026-09-21T06:51:03.616Z",
+  "health": "ok",
+  "segment": 1,
+  "versions": 7,
+  "hashes_verified": 7,
+  "left_pane": true,
+  "help": true,
+  "close": true,
+  "translation_unchanged": true,
+  "live_model_requests": 0,
+  "errors": []
+}

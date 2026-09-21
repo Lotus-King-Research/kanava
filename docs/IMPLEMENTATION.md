@@ -1,5 +1,7 @@
 # Implementation and acceptance evidence
 
+Latest pair history: [all saved translation versions](TRANSLATION-VERSIONS-20260921.md), with 427 backend tests, 209 browser tests and 26 repeated version cases passing.
+
 Latest notes workflow: [pair annotations and shared Notes](PAIR-ANNOTATIONS-20260920.md). Verification: 416 backend tests, 196 browser tests and 28 repeated focused cases.
 
 Latest glossary workflow: [collection-first Glossary pane](GLOSSARY-PANE-20260920.md). Verification records 397 backend tests, 182 browser tests, 18 focused repeated cases, and the separate 100,001-term compatibility test.

@@ -1,0 +1,30 @@
+
+Running 26 tests using 1 worker
+
+[1/26] tests/browser/translation-versions.spec.ts:10:1 › Versions opens on the left with original AI text, exact string hash and timestamp
+[2/26] tests/browser/translation-versions.spec.ts:20:1 › every autosave, including empty and Unicode text, appears without acceptance
+[3/26] tests/browser/translation-versions.spec.ts:29:1 › comparison and copying retain exact text without mutating the pair
+[4/26] tests/browser/translation-versions.spec.ts:38:1 › a delayed version response cannot reopen a closed pane or switch its pair
+[5/26] tests/browser/translation-versions.spec.ts:46:1 › keyboard focus, Escape and reduced motion respect the left pane
+[6/26] tests/browser/translation-versions.spec.ts:52:1 › versions keep an exact edition context and do not compete with narrow Notes
+[7/26] tests/browser/translation-versions.spec.ts:64:1 › all history pages remain reachable without jumping the inspected text on new saves
+[8/26] tests/browser/translation-versions.spec.ts:74:1 › rapid toggle reversal and pair switching leave one truthful version pane
+[9/26] tests/browser/translation-versions.spec.ts:82:1 › version controls cannot trigger Ready and failed saves are not shown as persisted
+[10/26] tests/browser/translation-versions.spec.ts:93:1 › mouse opening and closing Versions preserves the exact translation selection
+[11/26] tests/browser/translation-versions.spec.ts:100:1 › resizing two open panes keeps the focused Notes editor and its unfinished message
+[12/26] tests/browser/translation-versions.spec.ts:107:1 › refresh during an older-page request keeps history paging usable
+[13/26] tests/browser/translation-versions.spec.ts:122:1 › a delayed history poll cannot advertise already-loaded versions as new
+[14/26] tests/browser/translation-versions.spec.ts:10:1 › Versions opens on the left with original AI text, exact string hash and timestamp
+[15/26] tests/browser/translation-versions.spec.ts:20:1 › every autosave, including empty and Unicode text, appears without acceptance
+[16/26] tests/browser/translation-versions.spec.ts:29:1 › comparison and copying retain exact text without mutating the pair
+[17/26] tests/browser/translation-versions.spec.ts:38:1 › a delayed version response cannot reopen a closed pane or switch its pair
+[18/26] tests/browser/translation-versions.spec.ts:46:1 › keyboard focus, Escape and reduced motion respect the left pane
+[19/26] tests/browser/translation-versions.spec.ts:52:1 › versions keep an exact edition context and do not compete with narrow Notes
+[20/26] tests/browser/translation-versions.spec.ts:64:1 › all history pages remain reachable without jumping the inspected text on new saves
+[21/26] tests/browser/translation-versions.spec.ts:74:1 › rapid toggle reversal and pair switching leave one truthful version pane
+[22/26] tests/browser/translation-versions.spec.ts:82:1 › version controls cannot trigger Ready and failed saves are not shown as persisted
+[23/26] tests/browser/translation-versions.spec.ts:93:1 › mouse opening and closing Versions preserves the exact translation selection
+[24/26] tests/browser/translation-versions.spec.ts:100:1 › resizing two open panes keeps the focused Notes editor and its unfinished message
+[25/26] tests/browser/translation-versions.spec.ts:107:1 › refresh during an older-page request keeps history paging usable
+[26/26] tests/browser/translation-versions.spec.ts:122:1 › a delayed history poll cannot advertise already-loaded versions as new
+  26 passed (1.0m)

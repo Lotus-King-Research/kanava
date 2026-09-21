@@ -1,0 +1,50 @@
+{
+  "metrics": [
+    {
+      "width": 1800,
+      "page_width": 1800,
+      "left": 60,
+      "pane_width": 350,
+      "hashes": [
+        64,
+        64,
+        64
+      ]
+    },
+    {
+      "width": 1500,
+      "page_width": 1500,
+      "left": 0,
+      "pane_width": 350,
+      "hashes": [
+        64,
+        64,
+        64
+      ]
+    },
+    {
+      "width": 1024,
+      "page_width": 1024,
+      "left": 0,
+      "pane_width": 390,
+      "hashes": [
+        64,
+        64,
+        64
+      ]
+    },
+    {
+      "width": 740,
+      "page_width": 740,
+      "left": 0,
+      "pane_width": 390,
+      "hashes": [
+        64,
+        64,
+        64
+      ]
+    }
+  ],
+  "errors": [],
+  "synthetic": true
+}

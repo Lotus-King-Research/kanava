@@ -1,0 +1,26 @@
+{
+  "implementation_commit": "ee5019b6375c715c399ec57c56a80121550a8f19",
+  "backend_tests": 427,
+  "browser_tests": 209,
+  "repeated_version_cases": 26,
+  "new_backend_tests": 11,
+  "new_browser_tests": 13,
+  "live_model_requests": 0,
+  "files_sha256": {
+    "evidence/translation-versions-20260921/backend.txt": "d2e8fde2217e7b638200e51d3148e80fdd16edcc64ababd274a9901d669c9793",
+    "evidence/translation-versions-20260921/both-panes.png": "fbe0a26072503276c74c39d679edd5fa3bb4ba72a801f330c4864104a591340c",
+    "evidence/translation-versions-20260921/browser.txt": "5a9db3333ac8cd4963bb840e44f8d5e8baad57dd348d1507cc548307b2dc069c",
+    "evidence/translation-versions-20260921/build.txt": "c788ef06f47e389969670934047e9b46cf53b800db995d671160a90c6fe2063f",
+    "evidence/translation-versions-20260921/comparison.png": "70d2a55d3fd009e136486ca965f4363c9a9e056124f9b72637d31026de25c66e",
+    "evidence/translation-versions-20260921/data-safety.json": "db21ce687e580b66c0c0aeae93c0bb7df60ad8dcdd85bcde5ac5c27b25493fda",
+    "evidence/translation-versions-20260921/reference-history.json": "fb66005ffff7f6b6c8a047cf0c208d6049987c255ce71eaf8f13ba236172cf0c",
+    "evidence/translation-versions-20260921/repeated.txt": "8fbe99491cdb6e533de10fdc67b53d588db796573161480dc49e35eb8eacb209",
+    "evidence/translation-versions-20260921/scale.json": "380d1081f4aa7129931c687354b642f30d2eedf71cfd04b6fd55b80e6d8c1a27",
+    "evidence/translation-versions-20260921/startup.json": "a93525600bff2db4f7b40afd722e5b10dc01b03d260b011bbefef96c050a6571",
+    "evidence/translation-versions-20260921/versions-1024.png": "f57ac5f4c2e4900fd6bb0ded0bfd1d8b7e613b351a51148fcafb2cae43d5f57b",
+    "evidence/translation-versions-20260921/versions-1500.png": "4a72de4a65c0f72f610ce844220a3f8c2ce06097a148ef170b9a4f83c353d004",
+    "evidence/translation-versions-20260921/versions-1800.png": "78a8ca0962615fd25c2d686cb7a56f5887951c399b797b58421f6a856a9285c0",
+    "evidence/translation-versions-20260921/versions-740.png": "01168719758ddb405e09f125877a4f2827a3b78de1461df86f78524504307b4a",
+    "evidence/translation-versions-20260921/visual.json": "118aa6f13a462a5705b3a272113ccec410c86183209b7409962408307d5a8788"
+  }
+}

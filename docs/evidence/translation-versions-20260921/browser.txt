@@ -1,0 +1,217 @@
+
+> kanava@0.1.0 test:e2e
+> playwright test --reporter=line
+
+
+Running 209 tests using 1 worker
+
+[1/209] tests/browser/acceptance-edges.spec.ts:5:1 › context overflow retains full source, editable drafts and explicit resume after reload
+[2/209] tests/browser/acceptance-edges.spec.ts:36:35 › mixed Tibetan stacks retain exact editable text at compact bounds
+[3/209] tests/browser/acceptance-edges.spec.ts:36:35 › mixed Tibetan stacks retain exact editable text at large-open bounds
+[4/209] tests/browser/acceptance-edges.spec.ts:36:35 › mixed Tibetan stacks retain exact editable text at large-dense bounds
+[5/209] tests/browser/alignment.spec.ts:8:1 › inline word boundaries append a snapshot, clear stale mapping and support fresh mapping plus undo
+[6/209] tests/browser/alignment.spec.ts:16:1 › counterpart highlighting selects the exact repeated occurrence and disappears when translation changes
+[7/209] tests/browser/alignment.spec.ts:25:1 › incomplete relationship edits autosave and remain undoable after changing the inspector
+[8/209] tests/browser/alignment.spec.ts:31:1 › unsaved word boundaries recover after reload without changing the Tibetan text
+[9/209] tests/browser/alignment.spec.ts:35:1 › relationship editing supports explicit transliteration with the retained KVP profile
+[10/209] tests/browser/alignment.spec.ts:39:1 › a stale word correction retains its local boundaries for explicit review against the new snapshot
+[11/209] tests/browser/alignment.spec.ts:44:1 › counterpart highlights use the selected edition’s own occurrence mapping
+[12/209] tests/browser/annotation-polish.spec.ts:9:1 › background updates honour status filters and edits to existing comments
+[13/209] tests/browser/annotation-polish.spec.ts:20:1 › background polling preserves older thread pages and comment-page position
+[14/209] tests/browser/annotation-polish.spec.ts:30:1 › composition is preserved when closing notes and Ready shortcuts cannot submit a note
+[15/209] tests/browser/annotation-polish.spec.ts:40:1 › a lost original-post edit response is replayed once after reload
+[16/209] tests/browser/annotation-polish.spec.ts:51:1 › AI completion never overwrites typing whose draft save is still in flight
+[17/209] tests/browser/annotation-polish.spec.ts:62:1 › opening an anchored note from another edition follows the same pair thread
+[18/209] tests/browser/annotation-threads.spec.ts:10:1 › pair annotations and project Notes are two views of the same threads
+[19/209] tests/browser/annotation-threads.spec.ts:20:1 › annotation toggle is reversible and unfinished text survives another row and reload
+[20/209] tests/browser/annotation-threads.spec.ts:27:1 › open completed and closed remain distinct with a retained closure reason
+[21/209] tests/browser/annotation-threads.spec.ts:37:1 › translator assignments are automatically queued and results join the same discussion
+[22/209] tests/browser/annotation-threads.spec.ts:47:1 › comment drafts survive background polling and no live assignment is made for reviewer notes
+[23/209] tests/browser/annotation-threads.spec.ts:53:1 › lost post acknowledgement replays once and does not discard newer typing
+[24/209] tests/browser/annotation-threads.spec.ts:63:1 › a delayed pair-note response cannot reopen a closed pane or change another edition
+[25/209] tests/browser/annotation-threads.spec.ts:71:1 › filtered notes search includes comments without turning them into duplicate top-level posts
+[26/209] tests/browser/appearance.spec.ts:14:1 › project, reader and publication appearance inherit independently and named presets survive reload
+[27/209] tests/browser/appearance.spec.ts:41:1 › appearance conflict merges only changed controls and preserves concurrent values
+[28/209] tests/browser/appearance.spec.ts:54:1 › unsaved appearance recovers after network failure and reload
+[29/209] tests/browser/appearance.spec.ts:67:1 › live typography retains the logical scroll anchor and restores the editing caret
+[30/209] tests/browser/appearance.spec.ts:88:1 › passage heading styles render from retained formatting and bind heading spacing
+[31/209] tests/browser/appearance.spec.ts:101:1 › portable named preset import, apply and export use the same versioned values
+[32/209] tests/browser/appearance.spec.ts:116:1 › appearance preserves a backwards Tibetan selection when the panel closes
+[33/209] tests/browser/backups.spec.ts:4:1 › GUI backup and portable restore retain an unsent editing session after flush
+[34/209] tests/browser/backups.spec.ts:37:1 › background status polling cannot override another window’s backup settings
+[35/209] tests/browser/completion.spec.ts:13:1 › editorial notes support lifecycle, replies, bounded history and project anchors
+[36/209] tests/browser/completion.spec.ts:38:1 › edition copies and archive restoration preserve independent drafts and human readiness
+[37/209] tests/browser/completion.spec.ts:62:1 › project search opens the exact repeated Unicode occurrence and project-level note
+[38/209] tests/browser/completion.spec.ts:84:1 › workspace pane sizes and edition choice recover in a fresh browser
+[39/209] tests/browser/completion.spec.ts:100:1 › guideline presets apply as undoable drafts, keep blank style explicit, and preserve recovery history
+[40/209] tests/browser/completion.spec.ts:136:1 › policy impact opens the attributed edition and exact source passage without changing readiness
+[41/209] tests/browser/completion.spec.ts:151:1 › phonetic editing autosaves exact drafts, retains undo after reload, and accepts only explicitly
+[42/209] tests/browser/completion.spec.ts:176:1 › publication preview uses current settings without saving a publication snapshot
+[43/209] tests/browser/completion.spec.ts:188:1 › policy revision comparison pages both complete collections without dropping final terms
+[44/209] tests/browser/dictionaries.spec.ts:6:1 › dictionary import, Wylie lookup, source preferences and safe expanded entries
+[45/209] tests/browser/dictionaries.spec.ts:51:1 › AI word lookup remains the default and Padma mode uses the captured Tibetan selection
+[46/209] tests/browser/editor.spec.ts:13:1 › inline undo restores text and emphasis across durable saves
+[47/209] tests/browser/editor.spec.ts:23:1 › Enter and boundary arrows navigate passages while Shift Enter retains an exact line break
+[48/209] tests/browser/editor.spec.ts:34:1 › Tibetan composition defers saves and keyboard commands, then becomes one undoable edit
+[49/209] tests/browser/editor.spec.ts:47:1 › failed saves recover exact rich text and are retried without inventing a conflict
+[50/209] tests/browser/editor.spec.ts:60:1 › 20,000-passage editor keeps typing mounted, recycles idle rows and retains late-passage drafts
+[51/209] tests/browser/editor.spec.ts:80:1 › undo follows the latest edit across passages and restores its selection
+[52/209] tests/browser/editor.spec.ts:89:1 › Chromium native IME composition commits Tibetan as a single undo step
+[53/209] tests/browser/editor.spec.ts:98:1 › multiline rich text uses exact scalar offsets for formatting, links and undo
+[54/209] tests/browser/editor.spec.ts:114:1 › undoing accepted alignment retains its immutable revision and clears Ready
+[55/209] tests/browser/editor.spec.ts:130:1 › two browser windows retain both drafts through an explicit rich-text conflict merge
+[56/209] tests/browser/editor.spec.ts:147:1 › the first saved edit keeps undo when an idle tokenized passage is recycled
+[57/209] tests/browser/glossary-pane.spec.ts:15:1 › glossary is consistent and collection-first; help replaces only the pane content
+[58/209] tests/browser/glossary-pane.spec.ts:27:1 › quick entry saves one word and optional fields; search opens that exact table row
+[59/209] tests/browser/glossary-pane.spec.ts:38:1 › Padma collections are visible without pretending unavailable files are installed
+[60/209] tests/browser/glossary-pane.spec.ts:49:1 › icon tooltip appears only after more than one second and dismisses on activation
+[61/209] tests/browser/glossary-pane.spec.ts:56:1 › an uncertain quick addition replays once and keeps the next word being typed
+[62/209] tests/browser/glossary-pane.spec.ts:70:1 › creating a glossary selects it for the project and all-collection search stays attributed
+[63/209] tests/browser/glossary-pane.spec.ts:85:1 › recovery link opens actionable recovery and incomplete rows continue safely in the table
+[64/209] tests/browser/glossary-pane.spec.ts:97:1 › Enter adds a complete word and rejected input can be corrected without a stuck retry
+[65/209] tests/browser/glossary-pane.spec.ts:111:1 › duplicating a collection with unfinished rows replays one atomic creation after a lost response
+[66/209] tests/browser/glossary-table.spec.ts:12:1 › empty collection becomes an eight-column full-area table and saves without a Save button
+[67/209] tests/browser/glossary-table.spec.ts:23:1 › multi-row paste creates extra rows, preserves all eight exact cells and undoes as one change
+[68/209] tests/browser/glossary-table.spec.ts:32:1 › empty-slot overflow inserts before populated rows rather than overwriting them
+[69/209] tests/browser/glossary-table.spec.ts:38:1 › lost save acknowledgement replays exactly once after reload and retains later typing
+[70/209] tests/browser/glossary-table.spec.ts:47:1 › cell conflicts retain local work and require explicit comparison before replacement
+[71/209] tests/browser/glossary-table.spec.ts:55:1 › an open table and uncertain checkpoint recover after a browser reload without duplicate rows
+[72/209] tests/browser/glossary-table.spec.ts:64:1 › large pasted collections keep a bounded table and preserve late-row edits
+[73/209] tests/browser/glossary-table.spec.ts:72:1 › Tibetan composition saves only its completed cell and keyboard navigation grows the table
+[74/209] tests/browser/glossary-table.spec.ts:79:1 › removing selected rows and undo restores their original order
+[75/209] tests/browser/glossary-table.spec.ts:86:1 › a definitive save rejection can be corrected without replaying the rejected checkpoint
+[76/209] tests/browser/glossary-table.spec.ts:93:1 › CSV import keeps column order, quoted commas and multiline notes exactly
+[77/209] tests/browser/glossary-table.spec.ts:100:1 › single-column rows pasted into a blank row grow the table, while merged cells are rejected
+[78/209] tests/browser/glossary-table.spec.ts:108:1 › keyboard cell navigation reveals the last column without scrolling the page or hiding Close
+[79/209] tests/browser/glossary-table.spec.ts:115:1 › collection loading keeps its initial placeholder read-only
+[80/209] tests/browser/history-pages.spec.ts:4:1 › processing history pages every run and lazily pages exact stage records
+[81/209] tests/browser/keyboard.spec.ts:16:1 › relationship keys highlight exact source and target occurrences without saving a mapping
+[82/209] tests/browser/keyboard.spec.ts:43:1 › Ready shortcuts are suppressed in dialogs and composition and execute only once per keypress
+[83/209] tests/browser/keyboard.spec.ts:62:1 › a delayed Ready activation never marks the edition switched to in the meantime
+[84/209] tests/browser/keyboard.spec.ts:81:1 › suggestion decision shortcuts require the exact focused card and retain their decisions
+[85/209] tests/browser/navigation-polish.spec.ts:10:1 › a delayed Library search cannot replace newer results or expose stale choices
+[86/209] tests/browser/navigation-polish.spec.ts:25:1 › Library pages every text and a keyboard choice opens its exact project
+[87/209] tests/browser/navigation-polish.spec.ts:43:1 › keyboard formatting uses the selected pair and preserves its exact Unicode range
+[88/209] tests/browser/navigation-polish.spec.ts:54:1 › the navigator cannot open an old viewport while a reader transition saves pending text
+[89/209] tests/browser/navigation-polish.spec.ts:67:1 › menu reversals and reduced motion leave a single truthful application menu
+[90/209] tests/browser/navigation.spec.ts:6:1 › two chrome rows replace the sidebar; toolbar actions are icons and pair styling belongs to every pair
+[91/209] tests/browser/navigation.spec.ts:23:1 › a style choice on an inactive pair never styles the active pair instead
+[92/209] tests/browser/navigation.spec.ts:30:1 › hamburger keeps library utilities available with keyboard navigation and reversible motion
+[93/209] tests/browser/navigation.spec.ts:39:1 › Library finds text inside a working translation and reopens it without losing the current draft
+[94/209] tests/browser/navigation.spec.ts:48:1 › compact navigator retains passage jumps and reader layouts without a third permanent row
+[95/209] tests/browser/navigation.spec.ts:55:1 › formatting icons preserve the exact target selection and never style Tibetan instead
+[96/209] tests/browser/navigation.spec.ts:65:1 › keyboard reader toggle retains focus and narrow chrome stays one accessible row
+[97/209] tests/browser/pair-flow.spec.ts:15:1 › pair row is text-first with five accessible icon toggles and no phonetics or redundant navigation
+[98/209] tests/browser/pair-flow.spec.ts:30:1 › word boundaries close on the same icon, retain unsaved edits and remain independent of the translation
+[99/209] tests/browser/pair-flow.spec.ts:45:1 › alignment toggles symmetrically, follows the selected pair and leaves the exact editing selection intact
+[100/209] tests/browser/pair-flow.spec.ts:59:1 › Ready is a keyboard-operable icon state and reopens review without losing the icon
+[101/209] tests/browser/pair-flow.spec.ts:70:1 › pending tool loads cannot reopen a closed toggle or overwrite a different edition
+[102/209] tests/browser/pair-flow.spec.ts:85:1 › pair rhythm stays within two to three translation line heights and expansion moves following rows continuously
+[103/209] tests/browser/pair-flow.spec.ts:108:1 › reduced-motion preference disables expansion animation without changing toggle behavior
+[104/209] tests/browser/pair-flow.spec.ts:116:1 › reversing a collapse mid-transition keeps one live editor and a truthful toggle
+[105/209] tests/browser/pair-flow.spec.ts:128:1 › Enter and boundary arrows flow between already-visible pairs without resetting the scroll position
+[106/209] tests/browser/pair-flow.spec.ts:139:1 › alignment loading can be cancelled without a delayed drawer reopening
+[107/209] tests/browser/pair-flow.spec.ts:154:1 › Ready rejects duplicate activation while its exact checkpoint is in flight
+[108/209] tests/browser/pair-flow.spec.ts:163:1 › collapse moves following pairs continuously with no overlap or last-frame jump
+[109/209] tests/browser/pair-flow.spec.ts:184:1 › stacked narrow editor retains the quiet tool rail and exact toggle state
+[110/209] tests/browser/pair-flow.spec.ts:194:1 › boundary changes made while saving remain available for explicit recovery
+[111/209] tests/browser/pair-flow.spec.ts:214:1 › opening Alignment during an inline expansion settles to the exact natural content height
+[112/209] tests/browser/pair-flow.spec.ts:224:1 › a completed disclosure never leaves an old scroll anchor behind after navigation
+[113/209] tests/browser/passage-search.spec.ts:17:1 › Ready and unresolved filters follow source order and keep edition readiness independent
+[114/209] tests/browser/passage-search.spec.ts:33:1 › annotation search is literal, preserves source identity, and survives reload
+[115/209] tests/browser/passage-search.spec.ts:48:1 › unresolved shortcuts flush typing, respect composition and leave drafts recoverable
+[116/209] tests/browser/passage-search.spec.ts:59:1 › a delayed unresolved response cannot navigate a different edition
+[117/209] tests/browser/passage-search.spec.ts:73:1 › refresh rechecks the current filter after an explicit Ready decision
+[118/209] tests/browser/passage-search.spec.ts:83:1 › initial translation uncertainty is visible in findings and the Ready acknowledgement
+[119/209] tests/browser/policies.spec.ts:18:1 › policy editing recovers across panel switches and reload, with terms, references and edition copies
+[120/209] tests/browser/policies.spec.ts:39:1 › history compares complete retained policies, restores as a new revision and rejects a stale restore
+[121/209] tests/browser/policies.spec.ts:54:1 › shared collection selection distinguishes all, none and selected and survives reload
+[122/209] tests/browser/policies.spec.ts:70:1 › a delayed policy save cannot replace another panel or edition
+[123/209] tests/browser/policies.spec.ts:81:1 › a delayed policy load stays out of the panel opened afterwards
+[124/209] tests/browser/policies.spec.ts:89:1 › a stale policy save retains the local draft for comparison and recovery
+[125/209] tests/browser/policies.spec.ts:100:1 › a lost policy-save acknowledgement replays the same operation after reload
+[126/209] tests/browser/policies.spec.ts:108:1 › policy recovery remains independent in two browser windows
+[127/209] tests/browser/policy-drafts.spec.ts:13:1 › unfinished glossary and guidelines recover in a fresh browser with no local storage and no implicit policy application
+[128/209] tests/browser/policy-drafts.spec.ts:31:1 › explicit conflict choices combine independent fields and remain a draft until revision save
+[129/209] tests/browser/policy-drafts.spec.ts:45:1 › a lost draft acknowledgement replays its exact checkpoint after reload
+[130/209] tests/browser/policy-drafts.spec.ts:52:1 › typing after an uncertain revision acknowledgement survives reconciliation as a later draft
+[131/209] tests/browser/policy-drafts.spec.ts:61:1 › policy composition retains the final text before allowing a panel switch
+[132/209] tests/browser/policy-drafts.spec.ts:71:1 › a duplicated browser client can retain its conflicting checkpoint as a separate draft
+[133/209] tests/browser/policy-drafts.spec.ts:86:1 › legacy browser drafts and their uncertain save identities migrate without a duplicate revision
+[134/209] tests/browser/policy-drafts.spec.ts:95:1 › a delayed revision acknowledgement cannot replace a newer recovered draft of the same collection
+[135/209] tests/browser/policy-editing.spec.ts:14:1 › rendered glossary prose preserves exact multiline Unicode clipboard text through draft reload and application
+[136/209] tests/browser/policy-editing.spec.ts:26:1 › undo spans glossary fields, term lifecycle and references, then returns to the guideline field
+[137/209] tests/browser/policy-editing.spec.ts:34:1 › saved-policy undo survives reload and creates an explicit compensating revision without deleting history
+[138/209] tests/browser/policy-editing.spec.ts:41:1 › composition checkpoints only its final prose and is one undoable action
+[139/209] tests/browser/policy-editing.spec.ts:47:1 › merge is a single undoable draft action and retains earlier local edits
+[140/209] tests/browser/policy-editing.spec.ts:53:1 › undo returns to the exact term beyond the first page and restores the Unicode selection
+[141/209] tests/browser/policy-editing.spec.ts:59:1 › scope changes undo as one draft operation and become fixed when the collection is saved
+[142/209] tests/browser/policy-editing.spec.ts:63:1 › a newer externally saved revision cannot inherit an older local undo history
+[143/209] tests/browser/policy-editing.spec.ts:68:1 › a late older save acknowledgement cannot replace the undo history of a newer applied recovery
+[144/209] tests/browser/policy-editing.spec.ts:75:1 › an older open draft database connection cannot block the new policy editor
+[145/209] tests/browser/policy-imports.spec.ts:15:1 › UTF-8 file import previews explicit mapping and retains multiline references and the original bytes
+[146/209] tests/browser/policy-imports.spec.ts:31:1 › duplicates and contradictions require an acknowledged preview and do not silently rewrite terms
+[147/209] tests/browser/policy-imports.spec.ts:39:1 › changed mapping invalidates its preview and a changed library rejects stale acceptance
+[148/209] tests/browser/policy-imports.spec.ts:48:1 › new instructions queue review and label earlier reviews and suggestions without changing text
+[149/209] tests/browser/policy-imports.spec.ts:60:1 › large imported collections page every term and retain edits beyond the first page
+[150/209] tests/browser/policy-imports.spec.ts:73:1 › a delayed replacement preview cannot accept the previous import snapshot
+[151/209] tests/browser/policy-prose.spec.ts:34:1 › rich guidelines retain exact Unicode, backwards ranges, reload undo and immutable revision metadata
+[152/209] tests/browser/policy-prose.spec.ts:59:1 › glossary definitions and reference passages preserve links and emphasis through term undo
+[153/209] tests/browser/policy-prose.spec.ts:88:1 › rich guideline presets support local undo and apply as one undoable policy change
+[154/209] tests/browser/publications.spec.ts:6:1 › all five HTML, DOCX and PDF layouts render from frozen text with offline Tibetan fonts
+[155/209] tests/browser/publications.spec.ts:61:1 › publication GUI saves current text, keeps old previews, gates final, and exposes print typography
+[156/209] tests/browser/qc.spec.ts:18:1 › QC typing while phonetic acceptance responds is retained as a new draft
+[157/209] tests/browser/qc.spec.ts:41:1 › QC accepting an engine candidate refreshes a clean phonetic session
+[158/209] tests/browser/qc.spec.ts:56:1 › QC reverting workspace controls before debounce leaves no phantom recovery journal
+[159/209] tests/browser/qc.spec.ts:78:37 › QC lost phonetic acceptance acknowledgement replays exactly once, reload=false
+[160/209] tests/browser/qc.spec.ts:78:37 › QC lost phonetic acceptance acknowledgement replays exactly once, reload=true
+[161/209] tests/browser/qc.spec.ts:105:1 › QC note typing after Save stays open and checkpoints as the next revision
+[162/209] tests/browser/qc.spec.ts:129:1 › QC bibliography metadata edits preserve unchanged quotation formatting
+[163/209] tests/browser/qc.spec.ts:148:37 › QC uncertain note save replays its original identity, reload=false
+[164/209] tests/browser/qc.spec.ts:148:37 › QC uncertain note save replays its original identity, reload=true
+[165/209] tests/browser/qc.spec.ts:176:1 › QC rejected phonetic acceptance can be corrected without replaying invalid input
+[166/209] tests/browser/qc.spec.ts:186:1 › QC rejected empty note can be corrected and saved
+[167/209] tests/browser/qc.spec.ts:200:1 › QC unsaved note journals stay independent in two tabs of the same browser
+[168/209] tests/browser/qc.spec.ts:224:1 › QC legacy unscoped note journals migrate only after explicit recovery and save
+[169/209] tests/browser/qc.spec.ts:249:1 › QC replay after a pre-commit connection loss displays the newly accepted phonetic head
+[170/209] tests/browser/reader-scale.spec.ts:6:1 › 100-project corpus reads 20,000 passages continuously with a bounded DOM and warm navigation
+[171/209] tests/browser/reader.spec.ts:5:1 › reader keeps logical grouping, all layouts, saved position, and exact editing navigation
+[172/209] tests/browser/reader.spec.ts:36:1 › reader typography preserves a Tibetan selection and logical scroll anchor
+[173/209] tests/browser/reader.spec.ts:58:1 › reader retains failed position saves, survives reload, and keeps empty searches stable
+[174/209] tests/browser/reader.spec.ts:94:1 › a reader opened before segmentation shows arriving passages automatically
+[175/209] tests/browser/realignment.spec.ts:8:1 › automatic mapping proposals preserve the exact text, require acceptance, and support undo
+[176/209] tests/browser/realignment.spec.ts:14:1 › a stale mapping cannot be accepted and decline preserves intervening text
+[177/209] tests/browser/realignment.spec.ts:18:1 › mapping completion keeps the active caret and pause, retry and cancellation remain visible
+[178/209] tests/browser/realignment.spec.ts:22:1 › manual revision acceptance queues a review visible in Processing
+[179/209] tests/browser/research.spec.ts:25:1 › local examples retain origins, pin notes, and search all translation versions
+[180/209] tests/browser/research.spec.ts:56:1 › research suggestions show exact before and after, accept once, and survive reload
+[181/209] tests/browser/research.spec.ts:82:1 › typing during suggestion acceptance is preserved and can be merged with saved text
+[182/209] tests/browser/review-refresh.spec.ts:13:1 › review completion refreshes suggestions without disturbing mapping controls or the editor caret
+[183/209] tests/browser/review-refresh.spec.ts:30:1 › a late suggestion response cannot replace text in another edition
+[184/209] tests/browser/source.spec.ts:12:1 › inline source drafts autosave, reload, split/join and checkpoint exact lineage with fresh editions
+[185/209] tests/browser/source.spec.ts:28:1 › source undo spans passages and native Tibetan composition never saves an intermediate reading
+[186/209] tests/browser/source.spec.ts:38:1 › source recovery retains exact clipboard Unicode after transport failure and reload
+[187/209] tests/browser/source.spec.ts:45:1 › two source windows explicitly resolve a stale revision and retain the displaced immutable draft
+[188/209] tests/browser/source.spec.ts:54:1 › 20,000-passage source workspace keeps bounded rows and durable edits at the end of the text
+[189/209] tests/browser/source.spec.ts:61:1 › advancing a derived source retains earlier translations and permits switching back to the original
+[190/209] tests/browser/source.spec.ts:70:1 › source editing uses editor typography and preserves a Tibetan selection through live controls
+[191/209] tests/browser/translation-versions.spec.ts:10:1 › Versions opens on the left with original AI text, exact string hash and timestamp
+[192/209] tests/browser/translation-versions.spec.ts:20:1 › every autosave, including empty and Unicode text, appears without acceptance
+[193/209] tests/browser/translation-versions.spec.ts:29:1 › comparison and copying retain exact text without mutating the pair
+[194/209] tests/browser/translation-versions.spec.ts:38:1 › a delayed version response cannot reopen a closed pane or switch its pair
+[195/209] tests/browser/translation-versions.spec.ts:46:1 › keyboard focus, Escape and reduced motion respect the left pane
+[196/209] tests/browser/translation-versions.spec.ts:52:1 › versions keep an exact edition context and do not compete with narrow Notes
+[197/209] tests/browser/translation-versions.spec.ts:64:1 › all history pages remain reachable without jumping the inspected text on new saves
+[198/209] tests/browser/translation-versions.spec.ts:74:1 › rapid toggle reversal and pair switching leave one truthful version pane
+[199/209] tests/browser/translation-versions.spec.ts:82:1 › version controls cannot trigger Ready and failed saves are not shown as persisted
+[200/209] tests/browser/translation-versions.spec.ts:93:1 › mouse opening and closing Versions preserves the exact translation selection
+[201/209] tests/browser/translation-versions.spec.ts:100:1 › resizing two open panes keeps the focused Notes editor and its unfinished message
+[202/209] tests/browser/translation-versions.spec.ts:107:1 › refresh during an older-page request keeps history paging usable
+[203/209] tests/browser/translation-versions.spec.ts:122:1 › a delayed history poll cannot advertise already-loaded versions as new
+[204/209] tests/browser/word-adoption.spec.ts:24:1 › compare and adopt another edition’s grouping, then undo without changing text or history
+[205/209] tests/browser/word-adoption.spec.ts:43:1 › a changed preferred grouping rejects the displayed comparison
+[206/209] tests/browser/word-adoption.spec.ts:54:1 › a delayed adoption response cannot overwrite the edition switched to
+[207/209] tests/browser/workbench.spec.ts:4:1 › inline draft, local persistence, typography controls and exact source branching
+[208/209] tests/browser/workbench.spec.ts:41:1 › raw paste imports exact Unicode and blank style stays blank
+[209/209] tests/browser/workbench.spec.ts:55:1 › clipboard import preserves BOM, CRLF, combining marks and trailing blank lines
+  209 passed (8.9m)

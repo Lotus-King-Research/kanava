@@ -1,0 +1,15 @@
+{
+  "synthetic": true,
+  "saved_versions": 1001,
+  "page_size": 20,
+  "initial_index_and_page_ms": 52.57758405059576,
+  "warm_page_ms": [
+    2.502207877114415,
+    2.267708070576191,
+    3.1551250722259283,
+    2.360458020120859,
+    2.3073330521583557
+  ],
+  "all_versions_reached_once": true,
+  "model_calls": 0
+}
