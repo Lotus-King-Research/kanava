@@ -27,13 +27,14 @@ class ThreadCard {
     this.jobMotion.content.append(this.job);this.root.append(this.header,this.body,this.meta,this.jobMotion.node,this.actions,this.comments.node);this.update(note,true);
   }
   update(note:ThreadNote,force=false){
-    if(!force&&JSON.stringify(this.note)===JSON.stringify(note))return;this.note=note;
+    if(!force&&JSON.stringify(this.note)===JSON.stringify(note))return;const previous=this.note;this.note=note;
+    const bodyKey=(value:ThreadNote)=>JSON.stringify([value.body,value.anchor_text,value.anchor_side,value.raw_apparatus,value.reference,value.variants]);
     this.root.dataset.state=stateOf(note);this.root.dataset.assigned=note.assigned_to??'reviewer';
     const time=el('time','muted',new Date(note.created_at??note.updated_at).toLocaleString(undefined,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}));time.dateTime=note.created_at??note.updated_at;
     this.header.replaceChildren(el('span','thread-author',author(note)),time);
     if(note.segment_id){const jump=button(`Passage ${String(note.segment_id).padStart(2,'0')}`,()=>this.host.navigate(note),'quiet thread-scope');jump.title=note.edition_name??'Open the attached pair';this.header.append(jump);}
     else this.header.append(el('span','thread-scope muted','Project'));
-    if(!this.editing){this.body.replaceChildren();if(note.anchor_text)this.body.append(el('blockquote',note.anchor_side==='source'?'tibetan':'',note.anchor_text));this.body.append(el('p','thread-prose',note.body));
+    if(!this.editing&&(force||bodyKey(previous)!==bodyKey(note))){this.body.replaceChildren();if(note.anchor_text)this.body.append(el('blockquote',note.anchor_side==='source'?'tibetan':'',note.anchor_text));this.body.append(el('p','thread-prose',note.body));
       if(note.raw_apparatus)this.body.append(el('p','thread-prose tibetan',note.raw_apparatus));
       if(note.reference){const reference=el('details','thread-result');reference.append(el('summary','','Reference · '+(note.reference.title||'Retained source')),el('p','muted',[note.reference.author,note.reference.locator].filter(Boolean).join(' · ')),el('blockquote','thread-prose',note.reference.passage));this.body.append(reference);}
       if(note.variants.length){const variants=el('details','thread-result');variants.append(el('summary','','Variant readings'));for(const v of note.variants)variants.append(el('small','muted',v.witness+' · '+v.locator),el('p','thread-prose tibetan',v.reading));this.body.append(variants);}

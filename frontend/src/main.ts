@@ -35,7 +35,7 @@ import {Publications} from './publications';
 import {TextViewport, type ReadingPosition, type ViewUnit} from './viewport';
 import {SourceEditor, type SourceDraftState} from './source_editor';
 import {api, button, clientId, dialog, el, field, input, notify, operation, report, select} from './client';
-import {DraftSession, pendingDrafts, undoPassage} from './drafts';
+import {DraftSession, pendingDrafts, forgetPending, undoPassage} from './drafts';
 import {capture, extractMarks, insertPlainText, readText, renderText, restoreSelection, type TextSelection} from './text';
 import type {Alignment, Draft, Edition, Job, Pair, Phonetic, Project, ProjectDetail, Row, RunDetail, SegmentState, SourceVersion, Token} from './types';
 
@@ -81,7 +81,7 @@ class Workbench {
   private inspectorBody = el('div', 'inspector-body'); private readonly inspectorTitle = el('h2');
   private readonly research = new ResearchPane();
   private readonly appearance = new Appearance(); private sessions = new Map<number, DraftSession>();
-  private active: number | null = null; private activeState: SegmentState | null = null; private selected: TextSelection | null = null;
+  private activationIntent=0; private active: number | null = null; private activeState: SegmentState | null = null; private selected: TextSelection | null = null;
   private selectedSide: 'source' | 'target' = 'source'; private selectionSegment: number | null = null; private selectionEdition: string | null = null; private selectionBase = ''; private view: 'editor' | 'reader' = 'editor'; private panel = 'alignment';
   private jobs: Job[] = []; private runDetails = new Map<string, RunDetail>(); private polling = false; private processingLabel = el('span', 'processing-label'); private phonetics = new Map<number, Phonetic>();
   private viewFlight: Promise<void> = Promise.resolve();
@@ -110,11 +110,12 @@ class Workbench {
       const selection = window.getSelection(); const parent = selection?.anchorNode instanceof HTMLElement ? selection.anchorNode : selection?.anchorNode?.parentElement;
       const node = parent?.closest<HTMLElement>('[data-side]');
       if(node?.dataset.side==='target'&&this.view==='editor'&&this.scroll.contains(node)&&!this.sourceEditor){const range=capture(node),id=Number(node.closest<HTMLElement>('[data-segment]')?.dataset.segment),eid=this.edition?.translation_edition_id;if(range&&eid)this.editingSelection={eid,id,range,text:readText(node)};}
-      if(node?.dataset.side==='source'&&this.scroll.contains(node))this.editingSelection=null;
+      if(node?.dataset.side==='source'&&this.scroll.contains(node)||selection&&!selection.isCollapsed&&parent&&!this.scroll.contains(parent))this.editingSelection=null;
       this.syncToolbar();if (!node || selection?.isCollapsed) return;
       const captured = capture(node); if (captured && captured.text) { this.selected = captured; this.selectedSide = node.dataset.side as 'source' | 'target'; this.selectionSegment = Number(node.closest<HTMLElement>('[data-segment]')?.dataset.segment); this.selectionEdition = this.edition?.translation_edition_id ?? null; this.selectionBase = readText(node); }
     });
     document.addEventListener('input',()=>requestAnimationFrame(()=>this.syncToolbar()));
+    document.addEventListener('focusin',event=>{if(event.target instanceof HTMLElement&&event.target.closest('.thread-pane textarea,.version-inspector')){this.editingSelection=null;this.syncToolbar();}});
     await this.appearance.load(); await this.reloadLibrary();
     void Promise.all([document.fonts.load('24px \"Noto Serif Tibetan\"', 'བོད་'), document.fonts.load('19px Lora', 'Translation')]).then(fonts => { if (fonts.some(f => f.length === 0)) notify('A bundled font could not load. The current display is using a fallback.', true); }).catch(report);
     const previous = localStorage.getItem('kanava-project'); if (previous && this.projects.some(p => !p.archived && p.project_id === previous)) await this.openProject(previous); else this.empty();
@@ -174,7 +175,7 @@ class Workbench {
   private async openProject(id: string) {
     await this.closeGlossaryTable(false);
     clearAlignmentHighlight();
-    await this.flush(); this.sourceEditor?.dispose(); this.sourceEditor = null; const sequence = ++this.loadSequence; const project = await api<ProjectDetail>(`/projects/${id}`); if (sequence !== this.loadSequence) return;
+    await this.flush(); if(this.project?.project.project_id!==id){await this.closeVersions(false);await this.closePanel(false);this.threadPane?.dispose();this.threadPane=null;} this.sourceEditor?.dispose(); this.sourceEditor = null; const sequence = ++this.loadSequence; const project = await api<ProjectDetail>(`/projects/${id}`); if (sequence !== this.loadSequence) return;
     let saved: {view?: 'editor' | 'reader'; editionId?: string; projectSourceId?: string; projectSourceVersion?: string; sourceDraftId?: string | null; searchQuery?:string; searchScope?:string; passageFilter?:string} = {};
     try { const parsed = JSON.parse(localStorage.getItem(`kanava-workspace:${this.appearance.libraryId}:${id}`) ?? '{}'); if (parsed && typeof parsed === 'object') saved = parsed; } catch { /* Invalid navigation preferences do not block a project. */ }
     const portable = await loadWorkspace(id, this.appearance.libraryId); if (sequence !== this.loadSequence) return;
@@ -364,7 +365,7 @@ class Workbench {
       const status = el('span', 'save-status', unit.ready ? 'Ready' : row.draft ? row.draft.alignment_valid ? 'Draft · aligned' : 'Draft · alignment needs review' : row.head ? 'Translated · awaiting review' : 'Awaiting translation');
       {
         target.contentEditable = 'true'; target.role = 'textbox'; target.ariaMultiLine = 'true';
-        const session = new DraftSession(eid, row, target, status, () => { if (this.active === row.segment.segment_id) this.activeState = null; article.dataset.ready = 'false'; readyState(article.querySelector('.ready-action'), false); }); this.sessions.set(row.segment.segment_id, session);
+        const session = new DraftSession(eid, row, target, status, () => { if (this.active === row.segment.segment_id) this.activeState = null; article.dataset.ready = 'false'; readyState(article.querySelector('.ready-action'), false); },this.appearance.libraryId); this.sessions.set(row.segment.segment_id, session);
         target.addEventListener('input',()=>{article.dataset.ready = 'false'; readyState(article.querySelector('.ready-action'), false); clearAlignmentHighlight();if(this.active===row.segment.segment_id&&this.panel==='alignment'&&this.inspectorMotion.open&&readText(target)!==(this.activeState?.draft?.text??this.activeState?.head?.target_text??'')){this.inspectorBody.replaceChildren(el('p','finding','Translation edited. The previous mapping is stale.'),button('Refresh mapping',async()=>{await session.flush();await this.activate(row.segment.segment_id);},'primary'));}});
         target.addEventListener('kanava:undo', event => void this.undoEdition((event as CustomEvent<boolean>).detail).catch(report));
         target.addEventListener('kanava:next-passage', () => void this.moveEditor(row.segment.segment_id, 1).catch(report));
@@ -391,8 +392,21 @@ class Workbench {
             button('Save this text as a new draft', async () => { session.rebase(state); renderText(target, readText(local), extractMarks(local)); session.changed(); await session.flush(); conflict.hidden = !session.conflicted; if (!session.conflicted) modal.close(); }, 'primary'));
         }, 'recovery'); conflict.hidden = true; target.addEventListener('kanava:save-conflict', () => { conflict.textContent = session.failed ? 'Retry save' : 'Resolve save conflict'; conflict.hidden = false; });
         targetWrap.append(target, actions, conflict);
-        const pending = this.recoveries.find(p => p.editionId === eid && p.segmentId === row.segment.segment_id);
-        if (pending && (pending.text !== (row.draft?.text ?? row.head?.target_text ?? '') || JSON.stringify(pending.marks ?? []) !== JSON.stringify(row.draft?.marks ?? row.marks ?? []))) targetWrap.append(button('Review recovered local draft', () => { const modal = dialog('Recover local draft', true); modal.append(el('h3', '', 'Current saved text'), el('div', 'translation-preview', readText(target)), el('h3', '', 'Local recovery copy'), el('div', 'translation-preview', pending.text), button('Restore as a new draft', async () => { session.conflicted = false; session.recover(pending); await session.flush(); modal.close(); }, 'primary')); }, 'recovery'));
+        const recoveries=this.recoveries.filter(p=>p.editionId===eid&&p.segmentId===row.segment.segment_id&&(!p.library||p.library===this.appearance.libraryId));
+        for(const pending of recoveries){
+          const differs=pending.attempt||pending.text!==(row.draft?.text??row.head?.target_text??'')||JSON.stringify(pending.marks??[])!==JSON.stringify(row.draft?.marks??row.marks??[])||JSON.stringify(pending.alignment??null)!==JSON.stringify(row.draft?row.draft.alignment:row.head?.alignment??null);
+          if(!differs)continue;
+          const label='Review recovered local draft'+(recoveries.length>1?(pending.client===clientId?' · this window':' · another window'):'');
+          const recover=button(label,()=>{
+            const modal=dialog('Recover local draft',true);
+            modal.append(el('h3','','Current saved text'),el('div','translation-preview',readText(target)),el('h3','','Local recovery copy'),el('div','translation-preview',pending.text),
+              button('Restore as a new draft',async()=>{
+                session.conflicted=false;session.recover(pending);await session.flush();
+                if(session.conflicted)throw new Error('The saved text changed. Resolve the draft conflict before completing recovery.');
+                await forgetPending(pending);recover.remove();modal.close();
+              },'primary'));
+          },'recovery');recover.dataset.recoveryKey=pending.key;targetWrap.append(recover);
+        }
       }
       const sourceWrap = el('div', 'source-wrap'); sourceWrap.append(source); article.append(rail, sourceWrap, targetWrap); this.syncPairControls(article); if (row.segment.boundary_uncertain) article.title = row.segment.boundary_reason ?? 'Uncertain source boundary'; this.formatRow(article, row.formatting ?? row.segment.initial_formatting); return article;
   }
@@ -453,9 +467,12 @@ class Workbench {
     const session=this.sessions.get(this.active);if(session&&(session.dirty||session.composing||session.conflicted||session.sequence!==(this.activeState.draft?.sequence??0)))return;
     const source=row.querySelector<HTMLElement>('[data-side="source"]'),target=row.querySelector<HTMLElement>('[data-side="target"]');if(source&&target)highlightAlignment(this.activeState,source,target,selected);
   }
-  private async activate(id: number, render = true) {
+  private async activate(id: number, render = true):Promise<void> {
+    const ticket=++this.activationIntent;
     if (!this.edition) return; if (this.selectionSegment !== id || this.selectionEdition !== this.edition.translation_edition_id) this.selected = null; this.active = id; this.scroll.querySelectorAll('.segment-row').forEach(row => row.classList.toggle('active', (row as HTMLElement).dataset.segment === String(id)));
-    const eid = this.edition.translation_edition_id; const state = await api<SegmentState>(`/editions/${eid}/segments/${id}`); if (this.active !== id || this.edition?.translation_edition_id !== eid) return; this.activeState = state; this.syncToolbar();
+    const eid = this.edition.translation_edition_id; const state = await api<SegmentState>(`/editions/${eid}/segments/${id}`); if (ticket!==this.activationIntent||this.active !== id || this.edition?.translation_edition_id !== eid) return;
+    const local=this.sessions.get(id);if(local&&((state.draft?.sequence??0)<local.sequence||(state.head?.revision??0)<local.revision))return this.activate(id,render);
+    this.activeState = state; this.syncToolbar();
     this.showAlignedSelection();
     this.syncPairControls();this.syncToolbar();
     if (render && this.inspectorMotion.open && ['alignment', 'history', 'research'].includes(this.panel)) await this.renderPanel();

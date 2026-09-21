@@ -13,7 +13,8 @@ export function undoPassage(edition: string, redo = false) {
   while (stack?.length) { const entry = stack.at(-1)!; if (histories.get(entry.key) === entry.history && entry.history[redo ? 'redo' : 'undo'].includes(entry.change)) return entry.segment; stack.pop(); }
   return null;
 }
-export interface Pending { key: string; editionId: string; segmentId: number; text: string; marks?: Mark[]; alignment?: Alignment[] | null; source?: string | null; baseRevision: number; sequence: number; savedAt: number }
+interface SaveAttempt {op:string;state:EditState;action:'edit'|'undo'|'redo';sequence:number;revision:number;client:string}
+export interface Pending { client?:string; library?:string; attempt?:SaveAttempt; key: string; editionId: string; segmentId: number; text: string; marks?: Mark[]; alignment?: Alignment[] | null; source?: string | null; baseRevision: number; sequence: number; savedAt: number }
 const openDb = new Promise<IDBDatabase>((resolve, reject) => {
   const request = indexedDB.open('kanava-drafts', 1);
   request.onupgradeneeded = () => request.result.createObjectStore('pending', {keyPath: 'key'});
@@ -30,10 +31,10 @@ const content = (state: EditState) => JSON.stringify([state.text,
   state.alignment?.map(g => JSON.stringify([[...g.source_token_ids].sort((a,b)=>a-b),[...g.target_token_ids].sort((a,b)=>a-b),g.kind,g.reason,g.transliteration_tag,g.transliteration_profile_ref])).sort() ?? null, state.source]);
 export class DraftSession {
   sequence: number; revision: number; draft: Draft | null; head: Pair | null; composing = false; dirty = false; conflicted = false; failed = false;
-  private timer?: number; private flight: Promise<void> | null = null; private generation = 0;
+  private timer?: number; private flight: Promise<void> | null = null; private generation = 0; private attempt?:SaveAttempt;
   private stable: EditState; private before: EditState | null = null; private inputKind = ''; private action: 'edit' | 'undo' | 'redo' = 'edit';
   private compositionDone: (() => void)[] = []; private history: History;
-  constructor(public editionId: string, public row: Row, public node: HTMLElement, private status: HTMLElement, private onSaved: (draft: Draft) => void) {
+  constructor(public editionId: string, public row: Row, public node: HTMLElement, private status: HTMLElement, private onSaved: (draft: Draft) => void, private library = '') {
     this.draft = row.draft; this.head = row.head; this.sequence = row.draft?.sequence ?? 0; this.revision = row.head?.revision ?? 0;
     renderText(node, row.draft?.text ?? row.head?.target_text ?? '', row.draft?.marks ?? row.marks ?? []);
     this.stable = {text: readText(node), marks: extractMarks(node), alignment: structuredClone(row.draft ? row.draft.alignment : row.head?.alignment ?? null), source: row.draft?.source_token_snapshot_id ?? row.head?.source_token_snapshot_id ?? null, selection: null};
@@ -55,6 +56,7 @@ export class DraftSession {
     node.addEventListener('blur', () => { if (!this.composing) void this.flush().catch(report); });
   }
   private get key() { return `${this.editionId}:${this.row.segment.segment_id}`; }
+  private get journalKey() {return `${this.library}:${clientId}:${this.key}`;}
   private snapshot(): EditState { return {text: readText(this.node), marks: extractMarks(this.node), alignment: structuredClone(this.stable?.alignment ?? null), source: this.stable?.source ?? null, selection: capture(this.node)}; }
   private remember(before: EditState, after: EditState, kind: string) {
     if (content(before) === content(after)) return;
@@ -69,11 +71,11 @@ export class DraftSession {
     if (this.composing) return;
     const before = this.before ?? this.stable; const after = this.snapshot();
     if (!retainMapping && after.text !== this.stable.text) after.alignment = null;
-    if (record) this.remember(before, after, this.inputKind); this.before = null; this.inputKind = ''; this.stable = after;
+    if (record) {this.action='edit';this.remember(before, after, this.inputKind);} this.before = null; this.inputKind = ''; this.stable = after;
     this.dirty = true; this.generation++; this.failed = false; this.status.textContent = 'Saving…';
     void this.journal().catch(report); clearTimeout(this.timer); this.timer = window.setTimeout(() => void this.flush().catch(report), 500);
   }
-  private journal() { return persist({key: this.key, editionId: this.editionId, segmentId: this.row.segment.segment_id, text: this.stable.text, marks: this.stable.marks, alignment: this.stable.alignment, source: this.stable.source, sequence: this.sequence, baseRevision: this.revision, savedAt: Date.now()}); }
+  private journal() { return persist({key: this.journalKey, client:clientId, library:this.library, attempt:this.attempt?structuredClone(this.attempt):undefined, editionId: this.editionId, segmentId: this.row.segment.segment_id, text: this.stable.text, marks: this.stable.marks, alignment: this.stable.alignment, source: this.stable.source, sequence: this.sequence, baseRevision: this.revision, savedAt: Date.now()}); }
   undo(redo = false) {
     if (this.composing || this.conflicted) return;
     const from = redo ? this.history.redo : this.history.undo, to = redo ? this.history.undo : this.history.redo; const change = from.pop(); if (!change) return;
@@ -85,33 +87,42 @@ export class DraftSession {
   get sourceSnapshot(){return this.stable.source;}
   setAlignment(groups:Alignment[],source:string){if(this.composing||this.conflicted)throw new Error('Resolve the current text input before editing its mapping.');this.before=this.snapshot();this.inputKind='alignment';this.stable.alignment=structuredClone(groups);this.stable.source=source;this.changed(true,true);}
   format(command: 'bold' | 'italic' | 'createLink' | 'unlink', value?: string) { if (this.composing || this.conflicted) return; this.before = this.snapshot(); this.inputKind = 'format'; document.execCommand(command, false, value); }
-  recover(pending: Pending) { this.before = this.snapshot(); this.inputKind = 'recovery'; this.stable.alignment = pending.alignment ?? null; this.stable.source = pending.source ?? this.stable.source; renderText(this.node, pending.text, pending.marks ?? []); this.changed(true, true); }
+  recover(pending: Pending) { this.attempt=pending.attempt?structuredClone(pending.attempt):undefined; this.before = this.snapshot(); this.inputKind = 'recovery'; this.stable.alignment = pending.alignment ?? null; this.stable.source = pending.source ?? this.stable.source; renderText(this.node, pending.text, pending.marks ?? []); this.changed(true, true); }
   async flush(): Promise<void> {
     clearTimeout(this.timer);
     if (this.composing) { await new Promise<void>(resolve => this.compositionDone.push(resolve)); return this.flush(); }
     if (this.conflicted) return;
     if (this.flight) { await this.flight; if (this.dirty) await this.flush(); return; }
-    if (!this.dirty) return;
-    const generation = this.generation; const state = structuredClone(this.stable); const op = operation(); const action = this.action;
+    if (!this.dirty && !this.attempt) return;
+    this.attempt ??= {op:operation(),state:structuredClone(this.stable),action:this.action,sequence:this.sequence,revision:this.revision,client:clientId};
+    const sent=this.attempt, state=sent.state, generation=content(this.stable)===content(state)?this.generation:-1;
     this.flight = (async () => {
       try {
+        // Persist the exact submitted checkpoint before making a request. A
+        // lost acknowledgement can then be reconciled after retry or reload.
+        await this.journal();
         const draft = await api<Draft>(`/editions/${this.editionId}/segments/${this.row.segment.segment_id}/draft`, 'PUT', {
-          client_id: clientId, operation_id: op, expected_sequence: this.sequence, expected_parent_revision: this.revision,
-          text: state.text, source_token_snapshot_id: state.source, alignment: state.alignment, marks: state.marks, origin: 'human', provenance_ref: null, action,
-        }, op);
+          client_id: sent.client, operation_id: sent.op, expected_sequence: sent.sequence, expected_parent_revision: sent.revision,
+          text: state.text, source_token_snapshot_id: state.source, alignment: state.alignment, marks: state.marks, origin: 'human', provenance_ref: null, action:sent.action,
+        }, sent.op);
+        this.attempt=undefined;
+        if(draft.sequence<this.sequence || draft.base_revision<this.revision)throw new ApiError('DRAFT_CONFLICT','This checkpoint was saved before a newer revision. Compare your retained local text.',409);
         this.sequence = draft.sequence; this.draft = draft; this.row.draft = draft; this.failed = false;
-        // Resolving an initially unspecified token snapshot is acknowledgement,
-        // not a second editing operation or a reason to discard retained undo.
         if (state.source === null && draft.source_token_snapshot_id !== null) {
-          const sent = content(state);
-          for (const change of [...this.history.undo,...this.history.redo]) for (const side of ['before','after'] as const) if (content(change[side]) === sent) change[side].source = draft.source_token_snapshot_id;
+          const signature = content(state);
+          for (const change of [...this.history.undo,...this.history.redo]) for (const side of ['before','after'] as const) if (content(change[side]) === signature) change[side].source = draft.source_token_snapshot_id;
           if (this.stable.source === null) this.stable.source = draft.source_token_snapshot_id;
         }
-        if (generation === this.generation) { this.dirty = false; this.action = 'edit'; await persist(this.key); if (generation === this.generation) this.status.textContent = draft.alignment_valid ? 'Saved · alignment checked' : 'Saved · alignment needs review'; }
+        if (generation === this.generation) { this.dirty = false; this.action = 'edit'; await persist(this.journalKey); if (generation === this.generation) this.status.textContent = draft.alignment_valid ? 'Saved · alignment checked' : 'Saved · alignment needs review'; }
+        else await this.journal();
         this.onSaved(draft);
       } catch (error) {
+        // A definitive rejection can be corrected; an uncertain outcome must
+        // keep its operation identity and original payload for reconciliation.
+        if(error instanceof ApiError && error.status>=400 && error.status<500)this.attempt=undefined;
         this.conflicted = error instanceof ApiError && error.code === 'DRAFT_CONFLICT'; this.failed = !this.conflicted;
         this.status.textContent = this.conflicted ? 'Save conflict · local copy retained' : 'Save failed · local copy retained';
+        await this.journal().catch(report);
         this.node.dispatchEvent(new Event('kanava:save-conflict')); throw error;
       } finally { this.flight = null; }
     })();
@@ -131,7 +142,7 @@ export class DraftSession {
     if (ready) this.status.textContent = 'Ready · reviewed by you';
     else if (this.status.textContent?.startsWith('Ready')) this.status.textContent = this.draft ? 'Saved · review required' : 'Translated · awaiting review';
   }
-  rebase(state: Row) { this.head = state.head; this.revision = state.head?.revision ?? 0; this.draft = state.draft; this.sequence = state.draft?.sequence ?? 0; this.conflicted = false; }
+  rebase(state: Row) { this.attempt=undefined;this.head = state.head; this.revision = state.head?.revision ?? 0; this.draft = state.draft; this.sequence = state.draft?.sequence ?? 0; this.conflicted = false; }
   replace(draft: Draft, head?: Pair) {
     if (this.dirty || this.composing || this.conflicted) { this.conflicted = true; this.status.textContent = 'Incoming edit · local copy retained'; this.node.dispatchEvent(new Event('kanava:save-conflict')); return false; }
     const before = this.snapshot();
@@ -142,4 +153,14 @@ export class DraftSession {
     this.row.draft = draft; if (head) this.row.head = head; return true;
   }
   dispose() { clearTimeout(this.timer); }
+}
+
+/** A successfully recovered copy may be cleared only if no newer local edit replaced it. */
+export async function forgetPending(value:Pending) {
+  const db=await openDb;
+  await new Promise<void>((resolve,reject)=>{
+    const tx=db.transaction('pending','readwrite'),store=tx.objectStore('pending'),request=store.get(value.key);
+    request.onsuccess=()=>{if(JSON.stringify(request.result)===JSON.stringify(value))store.delete(value.key);};
+    tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);
+  });
 }
