@@ -1,6 +1,7 @@
 import {processingHistory} from './processing_history';
 import {EditorialPane, type Note, type NoteInput} from './editorial';
 import {ThreadPane} from './note_threads';
+import {TranslationVersionsPane} from './translation_versions';
 import {flushThreadInput,threadComposing} from './thread_composer';
 import {ManagementDialog, compareSource} from './management';
 import {projectSearch, type ProjectMatch} from './project_search';
@@ -67,6 +68,11 @@ class Workbench {
   private readonly main = el('main', 'workspace'); private readonly top = el('header', 'workspace-header');
   private readonly scroll = el('section', 'text-scroll'); private readonly inspector = el('aside', 'inspector');
   private readonly inspectorMotion = new InspectorMotion(this.inspector, () => this.viewport?.preserveLayout());
+  private readonly versionsArea=el('div','versions-panel');
+  private readonly versionsMotion=new InspectorMotion(this.versionsArea,()=>this.viewport?.preserveLayout(),'left');
+  private versionsPane:TranslationVersionsPane|null=null;
+  private versionTarget:{id:number;eid:string}|null=null;
+  private versionWanted=false;private versionIntent=0;private versionFocus:HTMLElement|null=null;
   private boundary: {id: number; eid: string; disclosure: PairDisclosure; editor?: ReturnType<typeof wordBoundaries>; wanted: boolean} | null = null;
   private alignmentIntent: {id: number; eid: string} | null = null;
   private panelIntent = 0;
@@ -83,9 +89,10 @@ class Workbench {
 
   async start() {
     installTooltips();
+    matchMedia('(max-width:1200px)').addEventListener('change',event=>{if(event.matches&&this.versionWanted&&this.inspectorMotion.open){if(this.versionsArea.contains(document.activeElement))void this.closePanel(false).catch(report);else void this.closeVersions(false).catch(report);}});
     document.addEventListener('kanava:notes-changed',()=>void this.refreshNoteCounts(true).catch(report));
     document.addEventListener('kanava:note-counts-refresh',()=>void this.refreshNoteCounts().catch(report));
-    this.inspector.id = 'passage-inspector'; this.root.append(this.appbar,this.body);this.body.append(this.main,this.inspectorMotion.shell); this.main.append(this.top, this.scroll); this.inspector.hidden = true;
+    this.inspector.id = 'passage-inspector'; this.root.append(this.appbar,this.body);this.versionsArea.hidden=true;this.versionsMotion.shell.classList.add('versions-shell');this.body.append(this.versionsMotion.shell,this.main,this.inspectorMotion.shell); this.main.append(this.top, this.scroll); this.inspector.hidden = true;
     new ResizeObserver(()=>this.root.style.setProperty('--app-bar-offset',this.appbar.getBoundingClientRect().height+'px')).observe(this.appbar);
     const heading = el('header', 'inspector-header'); const info=iconButton('info','About Glossary',()=>{this.inspectorBody.querySelector('.glossary-pane')?.dispatchEvent(new Event('glossary:help'));});info.classList.add('glossary-info');info.hidden=true;info.setAttribute('aria-pressed','false');info.setAttribute('aria-expanded','false');heading.append(this.inspectorTitle,info, iconButton('close', 'Close', () => this.closePanel())); this.inspector.append(heading, this.inspectorBody);
     document.addEventListener('keydown', event => {
@@ -93,7 +100,7 @@ class Workbench {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || (policyComposing() || phoneticComposing() || threadComposing()) || [...this.sessions.values()].some(s => s.composing)) return;
       if (document.querySelector('dialog[open], .floating-panel:popover-open')) return;
       if (!this.sourceEditor && workbenchKey(event, {research: () => this.keyboardPanel('research'), alignment: async () => {if (this.active && this.edition) await this.toggleAlignment(this.active, this.edition.translation_edition_id);}, appearance: () => this.openPanel('appearance'), ready: async () => {if (this.active) await this.markReady(this.active);}, unresolved: direction => this.moveUnresolved(direction), mapping: direction => {if (this.panel === 'alignment' && this.inspectorMotion.open) this.inspectorBody.querySelector('.mapping-navigation')?.dispatchEvent(new CustomEvent('kanava-mapping-step', {detail: direction}));}})) return;
-      if (event.key === 'Escape' && !document.querySelector('dialog[open]')) {if (this.boundary?.wanted && (!this.inspectorMotion.open || this.boundary.disclosure.node.contains(document.activeElement))) void this.closeWordBoundaries(); else void this.closePanel();}
+      if (event.key === 'Escape' && !document.querySelector('dialog[open]')) {if(this.versionWanted&&(this.versionsArea.contains(document.activeElement)||!this.inspectorMotion.open)){void this.closeVersions();return;}if (this.boundary?.wanted && (!this.inspectorMotion.open || this.boundary.disclosure.node.contains(document.activeElement))) void this.closeWordBoundaries(); else void this.closePanel();}
       if ((event.metaKey || event.ctrlKey) && event.key === 's') { event.preventDefault(); void this.flush(true).then(() => notify('Drafts and appearance saved.')).catch(report); }
     });
     window.addEventListener('beforeunload', event => { if (threadComposing() || this.glossaryTable?.pending || [...this.sessions.values()].some(s => s.dirty) || this.appearance.pending || this.sourceEditor?.pending || pendingPolicies() || workspacePending() || pendingPhonetics()) { event.preventDefault(); void this.flush().catch(report); } });
@@ -311,6 +318,7 @@ class Workbench {
     if(this.edition){const path=`/sources/${this.edition.text_version_id}/lineage`;type LineagePage={entries:{parent_segment_ids:number[];child_segment_ids:number[];relation:string}[];total:number;next_after:number|null};const first=await api<LineagePage|null>(path+'?after=0');if(first){const details=el('details'),body=el('div'),nav=el('div','panel-actions');details.append(el('summary','','Source correspondence'),body,nav);const render=(page:LineagePage)=>{body.replaceChildren();for(const entry of page.entries)body.append(el('p','muted',`${entry.parent_segment_ids.join(', ')} → ${entry.child_segment_ids.join(', ')||'removed'} · ${entry.relation.replaceAll('_',' ')}`));nav.replaceChildren();nav.append(button('First correspondences',()=>{render(first);},'quiet'));if(page.next_after!==null)nav.append(button('More correspondences',async()=>{render((await api<LineagePage>(path+'?after='+page.next_after)));},'quiet'));};render(first);modal.append(details);}}
   }
   private async startSourceDraft(draft:SourceDraftState,passage?:number) {
+    await this.closeVersions(false);
     if(!this.project||!this.edition||draft.project_id!==this.project.project.project_id)return;
     await this.flush();this.viewport?.dispose();this.viewport=null;this.sessions.clear();this.sourceEditor?.dispose();this.disposeBoundaries();void this.closePanel(false);
     this.edition=this.project.editions.find(e=>e.source_edition_id===draft.parent_source_edition_id&&e.text_version_id===draft.base_text_version_id&&e.purpose==='readable')??this.edition;
@@ -318,6 +326,7 @@ class Workbench {
   }
   private async endSourceEdit(){if(!this.project)return;const id=this.project.project.project_id;await this.sourceEditor?.flush();this.sourceEditor?.dispose();this.sourceEditor=null;this.rememberView();await this.openProject(id);}
   private async loadRows(query = this.searchQuery) {
+    await this.closeVersions(false);
     clearAlignmentHighlight();
     if (!this.edition) return; await this.flush(); const sequence = ++this.loadSequence;
     this.disposeBoundaries(); this.viewport?.dispose(); this.viewport = null; this.sessions.clear(); this.phonetics.clear();
@@ -371,7 +380,8 @@ class Workbench {
         const style=select([{value:'body',label:'Paragraph'},...[1,2,3,4,5].map(rank=>({value:'h'+rank,label:'Heading '+rank})),{value:'citation',label:'Citation'},{value:'colophon',label:'Colophon'}],row.formatting??row.segment.initial_formatting);style.className='pair-style';style.setAttribute('aria-label',`Passage style ${row.segment.segment_id}`);style.title='Passage style · source and translation';style.onchange=()=>void this.changeFormatting(style.value,style,session.row,eid).catch(report);
         const annotations=pairTool('annotations','Annotations',()=>this.toggleAnnotations(row.segment.segment_id,eid));
         annotations.setAttribute('aria-expanded','false');annotations.setAttribute('aria-controls','passage-inspector');
-        tools.append(boundaries, map, annotations, ready, style); actions.append(status, tools);
+        const versions=pairTool('versions','Versions',()=>this.toggleVersions(row.segment.segment_id,eid));versions.setAttribute('aria-expanded','false');versions.setAttribute('aria-controls','translation-versions');
+        tools.append(boundaries, map, annotations, versions, ready, style); actions.append(status, tools);
         const conflict = button('Resolve save conflict', async () => {
           if (session.failed) { await session.flush(); conflict.hidden = !session.failed && !session.conflicted; return; }
           const modal = dialog('Resolve saved and local text', true);
@@ -480,6 +490,7 @@ class Workbench {
       const alignment = this.alignmentIntent?.id === id && this.alignmentIntent.eid === eid || this.inspectorMotion.open && this.panel === 'alignment' && this.active === id;
       toolState(row.querySelector('.source-word-action'), !!boundaries, boundaries ? 'Close word boundaries' : 'Word boundaries');
       toolState(row.querySelector('.alignment-action'), !!alignment, alignment ? 'Close alignment' : 'Alignment');
+      toolState(row.querySelector('.version-action'),this.versionWanted&&this.versionTarget?.id===id&&this.versionTarget.eid===eid,this.versionWanted&&this.versionTarget?.id===id&&this.versionTarget.eid===eid?'Close versions':'Translation versions');
       const notes=this.annotationIntent?.id===id&&this.annotationIntent.eid===eid||this.inspectorMotion.open&&this.panel==='annotations'&&this.annotationTarget?.id===id&&this.annotationTarget.eid===eid;
       const control=row.querySelector<HTMLElement>('.annotation-action'),count=this.noteCountEdition===eid?this.noteCounts.get(id):undefined;
       toolState(control,!!notes,(notes?'Close annotations':'Annotations')+(count?` · ${count.total} threads, ${count.open} open`:''));
@@ -500,6 +511,7 @@ class Workbench {
     } finally {if (this.alignmentIntent === intent) this.alignmentIntent = null; this.syncPairControls();}
   }
   private async openPanel(name: string) {
+    if(matchMedia('(max-width:1200px)').matches)await this.closeVersions(false);
     await this.closeGlossaryTable(false);
     const ticket = ++this.panelIntent;
     await flushPolicies(); if (ticket !== this.panelIntent) return;
@@ -659,6 +671,32 @@ class Workbench {
     if (!this.sessions.has(id)) await this.viewport?.jump(id);
     const session = this.sessions.get(id); if (!session) throw new Error('This passage could not be opened for editing.'); return session;
   }
+  private async toggleVersions(id:number,eid:string){
+    if(this.edition?.translation_edition_id!==eid)return;
+    if(this.versionWanted&&this.versionTarget?.id===id&&this.versionTarget.eid===eid){await this.closeVersions();return;}
+    const ticket=++this.versionIntent;this.versionTarget={id,eid};this.versionWanted=true;this.syncPairControls();
+    const trigger=this.scroll.querySelector<HTMLElement>(`.pair-row[data-segment="${id}"] .version-action`);
+    const keyboard=document.activeElement===trigger;this.versionFocus=trigger;
+    try{
+      await this.sessions.get(id)?.flush();if(ticket!==this.versionIntent||this.edition?.translation_edition_id!==eid)return;
+      await this.activate(id,false);if(ticket!==this.versionIntent||this.edition?.translation_edition_id!==eid)return;
+      if(matchMedia('(max-width:1200px)').matches)await this.closePanel(false);
+      if(ticket!==this.versionIntent||this.edition?.translation_edition_id!==eid)return;
+      this.versionsPane?.dispose();const pane=new TranslationVersionsPane(eid,id,()=>this.closeVersions());this.versionsPane=pane;this.versionsArea.replaceChildren(pane.root);
+      if(this.versionsMotion.open&&!matchMedia('(prefers-reduced-motion: reduce)').matches)pane.root.animate({opacity:[.35,1]},{duration:140,easing:'ease-out'});
+      const moving=this.versionsMotion.set(true);this.syncPairControls();await pane.mount();await moving;
+      if(keyboard&&ticket===this.versionIntent)pane.root.querySelector<HTMLElement>('[aria-label="Close versions"]')?.focus({preventScroll:true});
+    }catch(error){if(ticket===this.versionIntent&&!this.versionsMotion.open){this.versionWanted=false;this.syncPairControls();}throw error;}
+  }
+  private async closeVersions(restore=true){
+    if(!this.versionWanted&&!this.versionsMotion.open&&!this.versionsPane)return;
+    const ticket=++this.versionIntent;this.versionWanted=false;this.syncPairControls();
+    const moving=this.versionsMotion.set(false);
+    if(restore&&this.versionsArea.contains(document.activeElement))this.versionFocus?.focus({preventScroll:true});
+    await moving;if(ticket!==this.versionIntent||this.versionWanted)return;
+    this.versionsPane?.dispose();this.versionsPane=null;this.versionsArea.replaceChildren();this.versionTarget=null;
+  }
+
   private async historyPanel(container = this.inspectorBody) {
     if (!this.edition || !this.active) return;
     const eid = this.edition.translation_edition_id, id = this.active, root = el('section', 'translation-history'); container.append(root);
@@ -887,6 +925,7 @@ class Workbench {
 
   private glossaryTableKey(){return `kanava-glossary-table:${this.appearance.libraryId}:${clientId}:${this.project?.project.project_id}`;}
   private async openGlossaryTable(policyId:string,entryId?:string) {
+    await this.closeVersions(false);
     if(!this.edition||this.tableOpening)return;this.tableOpening=true;
     try {
     if(this.glossaryTable){await this.closeGlossaryTable(false);}

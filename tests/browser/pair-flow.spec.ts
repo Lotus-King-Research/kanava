@@ -12,14 +12,14 @@ async function open(page: Page) {
 const row = (page: Page, id = 1) => page.locator(`.pair-row[data-segment="${id}"]`);
 const settle = (page: Page) => page.evaluate(async () => {await Promise.all(document.getAnimations().map(a => a.finished.catch(() => {})));});
 
-test('pair row is text-first with four accessible icon toggles and no phonetics or redundant navigation', async ({page}) => {
+test('pair row is text-first with five accessible icon toggles and no phonetics or redundant navigation', async ({page}) => {
   await open(page); const pair = row(page);
-  await expect(pair.locator('.pair-tools button')).toHaveCount(4);
-  await expect(pair.locator('.pair-tools svg')).toHaveCount(4);
-  expect(await pair.locator('.pair-tools button').allInnerTexts()).toEqual(['','','','']);
+  await expect(pair.locator('.pair-tools button')).toHaveCount(5);
+  await expect(pair.locator('.pair-tools svg')).toHaveCount(5);
+  expect(await pair.locator('.pair-tools button').allInnerTexts()).toEqual(['','','','','']);
   await expect(pair.locator('.phonetics, [data-reader-part="phonetic"]')).toHaveCount(0);
   await expect(pair.getByRole('button', {name: /^(Previous|Next)$/})).toHaveCount(0);
-  for (const label of ['Word boundaries', 'Alignment', 'Annotations', 'Mark Ready']) await expect(pair.getByRole('button', {name: label, exact: true})).toHaveAttribute('aria-pressed', 'false');
+  for (const label of ['Word boundaries', 'Alignment', 'Annotations', 'Versions', 'Mark Ready']) await expect(pair.getByRole('button', {name: label, exact: true})).toHaveAttribute('aria-pressed', 'false');
   const boxes = await pair.evaluate(node => {
     const status = node.querySelector('.save-status')!.getBoundingClientRect(), tools = node.querySelector('.pair-tools')!.getBoundingClientRect();
     return {statusRight: status.right, toolsLeft: tools.left, delta: Math.abs((status.top + status.bottom) / 2 - (tools.top + tools.bottom) / 2)};
@@ -146,9 +146,9 @@ test('alignment loading can be cancelled without a delayed drawer reopening', as
   });
   await toggle.click(); await sent; await toggle.click(); release();
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
-  await expect(page.locator('.inspector-shell')).toBeHidden();
+  await expect(page.locator('.inspector-shell:not(.versions-shell)')).toBeHidden();
   await toggle.click(); await expect(page.locator('.inspector')).toBeVisible(); await settle(page);
-  await toggle.click(); await expect(page.locator('.inspector-shell')).toBeHidden();
+  await toggle.click(); await expect(page.locator('.inspector-shell:not(.versions-shell)')).toBeHidden();
 });
 
 test('Ready rejects duplicate activation while its exact checkpoint is in flight', async ({page}) => {

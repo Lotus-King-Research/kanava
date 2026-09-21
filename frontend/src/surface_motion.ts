@@ -36,7 +36,7 @@ export class InspectorMotion {
   readonly shell = el('div', 'inspector-shell');
   open = false; private epoch = 0; private track?: Animation; private ink?: Animation;
   private width = 0;
-  constructor(readonly panel: HTMLElement, private before: () => void) {
+  constructor(readonly panel: HTMLElement, private before: () => void, private edge: 'left' | 'right' = 'right') {
     this.shell.hidden = true; this.shell.append(panel);
     new ResizeObserver(() => {
       if (this.open && Math.abs(panel.getBoundingClientRect().width - this.width) > 1) void this.set(true);
@@ -46,7 +46,8 @@ export class InspectorMotion {
     const ticket = ++this.epoch; this.before();
     const from = this.shell.hidden ? 0 : this.shell.getBoundingClientRect().width;
     const opacity = this.panel.hidden ? 0 : Number(getComputedStyle(this.panel).opacity);
-    const transform = this.panel.hidden ? 'translateX(8px)' : getComputedStyle(this.panel).transform;
+    const away = this.edge === 'left' ? 'translateX(-8px)' : 'translateX(8px)';
+    const transform = this.panel.hidden ? away : getComputedStyle(this.panel).transform;
     this.track?.cancel(); this.ink?.cancel(); this.open = open;
     this.shell.hidden = false; this.panel.hidden = false; this.panel.inert = !open;
     this.shell.dataset.open = String(open);
@@ -55,7 +56,7 @@ export class InspectorMotion {
     this.shell.style.width = (open || overlay ? this.width : 0) + 'px';
     this.panel.style.opacity = open ? '1' : '0';
     this.track = this.shell.animate({width: [`${overlay ? this.width : from}px`, `${open || overlay ? this.width : 0}px`]}, {duration: duration(), easing});
-    this.ink = this.panel.animate({opacity: [opacity, open ? 1 : 0], transform: [transform, open ? 'translateX(0)' : 'translateX(8px)']}, {duration: duration(), easing});
+    this.ink = this.panel.animate({opacity: [opacity, open ? 1 : 0], transform: [transform, open ? 'translateX(0)' : away]}, {duration: duration(), easing});
     try {await this.track.finished;} catch {return;}
     if (ticket === this.epoch) {this.shell.hidden = !open; this.panel.hidden = !open;}
   }

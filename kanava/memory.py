@@ -33,6 +33,10 @@ class Memory:
                 CREATE VIRTUAL TABLE IF NOT EXISTS memory_search USING fts5(search_text, tokenize='trigram');
             ''')
 
+        from .translation_versions import install_schema
+        with self.r.connection() as db:
+            install_schema(db)
+
         from .project_search import install_search_schema
         with self.r.connection() as db:
             install_search_schema(db)

@@ -59,7 +59,7 @@ export class GlossaryPane {
       const chosen=this.data.collections.find(c=>c.id===menu.value);if(!chosen)return;menu.disabled=true;
       try{await flushPolicies();if(chosen.kind==='glossary'&&chosen.editable&&chosen.scope!=='edition'){
         const result=await api<{selected_id:string;selection_version:number}>(this.endpoint,'PUT',{expected_version:this.data.selection_version,collection_id:chosen.id});Object.assign(this.data,result);
-      }if(!this.root.isConnected)return;this.collection=chosen.id;this.ticket++;this.query='';this.render();}
+      }if(!this.root.isConnected)return;this.collection=chosen.id;this.ticket++;this.render();}
       catch(error){menu.value=this.collection;report(error);}finally{menu.disabled=false;}
     })();
     manage.append(menu);

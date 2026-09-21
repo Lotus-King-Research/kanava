@@ -13,6 +13,7 @@ async function change(page: Page, key: string, value: string) {
 
 test('project, reader and publication appearance inherit independently and named presets survive reload', async ({page}) => {
   const project = await open(page); const layer = page.getByLabel('Edit appearance for', {exact: true});
+  if(await page.locator('[data-parameter="bo-size"] input[type="number"]').inputValue()==='28')await change(page,'bo-size','27');
   expect((await change(page, 'bo-size', '28')).ok()).toBeTruthy();
   await layer.selectOption('project'); expect((await change(page, 'bo-size', '30')).ok()).toBeTruthy();
   await expect(page.locator('.source-text').first()).toHaveCSS('font-size','30px');
@@ -28,6 +29,7 @@ test('project, reader and publication appearance inherit independently and named
   await page.getByLabel('Preset name',{exact:true}).fill('Pocket reading'); await page.getByRole('button',{name:'Save preset',exact:true}).click();
   await page.getByText('Named presets',{exact:true}).click(); await page.getByRole('button',{name:'Duplicate preset',exact:true}).click();
   await page.getByRole('button',{name:'Save preset',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Save preset',exact:true})).toHaveCount(0);
   const context = await (await page.request.get('/api/appearance/context?project_id='+project)).json(); expect(context.presets.map((p:{name:string})=>p.name)).toEqual(expect.arrayContaining(['Pocket reading','Pocket reading copy']));
   await page.reload(); await page.getByRole('button',{name:'Appearance',exact:true}).first().click();
   await expect(layer).toHaveValue('publication'); await expect(page.locator('.sample-tibetan')).toHaveCSS('font-size','18px');

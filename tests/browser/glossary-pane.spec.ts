@@ -75,8 +75,10 @@ test('creating a glossary selects it for the project and all-collection search s
   await pane(page).getByLabel('Tibetan',{exact:true}).fill('ཆོས་');await pane(page).getByLabel('English',{exact:true}).fill(keyword);await pane(page).getByRole('button',{name:'Add word',exact:true}).click();
   await expect(pane(page).locator('.glossary-quick-status')).toHaveText('Word added · saved');
   await page.reload();await page.getByRole('button',{name:'Glossary',exact:true}).click();await expect(page.getByLabel('Glossary collection',{exact:true})).toHaveValue(selected);
-  await page.getByLabel('Glossary collection',{exact:true}).selectOption(id);await pane(page).getByLabel('Glossary search scope',{exact:true}).selectOption('all');
-  await pane(page).getByRole('searchbox',{name:'Search glossary words',exact:true}).fill(keyword);await expect(pane(page).locator('.glossary-word')).toHaveCount(1);await expect(pane(page).locator('.glossary-word')).toContainText('Second glossary');
+  let release!:()=>void,arrived!:()=>void;const held=new Promise<void>(r=>release=r),sent=new Promise<void>(r=>arrived=r);
+  await page.route('**/api/projects/*/glossary',async route=>{if(route.request().method()!=='PUT')return route.continue();const response=await route.fetch();arrived();await held;await route.fulfill({response});});
+  await page.getByLabel('Glossary collection',{exact:true}).selectOption(id);await sent;await pane(page).getByLabel('Glossary search scope',{exact:true}).selectOption('all');
+  await pane(page).getByRole('searchbox',{name:'Search glossary words',exact:true}).fill(keyword);release();await expect(pane(page).getByRole('searchbox',{name:'Search glossary words',exact:true})).toHaveValue(keyword);await expect(pane(page).locator('.glossary-word')).toHaveCount(1);await expect(pane(page).locator('.glossary-word')).toContainText('Second glossary');
   const eid=await page.getByLabel('Translation edition',{exact:true}).inputValue();expect((await(await page.request.get(`/api/projects/${p.project.project_id}/glossary?edition_id=${eid}`)).json()).selected_id).toBe(id);
 });
 

@@ -74,3 +74,12 @@
 }
 
 @media(pointer:coarse) {.pair-row .row-actions .pair-tool {width:44px;height:44px;min-height:44px}}
+
+/* With both optional panes open, keep status readable rather than squeezing it
+   into a column of characters. The text pair itself stays side by side. */
+.pair-row .target-wrap{container:pair-target / inline-size}
+@container pair-target (max-width:420px){
+  .continuous-editor .pair-row .row-actions{flex-wrap:wrap;gap:5px}
+  .pair-row .row-actions .save-status{flex:1 0 100%}
+  .pair-row .row-actions .pair-tools{margin-left:auto;max-width:100%;flex-wrap:wrap;justify-content:flex-end}
+}

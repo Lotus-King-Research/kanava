@@ -29,6 +29,8 @@ from .glossary_tables import TableSave
 
 
 def register_completion_routes(app, services):
+    from .translation_versions import register_routes as register_versions
+    register_versions(app, services)
     from .note_api import register_note_routes
     register_note_routes(app, services)
     from .glossary_browser import register_routes
