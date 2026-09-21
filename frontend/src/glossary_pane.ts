@@ -57,10 +57,11 @@ export class GlossaryPane {
     if(!this.collection){const placeholder=el('option','','Choose a glossary');placeholder.value='';menu.prepend(placeholder);}menu.value=this.collection;
     menu.onchange=()=>void(async()=>{
       const chosen=this.data.collections.find(c=>c.id===menu.value);if(!chosen)return;menu.disabled=true;
+      const controls=[...manage.querySelectorAll<HTMLButtonElement>('button')],disabled=controls.map(control=>control.disabled);controls.forEach(control=>control.disabled=true);
       try{await flushPolicies();if(chosen.kind==='glossary'&&chosen.editable&&chosen.scope!=='edition'){
         const result=await api<{selected_id:string;selection_version:number}>(this.endpoint,'PUT',{expected_version:this.data.selection_version,collection_id:chosen.id});Object.assign(this.data,result);
       }if(!this.root.isConnected)return;this.collection=chosen.id;this.ticket++;this.render();}
-      catch(error){menu.value=this.collection;report(error);}finally{menu.disabled=false;}
+      catch(error){menu.value=this.collection;report(error);}finally{menu.disabled=false;controls.forEach((control,index)=>control.disabled=disabled[index]);}
     })();
     manage.append(menu);
     const current=this.current;

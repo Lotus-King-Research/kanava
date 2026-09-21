@@ -123,3 +123,18 @@ test('duplicating a collection with unfinished rows replays one atomic creation 
   const copy=await(await page.request.get(`/api/policies/${destination}/table`)).json();expect(copy.rows).toHaveLength(1);expect(copy.rows[0].cells[2]).toBe('Retained partial row');
   const policies=await(await page.request.get('/api/policies?summary=true')).json();expect(policies.filter((p:{name:string;scope_id:string})=>p.name==='Project words copy'&&p.scope_id===project.project.project_id)).toHaveLength(1);
 });
+
+test('collection actions wait for selection saving before opening the table',async({page})=>{
+  const {id}=await open(page);let arrived!:()=>void,release!:()=>void;
+  const sent=new Promise<void>(resolve=>arrived=resolve),held=new Promise<void>(resolve=>release=resolve);
+  await page.route('**/api/projects/*/glossary',async route=>{
+    if(route.request().method()!=='PUT')return route.continue();
+    const response=await route.fetch();arrived();await held;await route.fulfill({response});
+  });
+  try {
+    await page.getByLabel('Glossary collection',{exact:true}).selectOption(id);await sent;
+    const table=pane(page).getByRole('button',{name:'Edit collection',exact:true});await expect(table).toBeDisabled();
+    const click=table.click();release();await click;
+    await expect(page.locator('.glossary-table-workspace')).toBeVisible();
+  } finally {release();}
+});
