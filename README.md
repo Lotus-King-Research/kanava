@@ -6,6 +6,8 @@ A local Tibetan translation workbench. A project holds one source text, its deri
 
 ## Completion workbench update
 
+The [latest QC pass](docs/WORKBENCH-QC2-20260921.md) fixes reopened-form recovery, concurrent glossary edits and archived-project translator work.
+
 The [pair Versions timeline](docs/TRANSLATION-VERSIONS-20260921.md) exposes every saved translation, including autosaves, in a left-side pane with exact string hashes, timestamps and AI/human attribution.
 
 The [pair annotation update](docs/PAIR-ANNOTATIONS-20260920.md) connects every pair to the shared Notes system, with threaded comments, reviewer/translator assignment, distinct completion and closure states, and automatic attributed AI drafts.

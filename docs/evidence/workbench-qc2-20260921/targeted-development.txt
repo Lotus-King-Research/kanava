@@ -1,0 +1,88 @@
+
+Running 44 tests using 1 worker
+
+[1A[2K[1/44] tests/browser/annotation-polish.spec.ts:9:1 › background updates honour status filters and edits to existing comments
+[1A[2K[2/44] tests/browser/annotation-polish.spec.ts:20:1 › background polling preserves older thread pages and comment-page position
+[1A[2K[3/44] tests/browser/annotation-polish.spec.ts:30:1 › composition is preserved when closing notes and Ready shortcuts cannot submit a note
+[1A[2K[4/44] tests/browser/annotation-polish.spec.ts:40:1 › a lost original-post edit response is replayed once after reload
+[1A[2K[5/44] tests/browser/annotation-polish.spec.ts:51:1 › AI completion never overwrites typing whose draft save is still in flight
+[1A[2K[6/44] tests/browser/annotation-polish.spec.ts:62:1 › opening an anchored note from another edition follows the same pair thread
+[1A[2K[7/44] tests/browser/annotation-threads.spec.ts:10:1 › pair annotations and project Notes are two views of the same threads
+[1A[2K[8/44] tests/browser/annotation-threads.spec.ts:20:1 › annotation toggle is reversible and unfinished text survives another row and reload
+[1A[2K[9/44] tests/browser/annotation-threads.spec.ts:27:1 › open completed and closed remain distinct with a retained closure reason
+[1A[2K[10/44] tests/browser/annotation-threads.spec.ts:37:1 › translator assignments are automatically queued and results join the same discussion
+[1A[2K[11/44] tests/browser/annotation-threads.spec.ts:47:1 › comment drafts survive background polling and no live assignment is made for reviewer notes
+[1A[2K[12/44] tests/browser/annotation-threads.spec.ts:53:1 › lost post acknowledgement replays once and does not discard newer typing
+[1A[2K[13/44] tests/browser/annotation-threads.spec.ts:63:1 › a delayed pair-note response cannot reopen a closed pane or change another edition
+[1A[2K[14/44] tests/browser/annotation-threads.spec.ts:71:1 › filtered notes search includes comments without turning them into duplicate top-level posts
+[1A[2K[15/44] tests/browser/glossary-pane.spec.ts:15:1 › glossary is consistent and collection-first; help replaces only the pane content
+[1A[2K[16/44] tests/browser/glossary-pane.spec.ts:27:1 › quick entry saves one word and optional fields; search opens that exact table row
+[1A[2K[17/44] tests/browser/glossary-pane.spec.ts:38:1 › Padma collections are visible without pretending unavailable files are installed
+[1A[2K[18/44] tests/browser/glossary-pane.spec.ts:49:1 › icon tooltip appears only after more than one second and dismisses on activation
+[1A[2K[19/44] tests/browser/glossary-pane.spec.ts:56:1 › an uncertain quick addition replays once and keeps the next word being typed
+[1A[2K[20/44] tests/browser/glossary-pane.spec.ts:70:1 › creating a glossary selects it for the project and all-collection search stays attributed
+[1A[2K[21/44] tests/browser/glossary-pane.spec.ts:85:1 › recovery link opens actionable recovery and incomplete rows continue safely in the table
+[1A[2K[22/44] tests/browser/glossary-pane.spec.ts:97:1 › Enter adds a complete word and rejected input can be corrected without a stuck retry
+[1A[2K[23/44] tests/browser/glossary-pane.spec.ts:111:1 › duplicating a collection with unfinished rows replays one atomic creation after a lost response
+[1A[2K[24/44] tests/browser/glossary-pane.spec.ts:127:1 › collection actions wait for selection saving before opening the table
+[1A[2K[25/44] tests/browser/glossary-table.spec.ts:12:1 › empty collection becomes an eight-column full-area table and saves without a Save button
+[1A[2K[26/44] tests/browser/glossary-table.spec.ts:23:1 › multi-row paste creates extra rows, preserves all eight exact cells and undoes as one change
+[1A[2K[27/44] tests/browser/glossary-table.spec.ts:32:1 › empty-slot overflow inserts before populated rows rather than overwriting them
+[1A[2K[28/44] tests/browser/glossary-table.spec.ts:38:1 › lost save acknowledgement replays exactly once after reload and retains later typing
+[1A[2K[29/44] tests/browser/glossary-table.spec.ts:47:1 › cell conflicts retain local work and require explicit comparison before replacement
+[1A[2K[30/44] tests/browser/glossary-table.spec.ts:55:1 › an open table and uncertain checkpoint recover after a browser reload without duplicate rows
+[1A[2K[31/44] tests/browser/glossary-table.spec.ts:64:1 › large pasted collections keep a bounded table and preserve late-row edits
+[1A[2K[32/44] tests/browser/glossary-table.spec.ts:72:1 › Tibetan composition saves only its completed cell and keyboard navigation grows the table
+[1A[2K[33/44] tests/browser/glossary-table.spec.ts:79:1 › removing selected rows and undo restores their original order
+[1A[2K[34/44] tests/browser/glossary-table.spec.ts:86:1 › a definitive save rejection can be corrected without replaying the rejected checkpoint
+[1A[2K[35/44] tests/browser/glossary-table.spec.ts:93:1 › CSV import keeps column order, quoted commas and multiline notes exactly
+[1A[2K[36/44] tests/browser/glossary-table.spec.ts:100:1 › single-column rows pasted into a blank row grow the table, while merged cells are rejected
+[1A[2K[37/44] tests/browser/glossary-table.spec.ts:108:1 › keyboard cell navigation reveals the last column without scrolling the page or hiding Close
+[1A[2K[38/44] tests/browser/glossary-table.spec.ts:115:1 › collection loading keeps its initial placeholder read-only
+[1A[2K[39/44] tests/browser/qc-round2.spec.ts:18:1 › QC collection switching during quick add does not leave the next Add button disabled
+[1A[2K  1) tests/browser/qc-round2.spec.ts:18:1 › QC collection switching during quick add does not leave the next Add button disabled 
+
+    Error: [2mexpect([22m[31mlocator[39m[2m).[22mtoBeEnabled[2m([22m[2m)[22m failed
+
+    Locator:  locator('.glossary-pane').getByRole('button', { name: 'Add word', exact: true })
+    Expected: enabled
+    Received: disabled
+    Timeout:  5000ms
+
+    Call log:
+    [2m  - Expect "toBeEnabled" with timeout 5000ms[22m
+    [2m  - waiting for locator('.glossary-pane').getByRole('button', { name: 'Add word', exact: true })[22m
+    [2m    5 × locator resolved to <button disabled type="button" data-action="plus" aria-label="Add word" data-tooltip="Add word" class="quiet icon-control glossary-add-word">…</button>[22m
+    [2m      - unexpected value "disabled"[22m
+    [2m    4 × locator resolved to <button disabled type="button" data-action="plus" aria-label="Add word" data-tooltip="Add word" aria-describedby="kanava-icon-tooltip" class="quiet icon-control glossary-add-word">…</button>[22m
+    [2m      - unexpected value "disabled"[22m
+
+
+      21 |   await page.getByLabel('Glossary collection',{exact:true}).selectOption(ids[1]);await expect(page.getByLabel('Glossary collection',{exact:true})).toHaveValue(ids[1]);
+      22 |   await quick(page,'སེམས་','Second word');held.release();
+    > 23 |   await expect(pane(page).getByRole('button',{name:'Add word',exact:true})).toBeEnabled();
+         |                                                                             ^
+      24 |   await pane(page).getByRole('button',{name:'Add word',exact:true}).click();await expect(pane(page).locator('.glossary-quick-status')).toHaveText('Word added · saved');
+      25 |   expect((await(await page.request.get(`/api/policies/${ids[1]}/table`)).json()).rows[0].cells[1]).toBe('Second word');
+      26 | });
+        at /Users/mikkokotila/dev/Kanava-qc-20260921b/tests/browser/qc-round2.spec.ts:23:77
+
+    Error Context: test-results/qc-round2-QC-collection-sw-e54b2-he-next-Add-button-disabled/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/qc-round2-QC-collection-sw-e54b2-he-next-Add-button-disabled/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/qc-round2-QC-collection-sw-e54b2-he-next-Add-button-disabled/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+[1A[2K[40/44] tests/browser/qc-round2.spec.ts:28:1 › QC a late quick-add acknowledgement cannot erase newer recovery in a reopened pane
+[1A[2K[41/44] tests/browser/qc-round2.spec.ts:39:1 › QC table undo never overwrites a newer same-cell change learned through a different save
+[1A[2K[42/44] tests/browser/qc-round2.spec.ts:53:1 › QC typing during a glossary response must not silently rebase over a concurrent same-cell edit
+[1A[2K[43/44] tests/browser/qc-round2.spec.ts:69:1 › QC a post acknowledged after returning to its pair preserves the newer unsent message
+[1A[2K[44/44] tests/browser/qc-round2.spec.ts:79:1 › QC delayed comment loading cannot revert a newer thread assignment
+[1A[2K  1 failed
+    tests/browser/qc-round2.spec.ts:18:1 › QC collection switching during quick add does not leave the next Add button disabled 
+  43 passed (2.2m)

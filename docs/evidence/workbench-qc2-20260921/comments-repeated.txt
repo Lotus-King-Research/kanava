@@ -1,0 +1,14 @@
+
+Running 10 tests using 1 worker
+
+[1A[2K[1/10] tests/browser/annotation-threads.spec.ts:71:1 › filtered notes search includes comments without turning them into duplicate top-level posts
+[1A[2K[2/10] tests/browser/qc-round2.spec.ts:103:1 › QC the first comment cannot be submitted against a still-moving disclosure
+[1A[2K[3/10] tests/browser/annotation-threads.spec.ts:71:1 › filtered notes search includes comments without turning them into duplicate top-level posts
+[1A[2K[4/10] tests/browser/qc-round2.spec.ts:103:1 › QC the first comment cannot be submitted against a still-moving disclosure
+[1A[2K[5/10] tests/browser/annotation-threads.spec.ts:71:1 › filtered notes search includes comments without turning them into duplicate top-level posts
+[1A[2K[6/10] tests/browser/qc-round2.spec.ts:103:1 › QC the first comment cannot be submitted against a still-moving disclosure
+[1A[2K[7/10] tests/browser/annotation-threads.spec.ts:71:1 › filtered notes search includes comments without turning them into duplicate top-level posts
+[1A[2K[8/10] tests/browser/qc-round2.spec.ts:103:1 › QC the first comment cannot be submitted against a still-moving disclosure
+[1A[2K[9/10] tests/browser/annotation-threads.spec.ts:71:1 › filtered notes search includes comments without turning them into duplicate top-level posts
+[1A[2K[10/10] tests/browser/qc-round2.spec.ts:103:1 › QC the first comment cannot be submitted against a still-moving disclosure
+[1A[2K  10 passed (28.9s)

@@ -1,0 +1,24 @@
+{
+  "synthetic": true,
+  "metrics": [
+    {
+      "width": 1500,
+      "page": 1500,
+      "pane": 350
+    },
+    {
+      "width": 1024,
+      "page": 1024,
+      "pane": 420
+    },
+    {
+      "width": 740,
+      "page": 740,
+      "pane": 420
+    }
+  ],
+  "errors": [],
+  "quick_entry_preserved": true,
+  "table_and_comments": true,
+  "live_model_calls": 0
+}

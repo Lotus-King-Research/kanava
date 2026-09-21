@@ -1,0 +1,91 @@
+{
+  "checked_at": "2026-09-21T15:37:46.990040+00:00",
+  "before": {
+    "segments": {
+      "count": 146,
+      "sha256": "a59b688792472b8209bf0fb6a3df6657e2932ce3c9df3a6cbe9086bc82cde9af"
+    },
+    "heads": {
+      "count": 292,
+      "sha256": "e11dc0e96af5f42604bee03917f2c85d7c879bb481041070cbbbc3c2dff5cf6d"
+    },
+    "drafts": {
+      "count": 3,
+      "sha256": "a617c0d9c183880305470e68b6ececf6137f99aea5c5d33a3674c0ca805b0175"
+    },
+    "ready": {
+      "count": 1,
+      "sha256": "52432571d2659f08f236c451f3913bdd7b127109c41de9c78cd97db6a83606bc"
+    },
+    "annotations": {
+      "count": 0,
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "policies": {
+      "count": 1,
+      "sha256": "909f1d032a5d1b5852723f07626fbffe5a3dad715b13d4a289f8e27c900a7a1c"
+    },
+    "active_jobs": [],
+    "original_reference_sha256": "34b77e4e8213f32bcc19adb866705c0ea58d4c42b5be7699b9b03e44c590df46"
+  },
+  "activation_before": {
+    "segments": {
+      "count": 146,
+      "sha256": "a59b688792472b8209bf0fb6a3df6657e2932ce3c9df3a6cbe9086bc82cde9af"
+    },
+    "heads": {
+      "count": 292,
+      "sha256": "e11dc0e96af5f42604bee03917f2c85d7c879bb481041070cbbbc3c2dff5cf6d"
+    },
+    "drafts": {
+      "count": 3,
+      "sha256": "a617c0d9c183880305470e68b6ececf6137f99aea5c5d33a3674c0ca805b0175"
+    },
+    "ready": {
+      "count": 1,
+      "sha256": "52432571d2659f08f236c451f3913bdd7b127109c41de9c78cd97db6a83606bc"
+    },
+    "annotations": {
+      "count": 0,
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "policies": {
+      "count": 1,
+      "sha256": "909f1d032a5d1b5852723f07626fbffe5a3dad715b13d4a289f8e27c900a7a1c"
+    },
+    "active_jobs": [],
+    "original_reference_sha256": "34b77e4e8213f32bcc19adb866705c0ea58d4c42b5be7699b9b03e44c590df46"
+  },
+  "after": {
+    "segments": {
+      "count": 146,
+      "sha256": "a59b688792472b8209bf0fb6a3df6657e2932ce3c9df3a6cbe9086bc82cde9af"
+    },
+    "heads": {
+      "count": 292,
+      "sha256": "e11dc0e96af5f42604bee03917f2c85d7c879bb481041070cbbbc3c2dff5cf6d"
+    },
+    "drafts": {
+      "count": 3,
+      "sha256": "a617c0d9c183880305470e68b6ececf6137f99aea5c5d33a3674c0ca805b0175"
+    },
+    "ready": {
+      "count": 1,
+      "sha256": "52432571d2659f08f236c451f3913bdd7b127109c41de9c78cd97db6a83606bc"
+    },
+    "annotations": {
+      "count": 0,
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "policies": {
+      "count": 1,
+      "sha256": "909f1d032a5d1b5852723f07626fbffe5a3dad715b13d4a289f8e27c900a7a1c"
+    },
+    "active_jobs": [],
+    "original_reference_sha256": "34b77e4e8213f32bcc19adb866705c0ea58d4c42b5be7699b9b03e44c590df46"
+  },
+  "unchanged_during_activation": true,
+  "unchanged_during_qc": true,
+  "original_reference_unchanged": true,
+  "live_model_calls": 0
+}

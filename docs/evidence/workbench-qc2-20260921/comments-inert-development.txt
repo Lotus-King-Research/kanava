@@ -1,0 +1,360 @@
+
+Running 10 tests using 1 worker
+
+[1A[2K[1/10] tests/browser/annotation-threads.spec.ts:71:1 › filtered notes search includes comments without turning them into duplicate top-level posts
+[1A[2K  1) tests/browser/annotation-threads.spec.ts:71:1 › filtered notes search includes comments without turning them into duplicate top-level posts 
+
+    [31mTest timeout of 30000ms exceeded.[39m
+
+    Error: locator.click: Test timeout of 30000ms exceeded.
+    Call log:
+    [2m  - waiting for locator('.thread-pane').locator('.thread-card').getByRole('button', { name: 'Post comment', exact: true })[22m
+    [2m    - locator resolved to <button disabled type="button" aria-busy="false" data-action="send" title="Post comment" aria-label="Post comment" class="quiet icon-control">…</button>[22m
+    [2m  - attempting click action[22m
+    [2m    2 × waiting for element to be visible, enabled and stable[22m
+    [2m      - element is not enabled[22m
+    [2m    - retrying click action[22m
+    [2m    - waiting 20ms[22m
+    [2m    2 × waiting for element to be visible, enabled and stable[22m
+    [2m      - element is not enabled[22m
+    [2m    - retrying click action[22m
+    [2m      - waiting 100ms[22m
+    [2m    55 × waiting for element to be visible, enabled and stable[22m
+    [2m       - element is not enabled[22m
+    [2m     - retrying click action[22m
+    [2m       - waiting 500ms[22m
+
+
+      71 | test('filtered notes search includes comments without turning them into duplicate top-level posts',async({page})=>{
+      72 |   await open(page);await pair(page);await post(page,'Original request.');const card=pane(page).locator('.thread-card');await card.getByRole('button',{name:'Comments',exact:true}).click();
+    > 73 |   await card.getByRole('textbox',{name:'Write a comment',exact:true}).fill('Distinctive reply phrase.');await card.getByRole('button',{name:'Post comment',exact:true}).click();await expect(card.locator('.thread-comment')).toHaveCount(1);
+         |                                                                                                                                                                         ^
+      74 |   await pane(page).getByRole('button',{name:'Filter notes',exact:true}).click();await pane(page).getByRole('searchbox',{name:'Search annotations',exact:true}).fill('distinctive');
+      75 |   await expect(pane(page).locator('.thread-card')).toHaveCount(1);await expect(pane(page).locator('.thread-card')).toContainText('Original request.');
+      76 | });
+        at /Users/mikkokotila/dev/Kanava-qc-20260921b/tests/browser/annotation-threads.spec.ts:73:169
+
+    Error Context: test-results/annotation-threads-filtere-5c772-o-duplicate-top-level-posts/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/annotation-threads-filtere-5c772-o-duplicate-top-level-posts/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/annotation-threads-filtere-5c772-o-duplicate-top-level-posts/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+[1A[2K[2/10] tests/browser/qc-round2.spec.ts:103:1 › QC the first comment cannot be submitted against a still-moving disclosure
+[1A[2K  2) tests/browser/qc-round2.spec.ts:103:1 › QC the first comment cannot be submitted against a still-moving disclosure 
+
+    [31mTest timeout of 30000ms exceeded.[39m
+
+    Error: locator.click: Test timeout of 30000ms exceeded.
+    Call log:
+    [2m  - waiting for locator('.thread-card').getByRole('button', { name: 'Post comment', exact: true })[22m
+    [2m    - locator resolved to <button disabled type="button" aria-busy="false" data-action="send" title="Post comment" aria-label="Post comment" class="quiet icon-control">…</button>[22m
+    [2m  - attempting click action[22m
+    [2m    2 × waiting for element to be visible, enabled and stable[22m
+    [2m      - element is not enabled[22m
+    [2m    - retrying click action[22m
+    [2m    - waiting 20ms[22m
+    [2m    2 × waiting for element to be visible, enabled and stable[22m
+    [2m      - element is not enabled[22m
+    [2m    - retrying click action[22m
+    [2m      - waiting 100ms[22m
+    [2m    56 × waiting for element to be visible, enabled and stable[22m
+    [2m       - element is not enabled[22m
+    [2m     - retrying click action[22m
+    [2m       - waiting 500ms[22m
+
+
+      109 |   expect(await card.locator('.thread-composer').evaluate(node=>!!node.closest('[inert]'))).toBeTruthy();release();
+      110 |   const text=card.getByRole('textbox',{name:'Write a comment',exact:true});await expect(text).toBeEditable();await text.fill('The first reply');
+    > 111 |   await card.getByRole('button',{name:'Post comment',exact:true}).click();await expect(card.locator('.thread-comment')).toHaveCount(1);await expect(text).toHaveValue('');
+          |                                                                   ^
+      112 | });
+      113 |
+        at /Users/mikkokotila/dev/Kanava-qc-20260921b/tests/browser/qc-round2.spec.ts:111:67
+
+    Error Context: test-results/qc-round2-QC-the-first-com-2796e-t-a-still-moving-disclosure/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/qc-round2-QC-the-first-com-2796e-t-a-still-moving-disclosure/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/qc-round2-QC-the-first-com-2796e-t-a-still-moving-disclosure/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+[1A[2K[3/10] tests/browser/annotation-threads.spec.ts:71:1 › filtered notes search includes comments without turning them into duplicate top-level posts
+[1A[2K  3) tests/browser/annotation-threads.spec.ts:71:1 › filtered notes search includes comments without turning them into duplicate top-level posts 
+
+    [31mTest timeout of 30000ms exceeded.[39m
+
+    Error: locator.click: Test timeout of 30000ms exceeded.
+    Call log:
+    [2m  - waiting for locator('.thread-pane').locator('.thread-card').getByRole('button', { name: 'Post comment', exact: true })[22m
+    [2m    - locator resolved to <button disabled type="button" aria-busy="false" data-action="send" title="Post comment" aria-label="Post comment" class="quiet icon-control">…</button>[22m
+    [2m  - attempting click action[22m
+    [2m    2 × waiting for element to be visible, enabled and stable[22m
+    [2m      - element is not enabled[22m
+    [2m    - retrying click action[22m
+    [2m    - waiting 20ms[22m
+    [2m    2 × waiting for element to be visible, enabled and stable[22m
+    [2m      - element is not enabled[22m
+    [2m    - retrying click action[22m
+    [2m      - waiting 100ms[22m
+    [2m    56 × waiting for element to be visible, enabled and stable[22m
+    [2m       - element is not enabled[22m
+    [2m     - retrying click action[22m
+    [2m       - waiting 500ms[22m
+
+
+      71 | test('filtered notes search includes comments without turning them into duplicate top-level posts',async({page})=>{
+      72 |   await open(page);await pair(page);await post(page,'Original request.');const card=pane(page).locator('.thread-card');await card.getByRole('button',{name:'Comments',exact:true}).click();
+    > 73 |   await card.getByRole('textbox',{name:'Write a comment',exact:true}).fill('Distinctive reply phrase.');await card.getByRole('button',{name:'Post comment',exact:true}).click();await expect(card.locator('.thread-comment')).toHaveCount(1);
+         |                                                                                                                                                                         ^
+      74 |   await pane(page).getByRole('button',{name:'Filter notes',exact:true}).click();await pane(page).getByRole('searchbox',{name:'Search annotations',exact:true}).fill('distinctive');
+      75 |   await expect(pane(page).locator('.thread-card')).toHaveCount(1);await expect(pane(page).locator('.thread-card')).toContainText('Original request.');
+      76 | });
+        at /Users/mikkokotila/dev/Kanava-qc-20260921b/tests/browser/annotation-threads.spec.ts:73:169
+
+    Error Context: test-results/annotation-threads-filtere-5c772-o-duplicate-top-level-posts-repeat1/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/annotation-threads-filtere-5c772-o-duplicate-top-level-posts-repeat1/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/annotation-threads-filtere-5c772-o-duplicate-top-level-posts-repeat1/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+[1A[2K[4/10] tests/browser/qc-round2.spec.ts:103:1 › QC the first comment cannot be submitted against a still-moving disclosure
+[1A[2K  4) tests/browser/qc-round2.spec.ts:103:1 › QC the first comment cannot be submitted against a still-moving disclosure 
+
+    [31mTest timeout of 30000ms exceeded.[39m
+
+    Error: locator.click: Test timeout of 30000ms exceeded.
+    Call log:
+    [2m  - waiting for locator('.thread-card').getByRole('button', { name: 'Post comment', exact: true })[22m
+    [2m    - locator resolved to <button disabled type="button" aria-busy="false" data-action="send" title="Post comment" aria-label="Post comment" class="quiet icon-control">…</button>[22m
+    [2m  - attempting click action[22m
+    [2m    2 × waiting for element to be visible, enabled and stable[22m
+    [2m      - element is not enabled[22m
+    [2m    - retrying click action[22m
+    [2m    - waiting 20ms[22m
+    [2m    2 × waiting for element to be visible, enabled and stable[22m
+    [2m      - element is not enabled[22m
+    [2m    - retrying click action[22m
+    [2m      - waiting 100ms[22m
+    [2m    56 × waiting for element to be visible, enabled and stable[22m
+    [2m       - element is not enabled[22m
+    [2m     - retrying click action[22m
+    [2m       - waiting 500ms[22m
+
+
+      109 |   expect(await card.locator('.thread-composer').evaluate(node=>!!node.closest('[inert]'))).toBeTruthy();release();
+      110 |   const text=card.getByRole('textbox',{name:'Write a comment',exact:true});await expect(text).toBeEditable();await text.fill('The first reply');
+    > 111 |   await card.getByRole('button',{name:'Post comment',exact:true}).click();await expect(card.locator('.thread-comment')).toHaveCount(1);await expect(text).toHaveValue('');
+          |                                                                   ^
+      112 | });
+      113 |
+        at /Users/mikkokotila/dev/Kanava-qc-20260921b/tests/browser/qc-round2.spec.ts:111:67
+
+    Error Context: test-results/qc-round2-QC-the-first-com-2796e-t-a-still-moving-disclosure-repeat1/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/qc-round2-QC-the-first-com-2796e-t-a-still-moving-disclosure-repeat1/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/qc-round2-QC-the-first-com-2796e-t-a-still-moving-disclosure-repeat1/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+[1A[2K[5/10] tests/browser/annotation-threads.spec.ts:71:1 › filtered notes search includes comments without turning them into duplicate top-level posts
+[1A[2K  5) tests/browser/annotation-threads.spec.ts:71:1 › filtered notes search includes comments without turning them into duplicate top-level posts 
+
+    [31mTest timeout of 30000ms exceeded.[39m
+
+    Error: locator.click: Test timeout of 30000ms exceeded.
+    Call log:
+    [2m  - waiting for locator('.thread-pane').locator('.thread-card').getByRole('button', { name: 'Post comment', exact: true })[22m
+    [2m    - locator resolved to <button disabled type="button" aria-busy="false" data-action="send" title="Post comment" aria-label="Post comment" class="quiet icon-control">…</button>[22m
+    [2m  - attempting click action[22m
+    [2m    2 × waiting for element to be visible, enabled and stable[22m
+    [2m      - element is not enabled[22m
+    [2m    - retrying click action[22m
+    [2m    - waiting 20ms[22m
+    [2m    2 × waiting for element to be visible, enabled and stable[22m
+    [2m      - element is not enabled[22m
+    [2m    - retrying click action[22m
+    [2m      - waiting 100ms[22m
+    [2m    55 × waiting for element to be visible, enabled and stable[22m
+    [2m       - element is not enabled[22m
+    [2m     - retrying click action[22m
+    [2m       - waiting 500ms[22m
+
+
+      71 | test('filtered notes search includes comments without turning them into duplicate top-level posts',async({page})=>{
+      72 |   await open(page);await pair(page);await post(page,'Original request.');const card=pane(page).locator('.thread-card');await card.getByRole('button',{name:'Comments',exact:true}).click();
+    > 73 |   await card.getByRole('textbox',{name:'Write a comment',exact:true}).fill('Distinctive reply phrase.');await card.getByRole('button',{name:'Post comment',exact:true}).click();await expect(card.locator('.thread-comment')).toHaveCount(1);
+         |                                                                                                                                                                         ^
+      74 |   await pane(page).getByRole('button',{name:'Filter notes',exact:true}).click();await pane(page).getByRole('searchbox',{name:'Search annotations',exact:true}).fill('distinctive');
+      75 |   await expect(pane(page).locator('.thread-card')).toHaveCount(1);await expect(pane(page).locator('.thread-card')).toContainText('Original request.');
+      76 | });
+        at /Users/mikkokotila/dev/Kanava-qc-20260921b/tests/browser/annotation-threads.spec.ts:73:169
+
+    Error Context: test-results/annotation-threads-filtere-5c772-o-duplicate-top-level-posts-repeat2/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/annotation-threads-filtere-5c772-o-duplicate-top-level-posts-repeat2/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/annotation-threads-filtere-5c772-o-duplicate-top-level-posts-repeat2/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+[1A[2K[6/10] tests/browser/qc-round2.spec.ts:103:1 › QC the first comment cannot be submitted against a still-moving disclosure
+[1A[2K  6) tests/browser/qc-round2.spec.ts:103:1 › QC the first comment cannot be submitted against a still-moving disclosure 
+
+    [31mTest timeout of 30000ms exceeded.[39m
+
+    Error: locator.click: Test timeout of 30000ms exceeded.
+    Call log:
+    [2m  - waiting for locator('.thread-card').getByRole('button', { name: 'Post comment', exact: true })[22m
+    [2m    - locator resolved to <button disabled type="button" aria-busy="false" data-action="send" title="Post comment" aria-label="Post comment" class="quiet icon-control">…</button>[22m
+    [2m  - attempting click action[22m
+    [2m    2 × waiting for element to be visible, enabled and stable[22m
+    [2m      - element is not enabled[22m
+    [2m    - retrying click action[22m
+    [2m    - waiting 20ms[22m
+    [2m    2 × waiting for element to be visible, enabled and stable[22m
+    [2m      - element is not enabled[22m
+    [2m    - retrying click action[22m
+    [2m      - waiting 100ms[22m
+    [2m    56 × waiting for element to be visible, enabled and stable[22m
+    [2m       - element is not enabled[22m
+    [2m     - retrying click action[22m
+    [2m       - waiting 500ms[22m
+
+
+      109 |   expect(await card.locator('.thread-composer').evaluate(node=>!!node.closest('[inert]'))).toBeTruthy();release();
+      110 |   const text=card.getByRole('textbox',{name:'Write a comment',exact:true});await expect(text).toBeEditable();await text.fill('The first reply');
+    > 111 |   await card.getByRole('button',{name:'Post comment',exact:true}).click();await expect(card.locator('.thread-comment')).toHaveCount(1);await expect(text).toHaveValue('');
+          |                                                                   ^
+      112 | });
+      113 |
+        at /Users/mikkokotila/dev/Kanava-qc-20260921b/tests/browser/qc-round2.spec.ts:111:67
+
+    Error Context: test-results/qc-round2-QC-the-first-com-2796e-t-a-still-moving-disclosure-repeat2/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/qc-round2-QC-the-first-com-2796e-t-a-still-moving-disclosure-repeat2/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/qc-round2-QC-the-first-com-2796e-t-a-still-moving-disclosure-repeat2/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+[1A[2K[7/10] tests/browser/annotation-threads.spec.ts:71:1 › filtered notes search includes comments without turning them into duplicate top-level posts
+[1A[2K  7) tests/browser/annotation-threads.spec.ts:71:1 › filtered notes search includes comments without turning them into duplicate top-level posts 
+
+    [31mTest timeout of 30000ms exceeded.[39m
+
+    Error: locator.click: Test timeout of 30000ms exceeded.
+    Call log:
+    [2m  - waiting for locator('.thread-pane').locator('.thread-card').getByRole('button', { name: 'Post comment', exact: true })[22m
+    [2m    - locator resolved to <button disabled type="button" aria-busy="false" data-action="send" title="Post comment" aria-label="Post comment" class="quiet icon-control">…</button>[22m
+    [2m  - attempting click action[22m
+    [2m    2 × waiting for element to be visible, enabled and stable[22m
+    [2m      - element is not enabled[22m
+    [2m    - retrying click action[22m
+    [2m    - waiting 20ms[22m
+    [2m    2 × waiting for element to be visible, enabled and stable[22m
+    [2m      - element is not enabled[22m
+    [2m    - retrying click action[22m
+    [2m      - waiting 100ms[22m
+    [2m    55 × waiting for element to be visible, enabled and stable[22m
+    [2m       - element is not enabled[22m
+    [2m     - retrying click action[22m
+    [2m       - waiting 500ms[22m
+
+
+      71 | test('filtered notes search includes comments without turning them into duplicate top-level posts',async({page})=>{
+      72 |   await open(page);await pair(page);await post(page,'Original request.');const card=pane(page).locator('.thread-card');await card.getByRole('button',{name:'Comments',exact:true}).click();
+    > 73 |   await card.getByRole('textbox',{name:'Write a comment',exact:true}).fill('Distinctive reply phrase.');await card.getByRole('button',{name:'Post comment',exact:true}).click();await expect(card.locator('.thread-comment')).toHaveCount(1);
+         |                                                                                                                                                                         ^
+      74 |   await pane(page).getByRole('button',{name:'Filter notes',exact:true}).click();await pane(page).getByRole('searchbox',{name:'Search annotations',exact:true}).fill('distinctive');
+      75 |   await expect(pane(page).locator('.thread-card')).toHaveCount(1);await expect(pane(page).locator('.thread-card')).toContainText('Original request.');
+      76 | });
+        at /Users/mikkokotila/dev/Kanava-qc-20260921b/tests/browser/annotation-threads.spec.ts:73:169
+
+    Error Context: test-results/annotation-threads-filtere-5c772-o-duplicate-top-level-posts-repeat3/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/annotation-threads-filtere-5c772-o-duplicate-top-level-posts-repeat3/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/annotation-threads-filtere-5c772-o-duplicate-top-level-posts-repeat3/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+[1A[2K[8/10] tests/browser/qc-round2.spec.ts:103:1 › QC the first comment cannot be submitted against a still-moving disclosure
+[1A[2K  8) tests/browser/qc-round2.spec.ts:103:1 › QC the first comment cannot be submitted against a still-moving disclosure 
+
+    Test was interrupted.
+
+    Error: locator.click: Test ended.
+    Call log:
+    [2m  - waiting for locator('.thread-card').getByRole('button', { name: 'Post comment', exact: true })[22m
+    [2m    - locator resolved to <button disabled type="button" aria-busy="false" data-action="send" title="Post comment" aria-label="Post comment" class="quiet icon-control">…</button>[22m
+    [2m  - attempting click action[22m
+    [2m    2 × waiting for element to be visible, enabled and stable[22m
+    [2m      - element is not enabled[22m
+    [2m    - retrying click action[22m
+    [2m    - waiting 20ms[22m
+    [2m    2 × waiting for element to be visible, enabled and stable[22m
+    [2m      - element is not enabled[22m
+    [2m    - retrying click action[22m
+    [2m      - waiting 100ms[22m
+    [2m    12 × waiting for element to be visible, enabled and stable[22m
+    [2m       - element is not enabled[22m
+    [2m     - retrying click action[22m
+    [2m       - waiting 500ms[22m
+
+
+      109 |   expect(await card.locator('.thread-composer').evaluate(node=>!!node.closest('[inert]'))).toBeTruthy();release();
+      110 |   const text=card.getByRole('textbox',{name:'Write a comment',exact:true});await expect(text).toBeEditable();await text.fill('The first reply');
+    > 111 |   await card.getByRole('button',{name:'Post comment',exact:true}).click();await expect(card.locator('.thread-comment')).toHaveCount(1);await expect(text).toHaveValue('');
+          |                                                                   ^
+      112 | });
+      113 |
+        at /Users/mikkokotila/dev/Kanava-qc-20260921b/tests/browser/qc-round2.spec.ts:111:67
+
+    attachment #1: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/qc-round2-QC-the-first-com-2796e-t-a-still-moving-disclosure-repeat3/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/qc-round2-QC-the-first-com-2796e-t-a-still-moving-disclosure-repeat3/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+[1A[2K  7 failed
+    tests/browser/annotation-threads.spec.ts:71:1 › filtered notes search includes comments without turning them into duplicate top-level posts 
+    tests/browser/annotation-threads.spec.ts:71:1 › filtered notes search includes comments without turning them into duplicate top-level posts 
+    tests/browser/annotation-threads.spec.ts:71:1 › filtered notes search includes comments without turning them into duplicate top-level posts 
+    tests/browser/annotation-threads.spec.ts:71:1 › filtered notes search includes comments without turning them into duplicate top-level posts 
+    tests/browser/qc-round2.spec.ts:103:1 › QC the first comment cannot be submitted against a still-moving disclosure 
+    tests/browser/qc-round2.spec.ts:103:1 › QC the first comment cannot be submitted against a still-moving disclosure 
+    tests/browser/qc-round2.spec.ts:103:1 › QC the first comment cannot be submitted against a still-moving disclosure 
+  1 interrupted
+    tests/browser/qc-round2.spec.ts:103:1 › QC the first comment cannot be submitted against a still-moving disclosure 
+  2 did not run

@@ -1,0 +1,9 @@
+
+Running 5 tests using 1 worker
+
+[1A[2K[1/5] tests/browser/policy-editing.spec.ts:59:1 › scope changes undo as one draft operation and become fixed when the collection is saved
+[1A[2K[2/5] tests/browser/policy-editing.spec.ts:59:1 › scope changes undo as one draft operation and become fixed when the collection is saved
+[1A[2K[3/5] tests/browser/policy-editing.spec.ts:59:1 › scope changes undo as one draft operation and become fixed when the collection is saved
+[1A[2K[4/5] tests/browser/policy-editing.spec.ts:59:1 › scope changes undo as one draft operation and become fixed when the collection is saved
+[1A[2K[5/5] tests/browser/policy-editing.spec.ts:59:1 › scope changes undo as one draft operation and become fixed when the collection is saved
+[1A[2K  5 passed (1.8m)

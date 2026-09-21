@@ -1,0 +1,27 @@
+{
+  "checked_at": "2026-09-21T14:08:18.958668+00:00",
+  "audit_passed": true,
+  "counts": {
+    "artifacts": 40957,
+    "records": 19091,
+    "heads": 292,
+    "drafts": 3
+  },
+  "snapshot_sha256": "a4acb2b7065aaf122898fbef869d572bc5a9f16fae73d5c56bf255d8e0f8280f",
+  "result": {
+    "objects": {},
+    "counts": {
+      "artifacts": 40957,
+      "records": 19091,
+      "entities": 780,
+      "events": 18272,
+      "drafts": 3,
+      "revisions": 292,
+      "segments": 146,
+      "settings": 447
+    },
+    "checkpoint": 19091,
+    "incomplete": [],
+    "library_id": "library_031664290c0a4446856b1f682b1f04b2"
+  }
+}

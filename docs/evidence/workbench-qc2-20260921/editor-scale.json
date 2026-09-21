@@ -1,0 +1,14 @@
+{
+  "fixture": {
+    "segments": 20000,
+    "source_scalars": 2039998,
+    "library_projects": 146
+  },
+  "machine": {
+    "cpu": "Apple M1 Max",
+    "platform": "darwin",
+    "memory_gb": 64
+  },
+  "warm_passage_navigation_ms": 373.0047080000222,
+  "mounted_rows": 20
+}

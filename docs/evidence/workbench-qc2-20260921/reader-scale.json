@@ -1,0 +1,30 @@
+{
+  "fixture": {
+    "segments": 20000,
+    "source_scalars": 2039998,
+    "library_projects": 321
+  },
+  "machine": {
+    "platform": "darwin",
+    "release": "25.6.0",
+    "cpu": "Apple M1 Max",
+    "memory_gb": 64
+  },
+  "conditions": "Warm local storage, bundled browser fonts and a fully rendered editor; acquisition and first load excluded. Navigation includes button interaction and animation-frame observation of the exact retained reader text.",
+  "warm_navigation_ms": 586.5022919999901,
+  "literal_search_ms": 106.27166700002272,
+  "typing_to_frame_ms": [
+    2.3999998569488525,
+    5.599999904632568,
+    7.400000095367432,
+    3.299999952316284,
+    6.799999952316284,
+    1.2000000476837158,
+    2.8999998569488525,
+    5.3999998569488525,
+    1.2000000476837158,
+    4.099999904632568
+  ],
+  "selection_to_frame_ms": 7.200000047683716,
+  "mounted_rows": 12
+}
