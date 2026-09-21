@@ -58,7 +58,7 @@ export class GlossaryPane {
     if(!this.collection){const placeholder=el('option','','Choose a glossary');placeholder.value='';menu.prepend(placeholder);}menu.value=this.collection;
     menu.onchange=()=>void(async()=>{
       const chosen=this.data.collections.find(c=>c.id===menu.value);if(!chosen)return;menu.disabled=true;this.changingCollection=true;
-      const controls=[...this.content.querySelectorAll<HTMLButtonElement|HTMLInputElement|HTMLTextAreaElement|HTMLSelectElement>('button,input,textarea,select')].filter(control=>control!==menu),disabled=controls.map(control=>control.disabled);controls.forEach(control=>control.disabled=true);
+      const controls=[...this.content.querySelectorAll<HTMLButtonElement|HTMLInputElement|HTMLTextAreaElement|HTMLSelectElement>('button,input,textarea,select')].filter(control=>control!==menu&&!control.closest('.glossary-search-row')),disabled=controls.map(control=>control.disabled);controls.forEach(control=>control.disabled=true);
       try{await flushPolicies();if(chosen.kind==='glossary'&&chosen.editable&&chosen.scope!=='edition'){
         const result=await api<{selected_id:string;selection_version:number}>(this.endpoint,'PUT',{expected_version:this.data.selection_version,collection_id:chosen.id});Object.assign(this.data,result);
       }if(!this.root.isConnected)return;this.collection=chosen.id;this.ticket++;this.render();}
