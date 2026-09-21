@@ -103,3 +103,31 @@ test('resizing two open panes keeps the focused Notes editor and its unfinished 
   await page.setViewportSize({width:740,height:1000});await expect(pane(page)).toHaveCount(0);await expect(note).toBeVisible();await expect(note).toHaveValue('Unfinished note stays here.');await expect(note).toBeFocused();
   await expect(pair(page).getByRole('button',{name:'Versions',exact:true})).toHaveAttribute('aria-expanded','false');
 });
+
+test('refresh during an older-page request keeps history paging usable',async({page})=>{
+  await setup(page);const eid=await page.getByLabel('Translation edition',{exact:true}).inputValue();
+  for(let n=0;n<23;n++){const response=await page.request.put(`/api/editions/${eid}/segments/1/draft`,{headers,data:{client_id:'fixture',operation_id:crypto.randomUUID(),expected_sequence:n,expected_parent_revision:1,text:'Checkpoint '+n}});expect(response.ok()).toBe(true);}
+  await open(page);let arrived!:()=>void,release!:()=>void;
+  const sent=new Promise<void>(resolve=>arrived=resolve),held=new Promise<void>(resolve=>release=resolve);
+  await page.route('**/versions?before=*',async route=>{const response=await route.fetch();arrived();await held;await route.fulfill({response});});
+  const more=pane(page).getByRole('button',{name:'Older versions',exact:true});
+  await more.click();await sent;await expect(more).toBeDisabled();
+  await pane(page).getByRole('button',{name:'Refresh versions',exact:true}).click();
+  await expect(pane(page)).not.toHaveAttribute('aria-busy','true');await expect(more).toBeEnabled();
+  release();await page.unroute('**/versions?before=*');await more.click();
+  await expect(pane(page).locator('.version-entry')).toHaveCount(24);
+  expect(new Set(await pane(page).locator('.version-entry').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('data-version')))).size).toBe(24);
+});
+
+test('a delayed history poll cannot advertise already-loaded versions as new',async({page})=>{
+  await setup(page);let arrived!:()=>void,release!:()=>void,first=true;
+  const sent=new Promise<void>(resolve=>arrived=resolve),held=new Promise<void>(resolve=>release=resolve);
+  await page.route('**/versions?limit=1',async route=>{if(!first)return route.continue();first=false;const response=await route.fetch();arrived();await held;await route.fulfill({response});});
+  await open(page);await sent;const eid=await page.getByLabel('Translation edition',{exact:true}).inputValue();
+  await page.request.put(`/api/editions/${eid}/segments/1/draft`,{headers,data:{client_id:'fixture',operation_id:crypto.randomUUID(),expected_sequence:0,expected_parent_revision:1,text:'Already refreshed wording.'}});
+  await pane(page).getByRole('button',{name:'Refresh versions',exact:true}).click();await expect(pane(page).locator('.version-entry')).toHaveCount(2);
+  await pane(page).locator('.version-entry').first().getByRole('button',{name:'Copy version text',exact:true}).focus();
+  const response=page.waitForResponse(r=>r.url().endsWith('/versions?limit=1'));release();await response;await page.waitForTimeout(250);
+  await expect(pane(page).locator('.version-fresh')).toBeHidden();
+  await expect(pane(page).locator('.version-entry').first().locator('.version-text')).toHaveText('Already refreshed wording.');
+});

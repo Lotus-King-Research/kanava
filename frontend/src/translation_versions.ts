@@ -75,12 +75,12 @@ export class TranslationVersionsPane {
     this.status.textContent=`${page.total} saved ${page.total===1?'version':'versions'} · autosaves included`;
   }
   async refresh(){
-    const ticket=++this.ticket;this.loading=true;this.root.setAttribute('aria-busy','true');
+    const ticket=++this.ticket;this.loading=true;this.more.disabled=true;this.root.setAttribute('aria-busy','true');
     try{const page=await api<Page>(this.endpoint);if(!this.alive||ticket!==this.ticket)return;
       this.clear();this.insert(page);this.before=page.next_before;this.more.hidden=this.before===null;this.fresh.hidden=true;this.scroll.scrollTop=0;
       if(!page.total)this.list.append(el('p','version-empty','No translation has been saved for this pair yet. Its first saved translation will appear here.'));
     }catch(error){if(this.alive&&ticket===this.ticket)this.status.textContent='Could not load versions. Use Refresh to retry.';throw error;}
-    finally{if(ticket===this.ticket){this.loading=false;this.root.removeAttribute('aria-busy');}}
+    finally{if(ticket===this.ticket){this.loading=false;this.more.disabled=false;this.root.removeAttribute('aria-busy');}}
   }
   private async loadOlder(){
     if(this.loading||this.before===null)return;const ticket=++this.ticket;this.loading=true;this.more.disabled=true;
@@ -90,8 +90,8 @@ export class TranslationVersionsPane {
   }
   private poll(){clearTimeout(this.timer);this.timer=window.setTimeout(async()=>{
     if(!this.alive||!this.root.isConnected||this.root.closest('[hidden]'))return;
-    try{if(!this.loading){const page=await api<Page>(this.endpoint+'?limit=1');if(!this.alive)return;
-      if(page.items[0]?.cursor!==this.latest&&page.total!==this.total){
+    try{if(!this.loading){const ticket=this.ticket;const page=await api<Page>(this.endpoint+'?limit=1');if(!this.alive)return;
+      if(ticket===this.ticket&&!this.loading&&page.items[0]?.cursor!==this.latest&&page.total!==this.total){
         const selection=getSelection();const selecting=!!selection&&!selection.isCollapsed&&!!selection.anchorNode&&this.root.contains(selection.anchorNode);
         if(this.scroll.scrollTop<4&&!this.list.contains(document.activeElement)&&!selecting&&!this.help.open&&![...this.items.values()].some(item=>item.comparison.open))await this.refresh();
         else{this.fresh.textContent=`${Math.max(1,page.total-this.total)} newer ${page.total-this.total===1?'version':'versions'} · show latest`;this.fresh.hidden=false;}
