@@ -4,9 +4,9 @@ import {selectView} from './view_helpers';
 
 test('reader keeps logical grouping, all layouts, saved position, and exact editing navigation', async ({page}) => {
   const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
-  const fixtureResponse = await page.request.post('/__test/appearance/project', {headers: {'X-Kanava-Client': 'reader'}});
+  const fixtureResponse = await page.request.post('/__test/appearance/project?unique=true', {headers: {'X-Kanava-Client': 'reader'}});
   const fixture = await fixtureResponse.json();
-  await page.goto('/'); await chooseProject(page, /Appearance acceptance fixture/);
+  await page.goto('/'); await chooseProject(page, new RegExp(fixture.project.title));
   const edition = await page.getByLabel('Translation edition', {exact: true}).inputValue();
   await page.getByRole('button', {name: 'Reader', exact: true}).click();
   await expect(page.locator('.reading-unit[data-segment="1"] .source-text')).toHaveText('ཆོས་ཀྱི་དབྱིངས།');
