@@ -14,7 +14,7 @@ interface Journal {body:string;assigned:Role;attempt?:Attempt;baseRevision?:numb
 export class ThreadComposer {
   readonly root=el('section','thread-composer');readonly text=el('textarea','thread-input');
   private status=el('span','thread-compose-status');private hint=el('p','thread-assignment-hint');
-  private assigned:Role='translator';private attempt?:Attempt;private busy=false;private composing=false;
+  private assigned:Role='translator';private attempt?:Attempt;private busy=false;private composing=false;private available=true;
   private reviewer=iconButton('reviewer','Assign to Reviewer',()=>this.assign('reviewer'));
   private translator=iconButton('translator','Assign to Translator · AI',()=>this.assign('translator'));
   private send:HTMLButtonElement;private editBase=0;private editOriginal='';
@@ -52,7 +52,7 @@ export class ThreadComposer {
     catch{this.status.textContent='Local recovery unavailable · keep this pane open';}
   }
   private sync(){
-    this.send.disabled=this.busy||this.composing||(!this.text.value.trim()&&!this.attempt);
+    this.send.disabled=!this.available||this.busy||this.composing||(!this.text.value.trim()&&!this.attempt);
     this.send.setAttribute('aria-busy',String(this.busy));
     this.reviewer.setAttribute('aria-pressed',String(this.assigned==='reviewer'));this.translator.setAttribute('aria-pressed',String(this.assigned==='translator'));
     this.reviewer.removeAttribute('title');this.translator.removeAttribute('title');
@@ -61,9 +61,10 @@ export class ThreadComposer {
     this.hint.hidden=!!this.parent||!!this.edit||this.assigned==='reviewer';
     this.hint.textContent=this.assigned==='unassigned'?'Unassigned · no automatic translator work.':'Translator starts automatically. Any changes are saved as an AI draft, never marked Ready.';
   }
+  setAvailable(value:boolean){this.available=value;this.text.disabled=!value;this.sync();}
   focus(){this.text.focus({preventScroll:true});}
   async submit(){
-    if(this.busy||this.composing||!this.text.value.trim()&&!this.attempt)return;
+    if(!this.available||this.busy||this.composing||!this.text.value.trim()&&!this.attempt)return;
     this.attempt??={op:operation(),id:this.edit?.annotation_id??operation(),body:this.text.value,assigned:this.assigned,revision:this.editBase};
     const sent=this.attempt;this.busy=true;this.retain();this.status.textContent='Posting…';this.sync();
     try{

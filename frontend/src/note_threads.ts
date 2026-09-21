@@ -19,7 +19,7 @@ class ThreadCard {
   private meta=el('div','thread-meta');private actions=el('div','thread-actions');private job=el('div','thread-job');private jobMotion=new PairDisclosure('thread-job-'+operation());
   private comments=new PairDisclosure('comments-'+operation());private messages=el('div','thread-messages');private compose=el('div');
   private commentsButton=iconButton('notes','Comments',()=>this.toggleComments());private messageRows=new Map<string,HTMLElement>();
-  private loading=0;private lastReplies=-1;private lastActivity='';private commentCursor=0;private hasMore=false;private draft?:ThreadComposer;private editing?:ThreadComposer;private busy=false;
+  private loading=0;private commentIntent=0;private lastReplies=-1;private lastActivity='';private commentCursor=0;private hasMore=false;private draft?:ThreadComposer;private editing?:ThreadComposer;private busy=false;
   note:ThreadNote;
   constructor(note:ThreadNote,private host:ThreadHost,private changed:()=>Promise<void>){
     this.note=note;this.root.dataset.note=note.annotation_id;this.commentsButton.setAttribute('aria-controls',this.comments.node.id);
@@ -96,7 +96,16 @@ class ThreadCard {
     await flushThreadInput();if(!this.root.isConnected)return;
     const open=!this.comments.open;if(!open&&this.comments.node.contains(document.activeElement))this.commentsButton.focus({preventScroll:true});this.commentsButton.setAttribute('aria-expanded',String(open));
     if(open&&!this.draft)await this.reply(this.note,false);
-    const moving=this.comments.set(open);if(open)await this.loadComments();await moving;if(open&&!this.note.reply_count)this.draft?.focus();
+    const intent=++this.commentIntent;if(open){this.compose.inert=true;this.draft?.setAvailable(false);}
+    const moving=this.comments.set(open);
+    try {if(open)await this.loadComments();}
+    finally {
+      await moving;await this.comments.settled();
+      if(intent===this.commentIntent&&this.root.isConnected&&open&&this.comments.open){
+        this.compose.inert=false;this.draft?.setAvailable(true);
+        if(!this.note.reply_count&&document.activeElement===this.commentsButton)this.draft?.focus();
+      }
+    }
   }
   private async reply(parent:Note,focus=true){
     await flushThreadInput();if(!this.root.isConnected)return;

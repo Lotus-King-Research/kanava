@@ -27,6 +27,13 @@ export class PairDisclosure {
     this.node.style.height = `${to}px`; this.node.hidden = !open;
     delete this.node.dataset.animating;
   }
+  async settled() {
+    while (this.animation) {
+      const current = this.animation;
+      try {await current.finished;} catch { /* Retargeted or reversed motion. */ }
+      if (current === this.animation) return;
+    }
+  }
   dispose() {this.epoch++; this.observer.disconnect(); this.animation?.cancel(); this.node.remove();}
 }
 

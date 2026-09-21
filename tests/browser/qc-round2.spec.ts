@@ -99,3 +99,14 @@ test('QC a duplicate acknowledgement cannot clear a later note after the origina
   expect(operations[0]).toBe(operations[1]);expect(operations[2]).not.toBe(operations[0]);const eid=await page.getByLabel('Translation edition',{exact:true}).inputValue();
   expect((await(await page.request.get(`/api/projects/${p.project.project_id}/threads?edition_id=${eid}`)).json()).total).toBe(2);
 });
+
+test('QC the first comment cannot be submitted against a still-moving disclosure',async({page})=>{
+  const p=await notes(page),eid=await page.getByLabel('Translation edition',{exact:true}).inputValue();
+  await page.request.post(`/api/projects/${p.project.project_id}/threads`,{headers,data:{operation_id:crypto.randomUUID(),note_id:crypto.randomUUID(),edition_id:eid,segment_id:1,body:'Discuss this passage',assigned_to:'reviewer'}});await pairNotes(page);
+  let release!:()=>void,arrived!:()=>void;const held=new Promise<void>(r=>release=r),sent=new Promise<void>(r=>arrived=r);let first=true;
+  await page.route('**/threads/*/comments?*',async route=>{if(!first)return route.continue();first=false;const response=await route.fetch();arrived();await held;await route.fulfill({response});});
+  const card=page.locator('.thread-card');await card.getByRole('button',{name:'Comments',exact:true}).click();await sent;
+  expect(await card.locator('.thread-composer').evaluate(node=>!!node.closest('[inert]'))).toBeTruthy();release();
+  const text=card.getByRole('textbox',{name:'Write a comment',exact:true});await expect(text).toBeEditable();await text.fill('The first reply');
+  await card.getByRole('button',{name:'Post comment',exact:true}).click();await expect(card.locator('.thread-comment')).toHaveCount(1);await expect(text).toHaveValue('');
+});
