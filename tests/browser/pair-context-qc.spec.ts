@@ -71,3 +71,18 @@ test('QC an older same-pair response cannot replace a newer alignment context',a
   const delayed=page.waitForResponse(r=>r.url().endsWith(`/segments/1`));release();await delayed;await page.waitForTimeout(250);
   await expect(page.locator('.token-banks')).toContainText('Current');await expect(page.locator('.inspector-body')).not.toContainText('Local edits need a refreshed mapping.');
 });
+
+test('QC simultaneous boundary and alignment loads retain both exact pair contexts',async({page})=>{
+  await setup(page);const eid=await page.getByLabel('Translation edition',{exact:true}).inputValue();
+  let firstArrived!:()=>void,secondArrived!:()=>void,releaseFirst!:()=>void,releaseSecond!:()=>void,calls=0;
+  const first=new Promise<void>(r=>firstArrived=r),second=new Promise<void>(r=>secondArrived=r),one=new Promise<void>(r=>releaseFirst=r),two=new Promise<void>(r=>releaseSecond=r);
+  await page.route(`**/editions/${eid}/segments/1`,async route=>{const n=++calls,response=await route.fetch();if(n===1){firstArrived();await one;}if(n===2){secondArrived();await two;}await route.fulfill({response});});
+  try {
+    await row(page).getByRole('button',{name:'Word boundaries',exact:true}).click();await first;
+    await row(page).getByRole('button',{name:'Alignment',exact:true}).click();await second;
+    const old=page.waitForResponse(r=>r.url().endsWith(`/editions/${eid}/segments/1`));releaseFirst();await old;await page.waitForTimeout(120);releaseSecond();
+    await expect(row(page).locator('.word-boundary-editor')).toBeVisible();await expect(page.locator('.token-banks')).toContainText('Tibetan');
+    await expect.poll(()=>row(page).locator('.pair-disclosure').evaluate(n=>Math.abs(n.getBoundingClientRect().height-n.firstElementChild!.getBoundingClientRect().height))).toBeLessThan(1);
+    await expect(row(page).getByRole('button',{name:'Word boundaries',exact:true})).toHaveAttribute('aria-expanded','true');await expect(row(page).getByRole('button',{name:'Alignment',exact:true})).toHaveAttribute('aria-expanded','true');
+  } finally {releaseFirst();releaseSecond();}
+});

@@ -598,8 +598,12 @@ class Workbench {
       const session = await this.editableSession(id, eid); await session.flush();
       if (session.conflicted) throw new Error('Resolve the translation draft before changing its word grouping.');
       if (this.boundary !== slot || !slot.wanted) return;
-      await this.activate(id); const state = this.activeState;
-      if (!state || this.boundary !== slot || !slot.wanted || this.edition?.translation_edition_id !== eid || this.active !== id) return;
+      await this.activate(id,false);
+      if(this.boundary!==slot||!slot.wanted||this.edition?.translation_edition_id!==eid)return;
+      // Boundary editing owns its snapshot independently of the currently
+      // focused inspector. A simultaneous Alignment load may supersede activation.
+      const state=await api<SegmentState>(`/editions/${eid}/segments/${id}`);
+      if (this.boundary !== slot || !slot.wanted || this.edition?.translation_edition_id !== eid) return;
       const row = this.scroll.querySelector<HTMLElement>(`[data-segment="${id}"]`), source = row?.querySelector<HTMLElement>('[data-side="source"]');
       if (!row || !source) return;
       slot.editor = wordBoundaries(source, state, `kanava-word-boundaries:${this.appearance.libraryId}:${eid}:${id}`, async (boundaries, reason) => {
