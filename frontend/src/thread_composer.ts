@@ -6,14 +6,14 @@ export interface ComposeHost {projectId:string;editionId:string;libraryId:string
 const composingInputs=new Set<HTMLElement>();
 export function threadComposing(){return composingInputs.size>0;}
 export async function flushThreadInput(){while(composingInputs.size)await new Promise<void>(resolve=>{const node=composingInputs.keys().next().value!;node.addEventListener('compositionend',()=>resolve(),{once:true});});}
-type Role='reviewer'|'translator';
+type Role='reviewer'|'translator'|'unassigned';
 interface Attempt {op:string;id:string;body:string;assigned:Role;revision:number}
 interface Journal {body:string;assigned:Role;attempt?:Attempt;baseRevision?:number;baseBody?:string}
 /** Submitted messages and newer typing never share a mutable request object. */
 export class ThreadComposer {
   readonly root=el('section','thread-composer');readonly text=el('textarea','thread-input');
   private status=el('span','thread-compose-status');private hint=el('p','thread-assignment-hint');
-  private assigned:Role='reviewer';private attempt?:Attempt;private busy=false;private composing=false;
+  private assigned:Role='translator';private attempt?:Attempt;private busy=false;private composing=false;
   private reviewer=iconButton('reviewer','Assign to Reviewer',()=>this.assign('reviewer'));
   private translator=iconButton('translator','Assign to Translator · AI',()=>this.assign('translator'));
   private send:HTMLButtonElement;private editBase=0;private editOriginal='';
@@ -25,7 +25,7 @@ export class ThreadComposer {
     this.text.rows=3;this.text.setAttribute('aria-label',edit?'Edit post':parent?'Write a comment':'Write an annotation');
     this.text.placeholder=parent?'Add to the conversation…':'What needs attention in this passage?';
     if(host.segmentId===null&&!parent)this.text.placeholder='Add a project-wide note…';
-    this.text.value=edit?.body??'';this.assigned=edit?.assigned_to??'reviewer';this.editBase=edit?.entity_version??0;this.editOriginal=edit?.body??'';
+    this.text.value=edit?.body??'';this.assigned=edit?(edit.assigned_to??'reviewer'):parent?'reviewer':'translator';this.editBase=edit?.entity_version??0;this.editOriginal=edit?.body??'';
     try{const saved=JSON.parse(localStorage.getItem(this.key)??'null') as Journal|null;if(saved){this.text.value=saved.body;this.assigned=saved.assigned;this.attempt=saved.attempt;this.editBase=saved.baseRevision??this.editBase;this.editOriginal=saved.baseBody??this.editOriginal;}}catch{this.status.textContent='The local recovery copy could not be read.';}
     const rail=el('div','thread-compose-rail'),roles=el('div','thread-role-group');roles.role='group';roles.setAttribute('aria-label','New annotation assignment');
     if(!parent&&!edit)roles.append(this.reviewer,this.translator);this.conflict.hidden=true;rail.append(roles,this.status,this.conflict,this.send);this.root.append(this.text,rail,this.hint);
@@ -37,17 +37,19 @@ export class ThreadComposer {
     if(this.attempt)this.status.textContent='Post unconfirmed · send again to reconcile';
     else if(this.text.value&&!edit)this.status.textContent='Recovered unsent draft';
   }
-  private assign(role:Role){this.assigned=role;this.retain();this.sync();}
+  private assign(role:Role){this.assigned=this.assigned===role?'unassigned':role;this.retain();this.sync();}
   private retain(){
-    try{if(this.text.value||this.attempt)localStorage.setItem(this.key,JSON.stringify({body:this.text.value,assigned:this.assigned,attempt:this.attempt,baseRevision:this.editBase,baseBody:this.editOriginal}));else localStorage.removeItem(this.key);}
+    try{if(this.text.value||this.attempt||!this.parent&&!this.edit&&this.assigned!=='translator')localStorage.setItem(this.key,JSON.stringify({body:this.text.value,assigned:this.assigned,attempt:this.attempt,baseRevision:this.editBase,baseBody:this.editOriginal}));else localStorage.removeItem(this.key);}
     catch{this.status.textContent='Local recovery unavailable · keep this pane open';}
   }
   private sync(){
     this.send.disabled=this.busy||this.composing||(!this.text.value.trim()&&!this.attempt);
     this.send.setAttribute('aria-busy',String(this.busy));
     this.reviewer.setAttribute('aria-pressed',String(this.assigned==='reviewer'));this.translator.setAttribute('aria-pressed',String(this.assigned==='translator'));
-    this.hint.hidden=!!this.parent||!!this.edit||this.assigned!=='translator';
-    this.hint.textContent='Translator starts automatically. Any changes are saved as an AI draft, never marked Ready.';
+    this.reviewer.dataset.tooltip=this.assigned==='reviewer'?'Unassign Reviewer':'Assign to Reviewer';
+    this.translator.dataset.tooltip=this.assigned==='translator'?'Unassign Translator · AI':'Assign to Translator · AI';
+    this.hint.hidden=!!this.parent||!!this.edit||this.assigned==='reviewer';
+    this.hint.textContent=this.assigned==='unassigned'?'Unassigned · no automatic translator work.':'Translator starts automatically. Any changes are saved as an AI draft, never marked Ready.';
   }
   focus(){this.text.focus({preventScroll:true});}
   async submit(){

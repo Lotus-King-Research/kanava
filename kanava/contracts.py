@@ -373,7 +373,7 @@ class AnnotationInput(Model):
     reattachment_reason: str = ""
     parent_annotation_id: Identity | None = None
     state: Literal["open", "resolved", "completed", "closed"] = "open"
-    assigned_to: Literal["reviewer", "translator"] = Field(default="reviewer", exclude_if=lambda v: v == "reviewer")
+    assigned_to: Literal["reviewer", "translator", "unassigned"] = Field(default="reviewer", exclude_if=lambda v: v == "reviewer")
     closure_reason: str = Field(default="", exclude_if=lambda v: not v)
 
 

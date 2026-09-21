@@ -37,7 +37,8 @@
         {
           "enum": [
             "reviewer",
-            "translator"
+            "translator",
+            "unassigned"
           ],
           "type": "string"
         },

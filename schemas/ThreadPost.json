@@ -53,10 +53,11 @@
       "type": "string"
     },
     "assigned_to": {
-      "default": "reviewer",
+      "default": "translator",
       "enum": [
         "reviewer",
-        "translator"
+        "translator",
+        "unassigned"
       ],
       "title": "Assigned To",
       "type": "string"

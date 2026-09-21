@@ -5,7 +5,7 @@ async function open(page:Page){const p=await(await page.request.post('/__test/al
 const row=(page:Page,id:number)=>page.locator(`.pair-row[data-segment="${id}"]`);
 const pane=(page:Page)=>page.locator('.thread-pane');
 async function pair(page:Page,id=1){await row(page,id).getByRole('button',{name:'Annotations',exact:true}).click();await expect(pane(page).locator('.thread-context')).toHaveText(`Passage ${String(id).padStart(2,'0')}`);}
-async function post(page:Page,body:string){await pane(page).getByRole('textbox',{name:'Write an annotation',exact:true}).fill(body);await pane(page).getByRole('button',{name:'Post annotation',exact:true}).click();await expect(pane(page).locator('.thread-card').filter({hasText:body})).toBeVisible();}
+async function post(page:Page,body:string){const reviewer=pane(page).locator(':scope > .thread-composer').getByRole('button',{name:'Assign to Reviewer',exact:true});if(await reviewer.getAttribute('aria-pressed')!=='true')await reviewer.click();await pane(page).getByRole('textbox',{name:'Write an annotation',exact:true}).fill(body);await pane(page).getByRole('button',{name:'Post annotation',exact:true}).click();await expect(pane(page).locator('.thread-card').filter({hasText:body})).toBeVisible();}
 
 test('pair annotations and project Notes are two views of the same threads',async({page})=>{
   await open(page);await pair(page);await post(page,'Clarify the first passage.');
@@ -54,7 +54,7 @@ test('lost post acknowledgement replays once and does not discard newer typing',
   const p=await open(page);await pair(page);const text=pane(page).getByRole('textbox',{name:'Write an annotation',exact:true});
   let first=true,release!:()=>void,arrived!:()=>void;const held=new Promise<void>(r=>release=r),sent=new Promise<void>(r=>arrived=r);const operations:string[]=[];
   await page.route('**/api/projects/*/threads',async route=>{if(route.request().method()!=='POST')return route.continue();operations.push(route.request().postDataJSON().operation_id);const response=await route.fetch();if(first){first=false;arrived();await held;await route.abort();}else await route.fulfill({response});});
-  await text.fill('First posted request.');await pane(page).getByRole('button',{name:'Post annotation',exact:true}).click();await sent;await text.fill('Newer typing remains.');release();
+  await pane(page).locator(':scope > .thread-composer').getByRole('button',{name:'Assign to Reviewer',exact:true}).click();await text.fill('First posted request.');await pane(page).getByRole('button',{name:'Post annotation',exact:true}).click();await sent;await text.fill('Newer typing remains.');release();
   await expect(pane(page).locator('.thread-compose-status').first()).toContainText('unconfirmed');await pane(page).getByRole('button',{name:'Post annotation',exact:true}).click();
   await expect(pane(page).locator('.thread-card')).toHaveCount(1);await expect(text).toHaveValue('Newer typing remains.');expect(operations).toHaveLength(2);expect(operations[0]).toBe(operations[1]);
   const values=await(await page.request.get(`/api/projects/${p.project.project_id}/annotations`)).json();expect(values.filter((n:{body:string})=>n.body==='First posted request.')).toHaveLength(1);

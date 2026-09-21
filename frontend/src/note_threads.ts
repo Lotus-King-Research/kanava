@@ -12,6 +12,7 @@ interface Page {entries:ThreadNote[];total:number;next_before:number|null}
 export interface ThreadHost extends Omit<ComposeHost,'posted'> {allNotes:()=>Promise<void>;navigate:(note:Note)=>Promise<void>;advanced:(root:HTMLElement)=>Promise<void>}
 const author=(note:Note)=>note.actor==='translator-ai'?'Translator · AI':'Reviewer';
 const stateOf=(note:Note)=>note.state==='resolved'?'completed':note.state;
+const assignment=(note:Note)=>note.assigned_to==='unassigned'?'Unassigned':note.assigned_to==='translator'?'Translator · AI':'Reviewer';
 
 class ThreadCard {
   readonly root=el('article','thread-card');private header=el('div','thread-post-header');private body=el('div','thread-post-body');
@@ -37,7 +38,7 @@ class ThreadCard {
       if(note.reference){const reference=el('details','thread-result');reference.append(el('summary','','Reference · '+(note.reference.title||'Retained source')),el('p','muted',[note.reference.author,note.reference.locator].filter(Boolean).join(' · ')),el('blockquote','thread-prose',note.reference.passage));this.body.append(reference);}
       if(note.variants.length){const variants=el('details','thread-result');variants.append(el('summary','','Variant readings'));for(const v of note.variants)variants.append(el('small','muted',v.witness+' · '+v.locator),el('p','thread-prose tibetan',v.reading));this.body.append(variants);}
     }
-    const status=stateOf(note);this.meta.replaceChildren(el('span','thread-state',status[0].toUpperCase()+status.slice(1)),el('span','muted',note.assigned_to==='translator'?'Translator · AI':'Reviewer'));
+    const status=stateOf(note);this.meta.replaceChildren(el('span','thread-state',status[0].toUpperCase()+status.slice(1)),el('span','muted thread-assignment',assignment(note)));
     if(status==='closed'&&note.closure_reason)this.meta.append(el('p','thread-closure',note.closure_reason));
     if(this.host.segmentId===null&&note.edition_name)this.meta.append(el('span','muted',note.edition_name));
     if(note.anchor_status==='unresolved')this.meta.append(el('small','muted','Attached to an earlier text selection'));
@@ -50,7 +51,7 @@ class ThreadCard {
     const focused=this.actions.contains(document.activeElement)?document.activeElement?.getAttribute('aria-label'):null;
     this.commentsButton.disabled=this.busy;
     const roles=el('div','thread-action-group');roles.role='group';roles.setAttribute('aria-label','Thread assignment');
-    for(const [role,label] of [['reviewer','Reviewer'],['translator','Translator · AI']] as const){const control=iconButton(role,'Assign to '+label,()=>this.change({assigned_to:role}));control.setAttribute('aria-pressed',String((this.note.assigned_to??'reviewer')===role));roles.append(control);}
+    for(const [role,label] of [['reviewer','Reviewer'],['translator','Translator · AI']] as const){const control=iconButton(role,'Assign to '+label,()=>this.change({assigned_to:(this.note.assigned_to??'reviewer')===role?'unassigned':role}));const active=(this.note.assigned_to??'reviewer')===role;control.setAttribute('aria-pressed',String(active));control.dataset.tooltip=active?'Unassign '+label:'Assign to '+label;roles.append(control);}
     const states=el('div','thread-action-group');states.role='group';states.setAttribute('aria-label','Thread status');
     for(const [value,icon,label] of [['open','open','Reopen annotation'],['completed','check','Complete annotation'],['closed','close','Close without completion']] as const){const control=iconButton(icon,label,()=>value==='closed'?this.closeReason():this.change({state:value}));control.setAttribute('aria-pressed',String(stateOf(this.note)===value));control.disabled=stateOf(this.note)===value;states.append(control);}
     this.actions.replaceChildren(roles,states,el('span','spacer'),iconButton('editor','Edit original post',()=>this.editPost()),iconButton('history','Post revision history',()=>this.history()),this.commentsButton);
@@ -67,7 +68,7 @@ class ThreadCard {
   private async history(){
     const modal=dialog('Post revision history'),list=el('div');modal.append(list);
     const load=async(before=0)=>{const page=await api<{entries:{entity_version:number;created_at:string;value:Note}[];next_before:number|null}>(`/projects/${this.host.projectId}/editorial/${this.note.annotation_id}/history?before=${before}`);if(!modal.isConnected)return;
-      for(const item of page.entries){const row=el('section','thread-card');row.append(el('small','muted',`Revision ${item.entity_version} · ${stateOf(item.value)} · ${item.value.assigned_to==='translator'?'Translator':'Reviewer'}`),el('p','thread-prose',item.value.body));if(item.value.closure_reason)row.append(el('p','muted',item.value.closure_reason));list.append(row);}
+      for(const item of page.entries){const row=el('section','thread-card');row.append(el('small','muted',`Revision ${item.entity_version} · ${stateOf(item.value)} · ${assignment(item.value)}`),el('p','thread-prose',item.value.body));if(item.value.closure_reason)row.append(el('p','muted',item.value.closure_reason));list.append(row);}
       if(page.next_before!==null){const more=button('Earlier revisions',async()=>{await load(page.next_before!);more.remove();},'quiet');list.append(more);}};await load();
   }
   private async closeReason(){
@@ -149,7 +150,7 @@ export class ThreadPane {
     this.search.type='search';this.search.setAttribute('aria-label','Search annotations');this.status.setAttribute('aria-label','Annotation status filter');this.scope.setAttribute('aria-label','Note scope');
     this.filters.content.append(this.search,this.status);if(this.host.segmentId===null)this.filters.content.append(this.scope);
     this.help.content.append(el('p','','Pair annotations are the same notes you see under project Notes, filtered to one passage and translation edition.'),
-      el('p','','Reviewer leaves the work for a person. Translator automatically reads the thread and may save changes to this pair as an AI draft. It never marks a passage Ready.'),
+      el('p','','Translator is selected by default for new annotations. Click either active assignment again to leave the thread Unassigned. Reviewer leaves the work for a person; Unassigned queues no AI work. Translator automatically reads the thread and may save changes to this pair as an AI draft. It never marks a passage Ready.'),
       el('p','','Open means action remains. Completed means the request was addressed. Closed means it was not completed; a reason is retained. Comments can reply to any post. Reopen a thread to request further translator work.'));
     this.summary.role='status';this.root.replaceChildren(top,this.help.node,this.filters.node,this.composer.root,this.summary,this.list,this.paging);
     const advancedToggle=button('References & advanced',async()=>{const open=!this.advanced.open;advancedToggle.setAttribute('aria-expanded',String(open));const moving=this.advanced.set(open);if(open&&!this.legacyLoaded){this.legacyLoaded=true;try{await this.host.advanced(this.advanced.content);}catch(error){this.legacyLoaded=false;throw error;}}await moving;},'quiet thread-advanced-toggle');

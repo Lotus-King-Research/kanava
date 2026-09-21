@@ -12,7 +12,7 @@ export interface NoteInput {
   translation_edition_id: string | null; revision: number | null; start: number | null; end: number | null;
   anchor_text: string; reference: Citation | null; reference_ids: string[]; tags: string[];
   lemma: string; original_marker: string; raw_apparatus: string; variants: Reading[];
-  parent_annotation_id: string | null; state: 'open' | 'resolved' | 'completed' | 'closed'; assigned_to?: 'reviewer' | 'translator'; closure_reason?: string; reattachment_reason: string;
+  parent_annotation_id: string | null; state: 'open' | 'resolved' | 'completed' | 'closed'; assigned_to?: 'reviewer' | 'translator' | 'unassigned'; closure_reason?: string; reattachment_reason: string;
 }
 export interface Note extends NoteInput {anchor_text_sha256: string | null; annotation_id: string; entity_version: number; anchor_status: string; updated_at: string; actor?: string}
 interface Resource {reference_id?: string; witness_id?: string; reference?: Citation; siglum?: string; description?: string; active: boolean; entity_version: number}

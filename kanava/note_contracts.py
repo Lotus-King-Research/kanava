@@ -13,7 +13,7 @@ class ThreadPost(Model):
     segment_id: Positive | None = None
     parent_id: Identity | None = None
     body: Annotated[str, Field(min_length=1, max_length=100000)]
-    assigned_to: Literal['reviewer', 'translator'] = 'reviewer'
+    assigned_to: Literal['reviewer', 'translator', 'unassigned'] = 'translator'
 
 
 class ThreadUpdate(Model):
@@ -21,7 +21,7 @@ class ThreadUpdate(Model):
     edition_id: Identity
     expected_revision: Positive
     body: Annotated[str, Field(min_length=1, max_length=100000)] | None = None
-    assigned_to: Literal['reviewer', 'translator'] | None = None
+    assigned_to: Literal['reviewer', 'translator', 'unassigned'] | None = None
     state: Literal['open', 'completed', 'closed'] | None = None
     reason: str = ''
 

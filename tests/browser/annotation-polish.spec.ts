@@ -63,5 +63,5 @@ test('opening an anchored note from another edition follows the same pair thread
   const {pid,eid,p}=await open(page);const other=p.editions.find((e:any)=>e.translation_edition_id!==eid).translation_edition_id;await create(page,pid,other,'Belongs to the other edition.');
   await page.getByRole('button',{name:'Notes',exact:true}).click();await expect(page.locator('.thread-card')).toHaveCount(1);
   await page.locator('.thread-card').getByRole('button',{name:'Passage 01',exact:true}).click();await expect(page.getByLabel('Translation edition',{exact:true})).toHaveValue(other);await expect(page.locator('.thread-context')).toHaveText('Passage 01');await expect(page.locator('.thread-card')).toContainText('Belongs to the other edition.');
-  await page.getByRole('textbox',{name:'Write an annotation',exact:true}).fill('Continue in the destination pair.');await page.getByRole('button',{name:'Post annotation',exact:true}).click();await expect(page.locator('.thread-card')).toHaveCount(2);
+  await page.locator('.thread-pane > .thread-composer').getByRole('button',{name:'Assign to Reviewer',exact:true}).click();await page.getByRole('textbox',{name:'Write an annotation',exact:true}).fill('Continue in the destination pair.');await page.getByRole('button',{name:'Post annotation',exact:true}).click();await expect(page.locator('.thread-card')).toHaveCount(2);
 });

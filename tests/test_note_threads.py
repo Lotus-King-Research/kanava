@@ -21,6 +21,7 @@ def notes(tmp_path):
 
 
 def post(s, pid, eid, body='Please clarify this wording.', **kw):
+    kw.setdefault('assigned_to', 'reviewer')
     return s.note_threads.post(pid, ThreadPost(operation_id=identity(), note_id=identity('note_'),
         edition_id=eid, body=body, **kw))
 

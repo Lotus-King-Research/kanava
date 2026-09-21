@@ -328,7 +328,8 @@
       "default": "reviewer",
       "enum": [
         "reviewer",
-        "translator"
+        "translator",
+        "unassigned"
       ],
       "title": "Assigned To",
       "type": "string"
