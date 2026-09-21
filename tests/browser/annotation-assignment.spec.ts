@@ -16,7 +16,7 @@ async function unassigned(root:Locator){const {ai,human}=roles(root);await expec
 test('new composer defaults to Translator and either assignment can toggle off',async({page})=>{
   const {pid,eid}=await open(page);const {ai,human}=roles(composer(page));
   await expect(ai).toHaveAttribute('aria-pressed','true');await expect(human).toHaveAttribute('aria-pressed','false');
-  await expect(ai).toHaveAttribute('data-tooltip','Unassign Translator · AI');
+  await expect(ai).toHaveAttribute('data-tooltip','Unassign Translator · AI');await ai.hover();await expect(page.getByRole('tooltip')).toHaveText('Unassign Translator · AI');
   await ai.click();await unassigned(composer(page));await expect(composer(page)).toContainText('Unassigned');
   await human.click();await expect(human).toHaveAttribute('aria-pressed','true');await expect(ai).toHaveAttribute('aria-pressed','false');
   await expect(human).toHaveAttribute('data-tooltip','Unassign Reviewer');await human.click();await unassigned(composer(page));
@@ -31,7 +31,7 @@ test('saved assignments are exclusive toggles and Unassigned cancels pending tra
   const {ai,human}=roles(card);await expect(human).toHaveAttribute('aria-pressed','true');
   await human.click();await expect(card).toHaveAttribute('data-assigned','unassigned');await unassigned(card);
   await ai.click();await expect(card).toHaveAttribute('data-assigned','translator');await expect(ai).toHaveAttribute('aria-pressed','true');await expect(human).toHaveAttribute('aria-pressed','false');
-  await expect(card.locator('.thread-job')).toContainText('queued');await ai.click();await expect(card).toHaveAttribute('data-assigned','unassigned');await unassigned(card);
+  await expect(card.locator('.thread-job')).toContainText('queued');await ai.hover();await expect(page.getByRole('tooltip')).toHaveText('Unassign Translator · AI');await ai.click();await expect(card).toHaveAttribute('data-assigned','unassigned');await unassigned(card);
   const data=await(await page.request.get(`/api/projects/${pid}/threads?edition_id=${eid}`)).json();expect(data.entries[0].task.state).toBe('cancelled');expect(data.entries[0].state).toBe('open');
   await card.getByRole('button',{name:'Post revision history',exact:true}).click();const history=page.getByRole('dialog',{name:'Post revision history',exact:true});
   await expect(history.locator('.thread-card')).toHaveCount(4);await expect(history.locator('.thread-card').first()).toContainText('Unassigned');

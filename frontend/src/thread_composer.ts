@@ -46,6 +46,7 @@ export class ThreadComposer {
     this.send.disabled=this.busy||this.composing||(!this.text.value.trim()&&!this.attempt);
     this.send.setAttribute('aria-busy',String(this.busy));
     this.reviewer.setAttribute('aria-pressed',String(this.assigned==='reviewer'));this.translator.setAttribute('aria-pressed',String(this.assigned==='translator'));
+    this.reviewer.removeAttribute('title');this.translator.removeAttribute('title');
     this.reviewer.dataset.tooltip=this.assigned==='reviewer'?'Unassign Reviewer':'Assign to Reviewer';
     this.translator.dataset.tooltip=this.assigned==='translator'?'Unassign Translator · AI':'Assign to Translator · AI';
     this.hint.hidden=!!this.parent||!!this.edit||this.assigned==='reviewer';
