@@ -193,15 +193,27 @@ class Cli:
 
     @staticmethod
     def stop(process: subprocess.Popen):
+        def signal_owned(sig):
+            if process.poll() is not None:
+                return
+            try:
+                os.killpg(process.pid, sig)
+            except ProcessLookupError:
+                return
+            except PermissionError:
+                # The group may have exited since poll, or group signalling may
+                # be restricted. Signal only our owned guardian in the latter
+                # case; it also shuts down its descendants. Real denial escapes.
+                if process.poll() is None:
+                    process.send_signal(sig)
+
         if process.poll() is not None:
             return
+        signal_owned(signal.SIGTERM)
         try:
-            os.killpg(process.pid, signal.SIGTERM)
             process.wait(timeout=3)
-        except ProcessLookupError:
-            return
         except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGKILL)
+            signal_owned(signal.SIGKILL)
             process.wait(timeout=3)
 
     def execute(self, request_id: str, operation: str, prompt: dict, output_model: type[BaseModel],
