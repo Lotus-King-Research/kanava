@@ -1,5 +1,5 @@
 import {api,ApiError,clientId,operation} from './client';
-import {gridDiff,overlayChanges,type GridRow,type GridPatch,type GridState} from './glossary_data';
+import {gridDiff,overlayChanges,equalCells,type GridRow,type GridPatch,type GridState} from './glossary_data';
 export interface GridAction {patches:GridPatch[];row:string;column:number;at:number;group?:string}
 interface Attempt {operation_id:string;client_id:string;language:string;patches:GridPatch[];generation:number;rows:GridRow[]}
 interface Journal {key:string;base:GridRow[];rows:GridRow[];generation:number;savedGeneration:number;attempt?:Attempt;undo:GridAction[];redo:GridAction[]}
@@ -23,8 +23,14 @@ export class GlossarySession {
     else this.undo.push({patches:structuredClone(patches),row,column,at,group});
     if(this.undo.length>100)this.undo.shift();this.redo=[];this.rows=overlayChanges(this.rows,patches);this.edited();}
   private edited(){this.generation++;this.error=null;void this.retain().catch(e=>{this.error=e;this.changed();});this.changed();clearTimeout(this.timer);this.timer=window.setTimeout(()=>void this.flush().catch(()=>{}),650);}
-  travel(redo=false){if(this.composing)return null;const action=(redo?this.redo:this.undo).pop();if(!action)return null;(redo?this.undo:this.redo).push(action);delete action.group;
-    const patches=redo?action.patches:action.patches.map(p=>({...p,before:p.after,after:p.before}));this.rows=overlayChanges(this.rows,patches);this.edited();return action;}
+  travel(redo=false){if(this.composing)return null;const from=redo?this.redo:this.undo,action=from.at(-1);if(!action)return null;
+    const patches=redo?action.patches:action.patches.map(p=>({...p,before:p.after,after:p.before}));
+    const rows=new Map(this.rows.map(row=>[row.entry_id,row.cells]));
+    for(const patch of patches){const current=rows.get(patch.entry_id);
+      const safe=patch.before===null?!current:patch.after===null?equalCells(current,patch.before):!!current&&patch.before.every((v,i)=>v===patch.after![i]||current[i]===v);
+      if(!safe)throw new Error('This glossary undo step changed elsewhere. Your current cells are kept; use an explicit edit or revision comparison instead.');
+    }
+    from.pop();(redo?this.undo:this.redo).push(action);delete action.group;this.rows=overlayChanges(this.rows,patches);this.edited();return action;}
   endComposition(){this.composing=false;this.waiters.splice(0).forEach(done=>done());}
   async flush():Promise<void>{
     clearTimeout(this.timer);if(this.composing)await new Promise<void>(resolve=>this.waiters.push(resolve));
@@ -36,7 +42,10 @@ export class GlossarySession {
       const {generation:_generation,rows:_rows,...body}=sent;
       const result=await api<GridState>(`/policies/${this.policyId}/table`,'PATCH',body,sent.operation_id);
       const later=gridDiff(sent.rows,this.rows);this.state=result;this.base=structuredClone(result.rows);this.rows=overlayChanges(result.rows,later);
-      this.savedGeneration=sent.generation;this.attempt=undefined;this.error=null;await this.retain();this.changed();
+      this.savedGeneration=sent.generation;
+      // Preserve the base actually edited, rather than silently accepting new same-cell values.
+      this.attempt=later.length?{operation_id:operation(),client_id:clientId,language:this.language,patches:later,generation:this.generation,rows:structuredClone(this.rows)}:undefined;
+      this.error=null;await this.retain();this.changed();
     }}catch(error){this.error=error;if(error instanceof ApiError&&error.status>=400&&error.status<500&&error.status!==409)this.attempt=undefined;await this.retain();throw error;}})();
     try{await this.flight;}finally{this.flight=undefined;this.changed();}
   }

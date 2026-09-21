@@ -11,6 +11,7 @@ from .contracts import (
     Mark,
     ModelRequest,
     PipelineRun,
+    Project,
 )
 from .errors import fail
 from .integrity import digest, json_bytes, strict_text
@@ -60,6 +61,9 @@ class NoteTasks:
 
     def enqueue(self, db, root, edition_id, explicit=False):
         edition = self.s.note_threads.edition(db, root['project_id'], root.get('translation_edition_id') or edition_id)
+        project, _ = self.r.entity(db, edition.project_id, Project, 'project')
+        if project.archived:
+            fail('PROJECT_ARCHIVED', 'Restore this project before assigning Translator.')
         if getattr(edition, 'archived', False):
             fail('EDITION_ARCHIVED', 'Restore this translation edition before assigning Translator.')
         if root.get('segment_id') and root['text_version_id'] != edition.text_version_id:
@@ -102,6 +106,11 @@ class NoteTasks:
     def process(self, pipeline, run, profile, preflight, payload):
         with self.r.connection() as db:
             request = self.r.load(db, payload['annotation_request_id'], ModelRequest, 'model_request')
+            project, _ = self.r.entity(db, request.project_id, Project, 'project')
+            edition = self.w.edition(db, payload['edition_ids'][0])
+            if project.archived or edition.archived:
+                fail('PROJECT_ARCHIVED' if project.archived else 'EDITION_ARCHIVED',
+                     'Translator is paused for an archived project or edition. Restore it before retrying.')
         run = pipeline._update(run, current_stage='annotation', current_segment=request.segment_id or 0, total_segments=1)
         pipeline._step(run, 'annotation:' + request.request_id, lambda: request, AnnotationResponse, profile, preflight,
             lambda response, execution: self.commit(request.request_id, response, execution, run.job_id, pipeline.guard(run.job_id)))
@@ -144,7 +153,8 @@ class NoteTasks:
             current = draft['text'] if draft else head['target_text'] if head else ''
             stale = (head['revision'] if head else 0, draft['sequence'] if draft else 0, current) != (base['revision'], base['draft_sequence'], base['text'])
             source = context['target_segment']['source_text'] if context['target_segment'] else context['whole_source']['source_text']
-            stale |= getattr(edition, 'archived', False)
+            project, _ = self.r.entity(db, request.project_id, Project, 'project')
+            stale |= project.archived or getattr(edition, 'archived', False)
             stale |= self.s.policies.fingerprint(context['policy'], source) != self.s.policies.fingerprint(self.s.policies.effective(db, edition), source)
             body, completed, updated = response.body, response.outcome == 'completed' and not stale, None
             changed = base['text']
@@ -152,7 +162,7 @@ class NoteTasks:
                 changed = changed[:edit.start] + edit.new_text + changed[edit.end:]
             execution_ref = self.r.reference(db, execution.attempt_id)
             if stale:
-                body = 'Not applied: the translation, glossary, or edition availability changed while I was working. Review this response and retry against the current text.\n\n' + body
+                body = 'Not applied: the translation, glossary, or project/edition availability changed while I was working. Review this response and retry against the current text.\n\n' + body
             elif edits and changed != current:
                 marks = [Mark.model_validate(m) for m in (draft['marks'] if draft else self.s.editor._retained_marks(db, head))]
                 adjusted = []

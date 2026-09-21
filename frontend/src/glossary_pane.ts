@@ -1,6 +1,7 @@
 import {api, ApiError, button, clientId, dialog, el, field, input, operation, report, select} from './client';
 import {iconButton} from './navigation_icons';
 import {PairDisclosure} from './surface_motion';
+import {bindFormRecovery,settleFormRecovery} from './form_recovery';
 import {dictionaryEntry} from './dictionaries';
 import {glossaryColumns, csvText} from './glossary_data';
 import {policyJournals, flushPolicies, beginPolicyComposition, endPolicyComposition} from './policy_drafts';
@@ -21,7 +22,7 @@ export class GlossaryPane {
   private content=el('div','glossary-content'); private help=el('section','glossary-help');
   private results=el('div','glossary-results'); private resultStatus=el('p','muted glossary-search-status');
   private legacyRoot=el('div','glossary-legacy'); private legacyPane:PolicyPane|null=null; private legacyFlight:Promise<PolicyPane>|null=null;
-  private advanced!:PairDisclosure; private quickBusy=false; private helpSequence=0; private helpScroll=0; private helpOpen=false;
+  private advanced!:PairDisclosure; private quickBusy=false; private changingCollection=false; private quickState:(()=>void)|null=null; private helpSequence=0; private helpScroll=0; private helpOpen=false;
   constructor(private root:HTMLElement,private projectId:string,private edition:Edition,private library:string,private actions:Actions) {}
   private get endpoint(){return `/projects/${this.projectId}/glossary`;}
   private get current(){return this.data.collections.find(c=>c.id===this.collection);}
@@ -56,12 +57,12 @@ export class GlossaryPane {
     }
     if(!this.collection){const placeholder=el('option','','Choose a glossary');placeholder.value='';menu.prepend(placeholder);}menu.value=this.collection;
     menu.onchange=()=>void(async()=>{
-      const chosen=this.data.collections.find(c=>c.id===menu.value);if(!chosen)return;menu.disabled=true;
-      const controls=[...manage.querySelectorAll<HTMLButtonElement>('button')],disabled=controls.map(control=>control.disabled);controls.forEach(control=>control.disabled=true);
+      const chosen=this.data.collections.find(c=>c.id===menu.value);if(!chosen)return;menu.disabled=true;this.changingCollection=true;
+      const controls=[...this.content.querySelectorAll<HTMLButtonElement|HTMLInputElement|HTMLTextAreaElement|HTMLSelectElement>('button,input,textarea,select')].filter(control=>control!==menu),disabled=controls.map(control=>control.disabled);controls.forEach(control=>control.disabled=true);
       try{await flushPolicies();if(chosen.kind==='glossary'&&chosen.editable&&chosen.scope!=='edition'){
         const result=await api<{selected_id:string;selection_version:number}>(this.endpoint,'PUT',{expected_version:this.data.selection_version,collection_id:chosen.id});Object.assign(this.data,result);
       }if(!this.root.isConnected)return;this.collection=chosen.id;this.ticket++;this.render();}
-      catch(error){menu.value=this.collection;report(error);}finally{menu.disabled=false;controls.forEach((control,index)=>control.disabled=disabled[index]);}
+      catch(error){menu.value=this.collection;report(error);}finally{this.changingCollection=false;menu.disabled=false;controls.forEach((control,index)=>control.disabled=disabled[index]);this.quickState?.();}
     })();
     manage.append(menu);
     const current=this.current;
@@ -83,7 +84,7 @@ export class GlossaryPane {
       references.append(iconButton('research','Manage Padma reference collections',this.actions.dictionaries));
       manage.append(references,el('p','muted glossary-reference-note',`Your project still uses ${this.data.collections.find(c=>c.id===this.data.selected_id)?.name??'no glossary'}. Reference definitions are not enforced; copy a word into your glossary to use a chosen rendering.`));
     }
-    this.content.append(manage);
+    this.quickState=null;this.content.append(manage);
     if(current?.kind==='glossary'&&current.editable)this.quickEntry();
     this.searchSection();this.advancedSection();
     if(current)void this.search().catch(report);
@@ -95,7 +96,13 @@ export class GlossaryPane {
     const controls:(HTMLInputElement|HTMLTextAreaElement)[]=[];let composing=false;
     const retain=()=>{try{localStorage.setItem(key,JSON.stringify(quick));}catch{note.textContent='This word cannot be kept in browser recovery. Add it before leaving.';}};
     const add=iconButton('plus','Add word',()=>submit());add.classList.add('glossary-add-word');
-    const state=()=>{add.disabled=this.quickBusy||composing||!quick.attempt&&(!quick.cells[0].trim()||!quick.cells[1].trim());};
+    const state=()=>{add.disabled=this.quickBusy||this.changingCollection||composing||!quick.attempt&&(!quick.cells[0].trim()||!quick.cells[1].trim());};this.quickState=state;
+    bindFormRecovery<Quick>(form,key,({value,message})=>{
+      quick=structuredClone(value);
+      if(composing)quick.cells=controls.map(c=>c.value);
+      else controls.forEach((c,i)=>{if(c.value!==quick.cells[i])c.value=quick.cells[i];});
+      note.textContent=message;state();
+    });
     for(let i=0;i<8;i++){
       const control=i<2?input(quick.cells[i],i===0?'བོད་ཡིག':'English rendering'):el('textarea');control.value=quick.cells[i];controls.push(control);
       if(i===0){control.classList.add('tibetan');control.lang='bo';}control.setAttribute('aria-label',glossaryColumns[i]);
@@ -107,16 +114,17 @@ export class GlossaryPane {
     const extra=el('div','glossary-extra-fields');for(let i=2;i<8;i++)extra.append(field(glossaryColumns[i],controls[i]));
     const details=this.disclosure('More word details',extra);form.append(fields,details.box,note);section.append(form);this.content.append(section);
     const submit=async()=>{
-      if(this.quickBusy||composing||!quick.attempt&&(!quick.cells[0].trim()||!quick.cells[1].trim()))return;
+      if(this.quickBusy||this.changingCollection||composing||!quick.attempt&&(!quick.cells[0].trim()||!quick.cells[1].trim()))return;
       this.quickBusy=true;state();note.textContent='Adding word…';
       quick.attempt??={operation_id:operation(),client_id:clientId,language:'en',patches:[{entry_id:operation(),before:null,after:[...quick.cells],after_id:null}]};retain();
       const attempted=quick.attempt;
       try{const result=await api<{rows:unknown[]}>(`/policies/${collection}/table`,'PATCH',attempted,attempted.operation_id);
-        if(JSON.stringify(quick.cells)===JSON.stringify(attempted.patches[0].after)){quick.cells=Array(8).fill('');controls.forEach(c=>c.value='');}
-        delete quick.attempt;retain();note.textContent='Word added · saved';if(this.current?.id===collection){this.current.count=result.rows.length;const line=this.content.querySelector('.glossary-collection-state');if(line)line.textContent='In use for this project · '+result.rows.length+(result.rows.length===1?' word':' words');}
-        if(this.root.isConnected){controls[0].focus({preventScroll:true});await this.search();}
-      }catch(error){if(error instanceof ApiError&&error.status>=400&&error.status<500&&![408,409,429].includes(error.status)){delete quick.attempt;retain();note.textContent='Word not added. Check the fields and try again.';}else note.textContent='Not confirmed yet. Retry Add word; the same addition will not be duplicated.';report(error);}
-      finally{this.quickBusy=false;state();}
+        settleFormRecovery<Quick>(key,q=>q.attempt?.operation_id===attempted.operation_id,q=>{
+          const next=structuredClone(q);if(JSON.stringify(next.cells)===JSON.stringify(attempted.patches[0].after))next.cells=Array(8).fill('');delete next.attempt;return next;
+        },'Word added · saved');if(this.current?.id===collection){this.current.count=result.rows.length;const line=this.content.querySelector('.glossary-collection-state');if(line)line.textContent='In use for this project · '+result.rows.length+(result.rows.length===1?' word':' words');}
+        if(form.isConnected){controls[0].focus({preventScroll:true});await this.search();}
+      }catch(error){if(error instanceof ApiError&&error.status>=400&&error.status<500&&![408,409,429].includes(error.status)){settleFormRecovery<Quick>(key,q=>q.attempt?.operation_id===attempted.operation_id,q=>{const next=structuredClone(q);delete next.attempt;return next;},'Word not added. Check the fields and try again.');}else note.textContent='Not confirmed yet. Retry Add word; the same addition will not be duplicated.';report(error);}
+      finally{this.quickBusy=false;state();this.quickState?.();}
     };
     form.onsubmit=event=>{event.preventDefault();void submit();};form.onkeydown=event=>{if(event.key==='Enter'&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!(event.target instanceof HTMLTextAreaElement)){event.preventDefault();if(!event.isComposing&&!composing){if(event.target===controls[0]&&!quick.cells[1].trim())controls[1].focus();else void submit();}}};
     if(quick.attempt)note.textContent='An earlier addition needs confirmation. Retry Add word.';state();

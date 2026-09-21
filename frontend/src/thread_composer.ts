@@ -1,5 +1,6 @@
 import {api,ApiError,button,clientId,dialog,el,operation} from './client';
 import {iconButton} from './navigation_icons';
+import {bindFormRecovery,settleFormRecovery} from './form_recovery';
 import type {Note} from './editorial';
 
 export interface ComposeHost {projectId:string;editionId:string;libraryId:string;segmentId:number|null;prepare?:()=>Promise<void>;posted:()=>Promise<void>}
@@ -33,6 +34,14 @@ export class ThreadComposer {
     this.text.addEventListener('compositionend',()=>{this.composing=false;composingInputs.delete(this.text);this.retain();this.sync();});
     this.text.addEventListener('input',event=>{if(!(event as InputEvent).isComposing&&!this.composing){if(this.status.textContent!=='Draft kept on this device')this.status.textContent='Draft kept on this device';this.retain();}this.sync();});
     this.root.addEventListener('keydown',event=>{if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)&&!event.altKey&&!event.repeat&&!event.isComposing&&!this.composing){event.preventDefault();event.stopPropagation();void this.submit();}});
+    bindFormRecovery<Journal>(this.root,this.key,({value,message,saved})=>{
+      if(!this.composing&&this.text.value!==value.body)this.text.value=value.body;
+      this.assigned=value.assigned;this.attempt=value.attempt;this.editBase=value.baseRevision??this.editBase;this.editOriginal=value.baseBody??this.editOriginal;
+      const post=saved as Note|undefined;if(this.edit&&post)this.edit=post;
+      this.status.textContent=post&&this.text.value&&(this.edit?this.text.value!==post.body:true)?'Posted · newer typing kept':message;
+      this.conflict.hidden=!(this.edit&&!post&&message.startsWith('This post changed elsewhere'));this.sync();
+      if(this.edit&&post&&!this.composing&&this.text.value===post.body){localStorage.removeItem(this.key);this.root.dispatchEvent(new CustomEvent('thread:edited',{detail:post}));}
+    });
     this.status.role='status';this.sync();
     if(this.attempt)this.status.textContent='Post unconfirmed · send again to reconcile';
     else if(this.text.value&&!edit)this.status.textContent='Recovered unsent draft';
@@ -64,18 +73,20 @@ export class ThreadComposer {
       if(this.edit)saved=await api<Note>(path+'/'+sent.id,'PATCH',{operation_id:sent.op,edition_id:this.host.editionId,expected_revision:sent.revision,body:sent.body});
       else saved=await api<Note>(path,'POST',{operation_id:sent.op,note_id:sent.id,edition_id:this.host.editionId,
         segment_id:this.host.segmentId,parent_id:this.parent?.annotation_id??null,body:sent.body,assigned_to:sent.assigned});
-      const unchanged=this.text.value===sent.body&&this.assigned===sent.assigned;
-      this.attempt=undefined;
-      if(this.edit){this.edit=saved;this.editBase=saved.entity_version;this.editOriginal=saved.body;if(unchanged)this.root.dispatchEvent(new CustomEvent('thread:edited',{detail:saved}));}
-      else if(unchanged)this.text.value='';
-      this.status.textContent=unchanged?'Posted':'Posted · newer typing kept';this.retain();if(this.edit&&unchanged)localStorage.removeItem(this.key);this.conflict.hidden=true;
+      settleFormRecovery<Journal>(this.key,j=>j.attempt?.op===sent.op,j=>{
+        const next=structuredClone(j);delete next.attempt;
+        if(this.edit){next.baseRevision=saved.entity_version;next.baseBody=saved.body;}
+        else if(next.body===sent.body&&next.assigned===sent.assigned)next.body='';
+        return next;
+      },'Posted',saved);
       document.dispatchEvent(new Event('kanava:notes-changed'));
       await this.host.posted();
-      if(unchanged&&!this.edit&&this.root.isConnected)this.focus();
+      if(!this.text.value&&!this.edit&&this.root.isConnected)this.focus();
     }catch(error){
       this.conflict.hidden=!(this.edit&&error instanceof ApiError&&error.status===409);
-      if(error instanceof ApiError&&error.status>=400&&error.status<500){this.attempt=undefined;this.retain();}
-      this.status.textContent=error instanceof ApiError&&error.status===409?'This post changed elsewhere. Your draft is kept; reopen the post to compare.':error instanceof ApiError?error.message:'Post unconfirmed · send again to reconcile; your draft is kept';
+      const message=error instanceof ApiError&&error.status===409?'This post changed elsewhere. Your draft is kept; reopen the post to compare.':error instanceof ApiError?error.message:'Post unconfirmed · send again to reconcile; your draft is kept';
+      if(error instanceof ApiError&&error.status>=400&&error.status<500&&![408,429].includes(error.status))settleFormRecovery<Journal>(this.key,j=>j.attempt?.op===sent.op,j=>{const next=structuredClone(j);delete next.attempt;return next;},message);
+      this.status.textContent=message;
     }finally{this.busy=false;this.sync();}
   }
   private async compare(){

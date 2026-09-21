@@ -76,7 +76,7 @@ export class GlossaryTable {
     const y=index*this.rowHeight;if(y<this.scroll.scrollTop||y+this.rowHeight>this.scroll.scrollTop+this.scroll.clientHeight-56)this.scroll.scrollTop=Math.max(0,y-80);this.render();
     const target=this.mounted.get(id)?.querySelectorAll('textarea')[column];target?.focus({preventScroll:true});target?.setSelectionRange(0,0);if(target){const box=target.getBoundingClientRect(),view=this.scroll.getBoundingClientRect();if(box.left<view.left)this.scroll.scrollLeft-=view.left-box.left;else if(box.right>view.right-16)this.scroll.scrollLeft+=box.right-view.right+16;}
   }
-  private travel(redo=false){const action=this.session.travel(redo);if(action){this.render();this.focus(action.row,action.column);}}
+  private travel(redo=false){try{const action=this.session.travel(redo);if(action){this.render();this.focus(action.row,action.column);}}catch(error){report(error);}}
   private key(event:KeyboardEvent){
     if(event.isComposing||this.session.composing)return;
     if((event.metaKey||event.ctrlKey)&&['z','y','s'].includes(event.key.toLowerCase())){event.preventDefault();event.stopPropagation();if(event.key.toLowerCase()==='s')void this.flush().catch(report);else this.travel(event.key.toLowerCase()==='y'||event.shiftKey);return;}
