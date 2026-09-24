@@ -1,4 +1,5 @@
 import {el} from './client';
+import {motion} from './motion';
 
 /** Delayed, accessible labels for icon-only controls. */
 export function installTooltips() {
@@ -33,7 +34,7 @@ export function installTooltips() {
       if (!text) return;
       tip.textContent = text;
       tip.showPopover();
-      tip.animate({opacity:[0,1],transform:['translateY(2px)','translateY(0)']},{duration:matchMedia('(prefers-reduced-motion: reduce)').matches?0:120,easing:'ease-out'});
+      tip.animate({opacity:[0,1],transform:['translateY(2px)','translateY(0)']},motion('fast'));
       const rect = node.getBoundingClientRect();
       tip.style.left = Math.max(8, Math.min(rect.left + rect.width / 2 - tip.offsetWidth / 2, innerWidth - tip.offsetWidth - 8)) + 'px';
       tip.style.top = (rect.bottom + 8 + tip.offsetHeight < innerHeight ? rect.bottom + 8 : rect.top - tip.offsetHeight - 8) + 'px';

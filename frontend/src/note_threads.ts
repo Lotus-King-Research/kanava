@@ -1,9 +1,10 @@
 import {api,button,dialog,el,input,operation,report,select} from './client';
+import {motion} from './motion';
+import {timestamp} from './dates';
 import {iconButton} from './navigation_icons';
 import {PairDisclosure} from './surface_motion';
 import {ThreadComposer,flushThreadInput,type ComposeHost} from './thread_composer';
 import type {Note} from './editorial';
-import './note-threads.css';
 
 interface Task {id:string;state:string;error:{code:string;message:string}|null;updated_at:string}
 export interface ThreadNote extends Note {reply_count:number;task:Task|null;activity?:string;created_at?:string;edition_name?:string;depth?:number;cursor?:number;
@@ -30,7 +31,7 @@ class ThreadCard {
     if(!force&&JSON.stringify(this.note)===JSON.stringify(note))return;const previous=this.note;this.note=note;
     const bodyKey=(value:ThreadNote)=>JSON.stringify([value.body,value.anchor_text,value.anchor_side,value.raw_apparatus,value.reference,value.variants]);
     this.root.dataset.state=stateOf(note);this.root.dataset.assigned=note.assigned_to??'reviewer';
-    const time=el('time','muted',new Date(note.created_at??note.updated_at).toLocaleString(undefined,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}));time.dateTime=note.created_at??note.updated_at;
+    const time=timestamp(note.created_at??note.updated_at,'muted');
     this.header.replaceChildren(el('span','thread-author',author(note)),time);
     if(note.segment_id){const jump=button(`Passage ${String(note.segment_id).padStart(2,'0')}`,()=>this.host.navigate(note),'quiet thread-scope');jump.title=note.edition_name??'Open the attached pair';this.header.append(jump);}
     else this.header.append(el('span','thread-scope muted','Project'));
@@ -127,7 +128,7 @@ class ThreadCard {
       let row=this.messageRows.get(note.annotation_id);if(row?.dataset.version===String(note.entity_version))continue;
       if(!row){row=el('article','thread-comment');row.dataset.comment=note.annotation_id;this.messageRows.set(note.annotation_id,row);this.messages.append(row);}
       row.dataset.version=String(note.entity_version);row.style.setProperty('--thread-depth',String(Math.min(2,(note.depth??1)-1)));
-      const heading=el('div','thread-comment-header');heading.append(el('span','thread-author',author(note)),el('time','muted',new Date(note.created_at??note.updated_at).toLocaleString(undefined,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})),iconButton('reply','Reply to comment',()=>this.reply(note)));
+      const heading=el('div','thread-comment-header');heading.append(el('span','thread-author',author(note)),timestamp(note.created_at??note.updated_at,'muted'),iconButton('reply','Reply to comment',()=>this.reply(note)));
       row.replaceChildren(heading,el('p','thread-prose',note.body));
       if(note.parent_annotation_id&&note.parent_annotation_id!==this.note.annotation_id){const parent=this.messageRows.get(note.parent_annotation_id);if(parent){const excerpt=parent.querySelector('.thread-prose')?.textContent??'';const context=button('↳ '+excerpt.slice(0,90)+(excerpt.length>90?'…':''),()=>{parent.scrollIntoView({block:'nearest',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});},'quiet thread-parent-context');context.setAttribute('aria-label','Show parent comment');row.insertBefore(context,row.lastChild);}}
       if(note.translator_result){const r=note.translator_result,result=el('details','thread-result');result.append(el('summary','',r.applied?'AI draft change · inspect':r.stale?'Not applied · inspect response':'Translator response'));
@@ -188,7 +189,7 @@ export class ThreadPane {
         for(const [id,card] of this.cards)if(!keep.has(id)&&!( !reset&&card.root.contains(document.activeElement))){card.dispose();this.cards.delete(id);}
       }
       for(const note of entries){let card=this.cards.get(note.annotation_id);
-        if(!card){card=new ThreadCard(note,this.host,()=>this.load(0,false));this.cards.set(note.annotation_id,card);this.list.append(card.root);if(!matchMedia('(prefers-reduced-motion: reduce)').matches)card.root.animate({opacity:[0,1],transform:['translateY(3px)','translateY(0)']},{duration:160,easing:'ease-out'});}else card.update(note);
+        if(!card){card=new ThreadCard(note,this.host,()=>this.load(0,false));this.cards.set(note.annotation_id,card);this.list.append(card.root);card.root.animate({opacity:[0,1],transform:['translateY(3px)','translateY(0)']},motion('fast'));}else card.update(note);
       }
       // Reorder only when necessary: untouched reply composers keep native focus.
       if(!before){let previous:HTMLElement|null=null;for(const note of entries){const node=this.cards.get(note.annotation_id)!.root;

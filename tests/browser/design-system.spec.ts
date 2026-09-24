@@ -1,0 +1,174 @@
+import {test,expect,type Page} from '@playwright/test';
+import {readFileSync,readdirSync} from 'node:fs';
+import stylelint from 'stylelint';
+import {chooseProject,menuCommand} from './navigation_helpers';
+
+// Stage 1 of the interface roadmap: one design system. These checks keep the system from
+// drifting back: text sizes on one scale, spacing on the 4 px grid, chrome rules that meet,
+// and appearance parameters that reach every control.
+const headers={'X-Kanava-Client':'design-system-tests'};
+async function open(page:Page){
+  const p=await(await page.request.post('/__test/search/uncertain',{headers})).json();
+  await page.goto('/');await chooseProject(page,new RegExp(p.project.title));
+  await expect(page.getByRole('textbox',{name:'Translation passage 1',exact:true})).toBeVisible();return p;
+}
+const settle=(page:Page)=>page.waitForFunction(()=>document.getAnimations().every(a=>a.playState!=='running'));
+async function pane(page:Page,panel:string,show:()=>Promise<void>){
+  await show();await expect(page.locator(`.inspector[data-panel="${panel}"]`)).toBeVisible();await expect(page.locator('.inspector-shell:has(> #passage-inspector)')).toHaveAttribute('data-open','true');await settle(page);
+}
+async function dialogOf(page:Page,show:()=>Promise<void>){await show();await expect(page.locator('dialog[open]')).toBeVisible();await settle(page);}
+async function dismiss(page:Page){await page.keyboard.press('Escape');await expect(page.locator('dialog[open]')).toHaveCount(0);await settle(page);}
+
+/** Every rendered font size is one of the six interface steps or a registry text size, in whole pixels. */
+function typeAudit(){
+  const probe=(value:string)=>{const node=document.createElement('span');node.style.fontSize=value;document.body.append(node);const size=parseFloat(getComputedStyle(node).fontSize);node.remove();return size;};
+  const ui=['--text-xs','--text-sm','--text-md','--text-lg','--display-sm','--display-lg'].map(name=>probe(`var(${name})`));
+  const content=['--bo-size','--target-size','--phonetic-size','--research-size','--note-size'].map(name=>probe(`var(${name})`));
+  const found=new Set<number>(),problems:string[]=[];
+  for(const node of document.querySelectorAll<HTMLElement>('body *')){
+    if(node.closest('svg')||node.closest('[hidden]'))continue;
+    const control=node.matches('input,select,textarea,button');
+    if(!control&&![...node.childNodes].some(child=>child.nodeType===Node.TEXT_NODE&&child.textContent!.trim()))continue;
+    const box=node.getBoundingClientRect(),style=getComputedStyle(node);
+    if(!box.width||!box.height||style.visibility!=='visible')continue;
+    const size=parseFloat(style.fontSize),passage=!!node.closest('.source-text,.target-text,.phonetics');
+    if(!Number.isInteger(size))problems.push(`${size}px fractional: ${node.className||node.tagName}`);
+    else if(!passage&&!ui.includes(size)&&!content.includes(size))problems.push(`${size}px off the scale: ${node.className||node.tagName} “${(node.textContent??'').trim().slice(0,30)}”`);
+    if(!passage&&ui.includes(size))found.add(size);
+  }
+  return {problems:[...new Set(problems)],ui:[...found].sort((a,b)=>a-b),scale:ui};
+}
+
+/** Every interface padding, margin and gap is a multiple of the 4 px base. Passage text keeps the Layout registry's rhythm. */
+function spacingAudit(){
+  const problems=new Set<string>();
+  const props=['padding-top','padding-right','padding-bottom','padding-left','margin-top','margin-right','margin-bottom','margin-left','row-gap','column-gap'];
+  for(const node of document.querySelectorAll<HTMLElement>('body *')){
+    if(node.closest('svg,.visually-hidden,.appearance-preview,.source-text,.target-text,.phonetics,[hidden]')||node.matches('.segment-row,.reading-unit'))continue;
+    const box=node.getBoundingClientRect();if(!box.width&&!box.height)continue;
+    const map=node.computedStyleMap();
+    for(const prop of props){
+      const value=map.get(prop);
+      if(!(value instanceof CSSUnitValue)||value.unit!=='px'||value.value===0)continue;
+      if(Math.abs(value.value)%4)problems.add(`${prop} ${value.value}px: ${node.className||node.tagName}`);
+    }
+  }
+  return [...problems];
+}
+
+async function audit(page:Page,screen:string,seen:Map<string,number[]>){
+  const type=await page.evaluate(typeAudit),spacing=await page.evaluate(spacingAudit);
+  expect.soft(type.problems,`${screen}: text sizes`).toEqual([]);
+  expect.soft(spacing,`${screen}: spacing`).toEqual([]);
+  expect(type.scale).toEqual([11,12,13,15,20,28]);seen.set(screen,type.ui);
+}
+
+test('views, panes and popovers use one type scale and the 4 px grid',async({page})=>{
+  test.setTimeout(120000);const seen=new Map<string,number[]>();
+  await page.goto('/');await expect(page.getByRole('searchbox',{name:'Search projects',exact:true})).toBeVisible();await audit(page,'library',seen);
+  await open(page);await audit(page,'editor',seen);
+  await pane(page,'alignment',()=>page.locator('.pair-row[data-segment="1"] .alignment-action').click());await audit(page,'alignment',seen);
+  await pane(page,'research',()=>page.getByRole('button',{name:'Research',exact:true}).click());await audit(page,'research',seen);
+  await pane(page,'notes',()=>page.getByRole('button',{name:'Notes',exact:true}).click());await audit(page,'notes',seen);
+  for(const [panel,name] of [['glossary','Glossary'],['guidelines','Guidelines'],['appearance','Appearance'],['processing','Processing']])
+    {await pane(page,panel,()=>page.locator('.app-bar').getByRole('button',{name,exact:true}).click());await audit(page,panel,seen);}
+  for(const [panel,name] of [['dictionaries','Dictionaries'],['backups','Backups']]){await pane(page,panel,()=>menuCommand(page,name));await audit(page,panel,seen);}
+  await page.locator('.inspector').getByRole('button',{name:'Close',exact:true}).click();await settle(page);
+  await page.locator('.pair-row[data-segment="1"] .version-action').click();await expect(page.locator('.version-entry').first()).toBeVisible();await settle(page);await audit(page,'versions',seen);
+  await page.getByRole('button',{name:'Close versions',exact:true}).click();await settle(page);
+  await page.getByRole('button',{name:'Application menu',exact:true}).click();await expect(page.getByRole('menu',{name:'Application menu',exact:true})).toBeVisible();await settle(page);await audit(page,'menu',seen);await page.keyboard.press('Escape');
+  await page.getByRole('button',{name:'Navigate passages',exact:true}).click();await expect(page.getByRole('dialog',{name:'Passage navigation',exact:true})).toBeVisible();await settle(page);await audit(page,'navigation',seen);await page.keyboard.press('Escape');
+  await page.getByRole('button',{name:'Reader',exact:true}).click();await expect(page.locator('.reading-unit').first()).toBeVisible();await settle(page);await audit(page,'reader',seen);
+  expect(new Set([...seen.values()].flat()).size).toBeLessThanOrEqual(6);
+});
+
+test('dialogs use one type scale and the 4 px grid',async({page})=>{
+  test.setTimeout(120000);const seen=new Map<string,number[]>();await open(page);
+  for(const name of ['Library','Manage','Workspace','New translation','Publish','Search entire project','Add edition'])
+    {await dialogOf(page,()=>page.getByRole('button',{name,exact:true}).first().click());await audit(page,name,seen);await dismiss(page);}
+  await dialogOf(page,()=>page.locator('.editor-actions .icon-control[data-action=source]').click());await audit(page,'source editions',seen);await dismiss(page);
+  await dialogOf(page,()=>menuCommand(page,'Keyboard shortcuts'));await audit(page,'shortcuts',seen);await dismiss(page);
+  expect(new Set([...seen.values()].flat()).size).toBeLessThanOrEqual(6);
+});
+
+test('the bar, toolbar and both pane headers share one chrome height, so their rules meet',async({page})=>{
+  await open(page);
+  await page.locator('.pair-row[data-segment="1"] .version-action').click();await expect(page.locator('.version-entry').first()).toBeVisible();
+  await pane(page,'notes',()=>page.getByRole('button',{name:'Notes',exact:true}).click());
+  const rules=await page.evaluate(()=>{
+    const found:{y:number;name:string}[]=[];
+    for(const node of document.querySelectorAll<HTMLElement>('body *')){
+      const box=node.getBoundingClientRect(),style=getComputedStyle(node);if(box.top>150||box.width<100)continue;
+      const drawn=(side:string)=>parseFloat(style.getPropertyValue(`border-${side}-width`))>0&&style.getPropertyValue(`border-${side}-style`)!=='none'&&!/\/ 0\)|rgba\(0, 0, 0, 0\)/.test(style.getPropertyValue(`border-${side}-color`));
+      if(drawn('left')||drawn('right'))continue;
+      if(drawn('bottom')&&box.bottom<=150)found.push({y:Math.round(box.bottom*2)/2,name:node.className});
+      if(drawn('top')&&box.top>=0)found.push({y:Math.round(box.top*2)/2,name:node.className});
+    }
+    const chrome=parseFloat(getComputedStyle(document.querySelector('.app-bar')!).height);
+    return {found,chrome};
+  });
+  const ys=[...new Set(rules.found.map(rule=>rule.y))].sort((a,b)=>a-b);
+  expect(ys,JSON.stringify(rules.found)).toEqual([rules.chrome,rules.chrome*2]);
+  for(const name of ['app-bar','workspace-header','pane-header inspector-header','pane-header version-pane-header'])expect(rules.found.some(rule=>rule.name===name),name).toBe(true);
+  expect(rules.chrome).toBe(48);
+});
+
+test('density and interface text size reach every control at their extremes',async({page})=>{
+  await open(page);await pane(page,'notes',()=>page.getByRole('button',{name:'Notes',exact:true}).click());
+  const measure=()=>page.evaluate(()=>[...document.querySelectorAll<HTMLElement>('button,input,select,textarea,summary')].filter(node=>{const box=node.getBoundingClientRect();return box.width>0&&box.height>0&&!node.closest('[hidden],.tibetan,[lang=bo]');}).map(node=>{
+    const style=getComputedStyle(node),box=node.getBoundingClientRect();
+    return {name:node.getAttribute('aria-label')||node.textContent?.trim().slice(0,24)||node.className,font:style.fontSize,
+      box:[style.padding,style.margin,style.gap,Math.round(box.left),Math.round(box.top),Math.round(box.width),Math.round(box.height)].join('|')};
+  }));
+  const set=async(name:string,value:string)=>{await page.evaluate(([n,v])=>document.documentElement.style.setProperty(n,v),[name,value]);await page.evaluate(()=>new Promise(requestAnimationFrame));await settle(page);};
+  const initial=await measure();expect(initial.length).toBeGreaterThan(40);
+  for(const [name,extreme,key] of [['--density','1.5','box'],['--density','0.8','box'],['--ui-size','18px','font'],['--ui-size','12px','font']] as const){
+    const original=await page.evaluate(n=>document.documentElement.style.getPropertyValue(n),name);
+    await set(name,extreme);const changed=await measure();await set(name,original||'');
+    expect(changed.length).toBe(initial.length);
+    const unchanged=initial.filter((control,index)=>control[key]===changed[index][key]).map(control=>control.name);
+    expect(unchanged,`${name} ${extreme}`).toEqual([]);
+  }
+});
+
+test('focus rings sit on a field’s own border and one step outside buttons',async({page})=>{
+  await open(page);const search=page.getByRole('searchbox',{name:'Search text',exact:true});await search.focus();
+  await expect(search).toHaveCSS('outline-offset','-1px');await expect(search).toHaveCSS('outline-style','solid');
+  await page.keyboard.press('Tab');await page.keyboard.press('Tab');await page.keyboard.press('Tab');await page.keyboard.press('Tab');
+  const focused=page.locator(':focus');await expect(focused).toHaveAttribute('aria-label','Add edition');await expect(focused).toHaveCSS('outline-offset','2px');
+});
+
+test('the pane kit gives panes one header, sections and disclosure',async({page})=>{
+  await open(page);await page.locator('.pair-row[data-segment="1"] .version-action').click();
+  const versions=page.locator('.version-inspector');await expect(versions.locator('.pane-header .pane-title')).toHaveText('Versions');
+  await expect(versions.locator('.pane-header .pane-context')).toContainText('Passage 01');await expect(versions.locator('.pane-section.version-entry').first()).toBeVisible();
+  const time=versions.locator('.version-entry time').first();await expect(time).toHaveText(/^\d{1,2}:\d{2}( [AP]M)?$/);await expect(time).toHaveAttribute('title',/\d{4}/);await expect(time).toHaveAttribute('datetime',/T.*Z$/);
+  await pane(page,'glossary',()=>page.locator('.app-bar').getByRole('button',{name:'Glossary',exact:true}).click());
+  await expect(page.locator('.inspector .pane-header .pane-title')).toHaveText('Glossary');
+  await expect(page.locator('.glossary-pane .pane-section-label').first()).toHaveCSS('text-transform','uppercase');
+  await expect(page.locator('.glossary-pane .disclosure-toggle').first()).toBeVisible();
+  for(const selector of ['.inspector .pane-header','.version-inspector .pane-header'])await expect(page.locator(selector)).toHaveCSS('height','48px');
+});
+
+test('script and stylesheet motion share the tokens, and reduced motion zeroes both',async({page})=>{
+  await open(page);
+  const pane=page.evaluate(()=>new Promise<number>(resolve=>{const look=()=>{const found=document.getAnimations().find(a=>((a.effect as KeyframeEffect).target as HTMLElement|null)?.classList.contains('inspector-shell'));if(found)resolve(Number(found.effect!.getTiming().duration));else requestAnimationFrame(look);};look();}));
+  await page.getByRole('button',{name:'Notes',exact:true}).click();expect(await pane).toBe(240);
+  await expect(page.getByRole('button',{name:'Library',exact:true})).toHaveCSS('transition-duration',/^(0\.12s, ){3}0\.12s$/);
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await expect(page.getByRole('button',{name:'Library',exact:true})).toHaveCSS('transition-duration',/^(0s, ){3}0s$/);
+  expect(await page.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--motion-slow').trim())).toMatch(/^0m?s$/);
+});
+
+test('one date formatter, and stylesheets that reject values outside the tokens',async()=>{
+  const source='frontend/src';
+  for(const file of readdirSync(source).filter(name=>name.endsWith('.ts')&&name!=='dates.ts')){
+    const text=readFileSync(`${source}/${file}`,'utf8');
+    expect(text,file).not.toMatch(/new Date\([^)]*\)\.toLocale|Intl\.DateTimeFormat|Intl\.RelativeTimeFormat/);
+  }
+  const project=await stylelint.lint({files:'frontend/src/**/*.css'});expect(project.errored,project.report).toBe(false);
+  const probe=await stylelint.lint({code:'@layer features { .x { padding: 7px 11px; border-top: 1px solid var(--hairline); font-size: 12px; } @media (max-width: 1200px) { .x { z-index: 3; } } }',codeFilename:'frontend/src/styles/features/probe.css'});
+  const rules=probe.results[0].warnings.map(warning=>warning.rule);
+  for(const rule of ['declaration-property-value-disallowed-list','declaration-property-value-allowed-list','media-feature-name-allowed-list'])expect(rules).toContain(rule);
+  expect(probe.results[0].warnings.map(warning=>warning.text).join('\n')).not.toContain('1px solid');
+});

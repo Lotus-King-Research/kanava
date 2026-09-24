@@ -2,7 +2,6 @@ import {button,dialog,el,input,report} from './client';
 import {glossaryColumns,blankRow,clipboardGrid,parseDelimited,csvText,gridDiff} from './glossary_data';
 import {GlossarySession} from './glossary_session';
 import {iconButton} from './navigation_icons';
-import './glossary-table.css';
 
 export class GlossaryTable {
   readonly root=el('section','glossary-table-workspace');readonly session:GlossarySession;
@@ -11,9 +10,10 @@ export class GlossaryTable {
   private retry=button('Retry autosave',()=>this.flush(),'quiet');private compare=button('Review conflicting changes',()=>this.review(),'quiet');
   private undo=iconButton('undo','Undo glossary edit',()=>this.travel());private redo=iconButton('redo','Redo glossary edit',()=>this.travel(true));
   private selected=new Set<string>();private anchor:{row:string;column:number}|null=null;private lastChecked=0;
-  private mounted=new Map<string,HTMLTableRowElement>();private frame=0;private rowHeight=116;private alive=true;private loading:Promise<void>|null=null;
+  private mounted=new Map<string,HTMLTableRowElement>();private frame=0;private rowHeight=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--grid-row-height'))||116;private alive=true;private loading:Promise<void>|null=null;
   constructor(policyId:string,library:string,language:string,private closed:()=>Promise<void>){this.session=new GlossarySession(policyId,library,language);}
   focusEntry(id:string){this.focus(id,0);}
+  private header(){return this.table.tHead?.offsetHeight??0;}
   get pending(){return this.session.pending;}
   async mount(){
     this.root.setAttribute('aria-label','Glossary collection table');this.root.tabIndex=-1;
@@ -58,7 +58,7 @@ export class GlossaryTable {
   private render(){if(!this.alive)return;const rows=this.session.rows,n=rows.length;
     this.table.setAttribute('aria-rowcount',String(n+1));
     if(!n){if(!this.body.querySelector('.glossary-empty')){const tr=el('tr','glossary-empty'),td=el('td','','No entries yet. Add rows, paste a table here, or import a CSV.');td.colSpan=9;td.tabIndex=0;tr.append(td);this.body.replaceChildren(tr);this.mounted.clear();}return;}
-    const first=Math.max(0,Math.floor((this.scroll.scrollTop-56)/this.rowHeight)-5),last=Math.min(n,first+Math.ceil((this.scroll.clientHeight||700)/this.rowHeight)+14),wanted=new Set<number>();
+    const first=Math.max(0,Math.floor((this.scroll.scrollTop-this.header())/this.rowHeight)-5),last=Math.min(n,first+Math.ceil((this.scroll.clientHeight||700)/this.rowHeight)+14),wanted=new Set<number>();
     for(let i=first;i<last;i++)wanted.add(i);
     const focused=document.activeElement?.closest<HTMLTableRowElement>('tr[data-entry]');if(focused&&this.body.contains(focused)){const index=rows.findIndex(r=>r.entry_id===focused.dataset.entry);if(index>=0)wanted.add(index);}
     const nodes:HTMLTableRowElement[]=[];let previous=0;
@@ -73,7 +73,7 @@ export class GlossaryTable {
     let cursor=this.body.firstChild;for(const node of nodes){if(node===cursor)cursor=cursor.nextSibling;else this.body.insertBefore(node,cursor);}
   }
   private focus(id:string,column:number){const index=this.session.rows.findIndex(r=>r.entry_id===id);if(index<0)return;this.anchor={row:id,column};
-    const y=index*this.rowHeight;if(y<this.scroll.scrollTop||y+this.rowHeight>this.scroll.scrollTop+this.scroll.clientHeight-56)this.scroll.scrollTop=Math.max(0,y-80);this.render();
+    const y=index*this.rowHeight;if(y<this.scroll.scrollTop||y+this.rowHeight>this.scroll.scrollTop+this.scroll.clientHeight-this.header())this.scroll.scrollTop=Math.max(0,y-80);this.render();
     const target=this.mounted.get(id)?.querySelectorAll('textarea')[column];target?.focus({preventScroll:true});target?.setSelectionRange(0,0);if(target){const box=target.getBoundingClientRect(),view=this.scroll.getBoundingClientRect();if(box.left<view.left)this.scroll.scrollLeft-=view.left-box.left;else if(box.right>view.right-16)this.scroll.scrollLeft+=box.right-view.right+16;}
   }
   private travel(redo=false){try{const action=this.session.travel(redo);if(action){this.render();this.focus(action.row,action.column);}}catch(error){report(error);}}

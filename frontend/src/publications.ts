@@ -1,4 +1,5 @@
 import {api, ApiError, button, dialog, el, field, notify, operation, select} from './client';
+import {stamped} from './dates';
 import type {Appearance} from './appearance';
 import type {Edition, ProjectDetail} from './types';
 
@@ -138,7 +139,7 @@ export class Publications {
     if (!rows.length) this.history.append(el('p', 'muted', 'No publications yet.'));
     for (const row of rows) {
       const item = button('', () => this.show(row), 'publication-history-item quiet'); item.dataset.publication = row.snapshot.publication_id;
-      item.append(el('strong', '', `${row.document.mode === 'final' ? 'Final' : 'Draft'} · ${row.document.edition_name || row.document.source_name}`), el('span', '', layouts[row.document.layout]), el('small', 'muted', new Date(row.snapshot.created_at).toLocaleString()));
+      item.append(el('strong', '', `${row.document.mode === 'final' ? 'Final' : 'Draft'} · ${row.document.edition_name || row.document.source_name}`), el('span', '', layouts[row.document.layout]), stamped(el('small', 'muted'), row.snapshot.created_at));
       this.history.append(item);
     }
     const chosen = rows.find(r => r.snapshot.publication_id === this.selected) ?? rows[0]; if (chosen) this.show(chosen);
@@ -149,7 +150,7 @@ export class Publications {
     this.selected = row.snapshot.publication_id;
     for (const button of this.history.querySelectorAll<HTMLButtonElement>('button')) { const selected = button.dataset.publication === this.selected; button.classList.toggle('selected', selected); button.setAttribute('aria-pressed', String(selected)); }
     this.result.replaceChildren(); const title = el('h3', '', `${row.document.mode === 'final' ? 'Final' : 'Draft'} · ${layouts[row.document.layout]}`);
-    this.result.append(title, el('p', 'muted', `${row.document.edition_name || row.document.source_name} · ${row.unit_count} passages · ${row.annotation_count} notes · ${new Date(row.snapshot.created_at).toLocaleString()}`));
+    this.result.append(title, stamped(el('p', 'muted', `${row.document.edition_name || row.document.source_name} · ${row.unit_count} passages · ${row.annotation_count} notes · `), row.snapshot.created_at));
     const links = el('nav', 'publication-downloads'); links.setAttribute('aria-label', 'Download publication');
     for (const output of row.snapshot.outputs) { const link = el('a', 'publication-download', formats[output.format]); link.href = `/api/publications/${row.snapshot.publication_id}/outputs/${output.format}`; link.download = ''; link.title = `${formats[output.format]} · ${Math.ceil(output.byte_count / 1024)} KB`; links.append(link); }
     this.result.append(links); const details = el('div'); this.renderFindings(details, row.diagnostics); this.result.append(details);

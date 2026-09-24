@@ -9,7 +9,7 @@ const paths: Record<Tool, string[]> = {
   ready: ['M20.5 12a8.5 8.5 0 1 1-17 0 8.5 8.5 0 0 1 17 0', 'm8 12 2.6 2.7L16 9'],
 };
 export function pairTool(tool: Tool, label: string, action: () => void | Promise<void>) {
-  const control = button('', action, `quiet pair-tool ${tool === 'ready' ? 'ready-action' : tool === 'boundaries' ? 'source-word-action' : tool === 'annotations' ? 'annotation-action' : tool === 'versions' ? 'version-action' : 'alignment-action'}`);
+  const control = button('', action, `quiet icon-control pair-tool ${tool === 'ready' ? 'ready-action' : tool === 'boundaries' ? 'source-word-action' : tool === 'annotations' ? 'annotation-action' : tool === 'versions' ? 'version-action' : 'alignment-action'}`);
   control.dataset.tool = tool; control.setAttribute('aria-label', label);
   control.dataset.tooltip = label; control.setAttribute('aria-pressed', 'false');
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');

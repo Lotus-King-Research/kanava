@@ -1,8 +1,8 @@
 import {api, ApiError, button, clientId, dialog, el, field, input, notify, operation, report, select} from './client';
+import {stamped} from './dates';
 import {readText} from './text';
 import type {SourceDraftState} from './source_editor';
 import type {Mark} from './types';
-import './completion.css';
 
 export interface Citation {title: string; author: string; url: string; locator: string; passage: string; passage_marks?: Mark[]}
 export interface Reading {witness: string; witness_id?: string | null; reading: string; locator: string}
@@ -117,7 +117,7 @@ export class EditorialPane {
           modal.close(); await this.mount();
         }, 'primary'));
     }, 'quiet'));
-    card.append(actions, el('small', 'muted', `Note revision ${note.entity_version} · ${note.actor ?? 'retained local author'} · ${new Date(note.updated_at).toLocaleString()}`));
+    card.append(actions, stamped(el('small', 'muted', `Note revision ${note.entity_version} · ${note.actor ?? 'retained local author'} · `), note.updated_at));
     return card;
   }
   private save(id: string, version: number, value: NoteInput, op: string = operation()) {
@@ -204,7 +204,7 @@ export class EditorialPane {
       const page = await api<Page<{entity_version: number; created_at: string; value: Note}>>(`/projects/${this.host.projectId}/editorial/${note.annotation_id}/history?before=${before}`);
       rows.replaceChildren(); nav.replaceChildren();
       for (const entry of page.entries) {
-        const card = el('article', 'completion-card'); card.append(el('h3', '', `Note revision ${entry.entity_version}`), el('blockquote', '', entry.value.anchor_text), el('div', 'completion-prose', entry.value.body), el('small', 'muted', `${entry.value.state} · ${entry.created_at}`));
+        const card = el('article', 'completion-card'); card.append(el('h3', '', `Note revision ${entry.entity_version}`), el('blockquote', '', entry.value.anchor_text), el('div', 'completion-prose', entry.value.body), stamped(el('small', 'muted', `${entry.value.state} · `), entry.created_at));
         card.append(button('Restore content as new note revision', async () => {
           const value = {...noteInput(entry.value), reattachment_reason: 'Explicit restoration of note revision ' + entry.entity_version};
           await this.save(note.annotation_id, note.entity_version, value); modal.close(); await this.mount();

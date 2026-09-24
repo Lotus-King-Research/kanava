@@ -1,7 +1,6 @@
 import {el} from './client';
-
-const easing = 'cubic-bezier(.22, 1, .36, 1)';
-const duration = () => matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 240;
+import {compact} from './breakpoints';
+import {motion} from './motion';
 
 /** Animate measured geometry, not max-height guesses. ResizeObserver moves the
  * following virtual rows on each frame, preserving a single continuous surface. */
@@ -21,7 +20,7 @@ export class PairDisclosure {
     this.node.setAttribute('aria-hidden', String(!open)); this.node.dataset.open = String(open); this.node.dataset.animating = 'true';
     const to = open ? this.content.getBoundingClientRect().height : 0; this.height = to;
     this.node.style.height = `${to}px`; this.node.style.opacity = open ? '1' : '0';
-    this.animation = this.node.animate({height: [`${from}px`, `${to}px`], opacity: [opacity, open ? 1 : 0]}, {duration: duration(), easing});
+    this.animation = this.node.animate({height: [`${from}px`, `${to}px`], opacity: [opacity, open ? 1 : 0]}, motion('slow'));
     try {await this.animation.finished;} catch {return;}
     if (ticket !== this.epoch) return;
     this.node.style.height = `${to}px`; this.node.hidden = !open;
@@ -59,11 +58,11 @@ export class InspectorMotion {
     this.shell.hidden = false; this.panel.hidden = false; this.panel.inert = !open;
     this.shell.dataset.open = String(open);
     this.width = this.panel.getBoundingClientRect().width;
-    const overlay = matchMedia('(max-width: 1200px)').matches;
+    const overlay = matchMedia(compact).matches;
     this.shell.style.width = (open || overlay ? this.width : 0) + 'px';
     this.panel.style.opacity = open ? '1' : '0';
-    this.track = this.shell.animate({width: [`${overlay ? this.width : from}px`, `${open || overlay ? this.width : 0}px`]}, {duration: duration(), easing});
-    this.ink = this.panel.animate({opacity: [opacity, open ? 1 : 0], transform: [transform, open ? 'translateX(0)' : away]}, {duration: duration(), easing});
+    this.track = this.shell.animate({width: [`${overlay ? this.width : from}px`, `${open || overlay ? this.width : 0}px`]}, motion('slow'));
+    this.ink = this.panel.animate({opacity: [opacity, open ? 1 : 0], transform: [transform, open ? 'translateX(0)' : away]}, motion('slow'));
     try {await this.track.finished;} catch {return;}
     if (ticket === this.epoch) {this.shell.hidden = !open; this.panel.hidden = !open;}
   }

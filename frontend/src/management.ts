@@ -1,6 +1,5 @@
 import {api, button, clientId, dialog, el, field, input, notify, operation, select} from './client';
 import type {Edition, Project, ProjectDetail} from './types';
-import './completion.css';
 interface ManagedEdition extends Edition {archived: boolean; entity_version: number}
 interface Summary {edition: ManagedEdition; content_hash: string; accepted: number; drafts: number}
 interface Host {refresh(projectId?: string): Promise<void>}

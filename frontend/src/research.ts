@@ -1,4 +1,5 @@
 import {DictionaryPane, dictionaryEntry} from './dictionaries';
+import {stamped} from './dates';
 import {api, button, el, field, input, notify, report, select} from './client';
 import type {CorpusEntry, DictionaryEntry, MemoryEntry, ResearchAction, ResearchDetail, ResearchHistory} from './types';
 
@@ -35,7 +36,7 @@ export class ResearchPane {
       const back = button('← Earlier', () => show(latest[index + 1].request_id), 'quiet'); back.disabled = index >= latest.length - 1;
       const forward = button('Later →', () => show(latest[index - 1].request_id), 'quiet'); forward.disabled = index <= 0;
       navigation.append(back, el('small', 'muted', `${latest.length - index} / ${latest.length}`), forward);
-      history.append(navigation, el('h3', '', commands.find(v => v.value === item.action)?.label), el('small', 'muted', new Date(item.created_at).toLocaleString()), el('p', 'research-status', item.state));
+      history.append(navigation, el('h3', '', commands.find(v => v.value === item.action)?.label), stamped(el('small', 'muted'), item.created_at), el('p', 'research-status', item.state));
       if (item.error) { let message = item.error; try {message = JSON.parse(item.error).message;} catch {} history.append(el('p', 'finding', message)); }
       if (item.job_id && item.state !== 'completed') {
         const controls = el('div', 'panel-actions');

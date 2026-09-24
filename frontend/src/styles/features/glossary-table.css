@@ -1,0 +1,43 @@
+/* The collection is a working surface, not a second application window. Its header and
+   sticky column header are chrome height; rows have the fixed height glossary_table.ts virtualises. */
+@layer features {
+  .workspace { position: relative; }
+  .glossary-table-workspace { position: absolute; inset: 0; z-index: var(--layer-pane); display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--ground); color: var(--foreground); outline: none; }
+  .glossary-table-header { position: relative; display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: var(--space-4); min-height: var(--chrome-height); padding: var(--space-2) var(--space-16) var(--space-2) var(--space-6); border-bottom: 1px solid var(--hairline); }
+  .glossary-table-header h2 { max-width: 36ch; margin: 0; font: var(--weight-strong) var(--text-lg) / var(--leading-tight) var(--ui-family), sans-serif; letter-spacing: 0; overflow-wrap: anywhere; }
+  .glossary-table-status { color: var(--muted); font-size: var(--text-sm); }
+  .glossary-table-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); margin-left: auto; }
+  .glossary-table-actions input[type=number] { inline-size: 4.5em; padding: 0 var(--space-1); font-size: var(--text-sm); }
+  .glossary-table-actions button { font-size: var(--text-sm); }
+  .glossary-table-header .glossary-table-close { position: absolute; top: var(--space-2); right: var(--space-4); inline-size: var(--control-md); block-size: var(--control-md); margin: 0; padding: 0; font-size: var(--display-sm); font-weight: 300; line-height: 1; }
+
+  .glossary-grid-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-color: var(--border) transparent; scrollbar-gutter: stable; }
+  .glossary-grid { width: 100%; min-width: 98rem; border-collapse: separate; border-spacing: 0; table-layout: fixed; font: 400 var(--text-md) / var(--leading-prose) var(--target-family), var(--bo-family), serif; }
+  .glossary-grid thead th { position: sticky; top: 0; z-index: var(--layer-raised); height: var(--chrome-height); padding: 0 var(--space-3); border-bottom: 1px solid var(--border); background: var(--ground); color: var(--muted); font: var(--label-weight) var(--text-xs) / var(--leading-ui) var(--ui-family), sans-serif; text-align: left; vertical-align: middle; }
+  .glossary-grid thead th:first-child { width: 3.5rem; padding: 0 var(--space-2); text-align: center; }
+  .glossary-grid thead th:nth-child(2) { width: 14%; }
+  .glossary-grid thead th:nth-child(3) { width: 12%; }
+  .glossary-grid thead th:nth-child(4) { width: 16%; }
+  .glossary-grid td { padding: 0; border-right: 1px solid var(--hairline); border-bottom: 1px solid var(--hairline); vertical-align: top; }
+  .glossary-grid tr[data-entry] { height: var(--grid-row-height); }
+  .glossary-grid .glossary-cell { display: block; width: 100%; height: calc(var(--grid-row-height) - 1px); min-height: 0; padding: var(--space-3); overflow: auto; border: 0; border-radius: 0; background: transparent; box-shadow: none; color: var(--foreground); font: inherit; outline: none; resize: none; scrollbar-width: thin; white-space: pre-wrap; transition: background-color var(--motion-fast) var(--motion-curve), box-shadow var(--motion-fast) var(--motion-curve); }
+  .glossary-grid .glossary-cell.tibetan { font: 400 var(--display-sm) / var(--bo-leading) var(--bo-family), serif; }
+  .glossary-grid .glossary-cell:focus { background: var(--raised); box-shadow: inset 0 0 0 1px var(--accent-text); }
+  .glossary-grid .grid-row-number { width: 3.5rem; padding: var(--space-3) var(--space-1); border-bottom: 1px solid var(--hairline); color: var(--muted); font: var(--text-xs) / var(--leading-ui) var(--ui-family), sans-serif; text-align: center; vertical-align: top; }
+  .grid-row-number input { display: block; width: var(--space-3); height: var(--space-3); margin: var(--space-1) auto var(--space-2); accent-color: var(--accent-text); }
+  .glossary-grid tr[data-selected=true] { background: var(--selected); }
+  .glossary-grid tr[data-incomplete=true] .grid-row-number { color: var(--accent-text); }
+  .glossary-grid .grid-spacer td { padding: 0; border: 0; }
+  .glossary-grid .glossary-empty td { height: 17rem; color: var(--muted); font: var(--text-md) / var(--leading-prose) var(--ui-family), sans-serif; text-align: center; vertical-align: middle; }
+
+  .glossary-table-footer { display: flex; flex: none; align-items: center; gap: var(--space-4); min-height: var(--control-lg); padding: var(--space-1) var(--space-6); border-top: 1px solid var(--hairline); color: var(--muted); font-size: var(--text-xs); }
+  .glossary-table-footer button { font-size: var(--text-sm); }
+  .glossary-conflict { padding: var(--space-3) 0; border-top: 1px solid var(--hairline); white-space: pre-wrap; }
+  .glossary-edit-collection { width: 100%; margin: var(--space-3) 0; }
+  .legacy-entry-editor { margin-top: var(--space-4); padding-top: var(--space-3); border-top: 1px solid var(--hairline); }
+
+  @media (width < 900px) {
+    .glossary-table-actions { flex-basis: 100%; margin-left: 0; }
+    .glossary-table-footer { flex-wrap: wrap; }
+  }
+}

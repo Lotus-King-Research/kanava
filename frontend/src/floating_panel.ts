@@ -1,5 +1,5 @@
 import {el} from './client';
-const timing = () => ({duration:matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 170,easing:'cubic-bezier(.22,1,.36,1)'});
+import {motion} from './motion';
 /** A light-dismiss surface in the top layer, never clipped by the single-row toolbar. */
 export class FloatingPanel {
   readonly body = el('div','floating-panel'); open = false;
@@ -29,7 +29,7 @@ export class FloatingPanel {
     if(!open&&focus&&this.trigger.isConnected&&(this.body.contains(document.activeElement)||document.activeElement===document.body))this.trigger.focus({preventScroll:true});
     if(!visible&&!open)return;
     this.body.style.opacity=open?'1':'0';this.body.style.transform=open?'none':'translateY(-4px)';
-    this.motion=this.body.animate({opacity:[Number(opacity),open?1:0],transform:[transform,open?'translateY(0)':'translateY(-4px)']},timing());
+    this.motion=this.body.animate({opacity:[Number(opacity),open?1:0],transform:[transform,open?'translateY(0)':'translateY(-4px)']},motion());
     if(open&&focus)(this.body.querySelector<HTMLElement>('input, select, button')??this.body).focus({preventScroll:true});
     try{await this.motion.finished;}catch{return;}
     if(ticket!==this.epoch)return;

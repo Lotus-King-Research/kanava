@@ -1,4 +1,5 @@
 import {api, ApiError, button, el, field, input, notify, select} from './client';
+import {stackedPairs} from './breakpoints';
 import {renderText, textOffset, textPoint} from './text';
 import type {Edition, Mark, Row} from './types';
 
@@ -99,7 +100,7 @@ export class TextViewport {
       const sourceWidth = Math.max(80, usable * v('source-width') / 100); const targetWidth = Math.max(80, Math.min(v('target-width'), usable - sourceWidth - v('gutter')));
       const block = (length: number, prefix: string, w: number) => Math.max(1, Math.ceil(length * v(prefix + '-size') * ratio * .48 / w)) * v(prefix + '-size') * ratio * v(prefix + '-leading');
       if (!this.editor.dataPath) {
-        const stacked = matchMedia('(max-width:760px)').matches;
+        const stacked = stackedPairs(this.canvas.clientWidth);
         const source = block(item.source_length, 'bo', stacked ? usable : sourceWidth), target = block(item.target_length || 24, 'target', stacked ? usable : targetWidth) + 46;
         const rhythm = v(item.type === 'verse' ? 'verse-rhythm' : 'paragraph-rhythm');
         const padding = item.formatting.startsWith('h') ? v('heading-before') + v('heading-after') + v('segment-spacing') : v('row-padding') + v('segment-spacing') * rhythm;

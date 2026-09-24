@@ -1,0 +1,43 @@
+{
+  "reportNeedlessDisables": true,
+  "reportInvalidScopeDisables": true,
+  "rules": {
+    "color-no-invalid-hex": true,
+    "declaration-block-no-duplicate-properties": [true, {"ignore": ["consecutive-duplicates-with-different-syntaxes"]}],
+    "function-no-unknown": [true, {"ignoreFunctions": ["round"]}],
+    "property-no-unknown": true,
+    "unit-no-unknown": true,
+    "declaration-no-important": true,
+    "declaration-property-value-disallowed-list": {
+      "/.*/": [
+        "/(?<![\\w.])(?!1px\\b)\\d*\\.?\\d+px\\b/",
+        "/#[0-9a-fA-F]{3,8}\\b/",
+        "/\\b(rgb|rgba|hsl|hsla|color-mix)\\(/",
+        "/var\\(--(ui-size|density|control-height|icon-size|radius|shadow-intensity|surface-lift|border-strength|selection-intensity|muted-contrast|accent-lift)\\)/"
+      ],
+      "/^(transition|animation)/": ["/\\d(ms|s)\\b/", "/\\b(ease|ease-in|ease-out|ease-in-out|linear)\\b/", "/cubic-bezier|steps\\(/"]
+    },
+    "declaration-property-value-allowed-list": {
+      "z-index": ["/^var\\(--layer-[a-z]+\\)$/"],
+      "border-radius": ["0", "50%", "/^var\\(--radius-(control|container)\\)$/"],
+      "font-size": [
+        "inherit",
+        "/^var\\(--(text|display)-(xs|sm|md|lg)\\)$/",
+        "/^var\\(--(bo|target|phonetic|research|note)-size\\)$/",
+        "/^round\\(var\\(--(bo|target)-size\\) \\* var\\(--passage-heading-ratio\\) \\* var\\(--heading-scale\\), 1px\\)$/"
+      ]
+    },
+    "media-feature-name-allowed-list": ["width", "pointer", "hover", "prefers-reduced-motion"],
+    "media-feature-name-value-allowed-list": {"width": ["900px", "1600px"]}
+  },
+  "overrides": [
+    {
+      "files": ["frontend/src/styles/tokens.css", "frontend/src/styles/defaults.css"],
+      "rules": {"declaration-property-value-disallowed-list": null, "declaration-property-value-allowed-list": null}
+    },
+    {
+      "files": ["frontend/src/styles/base.css"],
+      "rules": {"declaration-no-important": null}
+    }
+  ]
+}

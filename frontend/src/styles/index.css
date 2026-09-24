@@ -1,0 +1,24 @@
+/* Kanava's one stylesheet. The cascade order is explicit and does not depend on script
+   import order: tokens < base < components < features. Features compose the shared
+   components and may only use tokens (see .stylelintrc.json). */
+@layer tokens, base, components, features;
+
+@import './defaults.css';
+@import './tokens.css';
+@import './base.css';
+@import './components.css';
+@import './pane-kit.css';
+@import './features/workbench.css';
+@import './features/pair-flow.css';
+@import './features/app-navigation.css';
+@import './features/translation-versions.css';
+@import './features/note-threads.css';
+@import './features/completion.css';
+@import './features/glossary-pane.css';
+@import './features/glossary-table.css';
+
+@font-face { font-family: 'Noto Serif Tibetan'; src: url('/fonts/NotoSerifTibetan.ttf') format('truetype'); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: Lora; src: url('/fonts/Lora.ttf') format('truetype'); font-weight: 400 700; font-display: swap; }
+@font-face { font-family: Lora; src: url('/fonts/Lora-Italic.ttf') format('truetype'); font-style: italic; font-weight: 400 700; font-display: swap; }
+@font-face { font-family: 'EB Garamond'; src: url('/fonts/EBGaramond.ttf') format('truetype'); font-weight: 400 800; font-display: swap; }
+@font-face { font-family: 'EB Garamond'; src: url('/fonts/EBGaramond-Italic.ttf') format('truetype'); font-style: italic; font-weight: 400 800; font-display: swap; }

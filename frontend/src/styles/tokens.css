@@ -1,0 +1,97 @@
+/* The design system's values. Registry parameters (defaults.css, generated from
+   kanava/appearance.py and updated live by the Appearance panel) are the only inputs:
+   every token below derives from them, or is a fixed constant of the system. Other
+   layers use these names only; Stylelint enforces it (.stylelintrc.json). */
+@layer tokens {
+  :root {
+    color-scheme: dark;
+
+    /* Colour: the three registry colours, and four surfaces, two rules and three inks mixed from them. */
+    --ground: var(--background);
+    --raised: color-mix(in srgb, var(--foreground) calc(var(--surface-lift) * 100%), var(--background));
+    --overlay: color-mix(in srgb, var(--foreground) calc(var(--surface-lift) * 200%), var(--background));
+    --selected: color-mix(in srgb, var(--accent-text) calc(var(--selection-intensity) * 25%), transparent);
+    --hairline: color-mix(in srgb, var(--foreground) calc(var(--border-strength) * 60%), var(--background));
+    --border: color-mix(in srgb, var(--foreground) calc(var(--border-strength) * 100%), var(--background));
+    --muted: color-mix(in srgb, var(--foreground) calc(var(--muted-contrast) * 100%), var(--background));
+    --accent-text: color-mix(in srgb, var(--foreground) calc(var(--accent-lift) * 100%), var(--accent));
+    --phonetic-ink: color-mix(in srgb, var(--foreground) calc(var(--phonetic-emphasis) * 100%), var(--background));
+    --selection: color-mix(in srgb, var(--accent) calc(var(--selection-intensity) * 100%), var(--background));
+    --caret-rule: color-mix(in srgb, var(--accent-text) 35%, transparent);
+    --scrim: rgb(0 0 0 / calc(var(--shadow-intensity) + .2));
+
+    /* Type: four interface steps and two display steps in whole pixels, scaled by the
+       interface text size (13 px → 11 · 12 · 13 · 15, and 20 · 28). */
+    --text-xs: round(var(--ui-size) * 11 / 13, 1px);
+    --text-sm: round(var(--ui-size) * 12 / 13, 1px);
+    --text-md: round(var(--ui-size), 1px);
+    --text-lg: round(var(--ui-size) * 15 / 13, 1px);
+    --display-sm: round(var(--ui-size) * 20 / 13, 1px);
+    --display-lg: round(var(--ui-size) * 28 / 13, 1px);
+    --leading-tight: 1.25;
+    --leading-ui: 1.5;
+    --leading-prose: 1.7;
+    --tracking-label: .06em;
+    --weight-strong: 600;
+
+    /* Space: a 4 px base in eight steps, scaled by interface spacing and kept whole. */
+    --space-1: round(4px * var(--density), 1px);
+    --space-2: round(8px * var(--density), 1px);
+    --space-3: round(12px * var(--density), 1px);
+    --space-4: round(16px * var(--density), 1px);
+    --space-6: round(24px * var(--density), 1px);
+    --space-8: round(32px * var(--density), 1px);
+    --space-12: round(48px * var(--density), 1px);
+    --space-16: round(64px * var(--density), 1px);
+
+    /* Controls: three heights from the control-height parameter (32 px → 24 · 32 · 40). */
+    --control-sm: round(var(--control-height) * .75, 1px);
+    --control-md: round(var(--control-height), 1px);
+    --control-lg: round(var(--control-height) * 1.25, 1px);
+    --icon: var(--icon-size);
+
+    /* Chrome: one height for the bar, the toolbar, pane headers and sticky sub-headers, so their rules meet. */
+    --chrome-height: calc(var(--control-md) + var(--space-4));
+
+    /* Measures for text-bound surfaces, in rem so they follow the interface text size. */
+    --measure-menu: 18rem;
+    --measure-popover: 26rem;
+    --measure-dialog: 44rem;
+    --measure-dialog-wide: 58rem;
+    --measure-field: 16rem;
+    --measure-prose: 72ch;
+
+    /* Fixed geometry that script also relies on: glossary_table.ts virtualises rows of this height. */
+    --grid-row-height: 116px;
+
+    /* Shape: 4 px for controls and 8 px for containers at the default corner radius. */
+    --radius-control: var(--radius);
+    --radius-container: calc(var(--radius) * 2);
+    --indicator: 2px;
+    --dot: 5px;
+    --focus-offset: 2px;
+
+    /* Elevation: one shadow for popovers, one for dialogs and sheets. */
+    --shadow-popover: 0 4px 16px rgb(0 0 0 / calc(var(--shadow-intensity) * .6));
+    --shadow-dialog: 0 12px 48px rgb(0 0 0 / var(--shadow-intensity));
+
+    /* Motion: one curve and three durations; motion.ts reads the same values. */
+    --motion-fast: 120ms;
+    --motion-base: 180ms;
+    --motion-slow: 240ms;
+    --motion-curve: cubic-bezier(.22, 1, .36, 1);
+
+    /* Layers, lowest to highest. Dialogs, popovers and tooltips use the browser's top layer, above all of these. */
+    --layer-raised: 1;
+    --layer-pane: 10;
+    --layer-toast: 40;
+
+    /* Breakpoints. Media queries cannot read custom properties, so Stylelint allows only
+       these two widths, and breakpoints.ts gives scripts the same queries:
+       compact (width < 900px) · regular · wide (width >= 1600px). */
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :root { --motion-fast: 0ms; --motion-base: 0ms; --motion-slow: 0ms; }
+  }
+}

@@ -1,4 +1,5 @@
 import {api, button, clientId, el, field, input, notify, operation, report} from './client';
+import {stamped, timestamp} from './dates';
 
 type Task = {task_id: string; action: 'create' | 'restore'; automatic: boolean; state: string; stage: string; directory: string; destination: string | null; archive_bytes: number; archive_path: string | null; created_at: string; updated_at: string; error: {message: string} | null};
 type Status = {preferences: {schema_version: 1; enabled: boolean; directory: string; interval_minutes: number}; version: number; tasks: Task[]; last_success: Task | null; last_failure: Task | null; worker_error: string | null; library: string; restore_directory: string};
@@ -38,12 +39,12 @@ export class BackupPane {
   private async refresh() { this.data = await api<Status>('/backups'); this.renderStatus(); }
   private poll() { window.setTimeout(() => { if (this.container.isConnected && !this.container.closest<HTMLElement>('.inspector')?.hidden) void this.refresh().catch(report).finally(() => this.poll()); }, 2000); }
   private renderStatus() {
-    const success = this.data.last_success; this.status.textContent = success ? `Last successful backup: ${new Date(success.updated_at).toLocaleString()} · ${(success.archive_bytes / 1024**2).toFixed(1)} MB` : 'No successful backup yet.';
+    const success = this.data.last_success; if (success) this.status.replaceChildren('Last successful backup: ', timestamp(success.updated_at), ` · ${(success.archive_bytes / 1024**2).toFixed(1)} MB`); else this.status.textContent = 'No successful backup yet.';
     if (this.data.worker_error) this.status.textContent += ` ${this.data.worker_error}`;
     this.activity.replaceChildren();
     for (const task of this.data.tasks) {
       const card = el('article', 'backup-task'); card.dataset.task = task.task_id;
-      card.append(el('strong', '', `${task.action === 'restore' ? 'Restore' : task.automatic ? 'Automatic backup' : 'Manual backup'} · ${task.state}`), el('p', 'muted', new Date(task.created_at).toLocaleString()));
+      card.append(el('strong', '', `${task.action === 'restore' ? 'Restore' : task.automatic ? 'Automatic backup' : 'Manual backup'} · ${task.state}`), stamped(el('p', 'muted'), task.created_at));
       if (task.state === 'running' || task.state === 'queued') card.append(el('p', 'muted', task.stage.replaceAll('_', ' ')));
       if (task.error) card.append(el('p', 'error', task.error.message));
       if (task.state === 'failed') card.append(button('Retry', async () => { await api(`/backups/${task.task_id}/retry`, 'POST'); await this.refresh(); }, 'quiet'));

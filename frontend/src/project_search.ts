@@ -1,5 +1,4 @@
 import {api, button, dialog, el, field, input, select} from './client';
-import './completion.css';
 export interface ProjectMatch {
   project_id: string; kind: 'source' | 'target' | 'annotations'; side: string;
   doc_key: string; record_id: string; record_ref: string; text_sha256: string;
