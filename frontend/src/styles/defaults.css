@@ -1,4 +1,5 @@
 /* Generated from kanava.appearance.REGISTRY; edit the registry, not this file. */
+@layer tokens {
 :root {
   --bo-family: Noto Serif Tibetan;
   --bo-weight: 400;
@@ -42,9 +43,9 @@
   --ui-family: system-ui;
   --ui-size: 13px;
   --label-weight: 500;
-  --control-height: 34px;
+  --control-height: 32px;
   --density: 1;
-  --icon-size: 17px;
+  --icon-size: 18px;
   --focus-ring: 2px;
   --workspace-width: 1680px;
   --reader-measure: 700px;
@@ -64,7 +65,7 @@
   --surface-lift: 0.035;
   --border-strength: 0.12;
   --selection-intensity: 0.38;
-  --radius: 5px;
+  --radius: 4px;
   --shadow-intensity: 0.3;
   --paper-width: 148mm;
   --paper-height: 210mm;
@@ -76,4 +77,5 @@
   --running-header: title;
   --running-footer: none;
   --page-numbers: outside;
+}
 }

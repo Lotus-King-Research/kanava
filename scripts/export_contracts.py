@@ -13,9 +13,9 @@ for module in (note_contracts, contracts, completion_contracts, glossary_tables,
     for name, model in inspect.getmembers(module, inspect.isclass):
         if issubclass(model, contracts.Model) and model.__module__ == module.__name__:
             (schema_dir / (name + '.json')).write_text(json.dumps(model.model_json_schema(), ensure_ascii=False, indent=2) + '\n')
-lines = ['/* Generated from kanava.appearance.REGISTRY; edit the registry, not this file. */', ':root {']
+lines = ['/* Generated from kanava.appearance.REGISTRY; edit the registry, not this file. */', '@layer tokens {', ':root {']
 for parameter in REGISTRY:
     value = str(parameter.default) + (parameter.unit if parameter.type == 'number' else '')
     lines.append(f'  {parameter.css}: {value};')
-lines.append('}')
-(root / 'frontend/src/defaults.css').write_text('\n'.join(lines) + '\n')
+lines += ['}', '}']
+(root / 'frontend/src/styles/defaults.css').write_text('\n'.join(lines) + '\n')

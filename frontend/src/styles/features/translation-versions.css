@@ -1,0 +1,31 @@
+/* A left-side, read-only timeline, built from the pane kit (header, sections, disclosure). */
+@layer features {
+  .versions-panel { flex: none; width: var(--inspector-width); height: 100%; border-right: 1px solid var(--border); background: var(--ground); }
+  .version-inspector { display: flex; flex-direction: column; min-width: 0; height: 100%; }
+  .version-status { margin: 0 0 var(--space-3); color: var(--muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  .version-entry { min-width: 0; }
+  .version-entry-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-width: 0; margin-bottom: var(--space-1); }
+  .version-entry-heading h3 { margin: 0; }
+  .version-current { color: var(--accent-text); font-size: var(--text-xs); }
+  .version-time { display: block; color: var(--muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+  .version-author { margin: var(--space-2) 0 var(--space-1); }
+  .version-activity { margin: 0 0 var(--space-3); color: var(--muted); font-size: var(--text-sm); }
+  .version-text { margin: var(--space-3) 0; font-family: var(--target-family), var(--bo-family), serif; font-size: var(--text-lg); line-height: var(--leading-prose); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .version-empty { color: var(--muted); }
+  .version-hash { display: flex; align-items: flex-start; gap: var(--space-2); min-width: 0; margin-top: var(--space-3); }
+  .version-hash-text { flex: 1; min-width: 0; }
+  .version-hash-label { display: block; margin-bottom: var(--space-1); color: var(--muted); font-size: var(--text-xs); letter-spacing: var(--tracking-label); text-transform: uppercase; }
+  .version-hash code { display: block; color: var(--muted); font-size: var(--text-xs); line-height: var(--leading-prose); font-variant-ligatures: none; overflow-wrap: anywhere; user-select: all; }
+  .version-entry-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-1); margin-top: var(--space-1); }
+  .version-compare-label { margin: var(--space-3) 0 0; color: var(--muted); font-size: var(--text-sm); }
+  .version-inspector .pair-disclosure-content { padding: 0; }
+  .version-inspector .pair-disclosure p { line-height: var(--leading-prose); }
+  .version-entry .pair-disclosure-content { padding-left: var(--space-3); border-left: 1px solid var(--border); }
+  .version-more { width: 100%; margin: var(--space-3) 0; }
+  .version-fresh { position: sticky; top: 0; z-index: var(--layer-raised); width: 100%; border-bottom: 1px solid var(--hairline); background: var(--ground); color: var(--accent-text); }
+
+  @media (width < 900px) {
+    .workbench-body > .versions-shell { left: 0; right: auto; }
+    .versions-panel { width: min(30rem, 90vw); }
+  }
+}

@@ -1,0 +1,41 @@
+/* One grammar for panes: a header (title, context line, actions), sections with labels,
+   field rows, an empty state and footer actions. Disclosures use the shared chevron in
+   components.css. The header is exactly one chrome height, so its rule continues the
+   toolbar's rule across the window. */
+@layer components {
+  .pane-header {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: var(--space-2);
+    block-size: var(--chrome-height);
+    padding-inline: var(--space-4) var(--space-2);
+    border-bottom: 1px solid var(--hairline);
+  }
+  .pane-heading { display: flex; flex: 1; flex-direction: column; justify-content: center; min-width: 0; }
+  .pane-title { margin: 0; overflow: hidden; font: var(--weight-strong) var(--text-lg) / var(--leading-tight) var(--ui-family), sans-serif; letter-spacing: 0; text-overflow: ellipsis; white-space: nowrap; }
+  .pane-context { margin: 0; overflow: hidden; color: var(--muted); font-size: var(--text-sm); line-height: var(--leading-tight); text-overflow: ellipsis; white-space: nowrap; }
+  .pane-actions { display: flex; flex: none; align-items: center; gap: var(--space-1); margin-left: auto; }
+
+  .pane-body { flex: 1; min-height: 0; overflow: auto; padding: var(--space-4); scrollbar-gutter: stable; scrollbar-color: var(--border) transparent; }
+
+  .pane-section { padding-block: var(--space-4); border-bottom: 1px solid var(--hairline); }
+  .pane-section:first-child { padding-top: 0; }
+  .pane-section:last-child { border-bottom: 0; }
+  .pane-section-header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-height: var(--control-sm); margin-bottom: var(--space-2); }
+  .pane-section-label { margin: 0; color: var(--muted); font: var(--label-weight) var(--text-xs) / var(--leading-tight) var(--ui-family), sans-serif; letter-spacing: var(--tracking-label); text-transform: uppercase; }
+
+  .pane-field-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-2); min-height: var(--control-md); }
+  .pane-empty { margin: 0; padding-block: var(--space-8); color: var(--muted); text-align: center; }
+
+  .pane-footer {
+    position: sticky;
+    bottom: 0;
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--space-2);
+    padding: var(--space-3) var(--space-4);
+    border-top: 1px solid var(--hairline);
+    background: var(--ground);
+  }
+}

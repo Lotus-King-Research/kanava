@@ -1,4 +1,5 @@
 import {api, ApiError, button, clientId, dialog, el, field, input, operation, report, select} from './client';
+import {motion} from './motion';
 import {iconButton} from './navigation_icons';
 import {PairDisclosure} from './surface_motion';
 import {bindFormRecovery,settleFormRecovery} from './form_recovery';
@@ -7,7 +8,6 @@ import {glossaryColumns, csvText} from './glossary_data';
 import {policyJournals, flushPolicies, beginPolicyComposition, endPolicyComposition} from './policy_drafts';
 import {PolicyPane} from './policies';
 import type {DictionaryEntry, Edition} from './types';
-import './glossary-pane.css';
 
 type Collection = {id:string; name:string; kind:'glossary'|'padma'; editable:boolean; active:boolean; count:number|null; incomplete?:number; scope?:string; in_use?:boolean; installed?:boolean; catalog_id?:string};
 type Overview = {collections:Collection[]; selected_id:string|null; selection_version:number; legacy_selection:boolean};
@@ -41,9 +41,9 @@ export class GlossaryPane {
     for(const local of locals)if(local.policy.scope==='global'||local.project_id===this.projectId)ids.add(local.draft_id);
     if(ids.size){const recover=button(`${ids.size}${drafts.next_before?'+':''} unfinished ${ids.size===1?'draft':'drafts'} · Review and recover`,()=>this.recover(),'quiet glossary-recovery-link');recover.dataset.recovery='true';this.content.prepend(recover);}
   }
-  private section(label:string,actions:HTMLElement[]=[]){const node=el('section','glossary-section'),heading=el('div','glossary-section-heading');heading.append(el('h3','eyebrow',label));const tools=el('div','glossary-tools');tools.role='group';tools.setAttribute('aria-label',label+' actions');tools.append(...actions);heading.append(tools);node.append(heading);return node;}
+  private section(label:string,actions:HTMLElement[]=[]){const node=el('section','glossary-section pane-section'),heading=el('div','glossary-section-heading pane-section-header');heading.append(el('h3','pane-section-label',label));const tools=el('div','glossary-tools');tools.role='group';tools.setAttribute('aria-label',label+' actions');tools.append(...actions);heading.append(tools);node.append(heading);return node;}
   private disclosure(label:string,body:HTMLElement){
-    const box=el('div','glossary-disclosure'),toggle=button(label,()=>{const open=!panel.open;toggle.setAttribute('aria-expanded',String(open));return panel.set(open);},'quiet glossary-disclosure-toggle');
+    const box=el('div','glossary-disclosure'),toggle=button(label,()=>{const open=!panel.open;toggle.setAttribute('aria-expanded',String(open));return panel.set(open);},'quiet disclosure-toggle glossary-disclosure-toggle');
     const panel=new PairDisclosure('glossary-details-'+operation());toggle.setAttribute('aria-label',label);toggle.setAttribute('aria-expanded','false');toggle.setAttribute('aria-controls',panel.node.id);panel.content.append(body);box.append(toggle,panel.node);return {box,panel,toggle};
   }
   private render(){
@@ -242,9 +242,8 @@ export class GlossaryPane {
     const host=this.root.closest<HTMLElement>('.inspector-body');if(show)this.helpScroll=host?.scrollTop??0;from.inert=true;
     const control=this.root.closest('.inspector')?.querySelector<HTMLElement>('.glossary-info');
     control?.setAttribute('aria-pressed',String(show));control?.setAttribute('aria-expanded',String(show));if(control)control.dataset.tooltip=show?'Back to glossary':'About Glossary';
-    const duration=matchMedia('(prefers-reduced-motion: reduce)').matches?0:100;
-    await from.animate({opacity:[1,0]},{duration,easing:'ease-out'}).finished;
+    await from.animate({opacity:[1,0]},motion('fast')).finished;
     if(sequence!==this.helpSequence||!this.root.isConnected)return;from.hidden=true;to.hidden=false;to.inert=false;if(host)host.scrollTop=show?0:this.helpScroll;
-    to.animate({opacity:[0,1]},{duration:duration+30,easing:'ease-out'});
+    to.animate({opacity:[0,1]},motion('fast'));
   }
 }

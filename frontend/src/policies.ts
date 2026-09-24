@@ -1,4 +1,5 @@
 import {compactPolicyActions} from './compact_policy_actions';
+import {when} from './dates';
 import {backgroundSummaries, backgroundJournal, type BackgroundSummary} from './policy_background';
 import {guidelinePresets, policyRecoveryHistory, policyImpact, type PolicyImpact} from './policy_extras';
 import {api, ApiError, button, clientId, dialog, el, field, input, notify, operation, report, select} from './client';
@@ -209,7 +210,7 @@ export class PolicyPane {
     const show = (summary: PolicyDraftSummary | PolicyJournal | BackgroundSummary) => {
       const localChoice = 'key' in summary ? summary : locals.find(j => j.draft_id === summary.id);const id = 'key' in summary ? summary.draft_id : summary.id;if (seen.has(id)) return;seen.add(id);
       const name = 'key' in summary ? summary.policy.name : summary.name;
-      list.append(button(`${name} · ${localChoice && localChoice.generation !== localChoice.savedGeneration ? 'local recovery' : 'library draft'} · ${summary.updated_at}`, async () => {
+      list.append(button(`${name} · ${localChoice && localChoice.generation !== localChoice.savedGeneration ? 'local recovery' : 'library draft'} · ${when(summary.updated_at)}`, async () => {
         const chosen = ++selection;const local = localChoice && 'entry_count' in localChoice ? await backgroundJournal(localChoice.key) : localChoice;const retained = local ?? await api<PolicyDraft>(`/policy-drafts/${id}`);if (!modal.isConnected || chosen !== selection) return;preview.replaceChildren();this.previewPolicy(preview, retained.policy);
         if (local?.pendingApply || local?.legacyApply) preview.prepend(el('p', 'finding', 'An earlier revision save is unconfirmed. Recovery first reconciles that exact save, then retains your local content as a draft.'));
         preview.append(button('Copy draft into this window', async () => {

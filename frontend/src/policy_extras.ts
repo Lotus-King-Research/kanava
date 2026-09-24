@@ -1,4 +1,5 @@
 import {api, button, clientId, dialog, el, field, input, operation} from './client';
+import {when} from './dates';
 import {readText, renderText} from './text';
 import {policyProse, bindPolicyText, restorePolicyFocus} from './policy_text';
 import {changePolicyFields, emptyPolicyHistory, movePolicyHistory} from './policy_history';
@@ -72,7 +73,7 @@ export async function policyRecoveryHistory(projectId: string, editionId: string
   const showCheckpoints = async (draftId: string, before = 0) => {
     const page = await api<{current_version: number; items: {event_sequence: number; draft_sequence: number; record_id: string; created_at: string}[]; next_before: number | null}>(`/policy-drafts/${draftId}/checkpoints?before=${before}`);
     checkpoints.replaceChildren(); preview.replaceChildren();
-    for (const item of page.items) checkpoints.append(button(`Checkpoint ${item.draft_sequence} · ${item.created_at}`, async () => {
+    for (const item of page.items) checkpoints.append(button(`Checkpoint ${item.draft_sequence} · ${when(item.created_at)}`, async () => {
       const draft = await api<PolicyDraft>(`/policy-drafts/${draftId}/checkpoints/${item.record_id}`);
       if (!modal.isConnected) return; preview.replaceChildren(); previewPolicy(preview, draft.policy);
       preview.append(button('Recover checkpoint as new draft', async () => {

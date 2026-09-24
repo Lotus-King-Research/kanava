@@ -1,0 +1,106 @@
+/* Two levels of chrome; the text owns the rest of the window. Both bars are one chrome
+   height, and so is every pane header, so their bottom rules run as one line. */
+@layer features {
+  #app { flex-direction: column; min-width: 0; }
+  .workbench-body { display: flex; flex: 1; min-width: 0; min-height: 0; }
+  .workbench-body > .workspace, .workbench-body > .workspace > .text-scroll { min-height: 0; }
+
+  .app-bar { display: flex; flex: none; align-items: center; justify-content: flex-end; gap: var(--space-2); block-size: var(--chrome-height); padding-inline: var(--space-6); border-bottom: 1px solid var(--hairline); }
+  .app-links { display: flex; align-items: center; gap: var(--space-1); min-width: 0; margin-left: auto; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+  .app-link { padding-inline: var(--space-3); }
+  .app-link[aria-current=true] { color: var(--foreground); background: var(--raised); }
+  .app-link[data-panel=processing] { position: relative; }
+  .app-link[data-attention=true]::after { content: ''; position: absolute; top: var(--space-1); right: var(--space-1); inline-size: var(--dot); block-size: var(--dot); border-radius: 50%; background: var(--accent-text); }
+  .app-bar > .publish-button { flex: none; }
+
+  .workspace-header { position: relative; display: flex; align-items: center; min-height: var(--chrome-height); padding: 0; border-bottom: 1px solid var(--hairline); container-type: inline-size; }
+  .workspace-header:empty { display: none; }
+  .editor-toolbar { display: flex; flex: 1; align-self: stretch; align-items: center; gap: var(--space-4); min-width: 0; padding-inline: var(--space-6); overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: none; scroll-padding-inline: var(--space-4); }
+  .editor-filters { display: flex; flex: 1; align-items: center; gap: var(--space-2); }
+  .editor-filters > input, .editor-filters > select { height: var(--control-md); border-color: var(--hairline); background: transparent; font-size: var(--text-sm); }
+  .editor-filters .text-search { display: block; flex: 1; inline-size: 17.5em; min-inline-size: 11em; max-inline-size: 23em; }
+  .editor-filters .search-scope, .editor-filters .passage-filter { flex: none; inline-size: 12.5em; }
+  .editor-filters .edition-menu { flex: none; inline-size: 15em; }
+  .editor-actions { display: flex; flex: none; align-items: center; gap: var(--space-1); margin-left: auto; }
+  .action-divider { flex: none; inline-size: 1px; block-size: var(--space-4); margin-inline: var(--space-1); background: var(--hairline); }
+
+  /* Faint edge fades disclose overflow at narrow widths without a third row. */
+  .workspace-header[data-overflow-left=true]::before, .workspace-header[data-overflow-right=true]::after { content: ''; position: absolute; top: 0; bottom: 0; z-index: var(--layer-raised); inline-size: var(--space-4); pointer-events: none; }
+  .workspace-header[data-overflow-left=true]::before { left: 0; background: linear-gradient(to right, var(--ground), transparent); }
+  .workspace-header[data-overflow-right=true]::after { right: 0; background: linear-gradient(to left, var(--ground), transparent); }
+
+  .pair-tools > .pair-style { inline-size: 8.25em; height: var(--control-sm); min-height: var(--control-sm); margin-left: var(--space-2); padding: 0 var(--space-1); border-color: transparent; background: transparent; color: var(--muted); cursor: pointer; }
+  .pair-tools > .pair-style:hover, .pair-tools > .pair-style:focus { color: var(--foreground); background: var(--raised); }
+  .pair-tools > .pair-style option { background: var(--ground); color: var(--foreground); }
+
+  .app-menu { width: var(--measure-menu); padding: var(--space-2); }
+  .app-menu > [role=menuitem] { display: block; width: 100%; min-height: var(--control-lg); padding: 0 var(--space-3); text-align: left; }
+  .app-menu > .menu-caption { display: block; margin-top: var(--space-2); padding: var(--space-3) var(--space-3) var(--space-2); border-top: 1px solid var(--hairline); }
+  .navigation-popover { padding: var(--space-4); }
+  .navigation-popover .reading-toolbar { position: static; display: flex; flex-direction: column; align-items: stretch; gap: var(--space-3); max-width: none; margin: 0; padding: 0; background: none; }
+  .navigation-popover .reading-toolbar > .eyebrow { white-space: normal; overflow-wrap: anywhere; }
+  .navigation-popover .reading-toolbar select { width: 100%; max-width: none; }
+  .navigation-popover .reading-jump { gap: var(--space-2); }
+  .navigation-popover .reading-jump input { flex: 1; width: auto; }
+  .navigation-popover .reader-position { padding-top: var(--space-3); border-top: 1px solid var(--hairline); }
+
+  .text-scroll > .reader-recovery:empty { display: none; }
+  .text-scroll > .reader-recovery:not(:empty) { display: block; margin-bottom: var(--space-4); padding: var(--space-2) var(--space-4); border: 1px solid var(--border); color: var(--accent-text); }
+
+  /* Library. */
+  .library-home { width: min(var(--measure-dialog-wide), 100%); margin: var(--space-8) auto; padding: 0 var(--space-4); }
+  .library-home > h1 { margin-bottom: var(--space-6); }
+  .library-dialog.modal.wide { display: flex; flex-direction: column; height: min(var(--measure-dialog-wide), 86dvh); }
+  .library-dialog > .modal-header { flex: none; }
+  .library-browser { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+  .library-browser > input { flex: none; width: 100%; min-height: var(--control-lg); padding: 0 var(--space-3); }
+  .library-count { flex: none; margin: var(--space-3) 0 var(--space-2); font-size: var(--text-sm); }
+  .library-texts { min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; transition: opacity var(--motion-fast) var(--motion-curve); }
+  .library-browser[aria-busy=true] .library-texts { opacity: .5; }
+  .library-text.project-link { display: flex; flex-direction: column; gap: 0; width: 100%; margin: 0; padding: var(--space-4) var(--space-3); border: 0; border-bottom: 1px solid var(--hairline); border-radius: var(--radius-control); background: transparent; text-align: left; white-space: normal; }
+  .library-text.project-link:hover { background: var(--raised); }
+  .library-text.project-link.selected { background: var(--raised); box-shadow: inset var(--indicator) 0 var(--accent-text); }
+  .library-text .project-title { font-size: var(--display-sm); }
+  .library-text .library-description { max-width: 100%; overflow: hidden; opacity: .8; text-overflow: ellipsis; white-space: nowrap; }
+  .library-empty { padding: var(--space-6) var(--space-3); line-height: var(--leading-prose); }
+  .library-paging { display: flex; flex: none; justify-content: center; padding-top: var(--space-2); }
+
+  /* The toolbar gives up width in steps before it scrolls. */
+  @container (width < 96rem) {
+    .editor-toolbar { gap: var(--space-3); padding-inline: var(--space-4); }
+    .editor-filters .text-search { inline-size: 12.5em; }
+    .editor-filters .search-scope, .editor-filters .passage-filter { inline-size: 10.5em; }
+    .editor-filters .edition-menu { inline-size: 13em; }
+    .editor-actions { gap: 0; }
+  }
+  @container (width < 81rem) {
+    .editor-toolbar { gap: var(--space-2); padding-inline: var(--space-3); }
+    .editor-filters .text-search { inline-size: 11em; min-inline-size: 9em; }
+    .editor-filters .search-scope, .editor-filters .passage-filter { inline-size: 9em; }
+    .editor-filters .edition-menu { inline-size: 11.5em; }
+    .action-divider { margin-inline: 0; }
+  }
+  @container (width < 66rem) {
+    .editor-toolbar { gap: var(--space-3); }
+    .editor-filters { flex: none; }
+    .editor-actions { margin-left: 0; }
+    .editor-filters .text-search { inline-size: 14em; }
+    .editor-filters .search-scope, .editor-filters .passage-filter { inline-size: 11.5em; }
+    .editor-filters .edition-menu { inline-size: 14em; }
+  }
+
+  @media (width < 900px) {
+    .app-bar { gap: var(--space-1); padding-inline: var(--space-3); }
+    .app-links { flex: 1; margin-left: 0; }
+    .app-link { padding-inline: var(--space-2); }
+    .workbench-body > .inspector-shell { top: var(--app-bar-offset, var(--chrome-height)); height: calc(100dvh - var(--app-bar-offset, var(--chrome-height))); }
+    .workbench-body > .workspace > .text-scroll { padding-top: var(--space-4); }
+    .library-dialog.modal.wide { padding: var(--space-4); }
+    .library-home { padding-inline: var(--space-2); }
+    .pair-tools { gap: 0; }
+    .pair-tools > .pair-style { inline-size: 7.5em; margin-left: var(--space-1); }
+  }
+  @media (pointer: coarse) {
+    .pair-tools > .pair-style { height: var(--control-md); min-height: var(--control-md); }
+  }
+}

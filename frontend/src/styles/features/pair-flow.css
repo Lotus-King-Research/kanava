@@ -1,0 +1,55 @@
+/* A text, presented in pairs. Utility controls live on a single quiet baseline. */
+@layer features {
+  .continuous-editor .pair-row {
+    column-gap: var(--gutter);
+    row-gap: 0;
+    padding-block: calc(var(--row-padding) * .55) calc(var(--row-padding) * .45 + var(--segment-spacing) * var(--paragraph-rhythm));
+    border-color: transparent;
+    border-radius: 0;
+    background: transparent;
+    transition: background-color var(--motion-base) var(--motion-curve);
+  }
+  .continuous-editor .pair-row[data-kind=verse] { padding-bottom: calc(var(--row-padding) * .45 + var(--segment-spacing) * var(--verse-rhythm)); }
+  .continuous-editor .pair-row.active { border-color: transparent; background: var(--raised); }
+  .pair-row .segment-rail { top: calc(var(--row-padding) * .55 + var(--space-1)); }
+  .pair-row .segment-number { font-variant-numeric: tabular-nums; transition: color var(--motion-fast) var(--motion-curve); }
+  .pair-row .source-text { margin-bottom: 0; }
+  .pair-row .target-wrap { max-width: none; padding-top: var(--space-1); }
+  .pair-row .target-text { max-width: var(--target-width); margin-bottom: 0; transition: box-shadow var(--motion-base) var(--motion-curve); }
+  /* In a narrow column the tools wrap below the status instead of squeezing it into a column of characters. */
+  .continuous-editor .pair-row .row-actions { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--space-1) var(--space-3); min-height: var(--control-md); margin-top: var(--space-2); }
+  .pair-row .save-status { flex: 1 1 12em; min-width: 0; max-width: none; overflow-wrap: anywhere; }
+  .pair-tools { display: flex; flex: none; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: var(--space-1); max-width: 100%; margin-left: auto; }
+
+  /* Passage tools are icon controls (components.css); only the Ready check differs. */
+  .pair-tool { position: relative; margin: 0; }
+  .pair-tool .tool-detail { transition: opacity var(--motion-fast) var(--motion-curve); }
+  .pair-tool[data-tool=ready][aria-pressed=false] .tool-detail { opacity: .38; }
+  .pair-tool[data-tool=ready][aria-pressed=true] .tool-detail { opacity: 1; }
+  .pair-tool[aria-busy=true] { opacity: .55; }
+
+  .pair-disclosure { grid-column: 1 / -1; min-width: 0; overflow: hidden; overflow-anchor: none; }
+  .pair-disclosure-content { display: flow-root; min-width: 0; }
+  .pair-disclosure .word-boundary-editor { margin: var(--space-3) 0 0; padding: var(--space-4) 0 var(--space-1); border-top: 1px solid var(--hairline); }
+  .pair-disclosure .word-boundary-editor > p { max-width: var(--measure-prose); line-height: var(--leading-prose); }
+  .pair-disclosure .word-boundary-editor > .field { max-width: var(--measure-dialog); }
+  .pair-disclosure .source-word-preview { margin-block: var(--space-4); }
+  .pair-disclosure .word-boundary-editor .panel-actions { gap: var(--space-2); margin-bottom: var(--space-2); }
+  .pair-disclosure .word-boundary-editor > .muted:empty { display: none; }
+
+  /* The fixed-width pane is revealed by a moving outer track, never by scaling text. */
+  .inspector-shell { position: relative; display: flex; flex: none; width: 0; min-width: 0; height: 100%; overflow: clip; }
+  .inspector-shell > .inspector { position: relative; inset: auto; height: 100%; }
+
+  @container text (width < 60rem) {
+    .continuous-editor .pair-row { gap: var(--pair-spacing); padding-left: calc(var(--row-padding) * 1.5); }
+    .pair-row .segment-rail { width: calc(var(--row-padding) * 1.1); }
+    .pair-row .target-wrap { padding-top: 0; }
+    .pair-row .pair-disclosure { width: 100%; }
+  }
+
+  @media (width < 900px) {
+    .inspector-shell { position: fixed; top: 0; right: 0; bottom: 0; z-index: var(--layer-pane); height: 100dvh; max-width: 90vw; box-shadow: var(--shadow-dialog); }
+    .inspector-shell > .inspector { max-width: 90vw; }
+  }
+}

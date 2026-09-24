@@ -1,4 +1,5 @@
 import {api, button, clientId, el, field, input, notify, operation, report, select} from './client';
+import {when} from './dates';
 import type {DictionaryEntry, DictionaryMatches, DictionaryOverview} from './types';
 
 const bytes = (value: number) => value >= 1024 * 1024 ? `${(value / 1024 / 1024).toFixed(1)} MiB` : `${Math.round(value / 1024)} KiB`;
@@ -70,7 +71,7 @@ export class DictionaryPane {
       const obsolete = [...selected].filter(label => !overview.sources.some(source => source.label === label));
       if (obsolete.length) resourceBody.append(el('p', 'finding', 'Saved sources absent from this catalog: '+obsolete.join(', ')+'. Choose a retained catalog or update the selection.'));
       if (overview.catalogs.length > 1) {
-        const catalogs = select(overview.catalogs.map(c => ({label: `${c.commit.slice(0,12)} · ${new Date(c.created_at).toLocaleDateString()}`, value: c.catalog_id})), overview.catalog.catalog_id);
+        const catalogs = select(overview.catalogs.map(c => ({label: `${c.commit.slice(0,12)} · ${when(c.created_at)}`, value: c.catalog_id})), overview.catalog.catalog_id);
         resourceBody.append(field('Retained catalog', catalogs), button('Use this catalog', async () => { await api(`/dictionaries/catalogs/${catalogs.value}/select`, 'POST', {expected_version: overview.catalog_version}); await poll(true); }, 'quiet'));
       }
       for (const source of overview.sources) {
@@ -95,7 +96,7 @@ export class DictionaryPane {
         })().catch(report);
         details.append(field('Import a local Padma file', file, 'Tab-separated Tibetan and Description columns, or a ZIP containing one CSV.'));
         if (source.versions.length) {
-          const versions = select(source.versions.map(v => ({label: `${v.origin} · ${new Date(v.created_at).toLocaleString()} · ${v.raw_sha256.slice(0,8)}`, value: v.resource_id})), source.resource?.resource_id ?? source.versions[0].resource_id);
+          const versions = select(source.versions.map(v => ({label: `${v.origin} · ${when(v.created_at)} · ${v.raw_sha256.slice(0,8)}`, value: v.resource_id})), source.resource?.resource_id ?? source.versions[0].resource_id);
           versions.dataset.resourceLabel = source.label; const chosenVersion = versionChoices.get(source.label); if (source.versions.some(v => v.resource_id === chosenVersion)) versions.value = chosenVersion!;
           details.append(field('Retained version', versions), button('Use this version', async () => { await api(`/dictionaries/${source.label}/select`, 'POST', {catalog_id: overview.catalog.catalog_id, resource_id: versions.value, expected_version: source.binding_version}); await poll(true); }, 'quiet'));
         }

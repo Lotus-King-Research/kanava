@@ -2,8 +2,8 @@ import {api, el, button, report} from './client';
 import {iconButton} from './navigation_icons';
 import {PairDisclosure} from './surface_motion';
 import {renderText} from './text';
+import {timestamp} from './dates';
 import type {Mark} from './types';
-import './translation-versions.css';
 
 interface Version {record_id:string;cursor:number;version:number;kind:'draft'|'accepted';text:string;text_sha256:string;
   timestamp:string;author:string;saved_by:string;activity:string;text_changed:boolean;current:boolean;marks:Mark[]}
@@ -13,8 +13,8 @@ const role=(value:string)=>value==='translator'?'Translator · AI':value==='revi
 /** Read-only history; viewing and copying never touch translation or Ready state. */
 export class TranslationVersionsPane {
   readonly root=el('aside','version-inspector');
-  private scroll=el('div','version-scroll');private list=el('div','version-list');
-  private status=el('p','version-status');private context=el('p','version-context');
+  private scroll=el('div','pane-body version-scroll');private list=el('div','version-list');
+  private status=el('p','version-status');private context=el('p','pane-context version-context');
   private more=button('Older versions',()=>this.loadOlder(),'quiet version-more');
   private fresh=button('New versions · show latest',()=>this.refresh(),'quiet version-fresh');
   private items=new Map<string,{value:Version;node:HTMLElement;comparison:PairDisclosure}>();
@@ -24,26 +24,25 @@ export class TranslationVersionsPane {
   constructor(readonly editionId:string,readonly segmentId:number,closed:()=>Promise<void>){
     this.endpoint=`/editions/${editionId}/segments/${segmentId}/versions`;
     this.root.id='translation-versions';this.root.setAttribute('aria-label','Translation versions');
-    const heading=el('header','version-pane-header'),title=el('h2','','Versions'),tools=el('div','version-pane-tools');
+    const heading=el('header','pane-header version-pane-header'),titles=el('div','pane-heading'),title=el('h2','pane-title','Versions'),tools=el('div','pane-actions version-pane-tools');
     tools.role='group';tools.setAttribute('aria-label','Version history actions');
     const info=iconButton('info','About versions',async()=>{const open=!this.help.open;info.setAttribute('aria-expanded',String(open));await this.help.set(open);});
     info.setAttribute('aria-controls',this.help.node.id);info.setAttribute('aria-expanded','false');
-    tools.append(info,iconButton('refresh','Refresh versions',()=>this.refresh()),iconButton('close','Close versions',closed));heading.append(title,tools);
+    tools.append(info,iconButton('refresh','Refresh versions',()=>this.refresh()),iconButton('close','Close versions',closed));titles.append(title,this.context);heading.append(titles,tools);
     this.help.content.append(el('p','','Every successful translation save is retained, including autosaves, undo, AI edits and accepted revisions. Nothing here changes your working text.'),
       el('p','','Translator always means AI; Reviewer always means human. Text authorship is kept separate from the person who accepted or saved a checkpoint.'),
-      el('p','','SHA-256 identifies the exact translated string encoded as UTF-8. Spaces, line breaks and punctuation count. Identical hashes mean identical text, even when formatting, alignment or acceptance changed. Times use your local time zone; hovering reveals the original timestamp.'));
+      el('p','','SHA-256 identifies the exact translated string encoded as UTF-8. Spaces, line breaks and punctuation count. Identical hashes mean identical text, even when formatting, alignment or acceptance changed. Times use your local time zone; hover a time to see it to the second.'));
     this.status.role='status';this.status.textContent='Loading saved versions…';this.fresh.hidden=true;this.more.hidden=true;
-    this.scroll.append(this.context,this.help.node,this.status,this.fresh,this.list,this.more);this.root.append(heading,this.scroll);
+    this.scroll.append(this.help.node,this.status,this.fresh,this.list,this.more);this.root.append(heading,this.scroll);
   }
   async mount(){try{await this.refresh();}finally{this.poll();}}
   private clear(){for(const item of this.items.values())item.comparison.dispose();this.items.clear();this.list.replaceChildren();}
   private async copy(text:string,label:string){await navigator.clipboard.writeText(text);this.status.textContent=label+' copied';}
   private card(value:Version){
-    const node=el('article','version-entry');node.dataset.version=value.record_id;node.dataset.ordinal=String(value.version);
+    const node=el('article','pane-section version-entry');node.dataset.version=value.record_id;node.dataset.ordinal=String(value.version);
     const heading=el('div','version-entry-heading'),name=el('h3','',`Version ${value.version}`),badge=el('span','version-current','Current');
     badge.hidden=!value.current;heading.append(name,badge);
-    const time=el('time','version-time',new Date(value.timestamp).toLocaleString(undefined,{year:'numeric',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'}));
-    time.dateTime=value.timestamp;time.title=value.timestamp;
+    const time=timestamp(value.timestamp,'version-time');
     const attribution=el('p','version-author',role(value.author));attribution.dataset.role=value.author;
     const activity=el('p','version-activity',value.activity+(value.text_changed?'':' · text unchanged'));
     if(value.saved_by!==value.author)activity.append(document.createTextNode(` · saved by ${role(value.saved_by)}`));
@@ -78,7 +77,7 @@ export class TranslationVersionsPane {
     const ticket=++this.ticket;this.loading=true;this.more.disabled=true;this.root.setAttribute('aria-busy','true');
     try{const page=await api<Page>(this.endpoint);if(!this.alive||ticket!==this.ticket)return;
       this.clear();this.insert(page);this.before=page.next_before;this.more.hidden=this.before===null;this.fresh.hidden=true;this.scroll.scrollTop=0;
-      if(!page.total)this.list.append(el('p','version-empty','No translation has been saved for this pair yet. Its first saved translation will appear here.'));
+      if(!page.total)this.list.append(el('p','pane-empty version-empty','No translation has been saved for this pair yet. Its first saved translation will appear here.'));
     }catch(error){if(this.alive&&ticket===this.ticket)this.status.textContent='Could not load versions. Use Refresh to retry.';throw error;}
     finally{if(ticket===this.ticket){this.loading=false;this.more.disabled=false;this.root.removeAttribute('aria-busy');}}
   }

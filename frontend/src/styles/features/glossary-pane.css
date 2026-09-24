@@ -1,0 +1,52 @@
+/* Collection-first glossary, with restrained hierarchy. Sections, labels and the
+   disclosure come from the pane kit; this file adds only what is glossary-specific. */
+@layer features {
+  .glossary-pane { font-family: var(--ui-family), sans-serif; }
+  .glossary-tools { display: flex; flex-shrink: 0; align-items: center; gap: var(--space-1); }
+  .glossary-section > select { width: 100%; }
+  .glossary-collection-state { margin: var(--space-2) 0 var(--space-3); font-size: var(--text-sm); }
+  .glossary-table-launch { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding-top: var(--space-2); }
+  .glossary-table-launch .icon-control { color: var(--accent-text); background: var(--selected); }
+  .glossary-table-launch > small { margin-left: auto; font-size: var(--text-xs); }
+  .glossary-table-launch .glossary-edit-collection { inline-size: auto; gap: var(--space-2); padding-inline: var(--space-3); }
+  .glossary-table-launch .glossary-edit-collection span { white-space: nowrap; }
+
+  .glossary-quick-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) var(--control-md); align-items: end; gap: var(--space-2); }
+  .glossary-quick-fields .field { gap: var(--space-2); margin: 0; }
+  .glossary-quick-fields input { width: 100%; min-width: 0; min-height: var(--control-lg); }
+  .glossary-quick-fields input.tibetan { height: auto; padding-block: 0; font-size: var(--display-sm); line-height: var(--bo-leading); }
+  .glossary-quick-fields .glossary-add-word { margin-bottom: var(--space-1); }
+  .glossary-quick-status { margin: var(--space-2) 0 0; font-size: var(--text-sm); }
+  .glossary-quick-status:empty { display: none; }
+  .glossary-extra-fields { padding-top: var(--space-3); }
+  .glossary-extra-fields textarea { min-height: var(--space-16); font-family: var(--target-family), var(--bo-family), serif; resize: vertical; }
+
+  .glossary-disclosure-toggle { display: flex; align-items: center; gap: var(--space-1); width: 100%; padding: 0; color: var(--muted); font-size: var(--text-sm); text-align: left; }
+  .glossary-disclosure .pair-disclosure { overflow: hidden; }
+
+  .glossary-search-row { display: flex; gap: var(--space-2); }
+  .glossary-search-row input { flex: 1; width: 100%; min-width: 0; font-size: var(--text-sm); }
+  .glossary-search-row select { flex: none; inline-size: 11em; font-size: var(--text-sm); }
+  .glossary-search-status { margin: var(--space-2) 0 0; font-size: var(--text-xs); }
+  .glossary-results { max-height: 26vh; margin-top: var(--space-1); overflow: auto; scrollbar-gutter: stable; }
+  .glossary-word { padding: var(--space-3) 0; border-bottom: 1px solid var(--hairline); }
+  .glossary-word-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-3); }
+  .glossary-word-title .tibetan { font-size: var(--display-sm); }
+  .glossary-word-title .glossary-english { font-family: var(--target-family), serif; font-size: var(--text-lg); line-height: var(--leading-prose); }
+  .glossary-word > small { font-size: var(--text-xs); }
+  .glossary-word-excerpt { display: -webkit-box; margin-top: var(--space-2); overflow: hidden; font-size: var(--text-sm); line-height: var(--leading-prose); white-space: pre-wrap; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+  .glossary-word > .glossary-tools { justify-content: flex-end; margin-top: var(--space-1); }
+
+  .glossary-recovery-link { display: block; margin-bottom: var(--space-3); padding: var(--space-2) 0; color: var(--accent-text); font-size: var(--text-sm); line-height: var(--leading-prose); text-align: left; text-decoration: underline; text-underline-offset: .25em; white-space: normal; }
+  .glossary-reference-note { padding: 0; font-size: var(--text-sm); line-height: var(--leading-prose); text-align: left; white-space: normal; }
+  .glossary-advanced .glossary-section { margin: 0; padding: var(--space-3) 0; border: 0; }
+  .glossary-advanced .glossary-section-heading { margin: 0; }
+  .glossary-compatibility { padding-top: var(--space-3); border-top: 1px solid var(--hairline); }
+  .glossary-compatibility > summary { font-size: var(--text-sm); }
+  .glossary-pane .glossary-legacy .panel-actions { gap: var(--space-2); }
+
+  .glossary-help { line-height: var(--leading-prose); }
+  .glossary-help h3 { margin: 0 0 var(--space-3); font-size: var(--text-lg); }
+  .glossary-help h4 { margin: var(--space-6) 0 var(--space-1); font-size: var(--text-md); }
+  .glossary-help p { margin: 0; }
+}

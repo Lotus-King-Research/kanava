@@ -15,9 +15,7 @@ import {keyboardHelp, workbenchKey} from './workbench_keys';
 import {reviewPane} from './reviews';
 import {wordAdoption} from './word_adoption';
 import {wordBoundaries} from './token_boundaries';
-import './style.css';
-import './pair-flow.css';
-import './app-navigation.css';
+import './styles/index.css';
 import {LibraryBrowser} from './library_browser';
 import {FloatingPanel} from './floating_panel';
 import {iconButton, type NavigationIcon} from './navigation_icons';
@@ -35,6 +33,9 @@ import {Publications} from './publications';
 import {TextViewport, type ReadingPosition, type ViewUnit} from './viewport';
 import {SourceEditor, type SourceDraftState} from './source_editor';
 import {api, button, clientId, dialog, el, field, input, notify, operation, report, select} from './client';
+import {motion} from './motion';
+import {compact} from './breakpoints';
+import {stamped} from './dates';
 import {DraftSession, pendingDrafts, forgetPending, undoPassage} from './drafts';
 import {capture, extractMarks, insertPlainText, readText, renderText, restoreSelection, type TextSelection} from './text';
 import type {Alignment, Draft, Edition, Job, Pair, Phonetic, Project, ProjectDetail, Row, RunDetail, SegmentState, SourceVersion, Token} from './types';
@@ -78,7 +79,7 @@ class Workbench {
   private panelIntent = 0;
   private renderedPanel = '';
   private readyFlights = new Set<string>();
-  private inspectorBody = el('div', 'inspector-body'); private readonly inspectorTitle = el('h2');
+  private inspectorBody = el('div', 'inspector-body pane-body'); private readonly inspectorTitle = el('h2', 'pane-title');
   private readonly research = new ResearchPane();
   private readonly appearance = new Appearance(); private sessions = new Map<number, DraftSession>();
   private activationIntent=0; private active: number | null = null; private activeState: SegmentState | null = null; private selected: TextSelection | null = null;
@@ -89,12 +90,12 @@ class Workbench {
 
   async start() {
     installTooltips();
-    matchMedia('(max-width:1200px)').addEventListener('change',event=>{if(event.matches&&this.versionWanted&&this.inspectorMotion.open){if(this.versionsArea.contains(document.activeElement))void this.closePanel(false).catch(report);else void this.closeVersions(false).catch(report);}});
+    matchMedia(compact).addEventListener('change',event=>{if(event.matches&&this.versionWanted&&this.inspectorMotion.open){if(this.versionsArea.contains(document.activeElement))void this.closePanel(false).catch(report);else void this.closeVersions(false).catch(report);}});
     document.addEventListener('kanava:notes-changed',()=>void this.refreshNoteCounts(true).catch(report));
     document.addEventListener('kanava:note-counts-refresh',()=>void this.refreshNoteCounts().catch(report));
     this.inspector.id = 'passage-inspector'; this.root.append(this.appbar,this.body);this.versionsArea.hidden=true;this.versionsMotion.shell.classList.add('versions-shell');this.body.append(this.versionsMotion.shell,this.main,this.inspectorMotion.shell); this.main.append(this.top, this.scroll); this.inspector.hidden = true;
     new ResizeObserver(()=>this.root.style.setProperty('--app-bar-offset',this.appbar.getBoundingClientRect().height+'px')).observe(this.appbar);
-    const heading = el('header', 'inspector-header'); const info=iconButton('info','About Glossary',()=>{this.inspectorBody.querySelector('.glossary-pane')?.dispatchEvent(new Event('glossary:help'));});info.classList.add('glossary-info');info.hidden=true;info.setAttribute('aria-pressed','false');info.setAttribute('aria-expanded','false');heading.append(this.inspectorTitle,info, iconButton('close', 'Close', () => this.closePanel())); this.inspector.append(heading, this.inspectorBody);
+    const heading = el('header', 'pane-header inspector-header'), titles = el('div', 'pane-heading'), actions = el('div', 'pane-actions'); const info=iconButton('info','About Glossary',()=>{this.inspectorBody.querySelector('.glossary-pane')?.dispatchEvent(new Event('glossary:help'));});info.classList.add('glossary-info');info.hidden=true;info.setAttribute('aria-pressed','false');info.setAttribute('aria-expanded','false');titles.append(this.inspectorTitle); actions.append(info, iconButton('close', 'Close', () => this.closePanel())); heading.append(titles, actions); this.inspector.append(heading, this.inspectorBody);
     document.addEventListener('keydown', event => {
       if (this.glossaryTable) return;
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || (policyComposing() || phoneticComposing() || threadComposing()) || [...this.sessions.values()].some(s => s.composing)) return;
@@ -130,9 +131,8 @@ class Workbench {
     const modal=dialog('Library',true),content=el('div');this.libraryModal=modal;modal.classList.add('library-dialog');modal.append(content);
     const browser=new LibraryBrowser(content,this.project?.project.project_id??null,async id=>{await this.openProject(id);modal.close();});this.libraryBrowser=browser;
     modal.addEventListener('close',()=>{browser.dispose();if(this.libraryModal===modal)this.libraryModal=null;});
-    const duration=()=>matchMedia('(prefers-reduced-motion: reduce)').matches?0:180;
-    let motion=modal.animate({opacity:[0,1],transform:['translateY(-6px)','translateY(0)']},{duration:duration(),easing:'cubic-bezier(.22,1,.36,1)'}),closing=false;
-    const close=modal.close.bind(modal);modal.close=(value?:string)=>{if(closing||!modal.open)return;closing=true;modal.inert=true;const opacity=Number(getComputedStyle(modal).opacity);motion.cancel();motion=modal.animate({opacity:[opacity,0],transform:['translateY(0)','translateY(-4px)']},{duration:duration(),easing:'ease-out',fill:'forwards'});void motion.finished.catch(()=>{}).then(()=>close(value));};
+    let fade=modal.animate({opacity:[0,1],transform:['translateY(-6px)','translateY(0)']},motion()),closing=false;
+    const close=modal.close.bind(modal);modal.close=(value?:string)=>{if(closing||!modal.open)return;closing=true;modal.inert=true;const opacity=Number(getComputedStyle(modal).opacity);fade.cancel();fade=modal.animate({opacity:[opacity,0],transform:['translateY(0)','translateY(-4px)']},{...motion(),fill:'forwards'});void fade.finished.catch(()=>{}).then(()=>close(value));};
     modal.addEventListener('cancel',event=>{event.preventDefault();modal.close();});
     await browser.mount();browser.focus();
   }
@@ -528,7 +528,7 @@ class Workbench {
     } finally {if (this.alignmentIntent === intent) this.alignmentIntent = null; this.syncPairControls();}
   }
   private async openPanel(name: string) {
-    if(matchMedia('(max-width:1200px)').matches)await this.closeVersions(false);
+    if(matchMedia(compact).matches)await this.closeVersions(false);
     await this.closeGlossaryTable(false);
     const ticket = ++this.panelIntent;
     await flushPolicies(); if (ticket !== this.panelIntent) return;
@@ -548,11 +548,11 @@ class Workbench {
   private async renderPanel() {
     if (!this.inspectorMotion.open) return;
     this.threadPane?.dispose();this.threadPane=null;
-    const replacement = el('div', 'inspector-body'); this.inspectorBody.replaceWith(replacement); this.inspectorBody = replacement;
+    const replacement = el('div', 'inspector-body pane-body'); this.inspectorBody.replaceWith(replacement); this.inspectorBody = replacement;
     const binding = `${this.panel}:${this.edition?.translation_edition_id}:${this.active}`;
     if (binding !== this.renderedPanel) {
       this.renderedPanel = binding;
-      requestAnimationFrame(() => {if (replacement.isConnected && replacement.childElementCount && this.inspectorMotion.open && !matchMedia('(prefers-reduced-motion: reduce)').matches) replacement.animate({opacity: [.45, 1]}, {duration: 140, easing: 'ease-out'});});
+      requestAnimationFrame(() => {if (replacement.isConnected && replacement.childElementCount && this.inspectorMotion.open) replacement.animate({opacity: [.45, 1]}, motion('fast'));});
     }
     this.inspector.inert = false; this.inspector.dataset.panel = this.panel; this.inspectorTitle.textContent = ({backups: 'Library backups', dictionaries: 'Padma dictionaries', processing: 'Processing', phonetics: 'Transliteration · KVP', appearance: 'Appearance', alignment: 'Alignment', history: 'Revision history', research: 'Research', notes: 'Notes', annotations: 'Notes', glossary: 'Glossary', guidelines: 'Translation guidelines'} as Record<string, string>)[this.panel]; this.inspectorBody.replaceChildren();
     const glossaryInfo=this.inspector.querySelector<HTMLElement>('.glossary-info');if(glossaryInfo){glossaryInfo.hidden=this.panel!=='glossary';glossaryInfo.setAttribute('aria-pressed','false');glossaryInfo.setAttribute('aria-expanded','false');}
@@ -701,10 +701,10 @@ class Workbench {
     try{
       await this.sessions.get(id)?.flush();if(ticket!==this.versionIntent||this.edition?.translation_edition_id!==eid)return;
       await this.activate(id,false);if(ticket!==this.versionIntent||this.edition?.translation_edition_id!==eid)return;
-      if(matchMedia('(max-width:1200px)').matches)await this.closePanel(false);
+      if(matchMedia(compact).matches)await this.closePanel(false);
       if(ticket!==this.versionIntent||this.edition?.translation_edition_id!==eid)return;
       this.versionsPane?.dispose();const pane=new TranslationVersionsPane(eid,id,()=>this.closeVersions());this.versionsPane=pane;this.versionsArea.replaceChildren(pane.root);
-      if(this.versionsMotion.open&&!matchMedia('(prefers-reduced-motion: reduce)').matches)pane.root.animate({opacity:[.35,1]},{duration:140,easing:'ease-out'});
+      if(this.versionsMotion.open)pane.root.animate({opacity:[.35,1]},motion('fast'));
       const moving=this.versionsMotion.set(true);this.syncPairControls();await pane.mount();await moving;
       if(keyboard&&ticket===this.versionIntent)pane.root.querySelector<HTMLElement>('[aria-label="Close versions"]')?.focus({preventScroll:true});
     }catch(error){if(ticket===this.versionIntent){const shown=this.versionsPane;this.versionWanted=!!shown&&this.versionsMotion.open;this.versionTarget=this.versionWanted&&shown?{id:shown.segmentId,eid:shown.editionId}:null;this.syncPairControls();}throw error;}
@@ -731,7 +731,7 @@ class Workbench {
         more.remove();
         for (const pair of page.items) {
           const item = el('article', 'history-entry');
-          item.append(el('h3', '', `Revision ${pair.revision}`), el('small', 'muted', `${pair.origin} · ${new Date(pair.created_at).toLocaleString()}`), el('div', 'translation-preview', pair.target_text), button('Restore as a new draft', async () => {
+          item.append(el('h3', '', `Revision ${pair.revision}`), stamped(el('small', 'muted', `${pair.origin} · `), pair.created_at), el('div', 'translation-preview', pair.target_text), button('Restore as a new draft', async () => {
             const session = await this.editableSession(id, eid); await session.flush();
             const draft = await api<Draft>(`/editions/${eid}/segments/${id}/restore/${pair.revision}`, 'POST', {client_id: clientId, operation_id: operation(), expected_sequence: session.sequence, expected_parent_revision: session.revision, text: '', alignment: null, marks: [], origin: 'human', provenance_ref: null});
             session.replace(draft); notify('Historical text restored as a draft; accepted history is retained.');
@@ -954,8 +954,7 @@ class Workbench {
     const table=new GlossaryTable(policyId,this.appearance.libraryId,this.edition.target_language,()=>this.closeGlossaryTable());
     this.glossaryTable=table;localStorage.setItem(this.glossaryTableKey(),policyId);this.top.inert=true;this.scroll.inert=true;this.top.setAttribute('aria-hidden','true');this.scroll.setAttribute('aria-hidden','true');
     this.main.append(table.root);void this.inspectorMotion.set(false);this.syncToolbar();
-    const duration=matchMedia('(prefers-reduced-motion: reduce)').matches?0:180;
-    table.root.animate({opacity:[0,1],transform:['translateY(4px)','translateY(0)']},{duration,easing:'cubic-bezier(.22,1,.36,1)'});
+    table.root.animate({opacity:[0,1],transform:['translateY(4px)','translateY(0)']},motion());
     try{await table.mount();if(entryId)table.focusEntry(entryId);}catch(error){await this.closeGlossaryTable(false);throw error;}
     }finally{this.tableOpening=false;}
   }
@@ -963,8 +962,7 @@ class Workbench {
     const table=this.glossaryTable;if(!table)return;
     await table.flush();if(this.glossaryTable!==table)return;
     localStorage.removeItem(this.glossaryTableKey());table.root.inert=true;
-    const duration=matchMedia('(prefers-reduced-motion: reduce)').matches?0:150;
-    await table.root.animate({opacity:[1,0],transform:['translateY(0)','translateY(3px)']},{duration,easing:'ease-out'}).finished;
+    await table.root.animate({opacity:[1,0],transform:['translateY(0)','translateY(3px)']},motion('fast')).finished;
     table.dispose();localStorage.removeItem(this.glossaryTableKey());this.glossaryTable=null;this.top.inert=false;this.scroll.inert=false;this.top.removeAttribute('aria-hidden');this.scroll.removeAttribute('aria-hidden');
     if(restore&&this.tableInspector){await this.inspectorMotion.set(true);await this.renderPanel();}
     if(restore)(this.tableFocus?.isConnected?this.tableFocus:this.inspector.querySelector<HTMLElement>('.glossary-edit-collection'))?.focus({preventScroll:true});this.syncToolbar();
