@@ -107,9 +107,11 @@
   },
   "browser_final_full_run": {
    "total": 248,
-   "status": "running when the pull request opened",
-   "passed_so_far": 188,
-   "failed_so_far": 0
+   "passed": 248,
+   "failed": 0,
+   "duration": "12.2m",
+   "log": "quiet-rows-20260924/browser.txt",
+   "bundle": "a rebuild from the checkpoint produced the same content-hashed files that were tested"
   },
   "new_browser_checks": "tests/browser/quiet-rows.spec.ts (10 tests)",
   "new_backend_checks": [
