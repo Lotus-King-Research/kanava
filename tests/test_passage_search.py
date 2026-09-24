@@ -75,6 +75,19 @@ def test_policy_updates_use_applicable_changes_and_explicit_human_acknowledgemen
     assert ids(s, eid, 'ready') == [1, 2] and ids(s, eid, 'policy_updates') == []
 
 
+def test_passage_state_names_the_glossary_terms_that_apply_to_it(published):
+    s, _, request = published
+    eid = request.translation_edition_id
+    assert s.editor.state(eid, 1)['terms'] == []
+    s.policies.save('terms', PolicyInput(name='Terms', scope='global', entries=[
+        GlossaryEntry(entry_id='tibet', headword='བོད་', preferred='Tibet', allowed=['Tibetan'], definition='The land and its language.'),
+        GlossaryEntry(entry_id='absent', headword='missing-term', preferred='Elsewhere')]), 'terms')
+    terms = s.editor.state(eid, 1)['terms']
+    assert [term['entry_id'] for term in terms] == ['tibet']
+    assert {key: terms[0][key] for key in ('headword', 'preferred', 'aliases', 'allowed', 'discouraged', 'definition', 'mandatory')} == {
+        'headword': 'བོད་', 'preferred': 'Tibet', 'aliases': [], 'allowed': ['Tibetan'], 'discouraged': [], 'definition': 'The land and its language.', 'mandatory': True}
+
+
 def test_latest_ai_review_is_separate_from_human_ready_and_never_transfers_revision(published):
     s, _, request = published
     eid = request.translation_edition_id

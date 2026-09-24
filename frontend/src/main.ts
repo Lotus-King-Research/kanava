@@ -6,13 +6,13 @@ import {flushThreadInput,threadComposing} from './thread_composer';
 import {ManagementDialog, compareSource} from './management';
 import {projectSearch, type ProjectMatch} from './project_search';
 import {phoneticEditor, flushPhonetics, pendingPhonetics, phoneticComposing} from './phonetic_editing';
-import {loadWorkspace, updateWorkspace, flushWorkspace, workspacePending, applyWorkspace, workspaceDialog} from './workspace_preferences';
+import {loadWorkspace, updateWorkspace, flushWorkspace, workspacePending, workspaceDialog} from './workspace_preferences';
 import {flushPolicies, pendingPolicies, policyComposing} from './policy_drafts';
 import {clearAlignmentHighlight, highlightAlignment} from './alignment_selection';
 import {alignmentProposals} from './alignment_proposals';
 import {mappingNavigation} from './mapping_navigation';
 import {keyboardHelp, workbenchKey} from './workbench_keys';
-import {reviewPane} from './reviews';
+import {openSuggestions, reviewFindings, reviewPane} from './reviews';
 import {wordAdoption} from './word_adoption';
 import {wordBoundaries} from './token_boundaries';
 import './styles/index.css';
@@ -22,6 +22,8 @@ import {iconButton, type NavigationIcon} from './navigation_icons';
 import {pairTool, toolState, readyState, toolbarKey} from './pair_controls';
 import {glyph, passageFilters, PassageStatus, passageStyles, stageOf, styleTags} from './passage_state';
 import {PairDisclosure, InspectorMotion} from './surface_motion';
+import {PaneLayout} from './pane_layout';
+import {passageTerms, selectionAnswers, type WordsSelection} from './words';
 import {Appearance} from './appearance';
 import {ResearchPane} from './research';
 import {PolicyPane} from './policies';
@@ -35,19 +37,24 @@ import {TextViewport, type ReadingPosition, type ViewUnit} from './viewport';
 import {SourceEditor, type SourceDraftState} from './source_editor';
 import {api, button, clientId, dialog, el, field, input, notify, operation, report, select} from './client';
 import {motion} from './motion';
-import {compact} from './breakpoints';
 import {stamped} from './dates';
 import {DraftSession, pendingDrafts, forgetPending, undoPassage} from './drafts';
 import {capture, extractMarks, insertPlainText, readText, renderText, restoreSelection, type TextSelection} from './text';
-import type {Alignment, Draft, Edition, Job, Pair, Phonetic, Project, ProjectDetail, Row, RunDetail, SegmentState, SourceVersion, Token} from './types';
+import type {Alignment, CorpusEntry, Draft, Edition, Job, MemoryEntry, Pair, Phonetic, Project, ProjectDetail, Row, RunDetail, SegmentState, SourceVersion, Token} from './types';
 
 const searchScopes=[['all','Text & annotations'],['source','Tibetan source'],['target','This translation'],['annotations','Annotations']] as const;
+/** The passage inspector shows only the selected passage, in four tabs. */
+type InspectorTab = 'review' | 'words' | 'notes' | 'history';
+/** The part of Words a command opened: the AI commands, the alignment editor or KVP phonetics. */
+type WordsFocus = '' | 'research' | 'alignment' | 'phonetics';
+const inspectorTabs: [InspectorTab, string][] = [['review', 'Review'], ['words', 'Words'], ['notes', 'Notes'], ['history', 'History']];
+/** What a rendered tab depends on in a passage's state. */
+const stateKey = (state: SegmentState | null) => state ? [state.segment.segment_id, state.head?.revision ?? 0, state.draft?.sequence ?? 0, state.ready, state.source_tokens?.token_snapshot_id ?? ''].join(':') : '';
 
 class Workbench {
   private editorialPane: EditorialPane | null = null;
   private threadPane: ThreadPane | null = null;
-  private annotationTarget: {id:number;eid:string}|null=null;
-  private annotationIntent: {id:number;eid:string}|null=null;
+  private tabIntent: {tab: InspectorTab; id: number; eid: string; focus: WordsFocus} | null = null;
   private noteCounts=new Map<number,{total:number;open:number}>();
   private noteCountEdition='';private noteCountAt=0;private noteCountBusy=false;
   private glossaryTable: GlossaryTable | null = null;
@@ -68,40 +75,55 @@ class Workbench {
   private editingSelection:{eid:string;id:number;range:TextSelection;text:string}|null=null;
   private readonly main = el('main', 'workspace'); private readonly top = el('header', 'workspace-header');
   private readonly scroll = el('section', 'text-scroll'); private readonly inspector = el('aside', 'inspector');
-  private readonly inspectorMotion = new InspectorMotion(this.inspector, () => this.viewport?.preserveLayout());
-  private readonly versionsArea=el('div','versions-panel');
-  private readonly versionsMotion=new InspectorMotion(this.versionsArea,()=>this.viewport?.preserveLayout(),'left');
-  private versionsPane:TranslationVersionsPane|null=null;
-  private versionTarget:{id:number;eid:string}|null=null;
-  private versionWanted=false;private versionIntent=0;private versionFocus:HTMLElement|null=null;
+  private readonly inspectorMotion = new InspectorMotion(this.inspector, () => this.viewport?.preserveLayout(), () => this.scroll.querySelector<HTMLElement>('.reading-canvas'));
+  private readonly layout = new PaneLayout(this.body, this.scroll, () => `kanava-pane-pinned:${this.appearance.libraryId}`);
+  private versionsPane:TranslationVersionsPane|null=null; private answers: ReturnType<typeof selectionAnswers> | null = null;
+  // The inspector: a header naming the passage, four tabs, and Ready in its footer.
+  private readonly inspectorContext = el('p', 'pane-context inspector-context'); private readonly tabs = new Map<InspectorTab, HTMLButtonElement>();
+  private readonly readyButton = button('Mark Ready', () => this.footerReady(), 'primary inspector-ready'); private readonly pin = iconButton('pin', 'Keep the pane beside the text', () => this.togglePin());
+  private readonly previous = iconButton('up', 'Previous passage', () => this.stepPassage(-1)); private readonly next = iconButton('down', 'Next passage', () => this.stepPassage(1));
+  private fullscreen: {name: 'glossary' | 'guidelines'; root: HTMLElement; body: HTMLElement; inspector: boolean; focus: HTMLElement | null; anchor: {id: number; top: number; scroll: number} | null} | null = null;
+  private leaving: Workbench['fullscreen'] = null;
+  private wordsTimer = 0; private readonly edge = el('div', 'inspector-resize');
   private boundary: {id: number; eid: string; disclosure: PairDisclosure; editor?: ReturnType<typeof wordBoundaries>; wanted: boolean} | null = null;
-  private alignmentIntent: {id: number; eid: string} | null = null;
   private panelIntent = 0;
-  private renderedPanel = '';
+  private renderedPanel = ''; private renderedState = '';
+  /** The last state shown for the active passage: typing clears activeState until the passage is fetched again, and the header, counts and Ready keep it meanwhile. */
+  private inspected: SegmentState | null = null;
   private readyFlights = new Set<string>();
   private inspectorBody = el('div', 'inspector-body pane-body'); private readonly inspectorTitle = el('h2', 'pane-title');
   private readonly research = new ResearchPane();
   private readonly appearance = new Appearance(); private sessions = new Map<number, DraftSession>();
   private activationIntent=0; private active: number | null = null; private activeState: SegmentState | null = null; private selected: TextSelection | null = null;
-  private selectedSide: 'source' | 'target' = 'source'; private selectionSegment: number | null = null; private selectionEdition: string | null = null; private selectionBase = ''; private view: 'editor' | 'reader' = 'editor'; private panel = 'alignment';
+  private selectedSide: 'source' | 'target' = 'source'; private selectionSegment: number | null = null; private selectionEdition: string | null = null; private selectionBase = ''; private view: 'editor' | 'reader' = 'editor'; private tab: InspectorTab = 'review'; private wordsFocus: WordsFocus = '';
   private jobs: Job[] = []; private runDetails = new Map<string, RunDetail>(); private polling = false; private processingLabel = el('span', 'processing-label'); private phonetics = new Map<number, Phonetic>();
   private viewFlight: Promise<void> = Promise.resolve();
   private loadSequence = 0; private returnFocus: HTMLElement | null = null;
 
   async start() {
     installTooltips();
-    matchMedia(compact).addEventListener('change',event=>{if(event.matches&&this.versionWanted&&this.inspectorMotion.open){if(this.versionsArea.contains(document.activeElement))void this.closePanel(false).catch(report);else void this.closeVersions(false).catch(report);}});
     document.addEventListener('kanava:notes-changed',()=>void this.refreshNoteCounts(true).catch(report));
     document.addEventListener('kanava:note-counts-refresh',()=>void this.refreshNoteCounts().catch(report));
-    this.inspector.id = 'passage-inspector'; this.root.append(this.appbar,this.body);this.versionsArea.hidden=true;this.versionsMotion.shell.classList.add('versions-shell');this.body.append(this.versionsMotion.shell,this.main,this.inspectorMotion.shell); this.main.append(this.top, this.scroll); this.inspector.hidden = true;
+    this.inspector.id = 'passage-inspector'; this.inspector.setAttribute('aria-label', 'Passage inspector'); this.root.append(this.appbar,this.body);this.body.append(this.main,this.inspectorMotion.shell); this.main.append(this.top, this.scroll); this.inspector.hidden = true;
     new ResizeObserver(()=>this.root.style.setProperty('--app-bar-offset',this.appbar.getBoundingClientRect().height+'px')).observe(this.appbar);
-    const heading = el('header', 'pane-header inspector-header'), titles = el('div', 'pane-heading'), actions = el('div', 'pane-actions'); const info=iconButton('info','About Glossary',()=>{this.inspectorBody.querySelector('.glossary-pane')?.dispatchEvent(new Event('glossary:help'));});info.classList.add('glossary-info');info.hidden=true;info.setAttribute('aria-pressed','false');info.setAttribute('aria-expanded','false');titles.append(this.inspectorTitle); actions.append(info, iconButton('close', 'Close', () => this.closePanel())); heading.append(titles, actions); this.inspector.append(heading, this.inspectorBody);
+    const heading = el('header', 'pane-header inspector-header'), titles = el('div', 'pane-heading'), actions = el('div', 'pane-actions');
+    titles.append(this.inspectorTitle, this.inspectorContext); actions.append(this.previous, this.next, this.pin, iconButton('close', 'Close', () => this.closePanel())); heading.append(titles, actions);
+    const strip = el('div', 'inspector-tabs'); strip.setAttribute('role', 'tablist'); strip.setAttribute('aria-label', 'Passage inspector');
+    for (const [tab, label] of inspectorTabs) {
+      const control = button('', () => this.openInspector(tab), 'inspector-tab'); control.id = `inspector-tab-${tab}`; control.dataset.tab = tab; control.setAttribute('role', 'tab'); control.setAttribute('aria-controls', 'inspector-tabpanel');
+      control.append(el('span', 'tab-label', label), el('span', 'tab-count')); this.tabs.set(tab, control); strip.append(control);
+    }
+    strip.addEventListener('keydown', event => { const order = inspectorTabs.map(([tab]) => tab), at = order.indexOf(this.tab); const next = event.key === 'ArrowRight' ? order[(at + 1) % order.length] : event.key === 'ArrowLeft' ? order[(at + order.length - 1) % order.length] : event.key === 'Home' ? order[0] : event.key === 'End' ? order[order.length - 1] : null; if (!next) return; event.preventDefault(); void this.openInspector(next).then(() => this.tabs.get(next)?.focus()).catch(report); });
+    const footer = el('footer', 'pane-footer inspector-footer'); footer.append(this.readyButton, el('kbd', 'shortcut', 'Ctrl/⌘ Alt ↵'));
+    this.resizeEdge(this.edge); this.pin.hidden = true; this.inspectorBody.id = 'inspector-tabpanel'; this.inspectorBody.setAttribute('role', 'tabpanel');
+    this.inspector.append(this.edge, heading, strip, this.inspectorBody, footer);
+    document.addEventListener('kanava:pane-layout', () => this.syncInspector());
     document.addEventListener('keydown', event => {
-      if (this.glossaryTable) return;
+      if (this.glossaryTable) { if (event.key === 'Escape' && !event.defaultPrevented && !document.querySelector('dialog[open]')) void this.closeGlossaryTable().catch(report); return; }
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || (policyComposing() || phoneticComposing() || threadComposing()) || [...this.sessions.values()].some(s => s.composing)) return;
       if (document.querySelector('dialog[open], .floating-panel:popover-open')) return;
-      if (!this.sourceEditor && workbenchKey(event, {research: () => this.keyboardPanel('research'), alignment: async () => {if (this.active && this.edition) await this.toggleAlignment(this.active, this.edition.translation_edition_id);}, appearance: () => this.openPanel('appearance'), tools: async () => this.focusTools(), ready: async () => {if (this.active) await this.markReady(this.active);}, unresolved: direction => this.moveUnresolved(direction), mapping: direction => {if (this.panel === 'alignment' && this.inspectorMotion.open) this.inspectorBody.querySelector('.mapping-navigation')?.dispatchEvent(new CustomEvent('kanava-mapping-step', {detail: direction}));}})) return;
-      if (event.key === 'Escape' && !document.querySelector('dialog[open]')) {if(this.versionWanted&&(this.versionsArea.contains(document.activeElement)||!this.inspectorMotion.open)){void this.closeVersions();return;}if (this.boundary?.wanted && (!this.inspectorMotion.open || this.boundary.disclosure.node.contains(document.activeElement))) void this.closeWordBoundaries(); else void this.closePanel();}
+      if (!this.sourceEditor && !this.fullscreen && workbenchKey(event, {research: () => this.keyboardResearch(), alignment: async () => {if (this.active && this.edition) await this.toggleTab('words', this.active, this.edition.translation_edition_id, 'alignment');}, appearance: () => this.openPanel('appearance'), tools: async () => this.focusTools(), ready: async () => {if (this.active) await this.markReady(this.active);}, unresolved: direction => this.moveUnresolved(direction), mapping: direction => this.mappingStep(direction)})) return;
+      if (event.key === 'Escape' && !document.querySelector('dialog[open]')) {if (this.fullscreen) {void this.closeFullscreen().catch(report); return;} if (this.boundary?.wanted && (!this.inspectorMotion.open || this.boundary.disclosure.node.contains(document.activeElement))) void this.closeWordBoundaries(); else void this.closePanel();}
       if ((event.metaKey || event.ctrlKey) && event.key === 's') { event.preventDefault(); void this.flush(true).then(() => notify('Drafts and appearance saved.')).catch(report); }
     });
     window.addEventListener('beforeunload', event => { if (threadComposing() || this.glossaryTable?.pending || [...this.sessions.values()].some(s => s.dirty) || this.appearance.pending || this.sourceEditor?.pending || pendingPolicies() || workspacePending() || pendingPhonetics()) { event.preventDefault(); void this.flush().catch(report); } });
@@ -113,7 +135,7 @@ class Workbench {
       if(node?.dataset.side==='target'&&this.view==='editor'&&this.scroll.contains(node)&&!this.sourceEditor){const range=capture(node),id=Number(node.closest<HTMLElement>('[data-segment]')?.dataset.segment),eid=this.edition?.translation_edition_id;if(range&&eid)this.editingSelection={eid,id,range,text:readText(node)};}
       if(node?.dataset.side==='source'&&this.scroll.contains(node)||selection&&!selection.isCollapsed&&parent&&!this.scroll.contains(parent))this.editingSelection=null;
       this.syncToolbar();if (!node || selection?.isCollapsed) return;
-      const captured = capture(node); if (captured && captured.text) { this.selected = captured; this.selectedSide = node.dataset.side as 'source' | 'target'; this.selectionSegment = Number(node.closest<HTMLElement>('[data-segment]')?.dataset.segment); this.selectionEdition = this.edition?.translation_edition_id ?? null; this.selectionBase = readText(node); }
+      const captured = capture(node); if (captured && captured.text) { this.selected = captured; this.selectedSide = node.dataset.side as 'source' | 'target'; this.selectionSegment = Number(node.closest<HTMLElement>('[data-segment]')?.dataset.segment); this.selectionEdition = this.edition?.translation_edition_id ?? null; this.selectionBase = readText(node); this.scheduleWords(); }
     });
     document.addEventListener('input',()=>requestAnimationFrame(()=>this.syncToolbar()));
     document.addEventListener('focusin',event=>{if(event.target instanceof HTMLElement&&event.target.closest('.thread-pane textarea,.version-inspector')){this.editingSelection=null;this.syncToolbar();}});
@@ -146,8 +168,8 @@ class Workbench {
       control.disabled=!editing||composing||(action==='undo'||action==='redo'? !eid||undoPassage(eid,action==='redo')===null:!exact);
       if(action==='bold'||action==='italic')control.setAttribute('aria-pressed',String(editing&&exact&&document.queryCommandState(action)));
     }
-    for(const name of ['research','notes'])this.top.querySelector(`[data-action="${name}"]`)?.setAttribute('aria-pressed',String(this.inspectorMotion.open&&this.panel===name));
-    for(const control of this.appbar.querySelectorAll<HTMLElement>('[data-panel]'))control.setAttribute('aria-current',this.inspectorMotion.open&&this.panel===control.dataset.panel?'true':'false');
+    this.top.querySelector('[data-action="research"]')?.setAttribute('aria-pressed',String(this.inspectorMotion.open&&this.tab==='words'));
+    for(const control of this.appbar.querySelectorAll<HTMLElement>('[data-panel]'))control.setAttribute('aria-current',String(this.fullscreen?.name===control.dataset.panel));
   }
   private formatSelection(command:'bold'|'italic'|'link') {
     const selection=this.editingSelection;if(!selection||selection.eid!==this.edition?.translation_edition_id||this.view!=='editor')return;
@@ -155,14 +177,15 @@ class Workbench {
     this.active=selection.id;session.node.focus({preventScroll:true});restoreSelection(session.node,selection.range);
     if(command==='link')this.linkDialog();else session.format(command);this.syncToolbar();
   }
-  private async toggleContext(name:'research'|'notes') {if(this.inspectorMotion.open&&this.panel===name){await this.closePanel();return;}if(this.selectionSegment&&this.selectionEdition===this.edition?.translation_edition_id)await this.activate(this.selectionSegment);await this.openPanel(name);}
-  private async keyboardPanel(panel: 'research' | 'alignment') {
+  /** Research opens Words for the selection's passage, with its AI commands open; Notes lists the project's notes. */
+  private async toggleContext(name:'research'|'notes') {if(name==='notes'){await this.projectNotes();return;}if(this.inspectorMotion.open&&this.tab==='words'){await this.closePanel();return;}await this.keyboardResearch();}
+  private async keyboardResearch() {
     const eid = this.edition?.translation_edition_id; if (!eid) return;
-    const id = panel === 'research' && this.selectionEdition === eid ? this.selectionSegment ?? this.active : this.active;
-    if (id) await this.activate(id);
-    if (this.edition?.translation_edition_id === eid) await this.openPanel(panel);
+    const id = this.selectionEdition === eid ? this.selectionSegment ?? this.active : this.active;
+    if (id) await this.activate(id, false);
+    if (this.edition?.translation_edition_id === eid) await this.openInspector('words', 'research');
   }
-  private empty() {this.renderHeader();this.scroll.replaceChildren();const section=el('section','library-home'),content=el('div');section.append(el('h1','','Library'),content);this.scroll.append(section);this.libraryBrowser?.dispose();this.libraryBrowser=new LibraryBrowser(content,null,id=>this.openProject(id));void this.libraryBrowser.mount().catch(report);}
+  private empty() {this.layout.view='other';this.layout.update();this.renderHeader();this.scroll.replaceChildren();const section=el('section','library-home'),content=el('div');section.append(el('h1','','Library'),content);this.scroll.append(section);this.libraryBrowser?.dispose();this.libraryBrowser=new LibraryBrowser(content,null,id=>this.openProject(id));void this.libraryBrowser.mount().catch(report);}
   private importDialog() {
     const modal = dialog('New translation', true); const title = input('', 'Text title'); const author = input('', 'Author'); const mode = select([{label: 'Paste Tibetan text', value: 'paste'}, {label: 'Lotsawa House URL', value: 'url'}], 'paste');
     const text = el('div', 'source-import tibetan editable'); text.contentEditable = 'true'; text.role = 'textbox'; text.ariaMultiLine = 'true'; text.dataset.placeholder = 'Paste the Tibetan source here…'; text.setAttribute('aria-label', 'Tibetan source');
@@ -175,12 +198,11 @@ class Workbench {
   private async openProject(id: string) {
     await this.closeGlossaryTable(false);
     clearAlignmentHighlight();
-    await this.flush(); if(this.project?.project.project_id!==id){await this.closeVersions(false);await this.closePanel(false);this.threadPane?.dispose();this.threadPane=null;} this.sourceEditor?.dispose(); this.sourceEditor = null; const sequence = ++this.loadSequence; const project = await api<ProjectDetail>(`/projects/${id}`); if (sequence !== this.loadSequence) return;
+    await this.flush(); if(this.project?.project.project_id!==id){await this.closeFullscreen(false);await this.closePanel(false);this.clearInspector();} this.sourceEditor?.dispose(); this.sourceEditor = null; const sequence = ++this.loadSequence; const project = await api<ProjectDetail>(`/projects/${id}`); if (sequence !== this.loadSequence) return;
     let saved: {view?: 'editor' | 'reader'; editionId?: string; projectSourceId?: string; projectSourceVersion?: string; sourceDraftId?: string | null; searchQuery?:string; searchScope?:string; passageFilter?:string} = {};
     try { const parsed = JSON.parse(localStorage.getItem(`kanava-workspace:${this.appearance.libraryId}:${id}`) ?? '{}'); if (parsed && typeof parsed === 'object') saved = parsed; } catch { /* Invalid navigation preferences do not block a project. */ }
     const portable = await loadWorkspace(id, this.appearance.libraryId); if (sequence !== this.loadSequence) return;
     if (portable.version > 0 || portable.preferences.editionId) saved = {...portable.preferences, editionId: portable.preferences.editionId ?? undefined, projectSourceId: portable.preferences.projectSourceId ?? undefined, projectSourceVersion: portable.preferences.projectSourceVersion ?? undefined};
-    applyWorkspace(id, this.inspector);
     this.searchQuery=typeof saved.searchQuery==='string'?saved.searchQuery:'';this.searchScope=searchScopes.some(([value])=>value===saved.searchScope)?saved.searchScope!:'all';this.passageFilter=passageFilters.some(([value])=>value===saved.passageFilter)?saved.passageFilter!:'all';
     this.view = saved.view === 'reader' ? 'reader' : 'editor';
     await this.appearance.setContext(id, this.view); if (sequence !== this.loadSequence) return;
@@ -200,9 +222,9 @@ class Workbench {
     const links=el('nav','app-links');links.setAttribute('aria-label','Application');
     links.append(button('Library',()=>this.openLibrary(),'quiet app-link'));
     if(project) {
-      links.append(button('Workspace',()=>{this.appearance.retainCaret();workspaceDialog(project.project.project_id,this.inspector,()=>{this.appearance.restoreCaret();});},'quiet app-link'),button('Manage',()=>this.manage(),'quiet app-link'));
+      links.append(button('Workspace',()=>{this.appearance.retainCaret();workspaceDialog(this.appearance,()=>{this.appearance.restoreCaret();});},'quiet app-link'),button('Manage',()=>this.manage(),'quiet app-link'));
       for(const [label,name] of [['Glossary','glossary'],['Guidelines','guidelines'],['Appearance','appearance'],['Processing','processing']]) {
-        const control=button(label,()=>this.openPanel(name),'quiet app-link');control.dataset.panel=name;control.setAttribute('aria-label',label);
+        const control=button(label,()=>this.openPanel(name),'quiet app-link');control.dataset.panel=name;control.setAttribute('aria-label',label);if(name==='appearance'||name==='processing')control.setAttribute('aria-haspopup','dialog');
         if(name==='processing'){this.processingLabel=el('span','visually-hidden processing-label');this.processingLabel.id='processing-state';control.setAttribute('aria-describedby',this.processingLabel.id);control.append(this.processingLabel);}
         links.append(control);
       }
@@ -240,7 +262,7 @@ class Workbench {
     actions.append(el('span','action-divider'));
     const view=add(this.view==='reader'?'editor':'reader',this.view==='reader'?'Editor':'Reader',async()=>{const keyboard=document.activeElement===view;await this.switchView(this.view==='editor'?'reader':'editor');if(keyboard)this.top.querySelector<HTMLElement>('[data-action="view"]')?.focus({preventScroll:true});});view.dataset.action='view';view.setAttribute('aria-pressed',String(this.view==='reader'));
     const research=add('research','Research',()=>this.toggleContext('research'));research.setAttribute('aria-pressed','false');
-    const notes=add('notes','Notes',()=>this.toggleContext('notes'));notes.setAttribute('aria-pressed','false');
+    const notes=add('notes','Notes',()=>this.toggleContext('notes'));notes.setAttribute('aria-haspopup','dialog');
     actions.append(el('span','action-divider'));
     add('previous','Previous unresolved',()=>this.moveUnresolved(-1));add('next','Next unresolved',()=>this.moveUnresolved(1));
     add('search','Search entire project',async()=>{await this.flush();await projectSearch(project.project.project_id,match=>this.navigateProjectMatch(match));});
@@ -319,22 +341,23 @@ class Workbench {
     if(this.edition){const path=`/sources/${this.edition.text_version_id}/lineage`;type LineagePage={entries:{parent_segment_ids:number[];child_segment_ids:number[];relation:string}[];total:number;next_after:number|null};const first=await api<LineagePage|null>(path+'?after=0');if(first){const details=el('details'),body=el('div'),nav=el('div','panel-actions');details.append(el('summary','','Source correspondence'),body,nav);const render=(page:LineagePage)=>{body.replaceChildren();for(const entry of page.entries)body.append(el('p','muted',`${entry.parent_segment_ids.join(', ')} → ${entry.child_segment_ids.join(', ')||'removed'} · ${entry.relation.replaceAll('_',' ')}`));nav.replaceChildren();nav.append(button('First correspondences',()=>{render(first);},'quiet'));if(page.next_after!==null)nav.append(button('More correspondences',async()=>{render((await api<LineagePage>(path+'?after='+page.next_after)));},'quiet'));};render(first);modal.append(details);}}
   }
   private async startSourceDraft(draft:SourceDraftState,passage?:number) {
-    await this.closeVersions(false);
+    await this.closeFullscreen(false);
     if(!this.project||!this.edition||draft.project_id!==this.project.project.project_id)return;
-    await this.flush();this.viewport?.dispose();this.viewport=null;this.sessions.clear();this.sourceEditor?.dispose();this.disposeBoundaries();void this.closePanel(false);
+    await this.flush();this.viewport?.dispose();this.viewport=null;this.sessions.clear();this.sourceEditor?.dispose();this.disposeBoundaries();await this.closePanel(false);this.clearInspector();
     this.edition=this.project.editions.find(e=>e.source_edition_id===draft.parent_source_edition_id&&e.text_version_id===draft.base_text_version_id&&e.purpose==='readable')??this.edition;
-    this.sourceEditor=new SourceEditor(this.scroll,draft,this.edition,this.appearance.libraryId,()=>this.endSourceEdit(),()=>this.rememberView());this.view='editor';await this.appearance.setContext(this.project.project.project_id,'editor');this.renderHeader();this.rememberView();await this.sourceEditor.mount(passage);
+    this.layout.view='other';this.layout.update();this.sourceEditor=new SourceEditor(this.scroll,draft,this.edition,this.appearance.libraryId,()=>this.endSourceEdit(),()=>this.rememberView());this.view='editor';await this.appearance.setContext(this.project.project.project_id,'editor');this.renderHeader();this.rememberView();await this.sourceEditor.mount(passage);
   }
   private async endSourceEdit(){if(!this.project)return;const id=this.project.project.project_id;await this.sourceEditor?.flush();this.sourceEditor?.dispose();this.sourceEditor=null;this.rememberView();await this.openProject(id);}
   private async loadRows(query = this.searchQuery) {
-    await this.closeVersions(false);
     clearAlignmentHighlight();
     if (!this.edition) return; await this.flush(); const sequence = ++this.loadSequence;
     this.disposeBoundaries(); this.viewport?.dispose(); this.viewport = null; this.sessions.clear(); this.phonetics.clear();
     this.scroll.replaceChildren(el('p', 'muted', 'Loading text…'));
+    // The text block's width is settled before the viewport measures a row.
+    this.layout.view = this.view === 'editor' ? 'pairs' : 'reader'; this.layout.update();
     this.recoveries = await pendingDrafts(); if (sequence !== this.loadSequence) return;
     const viewport = new TextViewport(this.scroll, this.edition, this.appearance.libraryId,
-      async (id, pane) => { await this.activate(id); if (pane) await this.openPanel(pane); },
+      async (id, pane) => { await this.activate(id, !pane); if (pane) await this.openInspector(pane === 'notes' ? 'notes' : pane === 'history' ? 'history' : 'words'); },
       position => this.switchView('editor', position), this.view === 'editor' ? {
         mount: (row, unit) => this.renderRow(row, unit),
         update: (row, unit) => { const session = this.sessions.get(row.segment.segment_id); session?.receive(row);
@@ -352,7 +375,6 @@ class Workbench {
         if(this.viewport!==viewport)return;const position=viewport.location();await this.flush();if(this.viewport!==viewport)return;
         await this.loadRows();if(position&&this.viewport?.contains(position.segment_id))await this.viewport.jump(position.segment_id,position);
       },this.navigation?.body);
-    if(this.annotationTarget&&this.annotationTarget.eid!==this.edition?.translation_edition_id&&this.panel==='annotations'){this.annotationTarget=null;void this.closePanel(false);}
     void this.refreshNoteCounts(true).catch(report);
     this.viewport = viewport; const navigation=this.navigation; if(navigation)navigation.trigger.disabled=true; await viewport.mount(query,this.searchScope,this.passageFilter); if (sequence !== this.loadSequence) viewport.dispose(); else {if(navigation===this.navigation&&navigation)navigation.trigger.disabled=false;this.syncToolbar();}
   }
@@ -368,7 +390,7 @@ class Workbench {
       {
         target.contentEditable = 'true'; target.role = 'textbox'; target.ariaMultiLine = 'true';
         const session = new DraftSession(eid, row, target, passage, () => { if (this.active === row.segment.segment_id) this.activeState = null; article.dataset.ready = 'false'; readyState(article.querySelector('.ready-action'), false); },this.appearance.libraryId); this.sessions.set(row.segment.segment_id, session);
-        target.addEventListener('input',()=>{article.dataset.ready = 'false'; readyState(article.querySelector('.ready-action'), false); clearAlignmentHighlight();if(this.active===row.segment.segment_id&&this.panel==='alignment'&&this.inspectorMotion.open&&readText(target)!==(this.activeState?.draft?.text??this.activeState?.head?.target_text??'')){this.inspectorBody.replaceChildren(el('p','finding','Translation edited. The previous mapping is stale.'),button('Refresh mapping',async()=>{await session.flush();await this.activate(row.segment.segment_id);},'primary'));}});
+        target.addEventListener('input',()=>{article.dataset.ready = 'false'; readyState(article.querySelector('.ready-action'), false); clearAlignmentHighlight();if(this.active===row.segment.segment_id&&this.inspectorMotion.open)this.inspectorContext.textContent=readText(target)||'Not translated yet';const editor=this.active===row.segment.segment_id&&this.tab==='words'&&this.inspectorMotion.open?this.inspectorBody.querySelector<HTMLElement>('.alignment-editor'):null;if(editor&&!editor.querySelector('.alignment-stale')&&readText(target)!==(this.activeState?.draft?.text??this.activeState?.head?.target_text??'')){editor.replaceChildren(el('p','finding alignment-stale','Translation edited. The previous mapping is stale.'),button('Refresh mapping',()=>this.refreshMapping(row.segment.segment_id),'primary'));}});
         target.addEventListener('kanava:undo', event => void this.undoEdition((event as CustomEvent<boolean>).detail).catch(report));
         target.addEventListener('kanava:next-passage', () => void this.moveEditor(row.segment.segment_id, 1).catch(report));
         target.addEventListener('keydown', event => this.editorKey(event, row.segment.segment_id));
@@ -376,14 +398,14 @@ class Workbench {
         const actions = el('div', 'row-actions'), tools = el('div', 'pair-tools');
         tools.setAttribute('role', 'toolbar'); tools.setAttribute('aria-label', `Passage ${row.segment.segment_id} tools`); tools.setAttribute('aria-keyshortcuts', 'Control+Alt+P Meta+Alt+P');
         const ready = pairTool('ready', 'Mark Ready', () => this.markReady(row.segment.segment_id)); readyState(ready, unit.ready);
-        const map = pairTool('alignment', 'Alignment', () => this.toggleAlignment(row.segment.segment_id, eid));
+        const map = pairTool('alignment', 'Alignment', () => this.toggleTab('words', row.segment.segment_id, eid, 'alignment'));
         map.setAttribute('aria-expanded', 'false'); map.setAttribute('aria-controls', 'passage-inspector');
         const boundaries = pairTool('boundaries', 'Word boundaries', () => this.editWordBoundaries(row.segment.segment_id, eid));
         boundaries.setAttribute('aria-expanded', 'false'); boundaries.setAttribute('aria-controls', `word-boundaries-${eid}-${row.segment.segment_id}`);
         const style=pairTool('style','Passage style',()=>this.styleMenu(style,session.row,eid));style.removeAttribute('aria-pressed');style.setAttribute('aria-haspopup','menu');style.setAttribute('aria-expanded','false');
-        const annotations=pairTool('annotations','Annotations',()=>this.toggleAnnotations(row.segment.segment_id,eid));
+        const annotations=pairTool('annotations','Annotations',()=>this.toggleTab('notes',row.segment.segment_id,eid));
         annotations.setAttribute('aria-expanded','false');annotations.setAttribute('aria-controls','passage-inspector');
-        const versions=pairTool('versions','Versions',()=>this.toggleVersions(row.segment.segment_id,eid));versions.setAttribute('aria-expanded','false');versions.setAttribute('aria-controls','translation-versions');
+        const versions=pairTool('versions','Versions',()=>this.toggleTab('history',row.segment.segment_id,eid));versions.setAttribute('aria-expanded','false');versions.setAttribute('aria-controls','passage-inspector');
         tools.append(boundaries, map, annotations, versions, ready, style); tools.addEventListener('keydown', event => toolbarKey(event, tools, target)); actions.append(status, tools);
         const conflict = button('Resolve save conflict', async () => {
           if (session.failed) { await session.flush(); conflict.hidden = !session.failed && !session.conflicted; return; }
@@ -474,10 +496,12 @@ class Workbench {
     if (!this.edition) return; if (this.selectionSegment !== id || this.selectionEdition !== this.edition.translation_edition_id) this.selected = null; this.active = id; this.scroll.querySelectorAll('.segment-row').forEach(row => row.classList.toggle('active', (row as HTMLElement).dataset.segment === String(id)));
     const eid = this.edition.translation_edition_id; const state = await api<SegmentState>(`/editions/${eid}/segments/${id}`); if (ticket!==this.activationIntent||this.active !== id || this.edition?.translation_edition_id !== eid) return;
     const local=this.sessions.get(id);if(local&&((state.draft?.sequence??0)<local.sequence||(state.head?.revision??0)<local.revision))return this.activate(id,render);
-    this.activeState = state; this.syncToolbar();
+    this.activeState = state; this.inspected = state; this.syncToolbar();
     this.showAlignedSelection();
     this.syncPairControls();this.syncToolbar();
-    if (render && this.inspectorMotion.open && ['alignment', 'history', 'research'].includes(this.panel)) await this.renderPanel();
+    // A new passage, or a changed revision, draft or word grouping, renders the tab again; Review and Notes refresh themselves.
+    if (render && this.inspectorMotion.open && (this.renderedPanel !== this.binding() || this.renderedState !== stateKey(state) && (this.tab === 'words' || this.tab === 'history'))) await this.renderPanel();
+    else this.syncInspector();
   }
   private formatRow(article: HTMLElement, format: string) {
     article.dataset.format = format;const name=passageStyles.find(([value])=>value===format)?.[1]??format;
@@ -519,11 +543,8 @@ class Workbench {
     if(findings)mark('finding',findings,`${findings} AI ${findings===1?'finding':'findings'} to review`,()=>this.showFindings(id,eid));
     if(notes?.total)mark('note',notes.total,`${notes.total} note ${notes.total===1?'thread':'threads'}, ${notes.open} open`,()=>this.showNotes(id,eid)).dataset.open=String(!!notes.open);
   }
-  private async showFindings(id:number,eid:string){
-    if(!(this.inspectorMotion.open&&this.panel==='alignment'&&this.active===id))await this.toggleAlignment(id,eid);
-    this.inspectorBody.querySelector('.review-findings')?.scrollIntoView({block:'start'});
-  }
-  private async showNotes(id:number,eid:string){if(!(this.inspectorMotion.open&&this.panel==='annotations'&&this.annotationTarget?.id===id&&this.annotationTarget.eid===eid))await this.toggleAnnotations(id,eid);}
+  private async showFindings(id:number,eid:string){if(!(this.inspectorMotion.open&&this.tab==='review'&&this.active===id))await this.openTab('review',id,eid);}
+  private async showNotes(id:number,eid:string){if(!(this.inspectorMotion.open&&this.tab==='notes'&&this.active===id))await this.openTab('notes',id,eid);}
   private focusTools(){
     const tools=this.active?this.scroll.querySelector<HTMLElement>(`.pair-row[data-segment="${this.active}"] .pair-tools`):null;
     if(!tools){notify('Select a passage to reach its tools.');return;}tools.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({preventScroll:true});
@@ -533,11 +554,14 @@ class Workbench {
     for (const row of rows) {
       const id = Number(row.dataset.segment), eid = this.edition?.translation_edition_id;
       const boundaries = this.boundary?.wanted && this.boundary.id === id && this.boundary.eid === eid;
-      const alignment = this.alignmentIntent?.id === id && this.alignmentIntent.eid === eid || this.inspectorMotion.open && this.panel === 'alignment' && this.active === id;
+      // A tool is pressed while its tab shows its passage, or is opening for it.
+      const open = (tab: InspectorTab, focus?: WordsFocus) => this.tabIntent ? this.tabIntent.tab === tab && this.tabIntent.id === id && this.tabIntent.eid === eid && (focus === undefined || this.tabIntent.focus === focus)
+        : this.inspectorMotion.open && this.tab === tab && this.active === id && (focus === undefined || this.wordsFocus === focus);
+      const alignment = open('words', 'alignment'), versions = open('history');
       toolState(row.querySelector('.source-word-action'), !!boundaries, boundaries ? 'Close word boundaries' : 'Word boundaries');
-      toolState(row.querySelector('.alignment-action'), !!alignment, alignment ? 'Close alignment' : 'Alignment');
-      toolState(row.querySelector('.version-action'),this.versionWanted&&this.versionTarget?.id===id&&this.versionTarget.eid===eid,this.versionWanted&&this.versionTarget?.id===id&&this.versionTarget.eid===eid?'Close versions':'Translation versions');
-      const notes=this.annotationIntent?.id===id&&this.annotationIntent.eid===eid||this.inspectorMotion.open&&this.panel==='annotations'&&this.annotationTarget?.id===id&&this.annotationTarget.eid===eid;
+      toolState(row.querySelector('.alignment-action'), alignment, alignment ? 'Close alignment' : 'Alignment');
+      toolState(row.querySelector('.version-action'), versions, versions ? 'Close versions' : 'Translation versions');
+      const notes=open('notes');
       const control=row.querySelector<HTMLElement>('.annotation-action'),count=this.noteCountEdition===eid?this.noteCounts.get(id):undefined;
       toolState(control,!!notes,(notes?'Close annotations':'Annotations')+(count?` · ${count.total} ${count.total===1?'thread':'threads'}, ${count.open} open`:''));
       if(control){control.dataset.hasNotes=String(!!count?.total);control.dataset.open=String(!!count?.open);}
@@ -545,58 +569,297 @@ class Workbench {
 
     }
   }
-  private async toggleAlignment(id: number, eid: string) {
+  /** A passage's tool opens its tab; the same tool again closes the inspector. */
+  private async toggleTab(tab: InspectorTab, id: number, eid: string, focus: WordsFocus = '') {
     if (this.edition?.translation_edition_id !== eid) return;
-    if (this.alignmentIntent?.id === id && this.alignmentIntent.eid === eid || this.inspectorMotion.open && this.panel === 'alignment' && this.active === id) {await this.closePanel(); return;}
-    const intent = {id, eid}; this.alignmentIntent = intent; this.syncPairControls();
-    try {
-      await this.sessions.get(id)?.flush();
-      if (this.alignmentIntent !== intent) return;
-      await this.activate(id, false);
-      if (this.alignmentIntent !== intent || this.edition?.translation_edition_id !== eid) return;
-      await this.openPanel('alignment');
-    } finally {if (this.alignmentIntent === intent) this.alignmentIntent = null; this.syncPairControls();}
+    const intent = this.tabIntent;
+    if (intent ? intent.tab === tab && intent.id === id && intent.eid === eid && intent.focus === focus : this.inspectorMotion.open && this.tab === tab && this.active === id && (!focus || this.wordsFocus === focus)) {await this.closePanel(); return;}
+    await this.openTab(tab, id, eid, focus);
   }
+  private async openTab(tab: InspectorTab, id: number, eid: string, focus: WordsFocus = '') {
+    if (this.edition?.translation_edition_id !== eid) return;
+    // A tool takes no focus from the pointer, so a focused tool was used from the keyboard; its tab then takes focus.
+    const keyboard = !!document.activeElement?.closest('.pair-tools, .passage-marks');
+    const intent = {tab, id, eid, focus}; this.tabIntent = intent; this.syncPairControls();
+    try {
+      await this.sessions.get(id)?.flush(); if (this.tabIntent !== intent) return;
+      await this.activate(id, false); if (this.tabIntent !== intent || this.edition?.translation_edition_id !== eid) return;
+      await this.openInspector(tab, focus);
+      if (keyboard && this.inspectorMotion.open && this.tab === tab) this.tabs.get(tab)?.focus({preventScroll: true});
+    } finally {if (this.tabIntent === intent) this.tabIntent = null; this.syncPairControls();}
+  }
+  /** Where each tool lives now: a tab of the passage inspector, a dialog, or a full-screen view. */
   private async openPanel(name: string) {
-    if(matchMedia(compact).matches)await this.closeVersions(false);
-    await this.closeGlossaryTable(false);
+    if (name === 'glossary' || name === 'guidelines') return this.openFullscreen(name);
+    if (name === 'appearance') return this.appearanceDialog();
+    if (name === 'processing') return this.processingDialog();
+    if (name === 'backups') return this.backupsDialog();
+    if (name === 'dictionaries') return this.dictionariesDialog();
+    if (name === 'notes') {await this.projectNotes(); return;}
+    return this.openInspector(name === 'history' ? 'history' : name === 'annotations' ? 'notes' : name === 'review' ? 'review' : 'words', name === 'alignment' || name === 'phonetics' || name === 'research' ? name : '');
+  }
+  private binding() {return `${this.tab}:${this.edition?.translation_edition_id}:${this.active}`;}
+  /** Tab content belongs to one project's passage: it goes when the project changes or source editing begins. */
+  private clearInspector() {
+    this.threadPane?.dispose(); this.threadPane = null; this.versionsPane?.dispose(); this.versionsPane = null; this.answers?.dispose(); this.answers = null;
+    this.inspectorBody.replaceChildren(); this.renderedPanel = ''; this.renderedState = '';
+  }
+  private async openInspector(tab: InspectorTab, focus: WordsFocus = '') {
+    await this.closeFullscreen(false); await this.closeGlossaryTable(false);
     const ticket = ++this.panelIntent;
     await flushPolicies(); if (ticket !== this.panelIntent) return;
-    this.returnFocus = document.activeElement as HTMLElement; this.panel = name;
-    if (name === 'appearance') this.appearance.retainCaret();
-    this.inspector.dataset.panel = name;
-    const moving = this.inspectorMotion.set(true); this.syncPairControls();this.syncToolbar();
+    if (!this.inspector.contains(document.activeElement)) this.returnFocus = document.activeElement as HTMLElement;
+    this.tab = tab; this.wordsFocus = tab === 'words' ? focus : '';
+    const moving = this.inspectorMotion.set(true); this.syncPairControls(); this.syncToolbar();
     await this.renderPanel(); await moving;
   }
   private async closePanel(restoreFocus = true) {
     await flushThreadInput();
-    this.panelIntent++; this.alignmentIntent = null; this.annotationIntent = null;
-    const moving = this.inspectorMotion.set(false); this.syncPairControls();this.syncToolbar(); clearAlignmentHighlight();
-    if (restoreFocus && (this.panel !== 'appearance' || !this.appearance.restoreCaret())) this.returnFocus?.focus({preventScroll: true});
+    this.panelIntent++; this.tabIntent = null;
+    const focused = this.inspector.contains(document.activeElement);
+    const moving = this.inspectorMotion.set(false); this.syncPairControls(); this.syncToolbar(); clearAlignmentHighlight();
+    if (restoreFocus && focused) this.returnFocus?.focus({preventScroll: true});
     return moving;
   }
   private async renderPanel() {
     if (!this.inspectorMotion.open) return;
-    this.threadPane?.dispose();this.threadPane=null;
-    const replacement = el('div', 'inspector-body pane-body'); this.inspectorBody.replaceWith(replacement); this.inspectorBody = replacement;
-    const binding = `${this.panel}:${this.edition?.translation_edition_id}:${this.active}`;
+    this.threadPane?.dispose(); this.threadPane = null; this.versionsPane?.dispose(); this.versionsPane = null; this.answers?.dispose(); this.answers = null;
+    const replacement = el('div', 'inspector-body pane-body'); replacement.id = 'inspector-tabpanel'; replacement.setAttribute('role', 'tabpanel'); replacement.setAttribute('aria-labelledby', `inspector-tab-${this.tab}`);
+    this.inspectorBody.replaceWith(replacement); this.inspectorBody = replacement;
+    if (this.active && this.edition && this.activeState?.segment.segment_id !== this.active) await this.activate(this.active, false);
+    if (replacement !== this.inspectorBody || !this.inspectorMotion.open) return;
+    const binding = this.binding();
     if (binding !== this.renderedPanel) {
       this.renderedPanel = binding;
       requestAnimationFrame(() => {if (replacement.isConnected && replacement.childElementCount && this.inspectorMotion.open) replacement.animate({opacity: [.45, 1]}, motion('fast'));});
     }
-    this.inspector.inert = false; this.inspector.dataset.panel = this.panel; this.inspectorTitle.textContent = ({backups: 'Library backups', dictionaries: 'Padma dictionaries', processing: 'Processing', phonetics: 'Transliteration · KVP', appearance: 'Appearance', alignment: 'Alignment', history: 'Revision history', research: 'Research', notes: 'Notes', annotations: 'Notes', glossary: 'Glossary', guidelines: 'Translation guidelines'} as Record<string, string>)[this.panel]; this.inspectorBody.replaceChildren();
-    const glossaryInfo=this.inspector.querySelector<HTMLElement>('.glossary-info');if(glossaryInfo){glossaryInfo.hidden=this.panel!=='glossary';glossaryInfo.setAttribute('aria-pressed','false');glossaryInfo.setAttribute('aria-expanded','false');}
-    if (this.panel === 'processing') { await this.processingPanel(); return; }
-    if (this.panel === 'phonetics') { await this.phoneticsPanel(); return; }
-    if (this.panel === 'backups') { await this.flush(); if (replacement.isConnected) await new BackupPane().mount(replacement, () => this.flush(true)); return; }
-    if (this.panel === 'dictionaries') { await new DictionaryPane().mount(this.inspectorBody, this.selected?.text ?? ''); return; }
-    if (this.panel === 'appearance') { this.appearance.panel(this.inspectorBody); return; }
-    if (this.panel === 'glossary' || this.panel === 'guidelines') { await this.policyPanel(); return; }
-    if (this.panel === 'notes' || this.panel === 'annotations') { await this.notesPanel(); return; }
-    if (!this.active || !this.edition) { this.inspectorBody.append(el('p', 'muted', 'Select a passage to begin.')); return; }
-    if (this.panel === 'history') { await this.historyPanel(); return; }
-    if (this.panel === 'research') { this.researchPanel(); return; }
-    this.alignmentPanel();
+    this.renderedState = stateKey(this.activeState); this.answersKey = ''; this.inspector.inert = false; this.inspector.dataset.tab = this.tab; this.syncInspector();
+    if (!this.active || !this.edition || !this.activeState) {replacement.append(el('p', 'pane-empty', 'Select a passage to inspect it.')); return;}
+    if (this.tab === 'review') this.reviewTab(); else if (this.tab === 'words') this.wordsTab(); else if (this.tab === 'notes') await this.notesTab(); else await this.historyTab();
+  }
+  /** The header names the passage and its translation, the tabs count what each holds, and the footer carries Ready. */
+  private syncInspector() {
+    const id = this.active, state = [this.activeState, this.inspected].find(value => value?.segment.segment_id === id) ?? null, eid = this.edition?.translation_edition_id;
+    this.inspectorTitle.textContent = id ? `Passage ${String(id).padStart(2, '0')}` : 'Passage inspector';
+    // The translation line follows the text as it is typed.
+    const live = id ? this.sessions.get(id)?.node : undefined;
+    this.inspectorContext.textContent = live?.isConnected ? readText(live) || 'Not translated yet' : state ? (state.draft?.text ?? state.head?.target_text ?? '') || 'Not translated yet' : '';
+    const findings = state ? reviewFindings(state) : 0;
+    const counts: Record<InspectorTab, number> = {review: state ? findings + openSuggestions(state) : 0, words: 0, notes: id && this.noteCountEdition === eid ? this.noteCounts.get(id)?.total ?? 0 : 0, history: state?.head?.revision ?? 0};
+    for (const [tab, control] of this.tabs) {const selected = tab === this.tab; control.setAttribute('aria-selected', String(selected)); control.tabIndex = selected ? 0 : -1; control.querySelector('.tab-count')!.textContent = counts[tab] ? String(counts[tab]) : '';}
+    this.readyButton.textContent = state?.ready ? 'Reopen review' : findings ? `Mark Ready · acknowledge ${findings} ${findings === 1 ? 'finding' : 'findings'}` : 'Mark Ready';
+    this.readyButton.disabled = !state?.head || this.readyFlights.has(`${eid}:${id}`);
+    this.readyButton.title = state && !state.head ? 'Accept an aligned translation revision before marking Ready.' : '';
+    this.pin.hidden = !this.layout.crowded; this.pin.setAttribute('aria-pressed', String(this.layout.pinned));
+    this.previous.disabled = !id || !this.viewport?.neighbour(id, -1); this.next.disabled = !id || !this.viewport?.neighbour(id, 1);
+    this.edge.setAttribute('aria-valuenow', String(Math.round(this.layout.width)));
+  }
+  private async footerReady() {
+    const id = this.active, state = [this.activeState, this.inspected].find(value => value?.segment.segment_id === id); if (!id || !state) return;
+    // The label already says which findings Ready acknowledges.
+    await this.markReady(id, !state.ready && reviewFindings(state) > 0);
+  }
+  private togglePin() {this.layout.pinned = !this.layout.pinned;}
+  private async stepPassage(direction: number) {
+    const id = this.active, next = id ? this.viewport?.neighbour(id, direction) : undefined; if (!next || !this.viewport) return;
+    await this.sessions.get(id!)?.flush(); await this.viewport.reveal(next, 'target', direction < 0); await this.activate(next);
+  }
+  /** The inspector's one width: drag its edge, or focus the edge and use ← and → (Shift for larger steps), Home and End. It is saved as the inspector-width parameter. */
+  private resizeEdge(edge: HTMLElement) {
+    edge.setAttribute('role', 'separator'); edge.setAttribute('aria-orientation', 'vertical'); edge.setAttribute('aria-label', 'Inspector width'); edge.setAttribute('aria-controls', 'passage-inspector'); edge.tabIndex = 0;
+    const limits = () => {const parameter = this.appearance.parameters.find(p => p.key === 'inspector-width'); return [parameter?.minimum ?? 280, parameter?.maximum ?? 640];};
+    const clamp = (value: number) => {const [min, max] = limits(); return Math.round(Math.min(max, Math.max(min, value)));};
+    const preview = (value: number) => {document.documentElement.style.setProperty('--inspector-width', clamp(value) + 'px'); this.layout.update();};
+    edge.addEventListener('pointerdown', event => {
+      if (event.button !== 0) return; event.preventDefault(); edge.setPointerCapture(event.pointerId); edge.dataset.dragging = 'true';
+      const from = this.layout.width, start = event.clientX;
+      const move = (next: PointerEvent) => preview(from + start - next.clientX);
+      const end = () => {edge.removeEventListener('pointermove', move); edge.removeEventListener('pointerup', end); edge.removeEventListener('pointercancel', end); delete edge.dataset.dragging; this.appearance.adjust('inspector-width', clamp(this.layout.width));};
+      edge.addEventListener('pointermove', move); edge.addEventListener('pointerup', end); edge.addEventListener('pointercancel', end);
+    });
+    edge.addEventListener('keydown', event => {
+      const [min, max] = limits(), step = event.shiftKey ? 64 : 16, width = this.layout.width;
+      const value = event.key === 'ArrowLeft' ? width + step : event.key === 'ArrowRight' ? width - step : event.key === 'Home' ? min : event.key === 'End' ? max : null;
+      if (value === null) return; event.preventDefault(); this.appearance.adjust('inspector-width', clamp(value));
+    });
+    document.addEventListener('kanava:after-appearance', () => {const [min, max] = limits(); edge.setAttribute('aria-valuemin', String(min)); edge.setAttribute('aria-valuemax', String(max));});
+  }
+
+  private reviewTab() {
+    const state = this.activeState!, eid = this.edition!.translation_edition_id, id = this.active!;
+    this.inspectorBody.append(reviewPane(eid, id, state, async (proposalId, decision) => {
+      let session: DraftSession | undefined;
+      if (decision === 'accept') {
+        session = await this.editableSession(id, eid); await session.flush();
+        if (session.conflicted) throw new Error('Resolve the draft conflict before accepting a suggestion.');
+        if (this.edition?.translation_edition_id !== eid || this.sessions.get(id) !== session) throw new Error('The edition changed. Reopen this suggestion in its original edition.');
+      }
+      const result = await api<{draft: Draft | null}>('/proposals/decide', 'POST', {operation_id: operation(), client_id: clientId, proposal_ids: [proposalId], decision});
+      if (result.draft && session && this.edition?.translation_edition_id === eid && this.sessions.get(id) === session) {session.replace(result.draft); if (this.active === id) await this.activate(id);}
+    }, fresh => {
+      // A review that arrives while the tab is open updates the counts and the footer.
+      const current = this.activeState;
+      if (this.active === id && current?.segment.segment_id === id && (fresh.head?.revision ?? 0) >= (current.head?.revision ?? 0) && (fresh.draft?.sequence ?? 0) >= (current.draft?.sequence ?? 0)) {this.activeState = fresh; this.syncInspector();}
+    }));
+  }
+  /** The selection in the active passage. A selection made before the passage's text changed has no counterpart. */
+  private wordsSelection(state: SegmentState): WordsSelection | null {
+    const selected = this.selected; if (!selected || this.selectionSegment !== this.active || this.selectionEdition !== this.edition?.translation_edition_id) return null;
+    const base = this.selectedSide === 'source' ? state.segment.source_text : state.draft?.text ?? state.head?.target_text ?? '';
+    return this.selectionBase === base ? {text: selected.text, side: this.selectedSide, start: selected.start, end: selected.end} : {text: selected.text, side: this.selectedSide, start: -1, end: -1};
+  }
+  private answersKey = '';
+  private words(state: SegmentState) {
+    const selection = this.wordsSelection(state), answers = selectionAnswers({editionId: this.edition!.translation_edition_id, segmentId: this.active!, state, selection,
+      addTerm: (tibetan, english) => this.addTerm(tibetan, english), catalogue: () => this.dictionariesDialog(), open: entry => this.openOrigin(entry)});
+    this.answersKey = selection ? `${selection.side}:${selection.start}:${selection.end}:${selection.text}` : ''; return answers;
+  }
+  /** Words answers the selection first; the AI commands, the alignment editor and KVP phonetics follow. */
+  private wordsTab() {
+    const state = this.activeState!, answers = this.words(state); this.answers = answers;
+    const groups = state.draft ? state.draft.alignment ?? [] : state.head?.alignment ?? [];
+    this.inspectorBody.append(answers.node, passageTerms(state.terms ?? [], answers.tibetan, answers.english),
+      this.wordsSection('research', 'Ask AI', body => this.researchPanel(body)),
+      this.wordsSection('alignment', `Alignment · ${groups.length} ${groups.length === 1 ? 'relationship' : 'relationships'}`, body => {const editor = el('div', 'alignment-editor'); body.append(editor); this.alignmentPanel(editor);}),
+      this.phoneticsSection());
+    const focus = this.wordsFocus ? this.inspectorBody.querySelector<HTMLElement>(`.words-${this.wordsFocus}`) : null;
+    if (focus) requestAnimationFrame(() => {if (focus.isConnected) focus.scrollIntoView({block: this.wordsFocus === 'research' ? 'nearest' : 'start'});});
+  }
+  /** A Words section that builds its contents the first time it opens. */
+  private wordsSection(kind: 'research' | 'alignment', label: string, mount: (body: HTMLElement) => void) {
+    const details = el('details', `pane-section words-section words-${kind}`), body = el('div', 'words-section-body'); let mounted = false;
+    details.append(el('summary', 'pane-section-label', label), body);
+    const build = () => {if (details.open && !mounted) {mounted = true; mount(body);}};
+    details.addEventListener('toggle', () => {build(); if (details.open) this.wordsFocus = kind; else if (this.wordsFocus === kind) this.wordsFocus = this.inspectorBody.querySelector('.words-alignment[open]') ? 'alignment' : ''; this.syncPairControls();});
+    details.open = this.wordsFocus === kind; build(); return details;
+  }
+  private phoneticsSection() {
+    const edition = this.edition!, segment = this.active!, section = el('section', 'pane-section words-phonetics'), heading = el('div', 'pane-section-header'), root = el('div', 'phonetic-workbench');
+    heading.append(el('h3', 'pane-section-label', 'KVP phonetics')); section.append(heading, root); section.setAttribute('aria-label', 'KVP phonetics');
+    const mount = async () => {edit.hidden = true; root.replaceChildren(); await phoneticEditor(root, this.appearance.libraryId, edition.source_edition_id, edition.text_version_id, segment, async () => {
+      if (this.edition?.translation_edition_id !== edition.translation_edition_id || this.active !== segment) return; await this.viewport?.refresh();});};
+    const edit = button('Edit KVP phonetics', async () => {this.wordsFocus = 'phonetics'; await mount();}, 'quiet'); heading.append(edit);
+    root.append(el('p', 'muted', 'The generated transliteration of this passage, and your corrections to it.'));
+    if (this.wordsFocus === 'phonetics') void mount().catch(report);
+    return section;
+  }
+  private mappingStep(direction: number) {
+    if (this.tab !== 'words' || !this.inspectorMotion.open) return;
+    const section = this.inspectorBody.querySelector<HTMLDetailsElement>('.words-alignment'); if (!section) return;
+    if (!section.open) {section.open = true; section.dispatchEvent(new Event('toggle'));}
+    this.inspectorBody.querySelector('.mapping-navigation')?.dispatchEvent(new CustomEvent('kanava-mapping-step', {detail: direction}));
+  }
+  private scheduleWords() {clearTimeout(this.wordsTimer); this.wordsTimer = window.setTimeout(() => this.refreshWords(), 120);}
+  /** A new selection in the active passage replaces the answers, without rebuilding the rest of Words. */
+  private refreshWords() {
+    const state = this.activeState;
+    if (!this.inspectorMotion.open || this.tab !== 'words' || !this.answers?.node.isConnected || !state || state.segment.segment_id !== this.active || this.selectionSegment !== this.active) return;
+    const selection = this.wordsSelection(state), key = selection ? `${selection.side}:${selection.start}:${selection.end}:${selection.text}` : '';
+    if (key === this.answersKey) return;
+    const previous = this.answers, answers = this.words(state); this.answers = answers; previous.node.replaceWith(answers.node); previous.dispose();
+    this.inspectorBody.querySelector('.words-terms')?.replaceWith(passageTerms(state.terms ?? [], answers.tibetan, answers.english));
+  }
+  private async refreshMapping(id: number) {
+    await this.sessions.get(id)?.flush(); await this.activate(id, false);
+    if (this.active === id && this.inspectorMotion.open) {this.wordsFocus = 'alignment'; await this.renderPanel();}
+  }
+  /** Adds a selection as a glossary term: the Glossary view opens with both words in its quick entry. */
+  private async addTerm(tibetan: string, english: string) {
+    if (!this.project || !this.edition) return;
+    const overview = await api<{selected_id: string | null; collections: {id: string; kind: string; editable: boolean; active: boolean}[]}>(`/projects/${this.project.project.project_id}/glossary?edition_id=${this.edition.translation_edition_id}`);
+    const destination = overview.collections.find(c => c.id === overview.selected_id && c.kind === 'glossary' && c.editable && c.active);
+    if (destination) {
+      const key = `kanava-glossary-quick:${this.appearance.libraryId}:${clientId}:${destination.id}`; let quick: {cells?: string[]; attempt?: unknown} | null = null;
+      try {quick = JSON.parse(localStorage.getItem(key) ?? 'null');} catch {/* The glossary keeps an unreadable entry for recovery. */}
+      if (quick?.attempt || quick?.cells?.some(value => value)) notify('Finish the word already in the glossary’s quick entry, then add this one.', true);
+      else localStorage.setItem(key, JSON.stringify({cells: [tibetan, english, '', '', '', '', '', '']}));
+    }
+    await this.openFullscreen('glossary');
+    this.fullscreen?.body.querySelector<HTMLInputElement>('.glossary-quick-fields input[aria-label="English"]')?.focus({preventScroll: true});
+  }
+  private async notesTab() {
+    const project = this.project!.project.project_id, edition = this.edition!, id = this.active!;
+    const root = el('section', 'notes-workbench'); this.inspectorBody.replaceChildren(root);
+    const pane = new ThreadPane(root, {projectId: project, editionId: edition.translation_edition_id, libraryId: this.appearance.libraryId, segmentId: id,
+      prepare: async () => {await this.flush(); if (this.project?.project.project_id !== project || this.edition?.translation_edition_id !== edition.translation_edition_id) throw new Error('Return to this project and edition before posting. Your note draft is kept.');},
+      allNotes: async () => {await this.projectNotes();}, navigate: note => this.showNote(note), advanced: area => this.legacyNotesPanel(area)});
+    this.threadPane = pane; await pane.mount();
+  }
+  private async historyTab() {
+    const pane = new TranslationVersionsPane(this.edition!.translation_edition_id, this.active!); this.versionsPane = pane; this.inspectorBody.append(pane.root);
+    await Promise.all([pane.mount(), this.historyPanel(this.inspectorBody)]);
+  }
+
+  private toolDialog(title: string, name: string) {const modal = dialog(title, true), body = el('div', 'dialog-body'); modal.classList.add('tool-dialog', name); modal.append(body); return {modal, body};}
+  /** The passage the Appearance preview shows: the active one, or the first in view. */
+  private sample() {
+    const id = this.active ?? this.viewport?.segmentId, row = id ? this.scroll.querySelector<HTMLElement>(`[data-segment="${id}"]`) : null;
+    const source = row?.querySelector<HTMLElement>('[data-side="source"]'), target = row?.querySelector<HTMLElement>('[data-side="target"]');
+    if (!id || !source || !target) return undefined;
+    return {label: `Passage ${String(id).padStart(2, '0')}`, source: readText(source), target: readText(target), phonetic: this.phonetics.get(id)?.output_text ?? ''};
+  }
+  private appearanceDialog() {
+    this.appearance.retainCaret(); const {modal, body} = this.toolDialog('Appearance', 'appearance-dialog');
+    this.appearance.panel(body, this.sample());
+    modal.addEventListener('close', () => {void this.appearance.save().catch(report); this.appearance.restoreCaret();});
+  }
+  private async processingDialog() {const {body} = this.toolDialog('Processing', 'processing-dialog'); await this.processingPanel(body);}
+  private async backupsDialog() {await this.flush(); const {body} = this.toolDialog('Library backups', 'backups-dialog'); await new BackupPane().mount(body, () => this.flush(true));}
+  private async dictionariesDialog() {const {body} = this.toolDialog('Padma dictionaries', 'dictionaries-dialog'); await new DictionaryPane().mount(body);}
+  /** The project's notes, in a dialog; choosing a thread opens its passage's Notes tab. */
+  private async projectNotes(legacy = false) {
+    if (!this.project || !this.edition) return null;
+    const project = this.project.project.project_id, edition = this.edition, {modal, body} = this.toolDialog('Notes', 'notes-dialog');
+    if (legacy) {await this.legacyNotesPanel(body); return modal;}
+    const root = el('section', 'notes-workbench'); body.append(root);
+    const pane = new ThreadPane(root, {projectId: project, editionId: edition.translation_edition_id, libraryId: this.appearance.libraryId, segmentId: null,
+      prepare: async () => {await this.flush(); if (this.project?.project.project_id !== project || this.edition?.translation_edition_id !== edition.translation_edition_id) throw new Error('Return to this project and edition before posting. Your note draft is kept.');},
+      allNotes: async () => {}, navigate: async note => {modal.close(); await this.showNote(note);}, advanced: area => this.legacyNotesPanel(area)});
+    modal.addEventListener('close', () => pane.dispose()); await pane.mount(); return modal;
+  }
+  /** Opens a note's passage at its Notes tab. */
+  private async showNote(note: Note) {await this.navigateNote(note); if (note.segment_id && this.edition?.text_version_id === note.text_version_id) await this.openInspector('notes');}
+
+  private scrollAnchor() {
+    const bounds = this.scroll.getBoundingClientRect(), row = [...this.scroll.querySelectorAll<HTMLElement>('.segment-row')].find(node => node.getBoundingClientRect().bottom > bounds.top);
+    return row ? {id: Number(row.dataset.segment), top: row.getBoundingClientRect().top - bounds.top, scroll: this.scroll.scrollTop} : null;
+  }
+  /** Glossary and guideline collections take the whole text area. Esc returns to the same passage, selection and place in the text. */
+  private async openFullscreen(name: 'glossary' | 'guidelines') {
+    if (!this.project || !this.edition) return;
+    if (this.fullscreen?.name === name) {this.fullscreen.root.focus({preventScroll: true}); return;}
+    // A view still fading out goes at once; the new view takes over what it was to restore.
+    const leaving = this.leaving; if (leaving) {leaving.root.remove(); this.leaving = null;}
+    await flushPolicies(); await this.closeGlossaryTable(false);
+    const previous = this.fullscreen ?? leaving, anchor = previous ? previous.anchor : this.scrollAnchor(), focus = previous ? previous.focus : document.activeElement as HTMLElement | null, inspector = previous ? previous.inspector : this.inspectorMotion.open;
+    if (this.fullscreen) await this.closeFullscreen(false, true); else if (!leaving) this.appearance.retainCaret();
+    const title = name === 'glossary' ? 'Glossary' : 'Translation guidelines', root = el('section', 'fullscreen-view'), header = el('header', 'pane-header fullscreen-header'), titles = el('div', 'pane-heading'), actions = el('div', 'pane-actions'), body = el('div', 'pane-body fullscreen-body');
+    root.dataset.view = name; root.setAttribute('role', 'region'); root.setAttribute('aria-label', title); root.tabIndex = -1;
+    titles.append(el('h2', 'pane-title', title), el('p', 'pane-context', this.project.project.title));
+    if (name === 'glossary') {const info = iconButton('info', 'About Glossary', () => {body.querySelector('.glossary-pane')?.dispatchEvent(new Event('glossary:help'));}); info.classList.add('glossary-info'); info.setAttribute('aria-pressed', 'false'); info.setAttribute('aria-expanded', 'false'); actions.append(info);}
+    actions.append(iconButton('close', name === 'glossary' ? 'Close glossary' : 'Close guidelines', () => this.closeFullscreen())); header.append(titles, actions); root.append(header, body);
+    this.fullscreen = {name, root, body, inspector, focus, anchor};
+    this.top.inert = this.scroll.inert = true; this.top.setAttribute('aria-hidden', 'true'); this.scroll.setAttribute('aria-hidden', 'true');
+    if (this.inspectorMotion.open) void this.inspectorMotion.set(false);
+    this.main.append(root); this.syncToolbar();
+    if (!previous) root.animate({opacity: [0, 1], transform: ['translateY(4px)', 'translateY(0)']}, motion());
+    await this.policyPanel(body, name);
+    if (this.fullscreen?.root === root && !root.contains(document.activeElement)) root.focus({preventScroll: true});
+  }
+  private async closeFullscreen(restore = true, switching = false) {
+    const view = this.fullscreen; if (!view) return;
+    await flushPolicies(); if (this.fullscreen !== view) return;
+    this.fullscreen = null; this.glossaryPane = null; view.root.inert = true;
+    if (restore) {this.leaving = view; await view.root.animate({opacity: [1, 0], transform: ['translateY(0)', 'translateY(3px)']}, motion('fast')).finished.catch(() => {});}
+    view.root.remove(); if (this.leaving === view) this.leaving = null; this.syncToolbar();
+    // A view opened while this one faded out has taken over.
+    if (switching || this.fullscreen) return;
+    this.top.inert = this.scroll.inert = false; this.top.removeAttribute('aria-hidden'); this.scroll.removeAttribute('aria-hidden');
+    if (!restore) {document.dispatchEvent(new CustomEvent('kanava:retain-selection', {detail: null})); return;}
+    const anchor = view.anchor, row = anchor ? this.scroll.querySelector<HTMLElement>(`[data-segment="${anchor.id}"]`) : null;
+    if (anchor && row) this.scroll.scrollTop += row.getBoundingClientRect().top - this.scroll.getBoundingClientRect().top - anchor.top; else if (anchor) this.scroll.scrollTop = anchor.scroll;
+    if (view.inspector && this.active) {await this.inspectorMotion.set(true); await this.renderPanel(); this.syncPairControls();}
+    if (!this.appearance.restoreCaret() && view.focus?.isConnected && !view.focus.closest('[inert]')) view.focus.focus({preventScroll: true});
   }
   private disposeBoundaries() {
     this.styles?.dispose(); this.styles = null;
@@ -641,7 +904,7 @@ class Workbench {
           expected_parent_revision: state.head?.revision ?? 0, expected_source_snapshot_id: state.source_tokens?.token_snapshot_id ?? null,
           expected_preference_version: state.source_token_preference_version, boundaries, reason});
         session.replace(result.draft);
-        if (this.edition?.translation_edition_id === eid && this.active === id) {await this.activate(id); await this.openPanel('alignment');}
+        if (this.edition?.translation_edition_id === eid && this.active === id) {await this.activate(id, false); await this.openInspector('words', 'alignment');}
         notify('Word grouping saved. Review the translation mapping before accepting a revision.');
       }, () => {void this.closeWordBoundaries(slot, false);});
       slot.disclosure.content.append(slot.editor.node); row.append(slot.disclosure.node);
@@ -649,9 +912,9 @@ class Workbench {
     } catch (error) {if (this.boundary === slot) await this.closeWordBoundaries(slot); throw error;}
     finally {control?.removeAttribute('aria-busy'); this.syncPairControls();}
   }
-  private alignmentPanel() {
-    const state = this.activeState; if (!state || !this.edition || !this.active) return; const eid = this.edition.translation_edition_id, id = this.active;
-    const live=this.sessions.get(id);if(live&&(live.dirty||live.composing||live.conflicted||readText(live.node)!==(state.draft?.text??state.head?.target_text??''))){this.inspectorBody.append(el('p','finding','Local edits need a refreshed mapping.'),button('Refresh mapping',async()=>{await live.flush();await this.activate(id);},'primary'));return;}
+  private alignmentPanel(container: HTMLElement) {
+    const state = this.activeState; if (!this.edition || !this.active) return; const eid = this.edition.translation_edition_id, id = this.active;
+    const live=this.sessions.get(id);if(!state||live&&(live.dirty||live.composing||live.conflicted||readText(live.node)!==(state.draft?.text??state.head?.target_text??''))){container.append(el('p','finding alignment-stale','Local edits need a refreshed mapping.'),button('Refresh mapping',()=>this.refreshMapping(id),'primary'));return;}
     const sourceIds = new Set<number>(), targetIds = new Set<number>(); let groups: Alignment[] = structuredClone(state.draft ? state.draft.alignment ?? [] : state.head?.alignment ?? []);
     const saveDraft=async()=>{const session=await this.editableSession(id,eid);await session.flush();if(session.conflicted)throw new Error('Resolve the draft conflict before changing its mapping.');if(readText(session.node)!==(state.draft?.text??state.head?.target_text??'')||session.sourceSnapshot!==(state.source_tokens?.token_snapshot_id??null)&&session.sourceSnapshot!==null)throw new Error('The text or word grouping changed. Reopen Alignment before saving.');if(!state.source_tokens)throw new Error('Define the source word grouping before linking tokens.');session.setAlignment(groups,state.source_tokens.token_snapshot_id);await session.flush();clearAlignmentHighlight();};
     if(this.selected&&this.selectionSegment===id&&this.selectionEdition===eid&&this.selectionBase===(this.selectedSide==='source'?state.segment.source_text:state.draft?.text??state.head?.target_text??'')){const tokens=this.selectedSide==='source'?state.source_tokens?.tokens??[]:state.target_tokens,chosen=this.selectedSide==='source'?sourceIds:targetIds;for(const token of tokens)if(token.kind!=='whitespace'&&token.start<this.selected.end&&token.end>this.selected.start)chosen.add(token.token_id);for(const group of groups)if((this.selectedSide==='source'?group.source_token_ids:group.target_token_ids).some(t=>chosen.has(t)))for(const token of this.selectedSide==='source'?group.target_token_ids:group.source_token_ids)(this.selectedSide==='source'?targetIds:sourceIds).add(token);}
@@ -665,8 +928,8 @@ class Workbench {
         preferred_snapshot_id:state.preferred_source_snapshot_id});
       if(this.edition?.translation_edition_id===eid&&this.sessions.get(id)===session){session.replace(result.draft);if(this.active===id)await this.activate(id);}
       notify('Word grouping adopted. Review the proposed mapping before saving a revision.');
-    });if(adoption)this.inspectorBody.append(adoption);
-    this.inspectorBody.append(button('Edit KVP phonetics', () => this.openPanel('phonetics'), 'quiet'), el('p', 'muted', 'Select Tibetan and translation tokens, then link them. Every occurrence needs one relationship.'), button('Revision history', () => this.openPanel('history'), 'quiet'));
+    });if(adoption)container.append(adoption);
+    container.append(el('p', 'muted', 'Select Tibetan and translation tokens, then link them. Every occurrence needs one relationship.'));
     const banks = el('div', 'token-banks'); const relationships = el('div', 'relationships');
     const renderTokens = (tokens: Token[], chosen: Set<number>, label: string, tibetan: boolean) => { const section = el('section'); section.append(el('h3', 'eyebrow', label)); const bank = el('div', 'token-bank' + (tibetan ? ' tibetan' : ''));
       for (const token of tokens.filter(t => t.kind !== 'whitespace')) { const b = button(token.text, () => { if (chosen.has(token.token_id)) chosen.delete(token.token_id); else chosen.add(token.token_id); b.classList.toggle('selected', chosen.has(token.token_id)); b.setAttribute('aria-pressed', String(chosen.has(token.token_id))); }, 'token'); b.title = `Token ${token.token_id} · ${token.start}–${token.end}`;b.dataset.tokenId=String(token.token_id);b.classList.toggle('selected',chosen.has(token.token_id));b.setAttribute('aria-pressed',String(chosen.has(token.token_id)));bank.append(b); } section.append(bank); return section; };
@@ -685,34 +948,24 @@ class Workbench {
       prepare:async()=>{const session=await this.editableSession(id,eid);await session.flush();if(session.conflicted)throw new Error('Resolve the draft conflict before requesting a mapping.');const fresh=await api<SegmentState>(`/editions/${eid}/segments/${id}`);if(!fresh.source_tokens)throw new Error('Define the source word grouping first.');await api(`/editions/${eid}/segments/${id}/alignment-proposals`,'POST',{operation_id:operation(),expected_sequence:fresh.draft?.sequence??0,expected_parent_revision:fresh.head?.revision??0,expected_source_snapshot_id:fresh.source_tokens.token_snapshot_id});},
       decide:async(requestId,decision)=>{const session=await this.editableSession(id,eid);await session.flush();if(session.conflicted)throw new Error('Resolve the draft conflict first.');const result=await api<{draft:Draft|null}>(`/alignment-proposals/${requestId}/decide`,'POST',{operation_id:operation(),client_id:clientId,decision});if(result.draft&&this.edition?.translation_edition_id===eid&&this.sessions.get(id)===session){session.replace(result.draft);if(this.active===id)await this.activate(id);}notify(decision==='accept'?'Mapping accepted into the draft. Save mapping to checkpoint the revision.':'Mapping declined.');}
     });
-    this.inspectorBody.append(proposals);
-    this.inspectorBody.append(navigation.root, banks, field('Relationship', kind), field('Explanation', reason),tagField,link,relationships,save); renderGroups();
-    this.inspectorBody.append(reviewPane(eid,id,state,async(proposalId,decision)=>{
-      let session:DraftSession|undefined;
-      if(decision==='accept'){
-        session=await this.editableSession(id,eid);await session.flush();
-        if(session.conflicted)throw new Error('Resolve the draft conflict before accepting a suggestion.');
-        if(this.edition?.translation_edition_id!==eid||this.sessions.get(id)!==session)throw new Error('The edition changed. Reopen this suggestion in its original edition.');
-      }
-      const result=await api<{draft:Draft|null}>('/proposals/decide','POST',{operation_id:operation(),client_id:clientId,proposal_ids:[proposalId],decision});
-      if(result.draft&&session&&this.edition?.translation_edition_id===eid&&this.sessions.get(id)===session){session.replace(result.draft);if(this.active===id)await this.activate(id);}
-    }));
+    container.append(proposals);
+    container.append(navigation.root, banks, field('Relationship', kind), field('Explanation', reason),tagField,link,relationships,save); renderGroups();
   }
-  private async markReady(id: number) {
+  private async markReady(id: number, acknowledge = false) {
     const eid = this.edition?.translation_edition_id, key = `${eid}:${id}`;
     if (!eid || this.readyFlights.has(key)) return;
-    this.readyFlights.add(key);
+    this.readyFlights.add(key); this.syncInspector();
     const control = this.scroll.querySelector<HTMLElement>(`[data-segment="${id}"] .ready-action`);
     control?.setAttribute('aria-busy', 'true');
-    try {await this.markReadyOnce(id);} finally {this.readyFlights.delete(key); control?.removeAttribute('aria-busy');}
+    try {await this.markReadyOnce(id, acknowledge);} finally {this.readyFlights.delete(key); control?.removeAttribute('aria-busy'); this.syncInspector();}
   }
-  private async markReadyOnce(id: number) {
+  private async markReadyOnce(id: number, acknowledge = false) {
     const eid = this.edition?.translation_edition_id; if (!eid) return;
     await this.flush(); if (this.edition?.translation_edition_id !== eid) return;
     await this.activate(id); if (this.edition?.translation_edition_id !== eid || this.active !== id) return;
     const state = this.activeState!; if (!state.head) throw new Error('Accept an aligned translation revision before marking Ready.');
     const mark = async (acknowledge: boolean) => { if (this.edition?.translation_edition_id !== eid || this.active !== id) throw new Error('Return to the captured edition and passage before acknowledging Ready.'); await api(`/editions/${eid}/segments/${id}/ready`, 'POST', {revision: state.head!.revision, acknowledge_findings: acknowledge, ready: !state.ready}); if (this.edition?.translation_edition_id !== eid) return; notify(state.ready ? 'Ready marking removed.' : 'Passage marked Ready.'); await this.activate(id); if (this.edition?.translation_edition_id !== eid) return; const article = this.scroll.querySelector<HTMLElement>(`[data-segment="${id}"]`); if (article) article.dataset.ready = String(!state.ready); const ready = article?.querySelector('.ready-action'); readyState(ready ?? null, !state.ready); this.sessions.get(id)?.status.set({stage: state.ready ? stageOf(false, !!state.draft, !!state.head) : 'ready'}); };
-    try { await mark(false); } catch (error) { if ((error as {code?: string}).code !== 'REVIEW_ACKNOWLEDGEMENT_REQUIRED') throw error; const modal = dialog('Review remaining findings'); modal.append(el('p', '', 'Marking Ready records that you have reviewed this exact revision and acknowledge its remaining findings.'), ...(state.head?.translation_issues??[]).map(f=>el('p','finding',f.note)),...(state.validation_findings??[]).map(f=>el('p','finding',f.message)),...state.terminology_findings.map(f => el('p', 'finding', f.message)), ...state.reviews.flatMap(r => r.findings.map(f => el('p', 'finding', f.note))), button('Mark Ready with acknowledgement', async () => { await mark(true); modal.close(); }, 'primary')); }
+    try { await mark(acknowledge); } catch (error) { if ((error as {code?: string}).code !== 'REVIEW_ACKNOWLEDGEMENT_REQUIRED') throw error; const modal = dialog('Review remaining findings'); modal.append(el('p', '', 'Marking Ready records that you have reviewed this exact revision and acknowledge its remaining findings.'), ...(state.head?.translation_issues??[]).map(f=>el('p','finding',f.note)),...(state.validation_findings??[]).map(f=>el('p','finding',f.message)),...state.terminology_findings.map(f => el('p', 'finding', f.message)), ...state.reviews.flatMap(r => r.findings.map(f => el('p', 'finding', f.note))), button('Mark Ready with acknowledgement', async () => { await mark(true); modal.close(); }, 'primary')); }
   }
   private async editableSession(id: number, editionId: string) {
     if (this.edition?.translation_edition_id !== editionId) throw new Error('The translation edition changed. Reopen this action in its original edition.');
@@ -720,35 +973,10 @@ class Workbench {
     if (!this.sessions.has(id)) await this.viewport?.jump(id);
     const session = this.sessions.get(id); if (!session) throw new Error('This passage could not be opened for editing.'); return session;
   }
-  private async toggleVersions(id:number,eid:string){
-    if(this.edition?.translation_edition_id!==eid)return;
-    if(this.versionWanted&&this.versionTarget?.id===id&&this.versionTarget.eid===eid){await this.closeVersions();return;}
-    const ticket=++this.versionIntent;this.versionTarget={id,eid};this.versionWanted=true;this.syncPairControls();
-    const trigger=this.scroll.querySelector<HTMLElement>(`.pair-row[data-segment="${id}"] .version-action`);
-    const keyboard=document.activeElement===trigger;this.versionFocus=trigger;
-    try{
-      await this.sessions.get(id)?.flush();if(ticket!==this.versionIntent||this.edition?.translation_edition_id!==eid)return;
-      await this.activate(id,false);if(ticket!==this.versionIntent||this.edition?.translation_edition_id!==eid)return;
-      if(matchMedia(compact).matches)await this.closePanel(false);
-      if(ticket!==this.versionIntent||this.edition?.translation_edition_id!==eid)return;
-      this.versionsPane?.dispose();const pane=new TranslationVersionsPane(eid,id,()=>this.closeVersions());this.versionsPane=pane;this.versionsArea.replaceChildren(pane.root);
-      if(this.versionsMotion.open)pane.root.animate({opacity:[.35,1]},motion('fast'));
-      const moving=this.versionsMotion.set(true);this.syncPairControls();await pane.mount();await moving;
-      if(keyboard&&ticket===this.versionIntent)pane.root.querySelector<HTMLElement>('[aria-label="Close versions"]')?.focus({preventScroll:true});
-    }catch(error){if(ticket===this.versionIntent){const shown=this.versionsPane;this.versionWanted=!!shown&&this.versionsMotion.open;this.versionTarget=this.versionWanted&&shown?{id:shown.segmentId,eid:shown.editionId}:null;this.syncPairControls();}throw error;}
-  }
-  private async closeVersions(restore=true){
-    if(!this.versionWanted&&!this.versionsMotion.open&&!this.versionsPane)return;
-    const ticket=++this.versionIntent;this.versionWanted=false;this.syncPairControls();
-    const moving=this.versionsMotion.set(false);
-    if(restore&&this.versionsArea.contains(document.activeElement))this.versionFocus?.focus({preventScroll:true});
-    await moving;if(ticket!==this.versionIntent||this.versionWanted)return;
-    this.versionsPane?.dispose();this.versionsPane=null;this.versionsArea.replaceChildren();this.versionTarget=null;
-  }
-
-  private async historyPanel(container = this.inspectorBody) {
+  private async historyPanel(container: HTMLElement) {
     if (!this.edition || !this.active) return;
-    const eid = this.edition.translation_edition_id, id = this.active, root = el('section', 'translation-history'); container.append(root);
+    const eid = this.edition.translation_edition_id, id = this.active, root = el('section', 'pane-section translation-history'), heading = el('div', 'pane-section-header');
+    heading.append(el('h3', 'pane-section-label', 'Accepted revisions')); root.append(heading); root.setAttribute('aria-label', 'Accepted revisions'); container.append(root);
     let before = 0, loading = false;
     const more = button('Older translation revisions', () => load(), 'quiet');
     const load = async () => {
@@ -765,12 +993,13 @@ class Workbench {
             session.replace(draft); notify('Historical text restored as a draft; accepted history is retained.');
           }, 'quiet')); root.append(item);
         }
+        if (!before && !page.items.length) root.append(el('p', 'muted', 'No revision accepted yet.'));
         before = page.next_before ?? 0; if (page.next_before !== null) root.append(more);
       } finally {loading = false; more.disabled = false;}
     };
     await load();
   }
-  private researchPanel(container = this.inspectorBody) {
+  private researchPanel(container: HTMLElement) {
     if (!this.project || !this.edition || !this.active) return;
     const projectId = this.project.project.project_id, edition = this.edition, segmentId = this.active;
     const selected = this.selected ? {...this.selected} : null, side = this.selectedSide, selectionBase = this.selectionBase;
@@ -804,15 +1033,17 @@ class Workbench {
         if (this.edition?.translation_edition_id === edition.translation_edition_id && this.sessions.get(segmentId) === session) session?.replace(draft);
         notify('Memory text saved as a draft. Review its alignment before accepting a revision.');
       },
-      navigate: async entry => {
-        await this.openProject(entry.project_id);
-        const target = 'translation_edition_id' in entry ? this.project?.editions.find(e => e.translation_edition_id === entry.translation_edition_id)
-          : this.project?.editions.find(e => e.source_edition_id === entry.source_edition_id && e.text_version_id === entry.text_version_id);
-        if (!target) throw new Error('The source is retained in history but has no active editing edition.');
-        this.edition = target; this.renderHeader(); await this.loadRows();
-        if (entry.segment_id) { await this.viewport?.jump(entry.segment_id); await this.activate(entry.segment_id); }
-      },
+      navigate: entry => this.openOrigin(entry),
     });
+  }
+  /** Opens the passage a translation-memory or corpus entry came from. */
+  private async openOrigin(entry: MemoryEntry | CorpusEntry) {
+    await this.openProject(entry.project_id);
+    const target = 'translation_edition_id' in entry ? this.project?.editions.find(e => e.translation_edition_id === entry.translation_edition_id)
+      : this.project?.editions.find(e => e.source_edition_id === entry.source_edition_id && e.text_version_id === entry.text_version_id);
+    if (!target) throw new Error('The source is retained in history but has no active editing edition.');
+    this.edition = target; this.renderHeader(); await this.loadRows();
+    if (entry.segment_id) { await this.viewport?.jump(entry.segment_id); await this.activate(entry.segment_id); }
   }
   private async refreshNoteCounts(force=false){
     const eid=this.edition?.translation_edition_id;if(!eid||this.noteCountBusy||!force&&this.noteCountEdition===eid&&Date.now()-this.noteCountAt<3500)return;
@@ -821,25 +1052,7 @@ class Workbench {
       if(this.edition?.translation_edition_id!==eid)return;this.noteCountEdition=eid;this.noteCountAt=Date.now();this.noteCounts=new Map(result.counts.map(r=>[r.segment_id,r]));this.syncPairControls();
     }finally{this.noteCountBusy=false;}
   }
-  private async toggleAnnotations(id:number,eid:string){
-    if(this.edition?.translation_edition_id!==eid)return;
-    if(this.annotationIntent?.id===id&&this.annotationIntent.eid===eid||this.panel==='annotations'&&this.inspectorMotion.open&&this.annotationTarget?.id===id&&this.annotationTarget.eid===eid){await this.closePanel();return;}
-    const intent={id,eid};this.annotationIntent=intent;this.syncPairControls();
-    try{await this.sessions.get(id)?.flush();if(this.annotationIntent!==intent)return;await this.activate(id,false);
-      if(this.annotationIntent!==intent||this.edition?.translation_edition_id!==eid)return;this.annotationTarget=intent;await this.openPanel('annotations');
-    }finally{if(this.annotationIntent===intent)this.annotationIntent=null;this.syncPairControls();}
-  }
-  private async notesPanel(container=this.inspectorBody){
-    if(!this.project||!this.edition)return;const project=this.project.project.project_id,edition=this.edition;
-    const id=this.panel==='annotations'&&this.annotationTarget?.eid===edition.translation_edition_id?this.annotationTarget.id:null;
-    const root=el('section','notes-workbench');container.replaceChildren(root);
-    const pane=new ThreadPane(root,{projectId:project,editionId:edition.translation_edition_id,libraryId:this.appearance.libraryId,segmentId:id,
-      prepare:async()=>{await this.flush();if(this.project?.project.project_id!==project||this.edition?.translation_edition_id!==edition.translation_edition_id)throw new Error('Return to this project and edition before posting. Your note draft is kept.');},
-      allNotes:()=>this.openPanel('notes'),navigate:async note=>{await this.navigateNote(note);if(note.segment_id&&this.edition?.text_version_id===note.text_version_id){this.annotationTarget={id:note.segment_id,eid:this.edition.translation_edition_id};await this.openPanel('annotations');}},advanced:area=>this.legacyNotesPanel(area)});
-    this.threadPane=pane;await pane.mount();
-  }
-
-  private async legacyNotesPanel(container:HTMLElement = this.inspectorBody) {
+  private async legacyNotesPanel(container: HTMLElement) {
     if (!this.project || !this.edition) return;
     const projectId = this.project.project.project_id, edition = this.edition;
     const ownedRoot = el('section', 'editorial-workbench'); container.replaceChildren(ownedRoot);
@@ -868,8 +1081,7 @@ class Workbench {
     const project = this.project;
     await this.flush();
     if (match.kind === 'annotations') {
-      await this.openPanel('notes');
-      this.threadPane?.dispose();this.threadPane=null;await this.legacyNotesPanel();
+      if (!await this.projectNotes(true)) return;
       await this.editorialPane?.showNote(match.annotation_id!, {field: match.field!, start: match.start, end: match.end, text_sha256: match.text_sha256});
       return;
     }
@@ -943,7 +1155,7 @@ class Workbench {
         const run = detail.run; this.processingLabel.textContent = run ? `${run.current_stage.replaceAll('_', ' ')} · ${run.completed_segments}/${run.total_segments || '…'}` : `Processing · ${processingJob.state}`;
         if (detail.job.state === 'blocked' || detail.job.state === 'failed') this.processingLabel.textContent = `Processing needs attention · ${run?.error?.code.toLowerCase().replaceAll('_', ' ') ?? detail.job.state}`;
         const control=this.appbar.querySelector<HTMLElement>('[data-panel=processing]');if(control){control.title=this.processingLabel.textContent??'Processing';control.dataset.attention=String(jobs.some(job=>['blocked','failed'].includes(job.state)));}
-        if (this.panel === 'processing' && this.inspectorMotion.open && changed) this.inspectorBody.querySelector('.processing-workbench')?.dispatchEvent(new CustomEvent('kanava:processing-updated',{detail:jobs}));
+        if (changed) document.querySelector('dialog[open] .processing-workbench')?.dispatchEvent(new CustomEvent('kanava:processing-updated',{detail:jobs}));
       }
       if (this.viewport) {
         const reader = this.viewport;
@@ -956,58 +1168,54 @@ class Workbench {
       }
     } finally { this.polling = false; }
   }
-  private async processingPanel(container = this.inspectorBody) {
-    if (!this.project || !this.edition) {container.append(el('p', 'muted', 'Open a project to view its processing runs.')); return;}
-    const project = this.project, edition = this.edition, root = el('section', 'processing-workbench'); container.append(root);
+  private async processingPanel(container: HTMLElement): Promise<void> {
+    if (!this.project || !this.edition) {container.replaceChildren(el('p', 'muted', 'Open a project to view its processing runs.')); return;}
+    const project = this.project, edition = this.edition, root = el('section', 'processing-workbench'); container.replaceChildren(root);
     await processingHistory(root, project.project.project_id, edition.source_edition_id,
-      project.editions.filter(e => e.source_edition_id === edition.source_edition_id).map(e => e.translation_edition_id), () => this.renderPanel());
-  }
-  private async phoneticsPanel() {
-    if (!this.edition || !this.active) return;
-    const edition = this.edition, segment = this.active, root = el('section', 'phonetic-workbench');
-    this.inspectorBody.replaceChildren(root);
-    await phoneticEditor(root, this.appearance.libraryId, edition.source_edition_id, edition.text_version_id, segment, async () => {
-      if (this.edition?.translation_edition_id !== edition.translation_edition_id || this.active !== segment) return;
-      await this.viewport?.refresh();
-    });
+      project.editions.filter(e => e.source_edition_id === edition.source_edition_id).map(e => e.translation_edition_id), () => this.processingPanel(container));
   }
 
   private glossaryTableKey(){return `kanava-glossary-table:${this.appearance.libraryId}:${clientId}:${this.project?.project.project_id}`;}
   private async openGlossaryTable(policyId:string,entryId?:string) {
-    await this.closeVersions(false);
     if(!this.edition||this.tableOpening)return;this.tableOpening=true;
     try {
     if(this.glossaryTable){await this.closeGlossaryTable(false);}
     await this.flush();this.tableFocus=document.activeElement as HTMLElement;this.tableInspector=this.inspectorMotion.open;
     const table=new GlossaryTable(policyId,this.appearance.libraryId,this.edition.target_language,()=>this.closeGlossaryTable());
     this.glossaryTable=table;localStorage.setItem(this.glossaryTableKey(),policyId);this.top.inert=true;this.scroll.inert=true;this.top.setAttribute('aria-hidden','true');this.scroll.setAttribute('aria-hidden','true');
-    this.main.append(table.root);void this.inspectorMotion.set(false);this.syncToolbar();
+    this.main.append(table.root);if(this.fullscreen)this.fullscreen.root.inert=true;void this.inspectorMotion.set(false);this.syncToolbar();
     table.root.animate({opacity:[0,1],transform:['translateY(4px)','translateY(0)']},motion());
     try{await table.mount();if(entryId)table.focusEntry(entryId);}catch(error){await this.closeGlossaryTable(false);throw error;}
     }finally{this.tableOpening=false;}
   }
+  private tableClosing=false;
   private async closeGlossaryTable(restore=true) {
-    const table=this.glossaryTable;if(!table)return;
+    // A second Esc during the fade is not a second close.
+    const table=this.glossaryTable;if(!table||this.tableClosing)return;this.tableClosing=true;
+    try{
     await table.flush();if(this.glossaryTable!==table)return;
     localStorage.removeItem(this.glossaryTableKey());table.root.inert=true;
     await table.root.animate({opacity:[1,0],transform:['translateY(0)','translateY(3px)']},motion('fast')).finished;
-    table.dispose();localStorage.removeItem(this.glossaryTableKey());this.glossaryTable=null;this.top.inert=false;this.scroll.inert=false;this.top.removeAttribute('aria-hidden');this.scroll.removeAttribute('aria-hidden');
-    if(restore&&this.tableInspector){await this.inspectorMotion.set(true);await this.renderPanel();}
-    if(restore)(this.tableFocus?.isConnected?this.tableFocus:this.inspector.querySelector<HTMLElement>('.glossary-edit-collection'))?.focus({preventScroll:true});this.syncToolbar();
+    table.dispose();localStorage.removeItem(this.glossaryTableKey());this.glossaryTable=null;
+    // The table may have opened over the Glossary view, which then takes the text area back.
+    if(this.fullscreen)this.fullscreen.root.inert=false;else{this.top.inert=false;this.scroll.inert=false;this.top.removeAttribute('aria-hidden');this.scroll.removeAttribute('aria-hidden');}
+    if(restore&&this.tableInspector&&!this.fullscreen){await this.inspectorMotion.set(true);await this.renderPanel();}
+    if(restore)(this.tableFocus?.isConnected?this.tableFocus:this.main.querySelector<HTMLElement>('.glossary-edit-collection'))?.focus({preventScroll:true});this.syncToolbar();
+    }finally{this.tableClosing=false;}
   }
 
-  private async policyPanel(container = this.inspectorBody) {
+  private async policyPanel(container: HTMLElement, name: 'glossary' | 'guidelines') {
     if (!this.project || !this.edition) return;
     const root = el('div', 'policy-pane'); container.replaceChildren(root);
-    if(this.panel==='glossary') {
+    if(name==='glossary') {
       this.glossaryPane=new GlossaryPane(root,this.project.project.project_id,this.edition,this.appearance.libraryId,{
         table:(id,entry)=>this.openGlossaryTable(id,entry),
         legacy:node=>this.mountPolicy(node,'glossary'),
-        dictionaries:()=>this.openPanel('dictionaries'),
+        dictionaries:()=>this.dictionariesDialog(),
       });
       await this.glossaryPane.mount();return;
     }
-    await this.mountPolicy(root,this.panel);
+    await this.mountPolicy(root,name);
   }
   private async mountPolicy(root:HTMLElement, mode:string) {
     const pane = new PolicyPane(root, mode, this.project!.project.project_id, this.edition!, this.appearance.libraryId, async mode => {await this.openPanel(mode);if(mode==='glossary')await this.glossaryPane?.showLegacy();}, async impact => {
@@ -1016,7 +1224,8 @@ class Workbench {
         text_sha256: impact.source_sha256, text_version_id: impact.text_version_id, source_edition_id: impact.source_edition_id,
         translation_edition_id: impact.translation_edition_id, segment_id: impact.segment_id, start: impact.occurrences[0]?.start ?? 0,
         end: impact.occurrences[0]?.end ?? Array.from(impact.source_text).length, matched_text: impact.occurrences[0]?.term ?? impact.source_text, preview: '', preview_start: 0});
-      await this.openPanel('alignment');
+      // A policy's effect on a passage shows as findings, in Review.
+      await this.openInspector('review');
     }, policy => this.openGlossaryTable(policy.policy_id));await pane.mount();return pane;
   }
 }

@@ -83,8 +83,8 @@ test('refresh rechecks the current filter after an explicit Ready decision', asy
 test('initial translation uncertainty is visible in findings and the Ready acknowledgement',async({page})=>{
   const p=await(await page.request.post('/__test/search/uncertain',{headers})).json();await page.goto('/');
   await chooseProject(page, new RegExp(p.project.title));await filter(page,'ai_findings');
-  await expect.poll(()=>rows(page)).toEqual([1]);await page.locator('[data-segment="1"]').hover();await page.locator('[data-segment="1"]').getByRole('button',{name:'Alignment',exact:true}).click();
-  await expect(page.locator('.translation-uncertainty')).toContainText('Retained source uncertainty from the initial translation fixture.');
+  await expect.poll(()=>rows(page)).toEqual([1]);await page.locator('[data-segment="1"] .passage-mark[data-mark=finding]').click();
+  await expect(page.getByRole('tab',{name:/^Review/})).toHaveAttribute('aria-selected','true');await expect(page.locator('.translation-uncertainty')).toContainText('Retained source uncertainty from the initial translation fixture.');
   await page.locator('[data-segment="1"]').hover();await page.locator('[data-segment="1"]').getByRole('button',{name:'Mark Ready',exact:true}).click();
   const dialog=page.getByRole('dialog',{name:'Review remaining findings',exact:true});await expect(dialog).toContainText('Retained source uncertainty from the initial translation fixture.');
   await dialog.getByRole('button',{name:'Mark Ready with acknowledgement',exact:true}).click();

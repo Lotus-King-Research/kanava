@@ -12,7 +12,8 @@
   ::highlight(kanava-aligned) { background-color: transparent; text-decoration: underline var(--indicator) var(--accent-text); text-underline-offset: .3em; }
 
   /* Workspace. */
-  #app { display: flex; max-width: var(--workspace-width); height: 100dvh; margin: auto; }
+  /* The workspace width bounds the text area; the passage inspector may take the margin beyond it. */
+  #app { display: flex; max-width: calc(var(--workspace-width) + var(--inspector-width)); height: 100dvh; margin: auto; }
   .workspace { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .text-scroll { flex: 1; overflow: auto; padding: var(--space-6) var(--space-6) var(--space-12); container: text / inline-size; scrollbar-color: var(--border) transparent; scrollbar-gutter: stable; }
   .text-search { font-size: var(--text-sm); }
@@ -59,7 +60,8 @@
   .reader-position { color: var(--muted); font-size: var(--text-sm); }
   .reader-recovery, .reader-missing, .reading-placeholder { color: var(--muted); }
   .reader-missing { font-family: var(--ui-family), sans-serif; font-style: italic; }
-  .reading-canvas { position: relative; width: 100%; min-height: 1px; }
+  /* The text block: its width is set by pane_layout.ts and never follows the inspector. Pairs stack by its width, not the window's. */
+  .reading-canvas { position: relative; inline-size: var(--text-block, 100%); max-inline-size: 100%; min-height: 1px; margin-inline: auto; container: text / inline-size; }
   .continuous-reader .segment-row.reading-unit { position: absolute; left: 0; right: 0; display: flex; flex-direction: column; gap: var(--pair-spacing); max-width: var(--reader-measure); margin: 0 auto; padding: var(--row-padding) 0; border: 0; border-radius: 0; overflow-anchor: none; }
   .continuous-reader .reading-unit[data-kind=verse] { padding-bottom: calc(var(--row-padding) * var(--verse-rhythm)); }
   .continuous-reader .reading-unit[data-kind=prose] { padding-bottom: calc(var(--row-padding) * var(--paragraph-rhythm)); }
@@ -119,9 +121,8 @@
   .word-boundary-editor :is(.boundary-help, .boundary-status) { flex-basis: 100%; max-width: var(--measure-prose); margin: 0; }
   .word-boundary-editor .boundary-status:empty { display: none; }
 
-  /* The context pane. */
+  /* The passage inspector (inspector.css). */
   .inspector { display: flex; flex-direction: column; flex-shrink: 0; width: var(--inspector-width); border-left: 1px solid var(--border); background: var(--ground); }
-  .inspector[data-panel=research], .inspector[data-panel=dictionaries] { width: var(--research-width); }
   .control-group { padding: var(--space-4) 0; border-bottom: 1px solid var(--hairline); }
   .control-group > summary { margin-bottom: var(--space-2); font-weight: var(--weight-strong); }
 
@@ -142,7 +143,7 @@
   .proposed-relationship > p, .proposed-relationship > small, .proposed-relationship > .tibetan { grid-column: 1 / -1; }
   .proposed-relationship > .mapping-arrow { align-self: center; }
   .proposed-relationship .translation-preview { font-size: var(--target-size); }
-  .word-adoption, .review-findings { padding-block: var(--space-4); border-top: 1px solid var(--hairline); }
+  .word-adoption { padding-block: var(--space-4); border-top: 1px solid var(--hairline); }
   .word-grouping { white-space: pre-wrap; overflow-wrap: anywhere; }
 
   /* Suggestions, findings and notes. */
@@ -260,8 +261,8 @@
   .import-preview-rows { margin: var(--entry-spacing) 0; }
   .import-results { overflow-wrap: anywhere; }
 
-  /* A pair stacks, Tibetan above translation, when the text area itself is narrow: a small
-     window or open panes. breakpoints.ts gives the height estimate the same width. */
+  /* A pair stacks, Tibetan above translation, when the text block is narrow: a small window, or
+     a text block pinned beside the inspector. breakpoints.ts gives the height estimate the same width. */
   @container text (width < 60rem) {
     .segment-row { display: flex; flex-direction: column; gap: var(--pair-spacing); }
   }

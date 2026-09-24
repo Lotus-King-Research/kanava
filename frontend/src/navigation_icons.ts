@@ -35,6 +35,9 @@ export const paths = {
   next: ['m6 11 6 6 6-6M12 17V4M5 21h14'],
   search: ['M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14Zm5 12 6 6'],
   navigate: ['M9 5h11M9 12h11M9 19h11M3 5h1M3 12h1M3 19h1'],
+  up: ['m6 15 6-6 6 6'],
+  down: ['m6 9 6 6 6-6'],
+  pin: ['M9 3h6M10 3v6l-3 4h10l-3-4V3M12 13v8'],
 } as const;
 export type NavigationIcon = keyof typeof paths;
 export function setIcon(control: HTMLElement, name: NavigationIcon) {

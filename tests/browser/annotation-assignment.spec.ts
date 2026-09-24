@@ -23,7 +23,7 @@ test('new composer defaults to Translator and either assignment can toggle off',
   await page.reload();await page.locator('.pair-row[data-segment="1"]').hover();await page.locator('.pair-row[data-segment="1"]').getByRole('button',{name:'Annotations',exact:true}).click();await unassigned(composer(page));
   const card=await submit(page,'A deliberately unassigned note.');await expect(card).toHaveAttribute('data-assigned','unassigned');
   const data=await(await page.request.get(`/api/projects/${pid}/threads?edition_id=${eid}`)).json();expect(data.entries[0].task).toBeNull();
-  await page.getByRole('button',{name:'Notes',exact:true}).click();await expect(page.locator('.thread-assignment')).toHaveText('Unassigned');
+  await page.getByRole('button',{name:'Notes',exact:true}).click();await expect(page.getByRole('dialog',{name:'Notes',exact:true}).locator('.thread-assignment')).toHaveText('Unassigned');
 });
 
 test('saved assignments are exclusive toggles and Unassigned cancels pending translator work',async({page})=>{

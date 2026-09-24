@@ -1,7 +1,7 @@
-/* A left-side, read-only timeline, built from the pane kit (header, sections, disclosure). */
+/* A read-only timeline of every saved version: the first section of the inspector's History tab, built from the pane kit. */
 @layer features {
-  .versions-panel { flex: none; width: var(--inspector-width); height: 100%; border-right: 1px solid var(--border); background: var(--ground); }
-  .version-inspector { display: flex; flex-direction: column; min-width: 0; height: 100%; }
+  .version-inspector { min-width: 0; }
+  .version-context { margin: 0 0 var(--space-1); color: var(--muted); font-size: var(--text-sm); }
   .version-status { margin: 0 0 var(--space-3); color: var(--muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
   .version-entry { min-width: 0; }
   .version-entry-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-width: 0; margin-bottom: var(--space-1); }
@@ -23,9 +23,4 @@
   .version-entry .pair-disclosure-content { padding-left: var(--space-3); border-left: 1px solid var(--border); }
   .version-more { width: 100%; margin: var(--space-3) 0; }
   .version-fresh { position: sticky; top: 0; z-index: var(--layer-raised); width: 100%; border-bottom: 1px solid var(--hairline); background: var(--ground); color: var(--accent-text); }
-
-  @media (width < 900px) {
-    .workbench-body > .versions-shell { left: 0; right: auto; }
-    .versions-panel { width: min(30rem, 90vw); }
-  }
 }

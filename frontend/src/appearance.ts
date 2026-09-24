@@ -6,6 +6,8 @@ type View = 'editor' | 'reader' | 'publication';
 type LayerData = Settings<Preferences> & {scope: string; layer: Layer; record_ref: string | null};
 type Preset = {preset_id: string; project_id: string | null; name: string; purpose: 'all' | View; preferences: Preferences; archived: boolean; entity_version: number};
 type Context = {library_id: string; project_id: string | null; view: View; layers: Partial<Record<Layer, LayerData>>; presets: Preset[]};
+/** The passage the preview shows. */
+type Sample = {label: string; source: string; target: string; phonetic: string};
 const names: Record<Layer | 'default', string> = {global: 'Global', project: 'This project', editor: 'Editor', reader: 'Reader', publication: 'Publication', default: 'Default'};
 
 export class Appearance {
@@ -13,9 +15,10 @@ export class Appearance {
   private timer?: number; private saveFlight: Promise<void> | null = null; private dirty = false; private touched = new Set<string>(); private conflict = false;
   private context!: Context; private editing: Layer = 'global'; private sequence = 0; private panelNode: HTMLElement | null = null;
   private statusNode = el('p', 'muted'); private message = 'Saved'; private preview = el('div'); private selectedPreset = '';
-  private bookmark: Range | null = null; private backward = false; private scrollRevision = 0;
+  private bookmark: Range | null = null; private backward = false; private scrollRevision = 0; private sampleText: Sample | undefined;
+  private layerWrite: {layer: Layer; timer: number} | null = null; private layerFlight: Promise<void> | null = null;
   get libraryId() { return this.context.library_id; }
-  get pending() { return this.dirty; }
+  get pending() { return this.dirty || !!this.layerWrite || !!this.layerFlight; }
   async load() {
     const [registry, context] = await Promise.all([api<{parameters: Parameter[]}>('/appearance/registry'), api<Context>('/appearance/context')]);
     this.parameters = registry.parameters; this.install(context); this.apply();
@@ -36,7 +39,12 @@ export class Appearance {
     if (raw) {
       try {
         const pending = JSON.parse(raw) as {version: number; data: Preferences; touched: string[]};
-        if (!pending.data?.values || !Object.entries(pending.data.values).every(([key, value]) => this.valid(key, value))) throw new Error('Invalid saved appearance values.');
+        if (!pending.data?.values || typeof pending.data.values !== 'object') throw new Error('Invalid saved appearance values.');
+        // Values of controls the registry has since retired are set aside, as the server does.
+        const retired = Object.fromEntries(Object.entries(pending.data.values).filter(([key]) => !this.parameters.some(p => p.key === key)));
+        pending.data = {...pending.data, values: Object.fromEntries(Object.entries(pending.data.values).filter(([key]) => !(key in retired))), retired_values: {...pending.data.retired_values, ...retired}};
+        pending.touched = (pending.touched ?? []).filter(key => !(key in retired));
+        if (!Object.entries(pending.data.values).every(([key, value]) => this.valid(key, value))) throw new Error('Invalid saved appearance values.');
         this.values = {...pending.data.values}; this.saved = pending.data; this.touched = new Set(pending.touched); this.dirty = true; this.conflict = pending.version !== layer.version;
         this.message = this.conflict ? 'Recovered local changes conflict with saved settings. Compare before applying.' : 'Recovered local appearance changes.';
         if (!this.conflict) this.schedule();
@@ -88,6 +96,33 @@ export class Appearance {
     return true;
   }
   private schedule() { clearTimeout(this.timer); this.timer = window.setTimeout(() => void this.save().catch(report), 350); }
+  /** The value in use in the current view. */
+  current(key: string) { return this.resolved().values[key]; }
+  /** Sets a number where its value comes from (the layer that supplies it, or Global for a default), so the change
+   * takes effect in this view. The display changes at once; the layer is saved once the changes stop. */
+  adjust(key: string, value: number) {
+    const parameter = this.parameters.find(p => p.key === key); if (!parameter || parameter.type !== 'number' || !Number.isFinite(value)) return;
+    value = Math.min(parameter.maximum, Math.max(parameter.minimum, value));
+    const origin = this.resolved().origins[key], layer = (origin === 'default' ? 'global' : origin) as Layer;
+    if (layer === this.editing) { this.change(key, value); return; }
+    const target = this.context.layers[layer]; if (!target) return;
+    target.data = {...target.data, values: {...target.data.values, [key]: value}}; this.apply();
+    if (this.layerWrite && this.layerWrite.layer !== layer) void this.writeLayer().catch(report);
+    clearTimeout(this.layerWrite?.timer); this.layerWrite = {layer, timer: window.setTimeout(() => void this.writeLayer().catch(report), 350)};
+  }
+  private async writeLayer() {
+    const write = this.layerWrite, previous = this.layerFlight;
+    if (!write) { await previous; return; }
+    clearTimeout(write.timer); this.layerWrite = null;
+    const flight = (async () => {
+      await previous?.catch(() => {});
+      const current = this.context.layers[write.layer]; if (!current) return;
+      const result = await api<Settings<Preferences>>('/appearance/preferences', 'PUT', {project_id: this.context.project_id, layer: write.layer, expected_version: current.version, data: current.data});
+      this.context.layers[write.layer] = {...this.context.layers[write.layer]!, ...result};
+    })();
+    this.layerFlight = flight;
+    try { await flight; } finally { if (this.layerFlight === flight) this.layerFlight = null; }
+  }
   private change(key: string, value: number | string | undefined) {
     if (value !== undefined && !this.valid(key, value)) return;
     if (value === undefined) delete this.values[key]; else this.values[key] = value;
@@ -98,6 +133,7 @@ export class Appearance {
     this.values = {...values}; this.saved = {...this.saved, retired_values: retired}; this.dirty = true; this.cache(); this.apply();
   }
   async save(): Promise<void> {
+    await this.writeLayer();
     if (this.saveFlight) { await this.saveFlight; if (this.dirty) await this.save(); return; }
     if (!this.dirty) return;
     if (this.conflict) throw new Error('Compare the local and saved appearance settings before continuing.');
@@ -149,12 +185,16 @@ export class Appearance {
       this.context.presets = this.context.presets.filter(p => p.preset_id !== saved.preset_id).concat(saved); this.selectedPreset = saved.preset_id; modal.close(); if (this.panelNode) this.panel(this.panelNode); notify('Appearance preset saved.');
     }, 'primary')); name.focus();
   }
-  panel(container: HTMLElement) {
-    this.panelNode = container; container.replaceChildren(); const scopes = Object.keys(this.context.layers) as Layer[];
+  panel(container: HTMLElement, sample?: Sample) {
+    if (sample) this.sampleText = sample; this.panelNode = container; container.replaceChildren(); const scopes = Object.keys(this.context.layers) as Layer[];
     const layer = select(scopes.map(value => ({value, label: names[value]})), this.editing); layer.onchange = () => void (async () => { const target = layer.value as Layer; await this.save(); this.editing = target; localStorage.setItem(this.scopeKey(), target); this.install(this.context); this.apply(); this.panel(container); })().catch(error => { layer.value = this.editing; report(error); });
     container.append(field('Edit appearance for', layer), el('p', 'muted', 'Global → project → view. Each control shows its inherited value or override. Publication has its own preview.'));
     this.statusNode = el('p', 'muted'); const compare = button('Compare local and saved settings', () => this.compare(), 'quiet appearance-conflict'); container.append(this.statusNode, compare);
-    this.preview = el('div', 'appearance-preview'); this.preview.append(el('p', 'caption', names[this.editing] + ' preview'), el('p', 'sample-tibetan', 'ཆོས་ཀྱི་དབྱིངས།'), el('p', 'sample-target', 'The expanse of reality.'), el('p', 'sample-phonetic', 'chö kyi ying')); this.preview.querySelector('.sample-tibetan')!.setAttribute('lang', 'bo'); container.append(this.preview);
+    // The preview shows the passage you are working on, so a change is judged on your own text.
+    const shown = this.sampleText ?? {label: '', source: 'ཆོས་ཀྱི་དབྱིངས།', target: 'The expanse of reality.', phonetic: 'chö kyi ying'};
+    this.preview = el('div', 'appearance-preview'); this.preview.append(el('p', 'caption', names[this.editing] + ' preview' + (shown.label ? ' · ' + shown.label : '')), el('p', 'sample-tibetan', shown.source), el('p', 'sample-target', shown.target || 'Not translated yet'));
+    if (shown.phonetic) this.preview.append(el('p', 'sample-phonetic', shown.phonetic));
+    this.preview.querySelector('.sample-tibetan')!.setAttribute('lang', 'bo'); container.append(this.preview);
     const presetBox = el('details', 'appearance-presets'); presetBox.append(el('summary', '', 'Named presets'));
     const presets = this.context.presets.filter(p => !p.archived); if (!presets.some(p => p.preset_id === this.selectedPreset)) this.selectedPreset = presets[0]?.preset_id ?? '';
     const menu = select(presets.map(p => ({value: p.preset_id, label: `${p.name} · ${p.project_id ? 'project' : 'shared'} · ${p.purpose}`})), this.selectedPreset); menu.onchange = () => { this.selectedPreset = menu.value; };
@@ -188,7 +228,7 @@ export class Appearance {
     for (const group of [...new Set(this.parameters.map(p => p.group))]) {
       const details = el('details', 'control-group'); details.open = ['Tibetan', 'Translation'].includes(group); details.append(el('summary', '', group));
       details.append(button('Reset group', async () => { const values = {...this.values}; this.parameters.filter(p => p.group === group).forEach(p => delete values[p.key]); this.replace(values); await this.save(); this.panel(container); }, 'quiet'));
-      for (const p of this.parameters.filter(p => p.group === group && p.key !== 'sidebar-width')) {
+      for (const p of this.parameters.filter(p => p.group === group)) {
         let control: HTMLElement;
         if (p.type === 'select') { const menu = select(p.options!.map(v => ({label: v, value: v})), String(this.effective(p.key))); menu.onchange = () => this.change(p.key, menu.value); control = menu; }
         else if (p.type === 'color') { const value = input(String(this.effective(p.key))); value.type = 'color'; value.oninput = () => this.change(p.key, value.value); control = value; }

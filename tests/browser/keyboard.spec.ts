@@ -83,7 +83,8 @@ test('suggestion decision shortcuts require the exact focused card and retain th
   const eid = await page.getByLabel('Translation edition', {exact: true}).inputValue();
   const created = await page.request.post(`/__test/review/${eid}/1`, {headers});
   expect(created.ok()).toBeTruthy();
-  await page.keyboard.press('ControlOrMeta+Alt+m');
+  // Suggestions are in the inspector's Review tab.
+  await page.keyboard.press('ControlOrMeta+Alt+m'); await page.getByRole('tab', {name: /^Review/}).click();
   const card = page.locator('.review-findings .suggestion');
   await expect(card.getByRole('button', {name: 'Accept', exact: true})).toBeVisible();
   await target.focus(); await page.keyboard.press('ControlOrMeta+Alt+y');
@@ -95,6 +96,6 @@ test('suggestion decision shortcuts require the exact focused card and retain th
   expect(after.ready).toBe(false);
   await page.reload();
   await page.getByRole('textbox', {name: 'Translation passage 1', exact: true}).click();
-  await page.keyboard.press('ControlOrMeta+Alt+m');
+  await page.keyboard.press('ControlOrMeta+Alt+m'); await page.getByRole('tab', {name: /^Review/}).click();
   await expect(page.locator('.review-findings .suggestion')).toContainText('declined');
 });

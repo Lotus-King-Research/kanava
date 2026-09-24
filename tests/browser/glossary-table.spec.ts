@@ -16,7 +16,7 @@ test('empty collection becomes an eight-column full-area table and saves without
   let state=await(await page.request.get(`/api/policies/${id}/table`)).json();expect(state.incomplete).toBe(1);expect(state.revision).toBe(1);
   await cell(page,1,1).fill('Primordial purity');await cell(page,7,1).fill('Established');await saved(page);
   state=await(await page.request.get(`/api/policies/${id}/table`)).json();expect(state.rows[0].cells).toEqual(['ཀ་དག་','Primordial purity','','','','','','Established']);
-  await page.getByRole('button',{name:'Close glossary table',exact:true}).click();await expect(page.locator('.glossary-table-workspace')).toHaveCount(0);await expect(page.getByRole('textbox',{name:'Translation passage 1',exact:true})).toBeEditable();
+  await page.getByRole('button',{name:'Close glossary table',exact:true}).click();await expect(page.locator('.glossary-table-workspace')).toHaveCount(0);await expect(page.locator('.fullscreen-view[data-view=glossary]')).toBeVisible();
   await page.getByRole('button',{name:'Edit collection',exact:true}).click();await expect(cell(page,7,1)).toHaveValue('Established');
 });
 

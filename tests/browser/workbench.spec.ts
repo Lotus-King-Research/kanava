@@ -49,7 +49,7 @@ test('raw paste imports exact Unicode and blank style stays blank', async ({page
   await style.fill('Use concise contemporary English.');
   await page.getByRole('button', {name: 'Save policy revision', exact: true}).click();
   await expect(page.getByRole('textbox', {name: 'Style and voice', exact: true})).toHaveText('Use concise contemporary English.');
-  await expect(page.locator('.inspector-body .guideline-editor')).toHaveCount(4);
+  await expect(page.locator('.fullscreen-body .guideline-editor')).toHaveCount(4);
 });
 
 test('clipboard import preserves BOM, CRLF, combining marks and trailing blank lines', async ({page}) => {

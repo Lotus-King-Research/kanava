@@ -1,15 +1,19 @@
 import {api, button, el} from './client';
 import type {SegmentState} from './types';
 
+/** The findings Ready asks you to acknowledge, and the suggestions still waiting for a decision. */
+export const reviewFindings = (state: SegmentState) => (state.head?.translation_issues?.length ?? 0) + (state.validation_findings?.length ?? 0) + state.terminology_findings.length + state.reviews.reduce((count, review) => count + review.findings.length, 0);
+export const openSuggestions = (state: SegmentState) => state.proposals.filter(proposal => proposal.state === 'pending' || proposal.state === 'conflicted').length;
+
 export function reviewPane(editionId: string, segmentId: number, initial: SegmentState,
-  decide: (id: string, decision: 'accept' | 'decline') => Promise<void>) {
-  const root = el('section', 'review-findings'), status = el('p', 'muted'), content = el('div');
-  root.append(el('h3', '', 'Review & suggestions'), status, content);
+  decide: (id: string, decision: 'accept' | 'decline') => Promise<void>, changed?: (state: SegmentState) => void) {
+  const root = el('section', 'pane-section review-findings'), status = el('p', 'muted'), content = el('div'), heading = el('div', 'pane-section-header');
+  heading.append(el('h3', 'pane-section-label', 'Review & suggestions')); root.append(heading, status, content);
   let signature = '', busy = false;
   const render = (state: SegmentState) => {
     const next = JSON.stringify([state.head?.revision, state.head?.translation_issues, state.validation_findings, state.reviews, state.proposals, state.terminology_findings]);
     if (next === signature || busy || content.contains(document.activeElement)) return;
-    signature = next; content.replaceChildren();
+    if (signature) changed?.(state); signature = next; content.replaceChildren();
     if (state.head) content.append(el('p', 'eyebrow', `Accepted revision ${state.head.revision}`));
     if (!state.reviews.length) content.append(el('p', 'muted', 'No review recorded for this revision yet.'));
     for(const issue of state.head?.translation_issues??[]){

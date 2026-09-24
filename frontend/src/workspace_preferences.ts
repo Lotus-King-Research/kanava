@@ -1,3 +1,4 @@
+import type {Appearance} from './appearance';
 import {api, ApiError, button, dialog, el, field, input, notify} from './client';
 
 export interface WorkspacePreferences {
@@ -94,22 +95,18 @@ async function saveWorkspace(projectId: string): Promise<void> {
   try {await state.flight;} finally {state.flight = undefined;}
 }
 export async function flushWorkspace() {await Promise.all([...states.keys()].map(saveWorkspace));}
-export function applyWorkspace(projectId: string, inspector: HTMLElement) {
-  const prefs = states.get(projectId)?.preferences; if (!prefs) return;
-  if (prefs.inspector_width === null) inspector.style.removeProperty('width'); else inspector.style.width = prefs.inspector_width + 'px';
-}
-export function workspaceDialog(projectId: string, inspector: HTMLElement, closed: () => void) {
-  const state = states.get(projectId); if (!state) return;
+/** The passage inspector's width. It is the one inspector-width appearance parameter, which dragging the inspector's edge also sets. */
+export function workspaceDialog(appearance: Appearance, closed: () => void) {
+  const parameter = appearance.parameters.find(p => p.key === 'inspector-width'); if (!parameter) return;
   const modal = dialog('Workspace layout');
-  const set = (patch: Partial<WorkspacePreferences>) => {updateWorkspace(projectId, patch); applyWorkspace(projectId, inspector);};
-  for (const [key, label, min, max, node] of [['inspector_width', 'Context pane width', 300, 900, inspector]] as const) {
-    const control = input(String(state.preferences[key] ?? Math.round(node.getBoundingClientRect().width || 420)));
-    control.type = 'range'; control.min = String(min); control.max = String(max); control.step = '1';
-    const value = el('output', '', control.value + ' px');
-    control.oninput = () => {value.textContent = control.value + ' px'; set({[key]: Number(control.value)});};
-    modal.append(field(label, control, 'Arrow keys resize one pixel at a time. Unset values inherit appearance settings.'), value,
-      button('Inherit ' + label.toLowerCase(), () => set({[key]: null}), 'quiet'));
-  }
-  modal.append(button('Save workspace layout', async () => {await flushWorkspace(); modal.close();}, 'primary'));
+  // The range comes first: a range input clamps a value set before its bounds.
+  const control = input(); control.type = 'range'; control.min = String(parameter.minimum); control.max = String(parameter.maximum); control.step = '1';
+  control.value = String(appearance.current(parameter.key));
+  const value = el('output', '', control.value + ' px');
+  const set = (width: number) => {control.value = String(width); value.textContent = width + ' px'; appearance.adjust(parameter.key, width);};
+  control.oninput = () => set(Number(control.value));
+  modal.append(field('Inspector width', control, 'Arrow keys resize one pixel at a time. You can also drag the inspector’s edge.'), value,
+    button('Use the default width', () => set(Number(parameter.default)), 'quiet'),
+    button('Save workspace layout', async () => {await appearance.save(); modal.close();}, 'primary'));
   modal.addEventListener('close', closed);
 }

@@ -98,7 +98,7 @@
     box-shadow: var(--shadow-popover);
   }
 
-  #notifications { position: fixed; right: var(--space-6); bottom: var(--space-6); z-index: var(--layer-toast); display: flex; flex-direction: column; gap: var(--space-2); max-width: var(--research-width); }
+  #notifications { position: fixed; right: var(--space-6); bottom: var(--space-6); z-index: var(--layer-toast); display: flex; flex-direction: column; gap: var(--space-2); max-width: var(--measure-popover); }
   .notice { padding: var(--space-3); border: 1px solid var(--border); border-left: var(--indicator) solid var(--accent-text); border-radius: var(--radius-control); background: var(--overlay); color: var(--foreground); line-height: var(--leading-prose); box-shadow: var(--shadow-popover); }
   .notice.error { font-weight: var(--label-weight); }
 

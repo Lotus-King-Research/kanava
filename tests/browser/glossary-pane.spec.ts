@@ -13,7 +13,7 @@ async function open(page:Page){
 const pane=(page:Page)=>page.locator('.glossary-pane');
 
 test('glossary is consistent and collection-first; help replaces only the pane content',async({page})=>{
-  await open(page);await expect(page.locator('.inspector-header h2')).toHaveText('Glossary');
+  await open(page);await expect(page.locator('.fullscreen-view .pane-header .pane-title')).toHaveText('Glossary');
   await expect(pane(page).getByLabel('Tibetan',{exact:true})).toBeVisible();await expect(pane(page).getByLabel('English',{exact:true})).toBeVisible();
   await expect(pane(page).getByLabel('Meaning and scope',{exact:true})).toBeHidden();
   await expect(pane(page).getByRole('button',{name:'Edit collection',exact:true})).toBeVisible();
@@ -32,7 +32,9 @@ test('quick entry saves one word and optional fields; search opens that exact ta
   const data=await(await page.request.get(`/api/policies/${id}/table`)).json();expect(data.rows).toHaveLength(1);expect(data.rows[0].cells.slice(0,3)).toEqual(['ཀ་དག་','Primordial purity','Exact é notes.']);
   await pane(page).getByRole('searchbox',{name:'Search glossary words',exact:true}).fill('PURITY');await expect(pane(page).locator('.glossary-word')).toHaveCount(1);
   await pane(page).getByRole('button',{name:'Edit word in table',exact:true}).click();await expect(page.getByRole('textbox',{name:'Tibetan row 1',exact:true})).toBeFocused();
-  await page.getByRole('button',{name:'Close glossary table',exact:true}).click();await expect(page.getByRole('textbox',{name:'Translation passage 1',exact:true})).toHaveText('Tibetan text.');
+  // The table closes to the Glossary, and Esc from there to the text.
+  await page.getByRole('button',{name:'Close glossary table',exact:true}).click();await expect(page.locator('.glossary-table-workspace')).toHaveCount(0);await expect(page.locator('.fullscreen-view[data-view=glossary]')).toBeVisible();
+  await page.keyboard.press('Escape');await expect(page.getByRole('textbox',{name:'Translation passage 1',exact:true})).toHaveText('Tibetan text.');
 });
 
 test('Padma collections are visible without pretending unavailable files are installed',async({page})=>{

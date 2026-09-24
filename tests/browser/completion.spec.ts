@@ -78,23 +78,27 @@ test('project search opens the exact repeated Unicode occurrence and project-lev
   await search.getByLabel('Project search query', {exact: true}).fill('unique marker');
   await search.getByRole('button', {name: 'Search entire project', exact: true}).click();
   await search.getByRole('button', {name: 'annotations match at 14', exact: true}).click();
-  await expect(page.locator('.inspector-body mark')).toHaveText('unique marker');
+  // A project-level note opens in the Notes dialog.
+  await expect(page.getByRole('dialog', {name: 'Notes', exact: true}).locator('mark')).toHaveText('unique marker');
 });
 
-test('workspace pane sizes and edition choice recover in a fresh browser', async ({page, browser}) => {
+test('the inspector width and edition choice recover in a fresh browser', async ({page, browser}) => {
   const p = await open(page);
   await page.getByLabel('Translation edition', {exact: true}).selectOption(p.editions[0].translation_edition_id);
-  await page.getByRole('button', {name: 'Workspace', exact: true}).click();
-  const modal = page.getByRole('dialog', {name: 'Workspace layout'});
-  await modal.getByLabel('Context pane width', {exact: true}).evaluate(node => {const range = node as HTMLInputElement; range.value = '560'; range.dispatchEvent(new Event('input', {bubbles: true}));});
-  await modal.getByRole('button', {name: 'Save workspace layout', exact: true}).click();
-  const context = await browser.newContext(); const fresh = await context.newPage();
+  // The Workspace dialog sets the one inspector width, the inspector-width appearance parameter.
+  const width = async (value: string) => {
+    await page.getByRole('button', {name: 'Workspace', exact: true}).click(); const modal = page.getByRole('dialog', {name: 'Workspace layout'});
+    await modal.getByLabel('Inspector width', {exact: true}).evaluate((node, value) => {const range = node as HTMLInputElement; range.value = value; range.dispatchEvent(new Event('input', {bubbles: true}));}, value);
+    const saved = page.waitForResponse(r => r.url().endsWith('/api/appearance/preferences') && r.request().method() === 'PUT');
+    await modal.getByRole('button', {name: 'Save workspace layout', exact: true}).click(); expect((await saved).ok()).toBeTruthy();
+  };
+  await width('560'); const context = await browser.newContext(); const fresh = await context.newPage();
   try {
     await fresh.goto('http://127.0.0.1:8754/'); await chooseProject(fresh, new RegExp(p.project.title));
     await expect(fresh.getByLabel('Translation edition', {exact: true})).toHaveValue(p.editions[0].translation_edition_id);
-    await fresh.getByRole('button', {name: 'Notes', exact: true}).click();await legacyNotes(fresh);
+    await fresh.getByRole('textbox', {name: 'Translation passage 1', exact: true}).click(); await fresh.getByRole('button', {name: 'Research', exact: true}).click();
     await expect(fresh.locator('.inspector')).toHaveCSS('width', '560px');
-  } finally {await context.close();}
+  } finally {await context.close(); await width('350');}
 });
 
 test('guideline presets apply as undoable drafts, keep blank style explicit, and preserve recovery history', async ({page}) => {
@@ -144,7 +148,9 @@ test('policy impact opens the attributed edition and exact source passage withou
   await expect(impact.getByRole('button', {name: 'Open affected passage', exact: true})).toHaveCount(8);
   await impact.getByRole('button', {name: 'Open affected passage', exact: true}).first().click();
   await expect(page.getByRole('textbox', {name: 'Translation passage 1', exact: true})).toBeVisible();
-  await expect(page.locator('.inspector-body')).toContainText('policy');
+  // The Guidelines view gives way to the passage, whose Review tab carries policy findings.
+  await expect(page.locator('.fullscreen-view')).toHaveCount(0); await expect(page.getByRole('tab', {name: /^Review/})).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#passage-inspector .inspector-header .pane-title')).toHaveText('Passage 01');
   for (const edition of p.editions) expect((await (await page.request.get(`/api/editions/${edition.translation_edition_id}/segments/1`)).json()).ready).toBeFalsy();
 });
 

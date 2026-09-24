@@ -101,10 +101,6 @@
   .pair-disclosure { grid-column: 1 / -1; min-width: 0; overflow: hidden; overflow-anchor: none; }
   .pair-disclosure-content { display: flow-root; min-width: 0; }
 
-  /* The fixed-width pane is revealed by a moving outer track, never by scaling text. */
-  .inspector-shell { position: relative; display: flex; flex: none; width: 0; min-width: 0; height: 100%; overflow: clip; }
-  .inspector-shell > .inspector { position: relative; inset: auto; height: 100%; }
-
   /* A narrow text area stacks each pair, which then needs more room around it than within it;
      its tools float above the Tibetan. */
   @container text (width < 60rem) {

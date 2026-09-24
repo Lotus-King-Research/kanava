@@ -1,5 +1,4 @@
 import {el} from './client';
-import {compact} from './breakpoints';
 import {motion} from './motion';
 
 /** Animate measured geometry, not max-height guesses. ResizeObserver moves the
@@ -36,34 +35,29 @@ export class PairDisclosure {
   dispose() {this.epoch++; this.observer.disconnect(); this.animation?.cancel(); this.node.remove();}
 }
 
-/** The inspector's content keeps its natural width while its outer track opens.
- * No scaled text, overshoot, delayed visibility timers, or focus stealing. */
+/** The inspector slides and fades in; nothing animates a width. Docked, it takes its column at
+ * once, and the text block, whose width never changes, glides to its new place (a FLIP of
+ * its offset). Leaving, it stops taking space at once and fades where it was. */
 export class InspectorMotion {
   readonly shell = el('div', 'inspector-shell');
-  open = false; private epoch = 0; private track?: Animation; private ink?: Animation;
-  private width = 0;
-  constructor(readonly panel: HTMLElement, private before: () => void, private edge: 'left' | 'right' = 'right') {
+  open = false; private epoch = 0; private ink?: Animation;
+  constructor(readonly panel: HTMLElement, private before: () => void, private text: () => HTMLElement | null) {
     this.shell.hidden = true; this.shell.append(panel);
-    new ResizeObserver(() => {
-      if (this.open && Math.abs(panel.getBoundingClientRect().width - this.width) > 1) void this.set(true);
-    }).observe(panel);
   }
   async set(open: boolean) {
+    if (open === this.open) return;
     const ticket = ++this.epoch; this.before();
-    const from = this.shell.hidden ? 0 : this.shell.getBoundingClientRect().width;
+    const block = this.text(), from = block?.getBoundingClientRect().left ?? 0;
     const opacity = this.panel.hidden ? 0 : Number(getComputedStyle(this.panel).opacity);
-    const away = this.edge === 'left' ? 'translateX(-8px)' : 'translateX(8px)';
-    const transform = this.panel.hidden ? away : getComputedStyle(this.panel).transform;
-    this.track?.cancel(); this.ink?.cancel(); this.open = open;
+    const transform = this.panel.hidden ? 'translateX(16px)' : getComputedStyle(this.panel).transform;
+    this.ink?.cancel(); this.open = open;
     this.shell.hidden = false; this.panel.hidden = false; this.panel.inert = !open;
-    this.shell.dataset.open = String(open);
-    this.width = this.panel.getBoundingClientRect().width;
-    const overlay = matchMedia(compact).matches;
-    this.shell.style.width = (open || overlay ? this.width : 0) + 'px';
+    this.shell.dataset.open = String(open); this.shell.toggleAttribute('data-leaving', !open);
     this.panel.style.opacity = open ? '1' : '0';
-    this.track = this.shell.animate({width: [`${overlay ? this.width : from}px`, `${open || overlay ? this.width : 0}px`]}, motion('slow'));
-    this.ink = this.panel.animate({opacity: [opacity, open ? 1 : 0], transform: [transform, open ? 'translateX(0)' : away]}, motion('slow'));
-    try {await this.track.finished;} catch {return;}
-    if (ticket === this.epoch) {this.shell.hidden = !open; this.panel.hidden = !open;}
+    const to = block?.getBoundingClientRect().left ?? 0;
+    if (block && Math.abs(from - to) > .5) block.animate({transform: [`translateX(${from - to}px)`, 'none']}, motion('slow'));
+    this.ink = this.panel.animate({opacity: [opacity, open ? 1 : 0], transform: [transform === 'none' ? 'translateX(0)' : transform, open ? 'translateX(0)' : 'translateX(16px)']}, motion('slow'));
+    try {await this.ink.finished;} catch {return;}
+    if (ticket === this.epoch && !open) {this.shell.hidden = true; this.panel.hidden = true; this.shell.removeAttribute('data-leaving');}
   }
 }

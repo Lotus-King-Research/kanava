@@ -25,7 +25,7 @@ test('counterpart highlighting selects the exact repeated occurrence and disappe
 
 test('incomplete relationship edits autosave and remain undoable after changing the inspector',async({page})=>{
   await open(page);const row=page.locator('[data-segment="1"]');await row.hover();await row.getByRole('button',{name:'Alignment',exact:true}).click();await page.locator('.relationship').first().getByRole('button',{name:'Remove',exact:true}).click();await expect(row.locator('.save-status')).toHaveAttribute('data-activity','saved');
-  await page.getByRole('button',{name:'Revision history',exact:true}).click();await row.hover();await row.getByRole('button',{name:'Alignment',exact:true}).click();await expect(page.locator('.relationship')).toHaveCount(0);
+  await page.getByRole('tab',{name:/^History/}).click();await row.hover();await row.getByRole('button',{name:'Alignment',exact:true}).click();await expect(page.locator('.relationship')).toHaveCount(0);
   await row.getByRole('textbox',{name:'Translation passage 1',exact:true}).press(`${ctrl}+z`);await expect(row.locator('.save-status')).toHaveAttribute('data-activity','saved');const toggle = row.getByRole('button',{name:'Alignment',exact:true}); if (await toggle.getAttribute('aria-pressed') === 'true') await toggle.click(); await row.hover();await toggle.click(); await expect(page.locator('.relationship')).toHaveCount(1);
 });
 
