@@ -1,5 +1,7 @@
 # Implementation and acceptance evidence
 
+Latest interface system: [one design system](DESIGN-SYSTEM-20260924.md), stage 1 of the interface roadmap; 441 backend tests and 237 of 238 browser tests passed on the final commit. The one miss, a 20,000-passage timing check, passed when run on its own.
+
 Latest QC: [workbench recovery and concurrency checks](WORKBENCH-QC2-20260921.md): 441 backend tests and 230 browser tests passed.
 
 Latest pair/context QC: [saved-draft recovery, selection and pane-state fixes](PAIR-CONTEXT-QC-20260921.md). Verified with 433 backend tests, 222 browser tests and 18 repeated adversarial checks.

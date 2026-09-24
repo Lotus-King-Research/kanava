@@ -1,0 +1,419 @@
+{
+  "change": "Stage 1 of the interface roadmap: one design system (GitHub #5)",
+  "base_commit": "9aa6ebb91f95421675dfee7b18ecc1d31c4104a9",
+  "reference_database_sha256": "34b77e4e8213f32bcc19adb866705c0ea58d4c42b5be7699b9b03e44c590df46",
+  "tokens_at_defaults": {
+    "text_px": [
+      11,
+      12,
+      13,
+      15
+    ],
+    "display_px": [
+      20,
+      28
+    ],
+    "space_px": [
+      4,
+      8,
+      12,
+      16,
+      24,
+      32,
+      48,
+      64
+    ],
+    "control_px": [
+      24,
+      32,
+      40
+    ],
+    "chrome_px": 48,
+    "radius_px": {
+      "control": 4,
+      "container": 8
+    },
+    "motion_ms": [
+      120,
+      180,
+      240
+    ],
+    "motion_curve": "cubic-bezier(.22, 1, .36, 1)",
+    "breakpoints": {
+      "compact": "(width < 900px)",
+      "wide": "(width >= 1600px)"
+    },
+    "stacked_pairs_below_rem": 60
+  },
+  "registry_default_changes": {
+    "control-height": [
+      34,
+      32
+    ],
+    "icon-size": [
+      17,
+      18
+    ],
+    "radius": [
+      5,
+      4
+    ]
+  },
+  "stylesheet_metrics": {
+    "before": {
+      "stylesheets": 8,
+      "font_size_expressions": 48,
+      "box_shadow_values": 12,
+      "border_radius_values": 8,
+      "z_index_values": [
+        "-1",
+        "1",
+        "10",
+        "100",
+        "2",
+        "3",
+        "40",
+        "6",
+        "8"
+      ],
+      "media_width_queries": [
+        "max-width:1100px",
+        "max-width:1200px",
+        "max-width:700px",
+        "max-width:760px",
+        "max-width:800px",
+        "max-width:850px"
+      ],
+      "important": 6,
+      "color_mix_calls": 35,
+      "raw_px_values_outside_media": 433
+    },
+    "after_outside_tokens": {
+      "stylesheets": 12,
+      "font_size_expressions": 14,
+      "box_shadow_values": 6,
+      "border_radius_values": 4,
+      "z_index_values": [
+        "var(--layer-pane)",
+        "var(--layer-raised)",
+        "var(--layer-toast)"
+      ],
+      "media_width_queries": [
+        "width < 900px"
+      ],
+      "important": 2,
+      "color_mix_calls": 0,
+      "raw_px_values_outside_media": 0
+    }
+  },
+  "chrome_rules_px": {
+    "before": [
+      56,
+      111,
+      134,
+      137
+    ],
+    "after": [
+      48,
+      96
+    ]
+  },
+  "reference_copy_sweep": {
+    "viewport": [
+      1440,
+      900
+    ],
+    "screens": 24,
+    "interface_sizes_in_use_px": [
+      11,
+      12,
+      13,
+      15,
+      20,
+      28
+    ],
+    "type_findings": 0,
+    "spacing_findings": 0,
+    "per_screen": {
+      "01-library-home": {
+        "elements": 50,
+        "interface_sizes_px": [
+          12,
+          13,
+          20,
+          28
+        ]
+      },
+      "02-editor": {
+        "elements": 633,
+        "interface_sizes_px": [
+          11,
+          12,
+          13
+        ]
+      },
+      "03-app-menu": {
+        "elements": 633,
+        "interface_sizes_px": [
+          11,
+          12,
+          13
+        ]
+      },
+      "04-navigate": {
+        "elements": 633,
+        "interface_sizes_px": [
+          11,
+          12,
+          13
+        ]
+      },
+      "05-pane-alignment": {
+        "elements": 776,
+        "interface_sizes_px": [
+          11,
+          12,
+          13,
+          15,
+          20
+        ]
+      },
+      "06-pane-research": {
+        "elements": 532,
+        "interface_sizes_px": [
+          11,
+          12,
+          13,
+          15
+        ]
+      },
+      "07-pane-notes": {
+        "elements": 649,
+        "interface_sizes_px": [
+          11,
+          12,
+          13,
+          15
+        ]
+      },
+      "08-pane-glossary": {
+        "elements": 690,
+        "interface_sizes_px": [
+          11,
+          12,
+          13,
+          15
+        ]
+      },
+      "09-pane-guidelines": {
+        "elements": 683,
+        "interface_sizes_px": [
+          11,
+          12,
+          13,
+          15
+        ]
+      },
+      "10-pane-appearance": {
+        "elements": 1318,
+        "interface_sizes_px": [
+          11,
+          12,
+          13,
+          15
+        ]
+      },
+      "11-pane-processing": {
+        "elements": 662,
+        "interface_sizes_px": [
+          11,
+          12,
+          13,
+          15
+        ]
+      },
+      "12-pane-dictionaries": {
+        "elements": 837,
+        "interface_sizes_px": [
+          11,
+          12,
+          13,
+          15
+        ]
+      },
+      "13-pane-backups": {
+        "elements": 724,
+        "interface_sizes_px": [
+          11,
+          12,
+          13,
+          15
+        ]
+      },
+      "14-pane-versions": {
+        "elements": 774,
+        "interface_sizes_px": [
+          11,
+          12,
+          13,
+          15
+        ]
+      },
+      "15-dialog-library": {
+        "elements": 777,
+        "interface_sizes_px": [
+          11,
+          12,
+          13,
+          20
+        ]
+      },
+      "16-dialog-manage": {
+        "elements": 803,
+        "interface_sizes_px": [
+          11,
+          12,
+          13,
+          20
+        ]
+      },
+      "17-dialog-workspace": {
+        "elements": 776,
+        "interface_sizes_px": [
+          11,
+          12,
+          13,
+          20
+        ]
+      },
+      "18-dialog-new-translation": {
+        "elements": 785,
+        "interface_sizes_px": [
+          11,
+          12,
+          13,
+          20
+        ]
+      },
+      "19-dialog-publish": {
+        "elements": 950,
+        "interface_sizes_px": [
+          11,
+          12,
+          13,
+          20
+        ]
+      },
+      "20-dialog-search-entire-project": {
+        "elements": 783,
+        "interface_sizes_px": [
+          11,
+          12,
+          13,
+          20
+        ]
+      },
+      "21-dialog-add-edition": {
+        "elements": 783,
+        "interface_sizes_px": [
+          11,
+          12,
+          13,
+          20
+        ]
+      },
+      "22-dialog-shortcuts": {
+        "elements": 792,
+        "interface_sizes_px": [
+          11,
+          12,
+          13,
+          20
+        ]
+      },
+      "23-dialog-source-editions": {
+        "elements": 779,
+        "interface_sizes_px": [
+          11,
+          12,
+          13,
+          20
+        ]
+      },
+      "24-reader": {
+        "elements": 326,
+        "interface_sizes_px": [
+          12,
+          13
+        ]
+      }
+    }
+  },
+  "negative_control": {
+    "density_1_1_spacing_findings": 32,
+    "injected": [
+      "14px off the scale: quiet app-link",
+      "11.5px fractional: save-status",
+      "padding-left 10px: quiet app-link"
+    ]
+  },
+  "widths_px_checked": [
+    1920,
+    1440,
+    1280,
+    1024,
+    899,
+    740
+  ],
+  "horizontal_page_overflow_px": 0,
+  "tests": {
+    "backend_passed": 441,
+    "design_system_checks": 8,
+    "browser_final_commit": {
+      "passed": 237,
+      "total": 238,
+      "failed": "reader-scale warm navigation 1006.7 ms against a 1000 ms limit, with 328 library projects in the shared test library"
+    },
+    "browser_previous_full_run": {
+      "passed": 238,
+      "total": 238,
+      "note": "before removing three unused layer tokens and rewording a comment"
+    },
+    "reader_scale_isolated_runs": {
+      "library_projects": 101,
+      "this_change": {
+        "warm_navigation_ms": [
+          541.8,
+          562.7,
+          548.3,
+          556.2,
+          548.7
+        ],
+        "literal_search_ms": [
+          122.7,
+          98.5,
+          105.7,
+          101.6,
+          100.6
+        ]
+      },
+      "baseline_build": {
+        "warm_navigation_ms": [
+          676.6,
+          568.7,
+          565.2,
+          667.5,
+          556.1
+        ],
+        "literal_search_ms": [
+          129.6,
+          97.1,
+          107.6,
+          130.7,
+          175.9
+        ]
+      }
+    }
+  },
+  "tested_commit": "cb26aba93924f4d3ccf6b86a68db52a1b4a3f136"
+}

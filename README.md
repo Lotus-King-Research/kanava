@@ -6,6 +6,8 @@ A local Tibetan translation workbench. A project holds one source text, its deri
 
 ## Completion workbench update
 
+The [design system record](docs/DESIGN-SYSTEM-20260924.md) derives every interface value from one token layer: four text steps and two display steps in whole pixels, a 4 px spacing grid, three control heights and one chrome height, so the bar, toolbar and pane headers share one rule. Stylelint rejects values outside the tokens. This is stage 1 of the interface roadmap.
+
 The [latest QC pass](docs/WORKBENCH-QC2-20260921.md) fixes reopened-form recovery, concurrent glossary edits and archived-project translator work.
 
 The [pair Versions timeline](docs/TRANSLATION-VERSIONS-20260921.md) exposes every saved translation, including autosaves, in a left-side pane with exact string hashes, timestamps and AI/human attribution.
@@ -58,7 +60,7 @@ SQLite transactions retain immutable source artifacts, text versions, segmentati
 
 Backups default to an hourly interval when the library has changed, in a sibling directory outside the live library. The Backups panel controls the directory and interval, shows failures, downloads portable archives, and restores to a new library. Restore preserves immutable history, pauses copied processing, and verifies source/translation integrity and all required resources. To open a restored library, launch Kanava with `--library /path/to/restored-library`.
 
-Bundled Noto Serif Tibetan, Lora and EB Garamond fonts include their licenses and pinned acquisition hashes under `frontend/public/fonts`. Appearance controls and generated initial CSS share the registry in `kanava/appearance.py`. Global preferences inherit into project settings and separate editor, reader, and publication overrides. The Appearance panel exposes inheritance, live previews, named presets, portable import/export, and conflict recovery. Publication HTML, DOCX and PDF rendering consume the same typography and physical-page controls. Editor and reader reflow preserve logical text anchors and native selections as these controls change.
+Bundled Noto Serif Tibetan, Lora and EB Garamond fonts include their licenses and pinned acquisition hashes under `frontend/public/fonts`. Appearance controls and generated initial CSS share the registry in `kanava/appearance.py`; the interface derives its type scale, spacing, control heights, surfaces and motion from it in `frontend/src/styles/tokens.css`. Global preferences inherit into project settings and separate editor, reader, and publication overrides. The Appearance panel exposes inheritance, live previews, named presets, portable import/export, and conflict recovery. Publication HTML, DOCX and PDF rendering consume the same typography and physical-page controls. Editor and reader reflow preserve logical text anchors and native selections as these controls change.
 
 ## Verification
 
