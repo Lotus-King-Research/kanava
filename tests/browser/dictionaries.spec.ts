@@ -3,7 +3,7 @@ import {test, expect} from '@playwright/test';
 
 function tsv(rows: string[][]) { const quote = (value: string) => '"'+value.replaceAll('"','""')+'"'; return ['Tibetan\tDescription', ...rows.map(row => row.map(quote).join('\t'))].join('\n'); }
 
-test('dictionary import, Wylie lookup, source preferences and safe expanded entries', async ({page}) => {
+test('dictionary import in the catalogue, Wylie lookup in Words, source preferences and safe expanded entries', async ({page}) => {
   const errors: string[] = []; const external: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('request', request => { if (request.url().startsWith('https://example.com/')) external.push(request.url()); });
@@ -23,9 +23,11 @@ test('dictionary import, Wylie lookup, source preferences and safe expanded entr
   expect((await uploaded).ok()).toBeTruthy();
   const ran = await page.request.post('/__test/resources/run', {headers: {'X-Kanava-Client': 'browser-fixture'}}); expect(ran.ok()).toBeTruthy();
   await expect(row).toContainText('installed · 4 entries');
-  await page.locator('.dictionary-resources > summary').click();
-  await page.getByLabel('Query', {exact: true}).fill('chos');
-  await page.getByRole('button', {name: 'Look up in dictionaries', exact: true}).click();
+  // The catalogue has no lookup: the one lookup surface is the Words tab of the passage inspector.
+  await expect(page.getByLabel('Dictionary query', {exact: true})).toHaveCount(0);
+  await page.keyboard.press('Escape'); await chooseProject(page, /Typography and editing fixture/);
+  await page.getByRole('textbox', {name: 'Translation passage 1', exact: true}).click(); await page.getByRole('button', {name: 'Research', exact: true}).click();
+  const query = page.getByLabel('Dictionary query', {exact: true}); await query.fill('chos'); await query.press('Enter');
   await expect(page.locator('.dictionary-status')).toContainText('2 matching entries · query: ཆོས་');
   await expect(page.locator('.dictionary-entry')).toHaveCount(2);
   await page.locator('.dictionary-entry').nth(1).getByRole('button', {name: 'Read full entry', exact: true}).click();
@@ -34,21 +36,17 @@ test('dictionary import, Wylie lookup, source preferences and safe expanded entr
   expect(await page.evaluate(() => (window as unknown as {__dictPwned?: boolean}).__dictPwned)).toBeUndefined();
   expect(external).toEqual([]);
   await page.getByLabel('Lookup mode', {exact: true}).selectOption('description');
-  await page.getByLabel('Query', {exact: true}).fill('[.*]');
-  await page.getByRole('button', {name: 'Look up in dictionaries', exact: true}).click();
+  await query.fill('[.*]'); await query.press('Enter');
   await expect(page.locator('.dictionary-entry')).toHaveCount(1);
   await page.locator('.dictionary-entry').getByText('Source version and original entry', {exact: true}).click();
   await expect(page.locator('.dictionary-provenance')).toContainText('Entry 3');
   await page.screenshot({path: 'test-results/padma-dictionary.png', fullPage: true});
-  const persisted = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().includes('/dictionary_preferences'));
-  await page.getByLabel('Lookup mode', {exact: true}).selectOption('exact'); await persisted;
   await page.reload(); await menuCommand(page, 'Dictionaries');
-  await expect(page.getByLabel('Lookup mode', {exact: true})).toHaveValue('exact');
-  await expect(page.locator('.dictionary-resources > summary')).toContainText('1 selected · 1 installed');
+  await expect(page.locator('.dictionary-sources-summary')).toContainText('1 selected · 1 installed');
   expect(errors).toEqual([]);
 });
 
-test('AI word lookup remains the default and Padma mode uses the captured Tibetan selection', async ({page}) => {
+test('Words answers a Tibetan selection from the dictionaries, beside the AI commands', async ({page}) => {
   await page.goto('/'); await chooseProject(page, /Typography and editing fixture/);
   await page.locator('.source-text').first().evaluate(node => {
     const range=document.createRange();range.setStart(node.firstChild!,0);range.setEnd(node.firstChild!,4);
@@ -57,7 +55,24 @@ test('AI word lookup remains the default and Padma mode uses the captured Tibeta
   await page.getByRole('button', {name: 'Research', exact: true}).click();
   await expect(page.getByLabel('Research mode')).toHaveValue('research');
   await expect(page.getByRole('button', {name: 'Lookup word', exact: true})).toBeVisible();
-  await page.getByLabel('Research mode').selectOption('dictionary');
-  await expect(page.getByLabel('Query', {exact: true})).toHaveValue('བོད་');
-  await expect(page.locator('.dictionary-entry')).toContainText('Tibetan, the source language.');
+  await expect(page.getByLabel('Research mode').locator('option')).toHaveText(['AI research', 'Translation memory', 'Source corpus']);
+  await expect(page.getByLabel('Dictionary query', {exact: true})).toHaveValue('བོད་');
+  await expect(page.locator('.words-dictionary .dictionary-entry')).toContainText('Tibetan, the source language.');
+});
+
+test('an English selection looks up the Tibetan it is aligned with (#1)', async ({page}) => {
+  const headers = {'X-Kanava-Client': 'dictionary-words'}, p = await (await page.request.post('/__test/alignment/project', {headers})).json();
+  await page.goto('/'); await chooseProject(page, new RegExp(p.project.title));
+  // Word-by-word alignment: བོད་ ↔ Tibetan, ཡིག ↔ text.
+  const eid = await page.getByLabel('Translation edition', {exact: true}).inputValue(), state = await (await page.request.get(`/api/editions/${eid}/segments/1`)).json();
+  const group = (source: number, target: number, kind = 'lexical') => ({source_token_ids: [source], target_token_ids: [target], kind, reason: null, transliteration_tag: null, transliteration_profile_ref: null});
+  const draft = await (await page.request.put(`/api/editions/${eid}/segments/1/draft`, {headers, data: {client_id: 'fixture', operation_id: 'words-' + eid, expected_sequence: state.draft?.sequence ?? 0, expected_parent_revision: state.head.revision, text: 'Tibetan text.', source_token_snapshot_id: state.source_tokens.token_snapshot_id, alignment: [group(1, 1), group(3, 3), group(4, 4, 'punctuation')], marks: []}})).json();
+  expect(draft.alignment_valid).toBe(true);
+  expect((await page.request.post(`/api/editions/${eid}/segments/1/commit`, {headers, data: {operation_id: 'words-commit-' + eid, expected_sequence: draft.sequence, expected_parent_revision: state.head.revision, reason: 'Word-level fixture'}})).ok()).toBeTruthy();
+  await page.reload(); const target = page.getByRole('textbox', {name: 'Translation passage 1', exact: true}); await target.click();
+  await target.evaluate(node => { const range = document.createRange(); range.setStart(node.firstChild!, 0); range.setEnd(node.firstChild!, 7); getSelection()!.removeAllRanges(); getSelection()!.addRange(range); document.dispatchEvent(new Event('selectionchange')); });
+  await page.getByRole('button', {name: 'Research', exact: true}).click();
+  await expect(page.locator('.words-counterpart-text')).toHaveText('བོད་');
+  await expect(page.getByLabel('Dictionary query', {exact: true})).toHaveValue('བོད་');
+  await expect(page.locator('.words-dictionary .dictionary-entry')).toContainText('Tibetan, the source language.');
 });

@@ -5,15 +5,19 @@ async function open(page:Page){const p=await(await page.request.post('/__test/al
 const row=(page:Page,id:number)=>page.locator(`.pair-row[data-segment="${id}"]`);
 const pane=(page:Page)=>page.locator('.thread-pane');
 async function pair(page:Page,id=1){await row(page,id).hover();await row(page,id).getByRole('button',{name:'Annotations',exact:true}).click();await expect(pane(page).locator('.thread-context')).toHaveText(`Passage ${String(id).padStart(2,'0')}`);}
-async function post(page:Page,body:string){const reviewer=pane(page).locator(':scope > .thread-composer').getByRole('button',{name:'Assign to Reviewer',exact:true});if(await reviewer.getAttribute('aria-pressed')!=='true')await reviewer.click();await pane(page).getByRole('textbox',{name:'Write an annotation',exact:true}).fill(body);await pane(page).getByRole('button',{name:'Post annotation',exact:true}).click();await expect(pane(page).locator('.thread-card').filter({hasText:body})).toBeVisible();}
+const projectNotes=(page:Page)=>page.getByRole('dialog',{name:'Notes',exact:true}).locator('.thread-pane');
+async function post(page:Page,body:string,scope=pane(page)){const reviewer=scope.locator(':scope > .thread-composer').getByRole('button',{name:'Assign to Reviewer',exact:true});if(await reviewer.getAttribute('aria-pressed')!=='true')await reviewer.click();await scope.getByRole('textbox',{name:'Write an annotation',exact:true}).fill(body);await scope.getByRole('button',{name:'Post annotation',exact:true}).click();await expect(scope.locator('.thread-card').filter({hasText:body})).toBeVisible();}
 
 test('pair annotations and project Notes are two views of the same threads',async({page})=>{
   await open(page);await pair(page);await post(page,'Clarify the first passage.');
   const card=pane(page).locator('.thread-card');await card.getByRole('button',{name:'Comments',exact:true}).click();
   await card.getByRole('textbox',{name:'Write a comment',exact:true}).fill('A reviewer comment.');await card.getByRole('button',{name:'Post comment',exact:true}).click();await expect(card.locator('.thread-comment')).toHaveCount(1);
   await card.getByRole('button',{name:'Reply to comment',exact:true}).click();await card.getByRole('textbox',{name:'Write a comment',exact:true}).fill('A nested reply.');await card.getByRole('button',{name:'Post comment',exact:true}).click();await expect(card.locator('.thread-comment')).toHaveCount(2);
-  await pane(page).getByRole('button',{name:'All project notes',exact:true}).click();await expect(pane(page).locator('.thread-context')).toHaveText('Project notes');await expect(pane(page).locator('.thread-card')).toContainText('Clarify the first passage.');
-  await post(page,'Project-wide convention.');await pair(page,2);await expect(pane(page).locator('.thread-card')).toHaveCount(0);await pair(page,1);await expect(pane(page).locator('.thread-card')).toHaveCount(1);
+  // The project's notes are a dialog; choosing a thread's passage opens that passage's Notes tab.
+  await pane(page).getByRole('button',{name:'All project notes',exact:true}).click();const notes=projectNotes(page);await expect(notes.locator('.thread-context')).toHaveText('Project notes');await expect(notes.locator('.thread-card')).toContainText('Clarify the first passage.');
+  await post(page,'Project-wide convention.',notes);await notes.locator('.thread-card').filter({hasText:'Clarify the first passage.'}).getByRole('button',{name:'Passage 01',exact:true}).click();
+  await expect(page.getByRole('dialog',{name:'Notes',exact:true})).toHaveCount(0);await expect(page.getByRole('tab',{name:/^Notes/})).toHaveAttribute('aria-selected','true');await expect(pane(page).locator('.thread-context')).toHaveText('Passage 01');
+  await pair(page,2);await expect(pane(page).locator('.thread-card')).toHaveCount(0);await pair(page,1);await expect(pane(page).locator('.thread-card')).toHaveCount(1);
   await expect(row(page,1).getByRole('button',{name:'Annotations',exact:true})).toHaveAttribute('data-open','true');
 });
 
@@ -31,7 +35,7 @@ test('open completed and closed remain distinct with a retained closure reason',
   await card.getByRole('button',{name:'Close without completion',exact:true}).click();const modal=page.getByRole('dialog',{name:'Close without completion',exact:true});
   await modal.getByRole('textbox',{name:'Reason for closing',exact:true}).fill('Duplicate of the preceding discussion.');await modal.getByRole('button',{name:'Close annotation',exact:true}).click();
   await expect(modal).toHaveCount(0);await expect(card).toHaveAttribute('data-state','closed');await expect(card.locator('.thread-closure')).toHaveText('Duplicate of the preceding discussion.');
-  await page.getByRole('button',{name:'Notes',exact:true}).click();await expect(pane(page).locator('.thread-card')).toHaveAttribute('data-state','closed');
+  await page.getByRole('button',{name:'Notes',exact:true}).click();await expect(projectNotes(page).locator('.thread-card')).toHaveAttribute('data-state','closed');
 });
 
 test('translator assignments are automatically queued and results join the same discussion',async({page})=>{

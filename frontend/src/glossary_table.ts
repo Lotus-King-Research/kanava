@@ -81,6 +81,8 @@ export class GlossaryTable {
     if(event.isComposing||this.session.composing)return;
     if((event.metaKey||event.ctrlKey)&&['z','y','s'].includes(event.key.toLowerCase())){event.preventDefault();event.stopPropagation();if(event.key.toLowerCase()==='s')void this.flush().catch(report);else this.travel(event.key.toLowerCase()==='y'||event.shiftKey);return;}
     if(!(event.target instanceof HTMLTextAreaElement))return;
+    // Esc leaves the cell first; a second Esc closes the table.
+    if(event.key==='Escape'){event.preventDefault();event.stopPropagation();this.root.focus({preventScroll:true});return;}
     if(event.key==='Tab'||event.key==='Enter'&&!event.shiftKey&&!event.altKey){event.preventDefault();event.stopPropagation();const cell=event.target,id=cell.closest<HTMLElement>('tr')!.dataset.entry!;let row=this.session.rows.findIndex(r=>r.entry_id===id),column=Number(cell.dataset.column);
       if(event.key==='Enter')row++;else {column+=event.shiftKey?-1:1;if(column>7){column=0;row++;}if(column<0){column=7;row--;}}
       if(row<0)return;if(row>=this.session.rows.length){const blank=blankRow();this.session.commit([{entry_id:blank.entry_id,before:null,after:blank.cells,after_id:this.session.rows.at(-1)?.entry_id??null}],blank.entry_id,column);}

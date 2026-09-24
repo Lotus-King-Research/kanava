@@ -6,9 +6,10 @@ async function open(page: Page) {
   const project = await (await page.request.post('/__test/alignment/project', {headers})).json();
   await page.goto('/');await chooseProject(page, new RegExp(project.project.title));
   await expect(page.getByRole('textbox', {name: 'Translation passage 1', exact: true})).toBeVisible();
+  const eid = await page.getByLabel('Translation edition', {exact: true}).inputValue();
   await page.getByRole('button', {name: 'Guidelines', exact: true}).click();
   await expect(page.getByRole('textbox', {name: 'Style and voice', exact: true})).toBeVisible();
-  return {project, eid: await page.getByLabel('Translation edition', {exact: true}).inputValue()};
+  return {project, eid};
 }
 async function save(page: Page, revision: number) {
   await page.getByRole('button', {name: 'Save policy revision', exact: true}).click();
@@ -68,22 +69,27 @@ test('shared collection selection distinguishes all, none and selected and survi
 });
 
 test('a delayed policy save cannot replace another panel or edition', async ({page}) => {
-  const {project} = await open(page);await page.getByRole('textbox', {name: 'Style and voice', exact: true}).fill('The original edition policy.');
+  const {project, eid: current} = await open(page);await page.getByRole('textbox', {name: 'Style and voice', exact: true}).fill('The original edition policy.');
   let release!: () => void;const held = new Promise<void>(resolve => {release = resolve;});let received!: () => void;const sent = new Promise<void>(resolve => {received = resolve;});
   await page.route('**/api/policy-drafts/*/apply', async route => {const response = await route.fetch();received();await held;await route.fulfill({response});});
   await page.getByRole('button', {name: 'Save policy revision', exact: true}).click();await sent;
-  const current = await page.getByLabel('Translation edition', {exact: true}).inputValue();const other = project.editions.find((e: any) => e.translation_edition_id !== current).translation_edition_id;
-  await page.getByLabel('Translation edition', {exact: true}).selectOption(other);await page.getByRole('button', {name: 'Notes', exact: true}).click();
-  release();await expect(page.getByText('Policy revision saved.', {exact: true})).toBeVisible();await expect(page.locator('.inspector-header h2')).toHaveText('Notes');await expect(page.locator('.policy-pane')).toHaveCount(0);
+  const other = project.editions.find((e: any) => e.translation_edition_id !== current).translation_edition_id;
+  // Leave Guidelines while the save is in flight, then move to another edition's passage notes.
+  await page.getByRole('button', {name: 'Close guidelines', exact: true}).click();release();
+  await expect(page.getByText('Policy revision saved.', {exact: true})).toBeVisible();await expect(page.locator('.fullscreen-view')).toHaveCount(0);
+  await page.getByLabel('Translation edition', {exact: true}).selectOption(other);const row = page.locator('[data-segment="1"]');await row.hover();await row.getByRole('button', {name: 'Annotations', exact: true}).click();
+  await expect(page.getByRole('tab', {name: /^Notes/})).toHaveAttribute('aria-selected', 'true');await expect(page.locator('.policy-pane')).toHaveCount(0);
 });
 
 
 test('a delayed policy load stays out of the panel opened afterwards', async ({page}) => {
-  await open(page);await page.getByRole('button', {name: 'Notes', exact: true}).click();
+  await open(page);await page.getByRole('button', {name: 'Close guidelines', exact: true}).click();
   let release!: () => void;const held = new Promise<void>(resolve => {release = resolve;});let received!: () => void;const sent = new Promise<void>(resolve => {received = resolve;});
   await page.route('**/api/projects/*/glossary?edition_id=*', async route => {const response = await route.fetch();received();await held;await route.fulfill({response});});
-  await page.getByRole('button', {name: 'Glossary', exact: true}).click();await sent;await page.getByRole('button', {name: 'Notes', exact: true}).click();
-  const delivered = page.waitForResponse(r => r.url().includes('/glossary?edition_id='));release();await delivered;await expect(page.locator('.policy-pane')).toHaveCount(0);await expect(page.locator('.inspector-header h2')).toHaveText('Notes');
+  // Leave the Glossary view while it is still loading, for a passage's notes.
+  await page.getByRole('button', {name: 'Glossary', exact: true}).click();await sent;await page.keyboard.press('Escape');await expect(page.locator('.fullscreen-view')).toHaveCount(0);
+  const row = page.locator('[data-segment="1"]');await row.hover();await row.getByRole('button', {name: 'Annotations', exact: true}).click();
+  const delivered = page.waitForResponse(r => r.url().includes('/glossary?edition_id='));release();await delivered;await expect(page.locator('.policy-pane')).toHaveCount(0);await expect(page.getByRole('tab', {name: /^Notes/})).toHaveAttribute('aria-selected', 'true');
 });
 
 test('a stale policy save retains the local draft for comparison and recovery', async ({page}) => {

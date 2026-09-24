@@ -224,7 +224,7 @@ export class GlossaryPane {
     },'primary');modal.append(submit);name.focus();
   }
   private helpText(){
-    this.help.id='glossary-help-'+operation();this.root.closest('.inspector')?.querySelector('.glossary-info')?.setAttribute('aria-controls',this.help.id);
+    this.help.id='glossary-help-'+operation();this.root.closest('.fullscreen-view')?.querySelector('.glossary-info')?.setAttribute('aria-controls',this.help.id);
     this.help.append(el('h3','','Your translation vocabulary'),el('p','','A glossary records how you want Tibetan words and expressions rendered in English. It is a set of your translation decisions—not the list of texts in Library.'));
     for(const [heading,text] of [
       ['Choose once for the project','Select a glossary in the collection dropdown. Your choice is saved for this project, across its translations. Choosing a different glossary changes the terminology used for future translation and review; it does not rewrite existing text or mark passages Ready. Older edition-specific overrides remain available in Advanced.'],
@@ -239,8 +239,8 @@ export class GlossaryPane {
   private async toggleHelp(show=!this.helpOpen){
     this.helpOpen=show;
     const sequence=++this.helpSequence,from=show?this.content:this.help,to=show?this.help:this.content;
-    const host=this.root.closest<HTMLElement>('.inspector-body');if(show)this.helpScroll=host?.scrollTop??0;from.inert=true;
-    const control=this.root.closest('.inspector')?.querySelector<HTMLElement>('.glossary-info');
+    const host=this.root.closest<HTMLElement>('.pane-body');if(show)this.helpScroll=host?.scrollTop??0;from.inert=true;
+    const control=this.root.closest('.fullscreen-view')?.querySelector<HTMLElement>('.glossary-info');
     control?.setAttribute('aria-pressed',String(show));control?.setAttribute('aria-expanded',String(show));if(control)control.dataset.tooltip=show?'Back to glossary':'About Glossary';
     await from.animate({opacity:[1,0]},motion('fast')).finished;
     if(sequence!==this.helpSequence||!this.root.isConnected)return;from.hidden=true;to.hidden=false;to.inert=false;if(host)host.scrollTop=show?0:this.helpScroll;

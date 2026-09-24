@@ -18,9 +18,11 @@ test('project, reader and publication appearance inherit independently and named
   await layer.selectOption('project'); expect((await change(page, 'bo-size', '30')).ok()).toBeTruthy();
   await expect(page.locator('.source-text').first()).toHaveCSS('font-size','30px');
   await expect(page.locator('[data-parameter="target-size"] .parameter-origin')).toContainText('Inherited');
-  await page.getByRole('button',{name:'Reader',exact:true}).click(); await layer.selectOption('reader'); await change(page,'bo-size','32');
+  // Appearance is a dialog: close it to switch views, then reopen it on the new view.
+  const reopen = async (view: 'Reader' | 'Editor') => { await page.keyboard.press('Escape'); await expect(page.locator('dialog[open]')).toHaveCount(0); await page.getByRole('button',{name:view,exact:true}).click(); await page.getByRole('button',{name:'Appearance',exact:true}).first().click(); };
+  await reopen('Reader'); await layer.selectOption('reader'); await change(page,'bo-size','32');
   await expect(page.locator('.source-text').first()).toHaveCSS('font-size','32px');
-  await page.getByRole('button',{name:'Editor',exact:true}).click(); await layer.selectOption('publication'); await change(page,'bo-size','18');
+  await reopen('Editor'); await layer.selectOption('publication'); await change(page,'bo-size','18');
   await expect(page.locator('.source-text').first()).toHaveCSS('font-size','30px');
   await expect(page.locator('.sample-tibetan')).toHaveCSS('font-size','18px');
   await page.getByText('Named presets',{exact:true}).click(); await page.getByRole('button',{name:'Create preset',exact:true}).click();

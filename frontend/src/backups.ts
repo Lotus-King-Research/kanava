@@ -37,7 +37,7 @@ export class BackupPane {
     this.renderStatus(); this.poll();
   }
   private async refresh() { this.data = await api<Status>('/backups'); this.renderStatus(); }
-  private poll() { window.setTimeout(() => { if (this.container.isConnected && !this.container.closest<HTMLElement>('.inspector')?.hidden) void this.refresh().catch(report).finally(() => this.poll()); }, 2000); }
+  private poll() { window.setTimeout(() => { if (this.container.isConnected && !this.container.closest('[hidden]')) void this.refresh().catch(report).finally(() => this.poll()); }, 2000); }
   private renderStatus() {
     const success = this.data.last_success; if (success) this.status.replaceChildren('Last successful backup: ', timestamp(success.updated_at), ` · ${(success.archive_bytes / 1024**2).toFixed(1)} MB`); else this.status.textContent = 'No successful backup yet.';
     if (this.data.worker_error) this.status.textContent += ` ${this.data.worker_error}`;

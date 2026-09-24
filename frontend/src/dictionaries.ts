@@ -1,6 +1,6 @@
 import {api, button, clientId, el, field, input, notify, operation, report, select} from './client';
 import {when} from './dates';
-import type {DictionaryEntry, DictionaryMatches, DictionaryOverview} from './types';
+import type {DictionaryEntry, DictionaryOverview} from './types';
 
 const bytes = (value: number) => value >= 1024 * 1024 ? `${(value / 1024 / 1024).toFixed(1)} MiB` : `${Math.round(value / 1024)} KiB`;
 
@@ -37,22 +37,20 @@ export function dictionaryEntry(entry: DictionaryEntry) {
   article.append(provenance); return article;
 }
 
+/** The dictionary catalogue: which Padma sources are installed, selected and current. Lookups happen in the passage inspector's Words tab. */
 export class DictionaryPane {
-  async mount(container: HTMLElement, initialQuery = '') {
+  async mount(container: HTMLElement) {
     let overview = await api<DictionaryOverview>('/dictionaries'); if (!container.isConnected) return;
     let selected = new Set(overview.preferences.data.selected_sources ?? overview.sources.map(s => s.label));
-    let preferenceVersion = overview.preferences.version; let saves = Promise.resolve(); let lookupSequence = 0;
-    const query = input(initialQuery, 'Tibetan or Wylie'); query.setAttribute('aria-label', 'Dictionary query');
-    const mode = select([{label: 'Exact headword', value: 'exact'}, {label: 'Partial headword', value: 'partial'}, {label: 'Description contains', value: 'description'}], overview.preferences.data.mode);
-    const status = el('p', 'muted dictionary-status'); const results = el('section', 'dictionary-results'); const resourceArea = el('details', 'dictionary-resources');
-    const sourceSummary = el('summary'); const resourceBody = el('div'); const taskDetails = el('details', 'resource-tasks'); const taskSummary = el('summary'); const tasks = el('section'); taskDetails.append(taskSummary, tasks);
-    resourceArea.append(sourceSummary, resourceBody); resourceArea.open = !overview.sources.some(s => s.state === 'installed');
-    container.append(el('p', 'muted', 'Padma dictionary references. These entries are distinct from AI explanations.'), field('Query', query), field('Lookup mode', mode),
-      button('Look up in dictionaries', () => lookup(), 'primary'), status, resourceArea, taskDetails, results);
+    let preferenceVersion = overview.preferences.version; let saves = Promise.resolve();
+    const resourceArea = el('section', 'dictionary-resources');
+    const sourceSummary = el('h3', 'pane-section-label dictionary-sources-summary'); const resourceBody = el('div'); const taskDetails = el('details', 'resource-tasks'); const taskSummary = el('summary'); const tasks = el('section'); taskDetails.append(taskSummary, tasks);
+    resourceArea.append(sourceSummary, resourceBody);
+    container.append(el('p', 'muted', 'Padma dictionary references, distinct from AI explanations. Choose the sources to consult; the Words tab of the passage inspector looks your selection up in them.'), resourceArea, taskDetails);
     const savePreferences = () => {
       saves = saves.catch(() => {}).then(async () => {
         const result = await api<{version: number}>('/settings/global/dictionary_preferences', 'PUT', {expected_version: preferenceVersion,
-          data: {schema_version: 1, selected_sources: [...selected], mode: mode.value}});
+          data: {schema_version: 1, selected_sources: [...selected], mode: overview.preferences.data.mode}});
         preferenceVersion = result.version;
       });
       void saves.catch(report);
@@ -132,26 +130,6 @@ export class DictionaryPane {
       renderTasks();
       if (overview.tasks.some(t => ['queued','running'].includes(t.state))) timer = setTimeout(() => void poll().catch(report), 1000);
     };
-    const lookup = async (offset = 0) => {
-      const sequence = ++lookupSequence; status.textContent = 'Looking up retained dictionary entries…';
-      const params = new URLSearchParams({q: query.value, mode: mode.value, sources: [...selected].filter(label => overview.sources.some(source => source.label === label)).join(','), catalog_id: overview.catalog.catalog_id, limit: '30', offset: String(offset)});
-      const response = await api<DictionaryMatches>('/dictionaries/lookup?'+params);
-      if (sequence !== lookupSequence || !container.isConnected) return;
-      results.replaceChildren(); status.textContent = `${response.matched.toLocaleString()} matching ${response.matched === 1 ? 'entry' : 'entries'} · query: ${response.normalized_query}`;
-      if (response.state === 'resources_missing') results.append(el('p', 'finding', 'Selected dictionaries are not installed. Open Sources to install or import them.'));
-      else if (response.state === 'no_sources_selected') results.append(el('p', 'muted', 'No dictionary sources selected.'));
-      else if (response.state === 'no_matches') {
-        results.append(el('p', 'muted', 'No matching dictionary entries.'));
-        if (mode.value === 'exact' && /[\u0F40-\u0FBC]$/u.test(query.value.trim())) {
-          const withTsheg = query.value.trim() + '་';
-          results.append(button('Try the headword with a final tsheg: '+withTsheg, () => { query.value = withTsheg; return lookup(); }, 'quiet'));
-        }
-      }
-      if (response.unavailable.length) { const unavailable = el('details'); unavailable.append(el('summary', '', `${response.unavailable.length} selected sources unavailable`)); for (const item of response.unavailable) unavailable.append(el('p', 'muted', `${item.source_label}: ${item.message}`)); results.append(unavailable); }
-      for (const entry of response.entries) results.append(dictionaryEntry(entry));
-      const pages = el('div', 'panel-actions'); if (offset) pages.append(button('Previous entries', () => lookup(Math.max(0,offset-30)), 'quiet')); if (response.next_offset !== null) pages.append(button('More entries', () => lookup(response.next_offset!), 'quiet')); results.append(pages);
-    };
-    mode.onchange = savePreferences; query.onkeydown = event => { if (event.key === 'Enter') void lookup().catch(report); };
-    renderSources(); renderTasks(); await poll(); if (query.value) await lookup();
+    renderSources(); renderTasks(); await poll();
   }
 }

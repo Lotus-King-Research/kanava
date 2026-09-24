@@ -13,9 +13,12 @@ async function open(page:Page){
   await expect(page.getByRole('textbox',{name:'Translation passage 1',exact:true})).toBeVisible();return p;
 }
 const settle=(page:Page)=>page.waitForFunction(()=>document.getAnimations().every(a=>a.playState!=='running'));
-async function pane(page:Page,panel:string,show:()=>Promise<void>){
-  await show();await expect(page.locator(`.inspector[data-panel="${panel}"]`)).toBeVisible();await expect(page.locator('.inspector-shell:has(> #passage-inspector)')).toHaveAttribute('data-open','true');await settle(page);
+/** A tab of the passage inspector, the one side surface. */
+async function tab(page:Page,name:string,show:()=>Promise<void>){
+  await show();await expect(page.locator(`.inspector[data-tab="${name}"]`)).toBeVisible();await expect(page.locator('.inspector-shell:has(> #passage-inspector)')).toHaveAttribute('data-open','true');await settle(page);
 }
+/** Glossary and guidelines take the whole text area. */
+async function view(page:Page,name:string,show:()=>Promise<void>){await show();await expect(page.locator(`.fullscreen-view[data-view="${name}"]`)).toBeVisible();await settle(page);}
 async function dialogOf(page:Page,show:()=>Promise<void>){await show();await expect(page.locator('dialog[open]')).toBeVisible();await settle(page);}
 async function dismiss(page:Page){await page.keyboard.press('Escape');await expect(page.locator('dialog[open]')).toHaveCount(0);await settle(page);}
 
@@ -67,15 +70,15 @@ test('views, panes and popovers use one type scale and the 4 px grid',async({pag
   test.setTimeout(120000);const seen=new Map<string,number[]>();
   await page.goto('/');await expect(page.getByRole('searchbox',{name:'Search projects',exact:true})).toBeVisible();await audit(page,'library',seen);
   await open(page);await audit(page,'editor',seen);
-  await pane(page,'alignment',async()=>{await page.locator('.pair-row[data-segment="1"]').hover();await page.locator('.pair-row[data-segment="1"] .alignment-action').click();});await audit(page,'alignment',seen);
-  await pane(page,'research',()=>page.getByRole('button',{name:'Research',exact:true}).click());await audit(page,'research',seen);
-  await pane(page,'notes',()=>page.getByRole('button',{name:'Notes',exact:true}).click());await audit(page,'notes',seen);
-  for(const [panel,name] of [['glossary','Glossary'],['guidelines','Guidelines'],['appearance','Appearance'],['processing','Processing']])
-    {await pane(page,panel,()=>page.locator('.app-bar').getByRole('button',{name,exact:true}).click());await audit(page,panel,seen);}
-  for(const [panel,name] of [['dictionaries','Dictionaries'],['backups','Backups']]){await pane(page,panel,()=>menuCommand(page,name));await audit(page,panel,seen);}
-  await page.locator('.inspector').getByRole('button',{name:'Close',exact:true}).click();await settle(page);
-  await page.locator('.pair-row[data-segment="1"]').hover();await page.locator('.pair-row[data-segment="1"] .version-action').click();await expect(page.locator('.version-entry').first()).toBeVisible();await settle(page);await audit(page,'versions',seen);
-  await page.getByRole('button',{name:'Close versions',exact:true}).click();await settle(page);
+  const row=page.locator('.pair-row[data-segment="1"]');
+  await tab(page,'words',async()=>{await row.hover();await row.locator('.alignment-action').click();});await audit(page,'words',seen);
+  for(const name of ['Review','Notes','History']){await tab(page,name.toLowerCase(),()=>page.getByRole('tab',{name:new RegExp('^'+name)}).click());if(name==='History')await expect(page.locator('.version-entry').first()).toBeVisible();await audit(page,name,seen);}
+  await page.locator('#passage-inspector').getByRole('button',{name:'Close',exact:true}).click();await settle(page);
+  await tab(page,'words',()=>page.getByRole('button',{name:'Research',exact:true}).click());await expect(page.getByRole('button',{name:'Lookup word',exact:true})).toBeVisible();await audit(page,'research',seen);
+  for(const name of ['Glossary','Guidelines']){await view(page,name.toLowerCase(),()=>page.locator('.app-bar').getByRole('button',{name,exact:true}).click());await audit(page,name,seen);await page.keyboard.press('Escape');await settle(page);}
+  for(const name of ['Appearance','Processing']){await dialogOf(page,()=>page.locator('.app-bar').getByRole('button',{name,exact:true}).click());await audit(page,name,seen);await dismiss(page);}
+  await dialogOf(page,()=>page.getByRole('button',{name:'Notes',exact:true}).click());await audit(page,'project notes',seen);await dismiss(page);
+  for(const name of ['Dictionaries','Backups']){await dialogOf(page,()=>menuCommand(page,name));await audit(page,name,seen);await dismiss(page);}
   await page.getByRole('button',{name:'Application menu',exact:true}).click();await expect(page.getByRole('menu',{name:'Application menu',exact:true})).toBeVisible();await settle(page);await audit(page,'menu',seen);await page.keyboard.press('Escape');
   await page.getByRole('button',{name:'Navigate passages',exact:true}).click();await expect(page.getByRole('dialog',{name:'Passage navigation',exact:true})).toBeVisible();await settle(page);await audit(page,'navigation',seen);await page.keyboard.press('Escape');
   await page.getByRole('button',{name:'Reader',exact:true}).click();await expect(page.locator('.reading-unit').first()).toBeVisible();await settle(page);await audit(page,'reader',seen);
@@ -91,30 +94,32 @@ test('dialogs use one type scale and the 4 px grid',async({page})=>{
   expect(new Set([...seen.values()].flat()).size).toBeLessThanOrEqual(6);
 });
 
-test('the bar, toolbar and both pane headers share one chrome height, so their rules meet',async({page})=>{
+test('the bar, toolbar and the inspector header share one chrome height, so their rules meet',async({page})=>{
+  // Beside the text (the suite's 1920 px window) the inspector runs the full height, so its header meets the toolbar.
   await open(page);
-  await page.locator('.pair-row[data-segment="1"]').hover();await page.locator('.pair-row[data-segment="1"] .version-action').click();await expect(page.locator('.version-entry').first()).toBeVisible();
-  await pane(page,'notes',()=>page.getByRole('button',{name:'Notes',exact:true}).click());
+  await tab(page,'history',async()=>{await page.locator('.pair-row[data-segment="1"]').hover();await page.locator('.pair-row[data-segment="1"] .version-action').click();});await expect(page.locator('.version-entry').first()).toBeVisible();
+  await expect(page.locator('.workbench-body')).toHaveAttribute('data-pane','beside');
   const rules=await page.evaluate(()=>{
     const found:{y:number;name:string}[]=[];
+    // The two chrome rows: the bar, then the toolbar and the inspector header.
     for(const node of document.querySelectorAll<HTMLElement>('body *')){
-      const box=node.getBoundingClientRect(),style=getComputedStyle(node);if(box.top>150||box.width<100)continue;
+      const box=node.getBoundingClientRect(),style=getComputedStyle(node);if(box.top>110||box.width<100)continue;
       const drawn=(side:string)=>parseFloat(style.getPropertyValue(`border-${side}-width`))>0&&style.getPropertyValue(`border-${side}-style`)!=='none'&&!/\/ 0\)|rgba\(0, 0, 0, 0\)/.test(style.getPropertyValue(`border-${side}-color`));
       if(drawn('left')||drawn('right'))continue;
-      if(drawn('bottom')&&box.bottom<=150)found.push({y:Math.round(box.bottom*2)/2,name:node.className});
-      if(drawn('top')&&box.top>=0)found.push({y:Math.round(box.top*2)/2,name:node.className});
+      if(drawn('bottom')&&box.bottom<=110)found.push({y:Math.round(box.bottom*2)/2,name:node.className});
+      if(drawn('top')&&box.top>=0&&box.top<=110)found.push({y:Math.round(box.top*2)/2,name:node.className});
     }
     const chrome=parseFloat(getComputedStyle(document.querySelector('.app-bar')!).height);
     return {found,chrome};
   });
   const ys=[...new Set(rules.found.map(rule=>rule.y))].sort((a,b)=>a-b);
   expect(ys,JSON.stringify(rules.found)).toEqual([rules.chrome,rules.chrome*2]);
-  for(const name of ['app-bar','workspace-header','pane-header inspector-header','pane-header version-pane-header'])expect(rules.found.some(rule=>rule.name===name),name).toBe(true);
+  for(const name of ['app-bar','workspace-header','pane-header inspector-header'])expect(rules.found.some(rule=>rule.name===name),name).toBe(true);
   expect(rules.chrome).toBe(48);
 });
 
 test('density and interface text size reach every control at their extremes',async({page})=>{
-  await open(page);await pane(page,'notes',()=>page.getByRole('button',{name:'Notes',exact:true}).click());
+  await open(page);await tab(page,'notes',async()=>{await page.locator('.pair-row[data-segment="1"]').hover();await page.locator('.pair-row[data-segment="1"] .annotation-action').click();});
   const measure=()=>page.evaluate(()=>[...document.querySelectorAll<HTMLElement>('button,input,select,textarea,summary')].filter(node=>{const box=node.getBoundingClientRect();return box.width>0&&box.height>0&&!node.closest('[hidden],.tibetan,[lang=bo]');}).map(node=>{
     const style=getComputedStyle(node),box=node.getBoundingClientRect();
     return {name:node.getAttribute('aria-label')||node.textContent?.trim().slice(0,24)||node.className,font:style.fontSize,
@@ -138,22 +143,23 @@ test('focus rings sit on a field’s own border and one step outside buttons',as
   const focused=page.locator(':focus');await expect(focused).toHaveAttribute('aria-label','Add edition');await expect(focused).toHaveCSS('outline-offset','2px');
 });
 
-test('the pane kit gives panes one header, sections and disclosure',async({page})=>{
-  await open(page);await page.locator('.pair-row[data-segment="1"]').hover();await page.locator('.pair-row[data-segment="1"] .version-action').click();
-  const versions=page.locator('.version-inspector');await expect(versions.locator('.pane-header .pane-title')).toHaveText('Versions');
-  await expect(versions.locator('.pane-header .pane-context')).toContainText('Passage 01');await expect(versions.locator('.pane-section.version-entry').first()).toBeVisible();
+test('the pane kit gives the inspector and full-screen views one header, sections and disclosure',async({page})=>{
+  await open(page);await tab(page,'history',async()=>{await page.locator('.pair-row[data-segment="1"]').hover();await page.locator('.pair-row[data-segment="1"] .version-action').click();});
+  const inspector=page.locator('#passage-inspector');await expect(inspector.locator('.pane-header .pane-title')).toHaveText('Passage 01');await expect(inspector.locator('.pane-header .pane-context')).not.toBeEmpty();
+  await expect(inspector.locator('.pane-footer')).toContainText('Mark Ready');await expect(inspector.locator('.pane-body')).toBeVisible();
+  const versions=page.locator('.version-inspector');await expect(versions.locator('.pane-section-label').first()).toHaveText('Saved versions');await expect(versions.locator('.pane-section.version-entry').first()).toBeVisible();
   const time=versions.locator('.version-entry time').first();await expect(time).toHaveText(/^\d{1,2}:\d{2}( [AP]M)?$/);await expect(time).toHaveAttribute('title',/\d{4}/);await expect(time).toHaveAttribute('datetime',/T.*Z$/);
-  await pane(page,'glossary',()=>page.locator('.app-bar').getByRole('button',{name:'Glossary',exact:true}).click());
-  await expect(page.locator('.inspector .pane-header .pane-title')).toHaveText('Glossary');
+  await expect(inspector.locator('.pane-header')).toHaveCSS('height','48px');
+  await view(page,'glossary',()=>page.locator('.app-bar').getByRole('button',{name:'Glossary',exact:true}).click());
+  await expect(page.locator('.fullscreen-view .pane-header .pane-title')).toHaveText('Glossary');await expect(page.locator('.fullscreen-view .pane-header')).toHaveCSS('height','48px');
   await expect(page.locator('.glossary-pane .pane-section-label').first()).toHaveCSS('text-transform','uppercase');
   await expect(page.locator('.glossary-pane .disclosure-toggle').first()).toBeVisible();
-  for(const selector of ['.inspector .pane-header','.version-inspector .pane-header'])await expect(page.locator(selector)).toHaveCSS('height','48px');
 });
 
 test('script and stylesheet motion share the tokens, and reduced motion zeroes both',async({page})=>{
   await open(page);
-  const pane=page.evaluate(()=>new Promise<number>(resolve=>{const look=()=>{const found=document.getAnimations().find(a=>((a.effect as KeyframeEffect).target as HTMLElement|null)?.classList.contains('inspector-shell'));if(found)resolve(Number(found.effect!.getTiming().duration));else requestAnimationFrame(look);};look();}));
-  await page.getByRole('button',{name:'Notes',exact:true}).click();expect(await pane).toBe(240);
+  const pane=page.evaluate(()=>new Promise<number>(resolve=>{const look=()=>{const found=document.getAnimations().find(a=>((a.effect as KeyframeEffect).target as HTMLElement|null)?.id==='passage-inspector');if(found)resolve(Number(found.effect!.getTiming().duration));else requestAnimationFrame(look);};look();}));
+  await page.getByRole('button',{name:'Research',exact:true}).click();expect(await pane).toBe(240);
   await expect(page.getByRole('button',{name:'Library',exact:true})).toHaveCSS('transition-duration',/^(0\.12s, ){3}0\.12s$/);
   await page.emulateMedia({reducedMotion:'reduce'});
   await expect(page.getByRole('button',{name:'Library',exact:true})).toHaveCSS('transition-duration',/^(0s, ){3}0s$/);

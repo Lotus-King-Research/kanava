@@ -6,6 +6,8 @@ A local Tibetan translation workbench. A project holds one source text, its deri
 
 ## Completion workbench update
 
+The [passage inspector record](docs/PASSAGE-INSPECTOR-20260924.md) makes the right-hand pane an inspector of the selected passage: Review, Words, Notes and History tabs with counts, the passage and its translation in the header, and Ready in the footer. Glossary and guideline collections open full-screen, and Appearance, Processing, Backups, the dictionary catalogue and the project's notes open as dialogs. The text block keeps a fixed measure, so opening, closing or switching the inspector changes no line break. Words answers a selection at once with its counterpart, glossary terms, dictionary entries and earlier translations, looking an English selection up by its aligned Tibetan. This is stage 3 of the interface roadmap.
+
 The [quiet pair rows record](docs/QUIET-ROWS-20260924.md) leaves the text as the only thing on the page. Each passage shows its state as a glyph in the gutter, told apart by shape, with marks for AI findings and notes, and its tools float above its first line only while it is hovered, focused or active. Lines of a stanza and items of a list sit close, one-line rows fall from 108 to 56 px, and word boundaries are edited on the Tibetan line itself. The editor and the Reader now name passage states alike. This is stage 2 of the interface roadmap.
 
 The [design system record](docs/DESIGN-SYSTEM-20260924.md) derives every interface value from one token layer: four text steps and two display steps in whole pixels, a 4 px spacing grid, three control heights and one chrome height, so the bar, toolbar and pane headers share one rule. Stylelint rejects values outside the tokens. This is stage 1 of the interface roadmap.

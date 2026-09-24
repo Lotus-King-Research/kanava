@@ -145,7 +145,8 @@ test('two browser windows retain both drafts through an explicit rich-text confl
 });
 
 test('the first saved edit keeps undo when an idle tokenized passage is recycled', async ({page}) => {
-  await open(page);const first=page.getByRole('textbox',{name:'Translation passage 5',exact:true});await first.fill('First translation.');await expect(page.locator('[data-segment="5"] .save-status')).toHaveAttribute('data-activity','saved');
+  // A short window, so passage 5 leaves the virtual window whatever the rows' width.
+  await page.setViewportSize({width: 1920, height: 600}); await open(page);const first=page.getByRole('textbox',{name:'Translation passage 5',exact:true});await first.fill('First translation.');await expect(page.locator('[data-segment="5"] .save-status')).toHaveAttribute('data-activity','saved');
   await showNavigation(page); await page.getByLabel('Go to passage').fill('30');await page.getByRole('button',{name:'Go',exact:true}).click();await page.getByRole('textbox',{name:'Translation passage 30',exact:true}).click();await expect(first).toHaveCount(0);
   await showNavigation(page); await page.getByLabel('Go to passage').fill('5');await page.getByRole('button',{name:'Go',exact:true}).click();await expect(first).toHaveText('First translation.');await first.press(`${ctrl}+z`);await expect(first).toBeEmpty();
 });

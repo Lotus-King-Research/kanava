@@ -1,6 +1,6 @@
 # Implementation and acceptance evidence
 
-Latest interface system: [quiet pair rows](QUIET-ROWS-20260924.md), stage 2 of the interface roadmap; 443 backend tests and all 248 browser tests passed on the final commit. Stage 1: [one design system](DESIGN-SYSTEM-20260924.md).
+Latest interface system: [the passage inspector](PASSAGE-INSPECTOR-20260924.md), stage 3 of the interface roadmap; 445 backend tests and all 283 browser tests passed on the final code. Stage 2: [quiet pair rows](QUIET-ROWS-20260924.md). Stage 1: [one design system](DESIGN-SYSTEM-20260924.md).
 
 Latest QC: [workbench recovery and concurrency checks](WORKBENCH-QC2-20260921.md): 441 backend tests and 230 browser tests passed.
 

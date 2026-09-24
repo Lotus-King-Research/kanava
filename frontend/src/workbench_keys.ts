@@ -7,10 +7,13 @@ export interface WorkbenchCommands {
   mapping: (direction: number) => void;
 }
 const rows = [
-  ['Ctrl/⌘ + Alt + R', 'Research the retained source/translation selection'],
-  ['Ctrl/⌘ + Alt + M', 'Open alignment for the active passage'],
-  ['Ctrl/⌘ + Alt + ,', 'Open appearance controls'],
+  ['Ctrl/⌘ + Alt + R', 'Open Words, with its AI commands, for the selection'],
+  ['Ctrl/⌘ + Alt + M', 'Open the active passage’s alignment in Words'],
+  ['Ctrl/⌘ + Alt + ,', 'Open appearance settings'],
   ['Ctrl/⌘ + Alt + Enter', 'Mark the active passage Ready or reopen its review'],
+  ['← / → on the inspector’s tabs', 'Previous / next tab: Review, Words, Notes, History'],
+  ['← / → on the inspector’s edge', 'Widen / narrow the inspector; Shift for larger steps, Home / End for the limits'],
+  ['Esc', 'Close the inspector, or leave the Glossary or Guidelines view for the same place in the text'],
   ['Ctrl/⌘ + Alt + P', 'Move to the active passage’s tools; ← / → between them, Esc back to the text'],
   ['Space / Backspace', 'Split / join Tibetan words while editing word boundaries; Ctrl/⌘ + Enter saves, Esc closes'],
   ['Ctrl/⌘ + Alt + ↑ / ↓', 'Previous / next unresolved passage'],
@@ -30,7 +33,7 @@ export function keyboardHelp() {
 export function workbenchKey(event: KeyboardEvent, commands: WorkbenchCommands) {
   if (event.defaultPrevented || event.isComposing || !(event.metaKey || event.ctrlKey) || !event.altKey) return false;
   const target = event.target instanceof HTMLElement ? event.target : null, key = event.key.toLowerCase();
-  if (target?.closest('[data-policy-field], .phonetic-editing, .glossary-pane, .thread-pane, .version-inspector, dialog') && key !== ',') return false;
+  if (target?.closest('[data-policy-field], .phonetic-editing, .glossary-pane, .thread-pane, .version-inspector, .words-lookup, dialog') && key !== ',') return false;
   const decisions: Record<string, string> = {y: 'Accept', n: 'Decline'};
   if (key in decisions) {
     const card = target?.closest('.suggestion');

@@ -28,7 +28,8 @@ test('QC collection switching during quick add does not leave the next Add butto
 test('QC a late quick-add acknowledgement cannot erase newer recovery in a reopened pane',async({page})=>{
   const {ids}=await open(page),held=await holdSave(page,ids[0]);
   await quick(page,'བོད་','Posted word');await pane(page).getByRole('button',{name:'Add word',exact:true}).click();await held.sent;
-  await page.getByRole('button',{name:'Notes',exact:true}).click();await page.getByRole('button',{name:'Glossary',exact:true}).click();
+  // Leave the Glossary view and come back to it.
+  await page.getByRole('button',{name:'Close glossary',exact:true}).click();await page.getByRole('button',{name:'Glossary',exact:true}).click();
   await expect(pane(page).getByLabel('English',{exact:true})).toHaveValue('Posted word');await quick(page,'སེམས་','Later unsent word');
   const delivered=page.waitForResponse(r=>r.request().method()==='PATCH'&&r.url().endsWith(`/policies/${ids[0]}/table`));held.release();await delivered;await page.waitForTimeout(150);
   await page.reload();await page.getByRole('button',{name:'Glossary',exact:true}).click();

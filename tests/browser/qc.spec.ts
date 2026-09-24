@@ -53,26 +53,34 @@ test('QC accepting an engine candidate refreshes a clean phonetic session', asyn
   await expect(page.locator('.phonetic-workbench .finding')).toHaveCount(0);
 });
 
-test('QC reverting workspace controls before debounce leaves no phantom recovery journal', async ({page}) => {
+test('QC reverting the inspector width before the debounce leaves no phantom recovery copy', async ({page}) => {
   const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
   await page.goto('/'); await chooseProject(page, new RegExp(p.project.title));
-  await page.getByRole('button', {name: 'Workspace', exact: true}).click();
-  await page.getByRole('button', {name: 'Save workspace layout', exact: true}).click();await expect(page.getByRole('dialog',{name:'Workspace layout',exact:true})).toHaveCount(0);
-  await page.getByRole('button', {name: 'Workspace', exact: true}).click();
-  const width=page.getByLabel('Context pane width',{exact:true});
-  await width.fill('500');await width.dispatchEvent('input');
-  await page.getByRole('button',{name:'Save workspace layout',exact:true}).click();
-  await page.getByRole('button',{name:'Workspace',exact:true}).click();
-  await page.getByLabel('Context pane width',{exact:true}).evaluate((node:HTMLInputElement)=>{
-    const value=node.value;node.value='600';node.dispatchEvent(new Event('input',{bubbles:true}));
-    node.value=value;node.dispatchEvent(new Event('input',{bubbles:true}));
-  });
-  await page.getByRole('button', {name: 'Save workspace layout', exact: true}).click();await expect(page.getByRole('dialog',{name:'Workspace layout',exact:true})).toHaveCount(0);
-  expect(await page.evaluate(pid => Object.keys(localStorage).filter(key =>
-    key.startsWith('kanava-workspace-journal:') && key.endsWith(':' + pid)), p.project.project_id)).toEqual([]);
-  await page.reload();
-  await expect(page.getByRole('textbox', {name: 'Translation passage 1', exact: true})).toBeVisible();
-  await expect(page.getByRole('dialog', {name: 'Recover workspace choices', exact: true})).toHaveCount(0);
+  const layout = page.getByRole('dialog',{name:'Workspace layout',exact:true}), save = async () => {await page.getByRole('button', {name: 'Save workspace layout', exact: true}).click();await expect(layout).toHaveCount(0);};
+  try {
+    await page.getByRole('button', {name: 'Workspace', exact: true}).click(); await save();
+    await page.getByRole('button', {name: 'Workspace', exact: true}).click();
+    const width=layout.getByLabel('Inspector width',{exact:true});
+    await width.fill('500');await width.dispatchEvent('input'); await save();
+    await page.getByRole('button',{name:'Workspace',exact:true}).click();
+    await layout.getByLabel('Inspector width',{exact:true}).evaluate((node:HTMLInputElement)=>{
+      const value=node.value;node.value='600';node.dispatchEvent(new Event('input',{bubbles:true}));
+      node.value=value;node.dispatchEvent(new Event('input',{bubbles:true}));
+    });
+    await save();
+    // The width is an appearance parameter: once saved, no workspace journal or appearance recovery copy remains.
+    expect(await page.evaluate(pid => Object.keys(localStorage).filter(key =>
+      key.startsWith('kanava-workspace-journal:') && key.endsWith(':' + pid) || key.startsWith('kanava-appearance:')), p.project.project_id)).toEqual([]);
+    await page.reload();
+    await expect(page.getByRole('textbox', {name: 'Translation passage 1', exact: true})).toBeVisible();
+    await expect(page.getByRole('dialog', {name: 'Recover workspace choices', exact: true})).toHaveCount(0);
+    await page.getByRole('textbox', {name: 'Translation passage 1', exact: true}).click(); await page.getByRole('button', {name: 'Research', exact: true}).click();
+    await expect(page.locator('.inspector')).toHaveCSS('width', '500px');
+  } finally {
+    // The width is shared by every project: put the default back for the tests that follow.
+    await page.keyboard.press('Escape'); await page.getByRole('button', {name: 'Workspace', exact: true}).click();
+    await page.getByRole('button', {name: 'Use the default width', exact: true}).click(); await save();
+  }
 });
 
 for (const reload of [false, true]) test(`QC lost phonetic acceptance acknowledgement replays exactly once, reload=${reload}`, async ({page}) => {

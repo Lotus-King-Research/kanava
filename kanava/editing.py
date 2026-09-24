@@ -45,6 +45,8 @@ REVIEW_RUBRIC = {
 }
 
 
+TERM_FIELDS = ('entry_id', 'collection_id', 'headword', 'preferred', 'aliases', 'allowed', 'discouraged', 'definition', 'context', 'mandatory')
+
 class Editor:
     def __init__(self, workspace: Workspace, policies: Policies, translations: Translations):
         self.w, self.r, self.p, self.t = workspace, workspace.repo, policies, translations
@@ -592,7 +594,9 @@ class Editor:
                     "proposals": proposals, "reviews": self._reviews(db, head["pair_revision_id"]) if head else [],
                     "validation_findings": [d.model_dump() for d in self.r.load(db, head["validation_record_id"], ValidationRecord, "validation").diagnostics] if head else [],
                     "marks": draft["marks"] if draft else self._retained_marks(db, head),
-                    "terminology_findings": self.p.checks(current_policy, segment.source_text, target_text)}
+                    "terminology_findings": self.p.checks(current_policy, segment.source_text, target_text),
+                    # Glossary terms that occur in this passage, for the inspector's Words tab.
+                    "terms": [{key: entry.get(key) for key in TERM_FIELDS} for entry in self.p.applicable(current_policy, segment.source_text)]}
 
     def _retained_marks(self, db, head):
         if not head:
