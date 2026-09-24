@@ -6,6 +6,8 @@ A local Tibetan translation workbench. A project holds one source text, its deri
 
 ## Completion workbench update
 
+The [command layer record](docs/COMMAND-LAYER-20260924.md) makes Kanava keyboard-first. ⌘K lists every command with its keys, ⌘P goes to a passage, a text or a glossary term, and ⌘[ and ⌘] return across jumps. Esc in a translation lifts you to its passage, where single keys review it: F for its findings, R for Ready and ] for the next unresolved passage. F6 moves between the bar, the text and the inspector in one keystroke. ⌘F finds in the text with scope chips and counted filters, and an empty result offers the way back. Formatting appears over a selection, tooltips show their keys after half a second, and every form dialog opens on its first field. This is stage 4 of the interface roadmap.
+
 The [passage inspector record](docs/PASSAGE-INSPECTOR-20260924.md) makes the right-hand pane an inspector of the selected passage: Review, Words, Notes and History tabs with counts, the passage and its translation in the header, and Ready in the footer. Glossary and guideline collections open full-screen, and Appearance, Processing, Backups, the dictionary catalogue and the project's notes open as dialogs. The text block keeps a fixed measure, so opening, closing or switching the inspector changes no line break. Words answers a selection at once with its counterpart, glossary terms, dictionary entries and earlier translations, looking an English selection up by its aligned Tibetan. This is stage 3 of the interface roadmap.
 
 The [quiet pair rows record](docs/QUIET-ROWS-20260924.md) leaves the text as the only thing on the page. Each passage shows its state as a glyph in the gutter, told apart by shape, with marks for AI findings and notes, and its tools float above its first line only while it is hovered, focused or active. Lines of a stanza and items of a list sit close, one-line rows fall from 108 to 56 px, and word boundaries are edited on the Tibetan line itself. The editor and the Reader now name passage states alike. This is stage 2 of the interface roadmap.
@@ -18,7 +20,7 @@ The [pair Versions timeline](docs/TRANSLATION-VERSIONS-20260921.md) exposes ever
 
 The [pair annotation update](docs/PAIR-ANNOTATIONS-20260920.md) connects every pair to the shared Notes system, with threaded comments, reviewer/translator assignment, distinct completion and closure states, and automatic attributed AI drafts.
 
-The [Glossary pane refinement](docs/GLOSSARY-PANE-20260920.md) puts project collection choice, quick word entry, table editing, attributed Padma reference search, and actionable recovery in one consistent pane. Icon tooltips appear after 1.1 seconds.
+The [Glossary pane refinement](docs/GLOSSARY-PANE-20260920.md) puts project collection choice, quick word entry, table editing, attributed Padma reference search, and actionable recovery in one consistent pane. Icon tooltips now appear after half a second, with their keys.
 
 The [glossary table editor](docs/GLOSSARY-TABLE-20260920.md) opens collections across the editor area, with eight deliberate columns, automatic saving, expanding spreadsheet paste, row undo and conflict recovery.
 

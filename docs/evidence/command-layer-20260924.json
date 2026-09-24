@@ -1,0 +1,426 @@
+{
+  "stage": 4,
+  "issue": 8,
+  "fixes": [
+    3
+  ],
+  "date": "2026-09-24",
+  "bundle": [
+    "index-DT7T2LZp.js",
+    "index-BLT2-RYt.css"
+  ],
+  "library": "fresh copy of the reference library, served with workers disabled; no text changed, no Ready decision",
+  "reference_sha256": "34b77e4e8213f32bcc19adb866705c0ea58d4c42b5be7699b9b03e44c590df46",
+  "runs": {
+    "1440": {
+      "width": 1440,
+      "height": 900,
+      "toolbar": {
+        "fields": 1,
+        "icons": [
+          "Find in text",
+          "Undo",
+          "Redo",
+          "Reader",
+          "Research",
+          "Notes",
+          "Previous unresolved",
+          "Next unresolved",
+          "Navigate passages"
+        ]
+      },
+      "palette": {
+        "commands": 48,
+        "withKeys": 17,
+        "groups": [
+          "Go",
+          "Passage",
+          "Find",
+          "Edit",
+          "Text",
+          "View",
+          "Project",
+          "Library",
+          "Help"
+        ],
+        "chromeControls": 23,
+        "chromeMissing": [],
+        "align": [
+          "Show only: Alignment needs attention"
+        ]
+      },
+      "switcher": {
+        "number": {
+          "tag": "ARTICLE",
+          "label": "Passage 13",
+          "segment": "13",
+          "role": null
+        },
+        "words": [
+          {
+            "section": "Passages",
+            "options": [
+              "Passage 6",
+              "Passage 11",
+              "Passage 19",
+              "Passage 20",
+              "Passage 37",
+              "Passage 76",
+              "Passage 83",
+              "Passage 84"
+            ]
+          }
+        ]
+      },
+      "history": {
+        "jumped": {
+          "tag": "ARTICLE",
+          "label": "Passage 100",
+          "segment": "100",
+          "role": null
+        },
+        "back": {
+          "tag": "ARTICLE",
+          "label": "Passage 13",
+          "segment": "13",
+          "role": null
+        },
+        "forward": {
+          "tag": "ARTICLE",
+          "label": "Passage 100",
+          "segment": "100",
+          "role": null
+        }
+      },
+      "regions": {
+        "afterF": {
+          "tag": "ARTICLE",
+          "label": "Passage 13",
+          "segment": "13",
+          "role": null
+        },
+        "f6": {
+          "tag": "BUTTON",
+          "label": "Review2",
+          "segment": null,
+          "role": "tab"
+        },
+        "shiftF6": {
+          "tag": "ARTICLE",
+          "label": "Passage 13",
+          "segment": "13",
+          "role": null
+        }
+      },
+      "find": {
+        "filters": [
+          "All passages, 146",
+          "Awaiting translation, 0",
+          "Drafts, 0",
+          "Alignment needs attention, 0",
+          "AI findings, 13",
+          "Glossary / guideline updates, 0",
+          "Not Ready, 146",
+          "Ready, 0"
+        ],
+        "alignment": "No passages need alignment.\n\nAll 146 are aligned.\n\nShow all passages",
+        "words": {
+          "rows": 1,
+          "filters": [
+            "All passages, 1",
+            "Awaiting translation, 0",
+            "Drafts, 0",
+            "Alignment needs attention, 0",
+            "AI findings, 0",
+            "Glossary / guideline updates, 0",
+            "Not Ready, 1",
+            "Ready, 0"
+          ]
+        }
+      },
+      "tooltips": {
+        "first": {
+          "ms": 504,
+          "text": "Find in text⌘F"
+        },
+        "next": {
+          "ms": 2,
+          "text": "Research⌘⌥R"
+        }
+      },
+      "dialogs": {
+        "Add edition": {
+          "dialog": "Add translation edition",
+          "focus": "Name",
+          "last": "Close"
+        },
+        "Source editions": {
+          "dialog": "Source editions",
+          "focus": "Original source",
+          "last": "Close"
+        },
+        "Manage": {
+          "dialog": "Projects and editions",
+          "focus": "Project title",
+          "last": "Close"
+        },
+        "Workspace": {
+          "dialog": "Workspace layout",
+          "focus": "Inspector widthArrow keys resize one pix",
+          "last": "Close"
+        },
+        "Publish": {
+          "dialog": "Publish",
+          "focus": "Source editionOriginal source",
+          "last": "Close"
+        },
+        "New translation": {
+          "dialog": "New translation",
+          "focus": "Tibetan source",
+          "last": "Close"
+        }
+      },
+      "bubble": {
+        "open": true,
+        "buttons": [
+          "Bold ⌘B",
+          "Italic ⌘I",
+          "Link ⌘K"
+        ],
+        "selection": "Great"
+      },
+      "shortcuts": [
+        "Go",
+        "Passage",
+        "Find",
+        "Edit",
+        "Text",
+        "Help",
+        "Writing a translation",
+        "Word boundaries (on the Tibetan line)",
+        "Lists, tabs and chips"
+      ],
+      "textSize": {
+        "before": [
+          "24px",
+          "19px"
+        ],
+        "larger": [
+          "26px",
+          "20px"
+        ],
+        "hud": "Text · Tibetan 26 px · translation 20 px",
+        "reset": [
+          "24px",
+          "19px"
+        ]
+      },
+      "errors": []
+    },
+    "1920": {
+      "width": 1920,
+      "height": 1000,
+      "toolbar": {
+        "fields": 1,
+        "icons": [
+          "Find in text",
+          "Undo",
+          "Redo",
+          "Reader",
+          "Research",
+          "Notes",
+          "Previous unresolved",
+          "Next unresolved",
+          "Navigate passages"
+        ]
+      },
+      "palette": {
+        "commands": 48,
+        "withKeys": 17,
+        "groups": [
+          "Go",
+          "Passage",
+          "Find",
+          "Edit",
+          "Text",
+          "View",
+          "Project",
+          "Library",
+          "Help"
+        ],
+        "chromeControls": 23,
+        "chromeMissing": [],
+        "align": [
+          "Show only: Alignment needs attention"
+        ]
+      },
+      "switcher": {
+        "number": {
+          "tag": "ARTICLE",
+          "label": "Passage 13",
+          "segment": "13",
+          "role": null
+        },
+        "words": [
+          {
+            "section": "Passages",
+            "options": [
+              "Passage 6",
+              "Passage 11",
+              "Passage 19",
+              "Passage 20",
+              "Passage 37",
+              "Passage 76",
+              "Passage 83",
+              "Passage 84"
+            ]
+          }
+        ]
+      },
+      "history": {
+        "jumped": {
+          "tag": "ARTICLE",
+          "label": "Passage 100",
+          "segment": "100",
+          "role": null
+        },
+        "back": {
+          "tag": "ARTICLE",
+          "label": "Passage 13",
+          "segment": "13",
+          "role": null
+        },
+        "forward": {
+          "tag": "ARTICLE",
+          "label": "Passage 100",
+          "segment": "100",
+          "role": null
+        }
+      },
+      "regions": {
+        "afterF": {
+          "tag": "ARTICLE",
+          "label": "Passage 13",
+          "segment": "13",
+          "role": null
+        },
+        "f6": {
+          "tag": "BUTTON",
+          "label": "Review2",
+          "segment": null,
+          "role": "tab"
+        },
+        "shiftF6": {
+          "tag": "ARTICLE",
+          "label": "Passage 13",
+          "segment": "13",
+          "role": null
+        }
+      },
+      "find": {
+        "filters": [
+          "All passages, 146",
+          "Awaiting translation, 0",
+          "Drafts, 0",
+          "Alignment needs attention, 0",
+          "AI findings, 13",
+          "Glossary / guideline updates, 0",
+          "Not Ready, 146",
+          "Ready, 0"
+        ],
+        "alignment": "No passages need alignment.\n\nAll 146 are aligned.\n\nShow all passages",
+        "words": {
+          "rows": 1,
+          "filters": [
+            "All passages, 1",
+            "Awaiting translation, 0",
+            "Drafts, 0",
+            "Alignment needs attention, 0",
+            "AI findings, 0",
+            "Glossary / guideline updates, 0",
+            "Not Ready, 1",
+            "Ready, 0"
+          ]
+        }
+      },
+      "tooltips": {
+        "first": {
+          "ms": 504,
+          "text": "Find in text⌘F"
+        },
+        "next": {
+          "ms": 2,
+          "text": "Research⌘⌥R"
+        }
+      },
+      "dialogs": {
+        "Add edition": {
+          "dialog": "Add translation edition",
+          "focus": "Name",
+          "last": "Close"
+        },
+        "Source editions": {
+          "dialog": "Source editions",
+          "focus": "Original source",
+          "last": "Close"
+        },
+        "Manage": {
+          "dialog": "Projects and editions",
+          "focus": "Project title",
+          "last": "Close"
+        },
+        "Workspace": {
+          "dialog": "Workspace layout",
+          "focus": "Inspector widthArrow keys resize one pix",
+          "last": "Close"
+        },
+        "Publish": {
+          "dialog": "Publish",
+          "focus": "Source editionOriginal source",
+          "last": "Close"
+        },
+        "New translation": {
+          "dialog": "New translation",
+          "focus": "Tibetan source",
+          "last": "Close"
+        }
+      },
+      "bubble": {
+        "open": true,
+        "buttons": [
+          "Bold ⌘B",
+          "Italic ⌘I",
+          "Link ⌘K"
+        ],
+        "selection": "Great"
+      },
+      "shortcuts": [
+        "Go",
+        "Passage",
+        "Find",
+        "Edit",
+        "Text",
+        "Help",
+        "Writing a translation",
+        "Word boundaries (on the Tibetan line)",
+        "Lists, tabs and chips"
+      ],
+      "textSize": {
+        "before": [
+          "24px",
+          "19px"
+        ],
+        "larger": [
+          "26px",
+          "20px"
+        ],
+        "hud": "Text · Tibetan 26 px · translation 20 px",
+        "reset": [
+          "24px",
+          "19px"
+        ]
+      },
+      "errors": []
+    }
+  }
+}

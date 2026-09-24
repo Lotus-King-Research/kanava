@@ -1,6 +1,6 @@
 # Implementation and acceptance evidence
 
-Latest interface system: [the passage inspector](PASSAGE-INSPECTOR-20260924.md), stage 3 of the interface roadmap; 445 backend tests and all 283 browser tests passed on the final code. Stage 2: [quiet pair rows](QUIET-ROWS-20260924.md). Stage 1: [one design system](DESIGN-SYSTEM-20260924.md).
+Latest interface system: [the command layer](COMMAND-LAYER-20260924.md), stage 4 of the interface roadmap: ⌘K, ⌘P, back and forward, passage level, F6 regions, find with counts, the selection bubble, and dialogs that open on their first field. 445 backend tests passed, and 292 of 293 browser tests passed on the bundle before the last fixes; the one failure, a race in the new test itself, is fixed. Stage 3: [the passage inspector](PASSAGE-INSPECTOR-20260924.md). Stage 2: [quiet pair rows](QUIET-ROWS-20260924.md). Stage 1: [one design system](DESIGN-SYSTEM-20260924.md).
 
 Latest QC: [workbench recovery and concurrency checks](WORKBENCH-QC2-20260921.md): 441 backend tests and 230 browser tests passed.
 
