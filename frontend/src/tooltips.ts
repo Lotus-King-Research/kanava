@@ -1,7 +1,8 @@
 import {el} from './client';
 import {motion} from './motion';
 
-/** Delayed, accessible labels for icon-only controls. */
+/** Accessible labels for icon-only controls, with the shortcut that reaches them. The first appears after
+ * half a second; while one is showing, or just after, the next appears at once. */
 export function installTooltips() {
   const tip = el('div', 'icon-tooltip');
   tip.id = 'kanava-icon-tooltip';
@@ -9,10 +10,10 @@ export function installTooltips() {
   tip.popover = 'manual';
   document.body.append(tip);
   let target: HTMLElement | null = null;
-  let timer = 0;
+  let timer = 0, warm = 0;
   const hide = () => {
     clearTimeout(timer);
-    if (tip.matches(':popover-open')) tip.hidePopover();
+    if (tip.matches(':popover-open')) { tip.hidePopover(); warm = performance.now() + 700; }
     if (target) {
       const ids = (target.getAttribute('aria-describedby') ?? '').split(' ').filter(id => id && id !== tip.id);
       if (ids.length) target.setAttribute('aria-describedby', ids.join(' '));
@@ -28,23 +29,24 @@ export function installTooltips() {
       node.dataset.tooltip = node.title;
       node.removeAttribute('title');
     }
+    const instant = performance.now() < warm;
     timer = window.setTimeout(() => {
       if (target !== node || !node.isConnected || node.closest('[inert]')) return;
-      const text = node.dataset.tooltip || node.getAttribute('aria-label');
+      const text = node.dataset.tooltip || node.getAttribute('aria-label') || node.textContent?.trim();
       if (!text) return;
-      tip.textContent = text;
+      tip.replaceChildren(text); if (node.dataset.shortcut) tip.append(el('kbd', 'tooltip-keys', node.dataset.shortcut));
       tip.showPopover();
-      tip.animate({opacity:[0,1],transform:['translateY(2px)','translateY(0)']},motion('fast'));
+      if (!instant) tip.animate({opacity:[0,1],transform:['translateY(2px)','translateY(0)']},motion('fast'));
       const rect = node.getBoundingClientRect();
       tip.style.left = Math.max(8, Math.min(rect.left + rect.width / 2 - tip.offsetWidth / 2, innerWidth - tip.offsetWidth - 8)) + 'px';
       tip.style.top = (rect.bottom + 8 + tip.offsetHeight < innerHeight ? rect.bottom + 8 : rect.top - tip.offsetHeight - 8) + 'px';
       node.setAttribute('aria-describedby', [node.getAttribute('aria-describedby'), tip.id].filter(Boolean).join(' '));
-    }, 1100);
+    }, instant ? 0 : 500);
   };
   const control = (event: Event) => {
-    // Icon buttons, and the gutter's state glyph and style tag, which show state without words.
+    // Icon buttons, buttons with a shortcut to teach, and the gutter's state glyph and style tag, which show state without words.
     const node = event.target instanceof Element ? event.target.closest<HTMLElement>('button, .passage-state, .style-tag') : null;
-    return node && (node.querySelector('svg') || node.classList.contains('glossary-table-close') || node.classList.contains('style-tag')) ? node : null;
+    return node && (node.querySelector('svg') || node.dataset.shortcut || node.classList.contains('glossary-table-close') || node.classList.contains('style-tag')) && !node.closest('[role=menu]') ? node : null;
   };
   document.addEventListener('pointerover', event => {
     const node = control(event);

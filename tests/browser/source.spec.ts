@@ -5,9 +5,15 @@ import {writeFile} from 'node:fs/promises';
 import {cpus, platform, totalmem} from 'node:os';
 const ctrl=process.platform==='darwin'?'Meta':'Control';
 async function fixture(page:Page){const p=await(await page.request.post('/__test/source/project',{headers:{'X-Kanava-Client':'source-tests'}})).json();await page.goto('/');await chooseProject(page, new RegExp(p.project.title));return p;}
-async function edit(page:Page){await page.getByRole('button',{name:'Original source',exact:true}).click();await page.getByRole('button',{name:'Edit source',exact:true}).click();const target=page.getByRole('textbox',{name:'Source draft passage 1',exact:true});await expect(target).toBeVisible();return target;}
+/** Source editions is a command (⌘K); its entry names the source edition in use. */
+async function sources(page:Page,current:string,open=true){
+  await page.keyboard.press('ControlOrMeta+k');await page.keyboard.type('Source editions');const option=page.getByRole('dialog',{name:'Command palette'}).getByRole('option').first();
+  await expect(option).toContainText('Source editions');await expect(option).toContainText(current);
+  await page.keyboard.press(open?'Enter':'Escape');if(open)await expect(page.getByRole('dialog',{name:'Source editions',exact:true})).toBeVisible();
+}
+async function edit(page:Page){await sources(page,'Original source');await page.getByRole('button',{name:'Edit source',exact:true}).click();const target=page.getByRole('textbox',{name:'Source draft passage 1',exact:true});await expect(target).toBeVisible();return target;}
 async function saved(page:Page){await expect(page.locator('.source-edit-status')).toHaveText('Source draft saved');}
-async function checkpoint(page:Page){await page.getByRole('button',{name:'Finish source edit',exact:true}).click();await page.getByRole('button',{name:'Checkpoint source and translate',exact:true}).click();await expect(page.getByRole('button',{name:'Edited source',exact:true})).toBeVisible();}
+async function checkpoint(page:Page){await page.getByRole('button',{name:'Finish source edit',exact:true}).click();await page.getByRole('button',{name:'Checkpoint source and translate',exact:true}).click();await expect(page.getByRole('button',{name:'Find in text',exact:true})).toBeVisible();await sources(page,'Edited source',false);}
 
 test('inline source drafts autosave, reload, split/join and checkpoint exact lineage with fresh editions',async({page})=>{
   const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));const p=await fixture(page),target=await edit(page);
@@ -22,7 +28,7 @@ test('inline source drafts autosave, reload, split/join and checkpoint exact lin
   const original=await(await page.request.get(`/api/sources/${p.source_edition.active_text_version_id}`)).json();const child=await(await page.request.get(`/api/sources/${source.active_text_version_id}`)).json();expect(original.version.source_text).toBe('བོད་ ཡིག།\n\nཆོས་ཀྱི་དབྱིངས།');expect(child.version.source_text).toBe(text+'\n\nཆོས་ཀྱི་དབྱིངས།');
   const lineage=await(await page.request.get(`/api/sources/${source.active_text_version_id}/lineage`)).json();expect(lineage.entries).toEqual([{parent_segment_ids:[1,2],child_segment_ids:[1,2],relation:'split_merged'}]);
   const selected=await page.getByLabel('Translation edition',{exact:true}).inputValue();expect(detail.editions.find((e:any)=>e.translation_edition_id===selected).text_version_id).toBe(source.active_text_version_id);expect((await(await page.request.get(`/api/editions/${selected}/segments/1`)).json()).head).toBeNull();
-  await page.getByRole('button',{name:'Edited source',exact:true}).click();await page.getByText('Source correspondence',{exact:true}).click();await expect(page.getByRole('dialog')).toContainText('1, 2 → 1, 2 · split merged');expect(errors).toEqual([]);
+  await sources(page,'Edited source');await page.getByText('Source correspondence',{exact:true}).click();await expect(page.getByRole('dialog')).toContainText('1, 2 → 1, 2 · split merged');expect(errors).toEqual([]);
 });
 
 test('source undo spans passages and native Tibetan composition never saves an intermediate reading',async({page})=>{
@@ -32,7 +38,7 @@ test('source undo spans passages and native Tibetan composition never saves an i
   const cdp=await page.context().newCDPSession(page);let saves=0;page.on('request',r=>{if(r.method()==='PUT'&&/\/source-drafts\/[^/]+$/.test(new URL(r.url()).pathname))saves++;});
   await cdp.send('Input.imeSetComposition',{text:'ཆོས',selectionStart:3,selectionEnd:3});await expect(first).toHaveText('ཆོས');await page.waitForTimeout(650);expect(saves).toBe(0);
   await cdp.send('Input.insertText',{text:'ཆོས།'});await expect(first).toHaveText('ཆོས།');await saved(page);expect(saves).toBe(1);await first.press(`${ctrl}+z`);await expect(first).toBeEmpty();await cdp.detach();
-  await page.getByRole('button',{name:'Abandon source draft',exact:true}).click();await expect(page.getByRole('button',{name:'Original source',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Abandon source draft',exact:true}).click();await expect(page.getByRole('button',{name:'Find in text',exact:true})).toBeVisible();await sources(page,'Original source',false);
 });
 
 test('source recovery retains exact clipboard Unicode after transport failure and reload',async({page})=>{
@@ -61,10 +67,10 @@ test('20,000-passage source workspace keeps bounded rows and durable edits at th
 test('advancing a derived source retains earlier translations and permits switching back to the original',async({page})=>{
   const p=await fixture(page);let target=await edit(page);await target.fill('བོད་གསར།');await page.getByLabel('Editorial reason',{exact:true}).fill('First correction');await checkpoint(page);
   let detail=await(await page.request.get(`/api/projects/${p.project.project_id}`)).json();const source=detail.source_editions.find((s:any)=>!s.is_original);const firstVersion=source.active_text_version_id;
-  await page.getByRole('button',{name:'Edited source',exact:true}).click();await page.locator('.source-edition-entry').filter({has:page.getByLabel('Source edition',{exact:true})}).getByRole('button',{name:'Edit source',exact:true}).click();target=page.getByRole('textbox',{name:'Source draft passage 1',exact:true});await expect(target).toHaveText('བོད་གསར།');await target.fill('བོད་གསར་པ།');await page.getByLabel('Editorial reason',{exact:true}).fill('Second correction');await checkpoint(page);
+  await sources(page,'Edited source');await page.locator('.source-edition-entry').filter({has:page.getByLabel('Source edition',{exact:true})}).getByRole('button',{name:'Edit source',exact:true}).click();target=page.getByRole('textbox',{name:'Source draft passage 1',exact:true});await expect(target).toHaveText('བོད་གསར།');await target.fill('བོད་གསར་པ།');await page.getByLabel('Editorial reason',{exact:true}).fill('Second correction');await checkpoint(page);
   detail=await(await page.request.get(`/api/projects/${p.project.project_id}`)).json();expect(detail.source_editions).toHaveLength(2);expect(detail.editions).toHaveLength(6);expect(detail.source_editions.find((s:any)=>!s.is_original).active_text_version_id).not.toBe(firstVersion);
-  await page.getByRole('button',{name:'Edited source',exact:true}).click();await page.getByRole('button',{name:/Open earlier source/}).click();await expect(page.locator('[data-segment="1"] .source-text')).toHaveText('བོད་གསར།');const edition=await page.getByLabel('Translation edition',{exact:true}).inputValue();expect(detail.editions.find((e:any)=>e.translation_edition_id===edition).text_version_id).toBe(firstVersion);
-  await page.getByRole('button',{name:'Edited source',exact:true}).click();await page.locator('.source-edition-entry').filter({has:page.getByLabel('Original source',{exact:true})}).getByRole('button',{name:'Use this source edition',exact:true}).click();await expect(page.locator('[data-segment="1"] .source-text')).toHaveText('བོད་ ཡིག།');
+  await sources(page,'Edited source');await page.getByRole('button',{name:/Open earlier source/}).click();await expect(page.locator('[data-segment="1"] .source-text')).toHaveText('བོད་གསར།');const edition=await page.getByLabel('Translation edition',{exact:true}).inputValue();expect(detail.editions.find((e:any)=>e.translation_edition_id===edition).text_version_id).toBe(firstVersion);
+  await sources(page,'Edited source');await page.locator('.source-edition-entry').filter({has:page.getByLabel('Original source',{exact:true})}).getByRole('button',{name:'Use this source edition',exact:true}).click();await expect(page.locator('[data-segment="1"] .source-text')).toHaveText('བོད་ ཡིག།');
 });
 
 test('source editing uses editor typography and preserves a Tibetan selection through live controls',async({page})=>{

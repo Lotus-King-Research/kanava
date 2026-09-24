@@ -80,14 +80,16 @@ test('reader retains failed position saves, survives reload, and keeps empty sea
   await page.unroute('**/reading-position'); await page.reload();
   await expect(page.locator('.continuous-reader')).toBeVisible();
   await expect.poll(async () => (await (await page.request.get(`/api/editions/${edition}/reading-position`)).json()).position?.segment_id).toBe(22);
-  await page.getByRole('searchbox', {name: 'Search text', exact: true}).fill('not-a-passage-000');
-  await page.getByRole('searchbox', {name: 'Search text', exact: true}).press('Enter');
-  await expect(page.getByText('No matching passages.', {exact: true})).toBeVisible();
+  // Find (⌘F) works in the reader too.
+  await page.getByRole('button', {name: 'Find in text', exact: true}).click();
+  await page.getByRole('searchbox', {name: 'Find in text', exact: true}).fill('not-a-passage-000');
+  await page.getByRole('searchbox', {name: 'Find in text', exact: true}).press('Enter');
+  await expect(page.getByText('No passage contains “not-a-passage-000”.', {exact: true})).toBeVisible();
   await expect(page.locator('.reading-unit')).toHaveCount(0);
   // Observe two normal processing polls; neither may replace a deliberate empty search.
   let jobPolls = 0; page.on('response', response => { const url = new URL(response.url()); if (/\/projects\/[^/]+\/jobs-page$/.test(url.pathname) && !url.searchParams.has('kind')) jobPolls++; });
   await expect.poll(() => jobPolls, {timeout: 6000}).toBeGreaterThanOrEqual(2);
-  await expect(page.getByText('No matching passages.', {exact: true})).toBeVisible();
+  await expect(page.getByText('No passage contains “not-a-passage-000”.', {exact: true})).toBeVisible();
   expect(errors).toEqual([]);
 });
 

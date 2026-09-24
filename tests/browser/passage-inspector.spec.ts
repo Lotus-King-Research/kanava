@@ -46,7 +46,8 @@ test('the inspector shows only the selected passage: header, tabs with counts, a
   await expect(tab(page, 'Review')).toHaveAttribute('aria-selected', 'true'); await expect(tab(page, 'Review')).toHaveText('Review1');
   await expect(tab(page, 'Words')).toHaveText('Words'); await expect(tab(page, 'History')).toHaveText('History1');
   await expect(inspector(page).locator('.inspector-footer')).toContainText('Mark Ready · acknowledge 1 finding');
-  await expect(inspector(page).locator('.inspector-footer .shortcut')).toHaveText('Ctrl/⌘ Alt ↵');
+  // The footer shows Ready's chord as the platform writes it, from the command registry.
+  await expect(inspector(page).locator('.inspector-footer .shortcut')).toHaveText(/^(⌘⌥↵|Ctrl\+Alt\+↵)$/);
   // The arrows move the inspector, and the active passage, to the next passage.
   await inspector(page).getByRole('button', {name: 'Next passage', exact: true}).click();
   await expect(title(page)).toHaveText('Passage 10'); await expect(row(page, 10)).toHaveClass(/active/); await expect(tab(page, 'Review')).toHaveText('Review');

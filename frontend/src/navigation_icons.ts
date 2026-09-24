@@ -38,6 +38,7 @@ export const paths = {
   up: ['m6 15 6-6 6 6'],
   down: ['m6 9 6 6 6-6'],
   pin: ['M9 3h6M10 3v6l-3 4h10l-3-4V3M12 13v8'],
+  command: ['M9 9h6v6H9zM9 9V6.5A2.5 2.5 0 1 0 6.5 9H9ZM15 9h2.5A2.5 2.5 0 1 0 15 6.5V9ZM15 15v2.5a2.5 2.5 0 1 0 2.5-2.5H15ZM9 15H6.5A2.5 2.5 0 1 0 9 17.5V15Z'],
 } as const;
 export type NavigationIcon = keyof typeof paths;
 export function setIcon(control: HTMLElement, name: NavigationIcon) {

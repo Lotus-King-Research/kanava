@@ -8,10 +8,11 @@ test('two chrome rows replace the sidebar; toolbar actions are icons and pair st
   await expect(page.locator('.library,.masthead,.project-heading,.wordmark')).toHaveCount(0);
   await expect(page.locator('.app-bar')).toHaveCount(1);await expect(page.locator('.editor-toolbar')).toHaveCount(1);
   await expect(page.locator('.text-scroll>.reading-toolbar')).toHaveCount(0);
-  for(const name of ['Undo','Redo','Bold','Italic','Link','Reader','Research','Notes','Previous unresolved','Next unresolved','Search entire project','Add edition','Original source','Navigate passages']){
+  // Formatting is offered over a selection, filters are in the find bar and the rest is in the command palette (stage 4).
+  for(const name of ['Find in text','Undo','Redo','Reader','Research','Notes','Previous unresolved','Next unresolved','Navigate passages']){
     const control=page.getByRole('button',{name,exact:true});await expect(control).toBeVisible();await expect(control.locator('svg')).toHaveCount(1);expect(await control.innerText()).toBe('');
   }
-  await expect(page.locator('.editor-toolbar select')).toHaveCount(3);
+  await expect(page.locator('.editor-toolbar select')).toHaveCount(1);
   await expect(page.locator('.editor-toolbar .style-action')).toHaveCount(0);
   const pair=page.locator('.pair-row[data-segment="2"]');await pair.hover();await expect(pair.getByRole('button',{name:'Passage style',exact:true})).toBeVisible();
   expect(await pair.locator('.pair-tools').evaluate(node=>node.lastElementChild?.getAttribute('aria-haspopup'))).toBe('menu');
@@ -59,7 +60,8 @@ test('formatting icons preserve the exact target selection and never style Tibet
   await page.getByRole('button',{name:'Undo',exact:true}).click();await expect(target.locator('b,strong')).toHaveCount(0);
   await page.getByRole('button',{name:'Redo',exact:true}).click();await expect(target.locator('b,strong')).toHaveText('Tibetan');
   await page.locator('.pair-row[data-segment="1"] .source-text').evaluate(node=>{getSelection()!.selectAllChildren(node);document.dispatchEvent(new Event('selectionchange'));});
-  await expect(bold).toBeDisabled();
+  // The Tibetan is never formatted: the bubble goes away.
+  await expect(bold).toBeHidden();
 });
 
 test('keyboard reader toggle retains focus and narrow chrome stays one accessible row',async({page})=>{

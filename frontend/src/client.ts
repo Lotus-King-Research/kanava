@@ -29,9 +29,26 @@ export function field(label: string, control: HTMLElement, hint?: string) {
 }
 export function input(value = '', placeholder = '') { const node = el('input'); node.value = value; node.placeholder = placeholder; return node; }
 export function select(options: {label: string; value: string}[], value: string) { const node = el('select'); for (const option of options) { const child = el('option', '', option.label); child.value = option.value; node.append(child); } node.value = value; return node; }
+const fields = 'input:not([type=hidden]):not([type=file]):not([disabled]), select:not([disabled]), textarea:not([disabled]), [contenteditable="true"]';
+const shown = (node: Element) => node.checkVisibility();
 export function dialog(title: string, wide = false) {
   const node = el('dialog', wide ? 'modal wide' : 'modal'); const origin = document.activeElement as HTMLElement | null;
-  const top = el('header', 'modal-header'); const heading = el('h2', '', title); heading.id = 'dialog-' + crypto.randomUUID(); node.setAttribute('aria-labelledby', heading.id); top.append(heading, iconButton('close', 'Close', () => node.close())); node.append(top);
+  const top = el('header', 'modal-header'); const heading = el('h2', '', title); heading.id = 'dialog-' + crypto.randomUUID(); heading.tabIndex = -1; node.setAttribute('aria-labelledby', heading.id);
+  const close = iconButton('close', 'Close', () => node.close()); close.classList.add('modal-close'); top.append(heading); node.append(top, close);
   node.addEventListener('click', event => { if (event.target === node) { const r = node.getBoundingClientRect(); if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) node.close(); } });
-  node.addEventListener('close', () => { node.remove(); origin?.focus(); }); document.body.append(node); node.showModal(); return node;
+  // The caller adds the dialog's content after this returns (#3). Once it has, and as more arrives in the first
+  // moments, [autofocus] or the first field takes focus (the heading when there is none), and Close stays last.
+  const last = () => { if (node.lastElementChild !== close && document.activeElement !== close) node.append(close); };
+  const settle = () => {
+    if (!node.open) return;
+    last(); const active = document.activeElement;
+    if (active && active !== close && active !== heading && active !== node && node.contains(active)) { focusing.disconnect(); return; }
+    const target = [...node.querySelectorAll<HTMLElement>('[autofocus]')].find(shown) ?? [...node.querySelectorAll<HTMLElement>(fields)].find(shown) ?? heading;
+    if (target !== active) target.focus({preventScroll: true});
+    if (target !== heading) focusing.disconnect();
+  };
+  const order = new MutationObserver(last), focusing = new MutationObserver(settle);
+  order.observe(node, {childList: true}); focusing.observe(node, {childList: true, subtree: true}); window.setTimeout(() => focusing.disconnect(), 1500);
+  for (const type of ['keydown', 'pointerdown']) node.addEventListener(type, () => focusing.disconnect(), {once: true});
+  node.addEventListener('close', () => { order.disconnect(); focusing.disconnect(); node.remove(); origin?.focus(); }); document.body.append(node); node.showModal(); queueMicrotask(settle); return node;
 }

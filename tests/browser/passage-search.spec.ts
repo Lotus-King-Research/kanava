@@ -12,7 +12,12 @@ async function open(page: Page) {
   return {p, eid, other: p.editions.find((e: any) => e.translation_edition_id !== eid).translation_edition_id};
 }
 async function rows(page: Page) {return page.locator('.editing-unit').evaluateAll(nodes => nodes.map(n => Number((n as HTMLElement).dataset.segment)));}
-async function filter(page: Page, value: string) {await page.getByLabel('Passage filter', {exact: true}).selectOption(value);}
+/** The find bar (⌘F) holds the words, where to look and which passages to show. */
+const find = (page: Page) => page.getByRole('region', {name: 'Find', exact: true});
+async function openFind(page: Page) {if (!await find(page).isVisible()) await page.getByRole('button', {name: 'Find in text', exact: true}).click(); await expect(find(page)).toBeVisible();}
+async function filter(page: Page, value: string) {await openFind(page); await find(page).getByRole('radiogroup', {name: 'Show', exact: true}).locator(`[data-value="${value}"]`).click();}
+async function scope(page: Page, value: string) {await openFind(page); await find(page).getByRole('radiogroup', {name: 'Search in', exact: true}).locator(`[data-value="${value}"]`).click();}
+async function words(page: Page, value: string) {await openFind(page); const field = find(page).getByRole('searchbox', {name: 'Find in text', exact: true}); await field.fill(value); await field.press('Enter');}
 
 test('Ready and unresolved filters follow source order and keep edition readiness independent', async ({page}) => {
   const {other} = await open(page); await filter(page, 'ready'); await expect.poll(() => rows(page)).toEqual([2, 4]);
@@ -35,13 +40,13 @@ test('annotation search is literal, preserves source identity, and survives relo
   expect((await page.request.put(`/api/projects/${p.project.project_id}/annotations/fixture-${eid}`, {headers, data: {
     operation_id: crypto.randomUUID(), expected_revision: 0, annotation: {type: 'research', body: '[.*] An exact research note.',
       text_version_id: p.source_edition.active_text_version_id, translation_edition_id: eid, segment_id: 3}}})).ok()).toBeTruthy();
-  await page.getByLabel('Search scope', {exact: true}).selectOption('annotations');
-  await page.getByLabel('Search text', {exact: true}).fill('[.*]'); await page.getByLabel('Search text', {exact: true}).press('Tab');
+  await scope(page, 'annotations'); await words(page, '[.*]');
   await expect.poll(() => rows(page)).toEqual([3]);
-  await page.reload(); await expect(page.getByLabel('Search text', {exact: true})).toHaveValue('[.*]');
-  await expect(page.getByLabel('Search scope', {exact: true})).toHaveValue('annotations'); await expect.poll(() => rows(page)).toEqual([3]);
-  await page.getByLabel('Search scope', {exact: true}).selectOption('target'); await expect(page.getByText('No matching passages.', {exact: true})).toBeVisible();
-  await page.getByLabel('Search text', {exact: true}).fill('Tibetan'); await page.getByLabel('Search text', {exact: true}).press('Tab');
+  // A reload keeps the find, so the bar is open with its words and scope.
+  await page.reload(); await expect(find(page).getByRole('searchbox', {name: 'Find in text', exact: true})).toHaveValue('[.*]');
+  await expect(find(page).locator('[data-value="annotations"]')).toHaveAttribute('aria-checked', 'true'); await expect.poll(() => rows(page)).toEqual([3]);
+  await scope(page, 'target'); await expect(page.getByText('No passage contains “[.*]”.', {exact: true})).toBeVisible();
+  await words(page, 'Tibetan');
   await expect.poll(() => rows(page)).toEqual([1, 2, 3, 4]);
 });
 

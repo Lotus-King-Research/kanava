@@ -87,9 +87,14 @@ test('views, panes and popovers use one type scale and the 4 px grid',async({pag
 
 test('dialogs use one type scale and the 4 px grid',async({page})=>{
   test.setTimeout(120000);const seen=new Map<string,number[]>();await open(page);
-  for(const name of ['Library','Manage','Workspace','New translation','Publish','Search entire project','Add edition'])
+  for(const name of ['Library','Manage','Workspace','New translation','Publish'])
     {await dialogOf(page,()=>page.getByRole('button',{name,exact:true}).first().click());await audit(page,name,seen);await dismiss(page);}
-  await dialogOf(page,()=>page.locator('.editor-actions .icon-control[data-action=source]').click());await audit(page,'source editions',seen);await dismiss(page);
+  // Everything else is in the command palette, which is itself a dialog, as is the switcher.
+  const command=async(name:string)=>{await page.keyboard.press('ControlOrMeta+k');await page.keyboard.type(name);await expect(page.getByRole('dialog',{name:'Command palette'}).getByRole('option').first()).toContainText(name);await page.keyboard.press('Enter');};
+  for(const name of ['Search entire project','Add edition','Source editions'])
+    {await dialogOf(page,()=>command(name));await audit(page,name,seen);await dismiss(page);}
+  await dialogOf(page,()=>page.keyboard.press('ControlOrMeta+k'));await audit(page,'palette',seen);await dismiss(page);
+  await dialogOf(page,async()=>{await page.keyboard.press('ControlOrMeta+p');await page.keyboard.type('1');await expect(page.getByRole('dialog',{name:'Go to'}).getByRole('option').first()).toBeVisible();});await audit(page,'switcher',seen);await dismiss(page);
   await dialogOf(page,()=>menuCommand(page,'Keyboard shortcuts'));await audit(page,'shortcuts',seen);await dismiss(page);
   expect(new Set([...seen.values()].flat()).size).toBeLessThanOrEqual(6);
 });
@@ -137,10 +142,12 @@ test('density and interface text size reach every control at their extremes',asy
 });
 
 test('focus rings sit on a field’s own border and one step outside buttons',async({page})=>{
-  await open(page);const search=page.getByRole('searchbox',{name:'Search text',exact:true});await search.focus();
+  await open(page);await page.keyboard.press('ControlOrMeta+f');const search=page.getByRole('searchbox',{name:'Find in text',exact:true});await expect(search).toBeFocused();
   await expect(search).toHaveCSS('outline-offset','-1px');await expect(search).toHaveCSS('outline-style','solid');
-  await page.keyboard.press('Tab');await page.keyboard.press('Tab');await page.keyboard.press('Tab');await page.keyboard.press('Tab');
-  const focused=page.locator(':focus');await expect(focused).toHaveAttribute('aria-label','Add edition');await expect(focused).toHaveCSS('outline-offset','2px');
+  // Back from the find bar to the toolbar's last button, and forward to a chip.
+  await page.keyboard.press('Shift+Tab');
+  const focused=page.locator(':focus');await expect(focused).toHaveAttribute('aria-label','Navigate passages');await expect(focused).toHaveCSS('outline-offset','2px');
+  await page.keyboard.press('Tab');await page.keyboard.press('Tab');await expect(focused).toHaveAttribute('role','radio');await expect(focused).toHaveCSS('outline-offset','2px');
 });
 
 test('the pane kit gives the inspector and full-screen views one header, sections and disclosure',async({page})=>{

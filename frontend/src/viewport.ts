@@ -1,4 +1,4 @@
-import {api, ApiError, button, el, field, input, notify, select} from './client';
+import {api, ApiError, button, el, field, input, notify, report, select} from './client';
 import {stackedPairs} from './breakpoints';
 import {stageLabels, stageOf} from './passage_state';
 import {renderText, textOffset, textPoint} from './text';
@@ -24,7 +24,7 @@ export function join(before: Item | undefined, item: Item): Join {
 export type ViewUnit = {row?: Row; segment_id: number; source_text: string; target_text: string | null; target_marks: Mark[]; phonetic_text: string | null; type: string; formatting: string; ready: boolean; draft_ref: string | null; diagnostics: {code: string; message: string}[]};
 type Note = {segment_id: number | null; anchor_status: string};
 export type ReadingPosition = {text_version_id: string; segment_id: number; side: Side; offset: number; inset: number; layout: Layout};
-type Index = {text_version_id: string; total: number; items: Item[]};
+type Index = {text_version_id: string; total: number; items: Item[]; counts?: Record<string, number>};
 const layouts: Record<Layout, string> = {target_source: 'Translation + Tibetan', target: 'Translation', target_phonetics: 'Translation + KVP', target_phonetics_source: 'Translation + KVP + Tibetan', source: 'Tibetan'};
 
 // Prefix sums retain measured heights without scanning 20,000 rows for every scroll event.
@@ -62,7 +62,12 @@ export class TextViewport {
   private fontsLoaded = () => this.reflow();
   constructor(private scroll: HTMLElement, private edition: Edition, private libraryId: string,
     private inspect: (id: number, pane: string) => Promise<void>, private edit: (position: ReadingPosition) => Promise<void>, private editor?: EditorAdapter, private refreshView?:()=>Promise<void>,private controls?:HTMLElement) {}
+  /** What to show when no passage matches the search or filter; the text's passage count is given. */
+  /** What to show when a find or filter leaves no passage: every passage's total, and the counts among passages that match the words. */
+  emptyState: ((total: number, counts: Record<string, number>) => HTMLElement) | null = null;
   get segmentId() { return this.position?.segment_id ?? this.index.items[0]?.segment_id ?? 1; }
+  /** Passages per state among those the search matches (the reading index's counts). */
+  get counts() { return this.index.counts ?? {}; }
   get count() { return this.index.items.length; }
   get total() { return this.index.total; }
   private get mode() { return this.editor ? 'editing' : 'reading'; }
@@ -88,14 +93,14 @@ export class TextViewport {
     const layout = select(Object.entries(layouts).map(([value, label]) => ({value, label})), this.layout);
     layout.onchange = () => { this.retained = this.capturePosition(); this.layout = layout.value as Layout; if (this.position) this.position.layout = this.layout; for (const node of this.mounted.values()) this.observer.unobserve(node); this.mounted.clear(); this.canvas.replaceChildren(); this.reflow(); this.changed(); };
     const outline = select([{value: '', label: 'Contents'}, ...index.items.filter(item => item.heading).map(item => ({value: String(item.segment_id), label: `${'· '.repeat(Math.max(0, Number(item.formatting[1]) - 1))}${item.heading}`}))], '');
-    outline.setAttribute('aria-label', this.editor ? 'Editor contents' : 'Reading contents'); outline.onchange = () => { if (outline.value) void this.jump(Number(outline.value)).then(()=>this.controls?.dispatchEvent(new Event('kanava:navigate'))); };
+    outline.setAttribute('aria-label', this.editor ? 'Editor contents' : 'Reading contents'); outline.onchange = () => { if (outline.value) void this.navigate(Number(outline.value)).catch(report); };
     const passage = input('1'); passage.type = 'number'; passage.min = '1'; passage.max = String(index.total); passage.setAttribute('aria-label', 'Go to passage');
-    const go = async () => {if(!Number.isInteger(passage.valueAsNumber)||!this.contains(passage.valueAsNumber)){notify('That passage is outside the current reading results.');return;}await this.jump(passage.valueAsNumber);this.controls?.dispatchEvent(new Event('kanava:navigate'));}; passage.addEventListener('keydown', event => { if (event.key === 'Enter') go(); });
+    const go = async () => {if(!Number.isInteger(passage.valueAsNumber)||!this.contains(passage.valueAsNumber)){notify('That passage is outside the current reading results.');return;}await this.navigate(passage.valueAsNumber);}; passage.addEventListener('keydown', event => { if (event.key === 'Enter') go(); });
     const jump = el('div', 'reading-jump'); jump.append(passage, button('Go', go, 'quiet'));
     this.status.setAttribute('role', 'status'); this.notice.setAttribute('role', 'status'); this.toolbar.append(this.editor ? el('span', 'eyebrow', this.editor?.label ?? 'Tibetan · ' + this.edition.name) : field('Reading layout', layout), outline, jump, button('Refresh text', async () => {this.controls?.dispatchEvent(new Event('kanava:navigate'));await this.refresh();}, 'quiet'), this.status);if(!this.controls)this.toolbar.append(this.notice);
     this.canvas.setAttribute('role', 'document'); this.canvas.setAttribute('aria-label', `${this.edition.name} · working text`);
     if (!index.items.length) {
-      this.canvas.append(el('p', 'muted', index.total ? 'No matching passages.' : 'The source is awaiting segmentation.'));
+      this.canvas.append(index.total ? this.emptyState?.(index.total, index.counts ?? {}) ?? el('p', 'muted', 'No matching passages.') : el('p', 'muted', 'The source is awaiting segmentation.'));
       if (this.editor && !index.total) { const source = await api<{version: {source_text: string}}>(`/sources/${index.text_version_id}`); if (!this.alive) return; const preview = el('div', 'source-preview'); preview.append(el('div', 'tibetan', source.version.source_text)); this.canvas.append(preview); }
       return;
     }
@@ -264,6 +269,11 @@ export class TextViewport {
     if (!this.ready || !this.alive) return;
     this.syncScroll(); const anchor = this.retained ?? this.position; this.retained = null;
     this.rhythm(); this.heights = new Heights(this.index.items.map(this.estimator())); this.measure(); if (anchor) { this.position = {...anchor, layout: this.layout}; this.place(this.position); } this.schedule();
+  }
+  /** A jump from the contents or the passage field: Back returns to where it left. */
+  private async navigate(id: number) {
+    const from = this.controls ?? this.toolbar; from.dispatchEvent(new Event('kanava:jumping', {bubbles: true}));
+    try { await this.jump(id); } finally { from.dispatchEvent(new Event('kanava:jumped', {bubbles: true})); this.controls?.dispatchEvent(new Event('kanava:navigate')); }
   }
   async jump(id: number, position?: ReadingPosition) {
     if (!Number.isInteger(id) || !this.indices.has(id)) { notify('That passage is outside the current reading results.'); return; }

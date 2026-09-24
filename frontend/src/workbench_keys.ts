@@ -1,53 +1,28 @@
-import {dialog, el, report} from './client';
-
-export interface WorkbenchCommands {
-  research: () => Promise<void>; alignment: () => Promise<void>;
-  appearance: () => Promise<void>; ready: () => Promise<void>; tools: () => Promise<void>;
-  unresolved: (direction: number) => Promise<void>;
-  mapping: (direction: number) => void;
-}
-const rows = [
-  ['Ctrl/⌘ + Alt + R', 'Open Words, with its AI commands, for the selection'],
-  ['Ctrl/⌘ + Alt + M', 'Open the active passage’s alignment in Words'],
-  ['Ctrl/⌘ + Alt + ,', 'Open appearance settings'],
-  ['Ctrl/⌘ + Alt + Enter', 'Mark the active passage Ready or reopen its review'],
-  ['← / → on the inspector’s tabs', 'Previous / next tab: Review, Words, Notes, History'],
-  ['← / → on the inspector’s edge', 'Widen / narrow the inspector; Shift for larger steps, Home / End for the limits'],
-  ['Esc', 'Close the inspector, or leave the Glossary or Guidelines view for the same place in the text'],
-  ['Ctrl/⌘ + Alt + P', 'Move to the active passage’s tools; ← / → between them, Esc back to the text'],
-  ['Space / Backspace', 'Split / join Tibetan words while editing word boundaries; Ctrl/⌘ + Enter saves, Esc closes'],
-  ['Ctrl/⌘ + Alt + ↑ / ↓', 'Previous / next unresolved passage'],
-  ['Ctrl/⌘ + Alt + ← / →', 'Previous / next relationship while Alignment is open'],
-  ['Ctrl/⌘ + Alt + Y / N', 'Accept / decline the focused suggestion card'],
-  ['Ctrl/⌘ + Z / Shift + Z', 'Undo / redo in the active editing surface'],
-  ['Ctrl/⌘ + B / I / K', 'Bold / italic / link in supported prose editors'],
-  ['Ctrl/⌘ + S', 'Flush durable drafts and appearance preferences'],
-  ['Enter / Shift + Enter', 'Next translation passage / insert a line break'],
+import {dialog, el} from './client';
+import {groups, mac, type Commands} from './commands';
+const mod = mac ? '⌘' : 'Ctrl+';
+/** Keys that belong to a surface rather than to a command. */
+const surfaces: [string, [string, string][]][] = [
+  ['Writing a translation', [
+    ['Enter / ⇧Enter', 'Next passage / a line break'], ['↑ / ↓ at the first or last line', 'Previous / next passage'],
+    [`${mod}Z / ${mod}⇧Z`, 'Undo / redo'], [`${mod}B / ${mod}I`, 'Bold / italic'], [`${mod}K with a selection`, 'Link'], ['Esc', 'Leave the text for passage level'],
+  ]],
+  ['Word boundaries (on the Tibetan line)', [['Space / Backspace', 'Split / join words'], [`${mod}↵`, 'Save'], ['Esc', 'Close']]],
+  ['Lists, tabs and chips', [['← / →', 'Previous / next tab, chip or tool'], ['↑ / ↓ in the palette or a result list', 'Previous / next item'], ['Esc', 'Close the dialog, view or inspector']]],
 ];
-export function keyboardHelp() {
-  const modal = dialog('Keyboard shortcuts');
-  modal.append(el('p', 'muted', 'Commands wait for composition to finish. Suggestion decisions require a focused card; Ready remains your explicit editorial action.'));
-  for (const [keys, description] of rows) {const item = el('p');item.append(el('strong', '', keys), document.createTextNode(` — ${description}`));modal.append(item);}
-}
 
-export function workbenchKey(event: KeyboardEvent, commands: WorkbenchCommands) {
-  if (event.defaultPrevented || event.isComposing || !(event.metaKey || event.ctrlKey) || !event.altKey) return false;
-  const target = event.target instanceof HTMLElement ? event.target : null, key = event.key.toLowerCase();
-  if (target?.closest('[data-policy-field], .phonetic-editing, .glossary-pane, .thread-pane, .version-inspector, .words-lookup, dialog') && key !== ',') return false;
-  const decisions: Record<string, string> = {y: 'Accept', n: 'Decline'};
-  if (key in decisions) {
-    const card = target?.closest('.suggestion');
-    const button = [...(card?.querySelectorAll('button') ?? [])].find(node => node.textContent === decisions[key]);
-    if (!button || button.disabled || button.closest('[hidden], [inert]')) return false;
-    event.preventDefault(); if (!event.repeat) button.click(); return true;
+/** Every command with its keys, from the same registry the palette lists. */
+export function keyboardHelp(commands: Commands) {
+  const modal = dialog('Keyboard shortcuts', true); modal.classList.add('shortcut-help');
+  modal.append(el('p', 'muted', `${mod}K lists every command. Shortcuts wait for composition to finish, and Ready is always your own decision.`));
+  const table = (title: string, rows: [string, string][]) => {
+    const section = el('section', 'shortcut-section'), list = el('dl', 'shortcut-list');
+    for (const [keys, description] of rows) list.append(el('dt', '', keys), el('dd', '', description));
+    section.append(el('h3', 'pane-section-label', title), list); modal.append(section);
+  };
+  for (const group of groups) {
+    const rows = commands.every().filter(command => command.group === group && commands.keysOf(command.id)).map(command => [commands.keysOf(command.id), command.title] as [string, string]);
+    if (rows.length) table(group, rows);
   }
-  const action = key === 'r' ? commands.research : key === 'm' ? commands.alignment : key === ',' ? commands.appearance : key === 'enter' ? commands.ready : key === 'p' ? commands.tools : null;
-  if (action) {event.preventDefault(); if (!event.repeat) void action().catch(report); return true;}
-  if (key === 'arrowup' || key === 'arrowdown') {
-    event.preventDefault(); void commands.unresolved(key === 'arrowdown' ? 1 : -1).catch(report); return true;
-  }
-  if (key === 'arrowleft' || key === 'arrowright') {
-    event.preventDefault(); commands.mapping(key === 'arrowright' ? 1 : -1); return true;
-  }
-  return false;
+  for (const [title, rows] of surfaces) table(title, rows);
 }

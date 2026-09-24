@@ -22,13 +22,18 @@ test('inline draft, local persistence, typography controls and exact source bran
   await expect(page.locator('.source-text').first()).toHaveCSS('font-size', '29px');
   await expect(page.locator('.source-text').first()).toHaveCSS('font-family', /Noto Serif Tibetan/);
   await page.screenshot({path: 'test-results/workbench-dark.png', fullPage: true});
-  await page.getByRole('button', {name: 'Original source', exact: true}).click();
+  // Source editions is a command; its palette entry names the source edition in use.
+  const sources = async (current: string, open = true) => {
+    await page.keyboard.press('ControlOrMeta+k'); await page.keyboard.type('Source editions');
+    await expect(page.getByRole('dialog', {name: 'Command palette'}).getByRole('option').first()).toContainText(current); await page.keyboard.press(open ? 'Enter' : 'Escape');
+  };
+  await sources('Original source');
   await page.getByRole('button', {name: 'Edit source', exact: true}).click();
   await page.getByRole('textbox', {name: 'Source draft passage 1', exact: true}).fill('བོད་ ཡིག་གསར།');
   await page.getByLabel('Editorial reason', {exact: true}).fill('Correct a transcription error');
   await page.getByRole('button', {name: 'Finish source edit', exact: true}).click();
   await page.getByRole('button', {name: 'Checkpoint source and translate', exact: true}).click();
-  await expect(page.getByRole('button', {name: 'Edited source', exact: true})).toBeVisible();
+  await expect(page.getByRole('button', {name: 'Find in text', exact: true})).toBeVisible(); await sources('Edited source', false);
   const projects = await (await page.request.get('/api/projects')).json();
   const project = projects.find((p: {title: string}) => p.title === 'Typography and editing fixture');
   const detail = await (await page.request.get(`/api/projects/${project.project_id}`)).json();
