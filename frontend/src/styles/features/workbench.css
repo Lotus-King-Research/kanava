@@ -16,7 +16,6 @@
   #app { display: flex; max-width: calc(var(--workspace-width) + var(--inspector-width)); height: 100dvh; margin: auto; }
   .workspace { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .text-scroll { flex: 1; overflow: auto; padding: var(--space-6) var(--space-6) var(--space-12); container: text / inline-size; scrollbar-color: var(--border) transparent; scrollbar-gutter: stable; }
-  .text-search { font-size: var(--text-sm); }
 
   /* Passage rows. */
   .segment-row { position: relative; display: grid; grid-template-columns: minmax(0, var(--source-width)) minmax(0, 1fr); gap: var(--gutter); padding: var(--row-padding) var(--row-padding) var(--row-padding) calc(var(--row-padding) * 2); margin-bottom: calc(var(--segment-spacing) * var(--paragraph-rhythm)); border: 1px solid transparent; border-radius: var(--radius-container); }
@@ -270,7 +269,7 @@
   @media (width < 900px) {
     .text-scroll { padding-inline: var(--space-2); }
     .publication-grid { grid-template-columns: minmax(var(--measure-field), 35%) minmax(0, 1fr); }
-    .publication-workspace.modal { padding: var(--space-2); }
+    .publication-workspace.modal { --modal-padding: var(--space-2); }
     .policy-conflict-values { grid-template-columns: 1fr; }
   }
 }

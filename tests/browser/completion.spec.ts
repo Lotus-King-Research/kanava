@@ -64,17 +64,18 @@ test('project search opens the exact repeated Unicode occurrence and project-lev
   const target = page.getByRole('textbox', {name: 'Translation passage 1', exact: true});
   await target.fill('😀 literal [.*] literal [.*]'); await target.press('Tab');
   await expect(page.locator('[data-segment="1"] .save-status')).toHaveAttribute('data-activity','saved');
-  await page.getByRole('button', {name: 'Search entire project', exact: true}).click();
-  const search = page.getByRole('dialog', {name: 'Search all project editions and notes'});
+  // Searching the whole project is ⌘⇧F (Ctrl+Shift+F), with the same scope chips as finding in the text.
+  await page.keyboard.press('ControlOrMeta+Shift+f');
+  const search = page.getByRole('dialog', {name: 'Search the whole project'});
   await search.getByLabel('Project search query', {exact: true}).fill('[.*]');
-  await search.getByLabel('Project search scope', {exact: true}).selectOption('target');
+  await search.getByRole('radiogroup', {name: 'Project search scope'}).getByRole('radio', {name: 'Translation', exact: true}).click();
   await search.getByRole('button', {name: 'Search entire project', exact: true}).click();
   await search.getByRole('button', {name: 'target match at 23 in passage 1', exact: true}).click();
   await expect.poll(() => page.evaluate(() => getSelection()?.toString())).toBe('[.*]');
   expect(await target.evaluate(node => {const selection = getSelection(); if (!selection?.rangeCount) return -1; const range = document.createRange(); range.selectNodeContents(node); range.setEnd(selection.anchorNode!, selection.anchorOffset); return Array.from(range.toString()).length;})).toBe(23);
   const noteId = crypto.randomUUID();
   await page.request.put(`/api/projects/${p.project.project_id}/annotations/${noteId}`, {headers: {'X-Kanava-Client': 'test'}, data: {operation_id: crypto.randomUUID(), expected_revision: 0, annotation: {type: 'research', body: 'Project-level unique marker'}}});
-  await page.getByRole('button', {name: 'Search entire project', exact: true}).click();
+  await page.keyboard.press('ControlOrMeta+Shift+f');
   await search.getByLabel('Project search query', {exact: true}).fill('unique marker');
   await search.getByRole('button', {name: 'Search entire project', exact: true}).click();
   await search.getByRole('button', {name: 'annotations match at 14', exact: true}).click();

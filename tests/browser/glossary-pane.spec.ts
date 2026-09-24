@@ -48,9 +48,9 @@ test('Padma collections are visible without pretending unavailable files are ins
   await menu.selectOption(id);await expect(pane(page).getByRole('button',{name:'Add word',exact:true})).toBeVisible();
 });
 
-test('icon tooltip appears only after more than one second and dismisses on activation',async({page})=>{
+test('icon tooltip appears after half a second and dismisses on activation',async({page})=>{
   await open(page);const info=page.getByRole('button',{name:'About Glossary',exact:true});await info.hover();
-  await page.waitForTimeout(850);await expect(page.getByRole('tooltip')).toBeHidden();
+  await page.waitForTimeout(300);await expect(page.getByRole('tooltip')).toBeHidden();
   await expect(page.getByRole('tooltip')).toHaveText('About Glossary');await expect(page.getByRole('tooltip')).toBeVisible();
   await info.click();await expect(page.getByRole('tooltip')).toBeHidden();
 });

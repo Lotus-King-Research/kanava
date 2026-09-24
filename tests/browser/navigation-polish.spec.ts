@@ -45,7 +45,9 @@ test('keyboard formatting uses the selected pair and preserves its exact Unicode
   await target.fill('A😀 Tibetan text.');await target.evaluate(node=>{
     getSelection()!.setBaseAndExtent(node.firstChild!,4,node.firstChild!,11);document.dispatchEvent(new Event('selectionchange'));
   });
-  const italic=page.getByRole('button',{name:'Italic',exact:true});await expect(italic).toBeEnabled();await italic.focus();await italic.press('Enter');
+  // The selection offers its formatting in the bubble; from the keyboard it is ⌘I (Ctrl+I), on the selection itself.
+  await expect(page.getByRole('toolbar',{name:'Formatting',exact:true})).toBeVisible();
+  await target.press('ControlOrMeta+i');
   await expect(target.locator('em,i')).toHaveText('Tibetan');await expect(page.locator('[data-segment="1"] .target-text em')).toHaveCount(0);
   await page.getByRole('button',{name:'Undo',exact:true}).click();await expect(target.locator('em,i')).toHaveCount(0);
   await expect(target).toHaveText('A😀 Tibetan text.');
