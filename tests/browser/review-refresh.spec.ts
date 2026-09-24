@@ -5,7 +5,7 @@ async function open(page: Page) {
   const project = await (await page.request.post('/__test/alignment/project', {headers})).json();
   await page.goto('/'); await chooseProject(page, new RegExp(project.project.title));
   const eid = await page.getByLabel('Translation edition', {exact: true}).inputValue();
-  await page.locator('[data-segment="1"]').getByRole('button', {name: 'Alignment', exact: true}).click();
+  await page.locator('[data-segment="1"]').hover();await page.locator('[data-segment="1"]').getByRole('button', {name: 'Alignment', exact: true}).click();
   return {eid, other: project.editions.find((e: any) => e.translation_edition_id !== eid).translation_edition_id};
 }
 async function review(page: Page, eid: string) {expect((await page.request.post(`/__test/review/${eid}/1`, {headers})).ok()).toBeTruthy();}
@@ -37,7 +37,7 @@ test('a late suggestion response cannot replace text in another edition', async 
   await page.getByLabel('Translation edition', {exact: true}).selectOption(other);
   await expect(page.locator('.suggestion')).toHaveCount(0);
   const target = page.getByRole('textbox', {name: 'Translation passage 1', exact: true}); await target.fill('Independent edition text.');
-  await expect(page.locator('[data-segment="1"] .save-status')).toContainText('Saved'); release();
+  await expect(page.locator('[data-segment="1"] .save-status')).toHaveAttribute('data-activity','saved'); release();
   await page.getByRole('button', {name: 'Processing', exact: true}).click();
   await expect(target).toHaveText('Independent edition text.');
   const origin = await (await page.request.get(`/api/editions/${eid}/segments/1`)).json();

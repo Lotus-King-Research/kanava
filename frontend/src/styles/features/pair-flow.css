@@ -1,50 +1,117 @@
-/* A text, presented in pairs. Utility controls live on a single quiet baseline. */
+/* A text, presented in pairs, and nothing else on the page: each passage's state sits in its
+   gutter, and its tools float above the first line only while it is hovered, focused or
+   active, so a row never gains a line to hold them. */
 @layer features {
+  /* Rhythm. The viewport sets data-join from each passage's neighbour; every step is on the
+     4 px grid (tokens.css). The gutter hangs on the first Tibetan line, --source-line high. */
   .continuous-editor .pair-row {
+    --row-before: var(--rhythm-paragraph);
+    --row-after: var(--rhythm-flush);
+    --source-line: calc(var(--bo-size) * var(--bo-leading));
+    isolation: isolate;
     column-gap: var(--gutter);
     row-gap: 0;
-    padding-block: calc(var(--row-padding) * .55) calc(var(--row-padding) * .45 + var(--segment-spacing) * var(--paragraph-rhythm));
-    border-color: transparent;
+    padding: var(--row-before) var(--passage-inset) var(--row-after) var(--passage-gutter);
+    border: 0;
     border-radius: 0;
     background: transparent;
-    transition: background-color var(--motion-base) var(--motion-curve);
   }
-  .continuous-editor .pair-row[data-kind=verse] { padding-bottom: calc(var(--row-padding) * .45 + var(--segment-spacing) * var(--verse-rhythm)); }
-  .continuous-editor .pair-row.active { border-color: transparent; background: var(--raised); }
-  .pair-row .segment-rail { top: calc(var(--row-padding) * .55 + var(--space-1)); }
-  .pair-row .segment-number { font-variant-numeric: tabular-nums; transition: color var(--motion-fast) var(--motion-curve); }
+  .continuous-editor .pair-row:is([data-join=first], [data-join=lead]) { --row-before: var(--rhythm-flush); }
+  .continuous-editor .pair-row[data-join=line] { --row-before: var(--rhythm-line); }
+  .continuous-editor .pair-row[data-join=break] { --row-before: var(--rhythm-break); }
+  .continuous-editor .pair-row[data-format^=h] {
+    --row-before: var(--rhythm-heading-before);
+    --row-after: var(--rhythm-heading-after);
+    --source-line: calc(round(var(--bo-size) * var(--passage-heading-ratio) * var(--heading-scale), 1px) * var(--heading-bo-leading));
+  }
   .pair-row .source-text { margin-bottom: 0; }
-  .pair-row .target-wrap { max-width: none; padding-top: var(--space-1); }
+  .pair-row .target-wrap { position: relative; max-width: none; padding-top: var(--space-1); }
   .pair-row .target-text { max-width: var(--target-width); margin-bottom: 0; transition: box-shadow var(--motion-base) var(--motion-curve); }
-  /* In a narrow column the tools wrap below the status instead of squeezing it into a column of characters. */
-  .continuous-editor .pair-row .row-actions { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--space-1) var(--space-3); min-height: var(--control-md); margin-top: var(--space-2); }
-  .pair-row .save-status { flex: 1 1 12em; min-width: 0; max-width: none; overflow-wrap: anywhere; }
-  .pair-tools { display: flex; flex: none; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: var(--space-1); max-width: 100%; margin-left: auto; }
 
-  /* Passage tools are icon controls (components.css); only the Ready check differs. */
+  /* The active passage: a band a little stronger than a raised surface, with an accent rule in the gutter. */
+  .continuous-editor .pair-row.active { background: transparent; }
+  .continuous-editor .pair-row.active::before {
+    content: '';
+    position: absolute;
+    inset: calc(var(--row-before) - var(--space-1)) 0 calc(var(--row-after) - var(--space-1)) 0;
+    z-index: var(--layer-beneath);
+    border-radius: var(--radius-control);
+    background: var(--band);
+    box-shadow: inset var(--indicator) 0 var(--accent-text);
+    pointer-events: none;
+  }
+
+  /* The gutter: number and state glyph centred on the first Tibetan line; findings, notes and a
+     style other than Paragraph below them. */
+  .pair-row .segment-rail {
+    --rail-line: calc(var(--text-xs) * var(--leading-ui));
+    position: absolute;
+    top: calc(var(--row-before) + (var(--source-line) - var(--rail-line)) / 2);
+    left: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    inline-size: calc(var(--passage-gutter) - var(--space-2));
+    color: var(--muted);
+    font-size: var(--text-xs);
+    line-height: var(--leading-ui);
+  }
+  .pair-row :is(.rail-line, .passage-marks) { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-1); }
+  .pair-row .passage-marks { flex-wrap: wrap; }
+  .pair-row :is(.segment-number, .passage-mark) { display: inline-flex; align-items: center; gap: var(--space-1); inline-size: auto; min-height: 0; padding: 0; border: 0; background: transparent; color: inherit; font-variant-numeric: tabular-nums; }
+  .pair-row :is(.segment-number, .passage-mark):hover { color: var(--foreground); background: transparent; }
+  .continuous-editor .pair-row.active .segment-number { color: var(--accent-text); }
+  .passage-glyph { display: inline-flex; flex: none; }
+  .passage-glyph svg { display: block; inline-size: var(--glyph); block-size: var(--glyph); }
+  .passage-state:is([data-shape=ready], [data-shape=alignment]), .passage-mark:is([data-mark=finding], [data-open=true]) { color: var(--accent-text); }
+  .style-tag { letter-spacing: var(--tracking-label); text-transform: uppercase; }
+
+  /* Tools: one floating cluster that ends on the text measure, just above the first line. */
+  .pair-row .row-actions {
+    position: absolute;
+    right: max(0%, 100% - var(--target-width));
+    bottom: calc(100% - var(--space-2));
+    display: flex;
+    align-items: center;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-control);
+    background: var(--overlay);
+    box-shadow: var(--shadow-popover);
+    font-size: var(--text-sm);
+    white-space: nowrap;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--motion-fast) var(--motion-curve);
+  }
+  /* Transparent rather than hidden: the tools stay in the accessibility tree for every passage,
+     but take no clicks until their passage is hovered, focused or active. */
+  .pair-row:is(:hover, :focus-within, .active) .row-actions { opacity: 1; pointer-events: auto; }
+  .pair-row .save-status { padding-inline: var(--space-2); color: var(--muted); }
+  .pair-row .save-status:empty { display: none; }
+  .pair-tools { display: flex; align-items: center; }
+  .pair-tools .icon-control { inline-size: var(--control-sm); block-size: var(--control-sm); min-height: var(--control-sm); }
+  .pair-tools .icon-control svg { inline-size: var(--icon-sm); block-size: var(--icon-sm); }
   .pair-tool { position: relative; margin: 0; }
   .pair-tool .tool-detail { transition: opacity var(--motion-fast) var(--motion-curve); }
   .pair-tool[data-tool=ready][aria-pressed=false] .tool-detail { opacity: .38; }
   .pair-tool[data-tool=ready][aria-pressed=true] .tool-detail { opacity: 1; }
   .pair-tool[aria-busy=true] { opacity: .55; }
+  .style-menu { inline-size: max-content; min-inline-size: 11rem; }
 
   .pair-disclosure { grid-column: 1 / -1; min-width: 0; overflow: hidden; overflow-anchor: none; }
   .pair-disclosure-content { display: flow-root; min-width: 0; }
-  .pair-disclosure .word-boundary-editor { margin: var(--space-3) 0 0; padding: var(--space-4) 0 var(--space-1); border-top: 1px solid var(--hairline); }
-  .pair-disclosure .word-boundary-editor > p { max-width: var(--measure-prose); line-height: var(--leading-prose); }
-  .pair-disclosure .word-boundary-editor > .field { max-width: var(--measure-dialog); }
-  .pair-disclosure .source-word-preview { margin-block: var(--space-4); }
-  .pair-disclosure .word-boundary-editor .panel-actions { gap: var(--space-2); margin-bottom: var(--space-2); }
-  .pair-disclosure .word-boundary-editor > .muted:empty { display: none; }
 
   /* The fixed-width pane is revealed by a moving outer track, never by scaling text. */
   .inspector-shell { position: relative; display: flex; flex: none; width: 0; min-width: 0; height: 100%; overflow: clip; }
   .inspector-shell > .inspector { position: relative; inset: auto; height: 100%; }
 
+  /* A narrow text area stacks each pair, which then needs more room around it than within it;
+     its tools float above the Tibetan. */
   @container text (width < 60rem) {
-    .continuous-editor .pair-row { gap: var(--pair-spacing); padding-left: calc(var(--row-padding) * 1.5); }
-    .pair-row .segment-rail { width: calc(var(--row-padding) * 1.1); }
-    .pair-row .target-wrap { padding-top: 0; }
+    .continuous-editor .pair-row { gap: var(--pair-spacing); }
+    .continuous-editor .pair-row:is([data-join=line], [data-join=paragraph]) { --row-before: var(--rhythm-stacked); }
+    .pair-row .target-wrap { position: static; padding-top: 0; }
+    .pair-row .row-actions { right: var(--passage-inset); bottom: calc(100% - var(--row-before) - var(--space-2)); }
     .pair-row .pair-disclosure { width: 100%; }
   }
 

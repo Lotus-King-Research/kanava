@@ -67,14 +67,14 @@ test('views, panes and popovers use one type scale and the 4 px grid',async({pag
   test.setTimeout(120000);const seen=new Map<string,number[]>();
   await page.goto('/');await expect(page.getByRole('searchbox',{name:'Search projects',exact:true})).toBeVisible();await audit(page,'library',seen);
   await open(page);await audit(page,'editor',seen);
-  await pane(page,'alignment',()=>page.locator('.pair-row[data-segment="1"] .alignment-action').click());await audit(page,'alignment',seen);
+  await pane(page,'alignment',async()=>{await page.locator('.pair-row[data-segment="1"]').hover();await page.locator('.pair-row[data-segment="1"] .alignment-action').click();});await audit(page,'alignment',seen);
   await pane(page,'research',()=>page.getByRole('button',{name:'Research',exact:true}).click());await audit(page,'research',seen);
   await pane(page,'notes',()=>page.getByRole('button',{name:'Notes',exact:true}).click());await audit(page,'notes',seen);
   for(const [panel,name] of [['glossary','Glossary'],['guidelines','Guidelines'],['appearance','Appearance'],['processing','Processing']])
     {await pane(page,panel,()=>page.locator('.app-bar').getByRole('button',{name,exact:true}).click());await audit(page,panel,seen);}
   for(const [panel,name] of [['dictionaries','Dictionaries'],['backups','Backups']]){await pane(page,panel,()=>menuCommand(page,name));await audit(page,panel,seen);}
   await page.locator('.inspector').getByRole('button',{name:'Close',exact:true}).click();await settle(page);
-  await page.locator('.pair-row[data-segment="1"] .version-action').click();await expect(page.locator('.version-entry').first()).toBeVisible();await settle(page);await audit(page,'versions',seen);
+  await page.locator('.pair-row[data-segment="1"]').hover();await page.locator('.pair-row[data-segment="1"] .version-action').click();await expect(page.locator('.version-entry').first()).toBeVisible();await settle(page);await audit(page,'versions',seen);
   await page.getByRole('button',{name:'Close versions',exact:true}).click();await settle(page);
   await page.getByRole('button',{name:'Application menu',exact:true}).click();await expect(page.getByRole('menu',{name:'Application menu',exact:true})).toBeVisible();await settle(page);await audit(page,'menu',seen);await page.keyboard.press('Escape');
   await page.getByRole('button',{name:'Navigate passages',exact:true}).click();await expect(page.getByRole('dialog',{name:'Passage navigation',exact:true})).toBeVisible();await settle(page);await audit(page,'navigation',seen);await page.keyboard.press('Escape');
@@ -93,7 +93,7 @@ test('dialogs use one type scale and the 4 px grid',async({page})=>{
 
 test('the bar, toolbar and both pane headers share one chrome height, so their rules meet',async({page})=>{
   await open(page);
-  await page.locator('.pair-row[data-segment="1"] .version-action').click();await expect(page.locator('.version-entry').first()).toBeVisible();
+  await page.locator('.pair-row[data-segment="1"]').hover();await page.locator('.pair-row[data-segment="1"] .version-action').click();await expect(page.locator('.version-entry').first()).toBeVisible();
   await pane(page,'notes',()=>page.getByRole('button',{name:'Notes',exact:true}).click());
   const rules=await page.evaluate(()=>{
     const found:{y:number;name:string}[]=[];
@@ -139,7 +139,7 @@ test('focus rings sit on a field’s own border and one step outside buttons',as
 });
 
 test('the pane kit gives panes one header, sections and disclosure',async({page})=>{
-  await open(page);await page.locator('.pair-row[data-segment="1"] .version-action').click();
+  await open(page);await page.locator('.pair-row[data-segment="1"]').hover();await page.locator('.pair-row[data-segment="1"] .version-action').click();
   const versions=page.locator('.version-inspector');await expect(versions.locator('.pane-header .pane-title')).toHaveText('Versions');
   await expect(versions.locator('.pane-header .pane-context')).toContainText('Passage 01');await expect(versions.locator('.pane-section.version-entry').first()).toBeVisible();
   const time=versions.locator('.version-entry time').first();await expect(time).toHaveText(/^\d{1,2}:\d{2}( [AP]M)?$/);await expect(time).toHaveAttribute('title',/\d{4}/);await expect(time).toHaveAttribute('datetime',/T.*Z$/);

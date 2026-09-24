@@ -1,5 +1,6 @@
 import {api, ApiError, clientId, operation, report} from './client';
 import {capture, extractMarks, insertPlainText, readText, renderText, restoreSelection, type TextSelection} from './text';
+import type {PassageStatus} from './passage_state';
 import type {Alignment, Draft, Mark, Pair, Row} from './types';
 
 interface EditState { text: string; marks: Mark[]; alignment: Alignment[] | null; source: string | null; selection: TextSelection | null }
@@ -34,7 +35,7 @@ export class DraftSession {
   private timer?: number; private flight: Promise<void> | null = null; private generation = 0; private attempt?:SaveAttempt;
   private stable: EditState; private before: EditState | null = null; private inputKind = ''; private action: 'edit' | 'undo' | 'redo' = 'edit';
   private compositionDone: (() => void)[] = []; private history: History;
-  constructor(public editionId: string, public row: Row, public node: HTMLElement, private status: HTMLElement, private onSaved: (draft: Draft) => void, private library = '') {
+  constructor(public editionId: string, public row: Row, public node: HTMLElement, readonly status: PassageStatus, private onSaved: (draft: Draft) => void, private library = '') {
     this.draft = row.draft; this.head = row.head; this.sequence = row.draft?.sequence ?? 0; this.revision = row.head?.revision ?? 0;
     renderText(node, row.draft?.text ?? row.head?.target_text ?? '', row.draft?.marks ?? row.marks ?? []);
     this.stable = {text: readText(node), marks: extractMarks(node), alignment: structuredClone(row.draft ? row.draft.alignment : row.head?.alignment ?? null), source: row.draft?.source_token_snapshot_id ?? row.head?.source_token_snapshot_id ?? null, selection: null};
@@ -72,7 +73,7 @@ export class DraftSession {
     const before = this.before ?? this.stable; const after = this.snapshot();
     if (!retainMapping && after.text !== this.stable.text) after.alignment = null;
     if (record) {this.action='edit';this.remember(before, after, this.inputKind);} this.before = null; this.inputKind = ''; this.stable = after;
-    this.dirty = true; this.generation++; this.failed = false; this.status.textContent = 'Saving…';
+    this.dirty = true; this.generation++; this.failed = false; this.status.set({activity: 'saving'});
     void this.journal().catch(report); clearTimeout(this.timer); this.timer = window.setTimeout(() => void this.flush().catch(report), 500);
   }
   private journal() { return persist({key: this.journalKey, client:clientId, library:this.library, attempt:this.attempt?structuredClone(this.attempt):undefined, editionId: this.editionId, segmentId: this.row.segment.segment_id, text: this.stable.text, marks: this.stable.marks, alignment: this.stable.alignment, source: this.stable.source, sequence: this.sequence, baseRevision: this.revision, savedAt: Date.now()}); }
@@ -113,7 +114,7 @@ export class DraftSession {
           for (const change of [...this.history.undo,...this.history.redo]) for (const side of ['before','after'] as const) if (content(change[side]) === signature) change[side].source = draft.source_token_snapshot_id;
           if (this.stable.source === null) this.stable.source = draft.source_token_snapshot_id;
         }
-        if (generation === this.generation) { this.dirty = false; this.action = 'edit'; await persist(this.journalKey); if (generation === this.generation) this.status.textContent = draft.alignment_valid ? 'Saved · alignment checked' : 'Saved · alignment needs review'; }
+        if (generation === this.generation) { this.dirty = false; this.action = 'edit'; await persist(this.journalKey); if (generation === this.generation) this.status.set({activity: 'saved', stage: 'draft', aligned: draft.alignment_valid}); }
         else await this.journal();
         this.onSaved(draft);
       } catch (error) {
@@ -121,7 +122,7 @@ export class DraftSession {
         // keep its operation identity and original payload for reconciliation.
         if(error instanceof ApiError && error.status>=400 && error.status<500)this.attempt=undefined;
         this.conflicted = error instanceof ApiError && error.code === 'DRAFT_CONFLICT'; this.failed = !this.conflicted;
-        this.status.textContent = this.conflicted ? 'Save conflict · local copy retained' : 'Save failed · local copy retained';
+        this.status.set({activity: this.conflicted ? 'conflict' : 'failed'});
         await this.journal().catch(report);
         this.node.dispatchEvent(new Event('kanava:save-conflict')); throw error;
       } finally { this.flight = null; }
@@ -135,21 +136,21 @@ export class DraftSession {
     this.rebase(row); this.row.head = row.head; this.row.draft = row.draft;
     renderText(this.node, row.draft?.text ?? row.head?.target_text ?? '', row.draft?.marks ?? row.marks ?? []);
     this.stable = {...this.snapshot(), alignment: structuredClone(row.draft ? row.draft.alignment : row.head?.alignment ?? null), source: row.draft?.source_token_snapshot_id ?? row.head?.source_token_snapshot_id ?? null};
-    this.history.undo = []; this.history.redo = []; this.status.textContent = row.draft ? 'Saved · draft' : 'Translated · awaiting review';
+    this.history.undo = []; this.history.redo = []; this.status.set({activity: '', stage: row.draft ? 'draft' : row.head ? 'translated' : 'untranslated', aligned: row.draft?.alignment_valid ?? true});
   }
   review(ready: boolean) {
     if (this.dirty || this.composing || this.conflicted || this.failed) return;
-    if (ready) this.status.textContent = 'Ready · reviewed by you';
-    else if (this.status.textContent?.startsWith('Ready')) this.status.textContent = this.draft ? 'Saved · review required' : 'Translated · awaiting review';
+    if (ready) this.status.set({stage: 'ready'});
+    else if (this.status.stage === 'ready') this.status.set({stage: this.draft ? 'draft' : this.head ? 'translated' : 'untranslated'});
   }
   rebase(state: Row) { this.attempt=undefined;this.head = state.head; this.revision = state.head?.revision ?? 0; this.draft = state.draft; this.sequence = state.draft?.sequence ?? 0; this.conflicted = false; }
   replace(draft: Draft, head?: Pair) {
-    if (this.dirty || this.composing || this.conflicted) { this.conflicted = true; this.status.textContent = 'Incoming edit · local copy retained'; this.node.dispatchEvent(new Event('kanava:save-conflict')); return false; }
+    if (this.dirty || this.composing || this.conflicted) { this.conflicted = true; this.status.set({activity: 'incoming'}); this.node.dispatchEvent(new Event('kanava:save-conflict')); return false; }
     const before = this.snapshot();
     if (head) { this.head = head; this.revision = head.revision; }
     this.draft = draft; this.sequence = draft.sequence; this.dirty = false; this.conflicted = false;
     renderText(this.node, draft.text, draft.marks); this.stable = {...this.snapshot(), alignment: structuredClone(draft.alignment), source: draft.source_token_snapshot_id};
-    this.remember(before, this.stable, 'applied edit'); this.status.textContent = draft.alignment_valid ? 'Saved · alignment checked' : 'Saved · alignment needs review';
+    this.remember(before, this.stable, 'applied edit'); this.status.set({activity: 'saved', stage: 'draft', aligned: draft.alignment_valid});
     this.row.draft = draft; if (head) this.row.head = head; return true;
   }
   dispose() { clearTimeout(this.timer); }

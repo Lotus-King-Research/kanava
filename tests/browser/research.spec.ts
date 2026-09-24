@@ -74,7 +74,7 @@ test('research suggestions show exact before and after, accept once, and survive
   const passage=page.getByRole('textbox',{name:'Translation passage 2',exact:true});
   await passage.press(process.platform==='darwin'?'Meta+z':'Control+z');await expect(passage).toHaveText('Tibetan text.');
   await passage.press(process.platform==='darwin'?'Meta+Shift+z':'Control+Shift+z');await expect(passage).toHaveText('Tibetan writing.');
-  await expect(page.locator('[data-segment="2"] .save-status')).toContainText('Saved');
+  await expect(page.locator('[data-segment="2"] .save-status')).toHaveAttribute('data-activity','saved');
   await page.reload();
   await page.getByRole('combobox', {name: 'Translation edition'}).selectOption(edition.translation_edition_id);
   await expect(page.getByRole('textbox', {name: 'Translation passage 2', exact: true})).toHaveText('Tibetan writing.');

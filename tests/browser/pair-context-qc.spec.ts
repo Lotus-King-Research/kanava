@@ -10,7 +10,7 @@ test('QC an uncertain pair autosave replays exactly once and preserves later typ
   await page.route(`**/editions/${eid}/segments/1/draft`,async route=>{if(route.request().method()!=='PUT')return route.continue();operations.push(route.request().postDataJSON().operation_id);const response=await route.fetch();if(first){first=false;arrived();await held;await route.abort();}else await route.fulfill({response});});
   await text.fill('First durable checkpoint.');await sent;await text.fill('Later exact é བོད་ wording.');release();
   await expect(row(page).locator('.save-status')).toContainText('Save failed');await row(page).getByRole('button',{name:'Retry save',exact:true}).click();
-  await expect(row(page).locator('.save-status')).toContainText('Saved');await expect(text).toHaveText('Later exact é བོད་ wording.');
+  await expect(row(page).locator('.save-status')).toHaveAttribute('data-activity','saved');await expect(text).toHaveText('Later exact é བོད་ wording.');
   const versions=await(await page.request.get(`/api/editions/${eid}/segments/1/versions`)).json();expect(versions.total).toBe(3);expect(versions.items.map((v:any)=>v.text)).toEqual(['Later exact é བོད་ wording.','First durable checkpoint.','Tibetan text.']);
   expect(operations).toHaveLength(3);expect(operations[0]).toBe(operations[1]);expect(operations[2]).not.toBe(operations[0]);
 });
@@ -18,7 +18,7 @@ test('QC an uncertain pair autosave replays exactly once and preserves later typ
 test('QC switching projects dismisses the old context panes without losing note drafts',async({page})=>{
   const first=await setup(page),second=await(await page.request.post('/__test/alignment/project',{headers})).json();
   await page.getByRole('button',{name:'Notes',exact:true}).click();const composer=page.getByRole('textbox',{name:'Write an annotation',exact:true});await composer.fill('Draft belonging only to the first project.');
-  await row(page).getByRole('button',{name:'Versions',exact:true}).click();await expect(page.locator('.version-inspector')).toBeVisible();
+  await row(page).hover();await row(page).getByRole('button',{name:'Versions',exact:true}).click();await expect(page.locator('.version-inspector')).toBeVisible();
   await chooseProject(page,new RegExp(second.project.title));await expect(page.locator('.inspector')).toBeHidden();await expect(page.locator('.version-inspector')).toHaveCount(0);
   await page.getByRole('button',{name:'Notes',exact:true}).click();await expect(composer).toHaveValue('');
   await chooseProject(page,new RegExp(first.project.title));await page.getByRole('button',{name:'Notes',exact:true}).click();await expect(composer).toHaveValue('Draft belonging only to the first project.');
@@ -46,7 +46,7 @@ test('QC selecting read-only version text cannot format an earlier live translat
   await setup(page);const text=page.getByRole('textbox',{name:'Translation passage 1',exact:true});await text.focus();
   const selectText=async(selector:string)=>page.locator(selector).evaluate(node=>{const range=document.createRange();range.selectNodeContents(node);getSelection()!.removeAllRanges();getSelection()!.addRange(range);});
   await selectText('.pair-row[data-segment="1"] .target-text');await expect(page.getByRole('button',{name:'Bold',exact:true})).toBeEnabled();
-  await row(page).getByRole('button',{name:'Versions',exact:true}).click();await selectText('.version-entry:first-child .version-text');
+  await row(page).hover();await row(page).getByRole('button',{name:'Versions',exact:true}).click();await selectText('.version-entry:first-child .version-text');
   await expect(page.getByRole('button',{name:'Bold',exact:true})).toBeDisabled();await expect(page.getByRole('button',{name:'Italic',exact:true})).toBeDisabled();await expect(page.getByRole('button',{name:'Link',exact:true})).toBeDisabled();
   await expect(text).toHaveText('Tibetan text.');
 });
@@ -54,7 +54,7 @@ test('QC selecting read-only version text cannot format an earlier live translat
 test('QC a new comment does not destroy the original post selection',async({page})=>{
   const p=await setup(page),eid=await page.getByLabel('Translation edition',{exact:true}).inputValue(),pid=p.project.project_id;
   const create=async(body:string,parent_id:string|null)=>{const response=await page.request.post(`/api/projects/${pid}/threads`,{headers,data:{operation_id:crypto.randomUUID(),note_id:crypto.randomUUID(),edition_id:eid,segment_id:1,body,parent_id,assigned_to:'reviewer'}});expect(response.ok()).toBe(true);return response.json();};
-  const note=await create('Selected words stay readable.',null);await row(page).getByRole('button',{name:'Annotations',exact:true}).click();const card=page.locator(`[data-note="${note.annotation_id}"]`);
+  const note=await create('Selected words stay readable.',null);await row(page).hover();await row(page).getByRole('button',{name:'Annotations',exact:true}).click();const card=page.locator(`[data-note="${note.annotation_id}"]`);
   await card.locator('.thread-post-body .thread-prose').evaluate(node=>{const range=document.createRange();range.selectNodeContents(node);getSelection()!.removeAllRanges();getSelection()!.addRange(range);});
   await create('Incoming comment.',note.annotation_id);await expect(card.locator('.thread-comment-count')).toHaveText('1',{timeout:15000});
   expect(await page.evaluate(()=>getSelection()?.toString())).toBe('Selected words stay readable.');
@@ -67,7 +67,7 @@ test('QC an older same-pair response cannot replace a newer alignment context',a
   await row(page).getByRole('button',{name:'Inspect passage 1',exact:true}).click();await sent;
   const response=await page.request.put(`/api/editions/${eid}/segments/1/draft`,{headers,data:{client_id:'fixture',operation_id:crypto.randomUUID(),expected_sequence:0,expected_parent_revision:1,text:'Current wording.'}});expect(response.ok()).toBe(true);
   await page.getByRole('button',{name:'Reader',exact:true}).click();await page.getByRole('button',{name:'Editor',exact:true}).click();
-  await row(page).getByRole('button',{name:'Alignment',exact:true}).click();await expect(page.locator('.token-banks')).toContainText('Current');
+  await row(page).hover();await row(page).getByRole('button',{name:'Alignment',exact:true}).click();await expect(page.locator('.token-banks')).toContainText('Current');
   const delayed=page.waitForResponse(r=>r.url().endsWith(`/segments/1`));release();await delayed;await page.waitForTimeout(250);
   await expect(page.locator('.token-banks')).toContainText('Current');await expect(page.locator('.inspector-body')).not.toContainText('Local edits need a refreshed mapping.');
 });
@@ -78,8 +78,8 @@ test('QC simultaneous boundary and alignment loads retain both exact pair contex
   const first=new Promise<void>(r=>firstArrived=r),second=new Promise<void>(r=>secondArrived=r),one=new Promise<void>(r=>releaseFirst=r),two=new Promise<void>(r=>releaseSecond=r);
   await page.route(`**/editions/${eid}/segments/1`,async route=>{const n=++calls,response=await route.fetch();if(n===1){firstArrived();await one;}if(n===2){secondArrived();await two;}await route.fulfill({response});});
   try {
-    await row(page).getByRole('button',{name:'Word boundaries',exact:true}).click();await first;
-    await row(page).getByRole('button',{name:'Alignment',exact:true}).click();await second;
+    await row(page).hover();await row(page).getByRole('button',{name:'Word boundaries',exact:true}).click();await first;
+    await row(page).hover();await row(page).getByRole('button',{name:'Alignment',exact:true}).click();await second;
     const old=page.waitForResponse(r=>r.url().endsWith(`/editions/${eid}/segments/1`));releaseFirst();await old;await page.waitForTimeout(120);releaseSecond();
     await expect(row(page).locator('.word-boundary-editor')).toBeVisible();await expect(page.locator('.token-banks')).toContainText('Tibetan');
     await expect.poll(()=>row(page).locator('.pair-disclosure').evaluate(n=>Math.abs(n.getBoundingClientRect().height-n.firstElementChild!.getBoundingClientRect().height))).toBeLessThan(1);
@@ -90,7 +90,7 @@ test('QC simultaneous boundary and alignment loads retain both exact pair contex
 test('QC annotation presence is visibly indicated without an early or duplicate tooltip',async({page})=>{
   const p=await setup(page),eid=await page.getByLabel('Translation edition',{exact:true}).inputValue();
   const response=await page.request.post(`/api/projects/${p.project.project_id}/threads`,{headers,data:{operation_id:crypto.randomUUID(),note_id:crypto.randomUUID(),edition_id:eid,segment_id:1,body:'Visible unresolved annotation.',assigned_to:'reviewer'}});expect(response.ok()).toBe(true);
-  const icon=row(page).getByRole('button',{name:'Annotations',exact:true});await icon.click();await expect(icon).toHaveAttribute('data-has-notes','true');await icon.click();
+  const icon=row(page).getByRole('button',{name:'Annotations',exact:true});await row(page).hover();await icon.click();await expect(icon).toHaveAttribute('data-has-notes','true');await row(page).hover();await icon.click();
   await expect.poll(()=>icon.evaluate(n=>['::before','::after'].some(pseudo=>{const s=getComputedStyle(n,pseudo);return s.content==='""'&&s.display!=='none'&&Number(s.opacity)>0&&parseFloat(s.width)>=3&&parseFloat(s.height)>=3;}))).toBe(true);
-  await icon.hover();await page.waitForTimeout(600);await expect(page.getByRole('tooltip')).not.toBeVisible();await expect(page.getByRole('tooltip')).toContainText('1 thread, 1 open',{timeout:3000});
+  await row(page).hover();await icon.hover();await page.waitForTimeout(600);await expect(page.getByRole('tooltip')).not.toBeVisible();await expect(page.getByRole('tooltip')).toContainText('1 thread, 1 open',{timeout:3000});
 });

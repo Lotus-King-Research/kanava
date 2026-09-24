@@ -9,6 +9,30 @@ from .integrity import digest, json_bytes
 
 FILTERS = ('untranslated', 'draft', 'alignment', 'ai_findings', 'policy_updates', 'not_ready', 'ready')
 SCOPES = {'all', 'source', 'target', 'annotations'}
+# The latest AI review of one pair revision, for the passage filter and the editor's gutter.
+AI_REVIEW = """SELECT ar.content FROM events ev
+    JOIN artifacts ea ON ea.hash=ev.artifact_ref
+    JOIN records rr ON rr.id=json_extract(ea.content,'$.review_event_id')
+    JOIN artifacts ar ON ar.hash=rr.artifact_ref
+    WHERE ev.entity_id={revision} AND ev.kind='review.created'
+      AND json_extract(ar.content,'$.reviewer_kind')='ai'
+    ORDER BY ev.sequence DESC LIMIT 1"""
+
+
+def finding_count(issues, review):
+    """AI findings on a revision: its translation issues and the latest AI review's findings.
+    A review that did not pass without naming a finding still counts as one."""
+    if not review:
+        return issues
+    return issues + len(review['findings']) + int(review['outcome'] != 'pass' and not review['findings'])
+
+
+def ai_findings(db, head):
+    """The AI finding count for one head revision, as the passage filter counts it."""
+    if not head:
+        return 0
+    review = db.execute(AI_REVIEW.format(revision='?'), (head['pair_revision_id'],)).fetchone()
+    return finding_count(len(head.get('translation_issues') or []), json.loads(review[0]) if review else None)
 
 
 def policy_delta(before, after):
@@ -67,6 +91,7 @@ class Passages:
 
             rows = db.execute("""
                 SELECT s.segment_id,s.source_text, json_extract(s.data,'$.type') AS type,
+                  json_extract(s.data,'$.list_item_id') AS list_item_id,
                   COALESCE(json_extract(f.data,'$.formatting'),json_extract(s.data,'$.initial_formatting')) AS formatting,
                   COALESCE(json_extract(d.data,'$.text'),v.target_text,'') AS target_text,
                   h.record_id AS head_id,h.revision,hr.artifact_ref AS head_ref,v.policy_ref AS head_policy,
@@ -81,13 +106,7 @@ class Passages:
                   CASE WHEN d.record_id IS NOT NULL THEN json_extract(d.data,'$.alignment_valid') ELSE h.record_id IS NOT NULL END AS aligned,
                   rd.revision AS ready_revision,rd.ready,rd.policy_ref AS ready_policy,
                   re.kind AS ready_kind,re.entity_id AS ready_edition,ra.content AS ready_event,
-                  (SELECT ar.content FROM events ev
-                    JOIN artifacts ea ON ea.hash=ev.artifact_ref
-                    JOIN records rr ON rr.id=json_extract(ea.content,'$.review_event_id')
-                    JOIN artifacts ar ON ar.hash=rr.artifact_ref
-                    WHERE ev.entity_id=h.record_id AND ev.kind='review.created'
-                      AND json_extract(ar.content,'$.reviewer_kind')='ai'
-                    ORDER BY ev.sequence DESC LIMIT 1) AS ai_review
+                  (""" + AI_REVIEW.format(revision='h.record_id') + """) AS ai_review
                 FROM segments s
                 LEFT JOIN heads h ON h.edition_id=? AND h.segment_id=s.segment_id
                 LEFT JOIN revisions v ON v.id=h.record_id
@@ -126,14 +145,14 @@ class Passages:
                 review = json.loads(row['ai_review']) if row['ai_review'] else None
                 flags = dict(untranslated=not bool(target.strip()), draft=bool(row['dirty']),
                     alignment=bool(target.strip()) and not bool(row['aligned']),
-                    ai_findings=bool(row['translation_findings'] or review and (review['outcome'] != 'pass' or review['findings'])),
+                    ai_findings=bool(finding_count(row['translation_findings'], review)),
                     policy_updates=policy_changed, not_ready=not ready, ready=ready)
                 for key, value in flags.items():
                     counts[key] += int(value)
                 if status != 'all' and not flags[status]:
                     continue
                 items.append({'segment_id': row['segment_id'], 'source_length': len(source), 'target_length': len(target),
-                    'type': row['type'], 'formatting': row['formatting'],
+                    'type': row['type'], 'formatting': row['formatting'], 'list_item_id': row['list_item_id'],
                     'heading': (target or source)[:180] if row['formatting'].startswith('h') else '',
                     'statuses': [key for key, value in flags.items() if value]})
             return {'text_version_id': edition.text_version_id, 'total': len(rows), 'items': items, 'counts': counts,

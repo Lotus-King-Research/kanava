@@ -8,7 +8,7 @@ test('inline draft, local persistence, typography controls and exact source bran
   const target = page.getByRole('textbox', {name: 'Translation passage 1', exact: true});
   await expect(target).toHaveText('Tibetan text.');
   await target.fill('Tibetan writing.');
-  await expect(page.locator('.segment-row').first().locator('.save-status')).toContainText('Saved');
+  await expect(page.locator('.segment-row').first().locator('.save-status')).toHaveAttribute('data-activity','saved');
   await page.reload();
   await expect(page.getByRole('textbox', {name: 'Translation passage 1', exact: true})).toHaveText('Tibetan writing.');
   await page.getByRole('button', {name: 'Appearance', exact: true}).first().click();

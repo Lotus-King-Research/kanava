@@ -6,9 +6,11 @@
   :root {
     color-scheme: dark;
 
-    /* Colour: the three registry colours, and four surfaces, two rules and three inks mixed from them. */
+    /* Colour: the three registry colours, and four surfaces, the active passage's band, two
+       rules and three inks mixed from them. */
     --ground: var(--background);
     --raised: color-mix(in srgb, var(--foreground) calc(var(--surface-lift) * 100%), var(--background));
+    --band: color-mix(in srgb, var(--foreground) calc(var(--surface-lift) * 130%), var(--background));
     --overlay: color-mix(in srgb, var(--foreground) calc(var(--surface-lift) * 200%), var(--background));
     --selected: color-mix(in srgb, var(--accent-text) calc(var(--selection-intensity) * 25%), transparent);
     --hairline: color-mix(in srgb, var(--foreground) calc(var(--border-strength) * 60%), var(--background));
@@ -49,9 +51,27 @@
     --control-md: round(var(--control-height), 1px);
     --control-lg: round(var(--control-height) * 1.25, 1px);
     --icon: var(--icon-size);
+    --icon-sm: round(var(--icon-size) * 8 / 9, 1px);
+    --glyph: round(var(--ui-size) * 9 / 13, 1px);
 
     /* Chrome: one height for the bar, the toolbar, pane headers and sticky sub-headers, so their rules meet. */
     --chrome-height: calc(var(--control-md) + var(--space-4));
+
+    /* Passage rhythm on the 4 px grid, from the Layout sliders: the lines of a stanza and the
+       items of a list sit close, paragraphs further apart, and a stanza, a list or a change
+       between verse and prose opens a break. The passage gutter holds the number and state. */
+    --rhythm-flush: 0px;
+    --rhythm-line: round(var(--segment-spacing) * var(--verse-rhythm), 4px);
+    --rhythm-paragraph: round(var(--segment-spacing) * var(--paragraph-rhythm) * 2, 4px);
+    --rhythm-break: round(var(--segment-spacing) * 4, 4px);
+    --rhythm-heading-before: round(var(--heading-before), 4px);
+    --rhythm-heading-after: round(var(--heading-after), 4px);
+    /* A stacked pair (Tibetan above translation) must sit further from its neighbours than its
+       own two halves sit from each other. */
+    --rhythm-stacked: round(max(var(--segment-spacing) * var(--paragraph-rhythm) * 2, var(--pair-spacing) * 2), 4px);
+    /* The gutter fits a three-digit number and its glyph at any interface text size. */
+    --passage-gutter: round(max(var(--row-padding) * 2, var(--ui-size) * 44 / 13), 4px);
+    --passage-inset: round(var(--row-padding), 4px);
 
     /* Measures for text-bound surfaces, in rem so they follow the interface text size. */
     --measure-menu: 18rem;
@@ -82,6 +102,7 @@
     --motion-curve: cubic-bezier(.22, 1, .36, 1);
 
     /* Layers, lowest to highest. Dialogs, popovers and tooltips use the browser's top layer, above all of these. */
+    --layer-beneath: -1;
     --layer-raised: 1;
     --layer-pane: 10;
     --layer-toast: 40;

@@ -16,6 +16,32 @@ from kanava.contracts import (
 from kanava.storage import identity, now
 
 
+def translate(services, project, version_id, segment_id, words, text, operation_id, provenance, issues=()):
+    """Commit a fixture translation of one passage, aligned as a single lexical group."""
+    r = services.workspace.repo
+    services.projects.tokenize(version_id, segment_id, words, provenance)
+    request = services.translations.prepare([e["translation_edition_id"] for e in project["editions"]], segment_id, f"{operation_id}-req-{segment_id}")
+    with r.connection() as db:
+        tokens = services.workspace.load_snapshot(db, request.source_token_snapshot_id, version_id, segment_id, 'source').tokens
+    ids = [token.token_id for token in tokens if token.kind != 'whitespace']
+    response = TranslationResponse.model_validate({"request_id": request.request_id, "text_version_id": version_id,
+                "target_segment_id": segment_id, "source_token_snapshot_id": request.source_token_snapshot_id,
+                "outputs": [{"translation_edition_id": e.translation_edition_id, "target_language": e.target_language,
+                             "target_text": text, "translation_issues": [{**issue, "source_token_ids": ids[:1]} for issue in issues], "alignment": [
+                                 {"source_token_ids": ids, "target_spans": [{"start": 0, "end": len(text)}], "kind": "lexical", "reason": None,
+                                  "transliteration_tag": None, "transliteration_profile_ref": None}]} for e in request.edition_targets]})
+    with r.transaction() as db:
+        response_ref, empty = r.artifact(db, response), r.artifact(db, b'')
+        execution = ExecutionRecord(attempt_id=identity('fixture_'), request_id=request.request_id, operation='translation', transport='fixture',
+            execution_profile_ref=request.execution_profile_ref, prompt_ref=request.prompt_snapshot_ref,
+            response_schema_ref=r.artifact(db, TranslationResponse.model_json_schema()), stdout_ref=response_ref, stderr_ref=empty,
+            response_ref=response_ref, command=[], requested_model='test fixture', requested_reasoning='fixture', effective_model=None,
+            effective_reasoning=None, context_verified=True, context_evidence='Isolated browser-test fixture, no claim of model execution.',
+            exit_code=0, status='completed', started_at=now(), completed_at=now())
+        r.record(db, execution.attempt_id, 'execution', execution)
+    services.translations.commit(request.request_id, execution.attempt_id, response)
+
+
 def seed(services, title="Typography and editing fixture", operation_id="fixture-import", uncertainty=False):
     r = services.workspace.repo
     source = "བོད་ ཡིག།"
@@ -26,27 +52,50 @@ def seed(services, title="Typography and editing fixture", operation_id="fixture
     services.projects.segment(version_id, [SegmentProposal(text=source, type="prose", formatting="body", list_item_id=None,
                                                         boundary_uncertain=False, boundary_reason=None) for _ in range(4)], provenance)
     for segment_id in range(1, 5):
-        services.projects.tokenize(version_id, segment_id, ["བོད་", "ཡིག", "།"], provenance)
-        request = services.translations.prepare([e["translation_edition_id"] for e in project["editions"]], segment_id, f"{operation_id}-req-{segment_id}")
-        text = "Tibetan text."
-        response = TranslationResponse.model_validate({"request_id": request.request_id, "text_version_id": version_id,
-                    "target_segment_id": segment_id, "source_token_snapshot_id": request.source_token_snapshot_id,
-                    "outputs": [{"translation_edition_id": e.translation_edition_id, "target_language": e.target_language,
-                                 "target_text": text, "translation_issues": ([{"code": "ambiguous_reading", "source_token_ids": [1], "note": "Retained source uncertainty from the initial translation fixture."}] if uncertainty and segment_id == 1 else []), "alignment": [
-                                     {"source_token_ids": [1, 3, 4], "target_spans": [{"start": 0, "end": len(text)}], "kind": "lexical", "reason": None,
-                                      "transliteration_tag": None, "transliteration_profile_ref": None}]} for e in request.edition_targets]})
-        with r.transaction() as db:
-            response_ref, empty = r.artifact(db, response), r.artifact(db, b'')
-            execution = ExecutionRecord(attempt_id=identity('fixture_'), request_id=request.request_id, operation='translation', transport='fixture',
-                execution_profile_ref=request.execution_profile_ref, prompt_ref=request.prompt_snapshot_ref,
-                response_schema_ref=r.artifact(db, TranslationResponse.model_json_schema()), stdout_ref=response_ref, stderr_ref=empty,
-                response_ref=response_ref, command=[], requested_model='test fixture', requested_reasoning='fixture', effective_model=None,
-                effective_reasoning=None, context_verified=True, context_evidence='Isolated browser-test fixture, no claim of model execution.',
-                exit_code=0, status='completed', started_at=now(), completed_at=now())
-            r.record(db, execution.attempt_id, 'execution', execution)
-        services.translations.commit(request.request_id, execution.attempt_id, response)
+        translate(services, project, version_id, segment_id, ["བོད་", "ཡིག", "།"], "Tibetan text.", operation_id, provenance,
+                  [{"code": "ambiguous_reading", "note": "Retained source uncertainty from the initial translation fixture."}] if uncertainty and segment_id == 1 else ())
     return project
 
+
+# A title, a four-line stanza, a paragraph, a list of twelve one-line items, two paragraphs, a
+# colophon and an untranslated line: the shapes of a real text, for the pair-row rhythm checks.
+RHYTHM = [
+    ('ནམ་མཁའ་སྤྲིན་ཕུང་།', 'prose', 'h1', None, 'A Bank of Clouds in the Sky'),
+    ('གདོད་ནས་སྐྱེ་མེད་སྤྲོས་ཀུན་ཞི། །', 'verse', 'body', None, 'Unborn from the beginning, all elaboration at peace,'),
+    ('མཁའ་མཉམ་གང་དེ་རབ་མཆོད་དེ། །', 'verse', 'body', None, 'Having paid homage to what is as vast as space,'),
+    ('སེམས་ཉིད་རང་བཞིན་རྫོགས་པ་ཆེ། །', 'verse', 'body', None, 'The nature of mind, the natural Great Perfection,'),
+    ('ནམ་མཁའ་སྤྲིན་ཕུང་གསལ་བར་བྱ། །', 'verse', 'body', None, 'I will explain the Bank of Clouds.'),
+    ('རྣལ་འབྱོར་གང་ཞིག་སེམས་ཉིད་མི་རྟོག་པའི་ཡེ་ཤེས་ཉམས་སུ་ལེན་པར་འདོད་པས། གནད་བཞི་ལ་མཁས་པར་བྱ་བ་ནི།', 'prose', 'body', None,
+     'A practitioner who wishes to cultivate the nonconceptual wisdom of the nature of mind should master four key points:'),
+    *[(bo, 'prose', 'body', f'l1-{i}', en) for i, (bo, en) in enumerate([
+        ('གསལ་བ་ཡོད་དོ། །', 'Clarity is present.'), ('སྐུ་ཡོད་དོ། །', 'Enlightened bodies are present.'),
+        ('ཡེ་ཤེས་ཡོད་དོ། །', 'Primordial wisdom is present.'), ('ཡོན་ཏན་ཡོད་དོ། །', 'Qualities are present.'),
+        ('ཕྲིན་ལས་ཡོད་དོ། །', 'Enlightened activity is present.'), ('ཞིང་ཡོད་དོ། །', 'Pure realms are present.'),
+        ('གཞལ་ཡས་ཁང་ཡོད་དོ། །', 'Celestial palaces are present.'), ('གཙོ་འཁོར་ཡོད་དོ། །', 'Principal and retinue are present.'),
+        ('ལྟ་བ།', 'View.'), ('སྒོམ་པ།', 'Meditation.'), ('སྤྱོད་པ།', 'Conduct.'), ('འབྲས་བུའོ། །', 'Fruition.')], 1)],
+    ('དང་པོ་ལྟ་བའི་ངོ་བོ་རང་བྱུང་གི་ཡེ་ཤེས་ཏེ།', 'prose', 'body', None, "First, the view's essence is self-arising primordial wisdom:"),
+    ('དཔེར་ན་ནམ་མཁའ་ལྟ་བུ་ཡེ་ནས་རྣམ་པར་དག་པའོ། །', 'prose', 'body', None, 'Like the sky, it has been completely pure from the very beginning.'),
+    ('དགེའོ། །', 'prose', 'colophon', None, 'Virtue!'),
+    ('སརྦ་མངྒ་ལཾ།', 'prose', 'body', None, None),
+]
+
+
+def rhythm(services):
+    import re
+    r = services.workspace.repo
+    operation_id = identity('rhythm-fixture_')
+    project = services.projects.create(ProjectCreate(title=identity('Rhythm fixture '), author='Synthetic pair-row rhythm fixture',
+                                                     text='\n\n'.join(bo for bo, *_ in RHYTHM)), operation_id)
+    version_id = project["source_edition"]["active_text_version_id"]
+    with r.transaction() as db:
+        provenance = r.artifact(db, {"schema_version": 1, "actor": "browser-test fixture; synthetic translations"})
+    services.projects.segment(version_id, [SegmentProposal(text=bo, type=kind, formatting=style, list_item_id=item,
+                                                        boundary_uncertain=False, boundary_reason=None) for bo, kind, style, item, _ in RHYTHM], provenance)
+    for segment_id, (bo, _, _, _, en) in enumerate(RHYTHM, 1):
+        if en:
+            translate(services, project, version_id, segment_id, re.findall(r'[^་།\s]+་?|།', bo), en, operation_id, provenance,
+                      [{"code": "ambiguous_reading", "note": "ཡེ་ཤེས་ can also be read as 'gnosis'."}] if segment_id == 9 else ())
+    return project
 
 if __name__ == '__main__':
     with TemporaryDirectory(prefix='kanava-browser-test-') as temp:
@@ -91,6 +140,10 @@ if __name__ == '__main__':
         @app.post('/__test/alignment/project')
         def create_alignment_fixture():
             return seed(app.state.services, identity('Alignment fixture '), identity('alignment-fixture_'))
+
+        @app.post('/__test/rhythm/project')
+        def create_rhythm_fixture():
+            return rhythm(app.state.services)
 
         @app.post('/__test/search/uncertain')
         def create_uncertain_search_fixture():

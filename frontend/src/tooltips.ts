@@ -42,8 +42,9 @@ export function installTooltips() {
     }, 1100);
   };
   const control = (event: Event) => {
-    const node = event.target instanceof Element ? event.target.closest<HTMLElement>('button') : null;
-    return node && (node.querySelector('svg') || node.classList.contains('glossary-table-close')) ? node : null;
+    // Icon buttons, and the gutter's state glyph and style tag, which show state without words.
+    const node = event.target instanceof Element ? event.target.closest<HTMLElement>('button, .passage-state, .style-tag') : null;
+    return node && (node.querySelector('svg') || node.classList.contains('glossary-table-close') || node.classList.contains('style-tag')) ? node : null;
   };
   document.addEventListener('pointerover', event => {
     const node = control(event);

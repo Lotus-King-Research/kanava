@@ -16,7 +16,7 @@ test('inline undo restores text and emphasis across durable saves', async ({page
   await page.getByRole('button',{name:'Italic',exact:true}).click(); await expect(target.locator('i,em')).toHaveText('Plain text.');
   await target.press(`${ctrl}+z`); await expect(target.locator('i,em')).toHaveCount(0); await expect(target).toHaveText('Plain text.');
   await target.press(`${ctrl}+Shift+z`); await expect(target.locator('i,em')).toHaveText('Plain text.');
-  await expect(page.locator('[data-segment="1"] .save-status')).toContainText('Saved');
+  await expect(page.locator('[data-segment="1"] .save-status')).toHaveAttribute('data-activity','saved');
   await page.reload(); await expect(target.locator('i,em')).toHaveText('Plain text.');
 });
 
@@ -32,7 +32,7 @@ test('Enter and boundary arrows navigate passages while Shift Enter retains an e
 });
 
 test('Tibetan composition defers saves and keyboard commands, then becomes one undoable edit', async ({page}) => {
-  const target = await open(page); await target.fill('Before'); await expect(page.locator('[data-segment="1"] .save-status')).toContainText('Saved');
+  const target = await open(page); await target.fill('Before'); await expect(page.locator('[data-segment="1"] .save-status')).toHaveAttribute('data-activity','saved');
   const edition=await page.getByLabel('Translation edition',{exact:true}).inputValue(); let saves=0;
   page.on('request',request=>{if(request.method()==='PUT'&&request.url().endsWith('/segments/1/draft'))saves++;});
   await target.evaluate(node => {node.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));node.textContent='བོད་';node.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true,inputType:'insertCompositionText'}));node.dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,key:'Enter',isComposing:true}));});
@@ -40,7 +40,7 @@ test('Tibetan composition defers saves and keyboard commands, then becomes one u
   await expect.poll(async()=> (await (await page.request.get(`/api/editions/${edition}/segments/1`)).json()).draft.text,{timeout:1500}).toBe('Before');
   await page.waitForTimeout(600); expect(saves).toBe(0); await expect(target).toBeFocused();
   await target.evaluate(node=>node.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:'བོད་'})));
-  await expect(page.locator('[data-segment="1"] .save-status')).toContainText('Saved'); expect(saves).toBe(1);
+  await expect(page.locator('[data-segment="1"] .save-status')).toHaveAttribute('data-activity','saved'); expect(saves).toBe(1);
   await target.press(`${ctrl}+z`); await expect(target).toHaveText('Before');
 });
 
@@ -63,7 +63,7 @@ test('20,000-passage editor keeps typing mounted, recycles idle rows and retains
   const before=performance.now();await showNavigation(page); await page.getByLabel('Go to passage').fill('19500');await page.getByRole('button',{name:'Go',exact:true}).click();
   const target=page.getByRole('textbox',{name:'Translation passage 19500',exact:true});await expect(target).toBeVisible();const navigation=performance.now()-before;
   await expect.poll(()=>page.locator('[data-segment="19500"] .source-text').evaluate(node=>{const range=document.createRange();range.setStart(node.firstChild!,0);range.collapse(true);return range.getBoundingClientRect().top-Math.max(document.querySelector('.text-scroll')!.getBoundingClientRect().top,document.querySelector('.text-scroll .reading-toolbar')?.getBoundingClientRect().bottom??0);})).toBeGreaterThanOrEqual(-1);
-  await target.fill('A draft at passage 19500.');await expect(page.locator('[data-segment="19500"] .save-status')).toContainText('Saved');
+  await target.fill('A draft at passage 19500.');await expect(page.locator('[data-segment="19500"] .save-status')).toHaveAttribute('data-activity','saved');
   await target.evaluate(node=>node.dataset.retained='original-node');
   await page.locator('.text-scroll').evaluate(node=>{node.scrollTop+=6000;});
   await expect(target).toHaveAttribute('data-retained','original-node');await expect(target).toBeFocused();
@@ -87,18 +87,18 @@ test('undo follows the latest edit across passages and restores its selection', 
 });
 
 test('Chromium native IME composition commits Tibetan as a single undo step', async ({page}) => {
-  const target=await open(page);await target.fill('');await expect(page.locator('[data-segment="1"] .save-status')).toContainText('Saved');
+  const target=await open(page);await target.fill('');await expect(page.locator('[data-segment="1"] .save-status')).toHaveAttribute('data-activity','saved');
   const cdp=await page.context().newCDPSession(page);let saves=0;page.on('request',r=>{if(r.method()==='PUT'&&r.url().endsWith('/segments/1/draft'))saves++;});
   await cdp.send('Input.imeSetComposition',{text:'ཆོས',selectionStart:3,selectionEnd:3});await expect(target).toHaveText('ཆོས');
   await page.waitForTimeout(600);expect(saves).toBe(0);
-  await cdp.send('Input.insertText',{text:'ཆོས།'});await expect(target).toHaveText('ཆོས།');await expect(page.locator('[data-segment="1"] .save-status')).toContainText('Saved');
+  await cdp.send('Input.insertText',{text:'ཆོས།'});await expect(target).toHaveText('ཆོས།');await expect(page.locator('[data-segment="1"] .save-status')).toHaveAttribute('data-activity','saved');
   await target.press(`${ctrl}+z`);await expect(target).toBeEmpty();await cdp.detach();
 });
 
 test('multiline rich text uses exact scalar offsets for formatting, links and undo', async ({page}) => {
   const target=await open(page);
   await target.evaluate(node=>{node.dispatchEvent(new InputEvent('beforeinput',{bubbles:true,inputType:'insertText'}));node.innerHTML='<em>A😀</em><div><em>ཆོས་</em></div><div><br></div><div><strong>B</strong></div>';node.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText'}));});
-  await expect(page.locator('[data-segment="1"] .save-status')).toContainText('Saved');
+  await expect(page.locator('[data-segment="1"] .save-status')).toHaveAttribute('data-activity','saved');
   const edition=await page.getByLabel('Translation edition',{exact:true}).inputValue();
   const state=await(await page.request.get(`/api/editions/${edition}/segments/1`)).json();
   expect(state.draft.text).toBe('A😀\nཆོས་\n\nB');
@@ -107,23 +107,23 @@ test('multiline rich text uses exact scalar offsets for formatting, links and un
   await page.getByRole('button',{name:'Link',exact:true}).click();await page.getByLabel('Link URL').fill('https://example.org/term');await page.getByRole('button',{name:'Apply link',exact:true}).click();
   await expect(target.locator('a')).toHaveText('ཆོས་');await expect(target.locator('a')).toHaveAttribute('href','https://example.org/term');
   await target.press(`${ctrl}+z`);await expect(target.locator('a')).toHaveCount(0);await target.press(`${ctrl}+Shift+z`);await expect(target.locator('a')).toHaveText('ཆོས་');
-  await expect(page.locator('[data-segment="1"] .save-status')).toContainText('Saved');await page.reload();await expect(target.locator('a')).toHaveText('ཆོས་');
+  await expect(page.locator('[data-segment="1"] .save-status')).toHaveAttribute('data-activity','saved');await page.reload();await expect(target.locator('a')).toHaveText('ཆོས་');
   expect((await(await page.request.get(`/api/editions/${edition}/segments/1`)).json()).draft.marks).toContainEqual({start:3,end:7,kind:'link',href:'https://example.org/term'});
 });
 
 test('undoing accepted alignment retains its immutable revision and clears Ready', async ({page}) => {
   await open(page);const row=page.locator('[data-segment="3"]');const target=row.getByRole('textbox',{name:'Translation passage 3',exact:true});
-  await target.fill('Space.');await expect(row.locator('.save-status')).toContainText('Saved');
-  await row.getByRole('button',{name:'Alignment',exact:true}).click();
+  await target.fill('Space.');await expect(row.locator('.save-status')).toHaveAttribute('data-activity','saved');
+  await row.hover();await row.getByRole('button',{name:'Alignment',exact:true}).click();
   await expect(page.locator('.token-bank')).toHaveCount(2);
   for(const token of await page.locator('.token-bank .token').all())await token.click();
   await page.getByRole('button',{name:'Link selected tokens',exact:true}).click();await page.getByRole('button',{name:'Save mapping',exact:true}).click();
   await expect(page.getByText('Revision accepted. Ready remains a separate review decision.',{exact:true})).toBeVisible();
-  await row.getByRole('button',{name:'Mark Ready',exact:true}).click();await expect(row.locator('.save-status')).toContainText('Ready');
+  await row.hover();await row.getByRole('button',{name:'Mark Ready',exact:true}).click();await expect(row.locator('.save-status')).toHaveAttribute('data-stage','ready');
   const edition=await page.getByLabel('Translation edition',{exact:true}).inputValue();const accepted=await(await page.request.get(`/api/editions/${edition}/segments/3`)).json();expect(accepted.ready).toBe(true);
-  await target.press(`${ctrl}+z`);await expect(row.locator('.save-status')).toContainText('Saved');
+  await target.press(`${ctrl}+z`);await expect(row.locator('.save-status')).toHaveAttribute('data-activity','saved');
   const undone=await(await page.request.get(`/api/editions/${edition}/segments/3`)).json();expect(undone.head).toEqual(accepted.head);expect(undone.draft.alignment).toBeNull();expect(undone.ready).toBe(false);
-  await target.press(`${ctrl}+Shift+z`);await expect(row.locator('.save-status')).toContainText('Saved');
+  await target.press(`${ctrl}+Shift+z`);await expect(row.locator('.save-status')).toHaveAttribute('data-activity','saved');
   const redone=await(await page.request.get(`/api/editions/${edition}/segments/3`)).json();expect(redone.draft.alignment).toEqual(accepted.head.alignment);expect(redone.ready).toBe(false);
 });
 
@@ -135,7 +135,7 @@ test('two browser windows retain both drafts through an explicit rich-text confl
   try {
     await local.fill('My Tibetan ཆོས་ edit.');await local.evaluate(node=>{const r=document.createRange();r.selectNodeContents(node);getSelection()!.removeAllRanges();getSelection()!.addRange(r);});await page.getByRole('button',{name:'Italic',exact:true}).click();
     await expect.poll(()=>attempted).toBe(true);
-    await remote.fill('Saved in the other window.');await expect(other.locator('[data-segment="4"] .save-status')).toContainText('Saved');
+    await remote.fill('Saved in the other window.');await expect(other.locator('[data-segment="4"] .save-status')).toHaveAttribute('data-activity','saved');
   } finally { release(); }
   await expect(page.locator('[data-segment="4"] .save-status')).toContainText('Save conflict');
   await page.locator('[data-segment="4"]').getByRole('button',{name:'Resolve save conflict',exact:true}).click();const modal=page.getByRole('dialog');
@@ -145,7 +145,7 @@ test('two browser windows retain both drafts through an explicit rich-text confl
 });
 
 test('the first saved edit keeps undo when an idle tokenized passage is recycled', async ({page}) => {
-  await open(page);const first=page.getByRole('textbox',{name:'Translation passage 5',exact:true});await first.fill('First translation.');await expect(page.locator('[data-segment="5"] .save-status')).toContainText('Saved');
+  await open(page);const first=page.getByRole('textbox',{name:'Translation passage 5',exact:true});await first.fill('First translation.');await expect(page.locator('[data-segment="5"] .save-status')).toHaveAttribute('data-activity','saved');
   await showNavigation(page); await page.getByLabel('Go to passage').fill('30');await page.getByRole('button',{name:'Go',exact:true}).click();await page.getByRole('textbox',{name:'Translation passage 30',exact:true}).click();await expect(first).toHaveCount(0);
   await showNavigation(page); await page.getByLabel('Go to passage').fill('5');await page.getByRole('button',{name:'Go',exact:true}).click();await expect(first).toHaveText('First translation.');await first.press(`${ctrl}+z`);await expect(first).toBeEmpty();
 });

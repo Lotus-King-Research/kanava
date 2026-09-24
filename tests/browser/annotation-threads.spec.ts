@@ -4,7 +4,7 @@ const headers={'X-Kanava-Client':'thread-fixture'};
 async function open(page:Page){const p=await(await page.request.post('/__test/alignment/project',{headers})).json();await page.goto('/');await chooseProject(page,new RegExp(p.project.title));return p;}
 const row=(page:Page,id:number)=>page.locator(`.pair-row[data-segment="${id}"]`);
 const pane=(page:Page)=>page.locator('.thread-pane');
-async function pair(page:Page,id=1){await row(page,id).getByRole('button',{name:'Annotations',exact:true}).click();await expect(pane(page).locator('.thread-context')).toHaveText(`Passage ${String(id).padStart(2,'0')}`);}
+async function pair(page:Page,id=1){await row(page,id).hover();await row(page,id).getByRole('button',{name:'Annotations',exact:true}).click();await expect(pane(page).locator('.thread-context')).toHaveText(`Passage ${String(id).padStart(2,'0')}`);}
 async function post(page:Page,body:string){const reviewer=pane(page).locator(':scope > .thread-composer').getByRole('button',{name:'Assign to Reviewer',exact:true});if(await reviewer.getAttribute('aria-pressed')!=='true')await reviewer.click();await pane(page).getByRole('textbox',{name:'Write an annotation',exact:true}).fill(body);await pane(page).getByRole('button',{name:'Post annotation',exact:true}).click();await expect(pane(page).locator('.thread-card').filter({hasText:body})).toBeVisible();}
 
 test('pair annotations and project Notes are two views of the same threads',async({page})=>{
@@ -19,7 +19,7 @@ test('pair annotations and project Notes are two views of the same threads',asyn
 
 test('annotation toggle is reversible and unfinished text survives another row and reload',async({page})=>{
   await open(page);await pair(page);const editor=pane(page).getByRole('textbox',{name:'Write an annotation',exact:true});await editor.fill('Unsent exact é བོད་ draft.');
-  await row(page,1).getByRole('button',{name:'Annotations',exact:true}).click();await expect(page.locator('.inspector')).toBeHidden();
+  await row(page,1).hover();await row(page,1).getByRole('button',{name:'Annotations',exact:true}).click();await expect(page.locator('.inspector')).toBeHidden();
   await pair(page,2);await expect(editor).toHaveValue('');await pair(page,1);await expect(editor).toHaveValue('Unsent exact é བོད་ draft.');
   await page.reload();await pair(page,1);await expect(editor).toHaveValue('Unsent exact é བོད་ draft.');
 });
@@ -63,7 +63,7 @@ test('lost post acknowledgement replays once and does not discard newer typing',
 test('a delayed pair-note response cannot reopen a closed pane or change another edition',async({page})=>{
   await open(page);let release!:()=>void,arrived!:()=>void;const held=new Promise<void>(r=>release=r),sent=new Promise<void>(r=>arrived=r);let first=true;
   await page.route('**/api/projects/*/threads?*',async route=>{if(!first)return route.continue();first=false;const response=await route.fetch();arrived();await held;await route.fulfill({response});});
-  await row(page,1).getByRole('button',{name:'Annotations',exact:true}).click();await sent;await row(page,1).getByRole('button',{name:'Annotations',exact:true}).click();release();
+  await row(page,1).hover();await row(page,1).getByRole('button',{name:'Annotations',exact:true}).click();await sent;await row(page,1).hover();await row(page,1).getByRole('button',{name:'Annotations',exact:true}).click();release();
   await expect(page.locator('.inspector')).toBeHidden();await expect(row(page,1).getByRole('button',{name:'Annotations',exact:true})).toHaveAttribute('aria-expanded','false');
   await pair(page,2);await expect(pane(page).locator('.thread-context')).toHaveText('Passage 02');
 });

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from .contracts import PublicationRequest, PublicationUnit, ReadingPositionSave, ReadingWindow, SourceEdition
 from .errors import fail
+from .passages import ai_findings
 
 
 class Reading:
@@ -29,7 +30,8 @@ class Reading:
                     head, draft = self.w.head(db, edition_id, segment_id), self.w.draft(db, edition_id, segment_id)
                     formatting, revision = self.r.setting(db, edition.text_version_id, f'formatting:{segment_id}', {'formatting': segment.initial_formatting})
                     rows.append({'segment': segment, 'head': head, 'draft': draft, 'marks': target['target_marks'],
-                                 'formatting': formatting['formatting'], 'formatting_revision': revision})
+                                 'formatting': formatting['formatting'], 'formatting_revision': revision,
+                                 'findings': ai_findings(db, head)})
                 phonetic_ref, phonetic_text, diagnostics = self.s.publications.phonetic(db, source, segment)
                 formatting, _ = self.r.setting(db, edition.text_version_id, f'formatting:{segment_id}', {'formatting': segment.initial_formatting})
                 units.append(PublicationUnit(segment_id=segment_id, source_start=segment.source_start, source_end=segment.source_end,

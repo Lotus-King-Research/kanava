@@ -10,7 +10,7 @@ test('context overflow retains full source, editable drafts and explicit resume 
   await chooseProject(page, new RegExp(p.project.title));
   const target = page.getByRole('textbox', {name: 'Translation passage 1', exact: true});
   await target.fill('Still editable: 🪷 e\u0301');
-  await expect(page.locator('[data-segment="1"] .save-status')).toContainText('Saved');
+  await expect(page.locator('[data-segment="1"] .save-status')).toHaveAttribute('data-activity','saved');
   await page.getByRole('button', {name: 'Processing', exact: true}).click();
   const card = page.locator(`[data-job="${p.job_id}"]`);
   await expect(card).toContainText('blocked');
@@ -45,7 +45,7 @@ for (const profile of typography) test(`mixed Tibetan stacks retain exact editab
   const row = page.locator('[data-segment="2"]'), source = row.locator('.source-text');
   const target = page.getByRole('textbox', {name: 'Translation passage 2', exact: true});
   const text = 'Āḥ Hūṃ — 🪷 e\u0301\nAn exact retained line.';
-  await target.fill(text); await expect(row.locator('.save-status')).toContainText('Saved');
+  await target.fill(text); await expect(row.locator('.save-status')).toHaveAttribute('data-activity','saved');
   await expect(source).toHaveCSS('font-size', `${profile.values['bo-size']}px`);
   expect(await source.textContent()).toBe(p.passages[1]);
   for (const surface of [source, target]) {

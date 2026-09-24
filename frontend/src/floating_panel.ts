@@ -16,7 +16,7 @@ export class FloatingPanel {
     if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();void this.set(false,true);return;}
     if(this.menu&&event.key==='Tab'){void this.set(false);return;}
     if(!this.menu||!['ArrowDown','ArrowUp','Home','End'].includes(event.key))return;
-    const items=[...this.body.querySelectorAll<HTMLButtonElement>('[role=menuitem]:not(:disabled)')];if(!items.length)return;
+    const items=[...this.body.querySelectorAll<HTMLButtonElement>(':is([role=menuitem],[role=menuitemradio]):not(:disabled)')];if(!items.length)return;
     event.preventDefault();const at=items.indexOf(document.activeElement as HTMLButtonElement);
     const next=event.key==='Home'?0:event.key==='End'?items.length-1:(at+(event.key==='ArrowDown'?1:-1)+items.length)%items.length;items[next].focus();
   };
@@ -30,7 +30,7 @@ export class FloatingPanel {
     if(!visible&&!open)return;
     this.body.style.opacity=open?'1':'0';this.body.style.transform=open?'none':'translateY(-4px)';
     this.motion=this.body.animate({opacity:[Number(opacity),open?1:0],transform:[transform,open?'translateY(0)':'translateY(-4px)']},motion());
-    if(open&&focus)(this.body.querySelector<HTMLElement>('input, select, button')??this.body).focus({preventScroll:true});
+    if(open&&focus)(this.body.querySelector<HTMLElement>('[aria-checked=true]')??this.body.querySelector<HTMLElement>('input, select, button')??this.body).focus({preventScroll:true});
     try{await this.motion.finished;}catch{return;}
     if(ticket!==this.epoch)return;
     if(!open){if(this.body.matches(':popover-open'))this.body.hidePopover();}

@@ -103,5 +103,5 @@ test('publication GUI saves current text, keeps old previews, gates final, and e
   // Restore the shared editing fixture; subsequent memory tests intentionally inspect its latest draft.
   await modal.getByRole('button', {name: 'Close', exact: true}).click();
   await editor.fill('Tibetan text.');
-  await expect(page.locator('.segment-row').first().locator('.save-status')).toContainText('Saved');
+  await expect(page.locator('.segment-row').first().locator('.save-status')).toHaveAttribute('data-activity','saved');
 });

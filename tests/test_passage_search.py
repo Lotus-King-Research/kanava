@@ -12,10 +12,12 @@ from kanava.contracts import (
     GlossaryEntry,
     ModelRequest,
     PolicyInput,
+    ReadingWindow,
     ReadyInput,
+    ReviewFinding,
     ReviewResponse,
 )
-from kanava.passages import Passages
+from kanava.passages import Passages, finding_count
 from kanava.storage import identity, now
 
 
@@ -23,8 +25,8 @@ def ids(s, eid, status='all', query='', scope='all'):
     return [r['segment_id'] for r in s.reading.index(eid, query, scope, status)['items']]
 
 
-def ai_review(s, pair, outcome='changes_requested'):
-    response = ReviewResponse(outcome=outcome, findings=[])
+def ai_review(s, pair, outcome='changes_requested', findings=()):
+    response = ReviewResponse(outcome=outcome, findings=list(findings))
     r = s.workspace.repo
     with r.transaction() as db:
         req = ModelRequest(request_id=identity(), operation='review', project_id=pair['project_id'],
@@ -88,6 +90,29 @@ def test_latest_ai_review_is_separate_from_human_ready_and_never_transfers_revis
         expected_parent_revision=1, text=pair['target_text'], alignment=pair['alignment']))
     s.editor.commit(eid, 1, DraftCommit(operation_id='commit', expected_sequence=draft['sequence'], expected_parent_revision=1, reason='New review revision'))
     assert ids(s, eid, 'ai_findings') == [] and ids(s, eid, 'not_ready') == [1]
+
+
+def test_finding_count_is_the_ai_findings_filter_as_a_number():
+    passing, silent, named = {'outcome': 'pass', 'findings': []}, {'outcome': 'uncertain', 'findings': []}, {'outcome': 'changes_requested', 'findings': [{}, {}]}
+    assert [finding_count(0, None), finding_count(2, None), finding_count(1, passing), finding_count(0, silent), finding_count(1, named)] == [0, 2, 1, 1, 3]
+
+
+def test_editing_window_counts_ai_findings_as_the_filter_does(published):
+    s, _, request = published
+    eid = request.translation_edition_id
+    def counts():
+        return {row['segment'].segment_id: row['findings'] for row in s.reading.window(eid, ReadingWindow(segment_ids=[1, 2]), editable=True)['rows']}
+    assert counts() == {1: 0, 2: 0} and ids(s, eid, 'ai_findings') == []
+    pair = s.editor.state(eid, 1)['head']
+    finding = ReviewFinding(code='omission', note='A qualifier is missing.', source_token_ids=[1], target_spans=[], suggestion=None)
+    ai_review(s, pair, findings=[finding, finding])
+    assert counts() == {1: 2, 2: 0} and ids(s, eid, 'ai_findings') == [1]
+    ai_review(s, pair)
+    assert counts() == {1: 1, 2: 0} and ids(s, eid, 'ai_findings') == [1]
+    ai_review(s, pair, 'pass')
+    assert counts() == {1: 0, 2: 0} and ids(s, eid, 'ai_findings') == []
+    # The index carries each passage's list item, so the editor can set a list's items close together.
+    assert all('list_item_id' in item for item in s.reading.index(eid)['items'])
 
 
 def test_ready_projection_cannot_borrow_another_edition_human_event(published):
