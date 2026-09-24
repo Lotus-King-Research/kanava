@@ -27,7 +27,7 @@ test('reader keeps logical grouping, all layouts, saved position, and exact edit
   await page.getByRole('textbox', {name: 'Translation passage 24', exact: true}).fill('A passage kept at its source location.');
   await page.getByRole('button', {name: 'Reader', exact: true}).click();
   await expect(chosen.locator('.target-text')).toHaveText('A passage kept at its source location.');
-  await expect(chosen.getByRole('button', {name: /Draft · edited/})).toBeVisible();
+  await expect(chosen.getByRole('button', {name: /· Draft$/})).toBeVisible();
   await page.screenshot({path: 'test-results/reader-continuous.png'});
   expect(errors).toEqual([]);
   expect(fixture.source_edition.active_text_version_id).toBeTruthy();

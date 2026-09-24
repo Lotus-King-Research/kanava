@@ -12,9 +12,9 @@ test('two chrome rows replace the sidebar; toolbar actions are icons and pair st
     const control=page.getByRole('button',{name,exact:true});await expect(control).toBeVisible();await expect(control.locator('svg')).toHaveCount(1);expect(await control.innerText()).toBe('');
   }
   await expect(page.locator('.editor-toolbar select')).toHaveCount(3);
-  await expect(page.locator('.editor-toolbar .pair-style')).toHaveCount(0);
-  const pair=page.locator('.pair-row[data-segment="2"]');await expect(pair.getByLabel('Passage style 2',{exact:true})).toBeVisible();
-  expect(await pair.locator('.pair-tools').evaluate(node=>node.lastElementChild?.tagName)).toBe('SELECT');
+  await expect(page.locator('.editor-toolbar .style-action')).toHaveCount(0);
+  const pair=page.locator('.pair-row[data-segment="2"]');await pair.hover();await expect(pair.getByRole('button',{name:'Passage style',exact:true})).toBeVisible();
+  expect(await pair.locator('.pair-tools').evaluate(node=>node.lastElementChild?.getAttribute('aria-haspopup'))).toBe('menu');
   const bounds=await page.locator('.editor-toolbar').evaluate(node=>{const boxes=[...node.querySelectorAll('input,select,button')].map(n=>n.getBoundingClientRect());return{centers:boxes.map(r=>r.top+r.height/2),overflow:node.scrollWidth-node.clientWidth};});
   expect(Math.max(...bounds.centers)-Math.min(...bounds.centers)).toBeLessThan(1);expect(bounds.overflow).toBeLessThan(2);
   await page.screenshot({path:'test-results/navigation-two-level.png'});
@@ -22,9 +22,9 @@ test('two chrome rows replace the sidebar; toolbar actions are icons and pair st
 
 test('a style choice on an inactive pair never styles the active pair instead',async({page})=>{
   await open(page);const first=page.getByRole('textbox',{name:'Translation passage 1',exact:true});await first.fill('A retained draft on the first pair.');
-  await page.getByLabel('Passage style 3',{exact:true}).selectOption('h2');
+  const third=page.locator('.pair-row[data-segment="3"]');await third.hover();await third.hover();await third.getByRole('button',{name:'Passage style',exact:true}).click();await page.getByRole('menu',{name:'Passage style',exact:true}).getByRole('menuitemradio',{name:'Heading 2',exact:true}).click();
   await expect(page.locator('.pair-row[data-segment="3"]')).toHaveAttribute('data-format','h2');await expect(page.locator('.pair-row[data-segment="1"]')).toHaveAttribute('data-format','body');await expect(first).toHaveText('A retained draft on the first pair.');
-  await page.reload();await expect(page.getByLabel('Passage style 3',{exact:true})).toHaveValue('h2');
+  await page.reload();await expect(page.locator('.pair-row[data-segment="3"]')).toHaveAttribute('data-format','h2');await expect(page.locator('.pair-row[data-segment="3"] .style-tag')).toHaveText('H2');
 });
 
 test('hamburger keeps library utilities available with keyboard navigation and reversible motion',async({page})=>{
@@ -37,7 +37,7 @@ test('hamburger keeps library utilities available with keyboard navigation and r
 });
 
 test('Library finds text inside a working translation and reopens it without losing the current draft',async({page})=>{
-  const p=await open(page);const keyword='marmalade '+p.project.project_id,content='Unique library keyword '+keyword+'.';const target=page.getByRole('textbox',{name:'Translation passage 1',exact:true});await target.fill(content);await expect(page.locator('.pair-row[data-segment="1"] .save-status')).toContainText('Saved');
+  const p=await open(page);const keyword='marmalade '+p.project.project_id,content='Unique library keyword '+keyword+'.';const target=page.getByRole('textbox',{name:'Translation passage 1',exact:true});await target.fill(content);await expect(page.locator('.pair-row[data-segment="1"] .save-status')).toHaveAttribute('data-activity','saved');
   await page.getByRole('button',{name:'Library',exact:true}).click();const modal=page.getByRole('dialog',{name:'Library',exact:true});const search=modal.getByRole('searchbox',{name:'Search projects',exact:true});await expect(search).toBeFocused();await search.fill(keyword.toUpperCase());
   await expect(modal.locator('.library-text')).toHaveCount(1);await expect(modal.locator('.library-text')).toContainText(p.project.title);
   await modal.locator('.library-text').click();await expect(modal).toHaveCount(0);await expect(target).toHaveText(content);

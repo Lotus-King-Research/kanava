@@ -8,7 +8,8 @@
   .phonetics { font-family: var(--phonetic-family), serif; font-weight: var(--phonetic-weight); font-size: var(--phonetic-size); line-height: var(--phonetic-leading); margin-bottom: var(--phonetic-spacing); color: var(--phonetic-ink); }
   .project-title { font-family: var(--target-family), var(--bo-family), serif; line-height: var(--leading-prose); overflow-wrap: anywhere; }
   blockquote { margin: var(--space-2) 0; padding-left: var(--space-2); border-left: var(--indicator) solid var(--border); font-family: var(--target-family), var(--bo-family), serif; font-size: var(--note-size); }
-  ::highlight(kanava-aligned) { background-color: var(--selection); color: var(--foreground); text-decoration: underline var(--accent-text); }
+  /* A selection is filled; its aligned counterpart is only underlined, so the two never look alike. */
+  ::highlight(kanava-aligned) { background-color: transparent; text-decoration: underline var(--indicator) var(--accent-text); text-underline-offset: .3em; }
 
   /* Workspace. */
   #app { display: flex; max-width: var(--workspace-width); height: 100dvh; margin: auto; }
@@ -28,9 +29,6 @@
   .target-text { min-height: calc(var(--target-size) * var(--target-leading)); margin-bottom: var(--target-spacing); border-radius: var(--radius-control); outline: none; }
   .target-text:focus { box-shadow: 0 var(--indicator) var(--caret-rule); }
   .editable:empty::before { content: attr(data-placeholder); color: var(--muted); font-style: italic; pointer-events: none; }
-  .row-actions { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); }
-  .row-actions button:not(.icon-control) { min-height: var(--control-sm); padding: 0 var(--space-2); font-size: inherit; }
-  .save-status { max-width: 55%; color: var(--muted); line-height: var(--leading-ui); }
   .recovery { white-space: normal; border-color: var(--accent-text); }
   .source-preview { max-width: var(--reader-measure); margin: var(--space-8) auto; }
   .source-preview .tibetan { white-space: pre-wrap; }
@@ -43,7 +41,7 @@
   .segment-row[data-format=h4] { --passage-heading-ratio: var(--h4-ratio); }
   .segment-row[data-format=h5] { --passage-heading-ratio: var(--h5-ratio); }
   .segment-row[data-format^=h] .target-text { font-family: var(--heading-family), serif; font-size: round(var(--target-size) * var(--passage-heading-ratio) * var(--heading-scale), 1px); font-weight: var(--heading-weight); line-height: var(--heading-leading); letter-spacing: var(--heading-tracking); }
-  .segment-row[data-format^=h] .source-text { font-size: round(var(--bo-size) * var(--passage-heading-ratio) * var(--heading-scale), 1px); font-weight: var(--heading-weight); line-height: max(var(--bo-leading), var(--heading-leading)); }
+  .segment-row[data-format^=h] .source-text { font-size: round(var(--bo-size) * var(--passage-heading-ratio) * var(--heading-scale), 1px); font-weight: var(--heading-weight); line-height: var(--heading-bo-leading); }
   .segment-row[data-format=citation] .target-wrap { padding-inline-start: var(--space-2); border-inline-start: var(--indicator) solid var(--border); }
   .segment-row[data-format=colophon] .target-text { font-style: italic; }
 
@@ -77,10 +75,11 @@
   .continuous-editor .reading-toolbar { max-width: none; }
   .continuous-editor .reading-canvas { min-height: 1px; }
   .continuous-editor .reading-placeholder { display: block; }
-  .continuous-editor .row-actions { flex-wrap: wrap; }
-  .continuous-editor .editing-unit { position: absolute; left: 0; right: 0; width: 100%; margin: 0; padding-bottom: calc(var(--row-padding) + var(--segment-spacing) * var(--paragraph-rhythm)); overflow-anchor: none; }
-  .continuous-editor .editing-unit[data-kind=verse] { padding-bottom: calc(var(--row-padding) + var(--segment-spacing) * var(--verse-rhythm)); }
-  .continuous-editor .editing-unit[data-format^=h] { margin-top: 0; padding-top: var(--heading-before); padding-bottom: calc(var(--heading-after) + var(--segment-spacing)); }
+  .continuous-editor .editing-unit { position: absolute; left: 0; right: 0; width: 100%; margin: 0; overflow-anchor: none; }
+  /* Source-edition rows keep the Layout sliders' spacing; pair rows follow the passage rhythm (pair-flow.css). */
+  .continuous-editor .editing-unit:not(.pair-row) { padding-bottom: calc(var(--row-padding) + var(--segment-spacing) * var(--paragraph-rhythm)); }
+  .continuous-editor .editing-unit:not(.pair-row)[data-kind=verse] { padding-bottom: calc(var(--row-padding) + var(--segment-spacing) * var(--verse-rhythm)); }
+  .continuous-editor .editing-unit:not(.pair-row)[data-format^=h] { margin-top: 0; padding-top: var(--heading-before); padding-bottom: calc(var(--heading-after) + var(--segment-spacing)); }
 
   /* Source editing. */
   .source-edit-workspace { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
@@ -105,14 +104,20 @@
   .source-edition-entry .panel-actions { flex-wrap: wrap; }
   .source-import { min-height: calc(var(--bo-size) * 8); max-height: 45vh; overflow: auto; margin-bottom: var(--entry-spacing); padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-control); white-space: pre-wrap; }
 
-  /* Word boundaries. */
-  .word-boundary-editor { margin-top: var(--space-2); padding: var(--space-4) 0; border-top: 1px solid var(--hairline); }
-  .word-boundary-editor h3 { margin: 0; }
-  .word-boundary-editor .panel-actions { flex-wrap: wrap; }
-  .source-word-preview { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0; margin-block: var(--space-2); white-space: pre-wrap; }
+  /* Word boundaries. The Tibetan line itself is edited: each word is underlined, and a gap in
+     the underline marks each boundary. The underline takes no space, so the line never
+     re-wraps, and it is horizontal so it cannot be mistaken for a shad. A bar below holds the
+     reason and the two actions. */
   .source-word { padding-inline: var(--space-1); border-inline-end: var(--indicator) solid var(--accent-text); }
   .source-word:last-child { border-inline-end: 0; }
-  .source-word-action { margin-top: var(--space-2); }
+  .source-text[data-boundaries] { outline: none; caret-color: var(--accent-text); cursor: text; }
+  .source-text[data-boundaries] .source-word { padding: 0; border: 0; background: linear-gradient(var(--accent-text), var(--accent-text)) left bottom / calc(100% - var(--space-1)) var(--indicator) no-repeat; }
+  .word-boundary-editor { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-2); padding-block: var(--space-2); border-top: 1px solid var(--hairline); font-size: var(--text-sm); }
+  .word-boundary-editor button { min-height: var(--control-sm); font-size: inherit; }
+  .word-boundary-editor .boundary-about { inline-size: var(--control-sm); padding: 0; border-radius: 50%; }
+  .word-boundary-editor .boundary-reason { flex: 0 1 var(--measure-field); min-width: 0; min-height: var(--control-sm); font-size: inherit; }
+  .word-boundary-editor :is(.boundary-help, .boundary-status) { flex-basis: 100%; max-width: var(--measure-prose); margin: 0; }
+  .word-boundary-editor .boundary-status:empty { display: none; }
 
   /* The context pane. */
   .inspector { display: flex; flex-direction: column; flex-shrink: 0; width: var(--inspector-width); border-left: 1px solid var(--border); background: var(--ground); }

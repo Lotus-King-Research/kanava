@@ -51,7 +51,7 @@ test('new instructions queue review and label earlier reviews and suggestions wi
   await page.getByRole('button', {name: 'Guidelines', exact: true}).click();await page.getByLabel('Collection scope', {exact: true}).selectOption('edition');
   await page.getByRole('textbox', {name: 'Style and voice', exact: true}).fill('Use short, direct sentences.');await page.getByRole('button', {name: 'Save policy revision', exact: true}).click();await expect(page.locator('.policy-save-status')).toHaveText('Saved revision 1');
   const jobs = await (await page.request.get(`/api/projects/${p.project.project_id}/jobs`)).json();expect(jobs.filter((job: any) => job.kind === 'review')).toHaveLength(4);
-  await page.locator('[data-segment="1"]').getByRole('button', {name: 'Alignment', exact: true}).click();
+  await page.locator('[data-segment="1"]').hover();await page.locator('[data-segment="1"]').getByRole('button', {name: 'Alignment', exact: true}).click();
   await expect(page.getByText('Reviewed under earlier glossary or guideline instructions.', {exact: true})).toBeVisible();await expect(page.getByText('Suggested under earlier glossary or guideline instructions. Review against the current policy.', {exact: true})).toBeVisible();
   await expect(page.getByRole('textbox', {name: 'Translation passage 1', exact: true})).toHaveText('Tibetan text.');
   const state = await (await page.request.get(`/api/editions/${eid}/segments/1`)).json();expect(state.ready).toBe(false);expect(state.draft).toBeNull();

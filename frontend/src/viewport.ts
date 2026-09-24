@@ -1,11 +1,26 @@
 import {api, ApiError, button, el, field, input, notify, select} from './client';
 import {stackedPairs} from './breakpoints';
+import {stageLabels, stageOf} from './passage_state';
 import {renderText, textOffset, textPoint} from './text';
 import type {Edition, Mark, Row} from './types';
 
 type Layout = 'target' | 'target_phonetics' | 'target_phonetics_source' | 'source' | 'target_source';
 type Side = 'target' | 'source' | 'phonetic';
-type Item = {segment_id: number; source_length: number; target_length: number; type: 'verse' | 'prose'; formatting: string; heading: string; statuses?: string[]};
+type Item = {segment_id: number; source_length: number; target_length: number; type: 'verse' | 'prose'; formatting: string; heading: string; list_item_id?: string | null; statuses?: string[]};
+type Join = 'first' | 'lead' | 'line' | 'paragraph' | 'break' | 'heading';
+// A list's items share an id prefix ("l7-2" is item 2 of list 7); ids without that
+// convention all count as one list.
+const run = (item: Item) => item.list_item_id ? 'list ' + (/-\d+$/.test(item.list_item_id) ? item.list_item_id.replace(/-\d+$/, '') : '') : item.type === 'verse' ? 'verse' : '';
+/** How a passage meets the one before it. The lines of a stanza and the items of a list
+ * sit close, paragraphs stand apart, and a stanza, a list or a heading opens a break. */
+export function join(before: Item | undefined, item: Item): Join {
+  if (item.formatting.startsWith('h')) return 'heading';
+  if (!before) return 'first';
+  if (before.segment_id !== item.segment_id - 1) return 'break';
+  if (before.formatting.startsWith('h')) return 'lead';
+  const a = run(before), b = run(item);
+  return a && a === b && before.formatting === item.formatting ? 'line' : a || b ? 'break' : 'paragraph';
+}
 export type ViewUnit = {row?: Row; segment_id: number; source_text: string; target_text: string | null; target_marks: Mark[]; phonetic_text: string | null; type: string; formatting: string; ready: boolean; draft_ref: string | null; diagnostics: {code: string; message: string}[]};
 type Note = {segment_id: number | null; anchor_status: string};
 export type ReadingPosition = {text_version_id: string; segment_id: number; side: Side; offset: number; inset: number; layout: Layout};
@@ -33,7 +48,7 @@ export interface EditorAdapter {
 
 export class TextViewport {
   private canvas = el('div', 'reading-canvas'); private toolbar = el('div', 'reading-toolbar'); private status = el('span', 'reader-position'); private notice = el('span', 'reader-recovery');
-  private index: Index = {text_version_id: '', total: 0, items: []}; private indices = new Map<number, number>(); private heights = new Heights([]);
+  private index: Index = {text_version_id: '', total: 0, items: []}; private indices = new Map<number, number>(); private heights = new Heights([]); private joins: Join[] = [];
   private mounted = new Map<number, HTMLElement>(); private cache = new Map<number, ViewUnit>(); private notes = new Map<number, Note[]>(); private loading = new Set<number>(); private failed = new Set<number>();
   private layout: Layout = 'target_source'; private alive = true; private frame = 0; private saving: Promise<void> | null = null; private saveTimer = 0; private version = 0; private dirty = false;
   private position: ReadingPosition | null = null; private retained: ReadingPosition | null = null; private arranging = false; private expectedScroll = 0; private ready = false; private width = 0;
@@ -84,27 +99,31 @@ export class TextViewport {
       if (this.editor && !index.total) { const source = await api<{version: {source_text: string}}>(`/sources/${index.text_version_id}`); if (!this.alive) return; const preview = el('div', 'source-preview'); preview.append(el('div', 'tibetan', source.version.source_text)); this.canvas.append(preview); }
       return;
     }
-    this.ready = true; this.width = this.canvas.clientWidth; this.heights = new Heights(index.items.map(this.estimator()));
+    this.ready = true; this.width = this.canvas.clientWidth; this.rhythm(); this.heights = new Heights(index.items.map(this.estimator()));
     this.scroll.addEventListener('scroll', this.onScroll, {passive: true}); document.addEventListener('selectionchange', this.onSelection);
     document.addEventListener('kanava:retain-selection', this.keepSelection); document.addEventListener('kanava:before-appearance', this.beforeAppearance); document.addEventListener('kanava:after-appearance', this.afterAppearance);
     document.fonts.addEventListener('loadingdone', this.fontsLoaded); this.surfaceObserver.observe(this.canvas);
     if (!this.position || !this.indices.has(this.position.segment_id)) this.position = this.start(index.items[0].segment_id);
     this.place(this.position); this.renderWindow(); await this.ensure(this.position.segment_id); if (recovered) this.changed();
   }
-  private start(id: number): ReadingPosition { return {text_version_id: this.index.text_version_id, segment_id: id, side: this.editor || this.layout === 'source' ? 'source' : 'target', offset: 0, inset: 0, layout: this.layout}; }
+  // An editor passage starts below the text area's top padding, so the tools above its first line stay in view.
+  private start(id: number): ReadingPosition { return {text_version_id: this.index.text_version_id, segment_id: id, side: this.editor || this.layout === 'source' ? 'source' : 'target', offset: 0, inset: this.editor ? parseFloat(getComputedStyle(this.scroll).paddingTop) || 0 : 0, layout: this.layout}; }
+  private rhythm() { const items = this.index.items; this.joins = items.map((item, i) => join(items[i - 1], item)); }
   private estimator() {
     const css = getComputedStyle(this.scroll); const values = new Map<string, number>(); const v = (name: string) => { if (!values.has(name)) values.set(name, parseFloat(css.getPropertyValue('--' + name))); return values.get(name)!; }; const width = Math.min(this.canvas.clientWidth || 700, v('reader-measure'));
-    return (item: Item) => { const ratio = item.formatting.startsWith('h') ? v('heading-scale') * v(item.formatting + '-ratio') : 1;
+    return (item: Item, i: number) => { const ratio = item.formatting.startsWith('h') ? v('heading-scale') * v(item.formatting + '-ratio') : 1;
     const lines = (length: number, prefix: string, scale = 1) => Math.max(1, Math.ceil(length * v(prefix + '-size') * scale * .48 / Math.max(120, width))) * v(prefix + '-size') * scale * v(prefix + '-leading');
-    if (this.editor) { const usable = Math.max(160, this.canvas.clientWidth - 3 * v('row-padding') - 2);
+    const quarter = (value: number) => Math.round(value / 4) * 4;
+    if (this.editor) { const usable = Math.max(160, this.canvas.clientWidth - (this.editor.dataPath ? 3 * v('row-padding') + 2 : quarter(Math.max(2 * v('row-padding'), v('ui-size') * 44 / 13)) + quarter(v('row-padding'))));
       const sourceWidth = Math.max(80, usable * v('source-width') / 100); const targetWidth = Math.max(80, Math.min(v('target-width'), usable - sourceWidth - v('gutter')));
-      const block = (length: number, prefix: string, w: number) => Math.max(1, Math.ceil(length * v(prefix + '-size') * ratio * .48 / w)) * v(prefix + '-size') * ratio * v(prefix + '-leading');
+      const block = (length: number, prefix: string, w: number, leading = v(prefix + '-leading')) => Math.max(1, Math.ceil(length * v(prefix + '-size') * ratio * .48 / w)) * v(prefix + '-size') * ratio * leading;
       if (!this.editor.dataPath) {
-        const stacked = stackedPairs(this.canvas.clientWidth);
-        const source = block(item.source_length, 'bo', stacked ? usable : sourceWidth), target = block(item.target_length || 24, 'target', stacked ? usable : targetWidth) + 46;
-        const rhythm = v(item.type === 'verse' ? 'verse-rhythm' : 'paragraph-rhythm');
-        const padding = item.formatting.startsWith('h') ? v('heading-before') + v('heading-after') + v('segment-spacing') : v('row-padding') + v('segment-spacing') * rhythm;
-        return (stacked ? source + target + v('pair-spacing') : Math.max(source, target)) + padding + 2;
+        // The same rhythm as the pair-row styles (tokens.css), without the tool line rows no longer have.
+        const stacked = stackedPairs(this.canvas.clientWidth), heading = item.formatting.startsWith('h');
+        const source = block(item.source_length, 'bo', stacked ? usable : sourceWidth, v(heading ? 'heading-bo-leading' : 'bo-leading')), target = block(item.target_length || 24, 'target', stacked ? usable : targetWidth, v(heading ? 'heading-leading' : 'target-leading')) + 4;
+        const loose = quarter(Math.max(v('segment-spacing') * v('paragraph-rhythm') * 2, v('pair-spacing') * 2));
+        const before = {first: 0, lead: 0, line: stacked ? loose : quarter(v('segment-spacing') * v('verse-rhythm')), paragraph: stacked ? loose : quarter(v('segment-spacing') * v('paragraph-rhythm') * 2), break: quarter(v('segment-spacing') * 4), heading: quarter(v('heading-before'))}[this.joins[i] ?? 'paragraph'];
+        return (stacked ? source + target + v('pair-spacing') : Math.max(source, target)) + before + (heading ? quarter(v('heading-after')) : 0);
       }
       return Math.max(block(item.source_length, 'bo', sourceWidth) + v('bo-spacing') + v('phonetic-size') * v('phonetic-leading'), block(item.target_length || 24, 'target', targetWidth) + v('control-height')) + 2 * v('row-padding') + v('segment-spacing'); }
     return 2 * v('row-padding') + v('control-height') + (ratio > 1 ? v('heading-before') + v('heading-after') : v('segment-spacing')) +
@@ -140,7 +159,7 @@ export class TextViewport {
   }
   private arrange() {
     this.canvas.style.height = Math.ceil(this.heights.sum(this.index.items.length)) + 'px';
-    for (const [id, node] of this.mounted) node.style.top = this.heights.sum(this.indices.get(id)!) + 'px';
+    for (const [id, node] of this.mounted) { const index = this.indices.get(id)!; node.style.top = this.heights.sum(index) + 'px'; if (node.dataset.join !== this.joins[index]) node.dataset.join = this.joins[index]; }
     // DOM order follows source order even when a selection pins a distant passage.
     let cursor = this.canvas.firstChild;
     for (const [, node] of [...this.mounted].sort((a, b) => this.indices.get(a[0])! - this.indices.get(b[0])!)) { if (node === cursor) cursor = cursor.nextSibling; else this.canvas.insertBefore(node, cursor); }
@@ -190,7 +209,7 @@ export class TextViewport {
       node.addEventListener('mouseup', () => { const selection = getSelection(); if (selection && !selection.isCollapsed) void this.inspect(data.segment_id, ''); }); row.append(node);
     }
     const footer = el('footer', 'reading-unit-footer');
-    const label = this.layout === 'source' ? 'Source' : data.ready ? 'Ready' : data.draft_ref ? 'Draft · edited' : data.target_text ? 'Draft · awaiting review' : 'Awaiting translation';
+    const label = this.layout === 'source' ? 'Source' : stageLabels[stageOf(data.ready, !!data.draft_ref, !!data.target_text)];
     footer.append(button(`${data.segment_id} · ${label}`, () => this.inspect(data.segment_id, 'history'), 'quiet reading-review'), el('span', 'spacer'), button('Edit passage', () => this.edit(this.capturePosition(data.segment_id) ?? this.start(data.segment_id)), 'quiet'));
     const notes = this.notes.get(data.segment_id) ?? []; if (notes.length) footer.append(button(`${notes.length} notes${notes.some(n => n.anchor_status === 'unresolved') ? ' · unresolved' : ''}`, () => this.inspect(data.segment_id, 'notes'), 'quiet'));
     if (this.layout.includes('phonetics') && data.diagnostics.some(d => ['PHONETICS_UNRESOLVED', 'PHONETICS_OUTDATED'].includes(d.code))) footer.append(el('small', 'muted', 'KVP needs review'));
@@ -244,7 +263,7 @@ export class TextViewport {
   private reflow() {
     if (!this.ready || !this.alive) return;
     this.syncScroll(); const anchor = this.retained ?? this.position; this.retained = null;
-    this.heights = new Heights(this.index.items.map(this.estimator())); this.measure(); if (anchor) { this.position = {...anchor, layout: this.layout}; this.place(this.position); } this.schedule();
+    this.rhythm(); this.heights = new Heights(this.index.items.map(this.estimator())); this.measure(); if (anchor) { this.position = {...anchor, layout: this.layout}; this.place(this.position); } this.schedule();
   }
   async jump(id: number, position?: ReadingPosition) {
     if (!Number.isInteger(id) || !this.indices.has(id)) { notify('That passage is outside the current reading results.'); return; }

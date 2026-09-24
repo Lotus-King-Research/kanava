@@ -2,7 +2,7 @@ import {dialog, el, report} from './client';
 
 export interface WorkbenchCommands {
   research: () => Promise<void>; alignment: () => Promise<void>;
-  appearance: () => Promise<void>; ready: () => Promise<void>;
+  appearance: () => Promise<void>; ready: () => Promise<void>; tools: () => Promise<void>;
   unresolved: (direction: number) => Promise<void>;
   mapping: (direction: number) => void;
 }
@@ -11,6 +11,8 @@ const rows = [
   ['Ctrl/⌘ + Alt + M', 'Open alignment for the active passage'],
   ['Ctrl/⌘ + Alt + ,', 'Open appearance controls'],
   ['Ctrl/⌘ + Alt + Enter', 'Mark the active passage Ready or reopen its review'],
+  ['Ctrl/⌘ + Alt + P', 'Move to the active passage’s tools; ← / → between them, Esc back to the text'],
+  ['Space / Backspace', 'Split / join Tibetan words while editing word boundaries; Ctrl/⌘ + Enter saves, Esc closes'],
   ['Ctrl/⌘ + Alt + ↑ / ↓', 'Previous / next unresolved passage'],
   ['Ctrl/⌘ + Alt + ← / →', 'Previous / next relationship while Alignment is open'],
   ['Ctrl/⌘ + Alt + Y / N', 'Accept / decline the focused suggestion card'],
@@ -36,7 +38,7 @@ export function workbenchKey(event: KeyboardEvent, commands: WorkbenchCommands) 
     if (!button || button.disabled || button.closest('[hidden], [inert]')) return false;
     event.preventDefault(); if (!event.repeat) button.click(); return true;
   }
-  const action = key === 'r' ? commands.research : key === 'm' ? commands.alignment : key === ',' ? commands.appearance : key === 'enter' ? commands.ready : null;
+  const action = key === 'r' ? commands.research : key === 'm' ? commands.alignment : key === ',' ? commands.appearance : key === 'enter' ? commands.ready : key === 'p' ? commands.tools : null;
   if (action) {event.preventDefault(); if (!event.repeat) void action().catch(report); return true;}
   if (key === 'arrowup' || key === 'arrowdown') {
     event.preventDefault(); void commands.unresolved(key === 'arrowdown' ? 1 : -1).catch(report); return true;

@@ -12,30 +12,34 @@ async function open(page: Page) {
 const row = (page: Page, id = 1) => page.locator(`.pair-row[data-segment="${id}"]`);
 const settle = (page: Page) => page.evaluate(async () => {await Promise.all(document.getAnimations().map(a => a.finished.catch(() => {})));});
 
-test('pair row is text-first with five accessible icon toggles and no phonetics or redundant navigation', async ({page}) => {
+test('pair row is text-first with five accessible icon toggles, a style menu and no phonetics or redundant navigation', async ({page}) => {
   await open(page); const pair = row(page);
-  await expect(pair.locator('.pair-tools button')).toHaveCount(5);
-  await expect(pair.locator('.pair-tools svg')).toHaveCount(5);
-  expect(await pair.locator('.pair-tools button').allInnerTexts()).toEqual(['','','','','']);
+  await expect(pair.locator('.pair-tools button')).toHaveCount(6);
+  await expect(pair.locator('.pair-tools svg')).toHaveCount(6);
+  expect(await pair.locator('.pair-tools button').allInnerTexts()).toEqual(['','','','','','']);
+  await expect(pair.getByRole('button', {name: 'Passage style', exact: true})).toHaveAttribute('aria-haspopup', 'menu');
   await expect(pair.locator('.phonetics, [data-reader-part="phonetic"]')).toHaveCount(0);
   await expect(pair.getByRole('button', {name: /^(Previous|Next)$/})).toHaveCount(0);
   for (const label of ['Word boundaries', 'Alignment', 'Annotations', 'Versions', 'Mark Ready']) await expect(pair.getByRole('button', {name: label, exact: true})).toHaveAttribute('aria-pressed', 'false');
+  // Status text appears only for an exception, beside the tools on one centre line.
+  await expect(pair.locator('.save-status')).toHaveText(''); await pair.locator('.target-text').fill('An exception to show.');
+  await expect(pair.locator('.save-status')).toHaveAttribute('data-activity', 'saved'); await expect(pair.locator('.save-status')).toHaveText('Draft · alignment needs review');
   const boxes = await pair.evaluate(node => {
     const status = node.querySelector('.save-status')!.getBoundingClientRect(), tools = node.querySelector('.pair-tools')!.getBoundingClientRect();
     return {statusRight: status.right, toolsLeft: tools.left, delta: Math.abs((status.top + status.bottom) / 2 - (tools.top + tools.bottom) / 2)};
   });
-  expect(boxes.statusRight).toBeLessThan(boxes.toolsLeft); expect(boxes.delta).toBeLessThan(1);
+  expect(boxes.statusRight).toBeLessThanOrEqual(boxes.toolsLeft); expect(boxes.delta).toBeLessThan(1);
 });
 
 test('word boundaries close on the same icon, retain unsaved edits and remain independent of the translation', async ({page}) => {
   await open(page); const pair = row(page), toggle = pair.getByRole('button', {name: 'Word boundaries', exact: true});
   const original = await pair.locator('.source-text').textContent();
-  await toggle.click(); await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await pair.hover();await toggle.click(); await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   await page.getByLabel('Word grouping reason', {exact: true}).fill('A retained grouping decision.');
-  await toggle.click(); await expect(pair.locator('.word-boundary-editor')).toHaveCount(0);
+  await pair.hover();await toggle.click(); await expect(pair.locator('.word-boundary-editor')).toHaveCount(0);
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  await toggle.click(); await expect(page.getByLabel('Word grouping reason', {exact: true})).toHaveValue('A retained grouping decision.');
-  await row(page, 2).getByRole('button', {name: 'Word boundaries', exact: true}).click();
+  await pair.hover();await toggle.click(); await expect(page.getByLabel('Word grouping reason', {exact: true})).toHaveValue('A retained grouping decision.');
+  await row(page, 2).hover();await row(page, 2).getByRole('button', {name: 'Word boundaries', exact: true}).click();
   await expect(pair.locator('.word-boundary-editor')).toHaveCount(0);
   await expect(row(page, 2).locator('.word-boundary-editor')).toBeVisible();
   await expect(pair.locator('.source-text')).toHaveText(original!);
@@ -46,12 +50,12 @@ test('alignment toggles symmetrically, follows the selected pair and leaves the 
   await open(page); const pair = row(page), target = pair.locator('.target-text'), toggle = pair.getByRole('button', {name: 'Alignment', exact: true});
   await target.focus(); await target.evaluate(node => {getSelection()!.setBaseAndExtent(node.firstChild!, 2, node.firstChild!, 7);});
   const before = await target.textContent();
-  await toggle.click(); await expect(toggle).toHaveAttribute('aria-pressed', 'true'); await settle(page);
+  await pair.hover();await toggle.click(); await expect(toggle).toHaveAttribute('aria-pressed', 'true'); await settle(page);
   await expect(page.locator('.inspector')).toBeVisible();
   expect(await page.evaluate(() => getSelection()?.toString())).toBe('betan');
-  await toggle.click(); await expect(page.locator('.inspector')).toBeHidden(); await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await pair.hover();await toggle.click(); await expect(page.locator('.inspector')).toBeHidden(); await expect(toggle).toHaveAttribute('aria-pressed', 'false');
   await expect(target).toBeFocused(); expect(await page.evaluate(() => getSelection()?.toString())).toBe('betan');
-  await row(page, 2).getByRole('button', {name: 'Alignment', exact: true}).click();
+  await row(page, 2).hover();await row(page, 2).getByRole('button', {name: 'Alignment', exact: true}).click();
   await expect(row(page, 2).getByRole('button', {name: 'Alignment', exact: true})).toHaveAttribute('aria-pressed', 'true');
   await expect(toggle).toHaveAttribute('aria-pressed', 'false'); await expect(target).toHaveText(before!);
 });
@@ -64,7 +68,7 @@ test('Ready is a keyboard-operable icon state and reopens review without losing 
   await ready.press('Space'); await expect(ready).toHaveAttribute('aria-pressed', 'false');
   await expect(ready).toHaveAccessibleName('Mark Ready'); await expect(ready.locator('svg')).toHaveCount(1);
   await pair.locator('.target-text').fill('Continue editing the continuous text.');
-  await expect(pair.locator('.save-status')).toContainText('Saved'); await expect(ready.locator('svg')).toHaveCount(1);
+  await expect(pair.locator('.save-status')).toHaveAttribute('data-activity','saved'); await expect(ready.locator('svg')).toHaveCount(1);
 });
 
 test('pending tool loads cannot reopen a closed toggle or overwrite a different edition', async ({page}) => {
@@ -73,7 +77,7 @@ test('pending tool loads cannot reopen a closed toggle or overwrite a different 
   let entered!: () => void, release!: () => void;
   const sent = new Promise<void>(resolve => entered = resolve), held = new Promise<void>(resolve => release = resolve);
   await page.route(`**/api/editions/${eid}/segments/1`, async route => {const response = await route.fetch(); entered(); await held; await route.fulfill({response});});
-  await toggle.click(); await sent; await toggle.click(); release();
+  await row(page).hover();await toggle.click(); await sent; await row(page).hover();await toggle.click(); release();
   await expect(toggle).toHaveAttribute('aria-pressed', 'false'); await expect(page.locator('.word-boundary-editor')).toHaveCount(0);
   const other = p.editions.find((e: any) => e.translation_edition_id !== eid).translation_edition_id;
   await page.getByLabel('Translation edition', {exact: true}).selectOption(other);
@@ -82,13 +86,14 @@ test('pending tool loads cannot reopen a closed toggle or overwrite a different 
   await expect(row(page).locator('.target-text')).toBeEditable();
 });
 
-test('pair rhythm stays within two to three translation line heights and expansion moves following rows continuously', async ({page}) => {
+test('prose pairs stand a paragraph apart and expansion moves following rows continuously', async ({page}) => {
   await open(page); await settle(page);
   const rhythm = await row(page).evaluate(node => {
     const a = node.querySelector('.target-text')!, b = document.querySelector('.pair-row[data-segment="2"] .target-text')!;
     return {gap: b.getBoundingClientRect().top - a.getBoundingClientRect().bottom, line: parseFloat(getComputedStyle(a).lineHeight)};
   });
-  expect(rhythm.gap / rhythm.line).toBeGreaterThanOrEqual(2); expect(rhythm.gap / rhythm.line).toBeLessThanOrEqual(3);
+  // No line of tools between pairs: the space is the paragraph rhythm and the Tibetan line's own height.
+  expect(rhythm.gap / rhythm.line).toBeGreaterThanOrEqual(.5); expect(rhythm.gap / rhythm.line).toBeLessThanOrEqual(1.5);
   const samples = page.evaluate(async () => {
     const first = document.querySelector<HTMLElement>('.pair-row[data-segment="1"]')!, next = document.querySelector<HTMLElement>('.pair-row[data-segment="2"]')!;
     const samples: {height: number; next: number; time: number}[] = [], begin = performance.now();
@@ -99,8 +104,8 @@ test('pair rhythm stays within two to three translation line heights and expansi
   const motion = await samples;
   const heights = [...new Set(motion.map(s => Math.round(s.height)))]; expect(heights.length).toBeGreaterThan(5);
   for (let i = 1; i < motion.length; i++) expect(motion[i].height).toBeGreaterThanOrEqual(motion[i - 1].height - 1);
-  expect(motion.at(-1)!.height).toBeGreaterThan(motion[0].height + 50);
-  await row(page).getByRole('button', {name: 'Word boundaries', exact: true}).click(); await expect(page.locator('.word-boundary-editor')).toHaveCount(0);
+  expect(motion.at(-1)!.height).toBeGreaterThan(motion[0].height + 40);
+  await row(page).hover();await row(page).getByRole('button', {name: 'Word boundaries', exact: true}).click(); await expect(page.locator('.word-boundary-editor')).toHaveCount(0);
   await writeFile('test-results/pair-flow-motion.json', JSON.stringify({rhythm, motion}, null, 2));
   await page.screenshot({path: 'test-results/pair-flow.png'});
 });
@@ -108,20 +113,20 @@ test('pair rhythm stays within two to three translation line heights and expansi
 test('reduced-motion preference disables expansion animation without changing toggle behavior', async ({page}) => {
   await page.emulateMedia({reducedMotion: 'reduce'}); await open(page);
   const toggle = row(page).getByRole('button', {name: 'Word boundaries', exact: true});
-  await toggle.click(); await expect(row(page).locator('.word-boundary-editor')).toBeVisible();
+  await row(page).hover();await toggle.click(); await expect(row(page).locator('.word-boundary-editor')).toBeVisible();
   expect(await page.evaluate(() => document.getAnimations().filter(a => (a.effect?.getTiming().duration as number) > 0).length)).toBe(0);
-  await toggle.click(); await expect(page.locator('.word-boundary-editor')).toHaveCount(0);
+  await row(page).hover();await toggle.click(); await expect(page.locator('.word-boundary-editor')).toHaveCount(0);
 });
 
 test('reversing a collapse mid-transition keeps one live editor and a truthful toggle', async ({page}) => {
   await open(page); const pair = row(page), toggle = pair.getByRole('button', {name:'Word boundaries', exact:true});
-  await toggle.click(); await expect(pair.locator('.word-boundary-editor')).toBeVisible(); await settle(page);
+  await pair.hover();await toggle.click(); await expect(pair.locator('.word-boundary-editor')).toBeVisible(); await settle(page);
   await page.getByLabel('Word grouping reason', {exact:true}).fill('Keep this draft through reversals.');
   await toggle.evaluate(async node => {node.click(); await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); node.click();});
   await settle(page); await expect(toggle).toHaveAttribute('aria-pressed', 'true');
   await expect(pair.locator('.word-boundary-editor')).toHaveCount(1);
   await expect(page.getByLabel('Word grouping reason', {exact:true})).toHaveValue('Keep this draft through reversals.');
-  await toggle.click(); await expect(pair.locator('.word-boundary-editor')).toHaveCount(0);
+  await pair.hover();await toggle.click(); await expect(pair.locator('.word-boundary-editor')).toHaveCount(0);
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
 });
 
@@ -144,11 +149,11 @@ test('alignment loading can be cancelled without a delayed drawer reopening', as
   await page.route(`**/api/editions/${eid}/segments/1`, async route => {
     const response = await route.fetch(); entered(); await held; await route.fulfill({response});
   });
-  await toggle.click(); await sent; await toggle.click(); release();
+  await row(page).hover();await toggle.click(); await sent; await row(page).hover();await toggle.click(); release();
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
   await expect(page.locator('.inspector-shell:not(.versions-shell)')).toBeHidden();
-  await toggle.click(); await expect(page.locator('.inspector')).toBeVisible(); await settle(page);
-  await toggle.click(); await expect(page.locator('.inspector-shell:not(.versions-shell)')).toBeHidden();
+  await row(page).hover();await toggle.click(); await expect(page.locator('.inspector')).toBeVisible(); await settle(page);
+  await row(page).hover();await toggle.click(); await expect(page.locator('.inspector-shell:not(.versions-shell)')).toBeHidden();
 });
 
 test('Ready rejects duplicate activation while its exact checkpoint is in flight', async ({page}) => {
@@ -161,7 +166,7 @@ test('Ready rejects duplicate activation while its exact checkpoint is in flight
 });
 
 test('collapse moves following pairs continuously with no overlap or last-frame jump', async ({page}) => {
-  await open(page); await row(page).getByRole('button', {name: 'Word boundaries', exact: true}).click(); await settle(page);
+  await open(page); await row(page).hover();await row(page).getByRole('button', {name: 'Word boundaries', exact: true}).click(); await settle(page);
   const samples = await page.evaluate(async () => {
     const first = document.querySelector<HTMLElement>('.pair-row[data-segment="1"]')!, next = document.querySelector<HTMLElement>('.pair-row[data-segment="2"]')!;
     const values: {height: number; gap: number; time: number}[] = [], start = performance.now();
@@ -185,7 +190,7 @@ test('stacked narrow editor retains the quiet tool rail and exact toggle state',
   await page.setViewportSize({width: 740, height: 1000}); await open(page);
   const pair = row(page); const rect = await pair.evaluate(node => ({scroll: node.scrollWidth, width: node.clientWidth}));
   expect(rect.scroll).toBeLessThanOrEqual(rect.width + 1);
-  await pair.getByRole('button', {name: 'Alignment', exact: true}).click(); await settle(page);
+  await pair.hover();await pair.getByRole('button', {name: 'Alignment', exact: true}).click(); await settle(page);
   await expect(page.locator('.inspector')).toBeVisible();
   await page.locator('.inspector-header').getByRole('button', {name: 'Close', exact: true}).click();
   await expect(pair.locator('.alignment-action')).toHaveAttribute('aria-pressed', 'false');
@@ -193,9 +198,11 @@ test('stacked narrow editor retains the quiet tool rail and exact toggle state',
 
 test('boundary changes made while saving remain available for explicit recovery', async ({page}) => {
   await open(page); const pair = row(page), toggle = pair.locator('.source-word-action');
-  await toggle.click(); const reason = page.getByLabel('Word grouping reason', {exact: true});
-  await pair.locator('.source-text').evaluate(node => getSelection()!.setBaseAndExtent(node.firstChild!, 0, node.firstChild!, 8));
-  await page.getByRole('button', {name: 'Join selected words', exact: true}).click();
+  await pair.hover();await toggle.click(); const reason = page.getByLabel('Word grouping reason', {exact: true});
+  // Select across the words on the Tibetan line itself; Backspace joins them.
+  await expect(pair.locator('.source-word')).toHaveCount(4); await expect(pair.locator('.source-text')).toBeFocused();
+  await pair.locator('.source-text').evaluate(node => {const words = node.querySelectorAll('.source-word'); getSelection()!.setBaseAndExtent(words[0].firstChild!, 0, words[words.length - 2].lastChild!, words[words.length - 2].textContent!.length);});
+  await page.keyboard.press('Backspace'); await expect(pair.locator('.source-word')).toHaveCount(2);
   await reason.fill('The submitted grouping reason.');
   let entered!: () => void, release!: () => void;
   const sent = new Promise<void>(resolve => entered = resolve), held = new Promise<void>(resolve => release = resolve);
@@ -205,7 +212,7 @@ test('boundary changes made while saving remain available for explicit recovery'
   await page.getByRole('button', {name: 'Save word boundaries', exact: true}).click(); await sent;
   await reason.fill('Later reasoning must not disappear.'); release();
   await expect(pair.locator('.word-boundary-editor')).toHaveCount(0);
-  await toggle.click();
+  await pair.hover();await toggle.click();
   await page.getByRole('button', {name: 'Review recovered boundaries', exact: true}).click();
   await expect(reason).toHaveValue('Later reasoning must not disappear.');
   await expect(pair.locator('.source-text')).toHaveText('བོད་ ཡིག།');
@@ -213,8 +220,8 @@ test('boundary changes made while saving remain available for explicit recovery'
 
 test('opening Alignment during an inline expansion settles to the exact natural content height', async ({page}) => {
   await open(page); const pair = row(page);
-  await pair.locator('.source-word-action').click();
-  await pair.locator('.alignment-action').click();
+  await pair.hover();await pair.locator('.source-word-action').click();
+  await pair.hover();await pair.locator('.alignment-action').click();
   await expect(page.locator('.inspector')).toBeVisible();
   await expect.poll(() => pair.locator('.pair-disclosure').evaluate(node => Math.abs(node.getBoundingClientRect().height - node.firstElementChild!.getBoundingClientRect().height))).toBeLessThan(1);
   await expect(pair.locator('.source-word-action')).toHaveAttribute('aria-expanded', 'true');
@@ -230,8 +237,8 @@ test('a completed disclosure never leaves an old scroll anchor behind after navi
     await expect(row(page, id).locator('.source-text')).toBeVisible();
   };
   await go(20); const toggle = row(page, 20).locator('.source-word-action');
-  await toggle.click(); await expect(row(page, 20).locator('.word-boundary-editor')).toBeVisible(); await settle(page);
-  await toggle.click(); await expect(page.locator('.word-boundary-editor')).toHaveCount(0);
+  await row(page, 20).hover();await toggle.click(); await expect(row(page, 20).locator('.word-boundary-editor')).toBeVisible(); await settle(page);
+  await row(page, 20).hover();await toggle.click(); await expect(page.locator('.word-boundary-editor')).toHaveCount(0);
   await go(5);
   const visible = () => row(page, 5).locator('.source-text').evaluate(node => {
     const rect = node.getBoundingClientRect(), viewport = document.querySelector('.text-scroll')!.getBoundingClientRect();

@@ -6,7 +6,7 @@ const composer=(page:Page)=>page.locator('.thread-pane > .thread-composer');
 async function open(page:Page){
   const project=await(await page.request.post('/__test/alignment/project',{headers})).json();
   await page.goto('/');await chooseProject(page,new RegExp(project.project.title));
-  await page.locator('.pair-row[data-segment="1"]').getByRole('button',{name:'Annotations',exact:true}).click();
+  await page.locator('.pair-row[data-segment="1"]').hover();await page.locator('.pair-row[data-segment="1"]').getByRole('button',{name:'Annotations',exact:true}).click();
   await expect(composer(page)).toBeVisible();
   return {pid:project.project.project_id,eid:await page.getByLabel('Translation edition',{exact:true}).inputValue()};
 }
@@ -20,7 +20,7 @@ test('new composer defaults to Translator and either assignment can toggle off',
   await ai.click();await unassigned(composer(page));await expect(composer(page)).toContainText('Unassigned');
   await human.click();await expect(human).toHaveAttribute('aria-pressed','true');await expect(ai).toHaveAttribute('aria-pressed','false');
   await expect(human).toHaveAttribute('data-tooltip','Unassign Reviewer');await human.click();await unassigned(composer(page));
-  await page.reload();await page.locator('.pair-row[data-segment="1"]').getByRole('button',{name:'Annotations',exact:true}).click();await unassigned(composer(page));
+  await page.reload();await page.locator('.pair-row[data-segment="1"]').hover();await page.locator('.pair-row[data-segment="1"]').getByRole('button',{name:'Annotations',exact:true}).click();await unassigned(composer(page));
   const card=await submit(page,'A deliberately unassigned note.');await expect(card).toHaveAttribute('data-assigned','unassigned');
   const data=await(await page.request.get(`/api/projects/${pid}/threads?edition_id=${eid}`)).json();expect(data.entries[0].task).toBeNull();
   await page.getByRole('button',{name:'Notes',exact:true}).click();await expect(page.locator('.thread-assignment')).toHaveText('Unassigned');
@@ -36,7 +36,7 @@ test('saved assignments are exclusive toggles and Unassigned cancels pending tra
   await card.getByRole('button',{name:'Post revision history',exact:true}).click();const history=page.getByRole('dialog',{name:'Post revision history',exact:true});
   await expect(history.locator('.thread-card')).toHaveCount(4);await expect(history.locator('.thread-card').first()).toContainText('Unassigned');
   await history.getByRole('button',{name:'Close',exact:true}).click();await page.reload();
-  await page.locator('.pair-row[data-segment="1"]').getByRole('button',{name:'Annotations',exact:true}).click();await unassigned(page.locator('.thread-card'));
+  await page.locator('.pair-row[data-segment="1"]').hover();await page.locator('.pair-row[data-segment="1"]').getByRole('button',{name:'Annotations',exact:true}).click();await unassigned(page.locator('.thread-card'));
 });
 
 test('default Translator posting queues once and keyboard unassignment survives comments',async({page})=>{

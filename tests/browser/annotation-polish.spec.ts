@@ -2,7 +2,7 @@ import {test,expect,type Page} from '@playwright/test';
 import {chooseProject} from './navigation_helpers';
 const headers={'X-Kanava-Client':'annotation-polish'};
 async function open(page:Page){const p=await(await page.request.post('/__test/alignment/project',{headers})).json();await page.goto('/');await chooseProject(page,new RegExp(p.project.title));const eid=await page.getByLabel('Translation edition',{exact:true}).inputValue();return {p,pid:p.project.project_id,eid};}
-async function showPair(page:Page,id=1){await page.locator(`.pair-row[data-segment="${id}"]`).getByRole('button',{name:'Annotations',exact:true}).click();await expect(page.locator('.thread-context')).toHaveText(`Passage ${String(id).padStart(2,'0')}`);}
+async function showPair(page:Page,id=1){await page.locator(`.pair-row[data-segment="${id}"]`).hover();await page.locator(`.pair-row[data-segment="${id}"]`).getByRole('button',{name:'Annotations',exact:true}).click();await expect(page.locator('.thread-context')).toHaveText(`Passage ${String(id).padStart(2,'0')}`);}
 async function create(page:Page,pid:string,eid:string,body:string,parent_id?:string){const response=await page.request.post(`/api/projects/${pid}/threads`,{headers,data:{operation_id:crypto.randomUUID(),note_id:crypto.randomUUID(),edition_id:eid,segment_id:1,parent_id:parent_id??null,body,assigned_to:'reviewer'}});expect(response.ok()).toBe(true);return response.json();}
 async function change(page:Page,pid:string,eid:string,note:any,patch:object){const response=await page.request.patch(`/api/projects/${pid}/threads/${note.annotation_id}`,{headers,data:{operation_id:crypto.randomUUID(),edition_id:eid,expected_revision:note.entity_version,...patch}});expect(response.ok()).toBe(true);return response.json();}
 

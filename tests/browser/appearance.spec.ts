@@ -88,8 +88,7 @@ test('live typography retains the logical scroll anchor and restores the editing
 test('passage heading styles render from retained formatting and bind heading spacing', async ({page}) => {
   await open(page);await page.getByRole('button',{name:'Close',exact:true}).click();
   const target=page.getByRole('textbox',{name:'Translation passage 1',exact:true});await target.fill('The expanse of reality.');
-  await page.getByLabel('Passage style 1',{exact:true}).selectOption('h2');
-  const row=page.locator('[data-segment="1"]');await expect(row).toHaveAttribute('data-format','h2');
+  const row=page.locator('[data-segment="1"]');await row.hover();await row.hover();await row.getByRole('button',{name:'Passage style',exact:true}).click();await page.getByRole('menu',{name:'Passage style',exact:true}).getByRole('menuitemradio',{name:'Heading 2',exact:true}).click();await expect(row).toHaveAttribute('data-format','h2');
   await expect(row.locator('.source-text')).toHaveAttribute('aria-level','2');
   await page.getByRole('button',{name:'Appearance',exact:true}).first().click();await page.getByLabel('Edit appearance for',{exact:true}).selectOption('project');
   await page.locator('.control-group > summary').filter({hasText:/^Headings$/}).click();await change(page,'heading-before','48');

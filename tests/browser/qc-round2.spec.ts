@@ -64,7 +64,7 @@ test('QC typing during a glossary response must not silently rebase over a concu
 });
 
 async function notes(page:Page){const p=await(await page.request.post('/__test/alignment/project',{headers})).json();await page.goto('/');await chooseProject(page,new RegExp(p.project.title));return p;}
-async function pairNotes(page:Page,id=1){await page.locator(`.pair-row[data-segment="${id}"]`).getByRole('button',{name:'Annotations',exact:true}).click();await expect(page.locator('.thread-context')).toHaveText(`Passage ${String(id).padStart(2,'0')}`);}
+async function pairNotes(page:Page,id=1){await page.locator(`.pair-row[data-segment="${id}"]`).hover();await page.locator(`.pair-row[data-segment="${id}"]`).getByRole('button',{name:'Annotations',exact:true}).click();await expect(page.locator('.thread-context')).toHaveText(`Passage ${String(id).padStart(2,'0')}`);}
 
 test('QC a post acknowledged after returning to its pair preserves the newer unsent message',async({page})=>{
   await notes(page);await pairNotes(page);let release!:()=>void,arrived!:()=>void;const held=new Promise<void>(r=>release=r),sent=new Promise<void>(r=>arrived=r);

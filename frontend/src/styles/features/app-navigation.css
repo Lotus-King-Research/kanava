@@ -29,12 +29,12 @@
   .workspace-header[data-overflow-left=true]::before { left: 0; background: linear-gradient(to right, var(--ground), transparent); }
   .workspace-header[data-overflow-right=true]::after { right: 0; background: linear-gradient(to left, var(--ground), transparent); }
 
-  .pair-tools > .pair-style { inline-size: 8.25em; height: var(--control-sm); min-height: var(--control-sm); margin-left: var(--space-2); padding: 0 var(--space-1); border-color: transparent; background: transparent; color: var(--muted); cursor: pointer; }
-  .pair-tools > .pair-style:hover, .pair-tools > .pair-style:focus { color: var(--foreground); background: var(--raised); }
-  .pair-tools > .pair-style option { background: var(--ground); color: var(--foreground); }
-
   .app-menu { width: var(--measure-menu); padding: var(--space-2); }
-  .app-menu > [role=menuitem] { display: block; width: 100%; min-height: var(--control-lg); padding: 0 var(--space-3); text-align: left; }
+  .app-menu > :is([role=menuitem], [role=menuitemradio]) { display: block; width: 100%; min-height: var(--control-lg); padding: 0 var(--space-3); text-align: left; }
+  .app-menu > [role=menuitemradio]::before { content: ''; display: inline-block; inline-size: 1.5em; }
+  .app-menu > [role=menuitemradio][aria-checked=true] { color: var(--foreground); }
+  /* The mark is decoration: aria-checked already says which style is chosen. */
+  .app-menu > [role=menuitemradio][aria-checked=true]::before { content: '✓' / ''; color: var(--accent-text); }
   .app-menu > .menu-caption { display: block; margin-top: var(--space-2); padding: var(--space-3) var(--space-3) var(--space-2); border-top: 1px solid var(--hairline); }
   .navigation-popover { padding: var(--space-4); }
   .navigation-popover .reading-toolbar { position: static; display: flex; flex-direction: column; align-items: stretch; gap: var(--space-3); max-width: none; margin: 0; padding: 0; background: none; }
@@ -97,10 +97,5 @@
     .workbench-body > .workspace > .text-scroll { padding-top: var(--space-4); }
     .library-dialog.modal.wide { padding: var(--space-4); }
     .library-home { padding-inline: var(--space-2); }
-    .pair-tools { gap: 0; }
-    .pair-tools > .pair-style { inline-size: 7.5em; margin-left: var(--space-1); }
-  }
-  @media (pointer: coarse) {
-    .pair-tools > .pair-style { height: var(--control-md); min-height: var(--control-md); }
   }
 }
