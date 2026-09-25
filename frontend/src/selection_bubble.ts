@@ -18,15 +18,15 @@ export class SelectionBubble {
     this.node.append(this.bold, this.italic, make('link', 'Link')); document.body.append(this.node);
   }
   get shown() { return this.node.matches(':popover-open'); }
-  /** Places the bubble above the selection, or below it when there is no room. */
+  /** Places the bubble above the selection, or below it when there is no room under the bar. */
   show(rect: DOMRect) {
     // The keys come from the command registry, which is filled after the bubble is made.
     for (const [command, control] of this.controls) control.dataset.shortcut = this.shortcut(command);
     this.bold.setAttribute('aria-pressed', String(document.queryCommandState('bold'))); this.italic.setAttribute('aria-pressed', String(document.queryCommandState('italic')));
     if (!this.shown) this.node.showPopover();
-    const width = this.node.offsetWidth, height = this.node.offsetHeight, gap = 8;
+    const width = this.node.offsetWidth, height = this.node.offsetHeight, gap = 8, top = Math.max(0, document.querySelector('.app-bar')?.getBoundingClientRect().bottom ?? 0) + gap;
     this.node.style.left = Math.round(Math.max(gap, Math.min(rect.left + rect.width / 2 - width / 2, innerWidth - width - gap))) + 'px';
-    this.node.style.top = Math.round(rect.top - height - gap >= gap ? rect.top - height - gap : rect.bottom + gap) + 'px';
+    this.node.style.top = Math.round(rect.top - height - gap >= top ? rect.top - height - gap : rect.bottom + gap) + 'px';
   }
   hide() { if (this.shown) this.node.hidePopover(); }
 }

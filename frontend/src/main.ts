@@ -95,7 +95,7 @@ class Workbench {
   private readonly main = el('main', 'workspace'); private readonly top = el('header', 'workspace-header');
   private readonly scroll = el('section', 'text-scroll'); private readonly inspector = el('aside', 'inspector');
   private readonly inspectorMotion = new InspectorMotion(this.inspector, () => this.viewport?.preserveLayout(), () => this.scroll.querySelector<HTMLElement>('.reading-canvas'));
-  private readonly layout = new PaneLayout(this.body, this.scroll, () => `kanava-pane-pinned:${this.appearance.libraryId}`);
+  private readonly layout = new PaneLayout(this.body, this.scroll, () => `kanava-pane-pinned:${this.appearance.libraryId}`, () => `kanava-rail-collapsed:${this.appearance.libraryId}`);
   private versionsPane:TranslationVersionsPane|null=null; private answers: ReturnType<typeof selectionAnswers> | null = null;
   // The inspector: a header naming the passage, four tabs, and Ready in its footer.
   private readonly inspectorContext = el('p', 'pane-context inspector-context'); private readonly tabs = new Map<InspectorTab, HTMLButtonElement>();
@@ -122,6 +122,7 @@ class Workbench {
     // Where you are: the active passage while it is in view, otherwise the first passage in view.
     place: () => {const range = this.viewport?.visibleRange() ?? null, active = this.active, seen = active !== null && !!range && active >= range.first && active <= range.last;
       return {current: seen ? active : range?.first ?? active ?? null, first: range?.first ?? null, last: range?.last ?? null};},
+    toggle: () => this.toggleRail(),
   });
   private railText: {edition: string; items: Item[]; total: number} | null = null; private railTimer = 0;
   private boundary: {id: number; eid: string; disclosure: PairDisclosure; editor?: ReturnType<typeof wordBoundaries>; wanted: boolean} | null = null;
@@ -262,6 +263,7 @@ class Workbench {
       {id: 'save', title: 'Save now', group: 'Edit', chords: [{key: 's', mod: true}], anywhere: true, aliases: ['Save drafts and appearance', 'Flush'], run: () => this.saveAction()},
       {id: 'view.editor', title: 'Translate', group: 'View', aliases: ['Editor', 'Edit', 'Translation mode'], when: text, run: () => this.view === 'editor' ? undefined : this.switchView('editor')},
       {id: 'view.reader', title: 'Read', group: 'View', aliases: ['Reader', 'Reading mode'], when: text, run: () => this.view === 'reader' ? undefined : this.switchView('reader')},
+      {id: 'contents.toggle', title: 'Show or hide contents', group: 'View', aliases: ['Hide contents', 'Show contents', 'Collapse contents', 'Sidebar', 'Outline'], when: () => text() && this.layout.rail !== 'none', run: () => this.toggleRail()},
       {id: 'focus', title: 'Focus mode', group: 'View', chords: [{key: 'Period', mod: true}], aliases: ['Hide the bar', 'Distraction free', 'Typewriter', 'Zen'], when: () => this.focusMode || text(), run: () => this.setFocus(!this.focusMode)},
       {id: 'theme.daylight', title: 'Daylight theme', group: 'View', aliases: ['Light theme', 'Bright room', 'Theme'], when: () => this.theme() !== 'daylight', run: () => this.appearance.choose('theme', 'daylight')},
       {id: 'theme.dark', title: 'Dark theme', group: 'View', aliases: ['Night', 'Theme'], when: () => this.theme() !== 'dark', run: () => this.appearance.choose('theme', 'dark')},
@@ -893,8 +895,17 @@ class Workbench {
   }
   /** After a change of state the map is read again, once things settle. */
   private scheduleRailRefresh() {clearTimeout(this.railTimer); this.railTimer = window.setTimeout(() => void this.refreshRail().catch(() => {}), 1200);}
+  /** The rail's toggle: a column collapses to its strip; a strip collapsed by choice returns to its column where one fits,
+   * and otherwise opens or closes over the text. */
+  private toggleRail() {
+    if (this.layout.rail === 'column') { this.rail.open(false); this.layout.railCollapsed = true; return; }
+    if (this.layout.railCollapsed && this.layout.railFits) { this.rail.open(false); this.layout.railCollapsed = false; return; }
+    this.rail.open(this.rail.node.dataset.open !== 'true');
+  }
   private openRail() {
-    if (this.layout.rail === 'strip') this.rail.open(true);
+    // Contents shows the rail: a column collapsed by choice comes back where it fits.
+    if (this.layout.rail === 'strip' && this.layout.railCollapsed && this.layout.railFits) this.layout.railCollapsed = false;
+    else if (this.layout.rail === 'strip') this.rail.open(true);
     const target = this.rail.node.querySelector<HTMLElement>('.rail-heading[aria-current]') ?? this.rail.node.querySelector<HTMLElement>('.rail-heading') ?? this.rail.node.querySelector<HTMLElement>('.rail-map');
     target?.focus({preventScroll: true});
   }

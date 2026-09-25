@@ -29,8 +29,9 @@
   .source-text { align-self: start; margin-bottom: var(--bo-spacing); white-space: pre-wrap; overflow-wrap: anywhere; }
   .target-wrap { min-width: 0; max-width: var(--target-width); padding-top: var(--space-1); }
   .target-text { min-height: calc(var(--target-size) * var(--target-leading)); margin-bottom: var(--target-spacing); border-radius: var(--radius-control); outline: none; }
-  .target-text:focus { box-shadow: 0 var(--indicator) var(--caret-rule); }
   .editable:empty::before { content: attr(data-placeholder); color: var(--muted); font-style: italic; pointer-events: none; }
+  /* A Tibetan field's hint is English, so it is set like every other field's hint. */
+  .tibetan.editable:empty::before { font: var(--text-md) / var(--leading-ui) var(--font-ui); }
   .recovery { white-space: normal; border-color: var(--accent-text); }
   .source-preview { max-width: var(--reader-measure); margin: var(--space-8) auto; }
   .source-preview .tibetan { white-space: pre-wrap; }
@@ -67,7 +68,7 @@
      passage's neighbour, so the lines of a stanza group and verse reads as verse (tokens.css). */
   .continuous-reader .segment-row.reading-unit {
     --unit-before: var(--reader-apart);
-    --unit-after: 0;
+    --unit-after: var(--rhythm-flush);
     position: absolute;
     left: 0;
     right: 0;
@@ -81,12 +82,16 @@
     border-radius: 0;
     overflow-anchor: none;
   }
-  .continuous-reader .segment-row.reading-unit:is([data-join=first], [data-join=lead]) { --unit-before: 0; }
+  .continuous-reader .segment-row.reading-unit:is([data-join=first], [data-join=lead]) { --unit-before: var(--rhythm-flush); }
   .continuous-reader .segment-row.reading-unit[data-join=line] { --unit-before: var(--reader-line); }
   .continuous-reader .reading-canvas[data-parts='1'] > .segment-row.reading-unit[data-join=line] { --unit-before: var(--reader-line-single); }
   .continuous-reader .segment-row.reading-unit[data-format^=h] { --unit-before: var(--rhythm-heading-before); --unit-after: var(--rhythm-heading-after); }
-  .continuous-reader .segment-row.reading-unit[data-format^=h][data-join=first] { --unit-before: 0; }
+  .continuous-reader .segment-row.reading-unit[data-format^=h][data-join=first] { --unit-before: var(--rhythm-flush); }
   .continuous-reader .reading-unit :is(.source-text, .target-text, .phonetics) { min-height: 0; margin: 0; }
+  /* The passage you went to: the editor's band and mark, reaching a step past the text on either side. It holds its band
+     beneath its text, so it stands above its neighbours, as its footer must. */
+  .continuous-reader .segment-row.reading-unit.active { isolation: isolate; z-index: var(--layer-raised); background: transparent; }
+  .continuous-reader .segment-row.reading-unit.active::before { content: ''; position: absolute; inset: calc(var(--unit-before) - var(--space-2)) calc(var(--space-4) * -1) calc(var(--unit-after) - var(--space-2)); z-index: var(--layer-beneath); border-radius: var(--radius-control); background: var(--marker) left center / var(--indicator) calc(100% - var(--radius-control) * 2) no-repeat, var(--band); pointer-events: none; }
   .reading-unit-footer { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); color: var(--muted); font-size: var(--text-sm); }
   .reading-unit-footer button:not(.icon-control) { min-height: var(--control-sm); padding: 0 var(--space-2); font-size: inherit; }
   /* Text only by default (H4): a passage's state and tools show under it while it is hovered or
@@ -127,7 +132,7 @@
   .source-segment-preview section, .source-recovery-comparison, .source-edition-entry { padding: var(--space-4) 0; border-bottom: 1px solid var(--hairline); }
   .source-segment-preview .tibetan, .source-recovery-comparison .tibetan { white-space: pre-wrap; }
   .source-edition-entry .panel-actions { flex-wrap: wrap; }
-  .source-import { min-height: calc(var(--bo-size) * 8); max-height: 45vh; overflow: auto; margin-bottom: var(--entry-spacing); padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-control); white-space: pre-wrap; }
+  .source-import { min-height: calc(var(--bo-size) * 8); max-height: 45vh; overflow: auto; margin-bottom: var(--entry-spacing); padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--field); white-space: pre-wrap; }
 
   /* Word boundaries. The Tibetan line itself is edited: each word is underlined, and a gap in
      the underline marks each boundary. The underline takes no space, so the line never
@@ -171,6 +176,9 @@
 
   /* Suggestions, findings and notes. */
   .suggestion, .annotation, .history-entry { padding: var(--entry-spacing) 0; border-top: 1px solid var(--hairline); white-space: pre-wrap; }
+  /* The first entry under a section's label needs no rule of its own. */
+  .pane-section-header + .history-entry { padding-top: 0; border-top: 0; }
+  :is(.history-entry, .completion-card, .control-group, .policy-pane, .policy-editor) > button.quiet:not(.icon-control):first-of-type { margin-inline-start: calc(var(--button-inset) * -1); }
   .suggestion .translation-preview { margin: var(--space-2) 0 var(--entry-spacing); font-size: var(--note-size); }
   .suggestion .before { color: var(--muted); text-decoration: line-through; }
   .suggestion .after { padding-left: var(--space-2); border-left: var(--indicator) solid var(--accent-text); }
@@ -179,6 +187,8 @@
   .finding { margin-top: var(--entry-spacing); padding: var(--space-2); border-left: var(--indicator) solid var(--accent-text); font-size: var(--note-size); }
   .note-editor, .guideline-editor { min-height: calc(var(--research-size) * var(--research-leading) * var(--preview-lines)); margin-bottom: var(--entry-spacing); padding: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-control); font-family: var(--font-prose); font-size: var(--note-size); line-height: var(--research-leading); white-space: pre-wrap; }
 
+  /* Research. The mode spans the commands' grid, a step above it. */
+  .selection-preview + select { display: block; inline-size: 100%; margin-bottom: var(--space-2); }
   /* Research. */
   .research-commands { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); }
   .research-command { display: block; width: 100%; text-align: left; }
@@ -242,14 +252,17 @@
   /* Publication. */
   .publication-workspace.modal { display: flex; flex-direction: column; width: min(var(--workspace-width), 96vw); height: 92dvh; max-height: 96dvh; overflow: hidden; }
   .publication-grid { display: grid; flex: 1; grid-template-columns: minmax(var(--measure-menu), var(--inspector-width)) minmax(0, 1fr); gap: var(--space-6); min-height: 0; }
-  .publication-options { overflow: auto; padding-right: var(--space-2); }
+  /* The scrolling columns keep a focus ring's width inside them, without moving their content. */
+  .publication-options { overflow: auto; margin: calc(var(--space-1) * -1); padding: var(--space-1) var(--space-2) var(--space-1) var(--space-1); }
   .publication-controls { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; margin: 0; padding: 0; border: 0; }
   .publication-controls:disabled { opacity: .65; }
+  .publication-controls > button { align-self: flex-start; }
+  .publication-controls > button.quiet { margin-inline-start: calc(var(--button-inset) * -1); }
   .publication-checks { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: var(--space-2) 0; padding: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-control); }
   .publication-checks label { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1); }
   .publication-checks input { width: auto; min-height: 0; accent-color: var(--accent); }
   .publication-output { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; min-height: 0; }
-  .publication-result { max-height: 35%; overflow: auto; }
+  .publication-result { max-height: 35%; overflow: auto; margin: calc(var(--space-1) * -1); padding: var(--space-1); }
   .publication-result h3 { margin: 0 0 var(--space-2); }
   .publication-preview { flex: 1; width: 100%; min-height: 15rem; border: 1px solid var(--border); border-radius: var(--radius-container); background: var(--ground); }
   .publication-history { display: flex; flex-direction: column; gap: var(--space-2); }
@@ -257,7 +270,7 @@
   .publication-history-item.selected { border-color: var(--accent-text); }
   .publication-downloads { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: var(--space-2) 0; }
   .publication-download { padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-control); text-decoration: none; }
-  .publication-download:hover { background: var(--raised); }
+  .publication-download:hover { background: var(--control); }
   .publication-findings { padding-left: var(--space-6); overflow-wrap: anywhere; }
   .publication-findings li { margin-bottom: var(--space-2); }
 

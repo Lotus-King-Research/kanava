@@ -16,6 +16,8 @@ export interface RailHost {
   finding(direction: number): unknown;
   /** The current passage, and the first and last in view. */
   place(): {current: number | null; first: number | null; last: number | null};
+  /** Hides or shows the rail: a column collapses to its strip, and a strip opens or closes over the text. */
+  toggle(): void;
 }
 export interface ReaderControls {layout: Layout; layouts: Record<Layout, string>; setLayout(layout: Layout): void; review: boolean; setReview(shown: boolean): void}
 
@@ -35,7 +37,8 @@ export class OutlineRail {
   private frame = 0; private pending = 0; private target: number | null = null; private marked: HTMLElement | null = null;
   constructor(private readonly host: RailHost) {
     this.node.setAttribute('aria-label', 'Outline'); this.node.dataset.open = 'false';
-    this.toggle = iconButton('navigate', 'Contents', () => this.open(this.node.dataset.open !== 'true')); this.toggle.classList.add('rail-toggle'); this.toggle.setAttribute('aria-expanded', 'false');
+    // Its name stays Contents and aria-expanded says whether the rail shows; the tooltip says what a press will do.
+    this.toggle = iconButton('sidebar', 'Contents', () => this.host.toggle()); this.toggle.classList.add('rail-toggle'); this.toggle.removeAttribute('title');
     const head = el('header', 'rail-header'); head.append(el('h2', 'rail-label', 'Contents'), this.toggle);
     this.headings.setAttribute('aria-label', 'Headings');
     this.map.tabIndex = 0; this.map.setAttribute('role', 'slider'); this.map.setAttribute('aria-label', 'Position in the text'); this.map.setAttribute('aria-valuemin', '1');
@@ -52,12 +55,14 @@ export class OutlineRail {
     this.node.append(head, body);
     this.node.addEventListener('keydown', event => { if (event.key === 'Escape' && this.node.dataset.open === 'true') { event.preventDefault(); event.stopPropagation(); this.open(false); this.toggle.focus(); } });
     new ResizeObserver(() => this.draw()).observe(this.map);
-    // The map is drawn in the theme's colours.
+    // The map is drawn in the theme's colours; the toggle names what it will do wherever the layout puts the rail.
     document.addEventListener('kanava:theme', () => this.update());
+    document.addEventListener('kanava:pane-layout', () => this.label());
+    this.label();
   }
   /** Ties the rail's controls to their commands, so their tooltips and assistive technology give the keys. */
   bind(bind: (control: HTMLElement, id: string) => unknown) {
-    bind(this.toggle, 'navigate'); bind(this.findings, 'finding.next'); bind(this.previous, 'unresolved.previous'); bind(this.next, 'unresolved.next');
+    bind(this.toggle, 'contents.toggle'); bind(this.findings, 'finding.next'); bind(this.previous, 'unresolved.previous'); bind(this.next, 'unresolved.next');
   }
   /** Every passage of the text, whatever the find shows, with its statuses. */
   set(items: readonly Item[], total: number) {
@@ -79,13 +84,20 @@ export class OutlineRail {
   controls(reader: ReaderControls | null) {
     this.reader.replaceChildren(); this.reader.hidden = !reader; if (!reader) return;
     const layout = select(Object.entries(reader.layouts).map(([value, label]) => ({value, label})), reader.layout); layout.setAttribute('aria-label', 'Reading layout');
-    layout.onchange = () => reader.setLayout(layout.value as Layout);
+    // The rail is narrower than the longer layouts' names: the field ends them with an ellipsis and its tooltip gives them whole.
+    layout.dataset.tooltip = reader.layouts[reader.layout];
+    layout.onchange = () => { layout.dataset.tooltip = reader.layouts[layout.value as Layout]; reader.setLayout(layout.value as Layout); };
     const review = el('input'); review.type = 'checkbox'; review.checked = reader.review; review.onchange = () => reader.setReview(review.checked);
     const label = el('label', 'rail-switch'); label.append(review, ' Show review state');
     this.reader.append(el('p', 'rail-label', 'Reading'), layout, label);
   }
   /** Opens the rail over the text, where it is a strip; a column is always open. */
-  open(open: boolean) { this.node.dataset.open = String(open); this.toggle.setAttribute('aria-expanded', String(open)); this.draw(); if (open) this.headings.querySelector<HTMLElement>('[aria-current]')?.scrollIntoView({block: 'nearest'}); }
+  open(open: boolean) { this.node.dataset.open = String(open); this.label(); this.draw(); if (open) this.headings.querySelector<HTMLElement>('[aria-current]')?.scrollIntoView({block: 'nearest'}); }
+  /** Whether the rail is showing: a column always is, a strip only while open. */
+  private label() {
+    const shown = this.node.parentElement?.dataset.rail === 'column' || this.node.dataset.open === 'true';
+    this.toggle.setAttribute('aria-expanded', String(shown)); this.toggle.dataset.tooltip = shown ? 'Hide contents' : 'Show contents';
+  }
   /** Follows the view: called after each render of the text, at most once a frame. */
   update() { if (!this.frame) this.frame = requestAnimationFrame(() => { this.frame = 0; this.place(); this.draw(); }); }
   private place() {
@@ -117,28 +129,47 @@ export class OutlineRail {
     const ratio = devicePixelRatio || 1; if (canvas.width !== Math.round(width * ratio) || canvas.height !== Math.round(height * ratio)) { canvas.width = Math.round(width * ratio); canvas.height = Math.round(height * ratio); }
     const context = canvas.getContext('2d'); if (!context) return;
     context.setTransform(ratio, 0, 0, ratio, 0, 0); context.clearRect(0, 0, width, height);
-    const colors = {track: this.color('--band'), faint: this.color('--hairline'), muted: this.color('--muted'), ready: this.color('--ink'), accent: this.color('--accent-text')};
-    context.fillStyle = colors.track; context.fillRect(0, 0, width, height);
+    const colors = {muted: this.color('--muted'), ready: this.color('--ink'), accent: this.color('--accent-text')};
     if (!count) return;
-    // Each row of the map shows the passage there that most needs attention.
-    const rows = Math.max(1, Math.round(height)), worst = new Array<number>(rows).fill(-1), notch = new Array<boolean>(rows).fill(false);
+    // A miniature of the text, not a scrollbar: each passage a line as long as the passage (headings full and a little
+    // stronger), bright once Ready and quieter the more work remains, a gold tick beside passages with findings, the
+    // passages in view bracketed at the left edge where the map is wide enough, and the current passage a gold line across it.
+    const bracket = width >= 12, lane = bracket ? 3 : 0, dash = Math.max(2, Math.round((width - lane) * .6));
+    const tickAt = lane + dash + 1, tick = Math.max(1, width - tickAt - (bracket ? 1 : 0));
     const rank = (item: Item) => has(item, 'untranslated') ? 3 : has(item, 'draft') || has(item, 'alignment') ? 2 : has(item, 'ready') ? 0 : 1;
-    this.items.forEach((item, index) => {
-      const from = Math.floor(index / count * rows), to = Math.max(from + 1, Math.floor((index + 1) / count * rows));
-      for (let row = from; row < to && row < rows; row++) { worst[row] = Math.max(worst[row], rank(item)); if (has(item, 'ai_findings')) notch[row] = true; }
-    });
-    const fill = [colors.ready, colors.muted, colors.muted, colors.faint];
-    for (let row = 0; row < rows; row++) {
-      if (worst[row] < 0) continue;
-      context.globalAlpha = worst[row] === 2 ? .55 : 1; context.fillStyle = fill[worst[row]]; context.fillRect(0, row, width * .6, 1);
-      context.globalAlpha = 1; if (notch[row]) { context.fillStyle = colors.accent; context.fillRect(width * .6, row, width * .4, 1); }
+    const fill = [colors.ready, colors.muted, colors.muted, colors.muted], alpha = [.9, .6, .35, .18], slot = height / count;
+    if (slot >= 3) {
+      // Line lengths follow the passages' lengths, square-rooted so a short line stays visible; the longest tenth fill the lane.
+      const length = (item: Item) => item.source_length || item.target_length || 0, sorted = this.items.map(length).filter(Boolean).sort((a, b) => a - b);
+      const full = sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * .9))] : 1, h = Math.max(1, Math.min(2, Math.round(slot * .4)));
+      this.items.forEach((item, index) => {
+        const heading = item.formatting.startsWith('h'), high = heading ? h + 1 : h, top = Math.round(index * slot + (slot - high) / 2), r = rank(item);
+        const span = heading ? dash : Math.max(2, Math.round(dash * Math.min(1, Math.sqrt((length(item) || full) / full))));
+        context.globalAlpha = heading ? Math.min(1, alpha[r] + .2) : alpha[r]; context.fillStyle = fill[r]; context.fillRect(lane, top, span, high);
+        if (has(item, 'ai_findings')) { context.globalAlpha = 1; context.fillStyle = colors.accent; context.fillRect(tickAt, top, tick, high); }
+      });
+    } else {
+      // Too many passages to part: each pixel row shows the passage there that most needs attention.
+      const rows = Math.max(1, Math.round(height)), worst = new Array<number>(rows).fill(-1), notch = new Array<boolean>(rows).fill(false);
+      this.items.forEach((item, index) => {
+        const from = Math.floor(index / count * rows), to = Math.max(from + 1, Math.floor((index + 1) / count * rows));
+        for (let row = from; row < to && row < rows; row++) { worst[row] = Math.max(worst[row], rank(item)); if (has(item, 'ai_findings')) notch[row] = true; }
+      });
+      for (let row = 0; row < rows; row++) {
+        if (worst[row] < 0) continue;
+        context.globalAlpha = alpha[worst[row]]; context.fillStyle = fill[worst[row]]; context.fillRect(lane, row, dash, 1);
+        if (notch[row]) { context.globalAlpha = 1; context.fillStyle = colors.accent; context.fillRect(tickAt, row, tick, 1); }
+      }
     }
-    // The passages in view, and the current one.
+    context.globalAlpha = 1;
     const {current, first, last} = this.host.place(), y = (id: number, end = false) => { const index = this.indices.get(id); return index === undefined ? null : (index + (end ? 1 : 0)) / count * height; };
     const top = first !== null ? y(first) : null, bottom = last !== null ? y(last, true) : null;
-    if (top !== null && bottom !== null) { context.strokeStyle = colors.ready; context.globalAlpha = .7; context.lineWidth = 1; context.strokeRect(.5, Math.max(.5, top), width - 1, Math.max(3, bottom - top)); context.globalAlpha = 1; }
+    if (bracket && top !== null && bottom !== null) {
+      const from = Math.max(0, Math.floor(top)), to = Math.min(height, Math.max(from + 4, Math.ceil(bottom)));
+      context.fillStyle = colors.muted; context.fillRect(0, from, 1, to - from); context.fillRect(0, from, 2, 1); context.fillRect(0, to - 1, 2, 1);
+    }
     const mark = this.target ?? current, at = mark !== null ? y(mark) : null;
-    if (at !== null) { context.fillStyle = colors.accent; context.fillRect(0, Math.min(height - 2, at), width, 2); }
+    if (at !== null) { context.fillStyle = colors.accent; context.fillRect(0, Math.max(0, Math.min(height - 2, Math.round(at + slot / 2 - 1))), width, 2); }
   }
   dispose() { cancelAnimationFrame(this.frame); clearTimeout(this.pending); }
 }

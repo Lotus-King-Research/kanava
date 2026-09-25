@@ -9,7 +9,7 @@ test('one bar replaces the two: identity, edition and progress, the modes, then 
   await expect(page.locator('.library,.masthead,.project-heading,.wordmark')).toHaveCount(0);
   await expect(page.locator('.app-bar')).toHaveCount(1);await expect(page.locator('.editor-toolbar')).toHaveCount(0);
   await expect(page.locator('.text-scroll>.reading-toolbar')).toHaveCount(0);
-  const bar=page.locator('.app-bar');expect((await bar.boundingBox())!.height).toBe(48);
+  const bar=page.locator('.app-bar');expect((await bar.boundingBox())!.height).toBe(52);
   await expect(bar.locator('.bar-title')).toBeVisible();await expect(bar.getByRole('combobox',{name:'Translation edition',exact:true})).toBeVisible();
   await expect(bar.locator('.bar-progress-text')).toHaveText(/^\d+ \/ \d+ Ready$/);
   const modes=bar.getByRole('navigation',{name:'Mode',exact:true});

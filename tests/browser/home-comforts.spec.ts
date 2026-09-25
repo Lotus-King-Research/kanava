@@ -115,8 +115,10 @@ test('a daylight theme derives from the three palette colours, and dark stays th
     return {ground, ink, accent, onAccent, ink_ground: contrast(ink, ground), muted_ground: contrast(muted, ground), accent_ground: contrast(accentText, ground), onAccent_accent: contrast(onAccent, accent)};
   });
   const dark = await palette();
-  expect(dark).toMatchObject({ground: [38, 36, 33], ink: [224, 219, 210], accent: [135, 68, 84], onAccent: [224, 219, 210]});
-  expect(dark.muted_ground).toBeGreaterThanOrEqual(4.5); expect(dark.accent_ground).toBeGreaterThanOrEqual(3);
+  // The accent is gold (polish pass): its text reads on the page, and text on it is dark.
+  expect(dark).toMatchObject({ground: [38, 36, 33], ink: [224, 219, 210], accent: [184, 145, 58]});
+  expect(dark.muted_ground).toBeGreaterThanOrEqual(4.5); expect(dark.accent_ground).toBeGreaterThanOrEqual(4.5); expect(dark.onAccent_accent).toBeGreaterThanOrEqual(4.5);
+  expect(Math.max(...dark.onAccent)).toBeLessThan(64);
 
   // The Theme setting is in Appearance, beside the three colours; set for this text only, it leaves the others dark.
   await page.keyboard.press('ControlOrMeta+Alt+Comma');
@@ -132,7 +134,7 @@ test('a daylight theme derives from the three palette colours, and dark stays th
 
   // Daylight is the same three colours: the foreground, lightened, is the page and the background its ink; the accent keeps its value.
   const day = await palette();
-  expect(day.ink).toEqual([38, 36, 33]); expect(day.accent).toEqual([135, 68, 84]); expect(day.onAccent).toEqual([224, 219, 210]);
+  expect(day.ink).toEqual([38, 36, 33]); expect(day.accent).toEqual([184, 145, 58]); expect(day.onAccent).toEqual(dark.onAccent); expect(day.onAccent_accent).toBeGreaterThanOrEqual(4.5);
   for (const [value, expected] of day.ground.map((v, i) => [v, [224, 219, 210][i] * .6 + 255 * .4])) expect(Math.abs(value - expected)).toBeLessThanOrEqual(1);
   expect(day.ink_ground).toBeGreaterThanOrEqual(12); expect(day.muted_ground).toBeGreaterThanOrEqual(4.5); expect(day.accent_ground).toBeGreaterThanOrEqual(4.5);
   const hex = '#' + day.ground.map(v => v.toString(16).padStart(2, '0')).join('');

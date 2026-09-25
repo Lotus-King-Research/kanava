@@ -110,10 +110,11 @@ test('lines of a stanza or list sit close and follow Verse rhythm; breaks open a
   await page.evaluate(() => document.documentElement.style.removeProperty('--verse-rhythm'));
   const paddings = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('.pair-row')].flatMap(node => { const style = getComputedStyle(node); return [style.paddingTop, style.paddingBottom, style.paddingLeft, style.paddingRight].map(parseFloat); }));
   expect(paddings.filter(value => value % 4)).toEqual([]);
-  // The gutter hangs on the middle of the first Tibetan line.
+  // The gutter's number starts level with the top of the first Tibetan line's letters (their headline; vowels rise above it).
+  // Noto Serif Tibetan's content area is 1.466 em above the baseline and 1.349 em below it, and its letters' tops are 0.678 em up.
   for (const id of [7, 8, 9]) {
-    const [number, line] = await row(page, id).evaluate(node => { const n = node.querySelector('.segment-number')!.getBoundingClientRect(), s = node.querySelector('.source-text')!, range = document.createRange(); range.selectNodeContents(s); const r = s.getBoundingClientRect(), height = parseFloat(getComputedStyle(s).lineHeight); return [n.top + n.height / 2, r.top + height / 2]; });
-    expect(Math.abs(number - line)).toBeLessThanOrEqual(1);
+    const [number, head] = await row(page, id).evaluate(node => { const n = node.querySelector('.segment-number')!.getBoundingClientRect(), s = node.querySelector('.source-text')!, style = getComputedStyle(s), size = parseFloat(style.fontSize), line = parseFloat(style.lineHeight); return [n.top, s.getBoundingClientRect().top + (line - 2.815 * size) / 2 + (1.466 - .678) * size]; });
+    expect(Math.abs(number - head)).toBeLessThanOrEqual(1);
   }
 });
 

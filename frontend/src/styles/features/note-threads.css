@@ -4,7 +4,7 @@
   .thread-pane-rail, .thread-pane-actions, .thread-post-header, .thread-comment-header, .thread-compose-rail, .thread-actions, .thread-action-group { display: flex; align-items: center; gap: var(--space-1); min-width: 0; }
   .thread-pane-rail { justify-content: space-between; margin-bottom: var(--space-4); }
   .thread-context { color: var(--muted); font-size: var(--text-sm); }
-  .thread-pane .pair-disclosure { margin: 0; overflow: hidden; }
+  .thread-pane .pair-disclosure { margin: 0; }
   .thread-pane .pair-disclosure-content { min-width: 0; padding: 0; }
 
   .thread-composer { min-width: 0; margin: 0 0 var(--space-4); }
@@ -46,7 +46,7 @@
   .thread-card .thread-result blockquote { border-color: var(--hairline); }
   .thread-empty { padding: var(--space-3) 0 var(--space-4); line-height: var(--leading-prose); }
   .thread-paging { display: flex; justify-content: center; }
-  .thread-advanced-toggle { width: 100%; padding: var(--space-3) 0; border-top: 1px solid var(--hairline); color: var(--muted); font-size: var(--text-sm); text-align: left; }
+  .thread-advanced-toggle { display: flex; align-items: center; gap: var(--space-1); width: 100%; padding: var(--space-3) 0; border-width: 1px 0 0; border-top-color: var(--hairline); border-radius: 0; color: var(--muted); font-size: var(--text-sm); text-align: left; }
 
   .annotation-action { position: relative; }
   .annotation-action[data-has-notes=true]::before { content: ''; position: absolute; top: var(--space-1); right: var(--space-1); inline-size: var(--dot); block-size: var(--dot); border-radius: 50%; background: var(--muted); }

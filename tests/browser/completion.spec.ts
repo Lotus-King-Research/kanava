@@ -51,6 +51,8 @@ test('edition copies and archive restoration preserve independent drafts and hum
   const section = page.getByRole('dialog', {name: 'Projects and editions'}).locator('section').filter({has: page.getByRole('heading', {name: 'Independent editorial copy', exact: true})});
   await section.getByRole('button', {name: 'Archive edition', exact: true}).click();
   await page.getByRole('dialog', {name: 'Archive this edition?', exact: true}).getByRole('button', {name: 'Archive edition', exact: true}).click();
+  // The bar is rebuilt once the archive is saved; its edition menu no longer offers the copy.
+  await expect(page.getByLabel('Translation edition', {exact: true}).locator('option', {hasText: 'Independent editorial copy'})).toHaveCount(0);
   await menuCommand(page, 'Projects and editions');
   await page.getByRole('button', {name: 'Restore edition', exact: true}).click();
   await page.getByRole('dialog', {name: 'Restore this edition?', exact: true}).getByRole('button', {name: 'Restore edition', exact: true}).click();
