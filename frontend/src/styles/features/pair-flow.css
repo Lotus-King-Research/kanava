@@ -59,7 +59,7 @@
   .pair-row :is(.rail-line, .passage-marks) { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-1); }
   .pair-row .passage-marks { flex-wrap: wrap; }
   .pair-row :is(.segment-number, .passage-mark) { display: inline-flex; align-items: center; gap: var(--space-1); inline-size: auto; min-height: 0; padding: 0; border: 0; background: transparent; color: inherit; font-variant-numeric: tabular-nums; }
-  .pair-row :is(.segment-number, .passage-mark):hover { color: var(--foreground); background: transparent; }
+  .pair-row :is(.segment-number, .passage-mark):hover { color: var(--ink); background: transparent; }
   .continuous-editor .pair-row.active .segment-number { color: var(--accent-text); }
   .passage-glyph { display: inline-flex; flex: none; }
   .passage-glyph svg { display: block; inline-size: var(--glyph); block-size: var(--glyph); }
@@ -92,9 +92,9 @@
   .pair-tools .icon-control { inline-size: var(--control-sm); block-size: var(--control-sm); min-height: var(--control-sm); }
   .pair-tools .icon-control svg { inline-size: var(--icon-sm); block-size: var(--icon-sm); }
   .pair-tool { position: relative; margin: 0; }
-  .pair-tool .tool-detail { transition: opacity var(--motion-fast) var(--motion-curve); }
-  .pair-tool[data-tool=ready][aria-pressed=false] .tool-detail { opacity: .38; }
-  .pair-tool[data-tool=ready][aria-pressed=true] .tool-detail { opacity: 1; }
+  .pair-tool .icon-detail { transition: opacity var(--motion-fast) var(--motion-curve); }
+  .pair-tool[data-tool=ready][aria-pressed=false] .icon-detail { opacity: .38; }
+  .pair-tool[data-tool=ready][aria-pressed=true] .icon-detail { opacity: 1; }
   .pair-tool[aria-busy=true] { opacity: .55; }
   .style-menu { inline-size: max-content; min-inline-size: 11rem; }
 

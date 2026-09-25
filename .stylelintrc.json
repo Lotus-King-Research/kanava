@@ -13,7 +13,7 @@
         "/(?<![\\w.])(?!1px\\b)\\d*\\.?\\d+px\\b/",
         "/#[0-9a-fA-F]{3,8}\\b/",
         "/\\b(rgb|rgba|hsl|hsla|color-mix)\\(/",
-        "/var\\(--(ui-size|density|control-height|icon-size|radius|shadow-intensity|surface-lift|border-strength|selection-intensity|muted-contrast|accent-lift)\\)/"
+        "/var\\(--(ui-size|density|control-height|icon-size|radius|shadow-intensity|surface-lift|border-strength|selection-intensity|muted-contrast|accent-lift|foreground|background)\\)/"
       ],
       "/^(transition|animation)/": ["/\\d(ms|s)\\b/", "/\\b(ease|ease-in|ease-out|ease-in-out|linear)\\b/", "/cubic-bezier|steps\\(/"]
     },
@@ -23,6 +23,7 @@
       "font-size": [
         "inherit",
         "/^var\\(--(text|display)-(xs|sm|md|lg)\\)$/",
+        "/^var\\(--text-bo(-sm)?\\)$/",
         "/^var\\(--(bo|target|phonetic|research|note)-size\\)$/",
         "/^round\\(var\\(--(bo|target)-size\\) \\* var\\(--passage-heading-ratio\\) \\* var\\(--heading-scale\\), 1px\\)$/"
       ]

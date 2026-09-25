@@ -77,7 +77,7 @@ REGISTRY = [
     number("Interface", "label-weight", "Label weight", 500, 400, 700, 100, ""),
     number("Interface", "control-height", "Control height", 32, 28, 52),
     number("Interface", "density", "Interface spacing", 1, .8, 1.5, .05, ""),
-    number("Interface", "icon-size", "Icon size", 18, 14, 24),
+    number("Interface", "icon-size", "Icon size", 20, 14, 24),
     number("Interface", "focus-ring", "Focus ring thickness", 2, 1, 4),
     number("Layout", "workspace-width", "Maximum workspace width", 1680, 960, 2400),
     number("Layout", "reader-measure", "Reader line length", 700, 440, 1000),
@@ -88,6 +88,9 @@ REGISTRY = [
     number("Layout", "segment-spacing", "Space between pairs", 8, 0, 64),
     number("Layout", "paragraph-rhythm", "Paragraph rhythm", 1, .75, 2, .05, ""),
     number("Layout", "verse-rhythm", "Verse rhythm", .75, .5, 1.5, .05, ""),
+    # Dark is the designed state (spec §20.1); daylight derives a light page from the same three colours.
+    Parameter(group="Palette and surfaces", key="theme", label="Theme", type="select", unit="", default="dark",
+              options=["dark", "daylight", "system"], scope=["global", "project", "editor", "reader"], css="--theme"),
     *[Parameter(group="Palette and surfaces", key=key, label=label, type="color", unit="", default=value, css="--" + key)
       for key, label, value in [("background", "Background", "#262421"), ("foreground", "Foreground", "#E0DBD2"), ("accent", "Accent", "#874454")]],
     number("Palette and surfaces", "muted-contrast", "Muted foreground intensity", .65, .5, .9, .01, ""),

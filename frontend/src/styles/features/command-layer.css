@@ -9,7 +9,7 @@
     margin: round(12dvh, var(--space-1)) auto auto;
     padding: 0;
     overflow: hidden;
-    color: var(--foreground);
+    color: var(--ink);
     background: var(--overlay);
     border: 1px solid var(--border);
     border-radius: var(--radius-container);
@@ -17,7 +17,7 @@
   }
   .quick-open[open] { display: flex; flex-direction: column; }
   .quick-open::backdrop { background: var(--scrim); }
-  .quick-open-field { flex: none; width: 100%; min-height: var(--control-lg); padding: var(--space-3) var(--space-4); border: 0; border-bottom: 1px solid var(--hairline); border-radius: 0; background: transparent; font-size: var(--text-lg); }
+  .quick-open-field { flex: none; width: 100%; block-size: var(--chrome-height); padding: var(--space-3) var(--space-4); border: 0; border-bottom: 1px solid var(--hairline); border-radius: 0; background: transparent; font-size: var(--text-lg); }
   .quick-open-field:focus-visible { outline: none; border-bottom-color: var(--accent-text); }
   .quick-open-list { flex: 1; min-height: 0; padding: var(--space-2); overflow: auto; overscroll-behavior: contain; }
   .quick-open-group + .quick-open-group { margin-top: var(--space-2); }
@@ -25,10 +25,9 @@
   .quick-open-option { display: flex; align-items: center; gap: var(--space-3); min-height: var(--control-lg); padding: var(--space-1) var(--space-3); border-radius: var(--radius-control); cursor: pointer; }
   .quick-open-option[aria-selected=true] { background: var(--raised); box-shadow: inset var(--indicator) 0 var(--accent-text); }
   .quick-open-text { display: flex; flex: 1; flex-direction: column; min-width: 0; }
-  .quick-open-title, .quick-open-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .quick-open-title[lang=bo] { font-size: var(--text-lg); line-height: var(--leading-ui); }
+  .quick-open-title, .quick-open-detail { overflow-x: clip; text-overflow: ellipsis; white-space: nowrap; }
   .quick-open-detail { color: var(--muted); font-size: var(--text-sm); }
-  .quick-open-detail[lang=bo] { font-size: var(--text-md); line-height: var(--leading-ui); }
+  .quick-open-detail[lang=bo] { font-size: var(--text-bo-sm); }
   .quick-open-status { flex: none; margin: 0; padding: var(--space-2) var(--space-4); border-top: 1px solid var(--hairline); color: var(--muted); font-size: var(--text-xs); }
   .quick-open-list[hidden] + .quick-open-status { padding-block: var(--space-4); border-top: 0; font-size: var(--text-sm); }
 
@@ -36,13 +35,13 @@
   :is(.quick-open-keys, .tooltip-keys, .menu-keys, .bar-command-keys, .find-project > kbd) { flex: none; color: var(--muted); font: inherit; font-size: var(--text-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .tooltip-keys { margin-left: var(--space-2); }
   .find-project > kbd { margin-left: var(--space-2); }
-  .app-menu > [role=menuitem]:has(.menu-keys) { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+  .app-menu .menu-keys { margin-inline-start: auto; padding-inline-start: var(--space-3); }
 
   /* Chips: one radio group, one tab stop; each counts the passages it would show. */
   .chip-group { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
   button.chip { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--control-sm); padding: 0 var(--space-2); border: 1px solid var(--hairline); background: transparent; color: var(--muted); font-size: var(--text-sm); }
-  button.chip:hover { color: var(--foreground); background: var(--raised); }
-  button.chip[aria-checked=true] { border-color: var(--accent-text); background: var(--selected); color: var(--foreground); }
+  button.chip:hover { color: var(--ink); background: var(--raised); }
+  button.chip[aria-checked=true] { border-color: var(--accent-text); background: var(--selected); color: var(--ink); }
   .chip-count { color: var(--muted); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
   .chip-count:empty { display: none; }
   .chip[data-empty=true] .chip-count { opacity: .6; }
@@ -61,7 +60,7 @@
 
   /* The way back when nothing matches. */
   .empty-state { max-width: var(--measure-prose); margin: var(--space-12) auto; padding-inline: var(--space-4); text-align: center; }
-  .empty-state > .empty-title { margin: 0 0 var(--space-2); color: var(--foreground); font-size: var(--text-lg); font-weight: var(--weight-strong); }
+  .empty-state > .empty-title { margin: 0 0 var(--space-2); color: var(--ink); font-size: var(--text-lg); font-weight: var(--weight-strong); }
   .empty-state > .muted { margin: 0; line-height: var(--leading-prose); }
   .empty-state > .panel-actions { justify-content: center; margin-top: var(--space-4); }
 
@@ -81,7 +80,7 @@
   }
 
   /* Formatting over a selection in a translation. */
-  .selection-bubble { position: fixed; inset: auto; margin: 0; padding: var(--space-1); color: var(--foreground); background: var(--overlay); border: 1px solid var(--border); border-radius: var(--radius-container); box-shadow: var(--shadow-popover); }
+  .selection-bubble { position: fixed; inset: auto; margin: 0; padding: var(--space-1); color: var(--ink); background: var(--overlay); border: 1px solid var(--border); border-radius: var(--radius-container); box-shadow: var(--shadow-popover); }
   .selection-bubble:popover-open { display: flex; gap: 0; }
 
   /* Text size and measure: a brief readout of the new values. */
@@ -92,7 +91,7 @@
     z-index: var(--layer-toast);
     margin: 0;
     padding: var(--space-2) var(--space-4);
-    color: var(--foreground);
+    color: var(--ink);
     background: var(--overlay);
     border: 1px solid var(--border);
     border-radius: var(--radius-container);
@@ -108,7 +107,7 @@
   /* Keyboard shortcuts: the registry, by group. */
   .shortcut-section + .shortcut-section { margin-top: var(--space-4); }
   .shortcut-list { display: grid; grid-template-columns: minmax(12em, max-content) 1fr; gap: var(--space-1) var(--space-4); margin: 0; }
-  .shortcut-list > dt { color: var(--foreground); font-variant-numeric: tabular-nums; }
+  .shortcut-list > dt { color: var(--ink); font-variant-numeric: tabular-nums; }
   .shortcut-list > dd { margin: 0; color: var(--muted); }
 
   /* Search the whole project: the same scopes as find. */

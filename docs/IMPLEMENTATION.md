@@ -1,6 +1,6 @@
 # Implementation and acceptance evidence
 
-Latest interface system: [one bar, visible status, and the Library as a desk](BAR-AND-DESK-20260924.md), stage 5 of the interface roadmap: one 48 px bar with the text, its edition and progress, Translate · Read · Publish, a processing chip with Retry and one save state; a left outline rail with headings, a state map and position; a Library that opens with Continue; a quiet Reader; autosave for every edit; and the translator's language, with hashes behind Details. 452 backend tests and all 299 browser tests passed on the final bundle. Stage 4: [the command layer](COMMAND-LAYER-20260924.md). Stage 3: [the passage inspector](PASSAGE-INSPECTOR-20260924.md). Stage 2: [quiet pair rows](QUIET-ROWS-20260924.md). Stage 1: [one design system](DESIGN-SYSTEM-20260924.md).
+Latest interface system: [home comforts](HOME-COMFORTS-20260925.md), stage 6 and the last of the interface roadmap: an installable window with an app icon and a service worker that explains a stopped server; a daylight theme derived from the three palette colours, with dark as the default; focus mode (⌘.) holding the active passage on one line; Tibetan inside the interface in Noto Serif Tibetan at about 1.3× with whole stacks in every field; and one 20-unit icon grid with a 1.5 px stroke. 455 backend tests passed, and all 304 browser tests passed on the final bundle.
 
 Latest QC: [workbench recovery and concurrency checks](WORKBENCH-QC2-20260921.md): 441 backend tests and 230 browser tests passed.
 

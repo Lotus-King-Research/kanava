@@ -42,8 +42,8 @@ export class FindBar {
     top.append(this.field, this.scope.group, whole, iconButton('close', 'Close find', () => this.close()));
     bottom.append(el('span', 'find-label', 'Show'), this.filter.group); this.node.append(top, bottom);
     this.field.value = state.query;
-    // The words apply as they are typed, once an input method has finished composing them.
-    const typed = () => { clearTimeout(this.timer); this.timer = window.setTimeout(() => this.update({query: this.field.value}), 300); };
+    // The words apply as they are typed, once an input method has finished composing them, unless the bar has closed meanwhile.
+    const typed = () => { clearTimeout(this.timer); this.timer = window.setTimeout(() => { if (this.node.isConnected) this.update({query: this.field.value}); }, 300); };
     this.field.addEventListener('input', event => { if (!(event as InputEvent).isComposing) typed(); });
     this.field.addEventListener('compositionend', typed);
     this.field.addEventListener('keydown', event => {

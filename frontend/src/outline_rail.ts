@@ -52,6 +52,8 @@ export class OutlineRail {
     this.node.append(head, body);
     this.node.addEventListener('keydown', event => { if (event.key === 'Escape' && this.node.dataset.open === 'true') { event.preventDefault(); event.stopPropagation(); this.open(false); this.toggle.focus(); } });
     new ResizeObserver(() => this.draw()).observe(this.map);
+    // The map is drawn in the theme's colours.
+    document.addEventListener('kanava:theme', () => this.update());
   }
   /** Ties the rail's controls to their commands, so their tooltips and assistive technology give the keys. */
   bind(bind: (control: HTMLElement, id: string) => unknown) {
@@ -115,7 +117,7 @@ export class OutlineRail {
     const ratio = devicePixelRatio || 1; if (canvas.width !== Math.round(width * ratio) || canvas.height !== Math.round(height * ratio)) { canvas.width = Math.round(width * ratio); canvas.height = Math.round(height * ratio); }
     const context = canvas.getContext('2d'); if (!context) return;
     context.setTransform(ratio, 0, 0, ratio, 0, 0); context.clearRect(0, 0, width, height);
-    const colors = {track: this.color('--band'), faint: this.color('--hairline'), muted: this.color('--muted'), ready: this.color('--foreground'), accent: this.color('--accent-text')};
+    const colors = {track: this.color('--band'), faint: this.color('--hairline'), muted: this.color('--muted'), ready: this.color('--ink'), accent: this.color('--accent-text')};
     context.fillStyle = colors.track; context.fillRect(0, 0, width, height);
     if (!count) return;
     // Each row of the map shows the passage there that most needs attention.

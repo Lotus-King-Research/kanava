@@ -823,11 +823,18 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     fonts = r.directory / "fonts" if (r.directory / "fonts" / "manifest.json").is_file() else dist / "fonts"
     if fonts.is_dir():
         app.mount("/fonts", StaticFiles(directory=fonts), name="fonts")
+    # The installable window (stage 6): its icons, its manifest, the service worker that explains a stopped
+    # server, and the script that opens the page in its last theme. They live beside index.html.
+    if (dist / "icons").is_dir():
+        app.mount("/icons", StaticFiles(directory=dist / "icons"), name="icons")
+    beside = {"manifest.webmanifest": "application/manifest+json", "sw.js": "text/javascript", "theme.js": "text/javascript"}
 
     @app.get("/{path:path}")
     def frontend(path: str):
         if path.startswith("api/"):
             fail("NOT_FOUND", "Unknown local endpoint.", 404)
+        if path in beside and (dist / path).is_file():
+            return FileResponse(dist / path, media_type=beside[path], headers={"Cache-Control": "no-cache"})
         if not (dist / "index.html").is_file():
             return JSONResponse({"message": "Build the interface with npm run build, or run npm run dev on port 4173."}, status_code=503)
         return FileResponse(dist / "index.html")

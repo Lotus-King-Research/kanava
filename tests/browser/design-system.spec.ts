@@ -22,11 +22,13 @@ async function view(page:Page,name:string,show:()=>Promise<void>){await show();a
 async function dialogOf(page:Page,show:()=>Promise<void>){await show();await expect(page.locator('dialog[open]')).toBeVisible();await settle(page);}
 async function dismiss(page:Page){await page.keyboard.press('Escape');await expect(page.locator('dialog[open]')).toHaveCount(0);await settle(page);}
 
-/** Every rendered font size is one of the six interface steps or a registry text size, in whole pixels. */
+/** Every rendered font size is one of the six interface steps or a registry text size, in whole pixels. Tibetan inside
+ * the interface (stage 6) stands at about 1.3× the step it sits beside, in whole pixels. */
 function typeAudit(){
   const probe=(value:string)=>{const node=document.createElement('span');node.style.fontSize=value;document.body.append(node);const size=parseFloat(getComputedStyle(node).fontSize);node.remove();return size;};
   const ui=['--text-xs','--text-sm','--text-md','--text-lg','--display-sm','--display-lg'].map(name=>probe(`var(${name})`));
   const content=['--bo-size','--target-size','--phonetic-size','--research-size','--note-size'].map(name=>probe(`var(${name})`));
+  const tibetan=[...ui,...content].map(size=>Math.round(size*1.3));
   const found=new Set<number>(),problems:string[]=[];
   for(const node of document.querySelectorAll<HTMLElement>('body *')){
     if(node.closest('svg')||node.closest('[hidden]'))continue;
@@ -36,7 +38,7 @@ function typeAudit(){
     if(!box.width||!box.height||style.visibility!=='visible')continue;
     const size=parseFloat(style.fontSize),passage=!!node.closest('.source-text,.target-text,.phonetics');
     if(!Number.isInteger(size))problems.push(`${size}px fractional: ${node.className||node.tagName}`);
-    else if(!passage&&!ui.includes(size)&&!content.includes(size))problems.push(`${size}px off the scale: ${node.className||node.tagName} “${(node.textContent??'').trim().slice(0,30)}”`);
+    else if(!passage&&!ui.includes(size)&&!content.includes(size)&&!(node.closest('[lang=bo]:not(.tibetan)')&&tibetan.includes(size)))problems.push(`${size}px off the scale: ${node.className||node.tagName} “${(node.textContent??'').trim().slice(0,30)}”`);
     if(!passage&&ui.includes(size))found.add(size);
   }
   return {problems:[...new Set(problems)],ui:[...found].sort((a,b)=>a-b),scale:ui};

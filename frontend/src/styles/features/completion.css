@@ -1,11 +1,11 @@
 /* Editorial notes, witnesses, project search and policy formatting. */
 @layer features {
   .completion-card { margin-block: var(--space-4); padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-container); overflow-wrap: anywhere; }
-  .completion-prose { min-height: 2em; font-family: var(--target-family), var(--bo-family), serif; line-height: var(--target-leading); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .completion-prose { min-height: 2em; font-family: var(--font-prose); line-height: var(--target-leading); white-space: pre-wrap; overflow-wrap: anywhere; }
   .completion-prose[contenteditable] { min-height: 5em; max-height: 40vh; overflow: auto; padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-control); }
   .completion-comparison { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--gutter); }
   .completion-search-hit { display: block; width: 100%; margin-block: var(--space-2); padding: var(--space-4); text-align: left; white-space: normal; }
-  .completion-search-hit mark { background: var(--selection); color: var(--foreground); }
+  .completion-search-hit mark { background: var(--selection); color: var(--ink); }
   ::highlight(kanava-group) { background: var(--selection); text-decoration: underline; }
   .policy-formatting { flex-wrap: wrap; margin-block: var(--space-2); }
   .policy-formatting input { max-width: 100%; }

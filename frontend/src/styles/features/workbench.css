@@ -3,11 +3,13 @@
    registry's text and layout parameters; everything around it uses the tokens. */
 @layer features {
   /* Passage text. */
-  .tibetan, [lang=bo] { font-family: var(--bo-family), serif; font-weight: var(--bo-weight); font-size: var(--bo-size); line-height: var(--bo-leading); letter-spacing: var(--bo-tracking); font-synthesis: none; }
+  .tibetan { font-family: var(--bo-family), serif; font-weight: var(--bo-weight); font-size: var(--bo-size); line-height: var(--bo-leading); letter-spacing: var(--bo-tracking); font-synthesis: none; }
+  /* Passage text in a field keeps the text's size, in the interface's Tibetan face, whose line box holds its stacks. */
+  :is(input, textarea).tibetan { font-family: var(--font-tibetan); }
   .target-text, .translation-preview { font-family: var(--target-family), serif; font-size: var(--target-size); font-weight: var(--target-weight); line-height: var(--target-leading); letter-spacing: var(--target-tracking); word-spacing: var(--target-word-spacing); white-space: pre-wrap; overflow-wrap: anywhere; }
   .phonetics { font-family: var(--phonetic-family), serif; font-weight: var(--phonetic-weight); font-size: var(--phonetic-size); line-height: var(--phonetic-leading); margin-bottom: var(--phonetic-spacing); color: var(--phonetic-ink); }
-  .project-title { font-family: var(--target-family), var(--bo-family), serif; line-height: var(--leading-prose); overflow-wrap: anywhere; }
-  blockquote { margin: var(--space-2) 0; padding-left: var(--space-2); border-left: var(--indicator) solid var(--border); font-family: var(--target-family), var(--bo-family), serif; font-size: var(--note-size); }
+  .project-title { font-family: var(--font-prose); line-height: var(--leading-prose); overflow-wrap: anywhere; }
+  blockquote { margin: var(--space-2) 0; padding-left: var(--space-2); border-left: var(--indicator) solid var(--border); font-family: var(--font-prose); font-size: var(--note-size); }
   /* A selection is filled; its aligned counterpart is only underlined, so the two never look alike. */
   ::highlight(kanava-aligned) { background-color: transparent; text-decoration: underline var(--indicator) var(--accent-text); text-underline-offset: .3em; }
 
@@ -58,7 +60,7 @@
   .reading-jump input { inline-size: 6em; }
   .reader-position { color: var(--muted); font-size: var(--text-sm); }
   .reader-recovery, .reader-missing, .reading-placeholder { color: var(--muted); }
-  .reader-missing { font-family: var(--ui-family), sans-serif; font-style: italic; }
+  .reader-missing { font-family: var(--font-ui); font-style: italic; }
   /* The text block: its width is set by pane_layout.ts and never follows the inspector. Pairs stack by its width, not the window's. */
   .reading-canvas { position: relative; inline-size: var(--text-block, 100%); max-inline-size: 100%; min-height: 1px; margin-inline: auto; container: text / inline-size; }
   /* A passage's parts sit close and passages stand apart; the viewport sets data-join from each
@@ -154,7 +156,7 @@
   .token-bank.tibetan .token { font: inherit; }
   .token.selected { border-color: var(--accent-text); background: var(--selection); }
   .relationships { margin: var(--entry-spacing) 0; }
-  .relationship { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2) 0; border-bottom: 1px solid var(--hairline); font-family: var(--target-family), serif; font-size: var(--note-size); }
+  .relationship { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2) 0; border-bottom: 1px solid var(--hairline); font-family: var(--font-prose); font-size: var(--note-size); }
   .relationship .tibetan { font-size: var(--display-sm); }
   .relationship button { margin-left: auto; }
   .mapping-arrow { color: var(--muted); }
@@ -175,7 +177,7 @@
   .suggestion del, .suggestion ins { display: block; padding: var(--space-2); white-space: pre-wrap; }
   .selection-preview { margin-bottom: var(--entry-spacing); padding: var(--space-2); border-left: var(--indicator) solid var(--accent-text); }
   .finding { margin-top: var(--entry-spacing); padding: var(--space-2); border-left: var(--indicator) solid var(--accent-text); font-size: var(--note-size); }
-  .note-editor, .guideline-editor { min-height: calc(var(--research-size) * var(--research-leading) * var(--preview-lines)); margin-bottom: var(--entry-spacing); padding: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-control); font-family: var(--target-family), serif; font-size: var(--note-size); line-height: var(--research-leading); white-space: pre-wrap; }
+  .note-editor, .guideline-editor { min-height: calc(var(--research-size) * var(--research-leading) * var(--preview-lines)); margin-bottom: var(--entry-spacing); padding: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-control); font-family: var(--font-prose); font-size: var(--note-size); line-height: var(--research-leading); white-space: pre-wrap; }
 
   /* Research. */
   .research-commands { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); }
@@ -183,7 +185,7 @@
   .research-history { margin-top: var(--entry-spacing); }
   .research-history > h3 { margin-block: var(--space-2); }
   .research-prose { font-size: var(--research-size); line-height: var(--research-leading); white-space: pre-wrap; }
-  .research-prose, .translation-preview { font-family: var(--target-family), serif; }
+  .research-prose { font-family: var(--font-prose); }
   .research-status { color: var(--muted); text-transform: capitalize; }
   .research-references { margin-block: var(--entry-spacing); }
   .reference-entry { padding-block: var(--entry-spacing); border-bottom: 1px solid var(--hairline); }
@@ -197,9 +199,9 @@
   .dictionary-entry { padding-block: var(--entry-spacing); border-bottom: 1px solid var(--hairline); }
   .dictionary-headword { font-size: var(--bo-size); font-weight: var(--bo-weight); line-height: var(--bo-leading); }
   .dictionary-tibetan { font-family: var(--bo-family), serif; font-size: var(--bo-size); font-weight: var(--bo-weight); line-height: var(--bo-leading); }
-  .dictionary-definition { font-family: var(--target-family), var(--bo-family), serif; font-size: var(--research-size); line-height: var(--research-leading); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .dictionary-definition { font-family: var(--font-prose); font-size: var(--research-size); line-height: var(--research-leading); white-space: pre-wrap; overflow-wrap: anywhere; }
   .dictionary-definition:not(.expanded) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--preview-lines); overflow: hidden; }
-  .dictionary-raw { font-family: var(--target-family), var(--bo-family), serif; font-size: var(--note-size); line-height: var(--research-leading); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .dictionary-raw { font-family: var(--font-prose); font-size: var(--note-size); line-height: var(--research-leading); white-space: pre-wrap; overflow-wrap: anywhere; }
   .dictionary-provenance { min-width: 0; margin-top: var(--space-3); overflow-wrap: anywhere; }
   .resource-hash { display: block; overflow-wrap: anywhere; }
   .resource-tasks { margin-bottom: var(--entry-spacing); }
@@ -209,12 +211,12 @@
   .backup-restore { margin-block: var(--entry-spacing); }
   .backup-task { padding-block: var(--entry-spacing); border-block-end: 1px solid var(--hairline); }
   .backup-path { overflow-wrap: anywhere; }
-  .backup-download { color: var(--foreground); text-underline-offset: .2em; }
+  .backup-download { color: var(--ink); text-underline-offset: .2em; }
   .backup-toggle { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
   .backup-toggle input { width: auto; margin: 0; }
 
   /* Appearance. */
-  .appearance-preview { margin-block: var(--entry-spacing); padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-container); background: var(--background); color: var(--foreground); }
+  .appearance-preview { margin-block: var(--entry-spacing); padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-container); background: var(--preview-ground); color: var(--preview-ink); }
   .appearance-preview .sample-tibetan { margin-block: var(--bo-spacing); font-family: var(--bo-family); font-size: var(--bo-size); font-weight: var(--bo-weight); line-height: var(--bo-leading); letter-spacing: var(--bo-tracking); }
   .appearance-preview .sample-target { margin-block: var(--target-spacing); font-family: var(--target-family); font-size: var(--target-size); font-weight: var(--target-weight); line-height: var(--target-leading); letter-spacing: var(--target-tracking); word-spacing: var(--target-word-spacing); }
   .appearance-preview .sample-phonetic { margin-block: var(--phonetic-spacing); font-family: var(--phonetic-family); font-size: var(--phonetic-size); font-weight: var(--phonetic-weight); line-height: var(--phonetic-leading); opacity: var(--phonetic-emphasis); }
@@ -249,7 +251,7 @@
   .publication-output { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; min-height: 0; }
   .publication-result { max-height: 35%; overflow: auto; }
   .publication-result h3 { margin: 0 0 var(--space-2); }
-  .publication-preview { flex: 1; width: 100%; min-height: 15rem; border: 1px solid var(--border); border-radius: var(--radius-container); background: var(--background); }
+  .publication-preview { flex: 1; width: 100%; min-height: 15rem; border: 1px solid var(--border); border-radius: var(--radius-container); background: var(--ground); }
   .publication-history { display: flex; flex-direction: column; gap: var(--space-2); }
   .publication-history-item { display: flex; flex-direction: column; gap: var(--space-1); width: 100%; padding: var(--space-2) var(--space-3); text-align: left; white-space: normal; }
   .publication-history-item.selected { border-color: var(--accent-text); }
@@ -267,15 +269,15 @@
   .policy-history { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: var(--entry-spacing) 0; }
   .policy-comparison, .import-mapping { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--entry-spacing); }
   .policy-comparison section { min-width: 0; padding: var(--space-2); border: 1px solid var(--border); }
-  .policy-prose { font-family: var(--target-family), var(--bo-family), serif; font-size: var(--note-size); line-height: var(--research-leading); white-space: pre-wrap; overflow-wrap: anywhere; }
-  .policy-editor .guideline-editor { font-family: var(--target-family), var(--bo-family), serif; overflow-wrap: anywhere; }
+  .policy-prose { font-family: var(--font-prose); font-size: var(--note-size); line-height: var(--research-leading); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .policy-editor .guideline-editor { font-family: var(--font-prose); overflow-wrap: anywhere; }
   .policy-undo-status { flex-basis: 100%; }
   .policy-conflict { padding: var(--space-4) 0; border-top: 1px solid var(--hairline); }
   .policy-conflict-values { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-6); margin: var(--space-4) 0; }
   .policy-conflict-values section { min-width: 0; }
   .policy-value-group { margin: var(--space-2) 0; }
   .policy-conflict .policy-prose { margin-bottom: var(--space-2); }
-  .import-text { width: 100%; min-height: calc(var(--note-size) * var(--research-leading) * var(--preview-lines)); font-family: var(--target-family), var(--bo-family), serif; white-space: pre; }
+  .import-text { width: 100%; min-height: calc(var(--note-size) * var(--research-leading) * var(--preview-lines)); font-family: var(--font-prose); white-space: pre; }
   .import-table-wrap { max-height: calc(var(--research-size) * var(--research-leading) * var(--preview-lines) * 2); overflow: auto; }
   .import-table { width: 100%; border-collapse: collapse; font-size: var(--note-size); white-space: pre-wrap; }
   .import-table th, .import-table td { min-width: 8em; padding: var(--space-2); border: 1px solid var(--border); overflow-wrap: anywhere; }

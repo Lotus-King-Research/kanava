@@ -1,4 +1,5 @@
 import {api, ApiError, button, dialog, el, field, input, notify, report, select} from './client';
+import {applyTheme, resolveTheme, themeLabels} from './theme';
 import type {Parameter, Preferences, Settings, Values} from './types';
 
 type Layer = 'global' | 'project' | 'editor' | 'reader' | 'publication';
@@ -78,7 +79,7 @@ export class Appearance {
     document.dispatchEvent(new Event('kanava:before-appearance'));
     const anchor = bounds && !scroll?.dataset.virtualized ? [...scroll!.querySelectorAll<HTMLElement>('.segment-row')].find(row => row.getBoundingClientRect().bottom > bounds.top) : null;
     const top = anchor?.getBoundingClientRect().top; const revision = this.scrollRevision; let expectedScroll = scroll?.scrollTop;
-    this.css(document.documentElement, this.resolved().values);
+    const values = this.resolved().values; this.css(document.documentElement, values); applyTheme(String(values.theme ?? 'dark'));
     document.dispatchEvent(new Event('kanava:after-appearance'));
     const adjust = () => { if (scroll && anchor?.isConnected && top !== undefined && revision === this.scrollRevision && scroll.scrollTop === expectedScroll) { scroll.scrollTop += anchor.getBoundingClientRect().top - top; expectedScroll = scroll.scrollTop; } };
     requestAnimationFrame(() => { adjust(); void document.fonts.ready.then(adjust); });
@@ -102,7 +103,14 @@ export class Appearance {
    * takes effect in this view. The display changes at once; the layer is saved once the changes stop. */
   adjust(key: string, value: number) {
     const parameter = this.parameters.find(p => p.key === key); if (!parameter || parameter.type !== 'number' || !Number.isFinite(value)) return;
-    value = Math.min(parameter.maximum, Math.max(parameter.minimum, value));
+    this.write(key, Math.min(parameter.maximum, Math.max(parameter.minimum, value)));
+  }
+  /** Chooses an option, such as the theme, where its value comes from, as adjust() does for numbers. */
+  choose(key: string, value: string) {
+    const parameter = this.parameters.find(p => p.key === key); if (!parameter || parameter.type !== 'select' || !parameter.options?.includes(value)) return;
+    this.write(key, value);
+  }
+  private write(key: string, value: number | string) {
     const origin = this.resolved().origins[key], layer = (origin === 'default' ? 'global' : origin) as Layer;
     if (layer === this.editing) { this.change(key, value); return; }
     const target = this.context.layers[layer]; if (!target) return;
@@ -171,7 +179,7 @@ export class Appearance {
     }, 'primary'));
     modal.append(el('p', 'muted', 'Keeping your changes preserves saved controls you did not edit.'), table, actions);
   }
-  private previewApply() { if (this.preview) this.css(this.preview, this.resolved(this.editing).values); }
+  private previewApply() { if (!this.preview) return; const values = this.resolved(this.editing).values; this.css(this.preview, values); this.preview.dataset.theme = resolveTheme(String(values.theme ?? 'dark')); }
   private presetDialog(mode: 'create' | 'rename' | 'duplicate' | 'update', preset?: Preset) {
     const modal = dialog(mode === 'rename' ? 'Rename appearance preset' : mode === 'update' ? 'Update appearance preset' : mode === 'duplicate' ? 'Duplicate appearance preset' : 'New appearance preset');
     const verb = {create: 'Create preset', duplicate: 'Create copy', rename: 'Rename preset', update: 'Update preset'}[mode];
@@ -226,12 +234,14 @@ export class Appearance {
       const result = await api<Settings<Preferences>>('/appearance/preferences', 'PUT', {project_id: this.context.project_id, layer: this.editing, expected_version: this.version, data});
       this.context.layers[this.editing] = {...this.context.layers[this.editing]!, ...result}; this.install(this.context); this.apply(); this.panel(container);
     })().catch(report)); controls.append(button('Import', () => upload.click(), 'quiet'), upload); container.append(controls);
-    for (const group of [...new Set(this.parameters.map(p => p.group))]) {
+    // A layer shows the controls it can hold: the theme, for one, has no bearing on a publication.
+    const offered = this.parameters.filter(p => !p.scope || p.scope.includes(this.editing));
+    for (const group of [...new Set(offered.map(p => p.group))]) {
       const details = el('details', 'control-group'); details.open = ['Tibetan', 'Translation'].includes(group); details.append(el('summary', '', group));
       details.append(button('Reset group', async () => { const values = {...this.values}; this.parameters.filter(p => p.group === group).forEach(p => delete values[p.key]); this.replace(values); await this.save(); this.panel(container); }, 'quiet'));
-      for (const p of this.parameters.filter(p => p.group === group)) {
+      for (const p of offered.filter(p => p.group === group)) {
         let control: HTMLElement;
-        if (p.type === 'select') { const menu = select(p.options!.map(v => ({label: v, value: v})), String(this.effective(p.key))); menu.onchange = () => this.change(p.key, menu.value); control = menu; }
+        if (p.type === 'select') { const menu = select(p.options!.map(v => ({label: p.key === 'theme' ? themeLabels[v] ?? v : v, value: v})), String(this.effective(p.key))); menu.onchange = () => this.change(p.key, menu.value); control = menu; }
         else if (p.type === 'color') { const value = input(String(this.effective(p.key))); value.type = 'color'; value.oninput = () => this.change(p.key, value.value); control = value; }
         else {
           const wrap = el('span', 'slider-control'); const slider = input(); slider.type = 'range'; const numeric = input(); numeric.type = 'number';
