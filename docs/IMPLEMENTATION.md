@@ -1,6 +1,6 @@
 # Implementation and acceptance evidence
 
-Latest interface system: [the command layer](COMMAND-LAYER-20260924.md), stage 4 of the interface roadmap: ⌘K, ⌘P, back and forward, passage level, F6 regions, find with counts, the selection bubble, and dialogs that open on their first field. 445 backend tests passed, and 292 of 293 browser tests passed on the bundle before the last fixes; the one failure, a race in the new test itself, is fixed. Stage 3: [the passage inspector](PASSAGE-INSPECTOR-20260924.md). Stage 2: [quiet pair rows](QUIET-ROWS-20260924.md). Stage 1: [one design system](DESIGN-SYSTEM-20260924.md).
+Latest interface system: [one bar, visible status, and the Library as a desk](BAR-AND-DESK-20260924.md), stage 5 of the interface roadmap: one 48 px bar with the text, its edition and progress, Translate · Read · Publish, a processing chip with Retry and one save state; a left outline rail with headings, a state map and position; a Library that opens with Continue; a quiet Reader; autosave for every edit; and the translator's language, with hashes behind Details. 452 backend tests and all 299 browser tests passed on the final bundle. Stage 4: [the command layer](COMMAND-LAYER-20260924.md). Stage 3: [the passage inspector](PASSAGE-INSPECTOR-20260924.md). Stage 2: [quiet pair rows](QUIET-ROWS-20260924.md). Stage 1: [one design system](DESIGN-SYSTEM-20260924.md).
 
 Latest QC: [workbench recovery and concurrency checks](WORKBENCH-QC2-20260921.md): 441 backend tests and 230 browser tests passed.
 
