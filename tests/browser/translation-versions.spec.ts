@@ -63,7 +63,8 @@ test('versions keep an exact edition context and share the one inspector with No
   const rail=await pair(page).evaluate(node=>({status:node.querySelector('.save-status')!.getBoundingClientRect().width,tools:node.querySelector('.pair-tools')!.getBoundingClientRect().right,target:node.querySelector('.target-wrap')!.getBoundingClientRect().right}));expect(rail.status).toBeGreaterThan(120);expect(rail.tools).toBeLessThanOrEqual(rail.target+1);
   const eid=await page.getByLabel('Translation edition',{exact:true}).inputValue();const other=p.editions.find((e:any)=>e.translation_edition_id!==eid).translation_edition_id;
   await page.getByLabel('Translation edition',{exact:true}).selectOption(other);await expect(pane(page)).toHaveCount(0);
-  await page.setViewportSize({width:740,height:1000});await open(page);const sheet=(await page.locator('#passage-inspector').boundingBox())!;expect(sheet.x+sheet.width).toBeLessThanOrEqual(741);
+  // Below the compact breakpoint the inspector is a sheet over the text, so it is closed before a passage's tools are used.
+  await page.setViewportSize({width:740,height:1000});await page.keyboard.press('Escape');await expect(page.locator('#passage-inspector')).toBeHidden();await open(page);const sheet=(await page.locator('#passage-inspector').boundingBox())!;expect(sheet.x+sheet.width).toBeLessThanOrEqual(741);
   await expect(pane(page).locator('.version-text')).toHaveText('Tibetan text.');
   await page.locator('#passage-inspector').getByRole('button',{name:'Close',exact:true}).click();await expect(pane(page)).toHaveCount(0);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(740);

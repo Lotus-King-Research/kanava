@@ -17,9 +17,10 @@ async function alignment(page: Page) {
 const bar = (page: Page) => page.locator('.app-bar');
 const modes = (page: Page) => bar(page).getByRole('navigation', {name: 'Mode', exact: true});
 
-test('one 48 px bar names the text, its edition and progress, and always marks the current place', async ({page, browser}) => {
+test('one 52 px bar names the text, its edition and progress, and always marks the current place', async ({page, browser}) => {
   const p = await rhythm(page);
-  expect((await bar(page).boundingBox())!.height).toBe(48);
+  // One chrome height and a 4 px step, so its title has air under the window's top edge.
+  expect((await bar(page).boundingBox())!.height).toBe(52);
   await expect(bar(page).locator('.bar-title-text')).toHaveText(p.project.title);
   await expect(bar(page).locator('.bar-subtitle')).toHaveText('A Bank of Clouds in the Sky');
   await expect(bar(page).getByRole('combobox', {name: 'Translation edition', exact: true}).locator('option:checked')).toHaveText('Readable · en');

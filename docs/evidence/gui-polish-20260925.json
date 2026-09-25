@@ -1,0 +1,296 @@
+{
+ "pass": "GUI polish",
+ "date": "2026-09-25",
+ "baseline": "main 9bb9786",
+ "viewport": "1440x900 at DPR 2, dark; narrow 820x900",
+ "library": "fresh copies of the reference library, workers disabled",
+ "units": "CSS px from the surface's outer edge unless noted; contrast as WCAG ratios",
+ "measures": {
+  "library_text_edges": "text start of the Continue card, the search field and the first entry, from the Library home's edge",
+  "bar_title": "space above and below the title's ink in the 48 px bar (1 px rule excluded)",
+  "mode_mark": "pixel rows 43-47 under the current mode (bar rule at row 47)",
+  "palette": "text start of the field, group label, option and status, from the palette's edge",
+  "menu_rule": "the menu's divider against the menu",
+  "inspector": "title inset (incl. 1 px border) and close icon inset from the inspector's edges; Manage's text end from the tab body's content edge (a 15 px scrollbar gutter in headless Chromium)",
+  "rail": "text start of the Contents and Reading labels and of the current heading, and the heading's box",
+  "narrow": "height of the two-row bar and the top of the inspector sheet at 820 px"
+ },
+ "before": {
+  "library": {
+   "continueText": 33,
+   "searchText": 29,
+   "entryText": 28,
+   "label": 16
+  },
+  "barTitle": {
+   "inkTop": 1.5,
+   "inkBelow": 5
+  },
+  "modeMark": [
+   "38,36,33",
+   "38,36,33",
+   "180,144,147",
+   "180,144,147",
+   "51,49,46"
+  ],
+  "palette": {
+   "field": 17,
+   "section": 21,
+   "option": 21,
+   "status": 17
+  },
+  "menuRule": {
+   "menu": [
+    51,
+    49,
+    45
+   ],
+   "rule": [
+    51,
+    49,
+    46
+   ],
+   "contrast": 1
+  },
+  "inspector": {
+   "titleInset": 17,
+   "closeGlyphInset": 14,
+   "manageTextRight": 28
+  },
+  "colour": {
+   "accent": [
+    135,
+    68,
+    84
+   ],
+   "accentText": [
+    180,
+    143,
+    147
+   ],
+   "onAccent": [
+    224,
+    219,
+    210
+   ],
+   "contrast": {
+    "accentText": 5.37,
+    "onAccent": 5.1,
+    "muted": 5.59,
+    "ink": 11.23,
+    "accentTextOnOverlay": 4.51
+   }
+  },
+  "rail": {
+   "contents": 16,
+   "reading": 12,
+   "heading": 21,
+   "headingBox": 12
+  },
+  "narrow": {
+   "barBottom": 85,
+   "sheetTop": 170
+  }
+ },
+ "first_pass": {
+  "library": {
+   "continueText": 29,
+   "searchText": 29,
+   "entryText": 29,
+   "label": 16
+  },
+  "barTitle": {
+   "inkTop": 2.5,
+   "inkBelow": 3
+  },
+  "modeMark": [
+   "38,36,33",
+   "38,36,33",
+   "38,36,33",
+   "192,160,88",
+   "192,160,88"
+  ],
+  "palette": {
+   "field": 17,
+   "section": 17,
+   "option": 17,
+   "status": 17
+  },
+  "menuRule": {
+   "menu": [
+    51,
+    49,
+    45
+   ],
+   "rule": [
+    63,
+    61,
+    57
+   ],
+   "contrast": 1.2
+  },
+  "inspector": {
+   "titleInset": 17,
+   "closeGlyphInset": 16,
+   "manageTextRight": 15
+  },
+  "colour": {
+   "accent": [
+    184,
+    145,
+    58
+   ],
+   "accentText": [
+    192,
+    160,
+    88
+   ],
+   "onAccent": [
+    30,
+    26,
+    19
+   ],
+   "contrast": {
+    "accentText": 6.2,
+    "onAccent": 5.9,
+    "muted": 5.59,
+    "ink": 11.23,
+    "accentTextOnOverlay": 5.2
+   }
+  },
+  "rail": {
+   "contents": 12,
+   "reading": 12,
+   "heading": 20,
+   "headingBox": 12
+  },
+  "narrow": {
+   "barBottom": 85,
+   "sheetTop": 85
+  }
+ },
+ "after": {
+  "library": {
+   "continueText": 29,
+   "searchText": 29,
+   "entryText": 29,
+   "label": 16
+  },
+  "barTitle": {
+   "inkTop": 4.5,
+   "inkBelow": 5
+  },
+  "modeMark": [
+   "38,36,33",
+   "38,36,33",
+   "38,36,33",
+   "192,160,88",
+   "192,160,88"
+  ],
+  "palette": {
+   "field": 17,
+   "section": 17,
+   "option": 17,
+   "status": 17
+  },
+  "menuRule": {
+   "menu": [
+    51,
+    49,
+    45
+   ],
+   "rule": [
+    63,
+    61,
+    57
+   ],
+   "contrast": 1.2
+  },
+  "inspector": {
+   "titleInset": 17,
+   "closeGlyphInset": 16,
+   "manageTextRight": 15
+  },
+  "colour": {
+   "accent": [
+    184,
+    145,
+    58
+   ],
+   "accentText": [
+    192,
+    160,
+    88
+   ],
+   "onAccent": [
+    30,
+    26,
+    19
+   ],
+   "contrast": {
+    "accentText": 6.2,
+    "onAccent": 5.9,
+    "muted": 5.59,
+    "ink": 11.23,
+    "accentTextOnOverlay": 5.2
+   }
+  },
+  "rail": {
+   "contents": 12,
+   "reading": 12,
+   "heading": 20,
+   "headingBox": 12
+  },
+  "narrow": {
+   "barBottom": 85,
+   "sheetTop": 85
+  }
+ },
+ "followup_measures": {
+  "viewport": "1920x1000 at DPR 2, dark, passage 7 active",
+  "barHeight": "the bar's height in CSS px",
+  "gutter": "the passage number's top against the top of the first Tibetan line's letters (Noto Serif Tibetan headline, 0.678 em above the baseline)",
+  "focusedTranslationShadow": "the rule drawn under the translation being edited",
+  "railMap": "the Contents rail's map canvas",
+  "railToggle": "the Contents rail's collapse toggle where the rail is a column"
+ },
+ "followup_before": {
+  "barHeight": 48,
+  "gutter": {
+   "numberTop": 97.75,
+   "tibetanHeadline": 91.13
+  },
+  "focusedTranslationShadow": "color(srgb 0.703922 0.562745 0.576471 / 0.35) 0px 2px 0px 0px",
+  "focused": true,
+  "railMap": {
+   "width": 12,
+   "radius": "4px"
+  },
+  "railToggle": {
+   "visibleInColumn": false,
+   "name": "Contents",
+   "expanded": "false"
+  },
+  "rail": "column"
+ },
+ "followup_after": {
+  "barHeight": 52,
+  "gutter": {
+   "numberTop": 95.13,
+   "tibetanHeadline": 95.13
+  },
+  "focusedTranslationShadow": "none",
+  "focused": true,
+  "railMap": {
+   "width": 16,
+   "radius": "0px"
+  },
+  "railToggle": {
+   "visibleInColumn": true,
+   "name": "Contents",
+   "expanded": "true"
+  },
+  "rail": "column"
+ },
+ "note": "before: main 9bb9786. first_pass: the build shown to the owner after the first pass. after and followup_after: the final build, after the owner's five follow-up requests."
+}

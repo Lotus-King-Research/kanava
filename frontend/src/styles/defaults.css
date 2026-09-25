@@ -59,9 +59,9 @@
   --theme: dark;
   --background: #262421;
   --foreground: #E0DBD2;
-  --accent: #874454;
+  --accent: #B8913A;
   --muted-contrast: 0.65;
-  --accent-lift: 0.5;
+  --accent-lift: 0.2;
   --surface-lift: 0.035;
   --border-strength: 0.12;
   --selection-intensity: 0.38;

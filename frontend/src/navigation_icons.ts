@@ -34,6 +34,8 @@ export const paths = {
   next: ['M5.5 9.5 10 14l4.5-4.5M10 14V3', 'M4.5 17h11'],
   search: ['M8.75 3a5.75 5.75 0 1 0 0 11.5 5.75 5.75 0 0 0 0-11.5Z', 'M13 13l4.25 4.25'],
   navigate: ['M7.5 5h9.5M7.5 10h9.5M7.5 15h9.5', 'M3.5 5h.01M3.5 10h.01M3.5 15h.01'],
+  // The contents rail's own toggle: a window with its side panel.
+  sidebar: ['M2.75 3.75h14.5v12.5H2.75Z', 'M7.75 3.75v12.5'],
   up: ['M4.5 12.75 10 7.25l5.5 5.5'],
   down: ['M4.5 7.25l5.5 5.5 5.5-5.5'],
   pin: ['M7.5 2.75h5M8.5 2.75v4.75L5.5 11h9l-3-3.5V2.75', 'M10 11v6.25'],
@@ -41,7 +43,7 @@ export const paths = {
   boundaries: ['M3 6.5h4M3 10h4M3 13.5h4M13 6.5h4M13 10h4M13 13.5h4', 'M10 3.5v13'],
   alignment: ['M2.75 4.75h3M14.25 4.75h3M2.75 15.25h3M14.25 15.25h3', 'M5.75 4.75c5 0 3.5 10.5 8.5 10.5M5.75 15.25c5 0 3.5-10.5 8.5-10.5'],
   ready: ['M10 2.75a7.25 7.25 0 1 0 0 14.5 7.25 7.25 0 0 0 0-14.5Z', 'M6.75 10.25 9 12.5l4.25-4.75'],
-  style: ['M9.5 3.5h6M13.25 3.5v13M9.5 3.5v13', 'M9.5 3.5a3.25 3.25 0 0 0 0 6.5'],
+  style: ['M8.75 3.5h6M12.5 3.5v13M8.75 3.5v13', 'M8.75 3.5a3.25 3.25 0 0 0 0 6.5'],
 } as const;
 export type NavigationIcon = keyof typeof paths;
 /** An icon's SVG: the grid, the stroke, and a stroke width kept in screen pixels. */

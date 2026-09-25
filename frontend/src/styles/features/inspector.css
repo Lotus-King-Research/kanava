@@ -10,16 +10,24 @@
   /* Beside the text it takes its column; leaving, it stops taking space at once and fades where it was. */
   .workbench-body:is([data-pane=beside], [data-pane=pinned]) > .inspector-shell[data-leaving] { position: absolute; inset-block: 0; inset-inline-end: 0; z-index: var(--layer-pane); }
   /* Over the text it floats below the find bar, when that is open, so the find bar stays in reach. */
+  /* Below the compact breakpoint it is a sheet over the text, from under the bar (and the find bar) to the window's foot. */
+  .workbench-body[data-pane=sheet] > .inspector-shell { position: fixed; inset-block: calc(var(--app-bar-offset, var(--chrome-height)) + var(--workspace-top, 1px * 0)) 0; inset-inline-end: 0; z-index: var(--layer-pane); block-size: auto; max-inline-size: 90vw; box-shadow: var(--shadow-dialog); }
+  .workbench-body[data-pane=sheet] > .inspector-shell > .inspector { max-inline-size: 90vw; }
   .workbench-body[data-pane=over] > .inspector-shell { position: absolute; inset-block: var(--workspace-top, 0) 0; inset-inline-end: 0; z-index: var(--layer-pane); block-size: auto; box-shadow: var(--shadow-dialog); }
 
   .inspector-context { font-family: var(--font-prose); }
   .inspector-header .pane-actions .icon-control[hidden] { display: none; }
   .inspector-header [data-action=pin][aria-pressed=true] { color: var(--accent-text); }
 
-  .inspector-tabs { display: flex; flex: none; gap: var(--space-1); padding-inline: var(--space-2); border-bottom: 1px solid var(--hairline); overflow-x: auto; scrollbar-width: none; }
-  .inspector-tab { display: inline-flex; flex: none; align-items: center; gap: var(--space-1); min-height: var(--control-md); margin: 0; padding-inline: var(--space-2); border: 0; border-radius: 0; background: transparent; color: var(--muted); box-shadow: inset 0 calc(var(--indicator) * -1) 0 transparent; }
+  /* The strip's rule is drawn inside it, so the selected tab's mark, its label and a step either side, lies on the rule
+     as the bar's current place lies on the bar's. */
+  .inspector-tabs { display: flex; flex: none; gap: var(--space-1); padding-inline: var(--space-2); box-shadow: inset 0 -1px var(--hairline); overflow-x: auto; scrollbar-width: none; }
+  .inspector-tab { position: relative; display: inline-flex; flex: none; align-items: center; gap: var(--space-1); min-height: var(--control-md); margin: 0; padding-inline: var(--space-2); border: 0; border-radius: 0; background: transparent; color: var(--muted); }
   .inspector-tab:hover { background: transparent; color: var(--ink); }
-  .inspector-tab[aria-selected=true] { color: var(--ink); box-shadow: inset 0 calc(var(--indicator) * -1) 0 var(--accent-text); }
+  .inspector-tab[aria-selected=true] { color: var(--ink); }
+  .inspector-tab[aria-selected=true]::after { content: ''; position: absolute; inset-inline: calc(var(--space-2) - var(--space-1)); inset-block-end: 0; block-size: var(--indicator); background: var(--accent-text); }
+  /* The strip scrolls sideways, so a tab's ring is drawn within it. */
+  .inspector-tab:focus-visible { outline-offset: calc(var(--focus-ring) * -1); }
   .tab-count { color: var(--muted); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
   .tab-count:empty { display: none; }
   .inspector-tab[data-tab=review] .tab-count { color: var(--accent-text); }
@@ -33,6 +41,8 @@
   .inspector-resize:is(:hover, :focus-visible, [data-dragging])::after { background: var(--accent-text); }
 
   /* Words: the selection's answers first, then the passage's terms, then the AI commands, the alignment editor and KVP phonetics. */
+  /* The answers are a group that more sections follow, so its last section keeps its rule. */
+  .words-answers:not(:last-child) > .pane-section:last-child { border-bottom: 1px solid var(--hairline); }
   .words-selection .pane-section-header .words-add-term { min-height: var(--control-sm); font-size: var(--text-sm); }
   .words-selection .selection-preview { margin: 0 0 var(--space-2); }
   .words-answer { margin-top: var(--space-3); }

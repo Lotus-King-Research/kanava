@@ -92,9 +92,9 @@ REGISTRY = [
     Parameter(group="Palette and surfaces", key="theme", label="Theme", type="select", unit="", default="dark",
               options=["dark", "daylight", "system"], scope=["global", "project", "editor", "reader"], css="--theme"),
     *[Parameter(group="Palette and surfaces", key=key, label=label, type="color", unit="", default=value, css="--" + key)
-      for key, label, value in [("background", "Background", "#262421"), ("foreground", "Foreground", "#E0DBD2"), ("accent", "Accent", "#874454")]],
+      for key, label, value in [("background", "Background", "#262421"), ("foreground", "Foreground", "#E0DBD2"), ("accent", "Accent", "#B8913A")]],
     number("Palette and surfaces", "muted-contrast", "Muted foreground intensity", .65, .5, .9, .01, ""),
-    number("Palette and surfaces", "accent-lift", "Accent text lightening", .5, .3, .8, .02, ""),
+    number("Palette and surfaces", "accent-lift", "Accent text lightening", .2, 0, .8, .02, ""),
     number("Palette and surfaces", "surface-lift", "Surface lightening", .035, 0, .12, .005, ""),
     number("Palette and surfaces", "border-strength", "Border intensity", .12, .05, .3, .01, ""),
     number("Palette and surfaces", "selection-intensity", "Selection intensity", .38, .15, .7, .01, ""),

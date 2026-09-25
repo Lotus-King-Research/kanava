@@ -21,7 +21,7 @@ def glyph(char):
 
 
 ka, tsheg = glyph('ཀ'), glyph('་')
-ground, ink, accent = '#262421', '#E0DBD2', '#874454'
+ground, ink, accent = '#262421', '#E0DBD2', '#B8913A'
 # The letter and its tsheg as one mark, centred on its ink.
 left, right = ka['bounds'][0], ka['advance'] + tsheg['bounds'][2]
 bottom, top = ka['bounds'][1], ka['bounds'][3]

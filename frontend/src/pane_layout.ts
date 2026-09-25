@@ -16,13 +16,18 @@ export class PaneLayout {
   /** What the text area shows: pairs, the Reader, or something with its own layout (source editing, the library). */
   view: 'pairs' | 'reader' | 'other' = 'other';
   private frame = 0;
-  constructor(private body: HTMLElement, private scroll: HTMLElement, private pinKey: () => string) {
+  constructor(private body: HTMLElement, private scroll: HTMLElement, private pinKey: () => string, private railKey: () => string) {
     new ResizeObserver(() => this.schedule()).observe(body);
     matchMedia(compact).addEventListener('change', () => this.update());
     document.addEventListener('kanava:after-appearance', () => this.update());
   }
   get pinned() { try { return localStorage.getItem(this.pinKey()) === 'true'; } catch { return false; } }
   set pinned(value: boolean) { try { localStorage.setItem(this.pinKey(), String(value)); } catch { /* The choice lasts for this window. */ } this.update(); }
+  /** The outline rail collapsed to its strip by choice, where a column would fit: kept, like the pin, for the library. */
+  get railCollapsed() { try { return localStorage.getItem(this.railKey()) === 'true'; } catch { return false; } }
+  set railCollapsed(value: boolean) { try { localStorage.setItem(this.railKey(), String(value)); } catch { /* The choice lasts for this window. */ } this.update(); }
+  /** Whether the window has room for the rail's column beside the full measure and the inspector. */
+  railFits = false;
   get width() { return parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--inspector-width')) || 350; }
   /** Whether a pin changes anything: only where the block cannot keep its measure beside the inspector. */
   get crowded() { return this.mode === 'over' || this.mode === 'pinned'; }
@@ -35,7 +40,7 @@ export class PaneLayout {
     return Math.ceil(gutter + (v('target-width') + v('gutter')) / (1 - share) + quarter(v('row-padding')));
   }
   /** Where the outline rail goes (stage 5): a column where the text keeps its full measure and the inspector
-   * still fits beside it, otherwise a strip in the text area's margin that opens over the text. */
+   * still fits beside it, unless it has been collapsed; otherwise a strip in the text area's margin that opens over the text. */
   rail: 'column' | 'strip' | 'none' = 'none';
   /** Focus mode (stage 6) hides the rail; the text keeps its block. */
   focus = false;
@@ -43,7 +48,8 @@ export class PaneLayout {
     const style = getComputedStyle(this.scroll), chrome = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) + (this.scroll.offsetWidth - this.scroll.clientWidth);
     const full = this.measure(), pane = this.width, railWidth = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--rail-width')) || 160;
     let room = this.body.clientWidth - chrome;
-    this.rail = this.view === 'other' || this.focus || matchMedia(compact).matches ? 'none' : room - railWidth - pane >= full ? 'column' : 'strip';
+    this.railFits = room - railWidth - pane >= full;
+    this.rail = this.view === 'other' || this.focus || matchMedia(compact).matches ? 'none' : this.railFits && !this.railCollapsed ? 'column' : 'strip';
     if (this.rail === 'column') room -= railWidth;
     this.body.dataset.rail = this.rail;
     let block = Math.min(full, room);

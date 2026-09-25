@@ -3,11 +3,12 @@
    active, so a row never gains a line to hold them. */
 @layer features {
   /* Rhythm. The viewport sets data-join from each passage's neighbour; every step is on the
-     4 px grid (tokens.css). The gutter hangs on the first Tibetan line, --source-line high. */
+     4 px grid (tokens.css). The gutter starts at the top of the first Tibetan line's letters. */
   .continuous-editor .pair-row {
     --row-before: var(--rhythm-paragraph);
     --row-after: var(--rhythm-flush);
-    --source-line: calc(var(--bo-size) * var(--bo-leading));
+    --source-size: var(--bo-size);
+    --source-leading: var(--bo-leading);
     isolation: isolate;
     column-gap: var(--gutter);
     row-gap: 0;
@@ -22,11 +23,12 @@
   .continuous-editor .pair-row[data-format^=h] {
     --row-before: var(--rhythm-heading-before);
     --row-after: var(--rhythm-heading-after);
-    --source-line: calc(round(var(--bo-size) * var(--passage-heading-ratio) * var(--heading-scale), 1px) * var(--heading-bo-leading));
+    --source-size: round(var(--bo-size) * var(--passage-heading-ratio) * var(--heading-scale), 1px);
+    --source-leading: var(--heading-bo-leading);
   }
   .pair-row .source-text { margin-bottom: 0; }
   .pair-row .target-wrap { position: relative; max-width: none; padding-top: var(--space-1); }
-  .pair-row .target-text { max-width: var(--target-width); margin-bottom: 0; transition: box-shadow var(--motion-base) var(--motion-curve); }
+  .pair-row .target-text { max-width: var(--target-width); margin-bottom: 0; }
 
   /* The active passage: a band a little stronger than a raised surface, with an accent rule in the gutter. */
   .continuous-editor .pair-row.active { background: transparent; }
@@ -36,17 +38,16 @@
     inset: calc(var(--row-before) - var(--space-1)) 0 calc(var(--row-after) - var(--space-1)) 0;
     z-index: var(--layer-beneath);
     border-radius: var(--radius-control);
-    background: var(--band);
-    box-shadow: inset var(--indicator) 0 var(--accent-text);
+    background: var(--marker) left center / var(--indicator) calc(100% - var(--radius-control) * 2) no-repeat, var(--band);
     pointer-events: none;
   }
 
-  /* The gutter: number and state glyph centred on the first Tibetan line; findings, notes and a
-     style other than Paragraph below them. */
+  /* The gutter: the number's top level with the top of the first Tibetan line's letters, its state glyph centred on it;
+     findings, notes and a style other than Paragraph below them. The number's box is trimmed to its capitals, and the
+     line of number and glyph is as tall as the glyph, so the line starts half their difference above the letters. */
   .pair-row .segment-rail {
-    --rail-line: calc(var(--text-xs) * var(--leading-ui));
     position: absolute;
-    top: calc(var(--row-before) + (var(--source-line) - var(--rail-line)) / 2);
+    top: calc(var(--row-before) + var(--source-size) * (var(--source-leading) / 2 - var(--bo-head)) - (var(--glyph) - 1cap) / 2);
     left: 0;
     display: flex;
     flex-direction: column;
@@ -59,6 +60,7 @@
   .pair-row :is(.rail-line, .passage-marks) { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-1); }
   .pair-row .passage-marks { flex-wrap: wrap; }
   .pair-row :is(.segment-number, .passage-mark) { display: inline-flex; align-items: center; gap: var(--space-1); inline-size: auto; min-height: 0; padding: 0; border: 0; background: transparent; color: inherit; font-variant-numeric: tabular-nums; }
+  .pair-row .segment-number { display: block; text-box: trim-both cap alphabetic; }
   .pair-row :is(.segment-number, .passage-mark):hover { color: var(--ink); background: transparent; }
   .continuous-editor .pair-row.active .segment-number { color: var(--accent-text); }
   .passage-glyph { display: inline-flex; flex: none; }
@@ -98,7 +100,8 @@
   .pair-tool[aria-busy=true] { opacity: .55; }
   .style-menu { inline-size: max-content; min-inline-size: 11rem; }
 
-  .pair-disclosure { grid-column: 1 / -1; min-width: 0; overflow: hidden; overflow-anchor: none; }
+  /* Clipped while it opens and closes, but not so close that it cuts a focus ring. */
+  .pair-disclosure { grid-column: 1 / -1; min-width: 0; overflow: clip; overflow-clip-margin: calc(var(--focus-offset) + var(--focus-ring)); overflow-anchor: none; }
   .pair-disclosure-content { display: flow-root; min-width: 0; }
 
   /* A narrow text area stacks each pair, which then needs more room around it than within it;
@@ -111,8 +114,4 @@
     .pair-row .pair-disclosure { width: 100%; }
   }
 
-  @media (width < 900px) {
-    .inspector-shell { position: fixed; top: 0; right: 0; bottom: 0; z-index: var(--layer-pane); height: 100dvh; max-width: 90vw; box-shadow: var(--shadow-dialog); }
-    .inspector-shell > .inspector { max-width: 90vw; }
-  }
 }

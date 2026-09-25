@@ -11,19 +11,31 @@
        Nothing outside this file names the registry colours, so a theme changes only the roles. */
     --ground: var(--background);
     --ink: var(--foreground);
-    /* Text on an accent fill keeps the palette's light value in either theme. */
-    --on-accent: var(--foreground);
+    /* Text on an accent fill: the palette's dark value, or its light one on a dark accent. Where relative colour is
+       supported (below), it is the accent's own hue taken nearly to black or to white, whichever the accent needs. */
+    --on-accent: var(--background);
     --raised: color-mix(in srgb, var(--ink) calc(var(--surface-lift) * 100%), var(--ground));
     --band: color-mix(in srgb, var(--ink) calc(var(--surface-lift) * 130%), var(--ground));
     --overlay: color-mix(in srgb, var(--ink) calc(var(--surface-lift) * 200%), var(--ground));
+    /* Controls step up from the surface they sit on, and fields sit a step below it: on the page these are the
+       raised and overlay values, and on a dialog, menu or popover they are taken from that surface (below), so a
+       button, a hover, a rule or a field reads the same on either. */
+    --control: var(--raised);
+    --control-hover: color-mix(in srgb, var(--ink) calc(var(--surface-lift) * 200%), var(--ground));
+    --field: var(--raised);
     --selected: color-mix(in srgb, var(--accent-text) calc(var(--selection-intensity) * 25%), transparent);
     --hairline: color-mix(in srgb, var(--ink) calc(var(--border-strength) * 60%), var(--ground));
     --border: color-mix(in srgb, var(--ink) calc(var(--border-strength) * 100%), var(--ground));
-    --muted: color-mix(in srgb, var(--ink) calc(var(--muted-contrast) * 100%), var(--ground));
+    --muted-share: calc(var(--muted-contrast) * 100%);
+    --muted: color-mix(in srgb, var(--ink) var(--muted-share), var(--ground));
     --accent-text: color-mix(in srgb, var(--ink) calc(var(--accent-lift) * 100%), var(--accent));
+    /* A pressed or hovered accent fill moves a little towards the ink: lighter in dark, darker in daylight. */
+    --accent-hover: color-mix(in srgb, var(--accent), var(--ink) 12%);
+    /* The accent as a mark: a short rule at the start of a selected or current item, inset from its corners so it
+       stays straight on a rounded shape (see the marker rules in components.css). */
+    --marker: linear-gradient(var(--accent-text), var(--accent-text));
     --phonetic-ink: color-mix(in srgb, var(--ink) calc(var(--phonetic-emphasis) * 100%), var(--ground));
     --selection: color-mix(in srgb, var(--accent) calc(var(--selection-intensity) * 100%), var(--ground));
-    --caret-rule: color-mix(in srgb, var(--accent-text) 35%, transparent);
     --scrim: rgb(0 0 0 / calc(var(--shadow-intensity) + .2));
 
     /* Type: four interface steps and two display steps in whole pixels, scaled by the
@@ -65,14 +77,23 @@
     --control-sm: round(var(--control-height) * .75, 1px);
     --control-md: round(var(--control-height), 1px);
     --control-lg: round(var(--control-height) * 1.25, 1px);
+    /* Optical alignment, kept off the spacing grid: a quiet button's label sits this far in from its edge, and an
+       icon button's glyph this far; where either lines up with text, it is drawn out by as much (components.css). */
+    --button-inset: var(--space-3);
+    --icon-inset: calc((var(--control-md) - var(--icon)) / 2);
     /* Icons (stage 6): drawn on one 20-unit grid with a 1.5 px stroke that keeps its width at any size, shown at the
        grid's own size in the bar and panes and at four fifths of it among the passage tools. */
     --icon: var(--icon-size);
     --icon-sm: round(var(--icon-size) * 4 / 5, 1px);
     --glyph: round(var(--ui-size) * 9 / 13, 1px);
+    /* The search field's clear control: the close icon's two strokes, 1.5 px wide, in the current colour. */
+    --icon-clear: linear-gradient(45deg, transparent calc(50% - .75px), currentcolor calc(50% - .75px) calc(50% + .75px), transparent calc(50% + .75px)), linear-gradient(-45deg, transparent calc(50% - .75px), currentcolor calc(50% - .75px) calc(50% + .75px), transparent calc(50% + .75px));
 
     /* Chrome: one height for the bar, the toolbar, pane headers and sticky sub-headers, so their rules meet. */
     --chrome-height: calc(var(--control-md) + var(--space-4));
+    /* The bar is a step taller than the chrome under it, with its contents still centred, so its two-line title has air
+       under the window's top edge. */
+    --bar-height: calc(var(--chrome-height) + var(--space-1));
 
     /* Passage rhythm on the 4 px grid, from the Layout sliders: the lines of a stanza and the
        items of a list sit close, paragraphs further apart, and a stanza, a list or a change
@@ -89,6 +110,9 @@
     /* The gutter fits a three-digit number and its glyph at any interface text size. */
     --passage-gutter: round(max(var(--row-padding) * 2, var(--ui-size) * 44 / 13), 4px);
     --passage-inset: round(var(--row-padding), 4px);
+    /* Noto Serif Tibetan's letters (the head of ཀ) top out this many ems above the middle of their line, whatever the
+       line height: (ascent + descent) / 2 - (ascent - head) = 1.4075 - 0.788. The gutter's number sits there. */
+    --bo-head: .6195;
 
     /* Measures for text-bound surfaces, in rem so they follow the interface text size. */
     --measure-menu: 18rem;
@@ -145,17 +169,34 @@
 
   /* Daylight (stage 6): the same three colours, for a bright room. The foreground colour, lightened,
      becomes the page and the background colour its ink, and every surface, rule and ink above follows.
-     The accent keeps its value; its text is darkened less, and shadows and the scrim are lighter on a
-     light page. Dark stays the designed default (spec §20.1). */
+     The accent keeps its value; its text is darkened towards the ink, less the more the accent text is
+     lightened, so the one parameter moves it the same way in both themes. Dialogs, menus and popovers are lit
+     rather than shaded, so they stand above the page as they do in dark, and shadows and the scrim are
+     lighter on a light page. Dark stays the designed default (spec §20.1). */
   :root[data-theme=daylight] {
     color-scheme: light;
     --ground: color-mix(in srgb, var(--foreground), white 40%);
     --ink: var(--background);
-    --muted: color-mix(in srgb, var(--ink) calc(var(--muted-contrast) * 110%), var(--ground));
-    --accent-text: color-mix(in srgb, var(--ink) calc(var(--accent-lift) * 30%), var(--accent));
+    --overlay: color-mix(in srgb, white calc(var(--surface-lift) * 1200%), var(--ground));
+    --muted-share: calc(var(--muted-contrast) * 110%);
+    --accent-text: color-mix(in srgb, var(--ink) calc((1 - var(--accent-lift)) * 62.5%), var(--accent));
     --scrim: color-mix(in srgb, var(--ink) calc((var(--shadow-intensity) + .1) * 100%), transparent);
     --shadow-popover: 0 4px 16px rgb(0 0 0 / calc(var(--shadow-intensity) * .3));
     --shadow-dialog: 0 12px 48px rgb(0 0 0 / calc(var(--shadow-intensity) * .5));
+  }
+
+  /* On a surface above the page (a dialog, the palette, a menu or popover, a tooltip, the passage tools, a
+     notice), rules, controls, hovers and muted text step from that surface as they do from the ground on the page. */
+  :is(.modal, .quick-open, .floating-panel, .selection-bubble, .row-actions, .icon-tooltip, .hud, .notice) {
+    --muted: color-mix(in srgb, var(--ink) var(--muted-share), var(--overlay));
+    --hairline: color-mix(in srgb, var(--ink) calc(var(--border-strength) * 60%), var(--overlay));
+    --border: color-mix(in srgb, var(--ink) calc(var(--border-strength) * 100%), var(--overlay));
+    --control: color-mix(in srgb, var(--ink) calc(var(--surface-lift) * 100%), var(--overlay));
+    --control-hover: color-mix(in srgb, var(--ink) calc(var(--surface-lift) * 200%), var(--overlay));
+  }
+
+  @supports (color: oklch(from red l c h)) {
+    :root { --on-accent: oklch(from var(--accent) clamp(.22, (.62 - l) * 1000, .94) calc(c * .12) h); }
   }
 
   /* The Appearance preview carries its own parameters, which tokens computed on :root do not follow,

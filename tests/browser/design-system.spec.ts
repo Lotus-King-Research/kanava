@@ -102,7 +102,7 @@ test('dialogs use one type scale and the 4 px grid',async({page})=>{
   expect(new Set([...seen.values()].flat()).size).toBeLessThanOrEqual(6);
 });
 
-test('the bar and the inspector header share one chrome height, so their rules line up',async({page})=>{
+test('the inspector header is one chrome height under the bar, so their rules line up',async({page})=>{
   // Beside the text (the suite's 1920 px window) the inspector runs the full height under the bar.
   await open(page);
   await tab(page,'history',async()=>{await page.locator('.pair-row[data-segment="1"]').hover();await page.locator('.pair-row[data-segment="1"] .version-action').click();});await expect(page.locator('.version-entry').first()).toBeVisible();
@@ -117,13 +117,14 @@ test('the bar and the inspector header share one chrome height, so their rules l
       if(drawn('bottom')&&box.bottom<=110)found.push({y:Math.round(box.bottom*2)/2,name:node.className});
       if(drawn('top')&&box.top>=0&&box.top<=110)found.push({y:Math.round(box.top*2)/2,name:node.className});
     }
-    const chrome=parseFloat(getComputedStyle(document.querySelector('.app-bar')!).height);
-    return {found,chrome};
+    const bar=parseFloat(getComputedStyle(document.querySelector('.app-bar')!).height),chrome=parseFloat(getComputedStyle(document.querySelector('#passage-inspector .pane-header')!).height);
+    return {found,bar,chrome};
   });
   const ys=[...new Set(rules.found.map(rule=>rule.y))].sort((a,b)=>a-b);
-  expect(ys,JSON.stringify(rules.found)).toEqual([rules.chrome,rules.chrome*2]);
+  expect(ys,JSON.stringify(rules.found)).toEqual([rules.bar,rules.bar+rules.chrome]);
   for(const name of ['app-bar','pane-header inspector-header'])expect(rules.found.some(rule=>rule.name===name),name).toBe(true);
-  expect(rules.chrome).toBe(48);
+  // The bar is one chrome height and a 4 px step, so its title has air under the window's top edge.
+  expect(rules.chrome).toBe(48);expect(rules.bar).toBe(52);
 });
 
 test('density and interface text size reach every control at their extremes',async({page})=>{
