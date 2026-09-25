@@ -19,7 +19,7 @@ async function selectSource(page: Page, index = 0) {
     const selection = getSelection()!; selection.removeAllRanges(); selection.addRange(range);
     document.dispatchEvent(new Event('selectionchange'));
   });
-  await page.getByRole('button', {name: 'Research', exact: true}).click();
+  await page.keyboard.press('ControlOrMeta+Alt+r');
 }
 
 test('local examples retain origins, pin notes, and search all translation versions', async ({page}) => {
@@ -27,7 +27,7 @@ test('local examples retain origins, pin notes, and search all translation versi
   const {project} = await openOriginal(page);
   await selectSource(page);
   await page.getByRole('button', {name: 'Find examples', exact: true}).click();
-  await expect(page.getByText('LOCAL EXAMPLES · RETAINED SOURCES', {exact: true})).toBeVisible();
+  await expect(page.getByText('EXAMPLES FROM YOUR LIBRARY', {exact: true})).toBeVisible();
   await page.getByRole('button', {name: 'Pin as research note', exact: true}).click();
   await expect.poll(async()=>{
     const annotations = await (await page.request.get(`/api/projects/${project.project_id}/annotations`)).json();
@@ -39,7 +39,7 @@ test('local examples retain origins, pin notes, and search all translation versi
   await expect(page.locator('.reference-entry').filter({hasText:'Typography and editing fixture'}).first()).toContainText('Tibetan text.');
   await page.getByLabel('Query', {exact: true}).fill('[.*]');
   await page.getByRole('button', {name: 'Search', exact: true}).click();
-  await expect(page.getByText('No matching retained text.', {exact: true})).toBeVisible();
+  await expect(page.getByText('Nothing in your texts matches.', {exact: true})).toBeVisible();
   await page.getByLabel('Research mode').selectOption('corpus');
   const occurrences=new Set<string>();
   // Earlier tests add source texts: follow actual pagination, not a fixed page ceiling.
@@ -103,7 +103,7 @@ test('typing during suggestion acceptance is preserved and can be merged with sa
   await conflict.click();
   await expect(page.getByRole('dialog')).toContainText('Tibetan writing.');
   await page.getByRole('textbox', {name: 'Text to keep', exact: true}).fill('Merged human revision.');
-  await page.getByRole('button', {name: 'Save this text as a new draft', exact: true}).click();
+  await page.getByRole('button', {name: 'Keep this text as a new draft', exact: true}).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(target).toHaveText('Merged human revision.');
   await expect(conflict).toBeHidden();

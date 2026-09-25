@@ -1,4 +1,4 @@
-import {chooseProject, showNavigation} from './navigation_helpers';
+import {chooseProject, goToPassage} from './navigation_helpers';
 import {selectView} from './view_helpers';
 import {test, expect, type Page} from '@playwright/test';
 
@@ -19,14 +19,15 @@ const settle = (page: Page) => page.evaluate(async () => {await Promise.all(docu
 // Park the pointer on the chrome, away from every passage.
 const rest = async (page: Page) => { await page.mouse.move(700, 20); await page.waitForTimeout(250); };
 async function jump(page: Page, id: number) {
-  await showNavigation(page); await page.getByLabel('Go to passage', {exact: true}).fill(String(id)); await page.getByRole('button', {name: 'Go', exact: true}).click();
+  await goToPassage(page, id);
   await expect(row(page, id)).toBeVisible(); await rest(page);
 }
 const opacity = (page: Page, id: number) => row(page, id).locator('.row-actions').evaluate(node => Number(getComputedStyle(node).opacity));
 
 test('rows carry no tool line; tools float for the hovered, focused or active passage without moving the text', async ({page}) => {
-  await open(page); await jump(page, 7);
-  for (const id of [7, 8, 12, 18]) expect(await opacity(page, id)).toBe(0);
+  // ⌘P makes the passage it goes to active, so its tools float; the rest stay quiet.
+  await open(page); await jump(page, 7); await expect.poll(() => opacity(page, 7)).toBe(1);
+  for (const id of [8, 12, 18]) expect(await opacity(page, id)).toBe(0);
   // One-line list items and verse lines stay within 76 px at the default appearance (108 px before).
   for (const id of [8, 9, 10, 11, 12]) expect((await row(page, id).boundingBox())!.height).toBeLessThanOrEqual(76);
   const before = await row(page, 9).boundingBox(), text = await row(page, 9).locator('.target-text').boundingBox();
@@ -126,28 +127,35 @@ test('the counterpart of a selection is underlined, not filled, so the two never
   await expect.poll(() => page.evaluate(() => { const ranges = [...(CSS.highlights.get('kanava-aligned') ?? [])] as Range[]; return ranges.length > 0 && ranges.every(r => r.startContainer.parentElement?.closest('[data-side="source"]') !== null); })).toBe(true);
 });
 
-test('word boundaries are edited on the Tibetan line itself, with only Save and Discard', async ({page}) => {
+test('word boundaries are edited on the Tibetan line itself, and saved when you finish', async ({page}) => {
   await open(page);
   const pair = row(page, 9), source = pair.locator('[data-side="source"]'), original = await source.textContent();
   await pair.locator('.target-text').click(); await pair.getByRole('button', {name: 'Word boundaries', exact: true}).click();
   const editor = pair.locator('.word-boundary-editor'); await expect(editor).toBeVisible();
   await expect(source).toHaveAttribute('contenteditable', 'true'); await expect(source).toBeFocused();
   expect(await editor.textContent()).not.toContain(original!.slice(0, 3)); await expect(editor.locator('[lang=bo], .tibetan')).toHaveCount(0);
-  await expect(editor.getByRole('button')).toHaveText(['?', 'Discard', 'Save']);
-  const save = editor.getByRole('button', {name: 'Save word boundaries', exact: true}); await expect(save).toBeDisabled();
+  // No Save button: finishing saves, and Discard changes is the way out without saving (H2).
+  await expect(editor.getByRole('button')).toHaveText(['?', 'Discard changes', 'Done']);
   const words = () => source.locator('.source-word').count(), count = await words();
   await source.evaluate(node => { const text = node.querySelector('.source-word')!.firstChild!, range = document.createRange(); range.setStart(text, 1); range.collapse(true); getSelection()!.removeAllRanges(); getSelection()!.addRange(range); });
   await page.keyboard.press('Space'); await expect.poll(words).toBe(count + 1); await expect(source).toHaveText(original!);
   await page.keyboard.type('x'); await expect(source).toHaveText(original!);
   await page.keyboard.press('Backspace'); await expect.poll(words).toBe(count);
-  await page.keyboard.press('Space'); await expect(save).toBeEnabled();
-  await page.keyboard.press('Escape'); await expect(editor).toHaveCount(0); await expect(source).not.toHaveAttribute('contenteditable', 'true');
+  await page.keyboard.press('Space'); await expect.poll(words).toBe(count + 1);
+  // Esc finishes: the new grouping is saved once, and the translation's word links then need a look.
+  const saved = page.waitForResponse(response => response.url().endsWith('/segments/9/source-tokens') && response.request().method() === 'POST');
+  await page.keyboard.press('Escape'); expect((await saved).ok()).toBeTruthy();
+  await expect(editor).toHaveCount(0); await expect(source).not.toHaveAttribute('contenteditable', 'true');
   await expect(source.locator('.source-word')).toHaveCount(0); await expect(source).toHaveText(original!);
-  await pair.getByRole('button', {name: 'Word boundaries', exact: true}).click();
-  await expect(pair.locator('.boundary-status')).toHaveText('Recovered unsaved word boundaries.'); await expect.poll(words).toBe(count + 1);
-  await pair.getByRole('button', {name: 'Save word boundaries', exact: true}).click();
-  await expect(pair.locator('.word-boundary-editor')).toHaveCount(0); await expect(source).toHaveText(original!);
   await expect(pair.locator('.passage-state')).toHaveAttribute('data-shape', 'alignment');
+  // Saving opens the word links to look at; close them to reach the row again.
+  const inspector = page.locator('#passage-inspector'); await expect(inspector).toBeVisible();
+  await inspector.getByRole('button', {name: 'Close', exact: true}).click(); await expect(inspector).toBeHidden();
+  // Reopened, it starts from the saved grouping with nothing to recover, and Done without a change just closes.
+  await pair.locator('.target-text').click(); await pair.getByRole('button', {name: 'Word boundaries', exact: true}).click();
+  await expect(pair.locator('.boundary-status')).toHaveText(''); await expect.poll(words).toBe(count + 1);
+  await pair.getByRole('button', {name: 'Done with word boundaries', exact: true}).click();
+  await expect(pair.locator('.word-boundary-editor')).toHaveCount(0); await expect(source).toHaveText(original!);
 });
 
 test('the Reader names passage states as the editor does', async ({page}) => {
@@ -155,7 +163,7 @@ test('the Reader names passage states as the editor does', async ({page}) => {
   await expect(row(page, 2).locator('.passage-state')).toHaveAttribute('aria-label', 'Translated · awaiting review');
   await selectView(page, 'reader');
   await expect(page.locator('.reading-unit[data-segment="2"] .reading-review')).toHaveText('2 · Translated · awaiting review');
-  await showNavigation(page); await page.getByLabel('Go to passage', {exact: true}).fill('22'); await page.getByRole('button', {name: 'Go', exact: true}).click();
+  await goToPassage(page, 22);
   await expect(page.locator('.reading-unit[data-segment="22"] .reading-review')).toHaveText('22 · Awaiting translation');
 });
 

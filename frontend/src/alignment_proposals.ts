@@ -32,7 +32,7 @@ export function alignmentProposals(editionId:string,segmentId:number,actions:{pr
         const comparison=el('details');comparison.open=['pending','conflicted'].includes(proposal.state);comparison.append(el('summary','',result.response.reason),
           el('h4','','Before mapping'),mapping(proposal.previous_alignment,proposal),el('h4','','Suggested mapping'),mapping(result.response.alignment,proposal));card.append(comparison);
         for(const message of [...result.response.uncertainty,...result.diagnostics.map(d=>d.message)])card.append(el('p','finding',message));
-        if(proposal.state==='conflicted')card.append(el('p','finding','This proposal describes an earlier text, word grouping or policy. Request a new mapping to continue.'));
+        if(proposal.state==='conflicted')card.append(el('p','finding','These links were suggested for an earlier text, word grouping or glossary. Ask for new suggestions to continue.'));
         if(proposal.state==='pending')card.append(button('Accept mapping',async()=>{await actions.decide(proposal.request_id,'accept');await refresh();},'primary'));
         if(['pending','conflicted'].includes(proposal.state))card.append(button('Decline mapping',async()=>{await actions.decide(proposal.request_id,'decline');await refresh();},'quiet'));
       }else if(['queued','running','paused','blocked','failed','cancelled'].includes(proposal.state)){

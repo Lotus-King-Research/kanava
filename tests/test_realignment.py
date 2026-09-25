@@ -271,7 +271,7 @@ def test_policy_update_and_word_correction_require_fresh_proposals(library):
     item = request(s, eid)
     complete(s, item)
     s.policies.save('guidelines', PolicyInput(name='Updated style', scope='global', guidelines=Guidelines(style='New editorial guidance.')), 'policy-change')
-    with pytest.raises(KanavaError, match='policy changed'):
+    with pytest.raises(KanavaError, match='glossary changed'):
         decide(s, item['request_id'])
     fresh = request(s, eid)
     complete(s, fresh)

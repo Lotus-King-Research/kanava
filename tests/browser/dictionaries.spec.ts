@@ -26,7 +26,7 @@ test('dictionary import in the catalogue, Wylie lookup in Words, source preferen
   // The catalogue has no lookup: the one lookup surface is the Words tab of the passage inspector.
   await expect(page.getByLabel('Dictionary query', {exact: true})).toHaveCount(0);
   await page.keyboard.press('Escape'); await chooseProject(page, /Typography and editing fixture/);
-  await page.getByRole('textbox', {name: 'Translation passage 1', exact: true}).click(); await page.getByRole('button', {name: 'Research', exact: true}).click();
+  await page.getByRole('textbox', {name: 'Translation passage 1', exact: true}).click(); await page.keyboard.press('ControlOrMeta+Alt+r');
   const query = page.getByLabel('Dictionary query', {exact: true}); await query.fill('chos'); await query.press('Enter');
   await expect(page.locator('.dictionary-status')).toContainText('2 matching entries · query: ཆོས་');
   await expect(page.locator('.dictionary-entry')).toHaveCount(2);
@@ -52,7 +52,7 @@ test('Words answers a Tibetan selection from the dictionaries, beside the AI com
     const range=document.createRange();range.setStart(node.firstChild!,0);range.setEnd(node.firstChild!,4);
     const selection=getSelection()!;selection.removeAllRanges();selection.addRange(range);document.dispatchEvent(new Event('selectionchange'));
   });
-  await page.getByRole('button', {name: 'Research', exact: true}).click();
+  await page.keyboard.press('ControlOrMeta+Alt+r');
   await expect(page.getByLabel('Research mode')).toHaveValue('research');
   await expect(page.getByRole('button', {name: 'Lookup word', exact: true})).toBeVisible();
   await expect(page.getByLabel('Research mode').locator('option')).toHaveText(['AI research', 'Translation memory', 'Source corpus']);
@@ -71,7 +71,7 @@ test('an English selection looks up the Tibetan it is aligned with (#1)', async 
   expect((await page.request.post(`/api/editions/${eid}/segments/1/commit`, {headers, data: {operation_id: 'words-commit-' + eid, expected_sequence: draft.sequence, expected_parent_revision: state.head.revision, reason: 'Word-level fixture'}})).ok()).toBeTruthy();
   await page.reload(); const target = page.getByRole('textbox', {name: 'Translation passage 1', exact: true}); await target.click();
   await target.evaluate(node => { const range = document.createRange(); range.setStart(node.firstChild!, 0); range.setEnd(node.firstChild!, 7); getSelection()!.removeAllRanges(); getSelection()!.addRange(range); document.dispatchEvent(new Event('selectionchange')); });
-  await page.getByRole('button', {name: 'Research', exact: true}).click();
+  await page.keyboard.press('ControlOrMeta+Alt+r');
   await expect(page.locator('.words-counterpart-text')).toHaveText('བོད་');
   await expect(page.getByLabel('Dictionary query', {exact: true})).toHaveValue('བོད་');
   await expect(page.locator('.words-dictionary .dictionary-entry')).toContainText('Tibetan, the source language.');

@@ -68,12 +68,12 @@ export class PolicyDraftSession {
   get policy() {return this.journal.policy;}
   get pending() {return !this.closed && (!!this.journal.pendingSave || this.journal.generation !== this.journal.savedGeneration);}
   get status() {
-    if (this.journal.legacyApply) return 'Earlier policy save awaits confirmation · retry the revision save.';
-    if (this.error instanceof ApiError && this.error.code === 'REVISION_CONFLICT') return 'Conflict · your policy draft is retained. Compare with the saved policy.';
+    if (this.journal.legacyApply) return 'An earlier apply is unconfirmed · apply again to finish it.';
+    if (this.error instanceof ApiError && this.error.code === 'REVISION_CONFLICT') return 'Changed elsewhere · your changes are kept. Compare them with the saved version.';
     if (this.error instanceof ApiError && this.error.code === 'SCHEMA_INVALID' && this.journal.sequence) return 'Draft saved · complete required fields before applying.';
     if (this.error) return 'Draft save failed · retry before leaving this browser.';
-    if (this.pending) return 'Saving policy draft…';
-    return this.journal.sequence ? 'Draft saved in library · save a policy revision to apply it.' : 'Unsaved policy changes.';
+    if (this.pending) return 'Saving…';
+    return this.journal.sequence ? 'Changes saved · apply them to use them in translation.' : 'Changes not saved yet.';
   }
   private prepareBackground() {
     this.journal.background = true; this.backgroundPolicy = this.policy; this.backgroundKey = this.journal.key; this.backgroundHistory = this.journal.history;
@@ -165,7 +165,7 @@ export class PolicyDraftSession {
   async merge(preview: PolicyMergePreview, choices: Record<string, string>) {
     await this.flush();const saved = await api<PolicyDraft>(`/policy-drafts/${this.journal.draft_id}/merge`, 'POST', {client_id: clientId, expected_sequence: this.journal.sequence, preview_id: preview.preview_id, choices});
     const patches = mergedPolicyPatches(this.policy, saved.policy);const path = patches[0]?.path;const focus = path ? {path: path[0] === 'entries' && path.length === 2 ? [...path, 'headword'] : path} : undefined;
-    recordPolicy(this.journal.history ??= emptyPolicyHistory(), {label: 'Merge policy changes', patches, beforeFocus: focus, afterFocus: focus, at: Date.now()});
+    recordPolicy(this.journal.history ??= emptyPolicyHistory(), {label: 'Combine changes', patches, beforeFocus: focus, afterFocus: focus, at: Date.now()});
     this.journal.policy = saved.policy;this.journal.sequence = saved.sequence;this.journal.savedGeneration = this.journal.generation;delete this.journal.pendingApply;this.error = null;await this.persist();return saved.policy;
   }
   suspend() {this.closed = true;clearTimeout(this.timer);sessions.delete(this.journal.key);}

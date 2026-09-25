@@ -14,7 +14,7 @@ interface Results {entries: ProjectMatch[]; matching_documents: number; generati
 export async function projectSearch(projectId: string, navigate: (match: ProjectMatch) => Promise<void>, initial: {query?: string; scope?: string} = {}) {
   const modal = dialog('Search the whole project', true), query = input(initial.query ?? '', 'Exact Tibetan, translation or note text…');
   let scope = scopes.some(([value]) => value === initial.scope) ? initial.scope! : 'all';
-  const choice = chips('Project search scope', scopes, scope, value => { scope = value; void search().catch(() => {}); });
+  const choice = chips('Search in', scopes, scope, value => { scope = value; void search().catch(() => {}); });
   const results = el('div', 'project-search-results'), navigation = el('div', 'panel-actions'), status = el('p', 'muted'); let flight = 0, timer = 0;
   modal.classList.add('project-search'); query.type = 'search'; results.setAttribute('role', 'list'); status.setAttribute('role', 'status');
   const search = async (cursor?: Results['next'], generation?: number) => {
@@ -22,7 +22,7 @@ export async function projectSearch(projectId: string, navigate: (match: Project
     if (!query.value) { results.replaceChildren(); navigation.replaceChildren(); status.textContent = 'Type the exact text to find. Searches are literal and case-sensitive.'; return; }
     const params = new URLSearchParams({query: query.value, scope});
     if (cursor) {params.set('after_key', cursor.after_key); params.set('after_start', String(cursor.after_start)); params.set('generation', String(generation));}
-    status.textContent = 'Searching the retained project index…';
+    status.textContent = 'Searching…';
     try {
       const page = await api<Results>(`/projects/${projectId}/search?${params}`);
       if (ticket !== flight || !modal.isConnected) return;
@@ -36,7 +36,7 @@ export async function projectSearch(projectId: string, navigate: (match: Project
         excerpt.append(document.createTextNode(chars.slice(0, start).join('')), el('mark', '', chars.slice(start, end).join('')), document.createTextNode(chars.slice(end).join('')));
         card.append(excerpt); card.setAttribute('aria-label', `${match.kind} match at ${match.start}${match.segment_id ? ' in passage ' + match.segment_id : ''}`); item.append(card); results.append(item);
       }
-      if (!page.entries.length) results.append(el('p', 'muted project-search-empty', `No exact matches for “${query.value}”. Search is literal: check the spelling, the tsheg, or try another scope.`));
+      if (!page.entries.length) results.append(el('p', 'muted project-search-empty', `No exact matches for “${query.value}”. Search is literal: check the spelling and the tsheg, or search somewhere else.`));
       if (cursor) navigation.append(button('First search page', () => search(), 'quiet'));
       if (page.next) navigation.append(button('More search matches', () => search(page.next, page.generation), 'quiet'));
     } catch (error) {if (ticket === flight) status.textContent = error instanceof Error ? error.message : 'Search did not complete.'; throw error;}

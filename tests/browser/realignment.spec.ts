@@ -1,4 +1,4 @@
-import {chooseProject} from './navigation_helpers';
+import {chooseProject, menuCommand} from './navigation_helpers';
 import {test,expect,type Page} from '@playwright/test';
 const ctrl=process.platform==='darwin'?'Meta':'Control',headers={'X-Kanava-Client':'realignment-tests'};
 async function open(page:Page){const result=await page.request.post('/__test/alignment/project',{headers});expect(result.ok()).toBeTruthy();const project=await result.json();await page.goto('/');await chooseProject(page, new RegExp(project.project.title));await expect(page.getByRole('textbox',{name:'Translation passage 1',exact:true})).toBeVisible();return page.getByLabel('Translation edition',{exact:true}).inputValue();}
@@ -20,5 +20,5 @@ test('mapping completion keeps the active caret and pause, retry and cancellatio
 });
 
 test('manual revision acceptance queues a review visible in Processing',async({page})=>{
-  const eid=await open(page);await page.locator('[data-segment="1"]').hover();await page.locator('[data-segment="1"]').getByRole('button',{name:'Alignment',exact:true}).click();await page.getByRole('button',{name:'Save mapping',exact:true}).click();await expect(page.getByText('Revision accepted. Ready remains a separate review decision.',{exact:true})).toBeVisible();await page.getByRole('button',{name:'Processing',exact:true}).click();const review=page.locator('.run-card').filter({has:page.getByText('review · queued',{exact:true})});await expect(review).toBeVisible();await expect(review.getByRole('button',{name:'Pause',exact:true})).toBeVisible();const state=await(await page.request.get(`/api/editions/${eid}/segments/1`)).json();expect(state.head.revision).toBe(2);expect(state.ready).toBe(false);
+  const eid=await open(page);await page.locator('[data-segment="1"]').hover();await page.locator('[data-segment="1"]').getByRole('button',{name:'Alignment',exact:true}).click();await page.getByRole('button',{name:'Accept revision',exact:true}).click();await expect(page.getByText('Revision accepted. Ready remains a separate review decision.',{exact:true})).toBeVisible();await menuCommand(page, 'Processing history');const review=page.locator('.run-card[data-state="queued"]').filter({has:page.locator('.run-kind').getByText('Review',{exact:true})});await expect(review).toBeVisible();await expect(review.getByRole('button',{name:'Pause',exact:true})).toBeVisible();const state=await(await page.request.get(`/api/editions/${eid}/segments/1`)).json();expect(state.head.revision).toBe(2);expect(state.ready).toBe(false);
 });

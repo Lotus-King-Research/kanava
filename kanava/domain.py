@@ -55,7 +55,7 @@ class Workspace:
     def manifest(self, db, version_id: str) -> tuple[Manifest, str]:
         row = db.execute("SELECT record_id,artifact_ref FROM manifests WHERE text_version_id=?", (version_id,)).fetchone()
         if not row:
-            fail("MANIFEST_MISSING", "This source has not been segmented yet.", 409)
+            fail("MANIFEST_MISSING", "This text has not been divided into passages yet.", 409)
         manifest = self.repo.load(db, row[0], Manifest, "manifest")
         if self.repo.reference(db, row[0]) != row[1]:
             fail("HASH_MISMATCH", "Manifest projection differs from retained artifact.", 500)
@@ -76,7 +76,7 @@ class Workspace:
         if existing:
             if existing[0] == digest(json_bytes(manifest)):
                 return existing[0]
-            fail("BOUNDARY_FROZEN", "Accepted boundaries are immutable. Create a derived source edition.", 409)
+            fail("BOUNDARY_FROZEN", "Accepted passage boundaries cannot change. To change them, edit the Tibetan in a new source edition.", 409)
         record_id = identity("manifest_")
         ref = self.repo.record(db, record_id, "manifest", manifest)
         db.execute("INSERT INTO manifests VALUES(?,?,?,?)", (manifest.text_version_id, record_id, ref, len(manifest.segments)))

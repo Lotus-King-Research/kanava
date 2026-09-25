@@ -1,4 +1,4 @@
-import {chooseProject, showNavigation} from './navigation_helpers';
+import {chooseProject, goToPassage} from './navigation_helpers';
 import {test, expect, type Page} from '@playwright/test';
 import {writeFile} from 'node:fs/promises';
 import {cpus, platform, totalmem} from 'node:os';
@@ -6,7 +6,7 @@ const ctrl = process.platform === 'darwin' ? 'Meta' : 'Control';
 async function open(page: Page) {
   await page.request.post('/__test/appearance/project', {headers:{'X-Kanava-Client':'editor'}});
   await page.goto('/'); await chooseProject(page, /Appearance acceptance fixture/);
-  await showNavigation(page); await page.getByLabel('Go to passage').fill('1'); await page.getByRole('button',{name:'Go',exact:true}).click();
+  await goToPassage(page, 1);
   return page.getByRole('textbox',{name:'Translation passage 1',exact:true});
 }
 
@@ -49,7 +49,7 @@ test('failed saves recover exact rich text and are retried without inventing a c
   await page.route('**/segments/1/draft',route=>route.abort());
   await target.evaluate(node=>{const r=document.createRange();r.selectNodeContents(node);getSelection()!.removeAllRanges();getSelection()!.addRange(r);});
   await page.getByRole('button',{name:'Bold',exact:true}).click();
-  await expect(page.locator('[data-segment="1"] .save-status')).toContainText('Save failed');
+  await expect(page.locator('[data-segment="1"] .save-status')).toContainText('Not saved');
   page.on('dialog',dialog=>dialog.accept()); await page.reload();
   await page.locator('[data-segment="1"]').getByRole('button',{name:'Review recovered local draft'}).click();
   await page.unroute('**/segments/1/draft');
@@ -60,7 +60,7 @@ test('failed saves recover exact rich text and are retried without inventing a c
 test('20,000-passage editor keeps typing mounted, recycles idle rows and retains late-passage drafts', async ({page}) => {
   test.setTimeout(120000);const fixture=await(await page.request.post('/__test/reader/scale',{headers:{'X-Kanava-Client':'editor-scale'},timeout:60000})).json();
   await page.goto('/');await chooseProject(page, /Long reading acceptance fixture/);
-  const before=performance.now();await showNavigation(page); await page.getByLabel('Go to passage').fill('19500');await page.getByRole('button',{name:'Go',exact:true}).click();
+  const before=performance.now();await goToPassage(page, 19500);
   const target=page.getByRole('textbox',{name:'Translation passage 19500',exact:true});await expect(target).toBeVisible();const navigation=performance.now()-before;
   await expect.poll(()=>page.locator('[data-segment="19500"] .source-text').evaluate(node=>{const range=document.createRange();range.setStart(node.firstChild!,0);range.collapse(true);return range.getBoundingClientRect().top-Math.max(document.querySelector('.text-scroll')!.getBoundingClientRect().top,document.querySelector('.text-scroll .reading-toolbar')?.getBoundingClientRect().bottom??0);})).toBeGreaterThanOrEqual(-1);
   await target.fill('A draft at passage 19500.');await expect(page.locator('[data-segment="19500"] .save-status')).toHaveAttribute('data-activity','saved');
@@ -68,10 +68,10 @@ test('20,000-passage editor keeps typing mounted, recycles idle rows and retains
   await page.locator('.text-scroll').evaluate(node=>{node.scrollTop+=6000;});
   await expect(target).toHaveAttribute('data-retained','original-node');await expect(target).toBeFocused();
   await page.keyboard.type(' Kept.');await expect(target).toContainText('Kept.');
-  await showNavigation(page); await page.getByLabel('Go to passage').fill('1');await page.getByRole('button',{name:'Go',exact:true}).click();
+  await goToPassage(page, 1);
   await page.getByRole('textbox',{name:'Translation passage 1',exact:true}).click();
   await expect(target).toHaveCount(0);expect(await page.locator('.editing-unit').count()).toBeLessThan(120);
-  await showNavigation(page); await page.getByLabel('Go to passage').fill('19500');await page.getByRole('button',{name:'Go',exact:true}).click();await expect(target).toHaveText('A draft at passage 19500. Kept.');
+  await goToPassage(page, 19500);await expect(target).toHaveText('A draft at passage 19500. Kept.');
   await target.press(`${ctrl}+z`);await expect(target).toHaveText('A draft at passage 19500.');
   await page.screenshot({path:'test-results/editor-scale.png'});
   await writeFile('test-results/editor-scale.json',JSON.stringify({fixture:fixture.scale,machine:{cpu:cpus()[0].model,platform:platform(),memory_gb:totalmem()/1024**3},warm_passage_navigation_ms:navigation,mounted_rows:await page.locator('.editing-unit').count()},null,2)+'\n');expect(navigation).toBeLessThan(1000);
@@ -117,7 +117,7 @@ test('undoing accepted alignment retains its immutable revision and clears Ready
   await row.hover();await row.getByRole('button',{name:'Alignment',exact:true}).click();
   await expect(page.locator('.token-bank')).toHaveCount(2);
   for(const token of await page.locator('.token-bank .token').all())await token.click();
-  await page.getByRole('button',{name:'Link selected tokens',exact:true}).click();await page.getByRole('button',{name:'Save mapping',exact:true}).click();
+  await page.getByRole('button',{name:'Link selected words',exact:true}).click();await page.getByRole('button',{name:'Accept revision',exact:true}).click();
   await expect(page.getByText('Revision accepted. Ready remains a separate review decision.',{exact:true})).toBeVisible();
   await row.hover();await row.getByRole('button',{name:'Mark Ready',exact:true}).click();await expect(row.locator('.save-status')).toHaveAttribute('data-stage','ready');
   const edition=await page.getByLabel('Translation edition',{exact:true}).inputValue();const accepted=await(await page.request.get(`/api/editions/${edition}/segments/3`)).json();expect(accepted.ready).toBe(true);
@@ -137,16 +137,16 @@ test('two browser windows retain both drafts through an explicit rich-text confl
     await expect.poll(()=>attempted).toBe(true);
     await remote.fill('Saved in the other window.');await expect(other.locator('[data-segment="4"] .save-status')).toHaveAttribute('data-activity','saved');
   } finally { release(); }
-  await expect(page.locator('[data-segment="4"] .save-status')).toContainText('Save conflict');
+  await expect(page.locator('[data-segment="4"] .save-status')).toContainText('Changed elsewhere');
   await page.locator('[data-segment="4"]').getByRole('button',{name:'Resolve save conflict',exact:true}).click();const modal=page.getByRole('dialog');
   await expect(modal).toContainText('Saved in the other window.');await expect(modal.getByRole('textbox',{name:'Text to keep'}).locator('i,em')).toHaveText('My Tibetan ཆོས་ edit.');
-  await modal.getByRole('button',{name:'Save this text as a new draft',exact:true}).click();await expect(modal).toHaveCount(0);await expect(local.locator('i,em')).toHaveText('My Tibetan ཆོས་ edit.');
+  await modal.getByRole('button',{name:'Keep this text as a new draft',exact:true}).click();await expect(modal).toHaveCount(0);await expect(local.locator('i,em')).toHaveText('My Tibetan ཆོས་ edit.');
   await page.reload();await expect(local.locator('i,em')).toHaveText('My Tibetan ཆོས་ edit.');await expect(remote).toHaveText('Saved in the other window.');await other.close();
 });
 
 test('the first saved edit keeps undo when an idle tokenized passage is recycled', async ({page}) => {
   // A short window, so passage 5 leaves the virtual window whatever the rows' width.
   await page.setViewportSize({width: 1920, height: 600}); await open(page);const first=page.getByRole('textbox',{name:'Translation passage 5',exact:true});await first.fill('First translation.');await expect(page.locator('[data-segment="5"] .save-status')).toHaveAttribute('data-activity','saved');
-  await showNavigation(page); await page.getByLabel('Go to passage').fill('30');await page.getByRole('button',{name:'Go',exact:true}).click();await page.getByRole('textbox',{name:'Translation passage 30',exact:true}).click();await expect(first).toHaveCount(0);
-  await showNavigation(page); await page.getByLabel('Go to passage').fill('5');await page.getByRole('button',{name:'Go',exact:true}).click();await expect(first).toHaveText('First translation.');await first.press(`${ctrl}+z`);await expect(first).toBeEmpty();
+  await goToPassage(page, 30);await page.getByRole('textbox',{name:'Translation passage 30',exact:true}).click();await expect(first).toHaveCount(0);
+  await goToPassage(page, 5);await expect(first).toHaveText('First translation.');await first.press(`${ctrl}+z`);await expect(first).toBeEmpty();
 });

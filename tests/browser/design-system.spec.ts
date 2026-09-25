@@ -68,27 +68,28 @@ async function audit(page:Page,screen:string,seen:Map<string,number[]>){
 
 test('views, panes and popovers use one type scale and the 4 px grid',async({page})=>{
   test.setTimeout(120000);const seen=new Map<string,number[]>();
-  await page.goto('/');await expect(page.getByRole('searchbox',{name:'Search projects',exact:true})).toBeVisible();await audit(page,'library',seen);
+  await page.goto('/');await expect(page.getByRole('searchbox',{name:'Search texts',exact:true})).toBeVisible();await audit(page,'library',seen);
   await open(page);await audit(page,'editor',seen);
   const row=page.locator('.pair-row[data-segment="1"]');
   await tab(page,'words',async()=>{await row.hover();await row.locator('.alignment-action').click();});await audit(page,'words',seen);
   for(const name of ['Review','Notes','History']){await tab(page,name.toLowerCase(),()=>page.getByRole('tab',{name:new RegExp('^'+name)}).click());if(name==='History')await expect(page.locator('.version-entry').first()).toBeVisible();await audit(page,name,seen);}
   await page.locator('#passage-inspector').getByRole('button',{name:'Close',exact:true}).click();await settle(page);
-  await tab(page,'words',()=>page.getByRole('button',{name:'Research',exact:true}).click());await expect(page.getByRole('button',{name:'Lookup word',exact:true})).toBeVisible();await audit(page,'research',seen);
-  for(const name of ['Glossary','Guidelines']){await view(page,name.toLowerCase(),()=>page.locator('.app-bar').getByRole('button',{name,exact:true}).click());await audit(page,name,seen);await page.keyboard.press('Escape');await settle(page);}
-  for(const name of ['Appearance','Processing']){await dialogOf(page,()=>page.locator('.app-bar').getByRole('button',{name,exact:true}).click());await audit(page,name,seen);await dismiss(page);}
-  await dialogOf(page,()=>page.getByRole('button',{name:'Notes',exact:true}).click());await audit(page,'project notes',seen);await dismiss(page);
+  await tab(page,'words',()=>page.keyboard.press('ControlOrMeta+Alt+r'));await expect(page.getByRole('button',{name:'Lookup word',exact:true})).toBeVisible();await audit(page,'research',seen);
+  for(const name of ['Glossary','Guidelines']){await view(page,name.toLowerCase(),()=>menuCommand(page,name));await audit(page,name,seen);await page.keyboard.press('Escape');await settle(page);}
+  for(const name of ['Appearance','Processing history']){await dialogOf(page,()=>menuCommand(page,name));await audit(page,name,seen);await dismiss(page);}
+  await dialogOf(page,()=>menuCommand(page, 'Notes'));await audit(page,'project notes',seen);await dismiss(page);
   for(const name of ['Dictionaries','Backups']){await dialogOf(page,()=>menuCommand(page,name));await audit(page,name,seen);await dismiss(page);}
   await page.getByRole('button',{name:'Application menu',exact:true}).click();await expect(page.getByRole('menu',{name:'Application menu',exact:true})).toBeVisible();await settle(page);await audit(page,'menu',seen);await page.keyboard.press('Escape');
-  await page.getByRole('button',{name:'Navigate passages',exact:true}).click();await expect(page.getByRole('dialog',{name:'Passage navigation',exact:true})).toBeVisible();await settle(page);await audit(page,'navigation',seen);await page.keyboard.press('Escape');
-  await page.getByRole('button',{name:'Reader',exact:true}).click();await expect(page.locator('.reading-unit').first()).toBeVisible();await settle(page);await audit(page,'reader',seen);
+  await expect(page.getByRole('complementary',{name:'Outline',exact:true})).toBeVisible();await settle(page);await audit(page,'rail',seen);
+  await page.getByRole('button',{name:'Read',exact:true}).click();await expect(page.locator('.reading-unit').first()).toBeVisible();await settle(page);await audit(page,'reader',seen);
   expect(new Set([...seen.values()].flat()).size).toBeLessThanOrEqual(6);
 });
 
 test('dialogs use one type scale and the 4 px grid',async({page})=>{
   test.setTimeout(120000);const seen=new Map<string,number[]>();await open(page);
-  for(const name of ['Library','Manage','Workspace','New translation','Publish'])
-    {await dialogOf(page,()=>page.getByRole('button',{name,exact:true}).first().click());await audit(page,name,seen);await dismiss(page);}
+  // The Library from the bar's title, the Publish mode, and the rest from the menu.
+  for(const [name,show] of [['Library',()=>page.locator('.bar-title').click()],['Projects and editions',()=>menuCommand(page,'Projects and editions')],['Workspace',()=>menuCommand(page,'Workspace')],['New translation',()=>menuCommand(page,'New translation')],['Publish',()=>page.getByRole('button',{name:'Publish',exact:true}).click()]] as const)
+    {await dialogOf(page,show);await audit(page,name,seen);await dismiss(page);}
   // Everything else is in the command palette, which is itself a dialog, as is the switcher.
   const command=async(name:string)=>{await page.keyboard.press('ControlOrMeta+k');await page.keyboard.type(name);await expect(page.getByRole('dialog',{name:'Command palette'}).getByRole('option').first()).toContainText(name);await page.keyboard.press('Enter');};
   for(const name of ['Search entire project','Add edition','Source editions'])
@@ -99,8 +100,8 @@ test('dialogs use one type scale and the 4 px grid',async({page})=>{
   expect(new Set([...seen.values()].flat()).size).toBeLessThanOrEqual(6);
 });
 
-test('the bar, toolbar and the inspector header share one chrome height, so their rules meet',async({page})=>{
-  // Beside the text (the suite's 1920 px window) the inspector runs the full height, so its header meets the toolbar.
+test('the bar and the inspector header share one chrome height, so their rules line up',async({page})=>{
+  // Beside the text (the suite's 1920 px window) the inspector runs the full height under the bar.
   await open(page);
   await tab(page,'history',async()=>{await page.locator('.pair-row[data-segment="1"]').hover();await page.locator('.pair-row[data-segment="1"] .version-action').click();});await expect(page.locator('.version-entry').first()).toBeVisible();
   await expect(page.locator('.workbench-body')).toHaveAttribute('data-pane','beside');
@@ -119,18 +120,19 @@ test('the bar, toolbar and the inspector header share one chrome height, so thei
   });
   const ys=[...new Set(rules.found.map(rule=>rule.y))].sort((a,b)=>a-b);
   expect(ys,JSON.stringify(rules.found)).toEqual([rules.chrome,rules.chrome*2]);
-  for(const name of ['app-bar','workspace-header','pane-header inspector-header'])expect(rules.found.some(rule=>rule.name===name),name).toBe(true);
+  for(const name of ['app-bar','pane-header inspector-header'])expect(rules.found.some(rule=>rule.name===name),name).toBe(true);
   expect(rules.chrome).toBe(48);
 });
 
 test('density and interface text size reach every control at their extremes',async({page})=>{
   await open(page);await tab(page,'notes',async()=>{await page.locator('.pair-row[data-segment="1"]').hover();await page.locator('.pair-row[data-segment="1"] .annotation-action').click();});
-  const measure=()=>page.evaluate(()=>[...document.querySelectorAll<HTMLElement>('button,input,select,textarea,summary')].filter(node=>{const box=node.getBoundingClientRect();return box.width>0&&box.height>0&&!node.closest('[hidden],.tibetan,[lang=bo]');}).map(node=>{
+  const measure=()=>page.evaluate(()=>[...document.querySelectorAll<HTMLElement>('button,input,select,textarea,summary')].filter(node=>{const box=node.getBoundingClientRect();return box.width>0&&box.height>0&&!node.closest('[hidden],.tibetan,[lang=bo],.outline-rail');}).map(node=>{
     const style=getComputedStyle(node),box=node.getBoundingClientRect();
     return {name:node.getAttribute('aria-label')||node.textContent?.trim().slice(0,24)||node.className,font:style.fontSize,
       box:[style.padding,style.margin,style.gap,Math.round(box.left),Math.round(box.top),Math.round(box.width),Math.round(box.height)].join('|')};
   }));
   const set=async(name:string,value:string)=>{await page.evaluate(([n,v])=>document.documentElement.style.setProperty(n,v),[name,value]);await page.evaluate(()=>new Promise(requestAnimationFrame));await settle(page);};
+  // The outline rail is left out: at the extremes the text's measure changes, and the rail rightly becomes a strip.
   const initial=await measure();expect(initial.length).toBeGreaterThan(40);
   for(const [name,extreme,key] of [['--density','1.5','box'],['--density','0.8','box'],['--ui-size','18px','font'],['--ui-size','12px','font']] as const){
     const original=await page.evaluate(n=>document.documentElement.style.getPropertyValue(n),name);
@@ -144,9 +146,9 @@ test('density and interface text size reach every control at their extremes',asy
 test('focus rings sit on a field’s own border and one step outside buttons',async({page})=>{
   await open(page);await page.keyboard.press('ControlOrMeta+f');const search=page.getByRole('searchbox',{name:'Find in text',exact:true});await expect(search).toBeFocused();
   await expect(search).toHaveCSS('outline-offset','-1px');await expect(search).toHaveCSS('outline-style','solid');
-  // Back from the find bar to the toolbar's last button, and forward to a chip.
+  // Back from the find bar to the outline rail's last button, and forward to a chip.
   await page.keyboard.press('Shift+Tab');
-  const focused=page.locator(':focus');await expect(focused).toHaveAttribute('aria-label','Navigate passages');await expect(focused).toHaveCSS('outline-offset','2px');
+  const focused=page.locator(':focus');await expect(focused).toHaveAttribute('aria-label','Next unresolved');await expect(focused).toHaveCSS('outline-offset','2px');
   await page.keyboard.press('Tab');await page.keyboard.press('Tab');await expect(focused).toHaveAttribute('role','radio');await expect(focused).toHaveCSS('outline-offset','2px');
 });
 
@@ -157,7 +159,7 @@ test('the pane kit gives the inspector and full-screen views one header, section
   const versions=page.locator('.version-inspector');await expect(versions.locator('.pane-section-label').first()).toHaveText('Saved versions');await expect(versions.locator('.pane-section.version-entry').first()).toBeVisible();
   const time=versions.locator('.version-entry time').first();await expect(time).toHaveText(/^\d{1,2}:\d{2}( [AP]M)?$/);await expect(time).toHaveAttribute('title',/\d{4}/);await expect(time).toHaveAttribute('datetime',/T.*Z$/);
   await expect(inspector.locator('.pane-header')).toHaveCSS('height','48px');
-  await view(page,'glossary',()=>page.locator('.app-bar').getByRole('button',{name:'Glossary',exact:true}).click());
+  await view(page,'glossary',()=>menuCommand(page, 'Glossary'));
   await expect(page.locator('.fullscreen-view .pane-header .pane-title')).toHaveText('Glossary');await expect(page.locator('.fullscreen-view .pane-header')).toHaveCSS('height','48px');
   await expect(page.locator('.glossary-pane .pane-section-label').first()).toHaveCSS('text-transform','uppercase');
   await expect(page.locator('.glossary-pane .disclosure-toggle').first()).toBeVisible();
@@ -166,10 +168,10 @@ test('the pane kit gives the inspector and full-screen views one header, section
 test('script and stylesheet motion share the tokens, and reduced motion zeroes both',async({page})=>{
   await open(page);
   const pane=page.evaluate(()=>new Promise<number>(resolve=>{const look=()=>{const found=document.getAnimations().find(a=>((a.effect as KeyframeEffect).target as HTMLElement|null)?.id==='passage-inspector');if(found)resolve(Number(found.effect!.getTiming().duration));else requestAnimationFrame(look);};look();}));
-  await page.getByRole('button',{name:'Research',exact:true}).click();expect(await pane).toBe(240);
-  await expect(page.getByRole('button',{name:'Library',exact:true})).toHaveCSS('transition-duration',/^(0\.12s, ){3}0\.12s$/);
+  await page.keyboard.press('ControlOrMeta+Alt+r');expect(await pane).toBe(240);
+  await expect(page.locator('.bar-title')).toHaveCSS('transition-duration',/^(0\.12s, ){3}0\.12s$/);
   await page.emulateMedia({reducedMotion:'reduce'});
-  await expect(page.getByRole('button',{name:'Library',exact:true})).toHaveCSS('transition-duration',/^(0s, ){3}0s$/);
+  await expect(page.locator('.bar-title')).toHaveCSS('transition-duration',/^(0s, ){3}0s$/);
   expect(await page.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--motion-slow').trim())).toMatch(/^0m?s$/);
 });
 

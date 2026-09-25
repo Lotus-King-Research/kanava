@@ -12,7 +12,7 @@ export const stageLabels: Record<Stage, string> = {untranslated: 'Awaiting trans
 export const stageOf = (ready: boolean, draft: boolean, translated: boolean): Stage => ready ? 'ready' : draft ? 'draft' : translated ? 'translated' : 'untranslated';
 // The passage filter uses the same names: a stage, or a flag that cuts across stages.
 export const passageFilters = [['all', 'All passages'], ['untranslated', stageLabels.untranslated], ['draft', 'Drafts'], ['alignment', 'Alignment needs attention'], ['ai_findings', 'AI findings'], ['policy_updates', 'Glossary / guideline updates'], ['not_ready', 'Not Ready'], ['ready', stageLabels.ready]] as const;
-const activities: Partial<Record<Activity, string>> = {saving: 'Saving…', failed: 'Save failed · local copy retained', conflict: 'Save conflict · local copy retained', incoming: 'Incoming edit · local copy retained'};
+const activities: Partial<Record<Activity, string>> = {saving: 'Saving…', failed: 'Not saved · kept in this browser', conflict: 'Changed elsewhere · your text is kept here', incoming: 'A newer edit arrived · your text is kept here'};
 
 // 12 × 12 shapes: hollow, half and solid circles, a check, a dotted ring, a diamond and a note.
 const ring = '<circle cx="6" cy="6" r="4.25" fill="none" stroke="currentColor" stroke-width="1.5"/>';

@@ -1,0 +1,121 @@
+"""The bar's status and the Library desk: processing, per-edition progress, titles and last change."""
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+from kanava import desk
+from kanava.api import Services, create_app
+from kanava.contracts import DraftSave, ReadingPositionSave, ReadyInput
+from kanava.errors import KanavaError
+from scripts.serve_test import rhythm, seed
+
+
+@pytest.fixture
+def library(tmp_path):
+    services = Services(tmp_path / 'library')
+    return services, seed(services)
+
+
+def edition(summary, purpose):
+    return next(item for item in summary['editions'] if item['purpose'] == purpose)
+
+
+def test_status_reports_progress_per_edition_and_the_waiting_pipeline(library):
+    s, project = library
+    pid = project['project']['project_id']
+    summary = desk.status(s, pid)
+    assert [item['purpose'] for item in summary['editions']] == ['readable', 'close']
+    readable = edition(summary, 'readable')
+    assert (readable['total'], readable['accepted'], readable['ready']) == (4, 4, 0)
+    assert readable['last_edited_at']
+    # The seeded project's pipeline job waits for a worker, and no worker runs here.
+    assert summary['processing']['state'] == 'queued'
+    assert summary['processing']['counts']['queued'] == 1
+    assert summary['processing']['worker_running'] is False
+    assert summary['english_title'] is None
+
+
+def test_ready_counts_follow_the_current_accepted_version(library):
+    s, project = library
+    pid = project['project']['project_id']
+    eid = edition(desk.status(s, pid), 'readable')['translation_edition_id']
+    s.editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'desk-ready-1')
+    s.editor.ready(eid, 2, ReadyInput(revision=1, acknowledge_findings=True), 'desk-ready-2')
+    assert edition(desk.status(s, pid), 'readable')['ready'] == 2
+    # Changing the text withdraws Ready from that passage.
+    s.editor.save(eid, 1, DraftSave(operation_id='desk-edit', client_id='desk-test', expected_sequence=0,
+                                    expected_parent_revision=1, text='A changed translation.'))
+    after = edition(desk.status(s, pid), 'readable')
+    assert after['ready'] == 1
+    assert after['last_edited_at'] >= edition(desk.status(s, pid), 'close')['last_edited_at']
+
+
+def test_the_english_title_is_the_readable_editions_first_heading(tmp_path):
+    s = Services(tmp_path / 'library')
+    project = rhythm(s)
+    summary = desk.status(s, project['project']['project_id'])
+    assert summary['english_title'] == 'A Bank of Clouds in the Sky'
+    assert all(item['title'] == 'A Bank of Clouds in the Sky' for item in summary['editions'])
+
+
+def test_blocked_work_is_reported_and_resumed_together(library):
+    s, project = library
+    pid = project['project']['project_id']
+    error = json.dumps({'code': 'RATE_LIMITED', 'message': 'Codex reported a usage or rate limit.', 'path': 'run', 'severity': 'error'})
+    with s.workspace.repo.transaction() as db:
+        db.execute("UPDATE jobs SET state='blocked',error=? WHERE project_id=? AND kind='pipeline'", (error, pid))
+    blocked = desk.status(s, pid)['processing']
+    assert blocked['state'] == 'blocked'
+    assert blocked['active']['error']['code'] == 'RATE_LIMITED'
+    assert [item['error']['code'] for item in blocked['attention']] == ['RATE_LIMITED']
+    assert desk.resume(s, pid) == {'resumed': 1}
+    resumed = desk.status(s, pid)['processing']
+    assert resumed['state'] == 'queued' and resumed['attention'] == []
+    assert desk.resume(s, pid) == {'resumed': 0}
+
+
+def test_desk_summarises_a_page_of_texts_and_skips_unknown_ones(library):
+    s, project = library
+    other = rhythm(s)
+    ids = [project['project']['project_id'], 'project_missing', other['project']['project_id']]
+    result = desk.desk(s, ids)['projects']
+    assert set(result) == {ids[0], ids[2]}
+    assert result[ids[2]]['english_title'] == 'A Bank of Clouds in the Sky'
+    assert edition(result[ids[2]], 'readable')['total'] == 22
+    with pytest.raises(KanavaError):
+        desk.desk(s, [f'project_{i}' for i in range(101)])
+
+
+def test_place_is_the_edition_view_and_passage_last_used(library):
+    s, project = library
+    pid = project['project']['project_id']
+    # Nothing recorded yet: the readable edition, in the editor, with no passage.
+    place = desk.place(s, pid)['place']
+    readable = edition(desk.status(s, pid), 'readable')
+    assert place == {'translation_edition_id': readable['translation_edition_id'], 'view': 'editor', 'segment_id': None}
+    close = edition(desk.status(s, pid), 'close')
+    with s.workspace.repo.transaction() as db:
+        s.workspace.repo.save_setting(db, pid, 'workspace', {'view': 'reader', 'editionId': close['translation_edition_id']}, 0)
+    position = {'text_version_id': close['text_version_id'], 'segment_id': 3, 'side': 'target', 'offset': 0, 'inset': 0, 'layout': 'target_source'}
+    s.reading.save_position(close['translation_edition_id'], ReadingPositionSave(position=position, expected_version=0))
+    assert desk.place(s, pid)['place'] == {'translation_edition_id': close['translation_edition_id'], 'view': 'reader', 'segment_id': 3}
+    # A position in the other view is not where the reader was.
+    with s.workspace.repo.transaction() as db:
+        s.workspace.repo.save_setting(db, pid, 'workspace', {'view': 'editor', 'editionId': close['translation_edition_id']}, 1)
+    assert desk.place(s, pid)['place']['segment_id'] is None
+    with pytest.raises(KanavaError):
+        desk.place(s, 'project_missing')
+
+
+def test_desk_routes(tmp_path):
+    app = create_app(tmp_path / 'library', enable_workers=False)
+    project = seed(app.state.services)
+    pid = project['project']['project_id']
+    with TestClient(app, base_url='http://127.0.0.1') as client:
+        headers = {'X-Kanava-Client': 'desk-test'}
+        assert client.get(f'/api/projects/{pid}/status', headers=headers).json()['processing']['state'] == 'queued'
+        assert set(client.get(f'/api/library/desk?ids={pid}', headers=headers).json()['projects']) == {pid}
+        assert client.post(f'/api/projects/{pid}/processing/resume', headers={**headers, 'X-Operation-Id': 'desk-resume'}).json() == {'resumed': 0}
+        assert client.get('/api/projects/project_missing/status', headers=headers).status_code == 404
+        assert client.get(f'/api/projects/{pid}/place', headers=headers).json()['place']['view'] == 'editor'

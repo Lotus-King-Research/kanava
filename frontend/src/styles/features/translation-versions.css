@@ -12,7 +12,8 @@
   .version-activity { margin: 0 0 var(--space-3); color: var(--muted); font-size: var(--text-sm); }
   .version-text { margin: var(--space-3) 0; font-family: var(--target-family), var(--bo-family), serif; font-size: var(--text-lg); line-height: var(--leading-prose); white-space: pre-wrap; overflow-wrap: anywhere; }
   .version-empty { color: var(--muted); }
-  .version-hash { display: flex; align-items: flex-start; gap: var(--space-2); min-width: 0; margin-top: var(--space-3); }
+  .version-details { margin-top: var(--space-2); }
+  .version-hash { display: flex; align-items: flex-start; gap: var(--space-2); min-width: 0; margin-top: var(--space-1); }
   .version-hash-text { flex: 1; min-width: 0; }
   .version-hash-label { display: block; margin-bottom: var(--space-1); color: var(--muted); font-size: var(--text-xs); letter-spacing: var(--tracking-label); text-transform: uppercase; }
   .version-hash code { display: block; color: var(--muted); font-size: var(--text-xs); line-height: var(--leading-prose); font-variant-ligatures: none; overflow-wrap: anywhere; user-select: all; }

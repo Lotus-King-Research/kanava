@@ -173,16 +173,17 @@ export class Appearance {
   }
   private previewApply() { if (this.preview) this.css(this.preview, this.resolved(this.editing).values); }
   private presetDialog(mode: 'create' | 'rename' | 'duplicate' | 'update', preset?: Preset) {
-    const modal = dialog(mode === 'rename' ? 'Rename appearance preset' : mode === 'update' ? 'Update appearance preset' : 'Save appearance preset');
+    const modal = dialog(mode === 'rename' ? 'Rename appearance preset' : mode === 'update' ? 'Update appearance preset' : mode === 'duplicate' ? 'Duplicate appearance preset' : 'New appearance preset');
+    const verb = {create: 'Create preset', duplicate: 'Create copy', rename: 'Rename preset', update: 'Update preset'}[mode];
     const name = input(preset ? preset.name + (mode === 'duplicate' ? ' copy' : '') : '');
     const scope = select([{label: 'All projects', value: 'global'}, ...(this.context.project_id ? [{label: 'This project', value: 'project'}] : [])], preset?.project_id || !preset && this.editing !== 'global' ? 'project' : 'global');
     const purpose = select(['all', 'editor', 'reader', 'publication'].map(value => ({value, label: value === 'all' ? 'All views' : names[value as Layer]})), preset?.purpose ?? (['editor', 'reader', 'publication'].includes(this.editing) ? this.editing : 'all'));
     if (mode === 'rename' || mode === 'update') scope.disabled = true;
-    modal.append(field('Preset name', name), field('Available in', scope), field('Purpose', purpose), button('Save preset', async () => {
+    modal.append(field('Preset name', name), field('Available in', scope), field('Purpose', purpose), button(verb, async () => {
       await this.save(); const update = mode === 'rename' || mode === 'update';
       const data = mode === 'rename' || mode === 'duplicate' ? preset!.preferences : {schema_version: 1, values: this.resolved(this.editing).values, retired_values: this.saved.retired_values};
       const saved = await api<Preset>('/appearance/presets' + (update ? '/' + preset!.preset_id : ''), update ? 'PUT' : 'POST', {name: name.value, project_id: scope.value === 'project' ? this.context.project_id : null, purpose: purpose.value, expected_version: update ? preset!.entity_version : 0, data});
-      this.context.presets = this.context.presets.filter(p => p.preset_id !== saved.preset_id).concat(saved); this.selectedPreset = saved.preset_id; modal.close(); if (this.panelNode) this.panel(this.panelNode); notify('Appearance preset saved.');
+      this.context.presets = this.context.presets.filter(p => p.preset_id !== saved.preset_id).concat(saved); this.selectedPreset = saved.preset_id; modal.close(); if (this.panelNode) this.panel(this.panelNode); notify({create: 'Preset created.', duplicate: 'Copy created.', rename: 'Preset renamed.', update: 'Preset updated.'}[mode]);
     }, 'primary')); name.focus();
   }
   panel(container: HTMLElement, sample?: Sample) {
@@ -215,7 +216,7 @@ export class Appearance {
       const link = el('a'); link.href = url; link.download = 'kanava-preset.json'; link.click(); setTimeout(() => URL.revokeObjectURL(url),1000);
     }, 'quiet'), button('Import preset', () => presetUpload.click(), 'quiet'), presetUpload);
     presetBox.append(field('Saved preset', menu), presetActions); container.append(presetBox);
-    const controls = el('div', 'panel-actions'); controls.append(button('Refresh saved appearance', () => this.setContext(this.context.project_id, this.context.view), 'quiet'), button('Reset all', async () => { this.replace({}); await this.save(); this.panel(container); }, 'quiet'), button('Export', () => {
+    const controls = el('div', 'panel-actions'); controls.append(button('Reset all', async () => { this.replace({}); await this.save(); this.panel(container); }, 'quiet'), button('Export', () => {
       const url = URL.createObjectURL(new Blob([JSON.stringify({...this.saved, schema_version: 1, values: this.values}, null, 2)], {type: 'application/json'})); const link = el('a'); link.href = url; link.download = `kanava-appearance-${this.editing}.json`; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
     }, 'quiet'));
     const upload = el('input'); upload.type = 'file'; upload.accept = '.json'; upload.hidden = true;

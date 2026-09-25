@@ -1,5 +1,5 @@
 import {test,expect,type Page} from '@playwright/test';
-import {chooseProject} from './navigation_helpers';
+import {chooseProject, menuCommand} from './navigation_helpers';
 const headers={'X-Kanava-Client':'pair-context-qc'};
 async function setup(page:Page){const project=await(await page.request.post('/__test/alignment/project',{headers})).json();await page.goto('/');await chooseProject(page,new RegExp(project.project.title));return project;}
 const row=(page:Page,id=1)=>page.locator(`.pair-row[data-segment="${id}"]`);
@@ -9,7 +9,7 @@ test('QC an uncertain pair autosave replays exactly once and preserves later typ
   let arrived!:()=>void,release!:()=>void,first=true;const sent=new Promise<void>(r=>arrived=r),held=new Promise<void>(r=>release=r),operations:string[]=[];
   await page.route(`**/editions/${eid}/segments/1/draft`,async route=>{if(route.request().method()!=='PUT')return route.continue();operations.push(route.request().postDataJSON().operation_id);const response=await route.fetch();if(first){first=false;arrived();await held;await route.abort();}else await route.fulfill({response});});
   await text.fill('First durable checkpoint.');await sent;await text.fill('Later exact é བོད་ wording.');release();
-  await expect(row(page).locator('.save-status')).toContainText('Save failed');await row(page).getByRole('button',{name:'Retry save',exact:true}).click();
+  await expect(row(page).locator('.save-status')).toContainText('Not saved');await row(page).getByRole('button',{name:'Retry save',exact:true}).click();
   await expect(row(page).locator('.save-status')).toHaveAttribute('data-activity','saved');await expect(text).toHaveText('Later exact é བོད་ wording.');
   const versions=await(await page.request.get(`/api/editions/${eid}/segments/1/versions`)).json();expect(versions.total).toBe(3);expect(versions.items.map((v:any)=>v.text)).toEqual(['Later exact é བོད་ wording.','First durable checkpoint.','Tibetan text.']);
   expect(operations).toHaveLength(3);expect(operations[0]).toBe(operations[1]);expect(operations[2]).not.toBe(operations[0]);
@@ -18,17 +18,17 @@ test('QC an uncertain pair autosave replays exactly once and preserves later typ
 test('QC switching projects dismisses the old context panes without losing note drafts',async({page})=>{
   const first=await setup(page),second=await(await page.request.post('/__test/alignment/project',{headers})).json();
   // Project notes are a dialog, closed before moving on; its unfinished note is kept per project.
-  await page.getByRole('button',{name:'Notes',exact:true}).click();const composer=page.getByRole('dialog',{name:'Notes',exact:true}).getByRole('textbox',{name:'Write an annotation',exact:true});await composer.fill('Draft belonging only to the first project.');await page.keyboard.press('Escape');
+  await menuCommand(page, 'Notes');const composer=page.getByRole('dialog',{name:'Notes',exact:true}).getByRole('textbox',{name:'Write an annotation',exact:true});await composer.fill('Draft belonging only to the first project.');await page.keyboard.press('Escape');
   await row(page).hover();await row(page).getByRole('button',{name:'Versions',exact:true}).click();await expect(page.locator('.version-inspector')).toBeVisible();
   await chooseProject(page,new RegExp(second.project.title));await expect(page.locator('.inspector')).toBeHidden();await expect(page.locator('.version-inspector')).toHaveCount(0);
-  await page.getByRole('button',{name:'Notes',exact:true}).click();await expect(composer).toHaveValue('');await page.keyboard.press('Escape');
-  await chooseProject(page,new RegExp(first.project.title));await page.getByRole('button',{name:'Notes',exact:true}).click();await expect(composer).toHaveValue('Draft belonging only to the first project.');
+  await menuCommand(page, 'Notes');await expect(composer).toHaveValue('');await page.keyboard.press('Escape');
+  await chooseProject(page,new RegExp(first.project.title));await menuCommand(page, 'Notes');await expect(composer).toHaveValue('Draft belonging only to the first project.');
 });
 
 test('QC replaying a recovered pair save after reload does not create a duplicate version',async({page})=>{
   await setup(page);const eid=await page.getByLabel('Translation edition',{exact:true}).inputValue();let first=true;const ops:string[]=[];
   await page.route(`**/editions/${eid}/segments/1/draft`,async route=>{if(route.request().method()!=='PUT')return route.continue();ops.push(route.request().postDataJSON().operation_id);const response=await route.fetch();if(first){first=false;await route.abort();}else await route.fulfill({response});});
-  await page.getByRole('textbox',{name:'Translation passage 1',exact:true}).fill('Saved despite a missing acknowledgement.');await expect(row(page).locator('.save-status')).toContainText('Save failed');
+  await page.getByRole('textbox',{name:'Translation passage 1',exact:true}).fill('Saved despite a missing acknowledgement.');await expect(row(page).locator('.save-status')).toContainText('Not saved');
   await page.reload();await row(page).getByRole('button',{name:'Review recovered local draft',exact:true}).click();await page.getByRole('button',{name:'Restore as a new draft',exact:true}).click();await expect(page.getByRole('dialog',{name:'Recover local draft',exact:true})).toHaveCount(0);
   expect(ops.length).toBeGreaterThanOrEqual(2);expect(new Set(ops).size).toBe(1);expect((await(await page.request.get(`/api/editions/${eid}/segments/1/versions`)).json()).total).toBe(2);
 });
@@ -36,8 +36,8 @@ test('QC replaying a recovered pair save after reload does not create a duplicat
 test('QC two windows retain independent unsaved recovery for the same translation pair',async({page,context})=>{
   const p=await setup(page),other=await context.newPage();await other.goto('/');await chooseProject(other,new RegExp(p.project.title));
   const fail=async(p:Page)=>p.route('**/api/editions/*/segments/1/draft',route=>route.request().method()==='PUT'?route.abort():route.continue());await fail(page);await fail(other);
-  await page.getByRole('textbox',{name:'Translation passage 1',exact:true}).fill('Window one recovery.');await expect(row(page).locator('.save-status')).toContainText('Save failed');
-  await other.getByRole('textbox',{name:'Translation passage 1',exact:true}).fill('Window two recovery.');await expect(row(other).locator('.save-status')).toContainText('Save failed');
+  await page.getByRole('textbox',{name:'Translation passage 1',exact:true}).fill('Window one recovery.');await expect(row(page).locator('.save-status')).toContainText('Not saved');
+  await other.getByRole('textbox',{name:'Translation passage 1',exact:true}).fill('Window two recovery.');await expect(row(other).locator('.save-status')).toContainText('Not saved');
   const copies=await page.evaluate(()=>new Promise<any[]>((resolve,reject)=>{const request=indexedDB.open('kanava-drafts',1);request.onsuccess=()=>{const db=request.result,read=db.transaction('pending').objectStore('pending').getAll();read.onsuccess=()=>{resolve(read.result);db.close();};read.onerror=()=>reject(read.error);};}));
   expect(copies.map(c=>c.text).sort()).toEqual(['Window one recovery.','Window two recovery.']);expect(new Set(copies.map(c=>c.client)).size).toBe(2);
   await page.reload();await expect(row(page).getByRole('button',{name:/Review recovered local draft/})).toHaveCount(2);await other.close();
@@ -69,7 +69,7 @@ test('QC an older same-pair response cannot replace a newer alignment context',a
   await page.route(`**/editions/${eid}/segments/1`,async route=>{const response=await route.fetch();if(first){first=false;arrived();await held;}await route.fulfill({response});});
   await row(page).getByRole('button',{name:'Inspect passage 1',exact:true}).click();await sent;
   const response=await page.request.put(`/api/editions/${eid}/segments/1/draft`,{headers,data:{client_id:'fixture',operation_id:crypto.randomUUID(),expected_sequence:0,expected_parent_revision:1,text:'Current wording.'}});expect(response.ok()).toBe(true);
-  await page.getByRole('button',{name:'Reader',exact:true}).click();await page.getByRole('button',{name:'Editor',exact:true}).click();
+  await page.getByRole('button',{name:'Read',exact:true}).click();await page.getByRole('button',{name:'Translate',exact:true}).click();
   await row(page).hover();await row(page).getByRole('button',{name:'Alignment',exact:true}).click();await expect(page.locator('.token-banks')).toContainText('Current');
   const delayed=page.waitForResponse(r=>r.url().endsWith(`/segments/1`));release();await delayed;await page.waitForTimeout(250);
   await expect(page.locator('.token-banks')).toContainText('Current');await expect(page.locator('.inspector-body')).not.toContainText('Local edits need a refreshed mapping.');

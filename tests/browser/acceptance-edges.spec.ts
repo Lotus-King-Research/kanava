@@ -1,4 +1,4 @@
-import {chooseProject, showNavigation} from './navigation_helpers';
+import {chooseProject, goToPassage, menuCommand} from './navigation_helpers';
 import {test, expect} from '@playwright/test';
 const headers = {'X-Kanava-Client': 'kanava-local-v1'};
 
@@ -11,16 +11,16 @@ test('context overflow retains full source, editable drafts and explicit resume 
   const target = page.getByRole('textbox', {name: 'Translation passage 1', exact: true});
   await target.fill('Still editable: 🪷 e\u0301');
   await expect(page.locator('[data-segment="1"] .save-status')).toHaveAttribute('data-activity','saved');
-  await page.getByRole('button', {name: 'Processing', exact: true}).click();
+  await menuCommand(page, 'Processing history');
   const card = page.locator(`[data-job="${p.job_id}"]`);
-  await expect(card).toContainText('blocked');
-  await expect(card).toContainText('No source was omitted or compacted');
+  await expect(card).toContainText('Blocked · passage too long');
+  await expect(card).toContainText('Nothing was left out or shortened');
   await page.reload();
   await expect(target).toHaveText('Still editable: 🪷 e\u0301');
-  await page.getByRole('button', {name: 'Processing', exact: true}).click();
-  await expect(card).toContainText('blocked');
+  await menuCommand(page, 'Processing history');
+  await expect(card).toContainText('Blocked · passage too long');
   await card.getByRole('button', {name: 'Resume', exact: true}).click();
-  await expect(card).toContainText('queued');
+  await expect(card).toContainText('Waiting');
   const version = p.source_edition.active_text_version_id;
   const source = (await (await page.request.get(`/api/sources/${version}`)).json()).version;
   expect(source.source_sha256).toBe(p.source_sha256);
@@ -40,8 +40,7 @@ for (const profile of typography) test(`mixed Tibetan stacks retain exact editab
     project_id: pid, layer: 'project', expected_version: 0, data: {values: profile.values}}});
   expect(pref.ok()).toBeTruthy();
   await page.goto('/'); await chooseProject(page, new RegExp(p.project.title));
-  await showNavigation(page); await page.getByLabel('Go to passage', {exact: true}).fill('2');
-  await page.getByRole('button', {name: 'Go', exact: true}).click();
+  await goToPassage(page, 2);
   const row = page.locator('[data-segment="2"]'), source = row.locator('.source-text');
   const target = page.getByRole('textbox', {name: 'Translation passage 2', exact: true});
   const text = 'Āḥ Hūṃ — 🪷 e\u0301\nAn exact retained line.';
@@ -52,13 +51,12 @@ for (const profile of typography) test(`mixed Tibetan stacks retain exact editab
     const size = await surface.evaluate(node => ({client: node.clientWidth, scroll: node.scrollWidth}));
     expect(size.client).toBeGreaterThan(0); expect(size.scroll).toBeLessThanOrEqual(size.client + 1);
   }
-  await page.getByRole('button', {name: 'Reader', exact: true}).click();
-  await expect(page.getByRole('button', {name: 'Editor', exact: true})).toBeVisible();
-  await showNavigation(page); await page.getByLabel('Go to passage', {exact: true}).fill('2');
-  await page.getByRole('button', {name: 'Go', exact: true}).click();
+  await page.getByRole('button', {name: 'Read', exact: true}).click();
+  await expect(page.getByRole('button', {name: 'Read', exact: true})).toHaveAttribute('aria-current', 'page');
+  await goToPassage(page, 2);
   await expect(page.locator('.reading-unit[data-segment="2"] .target-text')).toHaveText(text);
   await page.screenshot({path: `test-results/typography-boundary-${profile.name}.png`});
-  await page.getByRole('button', {name: 'Editor', exact: true}).click();
+  await page.getByRole('button', {name: 'Translate', exact: true}).click();
   await expect(target).toHaveText(text);
   await page.reload(); await expect(target).toHaveText(text);
   expect(await source.textContent()).toBe(p.passages[1]);

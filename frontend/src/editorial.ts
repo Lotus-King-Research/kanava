@@ -1,3 +1,4 @@
+import {autosave, type Autosave} from './autosave';
 import {api, ApiError, button, clientId, dialog, el, field, input, notify, operation, report, select} from './client';
 import {stamped} from './dates';
 import {readText} from './text';
@@ -110,14 +111,14 @@ export class EditorialPane {
       const anchor = await this.host.anchor();
       if (anchor.start === null || anchor.start === undefined) throw new Error('Select the exact replacement anchor first.');
       const modal = dialog('Review annotation reattachment', true); const reason = input('', 'Reason for the new anchor');
-      modal.append(el('h3', '', 'Retained anchor'), el('blockquote', '', note.anchor_text), el('h3', '', 'New exact selection'), el('blockquote', '', anchor.anchor_text ?? ''), field('Reattachment reason', reason),
+      modal.append(el('h3', '', 'Where it is now'), el('blockquote', '', note.anchor_text), el('h3', '', 'New exact selection'), el('blockquote', '', anchor.anchor_text ?? ''), field('Reattachment reason', reason),
         button('Confirm exact reattachment', async () => {
           await api(`/projects/${this.host.projectId}/annotations/${note.annotation_id}/reattach`, 'POST', {
             operation_id: operation(), expected_revision: note.entity_version, anchor: {...noteInput(note), ...anchor}, reason: reason.value});
           modal.close(); await this.mount();
         }, 'primary'));
     }, 'quiet'));
-    card.append(actions, stamped(el('small', 'muted', `Note revision ${note.entity_version} · ${note.actor ?? 'retained local author'} · `), note.updated_at));
+    card.append(actions, stamped(el('small', 'muted', `Version ${note.entity_version} · ${note.actor ?? 'you'} · `), note.updated_at));
     return card;
   }
   private save(id: string, version: number, value: NoteInput, op: string = operation()) {
@@ -126,7 +127,7 @@ export class EditorialPane {
   private async edit(note?: Note, parent?: Note) {
     const anchor = note ? {} : parent ? noteInput(parent) : await this.host.anchor();
     let draft = noteInput(note ?? {...empty(), ...anchor, ...(parent ? {body: '', parent_annotation_id: parent.annotation_id, assigned_to:'reviewer',state:'open',closure_reason:''} : {})});
-    const modal = dialog(note ? 'Edit annotation' : parent ? 'Reply to annotation' : 'New annotation', true);
+    const modal = dialog(note ? 'Edit note' : parent ? 'Reply to note' : 'New note', true);
     let id = note?.annotation_id ?? operation(), version = note?.entity_version ?? 0;
     const legacyKey = `kanava-note:${this.host.libraryId}:${this.host.projectId}:${note?.annotation_id ?? 'new'}`;
     let journalKey = `${legacyKey}:${clientId}`, recoveredLegacy: string | null = null;
@@ -134,7 +135,7 @@ export class EditorialPane {
     const type = select(['research', 'editorial', 'pedurma'].map(value => ({value, label: value === 'research' ? 'Research reference / note' : value === 'editorial' ? 'Editorial comment' : 'Pedurma apparatus'})), draft.type);
     type.disabled = !!parent;
     const body = prose(draft.body, 'Note text'), tags = input(draft.tags.join(', '));
-    const scope = select([{value: 'captured', label: 'Captured passage / selection'}, {value: 'project', label: 'Project-level note'}], draft.segment_id ? 'captured' : 'project');
+    const scope = select([{value: 'captured', label: 'This passage or selection'}, {value: 'project', label: 'The whole text'}], draft.segment_id ? 'captured' : 'project');
     scope.disabled = !!note || !!parent;
     const lemma = input(draft.lemma), marker = input(draft.original_marker), raw = prose(draft.raw_apparatus, 'Raw apparatus', 'tibetan');
     const variants = el('div'), apparatus = el('section');
@@ -143,6 +144,8 @@ export class EditorialPane {
       lemma: type.value === 'pedurma' ? lemma.value : '', original_marker: type.value === 'pedurma' ? marker.value : '',
       raw_apparatus: type.value === 'pedurma' ? readText(raw) : '', variants: type.value === 'pedurma' ? draft.variants : []});
     const journal = () => { try { localStorage.setItem(journalKey, JSON.stringify({id, base: version, value: collect(), pending})); } catch { notify('The local note recovery copy could not be saved.', true); } };
+    // An existing note saves as you type (H2); a change made by a button, not typing, says so here.
+    let saver: Autosave | null = null; const edited = () => { journal(); saver?.changed(); };
     const renderVariants = () => {
       variants.replaceChildren();
       for (const [index, v] of draft.variants.entries()) {
@@ -151,22 +154,23 @@ export class EditorialPane {
         witness.oninput = () => { v.witness = witness.value; journal(); };
         reading.oninput = () => { v.reading = readText(reading); journal(); };
         locator.oninput = () => { v.locator = locator.value; journal(); };
-        box.append(field('Witness siglum', witness), field('Reading', reading), field('Locator', locator), button('Remove variant', () => { draft.variants.splice(index, 1); renderVariants(); journal(); }, 'quiet'));
+        box.append(field('Witness siglum', witness), field('Reading', reading), field('Locator', locator), button('Remove variant', () => { draft.variants.splice(index, 1); renderVariants(); edited(); }, 'quiet'));
         variants.append(box);
       }
     };
     const chooseWitness = async () => {
-      await this.pickResource('witness', item => { draft.variants.push({witness_id: item.witness_id, witness: item.siglum!, reading: '', locator: ''}); renderVariants(); journal(); });
+      await this.pickResource('witness', item => { draft.variants.push({witness_id: item.witness_id, witness: item.siglum!, reading: '', locator: ''}); renderVariants(); edited(); });
     };
     apparatus.append(field('Lemma', lemma), field('Original marker', marker), field('Raw apparatus', raw), variants,
-      button('Add witness reading', chooseWitness, 'quiet'), button('Add unregistered witness reading', () => { draft.variants.push({witness: '', reading: '', locator: ''}); renderVariants(); journal(); }, 'quiet'));
+      button('Add witness reading', chooseWitness, 'quiet'), button('Add unregistered witness reading', () => { draft.variants.push({witness: '', reading: '', locator: ''}); renderVariants(); edited(); }, 'quiet'));
     apparatus.hidden = type.value !== 'pedurma'; type.onchange = () => { apparatus.hidden = type.value !== 'pedurma'; journal(); }; renderVariants();
     const references = el('div');
-    const renderReferences = () => { references.replaceChildren(); for (const rid of draft.reference_ids) references.append(el('p', 'muted', rid), button('Remove reference', () => { draft.reference_ids = draft.reference_ids.filter(x => x !== rid); renderReferences(); journal(); }, 'quiet')); };
+    const renderReferences = () => { references.replaceChildren(); for (const rid of draft.reference_ids) references.append(el('p', 'muted', rid), button('Remove reference', () => { draft.reference_ids = draft.reference_ids.filter(x => x !== rid); renderReferences(); edited(); }, 'quiet')); };
     renderReferences();
-    const save = button('Save note', async () => {
+    // One save: the operation is retained until the library acknowledges it, so a retry never saves twice.
+    const commit = async () => {
       pending ??= {op: operation(), version, value: structuredClone(collect())};
-      const sent = pending; journal(); save.disabled = true; scope.disabled = true;
+      const sent = pending; journal(); scope.disabled = true;
       try {
         const saved = await this.save(id, sent.version, sent.value, sent.op);
         version = saved.entity_version; pending = null;
@@ -174,19 +178,30 @@ export class EditorialPane {
         recoveredLegacy = null;
         const oldKey = journalKey; journalKey = `kanava-note:${this.host.libraryId}:${this.host.projectId}:${id}:${clientId}`;
         if (oldKey !== journalKey) localStorage.removeItem(oldKey);
-        if (JSON.stringify(collect()) !== JSON.stringify(sent.value)) {
-          journal(); notify('Note revision saved. Newer edits remain in this draft; save again to checkpoint them.');
-        } else {localStorage.removeItem(journalKey); modal.close();}
-        if (this.root.isConnected && !modal.open) await this.mount();
+        if (JSON.stringify(collect()) !== JSON.stringify(sent.value)) journal(); else localStorage.removeItem(journalKey);
       } catch (error) {
         if (error instanceof ApiError && error.status >= 400 && error.status < 500) {pending = null; journal();}
         throw error;
-      } finally {save.disabled = false; scope.disabled = version > 0 || !!parent;}
+      } finally {scope.disabled = version > 0 || !!parent;}
+    };
+    // A new note or reply is added on purpose; an existing note saves as you type and on closing.
+    const add = note ? null : button(parent ? 'Add reply' : 'Add note', async () => {
+      add!.disabled = true;
+      try {
+        await commit();
+        // Text typed while the note was being added stays here, and adding again saves it to the same note.
+        if (localStorage.getItem(journalKey) !== null) { notify('Note added. Your newer changes are still here; add them again to save them too.'); return; }
+        modal.close(); if (this.root.isConnected) await this.mount();
+      } finally { add!.disabled = false; }
     }, 'primary');
-    modal.append(field('Note type', type), field('Anchor scope', scope), el('blockquote', '', draft.anchor_text || 'No selected range; the note uses the captured passage or project scope.'),
+    if (note) {
+      saver = autosave([modal], commit, {delay: 1500, valid: () => !!readText(body).trim() || draft.type === 'pedurma', invalid: 'a note needs text.', within: modal});
+      modal.addEventListener('close', () => void saver?.flush().then(() => this.root.isConnected ? this.mount() : undefined).catch(report));
+    }
+    modal.append(field('Note type', type), field('Attached to', scope), el('blockquote', '', draft.anchor_text || 'No text selected; the note is attached to the passage, or to the whole text.'),
       field('Note body', body), field('Tags, comma separated', tags), apparatus, references,
-      button('Attach bibliography reference', () => this.pickResource('bibliography', item => { if (!draft.reference_ids.includes(item.reference_id!)) draft.reference_ids.push(item.reference_id!); renderReferences(); journal(); }), 'quiet'),
-      el('p', 'muted', 'Unsubmitted text is journaled in this browser. Save note records an immutable library revision.'), save);
+      button('Attach bibliography reference', () => this.pickResource('bibliography', item => { if (!draft.reference_ids.includes(item.reference_id!)) draft.reference_ids.push(item.reference_id!); renderReferences(); edited(); }), 'quiet'),
+      el('p', 'muted', note ? 'Changes save as you type; each save is kept in the note’s history.' : 'What you write is kept in this browser until you add it.'), ...(add ? [add] : []));
     modal.addEventListener('input', journal);
     try {
       const localRaw = localStorage.getItem(journalKey), legacyRaw = localRaw === null ? localStorage.getItem(legacyKey) : null;
@@ -195,7 +210,7 @@ export class EditorialPane {
         const compare = dialog('Recovered note draft', true); compare.append(el('p', 'muted', `Recovery base ${recovered.base}; current note ${version}. Review differences before saving.`), el('div', 'completion-prose', recovered.value.body),
           button('Use recovered note content', () => { recoveredLegacy = legacyRaw; if (recovered.pending && recovered.id && (!note || recovered.id === note.annotation_id)) {id = recovered.id; pending = recovered.pending;} draft = {...noteInput(recovered.value), ...Object.fromEntries(['anchor_side','draft_sequence','text_version_id','segment_id','translation_edition_id','revision','start','end','anchor_text'].map(key => [key, (note ?? anchor)[key as keyof typeof anchor]]).filter(([,v]) => v !== undefined))}; body.textContent = draft.body; tags.value = draft.tags.join(', '); lemma.value = draft.lemma; marker.value = draft.original_marker; raw.textContent = draft.raw_apparatus; type.value = draft.type; apparatus.hidden = draft.type !== 'pedurma'; renderVariants(); renderReferences(); journal(); compare.close(); }, 'primary'));
       }, 'recovery'));
-    } catch { notify('The local note recovery journal is unreadable; it was not applied.', true); }
+    } catch { notify('The note kept in this browser could not be read, so it was not used.', true); }
     body.focus();
   }
   private async history(note: Note) {
@@ -227,19 +242,28 @@ export class EditorialPane {
   async resources(kind: 'bibliography' | 'witness') {
     const modal = dialog(kind === 'bibliography' ? 'Project bibliography' : 'Project witnesses', true), list = el('div'), nav = el('div');
     const edit = (item?: Resource) => {
-      const form = dialog(kind === 'bibliography' ? 'Edit bibliography reference' : 'Edit witness', true);
-      const rid = item?.reference_id ?? null, wid = item?.witness_id ?? operation();
-      const title = input(item?.reference?.title ?? item?.siglum ?? ''), author = input(item?.reference?.author ?? ''), url = input(item?.reference?.url ?? ''), locator = input(item?.reference?.locator ?? ''), passage = prose(item?.reference?.passage ?? item?.description ?? '', kind === 'bibliography' ? 'Retained reference passage' : 'Witness description');
+      const form = dialog(item ? (kind === 'bibliography' ? 'Edit bibliography reference' : 'Edit witness') : (kind === 'bibliography' ? 'New bibliography reference' : 'New witness'), true);
+      const rid = item?.reference_id ?? null, wid = item?.witness_id ?? operation(); let version = item?.entity_version ?? 0;
+      const title = input(item?.reference?.title ?? item?.siglum ?? ''), author = input(item?.reference?.author ?? ''), url = input(item?.reference?.url ?? ''), locator = input(item?.reference?.locator ?? ''), passage = prose(item?.reference?.passage ?? item?.description ?? '', kind === 'bibliography' ? 'Reference passage' : 'Witness description');
       let referenceId: string | null = kind === 'witness' ? rid : null;
       form.append(field(kind === 'bibliography' ? 'Reference title' : 'Witness siglum', title));
       if (kind === 'bibliography') form.append(field('Author', author), field('URL or local reference', url), field('Locator', locator));
-      else form.append(button('Choose witness bibliography reference', () => this.pickResource('bibliography', selected => { referenceId = selected.reference_id!; notify('Reference selected: ' + selected.reference!.title); }), 'quiet'));
-      form.append(field(kind === 'bibliography' ? 'Exact supplied passage' : 'Description', passage), button('Save resource', async () => {
-        const base = {operation_id: operation(), expected_version: item?.entity_version ?? 0, active: item?.active ?? true};
-        if (kind === 'bibliography') await api(`/projects/${this.host.projectId}/bibliography/${rid ?? wid}`, 'PUT', {...base, reference: {title: title.value, author: author.value, url: url.value, locator: locator.value, passage: readText(passage), passage_marks: readText(passage) === item?.reference?.passage ? item.reference.passage_marks ?? [] : []}});
-        else await api(`/projects/${this.host.projectId}/witnesses/${wid}`, 'PUT', {...base, siglum: title.value, description: readText(passage), reference_id: referenceId});
-        form.close(); await load();
-      }, 'primary'));
+      else form.append(button('Choose witness bibliography reference', () => this.pickResource('bibliography', selected => { referenceId = selected.reference_id!; notify('Reference selected: ' + selected.reference!.title); form.dispatchEvent(new Event('kanava:resource-chosen')); }), 'quiet'));
+      const put = async () => {
+        const base = {operation_id: operation(), expected_version: version, active: item?.active ?? true};
+        const saved = kind === 'bibliography'
+          ? await api<Resource>(`/projects/${this.host.projectId}/bibliography/${rid ?? wid}`, 'PUT', {...base, reference: {title: title.value, author: author.value, url: url.value, locator: locator.value, passage: readText(passage), passage_marks: readText(passage) === item?.reference?.passage ? item.reference.passage_marks ?? [] : []}})
+          : await api<Resource>(`/projects/${this.host.projectId}/witnesses/${wid}`, 'PUT', {...base, siglum: title.value, description: readText(passage), reference_id: referenceId});
+        version = saved.entity_version;
+      };
+      form.append(field(kind === 'bibliography' ? 'Exact supplied passage' : 'Description', passage));
+      // A new reference or witness is added on purpose; an existing one saves as you type (H2).
+      if (!item) form.append(button(kind === 'bibliography' ? 'Add reference' : 'Add witness', async () => {await put(); form.close(); await load();}, 'primary'));
+      else {
+        const saver = autosave([form], put, {valid: () => !!title.value.trim(), invalid: kind === 'bibliography' ? 'a reference needs a title.' : 'a witness needs a siglum.', within: form});
+        form.addEventListener('kanava:resource-chosen', () => saver.changed(true));
+        form.addEventListener('close', () => void load().catch(report));
+      }
     };
     const load = async (before = 0) => {
       const page = await api<Page<Resource>>(`/projects/${this.host.projectId}/editorial/resources/${kind}?before=${before}`);

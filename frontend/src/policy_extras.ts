@@ -1,3 +1,4 @@
+import {autosave} from './autosave';
 import {api, button, clientId, dialog, el, field, input, operation} from './client';
 import {when} from './dates';
 import {readText, renderText} from './text';
@@ -29,13 +30,19 @@ export async function guidelinePresets(current: Guidelines, apply: (preset: Guid
     const travel = (direction: 'undo' | 'redo') => {if (policyComposing() || !movePolicyHistory(holder, history, direction)) return;for (const [key, node] of nodes) {renderText(node, guidelines[key], guidelines.prose_marks?.[key]);if (/[\r\n]$/.test(guidelines[key])) node.append(el('br'));}if (history.focus) restorePolicyFocus(form, history.focus);};
     form.addEventListener('keydown', event => {if (!(event.metaKey || event.ctrlKey) || event.altKey || event.isComposing || policyComposing()) return;const key = event.key.toLowerCase();if (key === 'z' || key === 'y') {event.preventDefault();event.stopPropagation();travel(key === 'y' || event.shiftKey ? 'redo' : 'undo');}});
     form.append(button('Undo preset prose', () => travel('undo'), 'quiet'), button('Redo preset prose', () => travel('redo'), 'quiet'));
-    const op = operation(), id = preset && !duplicate ? preset.preset_id : operation();
-    form.append(button('Save guideline preset', async () => {
+    const editing = !!preset && !duplicate, id = editing ? preset.preset_id : operation(); let version = editing ? preset.entity_version : 0;
+    const put = async () => {
       if (policyComposing()) throw new Error('Finish composing the current text before saving the preset.');
       for (const [key, node] of nodes) guidelines[key] = readText(node);
-      await api(`/guideline-presets/${id}`, 'PUT', {operation_id: op, expected_version: preset && !duplicate ? preset.entity_version : 0, name: name.value, guidelines, active: preset?.active ?? true});
-      form.close(); await load();
-    }, 'primary'));
+      const saved = await api<GuidelinePreset>(`/guideline-presets/${id}`, 'PUT', {operation_id: operation(), expected_version: version, name: name.value, guidelines, active: preset?.active ?? true});
+      version = saved.entity_version;
+    };
+    // A new preset is created on purpose; an existing one saves as you type (H2).
+    if (!editing) form.append(button('Create guideline preset', async () => {await put(); form.close(); await load();}, 'primary'));
+    else {
+      autosave([form], put, {delay: 900, valid: () => !!name.value.trim() && !policyComposing(), invalid: 'a preset needs a name.', within: form});
+      form.addEventListener('close', () => void load().catch(() => {}));
+    }
   };
   const load = async (before = 0) => {
     const page = await api<{items: GuidelinePreset[]; next_before: number | null}>(`/guideline-presets?before=${before}`);
@@ -47,7 +54,7 @@ export async function guidelinePresets(current: Guidelines, apply: (preset: Guid
         for (const [heading, value] of [['Current draft', current], [preset.name, preset.guidelines]] as const) {
           const side = el('section'); side.append(el('h3', '', heading)); for (const [key, label] of sections) {const prose = el('div', 'completion-prose');renderText(prose, value[key] || 'Empty', value.prose_marks?.[key]);side.append(el('h4', '', label), prose);} columns.append(side);
         }
-        preview.append(columns, el('p', 'muted', 'Applying changes only an unapplied policy draft. Translations and human Ready history are not rewritten.'), button('Apply preset to draft', async () => {await apply(preset); preview.close(); modal.close();}, 'primary'));
+        preview.append(columns, el('p', 'muted', 'Applying a preset changes only your unsaved changes. Translations and Ready marks are not touched.'), button('Apply preset to draft', async () => {await apply(preset); preview.close(); modal.close();}, 'primary'));
       }, 'quiet'), button('Edit preset', () => edit(preset), 'quiet'), button('Duplicate preset', () => edit(preset, true), 'quiet'),
         button('Export preset', () => download(preset.name, {schema_version: 1, name: preset.name, guidelines: preset.guidelines}), 'quiet'),
         button(preset.active ? 'Retire preset' : 'Reactivate preset', async () => {
@@ -68,21 +75,21 @@ export async function guidelinePresets(current: Guidelines, apply: (preset: Guid
 }
 
 export async function policyRecoveryHistory(projectId: string, editionId: string, previewPolicy: (root: HTMLElement, policy: Policy) => void, recovered: (draft: PolicyDraft) => Promise<void>) {
-  const modal = dialog('Policy recovery history', true), list = el('div'), navigation = el('div', 'panel-actions'), checkpoints = el('div'), preview = el('div');
-  modal.append(el('p', 'muted', 'Applied, discarded, and active draft checkpoints remain recoverable. Recovery creates a new unapplied draft; old history is not modified. Browser-local undo stacks are not part of this portable history.'), list, navigation, checkpoints, preview);
+  const modal = dialog('Change history', true), list = el('div'), navigation = el('div', 'panel-actions'), checkpoints = el('div'), preview = el('div');
+  modal.append(el('p', 'muted', 'Every set of saved changes can be recovered, whether it was applied, discarded or is still open. Recovering starts new unsaved changes and leaves this history as it is. Undo steps in this window are not part of it.'), list, navigation, checkpoints, preview);
   const showCheckpoints = async (draftId: string, before = 0) => {
     const page = await api<{current_version: number; items: {event_sequence: number; draft_sequence: number; record_id: string; created_at: string}[]; next_before: number | null}>(`/policy-drafts/${draftId}/checkpoints?before=${before}`);
     checkpoints.replaceChildren(); preview.replaceChildren();
-    for (const item of page.items) checkpoints.append(button(`Checkpoint ${item.draft_sequence} · ${when(item.created_at)}`, async () => {
+    for (const item of page.items) checkpoints.append(button(`Saved changes ${item.draft_sequence} · ${when(item.created_at)}`, async () => {
       const draft = await api<PolicyDraft>(`/policy-drafts/${draftId}/checkpoints/${item.record_id}`);
       if (!modal.isConnected) return; preview.replaceChildren(); previewPolicy(preview, draft.policy);
-      preview.append(button('Recover checkpoint as new draft', async () => {
+      preview.append(button('Recover these changes', async () => {
         const copy = await api<PolicyDraft>(`/policy-drafts/${draftId}/recover-checkpoint`, 'POST', {operation_id: operation(), client_id: clientId, project_id: projectId, translation_edition_id: editionId, record_id: item.record_id, expected_version: page.current_version});
         await recovered(copy); modal.close();
       }, 'primary'));
     }, 'quiet'));
-    if (before) checkpoints.append(button('Newest checkpoints', () => showCheckpoints(draftId), 'quiet'));
-    if (page.next_before !== null) checkpoints.append(button('Older checkpoints', () => showCheckpoints(draftId, page.next_before!), 'quiet'));
+    if (before) checkpoints.append(button('Newest', () => showCheckpoints(draftId), 'quiet'));
+    if (page.next_before !== null) checkpoints.append(button('Older', () => showCheckpoints(draftId, page.next_before!), 'quiet'));
   };
   const load = async (before = 0) => {
     const page = await api<{items: {id: string; name: string; state: string; entry_count: number; updated_at: string}[]; next_before: number | null}>(`/editions/${editionId}/policy-recovery-history?before=${before}`);
@@ -90,7 +97,7 @@ export async function policyRecoveryHistory(projectId: string, editionId: string
     for (const item of page.items) list.append(button(`${item.name} · ${item.state} · ${item.entry_count} terms`, () => showCheckpoints(item.id), 'quiet'));
     if (before) navigation.append(button('Newest draft histories', () => load(), 'quiet'));
     if (page.next_before !== null) navigation.append(button('Older draft histories', () => load(page.next_before!), 'quiet'));
-    if (!page.items.length) list.append(el('p', 'muted', 'No retained draft history.'));
+    if (!page.items.length) list.append(el('p', 'muted', 'No earlier changes.'));
   }; await load();
 }
 
@@ -102,8 +109,8 @@ export interface PolicyImpact {
   outdated: boolean; conflicts: {message: string}[]; occurrences: {term: string; start: number; end: number}[];
 }
 export async function policyImpact(policy: Policy, navigate: (impact: PolicyImpact) => Promise<void>) {
-  const modal = dialog('Policy impact and affected passages', true), list = el('div'), status = el('p', 'muted'), nav = el('div', 'panel-actions');
-  modal.append(el('p', 'muted', 'Each page checks a bounded range of current accepted passages. Older policy inputs remain retained; opening a passage never applies a suggestion or marks it Ready.'), status, list, nav);
+  const modal = dialog('Affected passages', true), list = el('div'), status = el('p', 'muted'), nav = el('div', 'panel-actions');
+  modal.append(el('p', 'muted', 'Passages translated under an earlier glossary or guidelines. Opening one never changes it or marks it Ready.'), status, list, nav);
   const load = async (after?: {after_edition: string; after_segment: number}) => {
     const params = new URLSearchParams({expected_revision: String(policy.revision)});
     if (after) {params.set('after_edition', after.after_edition); params.set('after_segment', String(after.after_segment));}
@@ -113,7 +120,7 @@ export async function policyImpact(policy: Policy, navigate: (impact: PolicyImpa
     for (const item of page.items) {
       const card = el('section', 'completion-card'); card.append(el('h3', '', `${item.project_title} · ${item.edition_name} · passage ${item.segment_id}`),
         el('p', 'tibetan completion-prose', item.source_text), el('p', 'completion-prose', item.target_text),
-        el('small', 'muted', `Accepted revision ${item.revision} · ${item.outdated ? 'policy review needed' : 'policy conflict'}`));
+        el('small', 'muted', `Accepted revision ${item.revision} · ${item.outdated ? 'needs a look after glossary changes' : 'conflicts with the glossary'}`));
       if (item.occurrences.length) card.append(el('p', 'muted', item.occurrences.map(hit => `${hit.term} [${hit.start}, ${hit.end})`).join(' · ')));
       for (const conflict of item.conflicts) card.append(el('p', 'finding', conflict.message));
       card.append(button('Open affected passage', async () => {modal.close(); await navigate(item);}, 'quiet')); list.append(card);

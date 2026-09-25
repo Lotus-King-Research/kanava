@@ -97,7 +97,7 @@ class PolicyExtras:
             db.execute('BEGIN')
             policy, revision = self.r.entity(db, policy_id, kind='policy')
             if revision != expected_revision:
-                fail('REVISION_CONFLICT', 'This policy changed. Reopen its current impact report.', 409)
+                fail('REVISION_CONFLICT', 'The glossary or guidelines changed. Open the affected passages again.', 409)
             clauses, args = [], []
             if policy['scope'] == 'project':
                 clauses.append('e.project_id=?')
@@ -196,7 +196,7 @@ class PolicyExtras:
             self.s.policy_drafts._load(db, draft_id)
             value = self.r.load(db, record_id, PolicyDraft, 'policy_draft')
             if value.draft_id != draft_id:
-                fail('TARGET_MISMATCH', 'This checkpoint belongs to a different draft.')
+                fail('TARGET_MISMATCH', 'These saved changes belong to a different draft.')
             return value
 
     def recover(self, draft_id, request):
@@ -210,7 +210,7 @@ class PolicyExtras:
                 fail('REVISION_CONFLICT', 'The recovery history changed after it was opened.', 409)
             draft = self.r.load(db, request.record_id, PolicyDraft, 'policy_draft')
             if draft.draft_id != draft_id:
-                fail('TARGET_MISMATCH', 'Choose a checkpoint from this draft’s history.')
+                fail('TARGET_MISMATCH', 'Choose saved changes from this draft’s history.')
             draft.recovered_from_ref = self.r.reference(db, request.record_id)
             draft.draft_id, draft.client_id = identity('policy_draft_'), request.client_id
             draft.project_id, draft.translation_edition_id = request.project_id, request.translation_edition_id

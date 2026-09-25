@@ -61,15 +61,37 @@
   .reader-missing { font-family: var(--ui-family), sans-serif; font-style: italic; }
   /* The text block: its width is set by pane_layout.ts and never follows the inspector. Pairs stack by its width, not the window's. */
   .reading-canvas { position: relative; inline-size: var(--text-block, 100%); max-inline-size: 100%; min-height: 1px; margin-inline: auto; container: text / inline-size; }
-  .continuous-reader .segment-row.reading-unit { position: absolute; left: 0; right: 0; display: flex; flex-direction: column; gap: var(--pair-spacing); max-width: var(--reader-measure); margin: 0 auto; padding: var(--row-padding) 0; border: 0; border-radius: 0; overflow-anchor: none; }
-  .continuous-reader .reading-unit[data-kind=verse] { padding-bottom: calc(var(--row-padding) * var(--verse-rhythm)); }
-  .continuous-reader .reading-unit[data-kind=prose] { padding-bottom: calc(var(--row-padding) * var(--paragraph-rhythm)); }
-  .continuous-reader .reading-unit[data-format^=h] { padding-top: var(--heading-before); padding-bottom: var(--heading-after); }
-  .continuous-reader .reading-unit .source-text { margin-bottom: var(--bo-spacing); }
-  .continuous-reader .reading-unit .target-text { min-height: 0; margin-bottom: var(--target-spacing); }
-  .continuous-reader .reading-unit .phonetics { margin-bottom: var(--phonetic-spacing); }
+  /* A passage's parts sit close and passages stand apart; the viewport sets data-join from each
+     passage's neighbour, so the lines of a stanza group and verse reads as verse (tokens.css). */
+  .continuous-reader .segment-row.reading-unit {
+    --unit-before: var(--reader-apart);
+    --unit-after: 0;
+    position: absolute;
+    left: 0;
+    right: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--reader-inner);
+    max-width: var(--reader-measure);
+    margin: 0 auto;
+    padding: var(--unit-before) 0 var(--unit-after);
+    border: 0;
+    border-radius: 0;
+    overflow-anchor: none;
+  }
+  .continuous-reader .segment-row.reading-unit:is([data-join=first], [data-join=lead]) { --unit-before: 0; }
+  .continuous-reader .segment-row.reading-unit[data-join=line] { --unit-before: var(--reader-line); }
+  .continuous-reader .reading-canvas[data-parts='1'] > .segment-row.reading-unit[data-join=line] { --unit-before: var(--reader-line-single); }
+  .continuous-reader .segment-row.reading-unit[data-format^=h] { --unit-before: var(--rhythm-heading-before); --unit-after: var(--rhythm-heading-after); }
+  .continuous-reader .segment-row.reading-unit[data-format^=h][data-join=first] { --unit-before: 0; }
+  .continuous-reader .reading-unit :is(.source-text, .target-text, .phonetics) { min-height: 0; margin: 0; }
   .reading-unit-footer { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); color: var(--muted); font-size: var(--text-sm); }
   .reading-unit-footer button:not(.icon-control) { min-height: var(--control-sm); padding: 0 var(--space-2); font-size: inherit; }
+  /* Text only by default (H4): a passage's state and tools show under it while it is hovered or
+     focused, over the space before the next passage, and in the flow once review state is shown. */
+  .continuous-reader .reading-unit > .reading-unit-footer { position: absolute; inset-block-start: 100%; inset-inline-end: 0; z-index: var(--layer-raised); flex-wrap: nowrap; gap: var(--space-1); border-radius: var(--radius-control); background: var(--ground); opacity: 0; transition: opacity var(--motion-fast) var(--motion-curve); }
+  .continuous-reader .reading-unit:is(:hover, :focus-within) > .reading-unit-footer { opacity: 1; }
+  .continuous-reader[data-review=true] .reading-unit > .reading-unit-footer { position: static; flex-wrap: wrap; background: none; opacity: 1; }
 
   /* Continuous editor. */
   .continuous-editor { position: relative; overflow-anchor: none; }
@@ -264,6 +286,11 @@
      a text block pinned beside the inspector. breakpoints.ts gives the height estimate the same width. */
   @container text (width < 60rem) {
     .segment-row { display: flex; flex-direction: column; gap: var(--pair-spacing); }
+  }
+
+  /* Without hover, a passage's state and tools stay in the flow. */
+  @media (hover: none) {
+    .continuous-reader .reading-unit > .reading-unit-footer { position: static; flex-wrap: wrap; background: none; opacity: 1; }
   }
 
   @media (width < 900px) {

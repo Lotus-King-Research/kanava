@@ -1,4 +1,4 @@
-import {api, button, clientId, el, field, input, notify, operation, report, select} from './client';
+import {api, button, details, clientId, el, field, input, notify, operation, report, select} from './client';
 import {when} from './dates';
 import type {DictionaryEntry, DictionaryOverview} from './types';
 
@@ -61,16 +61,16 @@ export class DictionaryPane {
       const openRows = new Set(Array.from(resourceBody.querySelectorAll<HTMLDetailsElement>('details[data-resource-label][open]')).map(node => node.dataset.resourceLabel));
       const versionChoices = new Map(Array.from(resourceBody.querySelectorAll<HTMLSelectElement>('select[data-resource-label]')).map(node => [node.dataset.resourceLabel, node.value]));
       resourceBody.replaceChildren(); sourceRows.clear(); updateSummary();
-      resourceBody.append(el('p', 'muted', `Catalog ${overview.catalog.commit.slice(0, 12)} · ${overview.sources.length} sources`));
+      resourceBody.append(el('p', 'muted', `${overview.sources.length} dictionary sources`), details([`Catalog ${overview.catalog.commit}`]));
       const bulk = el('div', 'panel-actions');
       bulk.append(button('Select all', () => { selected = new Set(overview.sources.map(s => s.label)); for (const checkbox of sourceRows.values()) checkbox.checked = true; updateSummary(); savePreferences(); }, 'quiet'),
         button('Select none', () => { selected.clear(); for (const checkbox of sourceRows.values()) checkbox.checked = false; updateSummary(); savePreferences(); }, 'quiet'));
       resourceBody.append(bulk);
       const obsolete = [...selected].filter(label => !overview.sources.some(source => source.label === label));
-      if (obsolete.length) resourceBody.append(el('p', 'finding', 'Saved sources absent from this catalog: '+obsolete.join(', ')+'. Choose a retained catalog or update the selection.'));
+      if (obsolete.length) resourceBody.append(el('p', 'finding', 'Saved sources no longer in this catalog: '+obsolete.join(', ')+'. Choose an earlier catalog or update the selection.'));
       if (overview.catalogs.length > 1) {
-        const catalogs = select(overview.catalogs.map(c => ({label: `${c.commit.slice(0,12)} · ${when(c.created_at)}`, value: c.catalog_id})), overview.catalog.catalog_id);
-        resourceBody.append(field('Retained catalog', catalogs), button('Use this catalog', async () => { await api(`/dictionaries/catalogs/${catalogs.value}/select`, 'POST', {expected_version: overview.catalog_version}); await poll(true); }, 'quiet'));
+        const catalogs = select(overview.catalogs.map(c => ({label: `Catalog from ${when(c.created_at)}`, value: c.catalog_id})), overview.catalog.catalog_id);
+        resourceBody.append(field('Catalog', catalogs), button('Use this catalog', async () => { await api(`/dictionaries/catalogs/${catalogs.value}/select`, 'POST', {expected_version: overview.catalog_version}); await poll(true); }, 'quiet'));
       }
       for (const source of overview.sources) {
         const row = el('article', 'dictionary-source'); const check = input(); check.type = 'checkbox'; check.checked = selected.has(source.label); check.setAttribute('aria-label', source.title); sourceRows.set(source.label, check);
@@ -96,7 +96,7 @@ export class DictionaryPane {
         if (source.versions.length) {
           const versions = select(source.versions.map(v => ({label: `${v.origin} · ${when(v.created_at)} · ${v.raw_sha256.slice(0,8)}`, value: v.resource_id})), source.resource?.resource_id ?? source.versions[0].resource_id);
           versions.dataset.resourceLabel = source.label; const chosenVersion = versionChoices.get(source.label); if (source.versions.some(v => v.resource_id === chosenVersion)) versions.value = chosenVersion!;
-          details.append(field('Retained version', versions), button('Use this version', async () => { await api(`/dictionaries/${source.label}/select`, 'POST', {catalog_id: overview.catalog.catalog_id, resource_id: versions.value, expected_version: source.binding_version}); await poll(true); }, 'quiet'));
+          details.append(field('Version', versions), button('Use this version', async () => { await api(`/dictionaries/${source.label}/select`, 'POST', {catalog_id: overview.catalog.catalog_id, resource_id: versions.value, expected_version: source.binding_version}); await poll(true); }, 'quiet'));
         }
         row.append(details); resourceBody.append(row);
       }

@@ -1,5 +1,5 @@
 import {test,expect,type Page} from '@playwright/test';
-import {chooseProject} from './navigation_helpers';
+import {chooseProject, menuCommand} from './navigation_helpers';
 const headers={'X-Kanava-Client':'annotation-polish'};
 async function open(page:Page){const p=await(await page.request.post('/__test/alignment/project',{headers})).json();await page.goto('/');await chooseProject(page,new RegExp(p.project.title));const eid=await page.getByLabel('Translation edition',{exact:true}).inputValue();return {p,pid:p.project.project_id,eid};}
 async function showPair(page:Page,id=1){await page.locator(`.pair-row[data-segment="${id}"]`).hover();await page.locator(`.pair-row[data-segment="${id}"]`).getByRole('button',{name:'Annotations',exact:true}).click();await expect(page.locator('.thread-context')).toHaveText(`Passage ${String(id).padStart(2,'0')}`);}
@@ -42,9 +42,9 @@ test('a lost original-post edit response is replayed once after reload',async({p
   const card=page.locator('.thread-card');await card.getByRole('button',{name:'Edit original post',exact:true}).click();const text=card.getByRole('textbox',{name:'Edit post',exact:true});
   let first=true;const identities:string[]=[];
   await page.route(`**/api/projects/${pid}/threads/${note.annotation_id}`,async route=>{if(route.request().method()!=='PATCH')return route.continue();identities.push(route.request().postDataJSON().operation_id);const response=await route.fetch();if(first){first=false;await route.abort();}else await route.fulfill({response});});
-  await text.fill('Changed once.');await card.getByRole('button',{name:'Save edited post',exact:true}).click();await expect(card.locator('.thread-compose-status')).toContainText('unconfirmed');
+  await text.fill('Changed once.');await card.getByRole('button',{name:'Update post',exact:true}).click();await expect(card.locator('.thread-compose-status')).toContainText('unconfirmed');
   await page.reload();await showPair(page);await card.getByRole('button',{name:'Edit original post',exact:true}).click();await expect(text).toHaveValue('Changed once.');
-  await card.getByRole('button',{name:'Save edited post',exact:true}).click();await expect(text).toHaveCount(0);expect(identities).toHaveLength(2);expect(identities[1]).toBe(identities[0]);
+  await card.getByRole('button',{name:'Update post',exact:true}).click();await expect(text).toHaveCount(0);expect(identities).toHaveLength(2);expect(identities[1]).toBe(identities[0]);
   const history=await(await page.request.get(`/api/projects/${pid}/editorial/${note.annotation_id}/history`)).json();expect(history.entries).toHaveLength(2);
 });
 
@@ -54,14 +54,14 @@ test('AI completion never overwrites typing whose draft save is still in flight'
   await page.route(`**/api/editions/${eid}/segments/1/draft`,async route=>{if(route.request().method()!=='PUT')return route.continue();arrived();await held;await route.continue();});
   const target=page.getByRole('textbox',{name:'Translation passage 1',exact:true});await target.fill('Human typing must survive.');await sent;
   await page.request.post('/__test/annotations/run',{headers});release();await expect(target).toHaveText('Human typing must survive.');
-  await expect(page.locator('.pair-row[data-segment="1"] .save-status')).toContainText('conflict');
+  await expect(page.locator('.pair-row[data-segment="1"] .save-status')).toHaveAttribute('data-activity','conflict');
   const state=await(await page.request.get(`/api/editions/${eid}/segments/1`)).json();expect(state.draft.text).toBe('Written Tibetan.');expect(state.draft.origin).toBe('ai_annotation');
   expect((await(await page.request.get(`/api/projects/${pid}/threads/${note.annotation_id}/comments`)).json()).entries).toHaveLength(1);
 });
 
 test('opening an anchored note from another edition follows the same pair thread',async({page})=>{
   const {pid,eid,p}=await open(page);const other=p.editions.find((e:any)=>e.translation_edition_id!==eid).translation_edition_id;await create(page,pid,other,'Belongs to the other edition.');
-  await page.getByRole('button',{name:'Notes',exact:true}).click();await expect(page.locator('.thread-card')).toHaveCount(1);
+  await menuCommand(page, 'Notes');await expect(page.locator('.thread-card')).toHaveCount(1);
   await page.locator('.thread-card').getByRole('button',{name:'Passage 01',exact:true}).click();await expect(page.getByLabel('Translation edition',{exact:true})).toHaveValue(other);await expect(page.locator('.thread-context')).toHaveText('Passage 01');await expect(page.locator('.thread-card')).toContainText('Belongs to the other edition.');
-  await page.locator('.thread-pane > .thread-composer').getByRole('button',{name:'Assign to Reviewer',exact:true}).click();await page.getByRole('textbox',{name:'Write an annotation',exact:true}).fill('Continue in the destination pair.');await page.getByRole('button',{name:'Post annotation',exact:true}).click();await expect(page.locator('.thread-card')).toHaveCount(2);
+  await page.locator('.thread-pane > .thread-composer').getByRole('button',{name:'Assign to Reviewer',exact:true}).click();await page.getByRole('textbox',{name:'Write an annotation',exact:true}).fill('Continue in the destination pair.');await page.getByRole('button',{name:'Post note',exact:true}).click();await expect(page.locator('.thread-card')).toHaveCount(2);
 });

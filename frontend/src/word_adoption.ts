@@ -11,7 +11,7 @@ export function wordAdoption(state: SegmentState, adopt: () => Promise<void>) {
     const line = el('p', 'word-grouping tibetan');
     for (const token of tokens) {
       const word = el('span', token.kind === 'whitespace' ? '' : 'source-word', token.text);
-      word.title = `Occurrence ${token.token_id} · ${token.start}–${token.end}`;
+      
       line.append(word);
     }
     return line;

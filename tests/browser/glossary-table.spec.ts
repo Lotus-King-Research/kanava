@@ -1,10 +1,10 @@
 import {test,expect,type Page} from '@playwright/test';
-import {chooseProject} from './navigation_helpers';
+import {chooseProject, menuCommand} from './navigation_helpers';
 const headers={'X-Kanava-Client':'glossary-table-tests'};
 const columns=['Tibetan','English','Meaning and scope','Allowed grammatical forms','Contextual exceptions','Related entries','Rationale and sources','Status and open questions'];
 async function open(page:Page){const p=await(await page.request.post('/__test/alignment/project',{headers})).json(),id=crypto.randomUUID();
   const created=await page.request.put('/api/policies/'+id,{headers:{...headers,'X-Operation-Id':crypto.randomUUID()},data:{name:'Grid fixture '+id,scope:'project',scope_id:p.project.project_id}});expect(created.ok()).toBeTruthy();
-  await page.goto('/');await chooseProject(page,new RegExp(p.project.title));await page.getByRole('button',{name:'Glossary',exact:true}).click();await page.getByLabel('Glossary collection',{exact:true}).selectOption(id);await page.getByRole('button',{name:'Edit collection',exact:true}).click();await expect(page.locator('.glossary-table-workspace')).toBeVisible();return {p,id};}
+  await page.goto('/');await chooseProject(page,new RegExp(p.project.title));await menuCommand(page, 'Glossary');await page.getByLabel('Glossary collection',{exact:true}).selectOption(id);await page.getByRole('button',{name:'Edit collection',exact:true}).click();await expect(page.locator('.glossary-table-workspace')).toBeVisible();return {p,id};}
 const cell=(page:Page,c:number,row:number)=>page.getByRole('textbox',{name:`${columns[c]} row ${row}`,exact:true});
 const saved=(page:Page)=>expect(page.locator('.glossary-table-status')).toHaveText('All changes saved');
 async function paste(page:Page,text:string,target='.glossary-table-workspace'){await page.locator(target).evaluate((node,text)=>{const data=new DataTransfer();data.setData('text/plain',text);node.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:data}));},text);}
@@ -41,13 +41,13 @@ test('lost save acknowledgement replays exactly once after reload and retains la
   await paste(page,'ཀ་\tRetained original');await expect(page.locator('.glossary-table-status')).toContainText('Save failed');
   await cell(page,2,1).fill('Later exact é reasoning');await saved(page);
   expect(requests[0].operation_id).toBe(requests[1].operation_id);expect((await(await page.request.get(`/api/policies/${id}/table`)).json()).rows).toHaveLength(1);
-  await page.getByRole('button',{name:'Close glossary table',exact:true}).click();await expect(page.locator('.glossary-table-workspace')).toHaveCount(0);await page.reload();await page.getByRole('button',{name:'Glossary',exact:true}).click();await page.getByLabel('Glossary collection',{exact:true}).selectOption(id);await page.getByRole('button',{name:'Edit collection',exact:true}).click();await expect(cell(page,2,1)).toHaveValue('Later exact é reasoning');
+  await page.getByRole('button',{name:'Close glossary table',exact:true}).click();await expect(page.locator('.glossary-table-workspace')).toHaveCount(0);await page.reload();await menuCommand(page, 'Glossary');await page.getByLabel('Glossary collection',{exact:true}).selectOption(id);await page.getByRole('button',{name:'Edit collection',exact:true}).click();await expect(cell(page,2,1)).toHaveValue('Later exact é reasoning');
 });
 
 test('cell conflicts retain local work and require explicit comparison before replacement',async({page})=>{
   const {id}=await open(page);await paste(page,'ཀ་\tOriginal');await saved(page);const state=await(await page.request.get(`/api/policies/${id}/table`)).json();
   const row=state.rows[0],other=[...row.cells];other[1]='Other window';const response=await page.request.patch(`/api/policies/${id}/table`,{headers,data:{operation_id:crypto.randomUUID(),client_id:'other-window',patches:[{entry_id:row.entry_id,before:row.cells,after:other}]}});expect(response.ok()).toBeTruthy();
-  await cell(page,1,1).fill('My reviewed choice');await expect(page.locator('.glossary-table-status')).toContainText('Conflict');await expect(cell(page,1,1)).toHaveValue('My reviewed choice');
+  await cell(page,1,1).fill('My reviewed choice');await expect(page.locator('.glossary-table-status')).toContainText('Changed elsewhere');await expect(cell(page,1,1)).toHaveValue('My reviewed choice');
   await page.getByRole('button',{name:'Review conflicting changes',exact:true}).click();await expect(page.getByRole('dialog',{name:'Compare glossary changes'})).toContainText('Other window');await page.getByRole('button',{name:'Apply my reviewed changes',exact:true}).click();await saved(page);
   expect((await(await page.request.get(`/api/policies/${id}/table`)).json()).rows[0].cells[1]).toBe('My reviewed choice');
 });

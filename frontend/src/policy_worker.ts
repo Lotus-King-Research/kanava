@@ -42,7 +42,7 @@ async function load(key: string) {
   const existing = cache.get(key); if (existing) return existing;
   const database = await db, tx = database.transaction(['bases', 'deltas']);
   const [base, deltas] = await Promise.all([requestValue(tx.objectStore('bases').get(key)), requestValue(tx.objectStore('deltas').getAll(range(key)))]);
-  if (!base) throw new Error('The retained policy journal was not found.');
+  if (!base) throw new Error('The unsaved changes were not found.');
   const state = {journal: base.journal as PolicyJournal, sequence: 0, durable: true, entries: new Map<string, GlossaryEntry>()};
   state.entries = new Map(state.journal.policy.entries.map(e => [e.entry_id, e]));
   for (const delta of deltas) {apply(state, delta.update); state.sequence = delta.sequence;}
@@ -100,7 +100,7 @@ async function execute(message: any): Promise<unknown> {
 }
 async function send(key: string) {
   const database = await db, pending = await requestValue(database.transaction('pending').objectStore('pending').get(key));
-  if (!pending) throw new Error('The exact retained policy request is missing; it was not sent.');
+  if (!pending) throw new Error('The change to send is missing; nothing was sent.');
   const journal = (await load(key)).journal;
   const response = await fetch('/api/policy-drafts/' + journal.draft_id, {method: 'PUT', headers: {'Content-Type': 'application/json', 'X-Kanava-Client': journal.client_id, 'X-Operation-Id': pending.id}, body: JSON.stringify(pending.body)});
   const value = await response.json();

@@ -9,8 +9,8 @@
   .inspector-shell > .inspector { position: relative; block-size: 100%; }
   /* Beside the text it takes its column; leaving, it stops taking space at once and fades where it was. */
   .workbench-body:is([data-pane=beside], [data-pane=pinned]) > .inspector-shell[data-leaving] { position: absolute; inset-block: 0; inset-inline-end: 0; z-index: var(--layer-pane); }
-  /* Over the text it floats below the toolbar, which stays in reach. */
-  .workbench-body[data-pane=over] > .inspector-shell { position: absolute; inset-block: var(--chrome-height) 0; inset-inline-end: 0; z-index: var(--layer-pane); block-size: auto; box-shadow: var(--shadow-dialog); }
+  /* Over the text it floats below the find bar, when that is open, so the find bar stays in reach. */
+  .workbench-body[data-pane=over] > .inspector-shell { position: absolute; inset-block: var(--workspace-top, 0) 0; inset-inline-end: 0; z-index: var(--layer-pane); block-size: auto; box-shadow: var(--shadow-dialog); }
 
   .inspector-context { font-family: var(--target-family), serif; }
   .inspector-header .pane-actions .icon-control[hidden] { display: none; }

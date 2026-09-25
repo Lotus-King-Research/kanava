@@ -17,7 +17,7 @@ class Editorial:
     def _entity_ref(self, db, entity_id):
         row = db.execute('SELECT record_id FROM entities WHERE id=?', (entity_id,)).fetchone()
         if not row:
-            fail('NOT_FOUND', 'The retained editorial item is unavailable.', 404)
+            fail('NOT_FOUND', 'This note or reference is no longer available.', 404)
         return self.r.reference(db, row[0])
 
     def save_reference(self, project_id, reference_id, request):
@@ -194,7 +194,7 @@ class Editorial:
             if note['type'] != 'pedurma' or note['anchor_side'] != 'source' or note['start'] is None:
                 fail('ANNOTATION_ANCHOR_UNRESOLVED', 'Apply a variant from an exact source-range anchor.')
             if request.variant_index >= len(note['variants']):
-                fail('SCHEMA_INVALID', 'Choose a retained variant reading.')
+                fail('SCHEMA_INVALID', 'Choose a variant reading.')
             source, _ = self.r.entity(db, request.source_edition_id, SourceEdition, 'source_edition')
             if source.project_id != project_id or source.archived or source.active_text_version_id != note['text_version_id']:
                 fail('TARGET_MISMATCH', 'The apparatus must match the exact current source edition.')
@@ -233,7 +233,7 @@ class Editorial:
             variant = note['variants'][request.variant_index]
             replacement = text[:note['start']] + variant['reading'] + text[note['end']:]
             if replacement == text:
-                fail('SCHEMA_INVALID', 'The chosen variant is identical to the retained source.')
+                fail('SCHEMA_INVALID', 'The chosen variant is identical to the Tibetan text.')
             cuts = current.split_offsets if current else []
             if any(note['start'] < cut < note['end'] for cut in cuts):
                 fail('PARTITION_INVALID', 'The chosen reading crosses an existing draft split.')

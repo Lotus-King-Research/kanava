@@ -1,4 +1,4 @@
-import {chooseProject, menuCommand} from './navigation_helpers';
+import {chooseProject, menuCommand, goToPassage} from './navigation_helpers';
 import {test, expect, type Page} from '@playwright/test';
 
 // Stage 3 of the interface roadmap (#7): the passage inspector. One side surface, which only
@@ -18,8 +18,7 @@ async function open(page: Page, width = 1920, height = 900) {
   return p;
 }
 async function jump(page: Page, id: number) {
-  await page.getByRole('button', {name: 'Navigate passages', exact: true}).click(); await page.getByLabel('Go to passage', {exact: true}).fill(String(id));
-  await page.getByRole('button', {name: 'Go', exact: true}).click(); await expect(row(page, id)).toBeVisible();
+  await goToPassage(page, id); await expect(row(page, id)).toBeVisible();
 }
 async function tool(page: Page, id: number, name: string) { await row(page, id).hover(); await row(page, id).getByRole('button', {name, exact: true}).click(); }
 /** Lines per passage, Tibetan and translation, for every mounted row. */
@@ -86,27 +85,27 @@ test('the header follows the translation as it is typed, and the counts and Read
 
 // Every entry point that used to open a panel opens its new home, one test each.
 const homes: [string, (page: Page) => Promise<void>, (page: Page) => Promise<void>][] = [
-  ['the Glossary link opens the full-screen glossary', page => page.locator('.app-bar').getByRole('button', {name: 'Glossary', exact: true}).click(),
+  ['the Glossary link opens the full-screen glossary', page => menuCommand(page, 'Glossary'),
     async page => {await expect(page.locator('.fullscreen-view[data-view=glossary]')).toBeVisible(); await expect(page.locator('.glossary-pane')).toBeVisible(); await expect(inspector(page)).toBeHidden();}],
-  ['the Guidelines link opens the full-screen guidelines', page => page.locator('.app-bar').getByRole('button', {name: 'Guidelines', exact: true}).click(),
+  ['the Guidelines link opens the full-screen guidelines', page => menuCommand(page, 'Guidelines'),
     async page => {await expect(page.locator('.fullscreen-view[data-view=guidelines]')).toBeVisible(); await expect(page.getByRole('textbox', {name: 'Style and voice', exact: true})).toBeVisible();}],
-  ['the Appearance link opens the appearance dialog', page => page.locator('.app-bar').getByRole('button', {name: 'Appearance', exact: true}).click(),
+  ['the Appearance link opens the appearance dialog', page => menuCommand(page, 'Appearance'),
     async page => {await expect(page.getByRole('dialog', {name: 'Appearance'})).toBeVisible(); await expect(inspector(page)).toBeHidden();}],
   ['the Appearance menu item opens the appearance dialog', page => menuCommand(page, 'Appearance'),
     async page => {await expect(page.getByRole('dialog', {name: 'Appearance'})).toBeVisible();}],
   ['Ctrl/⌘ + Alt + , opens the appearance dialog', page => page.keyboard.press('ControlOrMeta+Alt+,'),
     async page => {await expect(page.getByRole('dialog', {name: 'Appearance'})).toBeVisible();}],
-  ['the Processing link opens the processing dialog', page => page.locator('.app-bar').getByRole('button', {name: 'Processing', exact: true}).click(),
+  ['the Processing link opens the processing dialog', page => menuCommand(page, 'Processing history'),
     async page => {await expect(page.getByRole('dialog', {name: 'Processing'}).locator('.processing-workbench')).toBeVisible();}],
   ['the Backups menu item opens the backups dialog', page => menuCommand(page, 'Backups'),
     async page => {await expect(page.getByRole('dialog', {name: 'Library backups'}).getByRole('button', {name: 'Back up now', exact: true})).toBeVisible();}],
   ['the Dictionaries menu item opens the catalogue dialog', page => menuCommand(page, 'Dictionaries'),
     async page => {const catalogue = page.getByRole('dialog', {name: 'Padma dictionaries'}); await expect(catalogue.locator('.dictionary-source').first()).toBeVisible(); await expect(catalogue.getByLabel('Dictionary query')).toHaveCount(0);}],
-  ['the Notes button opens the project’s notes in a dialog', page => page.getByRole('button', {name: 'Notes', exact: true}).click(),
+  ['the Notes button opens the project’s notes in a dialog', page => menuCommand(page, 'Notes'),
     async page => {await expect(page.getByRole('dialog', {name: 'Notes'}).locator('.thread-context')).toHaveText('Project notes'); await expect(inspector(page)).toBeHidden();}],
-  ['the Workspace link sets the inspector width in a dialog', page => page.getByRole('button', {name: 'Workspace', exact: true}).click(),
+  ['the Workspace link sets the inspector width in a dialog', page => menuCommand(page, 'Workspace'),
     async page => {await expect(page.getByRole('dialog', {name: 'Workspace layout'}).getByLabel('Inspector width', {exact: true})).toHaveValue('350');}],
-  ['the Research button opens Words with its AI commands', async page => {await row(page, 4).locator('.segment-number').click(); await page.getByRole('button', {name: 'Research', exact: true}).click();},
+  ['the Research button opens Words with its AI commands', async page => {await row(page, 4).locator('.segment-number').click(); await page.keyboard.press('ControlOrMeta+Alt+r');},
     async page => {await expect(tab(page, 'Words')).toHaveAttribute('aria-selected', 'true'); await expect(page.locator('.words-research')).toHaveAttribute('open', ''); await expect(title(page)).toHaveText('Passage 04');}],
   ['Ctrl/⌘ + Alt + R opens Words for the selection', async page => {await row(page, 4).locator('.segment-number').click(); await page.keyboard.press('ControlOrMeta+Alt+r');},
     async page => {await expect(tab(page, 'Words')).toHaveAttribute('aria-selected', 'true'); await expect(page.getByRole('button', {name: 'Lookup word', exact: true})).toBeVisible();}],
@@ -146,14 +145,16 @@ for (const width of [1280, 1440, 1920]) test(`opening, closing and switching the
   expect(text.x + text.width).toBeLessThanOrEqual(pane.x + 1);
 });
 
-test('where there is no room the inspector floats below the toolbar, which stays in reach', async ({page}) => {
+test('where there is no room the inspector floats over the text, below the bar, which stays in reach', async ({page}) => {
   await open(page, 1440); await tool(page, 4, 'Alignment'); await settle(page);
   await expect(page.locator('.workbench-body')).toHaveAttribute('data-pane', 'over');
-  const shell = (await page.locator('.inspector-shell').boundingBox())!, toolbar = (await page.locator('.workspace-header').boundingBox())!;
-  expect(shell.y).toBeGreaterThanOrEqual(toolbar.y + toolbar.height - 1);
+  const shell = (await page.locator('.inspector-shell').boundingBox())!, bar = (await page.locator('.app-bar').boundingBox())!;
+  expect(shell.y).toBeGreaterThanOrEqual(bar.y + bar.height - 1);
   await expect(page.locator('.inspector-shell')).toHaveCSS('box-shadow', /rgba?\(/);
-  await page.getByRole('button', {name: 'Next unresolved', exact: true}).click();
-  await page.getByRole('button', {name: 'Research', exact: true}).click(); await expect(inspector(page)).toBeHidden();
+  // The bar stays in reach above it.
+  await page.getByRole('button', {name: 'Application menu', exact: true}).click(); await expect(page.getByRole('menu', {name: 'Application menu', exact: true})).toBeVisible();
+  await page.keyboard.press('Escape'); await expect(page.getByRole('menu', {name: 'Application menu', exact: true})).toBeHidden();
+  await inspector(page).getByRole('button', {name: 'Close', exact: true}).click(); await expect(inspector(page)).toBeHidden();
 });
 
 test('the inspector’s motion animates only transform and opacity', async ({page}) => {
@@ -241,7 +242,7 @@ test('one dictionary lookup, in Words, and one catalogue, in a dialog', async ({
   const catalogue = page.getByRole('dialog', {name: 'Padma dictionaries'}); await expect(catalogue.locator('.dictionary-source').first()).toBeVisible();
   await expect(catalogue.getByRole('searchbox', {name: 'Dictionary query'})).toHaveCount(0); await expect(catalogue.getByRole('button', {name: /Look up/})).toHaveCount(0);
   await page.keyboard.press('Escape');
-  await page.locator('.app-bar').getByRole('button', {name: 'Glossary', exact: true}).click(); await expect(page.locator('.glossary-pane')).toBeVisible();
+  await menuCommand(page, 'Glossary'); await expect(page.locator('.glossary-pane')).toBeVisible();
   await expect(page.getByRole('searchbox', {name: 'Dictionary query'})).toHaveCount(0);
 });
 
@@ -249,12 +250,13 @@ test('Glossary and Guidelines take the text area, and Esc returns to the same pa
   await open(page, 1440); await jump(page, 20); await settle(page);
   const target = row(page, 20).getByRole('textbox'); await target.click();
   await target.evaluate(node => { const range = document.createRange(); range.setStart(node.firstChild!, 5); range.setEnd(node.firstChild!, 14); getSelection()!.removeAllRanges(); getSelection()!.addRange(range); document.dispatchEvent(new Event('selectionchange')); });
-  await page.getByRole('button', {name: 'Research', exact: true}).click(); await expect(title(page)).toHaveText('Passage 20'); await settle(page);
+  await page.keyboard.press('ControlOrMeta+Alt+r'); await expect(title(page)).toHaveText('Passage 20'); await settle(page);
   const place = () => page.evaluate(() => ({scroll: Math.round(document.querySelector('.text-scroll')!.scrollTop), top: Math.round(document.querySelector('.pair-row[data-segment="20"]')!.getBoundingClientRect().top), selection: getSelection()!.toString()}));
   const before = await place(); expect(before.selection).toBe('the sky, ');
   for (const [name, view] of [['Glossary', 'glossary'], ['Guidelines', 'guidelines']]) {
-    await page.locator('.app-bar').getByRole('button', {name, exact: true}).click(); await expect(page.locator(`.fullscreen-view[data-view=${view}]`)).toBeVisible();
-    await expect(page.locator('.app-bar').getByRole('button', {name, exact: true})).toHaveAttribute('aria-current', 'true');
+    await menuCommand(page, name); await expect(page.locator(`.fullscreen-view[data-view=${view}]`)).toBeVisible();
+    // The menu marks the view that is open.
+    await expect(page.locator(`.app-menu [data-panel="${view}"]`)).toHaveAttribute('aria-current', 'true');
     // The text area and its toolbar are covered, and nothing in them can be reached.
     await expect(page.locator('.text-scroll')).toHaveAttribute('aria-hidden', 'true'); await expect(page.locator('.workspace-header')).toHaveJSProperty('inert', true); await expect(inspector(page)).toBeHidden();
     const view_ = (await page.locator('.fullscreen-view').boundingBox())!, workspace = (await page.locator('.workspace').boundingBox())!; expect(view_).toEqual(workspace);
@@ -266,7 +268,7 @@ test('Glossary and Guidelines take the text area, and Esc returns to the same pa
 test('Esc in a glossary table cell leaves the cell, then closes the table, then the Glossary', async ({page}) => {
   const p = await open(page), id = 'inspector-table-' + crypto.randomUUID();
   await page.request.put(`/api/policies/${id}`, {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()}, data: {name: 'Table words', scope: 'project', scope_id: p.project.project_id, expected_revision: 0, entries: [], guidelines: {}, active: true}});
-  await page.locator('.app-bar').getByRole('button', {name: 'Glossary', exact: true}).click(); await page.getByRole('button', {name: 'Edit collection', exact: true}).click();
+  await menuCommand(page, 'Glossary'); await page.getByRole('button', {name: 'Edit collection', exact: true}).click();
   const table = page.getByRole('region', {name: 'Glossary collection table'}); await expect(table).toBeVisible();
   await page.getByRole('button', {name: 'Add rows', exact: true}).click(); const cell = table.locator('textarea').first(); await cell.focus();
   await page.keyboard.press('Escape'); await expect(cell).not.toBeFocused(); await expect(table).toBeVisible();
@@ -284,7 +286,7 @@ test('the inspector and the full-screen views are built from the pane kit', asyn
     if (name !== 'Notes') await expect(inspector(page).locator('.inspector-body .pane-section-label').first()).toHaveCSS('text-transform', 'uppercase');
   }
   for (const [name, view] of [['Glossary', 'glossary'], ['Guidelines', 'guidelines']]) {
-    await page.locator('.app-bar').getByRole('button', {name, exact: true}).click(); const full = page.locator(`.fullscreen-view[data-view=${view}]`);
+    await menuCommand(page, name); const full = page.locator(`.fullscreen-view[data-view=${view}]`);
     await expect(full.locator('.pane-header .pane-title')).toBeVisible(); await expect(full.locator('.pane-header')).toHaveCSS('height', '48px'); await expect(full.locator('.pane-body')).toBeVisible();
     await page.keyboard.press('Escape'); await expect(full).toHaveCount(0);
   }

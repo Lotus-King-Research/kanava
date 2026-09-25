@@ -1,4 +1,4 @@
-import {legacyGlossary} from './navigation_helpers';
+import {legacyGlossary, menuCommand} from './navigation_helpers';
 import {chooseProject} from './navigation_helpers';
 import {test, expect, type Page, type Locator} from '@playwright/test';
 const headers = {'X-Kanava-Client': 'kanava-local-v1'};
@@ -7,12 +7,12 @@ async function open(page: Page) {
   const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
   await page.goto('/');
   await chooseProject(page, new RegExp(p.project.title));
-  await page.getByRole('button', {name: 'Guidelines', exact: true}).click();
+  await menuCommand(page, 'Guidelines');
   await expect(box(page, 'Style and voice')).toBeVisible();
   return p;
 }
 async function saved(page: Page) {
-  await expect(page.locator('.policy-save-status')).toHaveText('Draft saved in library · save a policy revision to apply it.');
+  await expect(page.locator('.policy-save-status')).toHaveText('Changes saved · apply them to use them in translation.');
 }
 async function selectText(node: Locator, start: number, end: number, backwards = false) {
   await node.focus();
@@ -42,13 +42,13 @@ test('rich guidelines retain exact Unicode, backwards ranges, reload undo and im
   await expect(style.locator('strong')).toHaveText('Tibetan');
   expect(await page.evaluate(() => getSelection()?.toString())).toBe('Tibetan');
   await page.reload();
-  await page.getByRole('button', {name: 'Guidelines', exact: true}).click();
+  await menuCommand(page, 'Guidelines');
   await expect(style.locator('strong')).toHaveText('Tibetan');
-  await page.getByRole('button', {name: 'Undo policy change', exact: true}).click(); await saved(page);
+  await page.getByRole('button', {name: 'Undo change', exact: true}).click(); await saved(page);
   await expect(style.locator('strong')).toHaveCount(0);
   expect(await style.evaluate(node => node.textContent)).toBe(text);
-  await page.getByRole('button', {name: 'Redo policy change', exact: true}).click(); await saved(page);
-  await page.getByRole('button', {name: 'Save policy revision', exact: true}).click();
+  await page.getByRole('button', {name: 'Redo change', exact: true}).click(); await saved(page);
+  await page.getByRole('button', {name: 'Apply changes', exact: true}).click();
   await expect(page.locator('.policy-save-status')).toHaveText('Saved revision 1');
   const id = await page.getByLabel('Collection', {exact: true}).inputValue();
   const policy = (await (await page.request.get(`/api/policies/${id}/revisions/1`)).json()).policy;
@@ -58,7 +58,7 @@ test('rich guidelines retain exact Unicode, backwards ranges, reload undo and im
 
 test('glossary definitions and reference passages preserve links and emphasis through term undo', async ({page}) => {
   await open(page);
-  await page.getByRole('button', {name: 'Glossary', exact: true}).click();await legacyGlossary(page);
+  await menuCommand(page, 'Glossary');await legacyGlossary(page);
   await page.getByRole('button', {name: '+ Add term', exact: true}).click();
   await box(page, 'Tibetan term').fill('བོད་');
   await box(page, 'Preferred translation').fill('Tibetan');
@@ -74,10 +74,10 @@ test('glossary definitions and reference passages preserve links and emphasis th
   await page.getByRole('button', {name: 'Italic Referenced passage', exact: true}).click();
   await saved(page);
   await page.getByRole('button', {name: 'Remove reference', exact: true}).click();
-  await page.getByRole('button', {name: 'Undo policy change', exact: true}).click();
+  await page.getByRole('button', {name: 'Undo change', exact: true}).click();
   await saved(page);
   await expect(box(page, 'Referenced passage').locator('em')).toHaveText('བོད་');
-  await page.getByRole('button', {name: 'Save policy revision', exact: true}).click();
+  await page.getByRole('button', {name: 'Apply changes', exact: true}).click();
   await expect(page.locator('.policy-save-status')).toHaveText('Saved revision 1');
   const id = await page.getByLabel('Collection', {exact: true}).inputValue();
   const entry = (await (await page.request.get(`/api/policies/${id}/revisions/1`)).json()).policy.entries[0];
@@ -103,7 +103,7 @@ test('rich guideline presets support local undo and apply as one undoable policy
   await expect(prose.locator('em')).toHaveCount(0);
   await form.getByRole('button', {name: 'Redo preset prose', exact: true}).click();
   await expect(prose.locator('em')).toHaveText('Preset');
-  await form.getByRole('button', {name: 'Save guideline preset', exact: true}).click();
+  await form.getByRole('button', {name: 'Create guideline preset', exact: true}).click();
   await expect(form).toHaveCount(0);
   const presets = page.getByRole('dialog', {name: 'Guideline presets', exact: true});
   const card = presets.locator('.completion-card').filter({hasText: 'Rich preset'});
@@ -111,7 +111,7 @@ test('rich guideline presets support local undo and apply as one undoable policy
   await page.getByRole('button', {name: 'Apply preset to draft', exact: true}).click();
   await expect(presets).toHaveCount(0); await saved(page);
   await expect(style.locator('em')).toHaveText('Preset');
-  await page.getByRole('button', {name: 'Undo policy change', exact: true}).click(); await saved(page);
+  await page.getByRole('button', {name: 'Undo change', exact: true}).click(); await saved(page);
   await expect(style.locator('em')).toHaveCount(0);
   await expect(style.locator('strong')).toHaveText('Preset source');
 });
