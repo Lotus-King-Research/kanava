@@ -1,0 +1,1275 @@
+{
+  "stage": 6,
+  "issue": 10,
+  "date": "2026-09-25",
+  "library": "fresh copies of .kanava/reference-run, served with workers disabled; navigation only, no text typed, no Ready decision",
+  "builds": {
+    "before": "main 86170a6 (stage 5), index-TnauTxye.js / index-CrhCWpTX.css",
+    "after": "ui-stage-6-home-comforts, index-CJWjL9Ds.js / index-eGgnyMCR.css"
+  },
+  "before": {
+    "1440": {
+      "width": 1440,
+      "height": 900,
+      "tibetan": {
+        "barTitle": {
+          "fontSize": "15px",
+          "lineHeight": "22.5px",
+          "overflowY": "hidden",
+          "lang": "bo",
+          "inkRows": 36,
+          "inkRowsFreed": 39,
+          "clipped": true
+        },
+        "finding": {
+          "text": "གང་དུ་ཡང་ can also mean 'anywhere'; context favors 'as anything whatsoever'.",
+          "latin": "15px",
+          "tibetan": "15px",
+          "wrapped": false
+        },
+        "findingFonts": [
+          "Lora (73)"
+        ],
+        "find": {
+          "fontSize": "12px",
+          "lineHeight": "18px",
+          "height": 32,
+          "overflowY": "clip",
+          "script": null,
+          "lang": null,
+          "fonts": [
+            "Kokonor (23)",
+            ".SF NS (1)"
+          ],
+          "inkInBox": 17,
+          "inkFree": 18,
+          "clipped": false
+        },
+        "switcher": {
+          "fontSize": "15px",
+          "lineHeight": "22.5px",
+          "height": 48,
+          "overflowY": "clip",
+          "script": null,
+          "lang": null,
+          "fonts": [
+            "Kokonor (6)"
+          ],
+          "inkInBox": 14,
+          "inkFree": 14,
+          "clipped": false
+        },
+        "switcherResults": [
+          "Passage 1 ༄༅། །རྟོག་མེད་ནམ་མཁའ་སྤྲིན་ཕུང་བཞུགས་སོ། །",
+          "Passage 5 ནམ་མཁའ་སྤྲིན་ཕུང་གསལ་བར་བྱ། །",
+          "Passage 17 དཔེར་ན་ནམ་མཁའ་ལྟ་བུ་ཡེ་ནས་རྣམ་པར་དག་པའོ། །",
+          "Passage 36 འཁྲུལ་འཛིན་རང་སེམས་ཀྱང་རྟེན་མེད་ནམ་མཁའ་ལྟར་ཐག་གཅད།"
+        ]
+      },
+      "iconSummary": {
+        "grids": [
+          "0 0 24 24",
+          "0 0 12 12"
+        ],
+        "strokes": [
+          "1.5px none"
+        ],
+        "sizes": [
+          9,
+          16,
+          18
+        ],
+        "extents": {
+          "min": 13.333333333333334,
+          "max": 15
+        }
+      },
+      "dark": {
+        "theme": null,
+        "ground": "#262421",
+        "ink": "#e0dbd2",
+        "muted": "#9f9b94",
+        "accentText": "#b48f93",
+        "raised": "#2d2a27",
+        "accent": "#874454",
+        "onAccent": "#e0dbd2",
+        "contrast": {
+          "ink": 11.23,
+          "muted": 5.59,
+          "accentText": 5.37,
+          "onAccent": 5.1
+        },
+        "themeColor": "#262421"
+      },
+      "errors": [],
+      "iconCount": 225
+    },
+    "1920": {
+      "width": 1920,
+      "height": 1000,
+      "tibetan": {
+        "barTitle": {
+          "fontSize": "15px",
+          "lineHeight": "22.5px",
+          "overflowY": "hidden",
+          "lang": "bo",
+          "inkRows": 36,
+          "inkRowsFreed": 39,
+          "clipped": true
+        },
+        "finding": {
+          "text": "གང་དུ་ཡང་ can also mean 'anywhere'; context favors 'as anything whatsoever'.",
+          "latin": "15px",
+          "tibetan": "15px",
+          "wrapped": false
+        },
+        "findingFonts": [
+          "Lora (41)"
+        ],
+        "find": {
+          "fontSize": "12px",
+          "lineHeight": "18px",
+          "height": 32,
+          "overflowY": "clip",
+          "script": null,
+          "lang": null,
+          "fonts": [
+            "Kokonor (23)",
+            ".SF NS (1)"
+          ],
+          "inkInBox": 17,
+          "inkFree": 18,
+          "clipped": false
+        },
+        "switcher": {
+          "fontSize": "15px",
+          "lineHeight": "22.5px",
+          "height": 48,
+          "overflowY": "clip",
+          "script": null,
+          "lang": null,
+          "fonts": [
+            "Kokonor (6)"
+          ],
+          "inkInBox": 14,
+          "inkFree": 14,
+          "clipped": false
+        },
+        "switcherResults": [
+          "Passage 1 ༄༅། །རྟོག་མེད་ནམ་མཁའ་སྤྲིན་ཕུང་བཞུགས་སོ། །",
+          "Passage 5 ནམ་མཁའ་སྤྲིན་ཕུང་གསལ་བར་བྱ། །",
+          "Passage 17 དཔེར་ན་ནམ་མཁའ་ལྟ་བུ་ཡེ་ནས་རྣམ་པར་དག་པའོ། །",
+          "Passage 36 འཁྲུལ་འཛིན་རང་སེམས་ཀྱང་རྟེན་མེད་ནམ་མཁའ་ལྟར་ཐག་གཅད།"
+        ]
+      },
+      "iconSummary": {
+        "grids": [
+          "0 0 24 24",
+          "0 0 12 12"
+        ],
+        "strokes": [
+          "1.5px none"
+        ],
+        "sizes": [
+          9,
+          16,
+          18
+        ],
+        "extents": {
+          "min": 13.333333333333334,
+          "max": 15
+        }
+      },
+      "dark": {
+        "theme": null,
+        "ground": "#262421",
+        "ink": "#e0dbd2",
+        "muted": "#9f9b94",
+        "accentText": "#b48f93",
+        "raised": "#2d2a27",
+        "accent": "#874454",
+        "onAccent": "#e0dbd2",
+        "contrast": {
+          "ink": 11.23,
+          "muted": 5.59,
+          "accentText": 5.37,
+          "onAccent": 5.1
+        },
+        "themeColor": "#262421"
+      },
+      "errors": [],
+      "iconCount": 247
+    }
+  },
+  "after": {
+    "1440": {
+      "width": 1440,
+      "height": 900,
+      "tibetan": {
+        "barTitle": {
+          "fontSize": "17px",
+          "lineHeight": "25.5px",
+          "overflowY": "visible",
+          "lang": "bo",
+          "inkRows": 40,
+          "inkRowsFreed": 40,
+          "clipped": false
+        },
+        "finding": {
+          "text": "གང་དུ་ཡང་ can also mean 'anywhere'; context favors 'as anything whatsoever'.",
+          "latin": "15px",
+          "tibetan": "20px",
+          "wrapped": true
+        },
+        "findingFonts": [
+          "Noto Serif Tibetan (8)"
+        ],
+        "find": {
+          "fontSize": "12px",
+          "lineHeight": "normal",
+          "height": 40,
+          "overflowY": "clip",
+          "script": "bo",
+          "lang": null,
+          "fonts": [
+            "Noto Serif Tibetan (23)"
+          ],
+          "inkInBox": 31,
+          "inkFree": 32,
+          "clipped": false
+        },
+        "switcher": {
+          "fontSize": "15px",
+          "lineHeight": "normal",
+          "height": 48,
+          "overflowY": "clip",
+          "script": "bo",
+          "lang": null,
+          "fonts": [
+            "Noto Serif Tibetan (6)"
+          ],
+          "inkInBox": 23,
+          "inkFree": 24,
+          "clipped": false
+        },
+        "switcherResults": [
+          "Passage 1 ༄༅། །རྟོག་མེད་ནམ་མཁའ་སྤྲིན་ཕུང་བཞུགས་སོ། །",
+          "Passage 5 ནམ་མཁའ་སྤྲིན་ཕུང་གསལ་བར་བྱ། །",
+          "Passage 17 དཔེར་ན་ནམ་མཁའ་ལྟ་བུ་ཡེ་ནས་རྣམ་པར་དག་པའོ། །",
+          "Passage 36 འཁྲུལ་འཛིན་རང་སེམས་ཀྱང་རྟེན་མེད་ནམ་མཁའ་ལྟར་ཐག་གཅད།"
+        ],
+        "library": {
+          "title": {
+            "lang": "bo",
+            "size": "20px"
+          },
+          "author": {
+            "text": "ཀློང་ཆེན་རབ་འབྱམས།",
+            "lang": "bo",
+            "size": "16px"
+          }
+        }
+      },
+      "iconSummary": {
+        "grids": [
+          "0 0 20 20"
+        ],
+        "strokes": [
+          "1.5px non-scaling-stroke"
+        ],
+        "sizes": [
+          9,
+          16,
+          20
+        ],
+        "extents": {
+          "min": 13,
+          "max": 14.5
+        }
+      },
+      "dark": {
+        "theme": "dark",
+        "ground": "#262421",
+        "ink": "#e0dbd2",
+        "muted": "#9f9b94",
+        "accentText": "#b48f93",
+        "raised": "#2d2a27",
+        "accent": "#874454",
+        "onAccent": "#e0dbd2",
+        "contrast": {
+          "ink": 11.23,
+          "muted": 5.59,
+          "accentText": 5.37,
+          "onAccent": 5.1
+        },
+        "themeColor": "#262421"
+      },
+      "focus": {
+        "entered": {
+          "focus": true,
+          "barBottom": 0,
+          "rail": "none",
+          "line": 342,
+          "passage": "13",
+          "passageTop": 342,
+          "heldOpacity": "1",
+          "otherOpacity": "0.3"
+        },
+        "next": {
+          "focus": true,
+          "barBottom": 0,
+          "rail": "none",
+          "line": 342,
+          "passage": "14",
+          "passageTop": 342,
+          "heldOpacity": "1",
+          "otherOpacity": "0.3"
+        },
+        "edge": {
+          "barTop": 0
+        },
+        "reader": {
+          "focus": true,
+          "barBottom": 0,
+          "rail": "none",
+          "line": 342,
+          "passage": "17",
+          "passageTop": 323,
+          "heldOpacity": "1",
+          "otherOpacity": "0.3"
+        },
+        "left": {
+          "focus": false,
+          "barBottom": 48,
+          "rail": "flex",
+          "line": 324,
+          "passage": null,
+          "passageTop": null,
+          "heldOpacity": null,
+          "otherOpacity": "1"
+        }
+      },
+      "daylight": {
+        "theme": "daylight",
+        "ground": "#ece9e4",
+        "ink": "#262421",
+        "muted": "#5f5c59",
+        "accentText": "#783f4c",
+        "raised": "#e5e2dd",
+        "accent": "#874454",
+        "onAccent": "#e0dbd2",
+        "contrast": {
+          "ink": 12.78,
+          "muted": 5.49,
+          "accentText": 6.63,
+          "onAccent": 5.1
+        },
+        "themeColor": "#ece9e4"
+      },
+      "menu": [
+        "Library",
+        "New translation",
+        "—",
+        "Glossary",
+        "Guidelines",
+        "Notes",
+        "Projects and editions",
+        "—",
+        "Focus mode [off]",
+        "Daylight [on]",
+        "Appearance",
+        "Workspace",
+        "Keyboard shortcuts",
+        "—",
+        "Processing history",
+        "Backups",
+        "Dictionaries"
+      ],
+      "backToDark": "dark",
+      "errors": [],
+      "iconCount": 225
+    },
+    "1920": {
+      "width": 1920,
+      "height": 1000,
+      "tibetan": {
+        "barTitle": {
+          "fontSize": "17px",
+          "lineHeight": "25.5px",
+          "overflowY": "visible",
+          "lang": "bo",
+          "inkRows": 40,
+          "inkRowsFreed": 40,
+          "clipped": false
+        },
+        "finding": {
+          "text": "གང་དུ་ཡང་ can also mean 'anywhere'; context favors 'as anything whatsoever'.",
+          "latin": "15px",
+          "tibetan": "20px",
+          "wrapped": true
+        },
+        "findingFonts": [
+          "Noto Serif Tibetan (8)"
+        ],
+        "find": {
+          "fontSize": "12px",
+          "lineHeight": "normal",
+          "height": 40,
+          "overflowY": "clip",
+          "script": "bo",
+          "lang": null,
+          "fonts": [
+            "Noto Serif Tibetan (23)"
+          ],
+          "inkInBox": 31,
+          "inkFree": 32,
+          "clipped": false
+        },
+        "switcher": {
+          "fontSize": "15px",
+          "lineHeight": "normal",
+          "height": 48,
+          "overflowY": "clip",
+          "script": "bo",
+          "lang": null,
+          "fonts": [
+            "Noto Serif Tibetan (6)"
+          ],
+          "inkInBox": 23,
+          "inkFree": 24,
+          "clipped": false
+        },
+        "switcherResults": [
+          "Passage 1 ༄༅། །རྟོག་མེད་ནམ་མཁའ་སྤྲིན་ཕུང་བཞུགས་སོ། །",
+          "Passage 5 ནམ་མཁའ་སྤྲིན་ཕུང་གསལ་བར་བྱ། །",
+          "Passage 17 དཔེར་ན་ནམ་མཁའ་ལྟ་བུ་ཡེ་ནས་རྣམ་པར་དག་པའོ། །",
+          "Passage 36 འཁྲུལ་འཛིན་རང་སེམས་ཀྱང་རྟེན་མེད་ནམ་མཁའ་ལྟར་ཐག་གཅད།"
+        ],
+        "library": {
+          "title": {
+            "lang": "bo",
+            "size": "20px"
+          },
+          "author": {
+            "text": "ཀློང་ཆེན་རབ་འབྱམས།",
+            "lang": "bo",
+            "size": "16px"
+          }
+        }
+      },
+      "iconSummary": {
+        "grids": [
+          "0 0 20 20"
+        ],
+        "strokes": [
+          "1.5px non-scaling-stroke"
+        ],
+        "sizes": [
+          9,
+          16,
+          20
+        ],
+        "extents": {
+          "min": 13,
+          "max": 14.5
+        }
+      },
+      "dark": {
+        "theme": "dark",
+        "ground": "#262421",
+        "ink": "#e0dbd2",
+        "muted": "#9f9b94",
+        "accentText": "#b48f93",
+        "raised": "#2d2a27",
+        "accent": "#874454",
+        "onAccent": "#e0dbd2",
+        "contrast": {
+          "ink": 11.23,
+          "muted": 5.59,
+          "accentText": 5.37,
+          "onAccent": 5.1
+        },
+        "themeColor": "#262421"
+      },
+      "focus": {
+        "entered": {
+          "focus": true,
+          "barBottom": 0,
+          "rail": "none",
+          "line": 380,
+          "passage": "13",
+          "passageTop": 380,
+          "heldOpacity": "1",
+          "otherOpacity": "0.3"
+        },
+        "next": {
+          "focus": true,
+          "barBottom": 0,
+          "rail": "none",
+          "line": 380,
+          "passage": "14",
+          "passageTop": 380,
+          "heldOpacity": "1",
+          "otherOpacity": "0.3"
+        },
+        "edge": {
+          "barTop": 0
+        },
+        "reader": {
+          "focus": true,
+          "barBottom": 0,
+          "rail": "none",
+          "line": 380,
+          "passage": "17",
+          "passageTop": 323,
+          "heldOpacity": "1",
+          "otherOpacity": "0.3"
+        },
+        "left": {
+          "focus": false,
+          "barBottom": 48,
+          "rail": "flex",
+          "line": 362,
+          "passage": null,
+          "passageTop": null,
+          "heldOpacity": null,
+          "otherOpacity": "1"
+        }
+      },
+      "daylight": {
+        "theme": "daylight",
+        "ground": "#ece9e4",
+        "ink": "#262421",
+        "muted": "#5f5c59",
+        "accentText": "#783f4c",
+        "raised": "#e5e2dd",
+        "accent": "#874454",
+        "onAccent": "#e0dbd2",
+        "contrast": {
+          "ink": 12.78,
+          "muted": 5.49,
+          "accentText": 6.63,
+          "onAccent": 5.1
+        },
+        "themeColor": "#ece9e4"
+      },
+      "menu": [
+        "Library",
+        "New translation",
+        "—",
+        "Glossary",
+        "Guidelines",
+        "Notes",
+        "Projects and editions",
+        "—",
+        "Focus mode [off]",
+        "Daylight [on]",
+        "Appearance",
+        "Workspace",
+        "Keyboard shortcuts",
+        "—",
+        "Processing history",
+        "Backups",
+        "Dictionaries"
+      ],
+      "backToDark": "dark",
+      "errors": [],
+      "iconCount": 247
+    }
+  },
+  "install": {
+    "manifestErrors": [],
+    "installabilityErrors": [],
+    "manifest": {
+      "name": "Kanava",
+      "display": "standalone",
+      "start_url": "/",
+      "theme_color": "#262421",
+      "icons": [
+        "/icons/kanava.svg any any",
+        "/icons/kanava-192.png 192x192 any",
+        "/icons/kanava-512.png 512x512 any",
+        "/icons/kanava-maskable-512.png 512x512 maskable"
+      ]
+    },
+    "serviceWorker": "http://127.0.0.1:8796/",
+    "pngSizes": [
+      "/icons/kanava-192.png 192x192",
+      "/icons/kanava-512.png 512x512",
+      "/icons/kanava-maskable-512.png 512x512"
+    ],
+    "stopped": {
+      "title": "Kanava",
+      "heading": "Kanava is not running"
+    },
+    "reconnected": true
+  },
+  "iconSheet": {
+    "file": "home-comforts-20260925/icons-side-by-side.png",
+    "icons": [
+      {
+        "name": "reviewer",
+        "before": {
+          "x": 4,
+          "y": 3,
+          "width": 16,
+          "height": 18,
+          "grid": 24
+        },
+        "after": {
+          "x": 3.5,
+          "y": 2.75,
+          "width": 13,
+          "height": 14.5,
+          "grid": 20
+        }
+      },
+      {
+        "name": "translator",
+        "before": {
+          "x": 3,
+          "y": 3,
+          "width": 18,
+          "height": 18,
+          "grid": 24
+        },
+        "after": {
+          "x": 2.5,
+          "y": 2.5,
+          "width": 15,
+          "height": 15,
+          "grid": 20
+        }
+      },
+      {
+        "name": "reply",
+        "before": {
+          "x": 3,
+          "y": 5,
+          "width": 18,
+          "height": 14,
+          "grid": 24
+        },
+        "after": {
+          "x": 3,
+          "y": 4,
+          "width": 14,
+          "height": 12,
+          "grid": 20
+        }
+      },
+      {
+        "name": "send",
+        "before": {
+          "x": 3,
+          "y": 3,
+          "width": 18,
+          "height": 18,
+          "grid": 24
+        },
+        "after": {
+          "x": 3,
+          "y": 3.25,
+          "width": 14.5,
+          "height": 13.5,
+          "grid": 20
+        }
+      },
+      {
+        "name": "filter",
+        "before": {
+          "x": 4,
+          "y": 6,
+          "width": 16,
+          "height": 12,
+          "grid": 24
+        },
+        "after": {
+          "x": 3,
+          "y": 5.5,
+          "width": 14,
+          "height": 9,
+          "grid": 20
+        }
+      },
+      {
+        "name": "pause",
+        "before": {
+          "x": 8,
+          "y": 4,
+          "width": 8,
+          "height": 16,
+          "grid": 24
+        },
+        "after": {
+          "x": 7,
+          "y": 4,
+          "width": 6,
+          "height": 12,
+          "grid": 20
+        }
+      },
+      {
+        "name": "open",
+        "before": {
+          "x": 3,
+          "y": 3,
+          "width": 18,
+          "height": 18,
+          "grid": 24
+        },
+        "after": {
+          "x": 2.75,
+          "y": 2.75,
+          "width": 14.5,
+          "height": 14.5,
+          "grid": 20
+        }
+      },
+      {
+        "name": "info",
+        "before": {
+          "x": 3,
+          "y": 3,
+          "width": 18,
+          "height": 18,
+          "grid": 24
+        },
+        "after": {
+          "x": 2.75,
+          "y": 2.75,
+          "width": 14.5,
+          "height": 14.5,
+          "grid": 20
+        }
+      },
+      {
+        "name": "table",
+        "before": {
+          "x": 3,
+          "y": 4,
+          "width": 18,
+          "height": 16,
+          "grid": 24
+        },
+        "after": {
+          "x": 2.75,
+          "y": 3.75,
+          "width": 14.5,
+          "height": 12.5,
+          "grid": 20
+        }
+      },
+      {
+        "name": "history",
+        "before": {
+          "x": 3,
+          "y": 3.22,
+          "width": 17.92,
+          "height": 18,
+          "grid": 24
+        },
+        "after": {
+          "x": 3.5,
+          "y": 3,
+          "width": 14,
+          "height": 14,
+          "grid": 20
+        }
+      },
+      {
+        "name": "copy",
+        "before": {
+          "x": 3,
+          "y": 3,
+          "width": 18,
+          "height": 18,
+          "grid": 24
+        },
+        "after": {
+          "x": 3.25,
+          "y": 3.25,
+          "width": 13.5,
+          "height": 13.5,
+          "grid": 20
+        }
+      },
+      {
+        "name": "download",
+        "before": {
+          "x": 4,
+          "y": 3,
+          "width": 16,
+          "height": 18,
+          "grid": 24
+        },
+        "after": {
+          "x": 3.25,
+          "y": 2.75,
+          "width": 13.5,
+          "height": 14.5,
+          "grid": 20
+        }
+      },
+      {
+        "name": "upload",
+        "before": {
+          "x": 4,
+          "y": 4,
+          "width": 16,
+          "height": 17,
+          "grid": 24
+        },
+        "after": {
+          "x": 3.25,
+          "y": 2.75,
+          "width": 13.5,
+          "height": 14.5,
+          "grid": 20
+        }
+      },
+      {
+        "name": "refresh",
+        "before": {
+          "x": 3,
+          "y": 2.29,
+          "width": 18,
+          "height": 19.43,
+          "grid": 24
+        },
+        "after": {
+          "x": 3.25,
+          "y": 3.23,
+          "width": 13.5,
+          "height": 13.54,
+          "grid": 20
+        }
+      },
+      {
+        "name": "check",
+        "before": {
+          "x": 5,
+          "y": 6,
+          "width": 14,
+          "height": 10,
+          "grid": 24
+        },
+        "after": {
+          "x": 4,
+          "y": 5.5,
+          "width": 12,
+          "height": 9,
+          "grid": 20
+        }
+      },
+      {
+        "name": "close",
+        "before": {
+          "x": 6,
+          "y": 6,
+          "width": 12,
+          "height": 12,
+          "grid": 24
+        },
+        "after": {
+          "x": 4.5,
+          "y": 4.5,
+          "width": 11,
+          "height": 11,
+          "grid": 20
+        }
+      },
+      {
+        "name": "plus",
+        "before": {
+          "x": 5,
+          "y": 5,
+          "width": 14,
+          "height": 14,
+          "grid": 24
+        },
+        "after": {
+          "x": 4,
+          "y": 4,
+          "width": 12,
+          "height": 12,
+          "grid": 20
+        }
+      },
+      {
+        "name": "menu",
+        "before": {
+          "x": 4,
+          "y": 6,
+          "width": 16,
+          "height": 12,
+          "grid": 24
+        },
+        "after": {
+          "x": 3,
+          "y": 5.5,
+          "width": 14,
+          "height": 9,
+          "grid": 20
+        }
+      },
+      {
+        "name": "editor",
+        "before": {
+          "x": 3,
+          "y": 4,
+          "width": 17,
+          "height": 17,
+          "grid": 24
+        },
+        "after": {
+          "x": 3.5,
+          "y": 4,
+          "width": 12.5,
+          "height": 12.5,
+          "grid": 20
+        }
+      },
+      {
+        "name": "research",
+        "before": {
+          "x": 4,
+          "y": 3,
+          "width": 19,
+          "height": 17,
+          "grid": 24
+        },
+        "after": {
+          "x": 3.5,
+          "y": 2.75,
+          "width": 14.25,
+          "height": 13.5,
+          "grid": 20
+        }
+      },
+      {
+        "name": "notes",
+        "before": {
+          "x": 4,
+          "y": 4,
+          "width": 16,
+          "height": 17,
+          "grid": 24
+        },
+        "after": {
+          "x": 3.25,
+          "y": 3.75,
+          "width": 13.5,
+          "height": 13.5,
+          "grid": 20
+        }
+      },
+      {
+        "name": "undo",
+        "before": {
+          "x": 3,
+          "y": 4,
+          "width": 17,
+          "height": 19,
+          "grid": 24
+        },
+        "after": {
+          "x": 3,
+          "y": 3.5,
+          "width": 13,
+          "height": 14,
+          "grid": 20
+        }
+      },
+      {
+        "name": "redo",
+        "before": {
+          "x": 4,
+          "y": 4,
+          "width": 17,
+          "height": 19,
+          "grid": 24
+        },
+        "after": {
+          "x": 4,
+          "y": 3.5,
+          "width": 13,
+          "height": 14,
+          "grid": 20
+        }
+      },
+      {
+        "name": "bold",
+        "before": {
+          "x": 7,
+          "y": 4,
+          "width": 11,
+          "height": 16,
+          "grid": 24
+        },
+        "after": {
+          "x": 6,
+          "y": 3.5,
+          "width": 8.5,
+          "height": 13,
+          "grid": 20
+        }
+      },
+      {
+        "name": "italic",
+        "before": {
+          "x": 5,
+          "y": 4,
+          "width": 14,
+          "height": 16,
+          "grid": 24
+        },
+        "after": {
+          "x": 5,
+          "y": 3.5,
+          "width": 10,
+          "height": 13,
+          "grid": 20
+        }
+      },
+      {
+        "name": "link",
+        "before": {
+          "x": -1.24,
+          "y": 4.65,
+          "width": 23.49,
+          "height": 14.71,
+          "grid": 24
+        },
+        "after": {
+          "x": 4.12,
+          "y": 3.87,
+          "width": 11.76,
+          "height": 12.26,
+          "grid": 20
+        }
+      },
+      {
+        "name": "previous",
+        "before": {
+          "x": 5,
+          "y": 3,
+          "width": 14,
+          "height": 17,
+          "grid": 24
+        },
+        "after": {
+          "x": 4.5,
+          "y": 3,
+          "width": 11,
+          "height": 14,
+          "grid": 20
+        }
+      },
+      {
+        "name": "next",
+        "before": {
+          "x": 5,
+          "y": 4,
+          "width": 14,
+          "height": 17,
+          "grid": 24
+        },
+        "after": {
+          "x": 4.5,
+          "y": 3,
+          "width": 11,
+          "height": 14,
+          "grid": 20
+        }
+      },
+      {
+        "name": "search",
+        "before": {
+          "x": 3,
+          "y": 3,
+          "width": 18,
+          "height": 18,
+          "grid": 24
+        },
+        "after": {
+          "x": 3,
+          "y": 3,
+          "width": 14.25,
+          "height": 14.25,
+          "grid": 20
+        }
+      },
+      {
+        "name": "navigate",
+        "before": {
+          "x": 3,
+          "y": 5,
+          "width": 17,
+          "height": 14,
+          "grid": 24
+        },
+        "after": {
+          "x": 3.5,
+          "y": 5,
+          "width": 13.5,
+          "height": 10,
+          "grid": 20
+        }
+      },
+      {
+        "name": "up",
+        "before": {
+          "x": 6,
+          "y": 9,
+          "width": 12,
+          "height": 6,
+          "grid": 24
+        },
+        "after": {
+          "x": 4.5,
+          "y": 7.25,
+          "width": 11,
+          "height": 5.5,
+          "grid": 20
+        }
+      },
+      {
+        "name": "down",
+        "before": {
+          "x": 6,
+          "y": 9,
+          "width": 12,
+          "height": 6,
+          "grid": 24
+        },
+        "after": {
+          "x": 4.5,
+          "y": 7.25,
+          "width": 11,
+          "height": 5.5,
+          "grid": 20
+        }
+      },
+      {
+        "name": "pin",
+        "before": {
+          "x": 7,
+          "y": 3,
+          "width": 10,
+          "height": 18,
+          "grid": 24
+        },
+        "after": {
+          "x": 5.5,
+          "y": 2.75,
+          "width": 9,
+          "height": 14.5,
+          "grid": 20
+        }
+      },
+      {
+        "name": "boundaries",
+        "before": {
+          "x": 4,
+          "y": 5,
+          "width": 16,
+          "height": 14,
+          "grid": 24
+        },
+        "after": {
+          "x": 3,
+          "y": 3.5,
+          "width": 14,
+          "height": 13,
+          "grid": 20
+        }
+      },
+      {
+        "name": "alignment",
+        "before": {
+          "x": 4,
+          "y": 7,
+          "width": 16,
+          "height": 10,
+          "grid": 24
+        },
+        "after": {
+          "x": 2.75,
+          "y": 4.75,
+          "width": 14.5,
+          "height": 10.5,
+          "grid": 20
+        }
+      },
+      {
+        "name": "ready",
+        "before": {
+          "x": 3.5,
+          "y": 3.5,
+          "width": 17,
+          "height": 17,
+          "grid": 24
+        },
+        "after": {
+          "x": 2.75,
+          "y": 2.75,
+          "width": 14.5,
+          "height": 14.5,
+          "grid": 20
+        }
+      },
+      {
+        "name": "style",
+        "before": {
+          "x": 7,
+          "y": 4,
+          "width": 11,
+          "height": 16,
+          "grid": 24
+        },
+        "after": {
+          "x": 6.25,
+          "y": 3.5,
+          "width": 9.25,
+          "height": 13,
+          "grid": 20
+        }
+      },
+      {
+        "name": "versions (tool)",
+        "before": {
+          "x": 3,
+          "y": 3.22,
+          "width": 17.92,
+          "height": 18,
+          "grid": 24
+        },
+        "after": {
+          "x": 3.5,
+          "y": 3,
+          "width": 14,
+          "height": 14,
+          "grid": 20
+        }
+      },
+      {
+        "name": "annotations (tool)",
+        "before": {
+          "x": 4,
+          "y": 4,
+          "width": 16,
+          "height": 17,
+          "grid": 24
+        },
+        "after": {
+          "x": 3.25,
+          "y": 3.75,
+          "width": 13.5,
+          "height": 13.5,
+          "grid": 20
+        }
+      }
+    ]
+  }
+}
