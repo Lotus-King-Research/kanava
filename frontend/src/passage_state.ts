@@ -14,20 +14,22 @@ export const stageOf = (ready: boolean, draft: boolean, translated: boolean): St
 export const passageFilters = [['all', 'All passages'], ['untranslated', stageLabels.untranslated], ['draft', 'Drafts'], ['alignment', 'Alignment needs attention'], ['ai_findings', 'AI findings'], ['policy_updates', 'Glossary / guideline updates'], ['not_ready', 'Not Ready'], ['ready', stageLabels.ready]] as const;
 const activities: Partial<Record<Activity, string>> = {saving: 'Saving…', failed: 'Not saved · kept in this browser', conflict: 'Changed elsewhere · your text is kept here', incoming: 'A newer edit arrived · your text is kept here'};
 
-// 12 × 12 shapes: hollow, half and solid circles, a check, a dotted ring, a diamond and a note.
-const ring = '<circle cx="6" cy="6" r="4.25" fill="none" stroke="currentColor" stroke-width="1.5"/>';
+// The icon grid (navigation_icons.ts) and its stroke, kept at 1.5 px at the glyph's small size: hollow, half and
+// solid circles, a check, a dotted ring, a diamond and a note.
+const stroke = 'fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke"';
+const ring = `<circle cx="10" cy="10" r="6.5" ${stroke}/>`;
 const shapes: Record<Shape, string> = {
   untranslated: ring,
-  draft: ring + '<path d="M6 1.75a4.25 4.25 0 0 0 0 8.5Z" fill="currentColor"/>',
-  translated: '<circle cx="6" cy="6" r="4.5" fill="currentColor"/>',
-  ready: '<path d="m2.25 6.25 2.5 2.5 5-5.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>',
-  alignment: '<circle cx="6" cy="6" r="4.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-dasharray=".1 2.6"/>',
-  finding: '<path d="M6 .75 11.25 6 6 11.25.75 6Z" fill="currentColor"/>',
-  note: '<path d="M2 2.25h8v5.5H5.25L2 10.25Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>',
+  draft: ring + '<path d="M10 3.5a6.5 6.5 0 0 0 0 13Z" fill="currentColor"/>',
+  translated: '<circle cx="10" cy="10" r="7.25" fill="currentColor"/>',
+  ready: `<path d="M3.75 10.5l3.75 3.75 8.75-8.75" ${stroke} stroke-linecap="round" stroke-linejoin="round"/>`,
+  alignment: `<circle cx="10" cy="10" r="6.5" ${stroke} stroke-linecap="round" stroke-dasharray=".1 2.2"/>`,
+  finding: '<path d="M10 1.25 18.75 10 10 18.75 1.25 10Z" fill="currentColor"/>',
+  note: `<path d="M3.5 3.75h13v9.25H9L3.5 17V3.75Z" ${stroke} stroke-linejoin="round"/>`,
 };
 export function glyph(shape: Shape) {
   const node = document.createElement('span'); node.className = 'passage-glyph'; node.dataset.shape = shape;
-  node.innerHTML = `<svg viewBox="0 0 12 12" aria-hidden="true" focusable="false">${shapes[shape]}</svg>`; return node;
+  node.innerHTML = `<svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">${shapes[shape]}</svg>`; return node;
 }
 
 /** The state a row shows: a glyph in the gutter and, for exceptions only, a line of text. */

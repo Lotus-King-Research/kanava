@@ -111,7 +111,7 @@ export class GlossaryPane {
     });
     for(let i=0;i<8;i++){
       const control=i<2?input(quick.cells[i],i===0?'བོད་ཡིག':'English rendering'):el('textarea');control.value=quick.cells[i];controls.push(control);
-      if(i===0){control.classList.add('tibetan');control.lang='bo';}control.setAttribute('aria-label',glossaryColumns[i]);
+      if(i===0)control.lang='bo';control.setAttribute('aria-label',glossaryColumns[i]);
       control.addEventListener('compositionstart',()=>{composing=true;beginPolicyComposition(control);state();});
       control.addEventListener('compositionend',()=>{composing=false;quick.cells[i]=control.value;retain();endPolicyComposition(control);state();});
       control.addEventListener('input',()=>{if(!composing){quick.cells[i]=control.value;retain();note.textContent=quick.attempt?'An earlier addition needs confirmation. Retry Add word.':quick.cells.some(v=>v)?'Press Enter or + to add this word.':'';state();}});

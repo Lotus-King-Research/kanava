@@ -37,11 +37,13 @@ export class PaneLayout {
   /** Where the outline rail goes (stage 5): a column where the text keeps its full measure and the inspector
    * still fits beside it, otherwise a strip in the text area's margin that opens over the text. */
   rail: 'column' | 'strip' | 'none' = 'none';
+  /** Focus mode (stage 6) hides the rail; the text keeps its block. */
+  focus = false;
   update() {
     const style = getComputedStyle(this.scroll), chrome = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) + (this.scroll.offsetWidth - this.scroll.clientWidth);
     const full = this.measure(), pane = this.width, railWidth = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--rail-width')) || 160;
     let room = this.body.clientWidth - chrome;
-    this.rail = this.view === 'other' || matchMedia(compact).matches ? 'none' : room - railWidth - pane >= full ? 'column' : 'strip';
+    this.rail = this.view === 'other' || this.focus || matchMedia(compact).matches ? 'none' : room - railWidth - pane >= full ? 'column' : 'strip';
     if (this.rail === 'column') room -= railWidth;
     this.body.dataset.rail = this.rail;
     let block = Math.min(full, room);

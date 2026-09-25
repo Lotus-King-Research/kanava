@@ -1,0 +1,18 @@
+{
+  "id": "/",
+  "name": "Kanava",
+  "short_name": "Kanava",
+  "description": "A local Tibetan translation workbench.",
+  "lang": "en",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#262421",
+  "theme_color": "#262421",
+  "icons": [
+    {"src": "/icons/kanava.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"},
+    {"src": "/icons/kanava-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "/icons/kanava-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+    {"src": "/icons/kanava-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ]
+}

@@ -312,6 +312,23 @@ export class TextViewport {
     // Hydration can retain the same measured row height; still align the real glyph anchor.
     if(this.alive&&this.position===requested)this.place(requested);
   }
+  /** Focus mode: scrolls so a passage's top sits `inset` px below the top of the view, gliding unless motion is reduced. */
+  async hold(id: number, inset: number) {
+    if (!this.mounted.has(id) || !this.cache.has(id)) await this.jump(id);
+    const row = this.mounted.get(id); if (!row || !this.alive) return;
+    const delta = row.getBoundingClientRect().top - (this.visibleTop() + inset);
+    if (Math.abs(delta) > 1) this.scroll.scrollTo({top: this.scroll.scrollTop + delta, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
+  }
+  /** The mounted passage that spans a line `inset` px below the top of the view. */
+  heldAt(inset: number) {
+    const y = this.visibleTop() + inset;
+    for (const [id, node] of this.mounted) { const box = node.getBoundingClientRect(); if (box.top <= y && box.bottom > y) return id; }
+    return null;
+  }
+  /** Changes the text area's own layout (focus mode's margins) and keeps the reading position through it. */
+  relayout(change: () => void) {
+    this.retained = this.capturePosition(undefined, true) ?? this.position; change(); this.reflow();
+  }
   async reveal(id: number, side: Side = 'target', atEnd = false) {
     if (!this.mounted.has(id) || !this.cache.has(id)) await this.jump(id);
     const node = this.mounted.get(id)?.querySelector<HTMLElement>(`[data-reader-part="${side}"]`);

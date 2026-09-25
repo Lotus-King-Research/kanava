@@ -32,6 +32,8 @@ import {PairDisclosure, InspectorMotion} from './surface_motion';
 import {PaneLayout} from './pane_layout';
 import {passageTerms, selectionAnswers, type WordsSelection} from './words';
 import {Appearance} from './appearance';
+import {resolveTheme} from './theme';
+import {watchTibetan} from './tibetan';
 import {ResearchPane} from './research';
 import {PolicyPane} from './policies';
 import {GlossaryPane} from './glossary_pane';
@@ -61,6 +63,8 @@ type Place = {project: string; edition: string; view: 'editor' | 'reader'; segme
 /** A history entry: the place, and how many entries Kanava has added before it. */
 type Visit = {kanava: Place; depth: number};
 const modKey = mac ? '⌘' : 'Ctrl+';
+/** A choice this window keeps across a reload, where session storage is available. */
+const remembered = (key: string) => { try { return sessionStorage.getItem(key) === 'on'; } catch { return false; } };
 /** Keys at passage level (navigation mode): Esc from the text lifts you there. */
 const passageKeys = 'J K ArrowDown ArrowUp Enter R F W N H / [ ]';
 /** What a rendered tab depends on in a passage's state. */
@@ -106,6 +110,8 @@ class Workbench {
   private readonly regionFocus = new Map<HTMLElement, HTMLElement>(); private historyTimer = 0; private restoring = false; private jumping = false; private bubbleFrame = 0;
   private depth = 0; private departure: Place | null = null;
   private readonly hud = el('p', 'hud');
+  // Focus mode (stage 6): the text alone, the active passage held on one line and the rest dimmed.
+  private focusMode = false; private readonly focusEdge = el('div', 'focus-edge'); private readonly menuChecks = new Map<HTMLElement, () => boolean>();
   // The bar (stage 5): where you are, the mode, and what is happening.
   private status: TextStatus | null = null; private statusSignature = ''; private chip: HTMLButtonElement | null = null; private chipRetry: HTMLButtonElement | null = null; private chipPanel: FloatingPanel | null = null;
   private saveControl: HTMLButtonElement | null = null; private barProgress: {meter: HTMLProgressElement; text: HTMLElement; draft: HTMLElement} | null = null; private barSubtitle: HTMLElement | null = null;
@@ -134,7 +140,9 @@ class Workbench {
   private loadSequence = 0; private returnFocus: HTMLElement | null = null;
 
   async start() {
-    installTooltips(); this.registerCommands(); this.rail.bind((control, id) => this.commands.bind(control, id));
+    installTooltips(); watchTibetan(); this.registerCommands(); this.rail.bind((control, id) => this.commands.bind(control, id));
+    // Installed as its own window, Kanava explains a stopped server instead of showing the browser's error (public/sw.js).
+    if ('serviceWorker' in navigator) void navigator.serviceWorker.register('/sw.js').catch(() => {});
     document.addEventListener('kanava:notes-changed',()=>void this.refreshNoteCounts(true).catch(report));
     document.addEventListener('kanava:note-counts-refresh',()=>void this.refreshNoteCounts().catch(report));
     this.inspector.id = 'passage-inspector'; this.inspector.setAttribute('aria-label', 'Passage inspector'); this.root.append(this.appbar,this.body);this.body.append(this.rail.node,this.main,this.inspectorMotion.shell); this.main.append(this.top, this.scroll); this.inspector.hidden = true;
@@ -162,7 +170,7 @@ class Workbench {
       const target = event.target instanceof HTMLElement ? event.target : null;
       const restricted = !!this.fullscreen || !!this.sourceEditor || !!target?.closest('[data-policy-field], .phonetic-editing, .glossary-pane, .thread-pane, .version-inspector, .words-lookup');
       if (this.commands.handle(event, restricted)) return;
-      if (event.key === 'Escape' && !document.querySelector('dialog[open]')) {if (this.fullscreen) {void this.closeFullscreen().catch(report); return;} if (this.boundary?.wanted && (!this.inspectorMotion.open || this.boundary.disclosure.node.contains(document.activeElement))) void this.closeWordBoundaries(); else void this.closePanel();}
+      if (event.key === 'Escape' && !document.querySelector('dialog[open]')) {if (this.fullscreen) {void this.closeFullscreen().catch(report); return;} if (this.boundary?.wanted && (!this.inspectorMotion.open || this.boundary.disclosure.node.contains(document.activeElement))) void this.closeWordBoundaries(); else if (this.focusMode && !this.inspectorMotion.open) void this.setFocus(false); else void this.closePanel();}
     });
     // Back and forward (⌘[ ⌘], or the browser's own) return to the places jumps left.
     window.addEventListener('popstate', event => void this.restorePlace(event.state as Visit | null).catch(report));
@@ -174,6 +182,9 @@ class Workbench {
     // The bubble belongs to a selection in a focused translation.
     this.scroll.addEventListener('focusout', event => {if (event.target instanceof HTMLElement && event.target.matches('.target-text')) this.bubble.hide();});
     this.hud.setAttribute('role', 'status'); document.body.append(this.hud);
+    // In focus mode the top edge of the window brings the bar back while the pointer is there.
+    this.focusEdge.setAttribute('aria-hidden', 'true'); this.root.append(this.focusEdge);
+    document.addEventListener('kanava:theme', () => this.syncChecks());
     // One save state for every surface that saves (H2): passages first, then the rest.
     saveState.register(() => {
       const sessions = [...this.sessions.values()];
@@ -251,6 +262,10 @@ class Workbench {
       {id: 'save', title: 'Save now', group: 'Edit', chords: [{key: 's', mod: true}], anywhere: true, aliases: ['Save drafts and appearance', 'Flush'], run: () => this.saveAction()},
       {id: 'view.editor', title: 'Translate', group: 'View', aliases: ['Editor', 'Edit', 'Translation mode'], when: text, run: () => this.view === 'editor' ? undefined : this.switchView('editor')},
       {id: 'view.reader', title: 'Read', group: 'View', aliases: ['Reader', 'Reading mode'], when: text, run: () => this.view === 'reader' ? undefined : this.switchView('reader')},
+      {id: 'focus', title: 'Focus mode', group: 'View', chords: [{key: 'Period', mod: true}], aliases: ['Hide the bar', 'Distraction free', 'Typewriter', 'Zen'], when: () => this.focusMode || text(), run: () => this.setFocus(!this.focusMode)},
+      {id: 'theme.daylight', title: 'Daylight theme', group: 'View', aliases: ['Light theme', 'Bright room', 'Theme'], when: () => this.theme() !== 'daylight', run: () => this.appearance.choose('theme', 'daylight')},
+      {id: 'theme.dark', title: 'Dark theme', group: 'View', aliases: ['Night', 'Theme'], when: () => this.theme() !== 'dark', run: () => this.appearance.choose('theme', 'dark')},
+      {id: 'theme.system', title: 'Theme: match the system', group: 'View', aliases: ['Automatic theme', 'Theme'], when: () => this.theme() !== 'system', run: () => this.appearance.choose('theme', 'system')},
       {id: 'text.larger', title: 'Larger text', group: 'Text', chords: [{key: 'Equal', mod: true, alt: true}], aliases: ['Bigger text', 'Font size'], when: () => !!this.appearance.parameters.length, run: () => this.textSize(1)},
       {id: 'text.smaller', title: 'Smaller text', group: 'Text', chords: [{key: 'Minus', mod: true, alt: true}], aliases: ['Font size'], when: () => !!this.appearance.parameters.length, run: () => this.textSize(-1)},
       {id: 'text.default', title: 'Default text size', group: 'Text', chords: [{key: 'Digit0', mod: true, alt: true}], aliases: ['Reset text size'], when: () => !!this.appearance.parameters.length, run: () => this.textSize(0)},
@@ -422,7 +437,7 @@ class Workbench {
   /** Focuses a passage at passage level, keeping it in view. */
   private passageLevel(id: number, reveal = true) {
     const row = this.scroll.querySelector<HTMLElement>(`.pair-row[data-segment="${id}"]`); if (!row) return false;
-    row.tabIndex = -1; row.focus({preventScroll: true}); if (!reveal) return true;
+    row.tabIndex = -1; row.focus({preventScroll: true}); if (!reveal || this.focusMode) return true;
     const bounds = this.scroll.getBoundingClientRect(), box = row.getBoundingClientRect();
     if (box.top < bounds.top || box.bottom > bounds.bottom) row.scrollIntoView({block: box.height > bounds.height ? 'start' : 'nearest'});
     return true;
@@ -496,6 +511,35 @@ class Workbench {
   private textSize(direction: number) {this.step([['bo-size', 2], ['target-size', 1], ['phonetic-size', 1]], direction); this.showHud(`Text · Tibetan ${this.appearance.current('bo-size')} px · translation ${this.appearance.current('target-size')} px`);}
   private lineSpacing(direction: number) {this.step([['bo-leading', .05], ['target-leading', .05], ['phonetic-leading', .05]], direction); this.showHud(`Line spacing · Tibetan ${this.appearance.current('bo-leading')} · translation ${this.appearance.current('target-leading')}`);}
   private measureStep(direction: number) {this.step([['target-width', 40]], direction); this.showHud(`Translation measure · ${this.appearance.current('target-width')} px`);}
+  // Focus mode (stage 6, ⌘.): the bar and the rail step aside, the inspector closes and the text keeps the window.
+  // The active passage is held on one line, about two fifths down, and the other passages are dimmed; in the
+  // Reader the passage on that line is the held one. The window's top edge brings the bar back, as does a save
+  // that needs attention, and Esc leaves once nothing else is open to close.
+  private focusLine() { return Math.round(this.scroll.clientHeight * .38); }
+  private async setFocus(on: boolean) {
+    if (on === this.focusMode) return;
+    if (on) await this.closePanel(false);
+    const apply = () => {this.focusMode = on; this.root.toggleAttribute('data-focus', on); this.layout.focus = on; this.rail.open(false); this.layout.update();};
+    if (this.viewport) this.viewport.relayout(apply); else apply();
+    try { if (on) sessionStorage.setItem('kanava-focus', 'on'); else sessionStorage.removeItem('kanava-focus'); } catch { /* Focus mode lasts for this page. */ }
+    this.syncChecks();
+    if (!on) {this.scroll.querySelectorAll('[data-held]').forEach(node => node.removeAttribute('data-held')); return;}
+    this.showHud(`Focus mode · Esc or ${this.commands.shortcut('focus')} to leave`); this.holdFocus();
+  }
+  /** Holds the active passage on the focus line, or makes the passage on that line the active one. */
+  private holdFocus() {
+    const viewport = this.viewport; if (!viewport) return;
+    if (this.view === 'reader') {this.markHeld(); return;}
+    const id = this.active && viewport.contains(this.active) ? this.active : viewport.heldAt(this.focusLine()) ?? viewport.mountedIds()[0];
+    if (id === this.active) void viewport.hold(id, this.focusLine()); else if (id) void this.activate(id).catch(report);
+  }
+  private markHeld() {
+    if (!this.focusMode || this.view !== 'reader' || !this.viewport) return;
+    const id = String(this.viewport.heldAt(this.focusLine()));
+    for (const node of this.scroll.querySelectorAll<HTMLElement>('.reading-unit')) node.toggleAttribute('data-held', node.dataset.segment === id);
+  }
+  private theme() { return String(this.appearance.parameters.length ? this.appearance.current('theme') : 'dark'); }
+  private syncChecks() { for (const [item, checked] of this.menuChecks) item.setAttribute('aria-checked', String(checked())); }
   private hudTimer = 0;
   private showHud(text: string) {this.hud.textContent = text; this.hud.dataset.shown = 'true'; clearTimeout(this.hudTimer); this.hudTimer = window.setTimeout(() => delete this.hud.dataset.shown, 1400);}
   private focusedDecision(label: string) {
@@ -553,7 +597,7 @@ class Workbench {
     if (this.edition?.translation_edition_id !== eid) return;
     await this.openInspector('words', 'research'); if (keyboard && this.inspectorMotion.open) this.tabs.get('words')?.focus({preventScroll: true});
   }
-  private empty() {this.layout.view='other';this.layout.update();this.renderHeader();this.scroll.replaceChildren();const section=el('section','library-home'),content=el('div');section.append(el('h1','','Library'),content);this.scroll.append(section);this.libraryBrowser?.dispose();this.libraryBrowser=new LibraryBrowser(content,null,this.libraryHost(id=>this.goToText(id)));void this.libraryBrowser.mount().catch(report);}
+  private empty() {if(this.focusMode)void this.setFocus(false);this.layout.view='other';this.layout.update();this.renderHeader();this.scroll.replaceChildren();const section=el('section','library-home'),content=el('div');section.append(el('h1','','Library'),content);this.scroll.append(section);this.libraryBrowser?.dispose();this.libraryBrowser=new LibraryBrowser(content,null,this.libraryHost(id=>this.goToText(id)));void this.libraryBrowser.mount().catch(report);}
   private get recentKey() {return `kanava-recent:${this.appearance.libraryId}`;}
   /** Texts opened most recently first, for the Library's Continue card. */
   private recent(): string[] {try {const value = JSON.parse(localStorage.getItem(this.recentKey) ?? '[]'); return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];} catch {return [];}}
@@ -646,20 +690,25 @@ class Workbench {
     command.setAttribute('aria-label', 'Search or run a command'); command.addEventListener('click', () => this.palette()); delete command.dataset.shortcut;
     const menu = bind(iconButton('menu', 'Application menu', () => this.menu?.toggle()), 'menu'); this.menu = new FloatingPanel(menu, 'Application menu', true); this.menu.body.classList.add('app-menu');
     // Each thing once: places and texts, then this text's resources, then settings, then the library's upkeep.
-    const sections: [string, string][][] = [
+    // Focus mode and Daylight are states, so the menu shows them checked while they are on.
+    const daylight = () => resolveTheme(this.theme()) === 'daylight';
+    const sections: [string, string, (() => boolean)?, (() => unknown)?][][] = [
       [['Library', 'library'], ['New translation', 'new']],
       project ? [['Glossary', 'glossary'], ['Guidelines', 'guidelines'], ['Notes', 'notes'], ['Projects and editions', 'manage']] : [['Projects and editions', 'manage']],
-      [['Appearance', 'appearance'], ['Workspace', 'workspace'], ['Keyboard shortcuts', 'shortcuts']],
+      [...(project ? [['Focus mode', 'focus', () => this.focusMode]] as [string, string, () => boolean][] : []), ['Daylight', 'theme.daylight', daylight, () => this.appearance.choose('theme', daylight() ? 'dark' : 'daylight')], ['Appearance', 'appearance'], ['Workspace', 'workspace'], ['Keyboard shortcuts', 'shortcuts']],
       [['Processing history', 'processing.history'], ['Backups', 'backups'], ['Dictionaries', 'dictionaries']],
     ];
+    this.menuChecks.clear();
     sections.forEach((items, index) => {
       if (index) {const rule = el('div', 'menu-rule'); rule.setAttribute('role', 'separator'); this.menu!.body.append(rule);}
-      for (const [label, id] of items) {
-        const item = bind(button(label, async () => {await this.menu?.set(false, true); await this.commands.run(id);}, 'quiet'), id); item.setAttribute('role', 'menuitem'); item.setAttribute('aria-label', label);
+      for (const [label, id, checked, run] of items) {
+        const item = bind(button(label, async () => {await this.menu?.set(false, true); await (run ? run() : this.commands.run(id));}, 'quiet'), id); item.setAttribute('role', checked ? 'menuitemcheckbox' : 'menuitem'); item.setAttribute('aria-label', label);
+        if (checked) this.menuChecks.set(item, checked);
         if (id === 'glossary' || id === 'guidelines') item.dataset.panel = id;
         const keys = this.commands.shortcut(id); if (keys) item.append(el('kbd', 'menu-keys', keys)); this.menu!.body.append(item);
       }
     });
+    this.syncChecks();
     status.append(command, menu);
     this.appbar.append(place, modes, status);
     if (focused) this.appbar.querySelector<HTMLElement>(`[data-command="${focused}"]`)?.focus({preventScroll: true});
@@ -824,12 +873,13 @@ class Workbench {
         await this.loadRows();if(position&&this.viewport?.contains(position.segment_id))await this.viewport.jump(position.segment_id,position);
       });
     void this.refreshNoteCounts(true).catch(report);
-    viewport.emptyState = (total, counts) => this.emptyState(total, counts); viewport.bare = true; viewport.onRender = () => this.rail.update();
+    viewport.emptyState = (total, counts) => this.emptyState(total, counts); viewport.bare = true; viewport.onRender = () => {this.rail.update(); this.markHeld();};
     // The Reader's estimate knows whether each passage's state line is in the flow before it measures one.
     if (this.view === 'reader') this.scroll.dataset.review = String(this.reviewShown); else delete this.scroll.dataset.review;
     this.viewport = viewport; await viewport.mount(query,this.searchScope,this.passageFilter);
     if (sequence !== this.loadSequence) {viewport.dispose(); return;}
     this.scroll.dataset.mounted = 'true'; this.syncToolbar(); this.renderFind(); this.railControls(); await this.refreshRail();
+    if (this.focusMode) this.holdFocus(); else if (remembered('kanava-focus')) await this.setFocus(true);
   }
   /** The rail's map covers the whole text: the view's own passages when nothing is found, otherwise every passage fetched apart. */
   private async refreshRail() {
@@ -988,7 +1038,8 @@ class Workbench {
   }
   private async activate(id: number, render = true):Promise<void> {
     const ticket=++this.activationIntent;
-    if (!this.edition) return; if (this.selectionSegment !== id || this.selectionEdition !== this.edition.translation_edition_id) this.selected = null; this.active = id; this.scroll.querySelectorAll('.segment-row').forEach(row => row.classList.toggle('active', (row as HTMLElement).dataset.segment === String(id)));
+    if (!this.edition) return; if (this.selectionSegment !== id || this.selectionEdition !== this.edition.translation_edition_id) this.selected = null; const moved = this.active !== id; this.active = id; this.scroll.querySelectorAll('.segment-row').forEach(row => row.classList.toggle('active', (row as HTMLElement).dataset.segment === String(id)));
+    if (moved && this.focusMode && this.view === 'editor') void this.viewport?.hold(id, this.focusLine());
     const eid = this.edition.translation_edition_id; const state = await api<SegmentState>(`/editions/${eid}/segments/${id}`); if (ticket!==this.activationIntent||this.active !== id || this.edition?.translation_edition_id !== eid) return;
     const local=this.sessions.get(id);if(local&&((state.draft?.sequence??0)<local.sequence||(state.head?.revision??0)<local.revision))return this.activate(id,render);
     this.activeState = state; this.inspected = state; this.syncToolbar(); this.scheduleRemember();

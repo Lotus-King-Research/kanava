@@ -2,17 +2,17 @@
    has its own typography (features/workbench.css), so headings here are interface headings. */
 @layer base {
   :root {
-    font-family: var(--ui-family), sans-serif;
+    font-family: var(--font-ui);
     font-size: var(--text-md);
     line-height: var(--leading-ui);
     background: var(--ground);
-    color: var(--foreground);
+    color: var(--ink);
     font-synthesis: none;
   }
   * { box-sizing: border-box; }
   body { margin: 0; }
   button, input, select, textarea { font: inherit; color: inherit; }
-  ::selection { background: var(--selection); color: var(--foreground); }
+  ::selection { background: var(--selection); color: var(--ink); }
   [hidden] { display: none !important; }
   a { color: var(--accent-text); }
   p, ul, ol { margin: 0 0 var(--space-3); }
@@ -23,7 +23,7 @@
   legend { padding: 0 var(--space-1); }
 
   h1, h2, h3, h4, h5 { margin: 0 0 var(--space-3); line-height: var(--leading-tight); letter-spacing: 0; }
-  h1, h2 { font-family: var(--heading-family), serif; font-weight: var(--heading-weight); letter-spacing: var(--heading-tracking); }
+  h1, h2 { font-family: var(--font-display); font-weight: var(--heading-weight); letter-spacing: var(--heading-tracking); }
   h1 { font-size: var(--display-lg); }
   h2 { font-size: var(--display-sm); }
   h3 { font-size: var(--text-md); font-weight: var(--weight-strong); }

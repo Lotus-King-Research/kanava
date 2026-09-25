@@ -45,7 +45,7 @@
   --label-weight: 500;
   --control-height: 32px;
   --density: 1;
-  --icon-size: 18px;
+  --icon-size: 20px;
   --focus-ring: 2px;
   --workspace-width: 1680px;
   --reader-measure: 700px;
@@ -56,6 +56,7 @@
   --segment-spacing: 8px;
   --paragraph-rhythm: 1;
   --verse-rhythm: 0.75;
+  --theme: dark;
   --background: #262421;
   --foreground: #E0DBD2;
   --accent: #874454;

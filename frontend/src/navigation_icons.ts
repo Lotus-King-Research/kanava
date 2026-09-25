@@ -1,50 +1,55 @@
 import {button} from './client';
+/** Every icon in Kanava (stage 6, S7): one 20-unit grid, drawn inside 2–18 (circles r 7.25 about the centre, squares
+ * a little smaller so both read the same size), and one 1.5 px stroke that stays 1.5 px at any rendered size, so a
+ * 16 px passage tool and a 20 px bar icon weigh the same. A second path, where there is one, is the icon's detail
+ * (the check inside Ready), which the passage tools can quiet. The state glyphs in passage_state.ts share the grid. */
 export const paths = {
-  reviewer: ['M12 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM4 21v-3a8 6 0 0 1 16 0v3'],
-  translator: ['m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5L12 3Z'],
-  reply: ['m9 5-6 6 6 6M3 11h10a8 8 0 0 1 8 8'],
-  send: ['m3 3 18 9-18 9 4-9-4-9ZM7 12h14'],
-  filter: ['M4 6h16M7 12h10M10 18h4'],
-  pause: ['M8 4v16M16 4v16'],
-  play: ['m6 3 14 9-14 9V3Z'],
-  open: ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Z'],
-  info: ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Z', 'M12 11v6M12 7v.1'],
-  table: ['M3 4h18v16H3zM3 9h18M9 9v11M15 9v11'],
-  history: ['M3 11a9 9 0 1 1 3 8M3 5v6h6M12 7v6l4 2'],
-  copy: ['M8 8h13v13H8zM16 8V3H3v13h5'],
-  download: ['M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4'],
-  upload: ['M12 16V4m-5 5 5-5 5 5M4 17v4h16v-4'],
-  refresh: ['M20 10a8 8 0 0 0-14-5L3 8M3 3v5h5M4 14a8 8 0 0 0 14 5l3-3M21 21v-5h-5'],
-  check: ['m5 12 4 4L19 6'],
-  close: ['m6 6 12 12M18 6 6 18'],
-
-  plus: ['M12 5v14M5 12h14'],
-  menu: ['M4 6h16M4 12h16M4 18h16'],
-  edition: ['M8 3H4v14h4M8 7h8v14H8zM16 5h6M19 2v6'],
-  source: ['M8 3h9a2 2 0 0 1 2 2v16l-3-2-3 2-3-2-3 2V5a2 2 0 0 0-4 0v3h4M10 8h6M10 12h6'],
-  reader: ['M12 6c-3-2-6-2-9-2v14c3 0 6 0 9 2 3-2 6-2 9-2V4c-3 0-6 0-9 2Zm0 0v14'],
-  editor: ['m4 16-1 5 5-1L20 8l-4-4L4 16Zm10-10 4 4'],
-  research: ['M14 5H4v15h12v-6M7 9h3M7 13h3M17 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm3 7 3 3'],
-  notes: ['M4 4h16v13H9l-5 4V4ZM8 8h8M8 12h5'],
-  undo: ['m8 4-5 5 5 5M3 9h10a7 7 0 0 1 0 14'],
-  redo: ['m16 4 5 5-5 5M21 9H11a7 7 0 0 0 0 14'],
-  bold: ['M7 4v16h7a4 4 0 0 0 0-8H7h6a4 4 0 0 0 0-8H7Z'],
-  italic: ['M11 4h8M5 20h8M15 4 9 20'],
-  link: ['m10 13 4-4M8 15l-2 2a4 4 0 0 1-6-6l5-5a4 4 0 0 1 6 0M13 9l2-2a4 4 0 1 1 6 6l-5 5a4 4 0 0 1-6 0'],
-  previous: ['m6 13 6-6 6 6M12 7v13M5 3h14'],
-  next: ['m6 11 6 6 6-6M12 17V4M5 21h14'],
-  search: ['M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14Zm5 12 6 6'],
-  navigate: ['M9 5h11M9 12h11M9 19h11M3 5h1M3 12h1M3 19h1'],
-  up: ['m6 15 6-6 6 6'],
-  down: ['m6 9 6 6 6-6'],
-  pin: ['M9 3h6M10 3v6l-3 4h10l-3-4V3M12 13v8'],
-  command: ['M9 9h6v6H9zM9 9V6.5A2.5 2.5 0 1 0 6.5 9H9ZM15 9h2.5A2.5 2.5 0 1 0 15 6.5V9ZM15 15v2.5a2.5 2.5 0 1 0 2.5-2.5H15ZM9 15H6.5A2.5 2.5 0 1 0 9 17.5V15Z'],
+  reviewer: ['M10 2.75a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z', 'M3.5 17.25v-1a6.5 5 0 0 1 13 0v1'],
+  translator: ['M10 2.5l1.9 5.6 5.6 1.9-5.6 1.9-1.9 5.6-1.9-5.6-5.6-1.9 5.6-1.9Z'],
+  reply: ['M7.5 4 3 8.5 7.5 13', 'M3 8.5h8a6 6 0 0 1 6 6v1.5'],
+  send: ['M3 3.25 17.5 10 3 16.75 6 10 3 3.25Z', 'M6 10h11.5'],
+  filter: ['M3 5.5h14M5.5 10h9M8 14.5h4'],
+  pause: ['M7 4v12M13 4v12'],
+  open: ['M10 2.75a7.25 7.25 0 1 0 0 14.5 7.25 7.25 0 0 0 0-14.5Z', 'M10 8.75a1.25 1.25 0 1 0 0 2.5 1.25 1.25 0 0 0 0-2.5Z'],
+  info: ['M10 2.75a7.25 7.25 0 1 0 0 14.5 7.25 7.25 0 0 0 0-14.5Z', 'M10 9.25v4.5M10 6.5h.01'],
+  table: ['M2.75 3.75h14.5v12.5H2.75ZM2.75 8h14.5M7.5 8v8.25M12.5 8v8.25'],
+  history: ['M3.5 10a7 7 0 1 1 2.05 4.95', 'M3.5 5.75V10h4.25M10.5 6.5v3.75l2.75 1.75'],
+  copy: ['M7.25 7.25h9.5v9.5h-9.5Z', 'M12.75 7.25v-4h-9.5v9.5h4'],
+  download: ['M10 2.75v10M6 8.75l4 4 4-4', 'M3.25 13.75v3.5h13.5v-3.5'],
+  upload: ['M10 12.75v-10M6 6.75l4-4 4 4', 'M3.25 13.75v3.5h13.5v-3.5'],
+  refresh: ['M16.25 8.25A6.5 6.5 0 0 0 4.9 5.6L3.25 7.25M3.25 3.25v4h4', 'M3.75 11.75a6.5 6.5 0 0 0 11.35 2.65l1.65-1.65M16.75 16.75v-4h-4'],
+  check: ['M4 10.5l4 4 8-9'],
+  close: ['M4.5 4.5l11 11M15.5 4.5l-11 11'],
+  plus: ['M10 4v12M4 10h12'],
+  menu: ['M3 5.5h14M3 10h14M3 14.5h14'],
+  editor: ['M3.5 16.5l.75-3.25L13.5 4 16 6.5l-9.25 9.25-3.25.75Z', 'M11.75 5.75l2.5 2.5'],
+  research: ['M10.5 3.75h-7v12.5h9.5V13', 'M6 8h2.5M6 11h3', 'M14 2.75a3 3 0 1 0 0 6 3 3 0 0 0 0-6Zm2.25 5.25 1.5 1.5'],
+  notes: ['M3.25 3.75h13.5v10H8l-4.75 3.5V3.75Z', 'M6.5 7.25h7M6.5 10.25h4.5'],
+  undo: ['M7 3.5 3 7.5l4 4', 'M3 7.5h8a5 5 0 0 1 0 10H8.5'],
+  redo: ['M13 3.5l4 4-4 4', 'M17 7.5H9a5 5 0 0 0 0 10h2.5'],
+  bold: ['M6 3.5v13h5.25a3.25 3.25 0 0 0 0-6.5H6h4.5a3.25 3.25 0 0 0 0-6.5H6Z'],
+  italic: ['M9 3.5h6M5 16.5h6M12 3.5l-4 13'],
+  link: ['M8.25 11.75l3.5-3.5', 'M9.25 6.25l1.5-1.5a3 3 0 0 1 4.25 4.25l-1.5 1.5M10.75 13.75l-1.5 1.5A3 3 0 0 1 5 11l1.5-1.5'],
+  previous: ['M5.5 10.5 10 6l4.5 4.5M10 6v11', 'M4.5 3h11'],
+  next: ['M5.5 9.5 10 14l4.5-4.5M10 14V3', 'M4.5 17h11'],
+  search: ['M8.75 3a5.75 5.75 0 1 0 0 11.5 5.75 5.75 0 0 0 0-11.5Z', 'M13 13l4.25 4.25'],
+  navigate: ['M7.5 5h9.5M7.5 10h9.5M7.5 15h9.5', 'M3.5 5h.01M3.5 10h.01M3.5 15h.01'],
+  up: ['M4.5 12.75 10 7.25l5.5 5.5'],
+  down: ['M4.5 7.25l5.5 5.5 5.5-5.5'],
+  pin: ['M7.5 2.75h5M8.5 2.75v4.75L5.5 11h9l-3-3.5V2.75', 'M10 11v6.25'],
+  // Passage tools: word boundaries, alignment (links crossing between the two texts), Ready and the passage style.
+  boundaries: ['M3 6.5h4M3 10h4M3 13.5h4M13 6.5h4M13 10h4M13 13.5h4', 'M10 3.5v13'],
+  alignment: ['M2.75 4.75h3M14.25 4.75h3M2.75 15.25h3M14.25 15.25h3', 'M5.75 4.75c5 0 3.5 10.5 8.5 10.5M5.75 15.25c5 0 3.5-10.5 8.5-10.5'],
+  ready: ['M10 2.75a7.25 7.25 0 1 0 0 14.5 7.25 7.25 0 0 0 0-14.5Z', 'M6.75 10.25 9 12.5l4.25-4.75'],
+  style: ['M9.5 3.5h6M13.25 3.5v13M9.5 3.5v13', 'M9.5 3.5a3.25 3.25 0 0 0 0 6.5'],
 } as const;
 export type NavigationIcon = keyof typeof paths;
-export function setIcon(control: HTMLElement, name: NavigationIcon) {
+/** An icon's SVG: the grid, the stroke, and a stroke width kept in screen pixels. */
+export function drawIcon(name: NavigationIcon) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  for (const [key, value] of Object.entries({viewBox:'0 0 24 24',fill:'none',stroke:'currentColor','stroke-width':'1.5','stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true',focusable:'false'})) svg.setAttribute(key,value);
-  for (const d of paths[name]) {const path = document.createElementNS(svg.namespaceURI,'path');path.setAttribute('d',d);svg.append(path);}
-  control.replaceChildren(svg);
+  for (const [key, value] of Object.entries({viewBox: '0 0 20 20', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.5', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true', focusable: 'false'})) svg.setAttribute(key, value);
+  paths[name].forEach((d, index) => {const path = document.createElementNS(svg.namespaceURI, 'path'); path.setAttribute('d', d); path.setAttribute('vector-effect', 'non-scaling-stroke'); if (index === 1) path.classList.add('icon-detail'); svg.append(path);});
+  return svg;
 }
+export function setIcon(control: HTMLElement, name: NavigationIcon) { control.replaceChildren(drawIcon(name)); }
 export function iconButton(name: NavigationIcon, label: string, action: () => void | Promise<void>) {const control=button('',action,'quiet icon-control');setIcon(control,name);control.setAttribute('aria-label',label);control.title=label;control.dataset.action=name;control.addEventListener('mousedown',event=>{if(event.button===0)event.preventDefault();});return control;}

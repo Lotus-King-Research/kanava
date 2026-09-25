@@ -1,0 +1,25 @@
+/* Focus mode (stage 6, ⌘.): the text alone. The bar steps above the window's top edge and comes back while the
+   pointer rests on that edge or on the bar, while it holds focus or an open menu, and whenever a save needs
+   attention. The rail is hidden and the passages other than the held one recede. The text's margins let the
+   first and last passages reach the focus line, about two fifths down, where main.ts holds the active passage. */
+@layer features {
+  .focus-edge { display: none; }
+  #app[data-focus] > .focus-edge { display: block; position: fixed; inset: 0 0 auto; z-index: var(--layer-chrome); block-size: var(--space-2); }
+  #app[data-focus] > .app-bar {
+    position: fixed;
+    inset: 0 0 auto;
+    z-index: var(--layer-chrome);
+    background: var(--ground);
+    transform: translateY(-100%);
+    transition: transform var(--motion-base) var(--motion-curve), box-shadow var(--motion-base) var(--motion-curve);
+  }
+  #app[data-focus]:has(> .focus-edge:hover, > .app-bar:hover, > .app-bar:focus-within, > .app-bar [aria-expanded=true], .bar-save:is([data-state=failed], [data-state=conflict], [data-state=offline])) > .app-bar {
+    transform: none;
+    box-shadow: var(--shadow-popover);
+  }
+  #app[data-focus] .outline-rail { display: none; }
+  #app[data-focus] .text-scroll { padding-block: 38vh 62vh; }
+  #app[data-focus] :is(.pair-row, .reading-unit) { transition: opacity var(--motion-slow) var(--motion-curve); }
+  #app[data-focus] :is(.pair-row:not(.active), .reading-unit:not([data-held])) { opacity: var(--focus-dim); }
+  #app[data-focus] :is(.pair-row:not(.active), .reading-unit:not([data-held])):hover { opacity: var(--focus-dim-hover); }
+}
