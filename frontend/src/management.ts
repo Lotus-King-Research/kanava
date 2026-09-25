@@ -1,25 +1,37 @@
 import {api, button, clientId, dialog, el, field, input, notify, operation, select} from './client';
+import {autosave} from './autosave';
 import type {Edition, Project, ProjectDetail} from './types';
+/** An edition's purpose, as the translator says it. */
+const purposes: Record<string, string> = {readable: 'readable translation', close: 'word-for-word translation', custom: 'own purpose'};
 interface ManagedEdition extends Edition {archived: boolean; entity_version: number}
 interface Summary {edition: ManagedEdition; content_hash: string; accepted: number; drafts: number}
-interface Host {refresh(projectId?: string): Promise<void>}
+interface Host {
+  /** A text was archived, restored, duplicated or given a language: open what should be open now. */
+  refresh(projectId?: string): Promise<void>;
+  /** A title, author, description or edition name changed: show the new names. */
+  renamed(projectId: string): Promise<void>;
+}
 
 export class ManagementDialog {
   constructor(private project: ProjectDetail | null, private host: Host) {}
   async open() {
     const modal = dialog('Projects and editions', true), list = el('div');
-    modal.append(el('p', 'muted', 'Archive hides work from normal navigation. It does not delete source, drafts, history, or accepted revisions.'), list);
-    const projects = await api<Project[]>('/projects');
+    modal.append(el('p', 'muted', 'Changes save as you type. Archiving hides a text or an edition from the Library; nothing is deleted, and its source, drafts and history are kept.'), list);
+    const current = this.project?.project.project_id ?? null;
+    // The open text first, then the others, then the archived.
+    const projects = (await api<Project[]>('/projects')).sort((a, b) => Number(b.project_id === current) - Number(a.project_id === current) || Number(a.archived) - Number(b.archived));
     for (const project of projects) {
-      if (this.project && project.project_id !== this.project.project.project_id && !project.archived) continue;
       const card = el('section', 'completion-card'); const title = input(project.title), author = input(project.author), description = input(project.description);
-      card.append(field('Project title', title), field('Author', author), field('Description', description),
-        button('Save project details', async () => {
-          await api(`/projects/${project.project_id}/management`, 'PATCH', {operation_id: operation(), expected_version: project.entity_version, title: title.value, author: author.value, description: description.value, archived: project.archived});
-          modal.close(); await this.host.refresh(project.project_id);
-        }, 'quiet'), button(project.archived ? 'Restore project' : 'Archive project', async () => {
-          const confirmation = dialog(project.archived ? 'Restore project?' : 'Archive project?');
-          confirmation.append(el('p', '', project.title), button('Confirm project change', async () => {
+      card.dataset.project = project.project_id; if (project.project_id === current) card.setAttribute('aria-current', 'true');
+      autosave([title, author, description], async () => {
+        const saved = await api<Project>(`/projects/${project.project_id}/management`, 'PATCH', {operation_id: operation(), expected_version: project.entity_version, title: title.value, author: author.value, description: description.value, archived: project.archived});
+        Object.assign(project, {title: saved.title, author: saved.author, description: saved.description, entity_version: saved.entity_version});
+        await this.host.renamed(project.project_id);
+      }, {valid: () => !!title.value.trim(), invalid: 'a text needs a title.', within: modal});
+      card.append(field('Title', title), field('Author', author), field('Description', description),
+        button(project.archived ? 'Restore text' : 'Archive text', async () => {
+          const confirmation = dialog(project.archived ? 'Restore this text?' : 'Archive this text?');
+          confirmation.append(el('p', '', project.title), button(project.archived ? 'Restore text' : 'Archive text', async () => {
             await api(`/projects/${project.project_id}/management`, 'PATCH', {operation_id: operation(), expected_version: project.entity_version, title: project.title, author: project.author, description: project.description, archived: !project.archived});
             confirmation.close(); modal.close(); await this.host.refresh(project.archived ? project.project_id : undefined);
           }, 'primary'));
@@ -30,14 +42,16 @@ export class ManagementDialog {
     const editions = await api<ProjectDetail>(`/projects/${project.project.project_id}`);
     list.append(el('h3', '', 'Translation editions'));
     for (const edition of editions.editions as ManagedEdition[]) {
-      const card = el('section', 'completion-card'), name = input(edition.name);
-      card.append(el('h3', '', edition.name), field('Edition name', name), el('p', 'muted', `${edition.target_language} · ${edition.purpose} · ${edition.archived ? 'archived' : 'active'}`),
-        button('Save edition name', async () => {
-          await api(`/editions/${edition.translation_edition_id}`, 'PATCH', {operation_id: operation(), expected_version: edition.entity_version, name: name.value, archived: edition.archived});
-          modal.close(); await this.host.refresh(project.project.project_id);
-        }, 'quiet'), button(edition.archived ? 'Restore edition' : 'Archive edition', async () => {
-          const confirm = dialog(edition.archived ? 'Restore edition?' : 'Archive edition?');
-          confirm.append(el('p', '', edition.name), el('p', 'muted', 'Existing history and in-flight operations retain their exact edition identity.'), button('Confirm edition change', async () => {
+      const card = el('section', 'completion-card'), name = input(edition.name), heading = el('h3', '', edition.name);
+      autosave([name], async () => {
+        const saved = await api<ManagedEdition>(`/editions/${edition.translation_edition_id}`, 'PATCH', {operation_id: operation(), expected_version: edition.entity_version, name: name.value, archived: edition.archived});
+        edition.name = saved.name; edition.entity_version = saved.entity_version; heading.textContent = saved.name;
+        await this.host.renamed(project.project.project_id);
+      }, {valid: () => !!name.value.trim(), invalid: 'an edition needs a name.', within: modal});
+      card.append(heading, field('Edition name', name), el('p', 'muted', `${edition.target_language} · ${purposes[edition.purpose] ?? edition.purpose}${edition.archived ? ' · archived' : ''}`),
+        button(edition.archived ? 'Restore edition' : 'Archive edition', async () => {
+          const confirm = dialog(edition.archived ? 'Restore this edition?' : 'Archive this edition?');
+          confirm.append(el('p', '', edition.name), el('p', 'muted', 'Its history, and any work under way, stay with this edition.'), button(edition.archived ? 'Restore edition' : 'Archive edition', async () => {
             await api(`/editions/${edition.translation_edition_id}`, 'PATCH', {operation_id: operation(), expected_version: edition.entity_version, name: edition.name, archived: !edition.archived});
             confirm.close(); modal.close(); await this.host.refresh(project.project.project_id);
           }, 'primary'));
@@ -69,13 +83,13 @@ export class ManagementDialog {
 }
 
 export async function compareSource(projectId: string, versionId: string) {
-  const modal = dialog('Compare retained source versions', true), content = el('div'), nav = el('div', 'panel-actions'); modal.append(content, nav);
+  const modal = dialog('Compare Tibetan versions', true), content = el('div'), nav = el('div', 'panel-actions'); modal.append(content, nav);
   interface Entry {relation: string; parent?: {segment_id: number; source_text: string}[]; child?: {segment_id: number; source_text: string}[]; parent_text?: string; child_text?: string}
   const load = async (after = 0) => {
     const result = await api<{parent_text_version_id: string | null; entries: Entry[]; next_after: number | null}>(`/projects/${projectId}/sources/${versionId}/comparison?after=${after}`);
     content.replaceChildren(); nav.replaceChildren();
-    if (!result.parent_text_version_id) {content.append(el('p', 'muted', 'This is an original source version; it has no ancestor.')); return;}
-    content.append(el('p', 'muted', 'Left: retained parent source. Right: the selected version. Correspondence is provenance, not a declaration of semantic equivalence.'));
+    if (!result.parent_text_version_id) {content.append(el('p', 'muted', 'This is the original Tibetan text; nothing came before it.')); return;}
+    content.append(el('p', 'muted', 'Left: the earlier version. Right: the selected version. Passages are paired by where they came from, not by meaning.'));
     for (const entry of result.entries) {
       const card = el('article', 'completion-card'), pair = el('div', 'completion-comparison');
       pair.append(el('div', 'tibetan completion-prose', entry.parent_text ?? entry.parent?.map(s => `${s.segment_id}. ${s.source_text}`).join(String.fromCharCode(10)) ?? ''), el('div', 'tibetan completion-prose', entry.child_text ?? entry.child?.map(s => `${s.segment_id}. ${s.source_text}`).join(String.fromCharCode(10)) ?? ''));

@@ -24,17 +24,17 @@ class PolicyDrafts:
 
     def _guard(self, draft, request, *, owner=True):
         if draft.sequence != request.expected_sequence or draft.state != 'active':
-            fail('REVISION_CONFLICT', 'This policy draft changed since it was opened.', 409)
+            fail('REVISION_CONFLICT', 'These changes were edited elsewhere since you opened them.', 409)
         if owner and draft.client_id != request.client_id:
-            fail('REVISION_CONFLICT', 'Copy this policy draft into this window before editing it.', 409)
+            fail('REVISION_CONFLICT', 'Continue these changes in this window before editing them.', 409)
 
     def _base(self, db, policy, project_id, edition_id):
         edition = self.w.edition(db, edition_id)
         if edition.project_id != project_id:
-            fail('TARGET_MISMATCH', 'This policy draft belongs to a different project.')
+            fail('TARGET_MISMATCH', 'These changes belong to a different text.')
         expected_scope = {'global': None, 'project': project_id, 'edition': edition_id}[policy.scope]
         if policy.scope_id != expected_scope:
-            fail('TARGET_MISMATCH', 'The policy scope differs from the editing project or edition.')
+            fail('TARGET_MISMATCH', 'The collection applies to a different text or edition.')
         if len({e.entry_id for e in policy.entries}) != len(policy.entries):
             fail('SCHEMA_INVALID', 'Draft glossary entry IDs must be unique.')
         if not policy.revision:
@@ -64,7 +64,7 @@ class PolicyDrafts:
                 draft.policy = request.policy
             else:
                 if request.expected_sequence:
-                    fail('REVISION_CONFLICT', 'The policy draft has not been saved in this library.', 409)
+                    fail('REVISION_CONFLICT', 'These changes have not been saved in this library yet.', 409)
                 version = 0
                 draft = PolicyDraft(draft_id=draft_id, client_id=request.client_id, project_id=request.project_id,
                     translation_edition_id=request.translation_edition_id, sequence=1, state='active', policy=request.policy,
@@ -194,7 +194,7 @@ class PolicyDrafts:
             current = db.execute("SELECT record_id FROM entities WHERE id=? AND kind='policy'", (draft.policy.policy_id,)).fetchone()
             current_ref = self.r.reference(db, current[0]) if current else None
             if current_ref != preview['current_policy_ref']:
-                fail('REVISION_CONFLICT', 'The saved policy changed after comparison. Compare again.', 409)
+                fail('REVISION_CONFLICT', 'The saved version changed after you compared it. Compare again.', 409)
             if set(request.choices) != {c['conflict_id'] for c in preview['conflicts']}:
                 fail('POLICY_MERGE_CHOICES', 'Choose the draft or saved value for every conflicting field.')
             candidate = deepcopy(preview['candidate'])

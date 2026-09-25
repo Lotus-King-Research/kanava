@@ -1,10 +1,10 @@
-import {chooseProject, showNavigation} from './navigation_helpers';
+import {chooseProject, goToPassage, menuCommand} from './navigation_helpers';
 import {test, expect, type Page} from '@playwright/test';
 
 async function open(page: Page) {
   const response = await page.request.post('/__test/appearance/project?unique=true', {headers: {'X-Kanava-Client': 'browser-fixture'}}); expect(response.ok()).toBeTruthy(); const fixture = await response.json();
   await page.goto('/'); await chooseProject(page, new RegExp(fixture.project.title));
-  await page.getByRole('button', {name: 'Appearance', exact: true}).first().click(); return fixture.project.project_id as string;
+  await menuCommand(page, 'Appearance'); return fixture.project.project_id as string;
 }
 async function change(page: Page, key: string, value: string) {
   const result = page.waitForResponse(r => r.url().endsWith('/api/appearance/preferences') && r.request().method() === 'PUT');
@@ -19,21 +19,21 @@ test('project, reader and publication appearance inherit independently and named
   await expect(page.locator('.source-text').first()).toHaveCSS('font-size','30px');
   await expect(page.locator('[data-parameter="target-size"] .parameter-origin')).toContainText('Inherited');
   // Appearance is a dialog: close it to switch views, then reopen it on the new view.
-  const reopen = async (view: 'Reader' | 'Editor') => { await page.keyboard.press('Escape'); await expect(page.locator('dialog[open]')).toHaveCount(0); await page.getByRole('button',{name:view,exact:true}).click(); await page.getByRole('button',{name:'Appearance',exact:true}).first().click(); };
+  const reopen = async (view: 'Reader' | 'Editor') => { await page.keyboard.press('Escape'); await expect(page.locator('dialog[open]')).toHaveCount(0); await page.getByRole('button',{name:view === 'Reader' ? 'Read' : 'Translate',exact:true}).click(); await menuCommand(page, 'Appearance'); };
   await reopen('Reader'); await layer.selectOption('reader'); await change(page,'bo-size','32');
   await expect(page.locator('.source-text').first()).toHaveCSS('font-size','32px');
   await reopen('Editor'); await layer.selectOption('publication'); await change(page,'bo-size','18');
   await expect(page.locator('.source-text').first()).toHaveCSS('font-size','30px');
   await expect(page.locator('.sample-tibetan')).toHaveCSS('font-size','18px');
   await page.getByText('Named presets',{exact:true}).click(); await page.getByRole('button',{name:'Create preset',exact:true}).click();
-  await page.getByLabel('Preset name',{exact:true}).fill('Pocket edition'); await page.getByRole('button',{name:'Save preset',exact:true}).click();
+  await page.getByLabel('Preset name',{exact:true}).fill('Pocket edition'); await page.getByRole('dialog',{name:'New appearance preset',exact:true}).getByRole('button',{name:'Create preset',exact:true}).click();
   await page.getByText('Named presets',{exact:true}).click(); await page.getByRole('button',{name:'Rename preset',exact:true}).click();
-  await page.getByLabel('Preset name',{exact:true}).fill('Pocket reading'); await page.getByRole('button',{name:'Save preset',exact:true}).click();
+  await page.getByLabel('Preset name',{exact:true}).fill('Pocket reading'); await page.getByRole('dialog',{name:'Rename appearance preset',exact:true}).getByRole('button',{name:'Rename preset',exact:true}).click();
   await page.getByText('Named presets',{exact:true}).click(); await page.getByRole('button',{name:'Duplicate preset',exact:true}).click();
-  await page.getByRole('button',{name:'Save preset',exact:true}).click();
-  await expect(page.getByRole('button',{name:'Save preset',exact:true})).toHaveCount(0);
+  await page.getByRole('dialog',{name:'Duplicate appearance preset',exact:true}).getByRole('button',{name:'Create copy',exact:true}).click();
+  await expect(page.getByRole('dialog',{name:'Duplicate appearance preset',exact:true})).toHaveCount(0);
   const context = await (await page.request.get('/api/appearance/context?project_id='+project)).json(); expect(context.presets.map((p:{name:string})=>p.name)).toEqual(expect.arrayContaining(['Pocket reading','Pocket reading copy']));
-  await page.reload(); await page.getByRole('button',{name:'Appearance',exact:true}).first().click();
+  await page.reload(); await menuCommand(page, 'Appearance');
   await expect(layer).toHaveValue('publication'); await expect(page.locator('.sample-tibetan')).toHaveCSS('font-size','18px');
   await layer.selectOption('project'); await page.getByRole('button',{name:'Inherit Tibetan Text size',exact:true}).click();
   await expect(page.locator('.source-text').first()).toHaveCSS('font-size','28px');
@@ -59,7 +59,7 @@ test('unsaved appearance recovers after network failure and reload', async ({pag
   const numeric = page.locator('[data-parameter="bo-size"] input[type="number"]');await numeric.fill('34');await numeric.press('Tab');
   await expect(page.locator('.source-text').first()).toHaveCSS('font-size','34px');
   await expect(page.locator('#notifications')).toContainText('Failed to fetch');
-  await page.reload();await page.getByRole('button',{name:'Appearance',exact:true}).first().click();
+  await page.reload();await menuCommand(page, 'Appearance');
   await expect(page.getByLabel('Edit appearance for',{exact:true})).toHaveValue('project');
   await expect(numeric).toHaveValue('34');await expect(page.locator('.source-text').first()).toHaveCSS('font-size','34px');
   await page.unroute('**/api/appearance/preferences');const response=await change(page,'bo-size','35');expect(response.ok()).toBeTruthy();
@@ -68,10 +68,10 @@ test('unsaved appearance recovers after network failure and reload', async ({pag
 
 test('live typography retains the logical scroll anchor and restores the editing caret', async ({page}) => {
   await open(page);await page.getByRole('button',{name:'Close',exact:true}).click();
-  await showNavigation(page); await page.getByLabel('Go to passage').fill('12');await page.getByRole('button',{name:'Go',exact:true}).click();
+  await goToPassage(page, 12);
   const editor=page.getByRole('textbox',{name:'Translation passage 12',exact:true});await editor.fill('A precise caret position.');
   await editor.evaluate(node=>{const range=document.createRange();range.setStart(node.firstChild!,9);range.collapse(true);const selection=getSelection()!;selection.removeAllRanges();selection.addRange(range);document.dispatchEvent(new Event('selectionchange'));});
-  await page.getByRole('button',{name:'Appearance',exact:true}).first().click();
+  await menuCommand(page, 'Appearance');
   await page.getByLabel('Edit appearance for',{exact:true}).selectOption('project');
   await page.evaluate(async()=>{await Promise.all(document.getAnimations().map(a=>a.finished.catch(()=>{})));});
   // Compact pairs keep more passages visible: scroll a full screen past the retained caret.
@@ -92,7 +92,7 @@ test('passage heading styles render from retained formatting and bind heading sp
   const target=page.getByRole('textbox',{name:'Translation passage 1',exact:true});await target.fill('The expanse of reality.');
   const row=page.locator('[data-segment="1"]');await row.hover();await row.hover();await row.getByRole('button',{name:'Passage style',exact:true}).click();await page.getByRole('menu',{name:'Passage style',exact:true}).getByRole('menuitemradio',{name:'Heading 2',exact:true}).click();await expect(row).toHaveAttribute('data-format','h2');
   await expect(row.locator('.source-text')).toHaveAttribute('aria-level','2');
-  await page.getByRole('button',{name:'Appearance',exact:true}).first().click();await page.getByLabel('Edit appearance for',{exact:true}).selectOption('project');
+  await menuCommand(page, 'Appearance');await page.getByLabel('Edit appearance for',{exact:true}).selectOption('project');
   await page.locator('.control-group > summary').filter({hasText:/^Headings$/}).click();await change(page,'heading-before','48');
   await expect(row).toHaveCSS('padding-top','48px');
   const text=await row.locator('.source-text').textContent();expect(text).toBe('ཆོས་ཀྱི་དབྱིངས།');
@@ -117,7 +117,7 @@ test('portable named preset import, apply and export use the same versioned valu
 test('appearance preserves a backwards Tibetan selection when the panel closes', async ({page}) => {
   await open(page);await page.getByRole('button',{name:'Close',exact:true}).click();
   const source=page.locator('.source-text').nth(1);await source.evaluate(node=>{getSelection()!.setBaseAndExtent(node.firstChild!,10,node.firstChild!,4);document.dispatchEvent(new Event('selectionchange'));});
-  await page.getByRole('button',{name:'Appearance',exact:true}).first().click();await page.getByLabel('Edit appearance for',{exact:true}).selectOption('project');await change(page,'bo-size','29');
+  await menuCommand(page, 'Appearance');await page.getByLabel('Edit appearance for',{exact:true}).selectOption('project');await change(page,'bo-size','29');
   await page.keyboard.press('Escape');const selection=await source.evaluate(node=>{const s=getSelection()!;return{anchor:s.anchorOffset,focus:s.focusOffset,inside:node.contains(s.anchorNode)&&node.contains(s.focusNode)};});
   expect(selection).toEqual({anchor:10,focus:4,inside:true});await expect(source).toBeFocused();
 });

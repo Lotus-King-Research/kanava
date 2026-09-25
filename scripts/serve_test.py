@@ -145,6 +145,15 @@ if __name__ == '__main__':
         def create_rhythm_fixture():
             return rhythm(app.state.services)
 
+        @app.post('/__test/jobs/block/{project_id}')
+        def block_jobs(project_id: str):
+            # The bar's status: a translation run stopped by a usage limit, as the AI service reports one.
+            import json
+            error = json.dumps({'code': 'RATE_LIMITED', 'message': 'The AI service reported a usage limit.', 'path': 'run', 'severity': 'error'})
+            with app.state.services.workspace.repo.transaction() as db:
+                blocked = db.execute("UPDATE jobs SET state='blocked',error=? WHERE project_id=? AND kind='pipeline'", (error, project_id)).rowcount
+            return {'blocked': blocked}
+
         @app.post('/__test/search/uncertain')
         def create_uncertain_search_fixture():
             return seed(app.state.services, identity('Uncertainty fixture '), identity('uncertainty-fixture_'), uncertainty=True)

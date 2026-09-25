@@ -21,7 +21,7 @@ export class ThreadComposer {
   private conflict=iconButton('history','Compare changed post',()=>this.compare());
   readonly key:string;
   constructor(private host:ComposeHost,private parent?:Note,private edit?:Note){
-    this.send=iconButton('send',edit?'Save edited post':parent?'Post comment':'Post annotation',()=>this.submit());
+    this.send=iconButton('send',edit?'Update post':parent?'Post comment':'Post note',()=>this.submit());
     this.key=`kanava-thread:${host.libraryId}:${clientId}:${host.projectId}:${host.editionId}:${host.segmentId??'project'}:${edit?.annotation_id??('new:'+ (parent?.annotation_id??'root'))}`;
     this.text.rows=3;this.text.setAttribute('aria-label',edit?'Edit post':parent?'Write a comment':'Write an annotation');
     this.text.placeholder=parent?'Add to the conversation…':'What needs attention in this passage?';
@@ -59,7 +59,7 @@ export class ThreadComposer {
     this.reviewer.dataset.tooltip=this.assigned==='reviewer'?'Unassign Reviewer':'Assign to Reviewer';
     this.translator.dataset.tooltip=this.assigned==='translator'?'Unassign Translator · AI':'Assign to Translator · AI';
     this.hint.hidden=!!this.parent||!!this.edit||this.assigned==='reviewer';
-    this.hint.textContent=this.assigned==='unassigned'?'Unassigned · no automatic translator work.':'Translator starts automatically. Any changes are saved as an AI draft, never marked Ready.';
+    this.hint.textContent=this.assigned==='unassigned'?'Unassigned · the AI does not act on it.':'The AI translator responds on its own. What it changes arrives as a draft, never marked Ready.';
   }
   setAvailable(value:boolean){this.available=value;this.text.disabled=!value;this.sync();}
   focus(){this.text.focus({preventScroll:true});}
@@ -97,7 +97,7 @@ export class ThreadComposer {
     const modal=dialog('Compare post changes',true);
     modal.append(el('h3','','Saved post'),el('p','thread-prose',current.body),el('h3','','Your recovered draft'),el('p','thread-prose',this.text.value),
       button('Use saved post',()=>{this.edit=current;this.editBase=current.entity_version;this.editOriginal=current.body;this.text.value=current.body;this.attempt=undefined;localStorage.removeItem(this.key);this.conflict.hidden=true;modal.close();this.root.dispatchEvent(new CustomEvent('thread:edited',{detail:current}));},'quiet'),
-      button('Save my version',async()=>{this.edit=current;this.editBase=current.entity_version;this.editOriginal=current.body;this.attempt=undefined;this.retain();modal.close();await this.submit();},'primary'));
+      button('Keep my version',async()=>{this.edit=current;this.editBase=current.entity_version;this.editOriginal=current.body;this.attempt=undefined;this.retain();modal.close();await this.submit();},'primary'));
   }
 
 }

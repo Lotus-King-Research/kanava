@@ -1,4 +1,4 @@
-import {chooseProject, showNavigation} from './navigation_helpers';
+import {chooseProject, goToPassage} from './navigation_helpers';
 import {test, expect, type Page} from '@playwright/test';
 import {writeFile} from 'node:fs/promises';
 const headers = {'X-Kanava-Client': 'pair-flow-fixture'};
@@ -209,7 +209,7 @@ test('boundary changes made while saving remain available for explicit recovery'
   await page.route('**/segments/1/source-tokens', async route => {
     const response = await route.fetch(); entered(); await held; await route.fulfill({response});
   });
-  await page.getByRole('button', {name: 'Save word boundaries', exact: true}).click(); await sent;
+  await page.getByRole('button', {name: 'Done with word boundaries', exact: true}).click(); await sent;
   await reason.fill('Later reasoning must not disappear.'); release();
   await expect(pair.locator('.word-boundary-editor')).toHaveCount(0);
   await pair.hover();await toggle.click();
@@ -232,8 +232,7 @@ test('a completed disclosure never leaves an old scroll anchor behind after navi
   const p = await (await page.request.post('/__test/appearance/project?unique=true', {headers})).json();
   await page.goto('/'); await chooseProject(page, new RegExp(p.project.title));
   const go = async (id: number) => {
-    await showNavigation(page); await page.getByLabel('Go to passage').fill(String(id));
-    await page.getByRole('button', {name: 'Go', exact: true}).click();
+    await goToPassage(page, id);
     await expect(row(page, id).locator('.source-text')).toBeVisible();
   };
   await go(20); const toggle = row(page, 20).locator('.source-word-action');

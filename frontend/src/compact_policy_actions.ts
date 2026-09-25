@@ -1,14 +1,14 @@
 import {setIcon, type NavigationIcon} from './navigation_icons';
 
 const icons: Record<string, NavigationIcon> = {
-  'Save policy revision':'check', 'Discard unsaved changes':'close',
-  'Compare with saved policy':'research', 'Retry draft save':'refresh',
-  'Save as separate draft':'copy', 'Duplicate collection':'copy',
+  'Apply changes':'check', 'Discard changes':'close',
+  'Compare with saved version':'research', 'Retry draft save':'refresh',
+  'Keep as a separate draft':'copy', 'Duplicate collection':'copy',
   'Export collection':'download', 'Import collection':'upload',
   'Revision history':'history', 'Used by':'info',
-  'Recover policy drafts':'undo', 'Recovery history':'history',
-  'Undo policy change':'undo', 'Redo policy change':'redo',
-  'Policy impact':'research', 'Apply shared collections':'check',
+  'Recover unsaved changes':'undo', 'Recovery history':'history',
+  'Undo change':'undo', 'Redo change':'redo',
+  'Affected passages':'research', 'Apply shared collections':'check',
   '+ Add term':'plus', 'Add reference':'plus', 'Remove reference':'close',
 };
 

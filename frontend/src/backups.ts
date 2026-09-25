@@ -1,4 +1,5 @@
 import {api, button, clientId, el, field, input, notify, operation, report} from './client';
+import {autosave} from './autosave';
 import {stamped, timestamp} from './dates';
 
 type Task = {task_id: string; action: 'create' | 'restore'; automatic: boolean; state: string; stage: string; directory: string; destination: string | null; archive_bytes: number; archive_path: string | null; created_at: string; updated_at: string; error: {message: string} | null};
@@ -8,15 +9,16 @@ export class BackupPane {
   private container!: HTMLElement; private activity = el('div', 'backup-activity'); private status = el('p', 'muted'); private data!: Status; private preferencesVersion = 0;
   async mount(container: HTMLElement, flush: () => Promise<void>) {
     this.container = container; this.data = await api<Status>('/backups'); this.preferencesVersion = this.data.version;
-    container.append(el('p', 'muted', 'Portable copies of your whole library, including drafts, history, dictionaries, fonts, notes and translation policies.'));
+    container.append(el('p', 'muted', 'Portable copies of your whole library, including drafts, history, dictionaries, fonts, notes, glossaries and guidelines.'));
     const enabled = input(); enabled.type = 'checkbox'; enabled.checked = this.data.preferences.enabled;
     const directory = input(this.data.preferences.directory); const interval = input(String(this.data.preferences.interval_minutes)); interval.type = 'number'; interval.min = '15'; interval.max = '10080';
-    const save = button('Save backup settings', async () => {
+    // The settings save themselves (H2); the bar shows Saving… and Saved.
+    autosave([enabled, directory, interval], async () => {
       const result = await api<{version: number}>('/backups/preferences', 'PUT', {data: {schema_version: 1, enabled: enabled.checked, directory: directory.value, interval_minutes: Number(interval.value)}, expected_version: this.preferencesVersion});
-      this.preferencesVersion = result.version; notify('Backup settings saved.');
-    }, 'quiet');
+      this.preferencesVersion = result.version;
+    }, {valid: () => interval.checkValidity() && !!directory.value.trim(), invalid: 'backups need a directory and an interval from 15 to 10,080 minutes.', within: container});
     const toggle = field('Automatic backups', enabled); toggle.classList.add('backup-toggle');
-    container.append(toggle, field('Backup directory', directory, 'Use a separate location outside this library. Existing backups are retained.'), field('Interval (minutes)', interval), save, this.status);
+    container.append(toggle, field('Backup directory', directory, 'Use a separate location outside this library. Existing backups are kept.'), field('Interval (minutes)', interval), this.status);
     container.append(button('Back up now', async () => { await flush(); await api('/backups', 'POST'); notify('Backup queued.'); await this.refresh(); }, 'primary'));
     const restore = el('details', 'backup-restore'); restore.append(el('summary', '', 'Restore a portable archive'));
     const file = input(); file.type = 'file'; file.accept = '.kanava,.zip';
@@ -32,7 +34,7 @@ export class BackupPane {
         result.textContent = 'Validation and restore queued. Your current library stays open.'; await this.refresh();
       } finally { start.disabled = false; }
     }, 'primary');
-    restore.append(el('p', 'muted', 'All archive hashes and dependencies are checked before a new library is created. Restored processing starts paused.'), field('Archive file', file), field('New library directory', destination), start, result);
+    restore.append(el('p', 'muted', 'The archive is checked in full before a new library is made from it. Processing in the restored library starts paused.'), field('Archive file', file), field('New library directory', destination), start, result);
     container.append(restore, el('h3', '', 'Backup and restore history'), this.activity);
     this.renderStatus(); this.poll();
   }

@@ -1,4 +1,4 @@
-import {api, el, button, report} from './client';
+import {api, button, details, el, report} from './client';
 import {iconButton} from './navigation_icons';
 import {PairDisclosure} from './surface_motion';
 import {renderText} from './text';
@@ -28,10 +28,10 @@ export class TranslationVersionsPane {
     tools.role='group';tools.setAttribute('aria-label','Version history actions');
     const info=iconButton('info','About versions',async()=>{const open=!this.help.open;info.setAttribute('aria-expanded',String(open));await this.help.set(open);});
     info.setAttribute('aria-controls',this.help.node.id);info.setAttribute('aria-expanded','false');
-    tools.append(info,iconButton('refresh','Refresh versions',()=>this.refresh()));heading.append(title,tools);
-    this.help.content.append(el('p','','Every successful translation save is retained, including autosaves, undo, AI edits and accepted revisions. Nothing here changes your working text.'),
-      el('p','','Translator always means AI; Reviewer always means human. Text authorship is kept separate from the person who accepted or saved a checkpoint.'),
-      el('p','','SHA-256 identifies the exact translated string encoded as UTF-8. Spaces, line breaks and punctuation count. Identical hashes mean identical text, even when formatting, alignment or acceptance changed. Times use your local time zone; hover a time to see it to the second.'));
+    tools.append(info);heading.append(title,tools);
+    this.help.content.append(el('p','','Every save of this translation is kept here: your edits, undo, the AI’s changes and accepted revisions. Nothing here changes your working text.'),
+      el('p','','Translator always means the AI; Reviewer always means a person. Who wrote a text is shown apart from who saved or accepted it.'),
+      el('p','','Each version’s Details hold its fingerprint (SHA-256): identical fingerprints mean identical text, spaces and punctuation included. Times are in your time zone; hover one to see it to the second.'));
     this.status.role='status';this.status.textContent='Loading saved versions…';this.fresh.hidden=true;this.more.hidden=true;
     this.scroll.append(this.help.node,this.context,this.status,this.fresh,this.list,this.more);this.root.append(heading,this.scroll);
   }
@@ -47,8 +47,11 @@ export class TranslationVersionsPane {
     const activity=el('p','version-activity',value.activity+(value.text_changed?'':' · text unchanged'));
     if(value.saved_by!==value.author)activity.append(document.createTextNode(` · saved by ${role(value.saved_by)}`));
     const text=el('div','version-text');renderText(text,value.text,value.marks);if(!value.text)text.append(el('span','version-empty','Empty translation'));
-    const hash=el('div','version-hash'),code=el('code','',value.text_sha256);code.setAttribute('aria-label',`SHA-256 of version ${value.version}`);
-    const hashText=el('div','version-hash-text');hashText.append(el('span','version-hash-label','SHA-256'),code);hash.append(hashText,iconButton('copy','Copy version hash',()=>this.copy(value.text_sha256,'Hash')));
+    // The fingerprint is there for checking, behind Details, not at eye level (S5).
+    const code=el('code','',value.text_sha256);code.setAttribute('aria-label',`SHA-256 of version ${value.version}`);
+    const hashText=el('div','version-hash-text');hashText.append(el('span','version-hash-label','SHA-256'),code);
+    const fingerprint=el('div','version-hash');fingerprint.append(hashText,iconButton('copy','Copy version hash',()=>this.copy(value.text_sha256,'Hash')));
+    const hash=details([fingerprint]);hash.classList.add('version-details');
     const actions=el('div','version-entry-actions');actions.role='group';actions.setAttribute('aria-label',`Version ${value.version} actions`);
     const comparison=new PairDisclosure('version-compare-'+value.record_id);let fetched=false;
     const compare=iconButton('history','Compare with previous version',async()=>{
@@ -57,7 +60,7 @@ export class TranslationVersionsPane {
         try{const result=await api<{previous:Version|null}>(this.endpoint+'/'+value.record_id+'/comparison');if(!this.alive||!node.isConnected)return;
           const old=result.previous;comparison.content.replaceChildren();
           if(old){comparison.content.append(el('p','version-compare-label',`Previous · version ${old.version}`),el('div','version-text',old.text||'Empty translation'));
-            comparison.content.append(el('p','version-compare-label',old.text===value.text?'Translated string unchanged':'This version'),el('div','version-text',value.text||'Empty translation'));}
+            comparison.content.append(el('p','version-compare-label',old.text===value.text?'Text unchanged':'This version'),el('div','version-text',value.text||'Empty translation'));}
           fetched=true;
         }catch(error){comparison.content.replaceChildren(el('p','muted','Could not load the comparison. Close and reopen to retry.'));report(error);}
       }await moving;
@@ -78,7 +81,7 @@ export class TranslationVersionsPane {
     try{const page=await api<Page>(this.endpoint);if(!this.alive||ticket!==this.ticket)return;
       this.clear();this.insert(page);this.before=page.next_before;this.more.hidden=this.before===null;this.fresh.hidden=true;
       if(!page.total)this.list.append(el('p','pane-empty version-empty','No translation has been saved for this pair yet. Its first saved translation will appear here.'));
-    }catch(error){if(this.alive&&ticket===this.ticket)this.status.textContent='Could not load versions. Use Refresh to retry.';throw error;}
+    }catch(error){if(this.alive&&ticket===this.ticket)this.status.textContent='Could not load versions. Kanava tries again shortly.';throw error;}
     finally{if(ticket===this.ticket){this.loading=false;this.more.disabled=false;this.root.removeAttribute('aria-busy');}}
   }
   private async loadOlder(){

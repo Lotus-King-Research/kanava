@@ -1,10 +1,10 @@
-import {legacyGlossary} from './navigation_helpers';
+import {legacyGlossary, menuCommand} from './navigation_helpers';
 import {chooseProject} from './navigation_helpers';
 import {test, expect, type Page} from '@playwright/test';
 const headers = {'X-Kanava-Client': 'policy-import-fixture'};
 async function open(page: Page) {
   const p = await (await page.request.post('/__test/alignment/project', {headers})).json();await page.goto('/');
-  await chooseProject(page, new RegExp(p.project.title));await page.getByRole('button', {name: 'Glossary', exact: true}).click();await legacyGlossary(page);
+  await chooseProject(page, new RegExp(p.project.title));await menuCommand(page, 'Glossary');await legacyGlossary(page);
   await page.getByRole('button', {name: 'Import collection', exact: true}).click();return {p, modal: page.getByRole('dialog', {name: 'Import glossary or guidelines', exact: true})};
 }
 async function map(page: Page, raw: string) {
@@ -48,13 +48,13 @@ test('changed mapping invalidates its preview and a changed library rejects stal
 test('new instructions queue review and label earlier reviews and suggestions without changing text', async ({page}) => {
   const {p, modal} = await open(page);await modal.getByRole('button', {name: 'Close', exact: true}).click();const eid = await page.getByLabel('Translation edition', {exact: true}).inputValue();
   await page.request.post(`/__test/review/${eid}/1`, {headers});
-  await page.getByRole('button', {name: 'Guidelines', exact: true}).click();await page.getByLabel('Collection scope', {exact: true}).selectOption('edition');
-  await page.getByRole('textbox', {name: 'Style and voice', exact: true}).fill('Use short, direct sentences.');await page.getByRole('button', {name: 'Save policy revision', exact: true}).click();await expect(page.locator('.policy-save-status')).toHaveText('Saved revision 1');
+  await menuCommand(page, 'Guidelines');await page.getByLabel('Applies to', {exact: true}).selectOption('edition');
+  await page.getByRole('textbox', {name: 'Style and voice', exact: true}).fill('Use short, direct sentences.');await page.getByRole('button', {name: 'Apply changes', exact: true}).click();await expect(page.locator('.policy-save-status')).toHaveText('Saved revision 1');
   const jobs = await (await page.request.get(`/api/projects/${p.project.project_id}/jobs`)).json();expect(jobs.filter((job: any) => job.kind === 'review')).toHaveLength(4);
   // Back in the text, the passage's Review tab labels the earlier review and suggestion.
   await page.getByRole('button', {name: 'Close guidelines', exact: true}).click();
   await page.locator('[data-segment="1"]').hover();await page.locator('[data-segment="1"]').getByRole('button', {name: 'Alignment', exact: true}).click();await page.getByRole('tab', {name: /^Review/}).click();
-  await expect(page.getByText('Reviewed under earlier glossary or guideline instructions.', {exact: true})).toBeVisible();await expect(page.getByText('Suggested under earlier glossary or guideline instructions. Review against the current policy.', {exact: true})).toBeVisible();
+  await expect(page.getByText('Reviewed under earlier glossary or guideline instructions.', {exact: true})).toBeVisible();await expect(page.getByText('Suggested under an earlier glossary or guidelines. Check it against the current ones.', {exact: true})).toBeVisible();
   await expect(page.getByRole('textbox', {name: 'Translation passage 1', exact: true})).toHaveText('Tibetan text.');
   const state = await (await page.request.get(`/api/editions/${eid}/segments/1`)).json();expect(state.ready).toBe(false);expect(state.draft).toBeNull();
 });
@@ -65,7 +65,7 @@ test('large imported collections page every term and retain edits beyond the fir
   await expect(modal).toContainText('126 entries to import');await page.getByRole('button', {name: 'Accept import', exact: true}).click();await expect(modal).toHaveCount(0);
   await expect(page.locator('.glossary-entries .glossary-entry')).toHaveCount(50);await page.getByRole('button', {name: 'Next terms', exact: true}).click();await page.getByRole('button', {name: 'Next terms', exact: true}).click();
   await expect(page.locator('.glossary-entries .glossary-entry')).toHaveCount(26);await page.locator('.glossary-entry').last().locator('summary').click();await page.locator('.glossary-entry').last().getByLabel('Preferred translation', {exact: true}).fill('Final retained term');
-  await page.getByRole('button', {name: 'Save policy revision', exact: true}).click();await expect(page.locator('.policy-save-status')).toHaveText('Saved revision 2');
+  await page.getByRole('button', {name: 'Apply changes', exact: true}).click();await expect(page.locator('.policy-save-status')).toHaveText('Saved revision 2');
   await page.getByLabel('Search glossary', {exact: true}).fill('Final retained term');await expect(page.locator('.glossary-entries .glossary-entry')).toHaveCount(1);
   const policy = (await (await page.request.get('/api/policies')).json()).find((c: any) => c.scope_id === p.project.project_id);
   expect(policy.entries).toHaveLength(126);expect(policy.entries[0].preferred).toBe('Tibetan 0');expect(policy.entries[125].preferred).toBe('Final retained term');

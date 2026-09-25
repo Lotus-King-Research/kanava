@@ -73,7 +73,7 @@ export function movePolicyHistory(policy: Policy, history: PolicyHistory, direct
   const undo = direction === 'undo';const patches = undo ? [...action.patches].reverse() : action.patches;
   // Check the entire action before changing anything. External or merged values
   // must never be silently overwritten by a stale local undo stack.
-  for (const patch of patches) if (!equal(policyAt(policy, patch.path), undo ? patch.after : patch.before)) throw new Error('This undo step no longer matches the draft. Compare with the saved policy or use revision history.');
+  for (const patch of patches) if (!equal(policyAt(policy, patch.path), undo ? patch.after : patch.before)) throw new Error('This undo step no longer matches your changes. Compare with the saved version, or use the revision history.');
   for (const patch of patches) assign(policy, patch, undo ? patch.before : patch.after);
   from.pop();history[undo ? 'redo' : 'undo'].push(action);delete action.group;history.focus = undo ? action.beforeFocus : action.afterFocus;return true;
 }

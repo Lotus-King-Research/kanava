@@ -34,9 +34,16 @@ export class PaneLayout {
     const share = Math.min(.9, v('source-width') / 100), gutter = quarter(Math.max(2 * v('row-padding'), v('ui-size') * 44 / 13));
     return Math.ceil(gutter + (v('target-width') + v('gutter')) / (1 - share) + quarter(v('row-padding')));
   }
+  /** Where the outline rail goes (stage 5): a column where the text keeps its full measure and the inspector
+   * still fits beside it, otherwise a strip in the text area's margin that opens over the text. */
+  rail: 'column' | 'strip' | 'none' = 'none';
   update() {
     const style = getComputedStyle(this.scroll), chrome = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) + (this.scroll.offsetWidth - this.scroll.clientWidth);
-    const room = this.body.clientWidth - chrome, full = this.measure(), pane = this.width;
+    const full = this.measure(), pane = this.width, railWidth = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--rail-width')) || 160;
+    let room = this.body.clientWidth - chrome;
+    this.rail = this.view === 'other' || matchMedia(compact).matches ? 'none' : room - railWidth - pane >= full ? 'column' : 'strip';
+    if (this.rail === 'column') room -= railWidth;
+    this.body.dataset.rail = this.rail;
     let block = Math.min(full, room);
     if (matchMedia(compact).matches) this.mode = 'sheet';
     else if (room - pane >= full) this.mode = 'beside';

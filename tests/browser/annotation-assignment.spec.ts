@@ -1,5 +1,5 @@
 import {test,expect,type Page,type Locator} from '@playwright/test';
-import {chooseProject} from './navigation_helpers';
+import {chooseProject, menuCommand} from './navigation_helpers';
 const headers={'X-Kanava-Client':'assignment-test'};
 const roles=(root:Locator)=>({ai:root.getByRole('button',{name:'Assign to Translator · AI',exact:true}),human:root.getByRole('button',{name:'Assign to Reviewer',exact:true})});
 const composer=(page:Page)=>page.locator('.thread-pane > .thread-composer');
@@ -10,7 +10,7 @@ async function open(page:Page){
   await expect(composer(page)).toBeVisible();
   return {pid:project.project.project_id,eid:await page.getByLabel('Translation edition',{exact:true}).inputValue()};
 }
-async function submit(page:Page,body:string){await composer(page).getByRole('textbox',{name:'Write an annotation',exact:true}).fill(body);await composer(page).getByRole('button',{name:'Post annotation',exact:true}).click();await expect(page.locator('.thread-card')).toHaveCount(1);return page.locator('.thread-card');}
+async function submit(page:Page,body:string){await composer(page).getByRole('textbox',{name:'Write an annotation',exact:true}).fill(body);await composer(page).getByRole('button',{name:'Post note',exact:true}).click();await expect(page.locator('.thread-card')).toHaveCount(1);return page.locator('.thread-card');}
 async function unassigned(root:Locator){const {ai,human}=roles(root);await expect(ai).toHaveAttribute('aria-pressed','false');await expect(human).toHaveAttribute('aria-pressed','false');}
 
 test('new composer defaults to Translator and either assignment can toggle off',async({page})=>{
@@ -23,7 +23,7 @@ test('new composer defaults to Translator and either assignment can toggle off',
   await page.reload();await page.locator('.pair-row[data-segment="1"]').hover();await page.locator('.pair-row[data-segment="1"]').getByRole('button',{name:'Annotations',exact:true}).click();await unassigned(composer(page));
   const card=await submit(page,'A deliberately unassigned note.');await expect(card).toHaveAttribute('data-assigned','unassigned');
   const data=await(await page.request.get(`/api/projects/${pid}/threads?edition_id=${eid}`)).json();expect(data.entries[0].task).toBeNull();
-  await page.getByRole('button',{name:'Notes',exact:true}).click();await expect(page.getByRole('dialog',{name:'Notes',exact:true}).locator('.thread-assignment')).toHaveText('Unassigned');
+  await menuCommand(page, 'Notes');await expect(page.getByRole('dialog',{name:'Notes',exact:true}).locator('.thread-assignment')).toHaveText('Unassigned');
 });
 
 test('saved assignments are exclusive toggles and Unassigned cancels pending translator work',async({page})=>{

@@ -37,7 +37,7 @@ class ThreadCard {
     else this.header.append(el('span','thread-scope muted','Project'));
     if(!this.editing&&(force||bodyKey(previous)!==bodyKey(note))){this.body.replaceChildren();if(note.anchor_text)this.body.append(el('blockquote',note.anchor_side==='source'?'tibetan':'',note.anchor_text));this.body.append(el('p','thread-prose',note.body));
       if(note.raw_apparatus)this.body.append(el('p','thread-prose tibetan',note.raw_apparatus));
-      if(note.reference){const reference=el('details','thread-result');reference.append(el('summary','','Reference · '+(note.reference.title||'Retained source')),el('p','muted',[note.reference.author,note.reference.locator].filter(Boolean).join(' · ')),el('blockquote','thread-prose',note.reference.passage));this.body.append(reference);}
+      if(note.reference){const reference=el('details','thread-result');reference.append(el('summary','','Reference · '+(note.reference.title||'Earlier text')),el('p','muted',[note.reference.author,note.reference.locator].filter(Boolean).join(' · ')),el('blockquote','thread-prose',note.reference.passage));this.body.append(reference);}
       if(note.variants.length){const variants=el('details','thread-result');variants.append(el('summary','','Variant readings'));for(const v of note.variants)variants.append(el('small','muted',v.witness+' · '+v.locator),el('p','thread-prose tibetan',v.reading));this.body.append(variants);}
     }
     const status=stateOf(note);this.meta.replaceChildren(el('span','thread-state',status[0].toUpperCase()+status.slice(1)),el('span','muted thread-assignment',assignment(note)));
@@ -157,12 +157,12 @@ export class ThreadPane {
     if(this.host.segmentId!==null)actions.append(iconButton('navigate','All project notes',this.host.allNotes));
     const filter=iconButton('filter','Filter notes',async()=>{if(this.filters.open&&this.filters.node.contains(document.activeElement))filter.focus({preventScroll:true});filter.setAttribute('aria-expanded',String(!this.filters.open));await this.filters.set(!this.filters.open);if(this.filters.open)this.search.focus({preventScroll:true});});filter.setAttribute('aria-controls',this.filters.node.id);filter.setAttribute('aria-expanded','false');
     const info=iconButton('info','About annotations',()=>{info.setAttribute('aria-expanded',String(!this.help.open));return this.help.set(!this.help.open);});info.setAttribute('aria-controls',this.help.node.id);info.setAttribute('aria-expanded','false');
-    actions.append(filter,iconButton('refresh','Refresh notes',()=>this.refresh()),info);top.append(context,actions);
-    this.search.type='search';this.search.setAttribute('aria-label','Search annotations');this.status.setAttribute('aria-label','Annotation status filter');this.scope.setAttribute('aria-label','Note scope');
+    actions.append(filter,info);top.append(context,actions);
+    this.search.type='search';this.search.setAttribute('aria-label','Search annotations');this.status.setAttribute('aria-label','Annotation status filter');this.scope.setAttribute('aria-label','Show notes for');
     this.filters.content.append(this.search,this.status);if(this.host.segmentId===null)this.filters.content.append(this.scope);
     this.help.content.append(el('p','','Pair annotations are the same notes you see under project Notes, filtered to one passage and translation edition.'),
       el('p','','Translator is selected by default for new annotations. Click either active assignment again to leave the thread Unassigned. Reviewer leaves the work for a person; Unassigned queues no AI work. Translator automatically reads the thread and may save changes to this pair as an AI draft. It never marks a passage Ready.'),
-      el('p','','Open means action remains. Completed means the request was addressed. Closed means it was not completed; a reason is retained. Comments can reply to any post. Reopen a thread to request further translator work.'));
+      el('p','','Open means action remains. Completed means the request was addressed. Closed means it was not completed; the reason is kept. Comments can reply to any post. Reopen a thread to request further translator work.'));
     this.summary.role='status';this.root.replaceChildren(top,this.help.node,this.filters.node,this.composer.root,this.summary,this.list,this.paging);
     const advancedToggle=button('References & advanced',async()=>{const open=!this.advanced.open;advancedToggle.setAttribute('aria-expanded',String(open));const moving=this.advanced.set(open);if(open&&!this.legacyLoaded){this.legacyLoaded=true;try{await this.host.advanced(this.advanced.content);}catch(error){this.legacyLoaded=false;throw error;}}await moving;},'quiet thread-advanced-toggle');
     advancedToggle.setAttribute('aria-expanded','false');advancedToggle.setAttribute('aria-controls',this.advanced.node.id);this.root.append(advancedToggle,this.advanced.node);

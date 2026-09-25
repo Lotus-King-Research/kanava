@@ -1,4 +1,4 @@
-import {chooseProject, showNavigation} from './navigation_helpers';
+import {chooseProject, menuCommand} from './navigation_helpers';
 import {test, expect, type Page} from '@playwright/test';
 const headers = {'X-Kanava-Client': 'passage-search-fixture'};
 const ctrl = process.platform === 'darwin' ? 'Meta' : 'Control';
@@ -14,7 +14,7 @@ async function open(page: Page) {
 async function rows(page: Page) {return page.locator('.editing-unit').evaluateAll(nodes => nodes.map(n => Number((n as HTMLElement).dataset.segment)));}
 /** The find bar (⌘F) holds the words, where to look and which passages to show. */
 const find = (page: Page) => page.getByRole('region', {name: 'Find', exact: true});
-async function openFind(page: Page) {if (!await find(page).isVisible()) await page.getByRole('button', {name: 'Find in text', exact: true}).click(); await expect(find(page)).toBeVisible();}
+async function openFind(page: Page) {if (!await find(page).isVisible()) await page.keyboard.press('ControlOrMeta+f'); await expect(find(page)).toBeVisible();}
 async function filter(page: Page, value: string) {await openFind(page); await find(page).getByRole('radiogroup', {name: 'Show', exact: true}).locator(`[data-value="${value}"]`).click();}
 async function scope(page: Page, value: string) {await openFind(page); await find(page).getByRole('radiogroup', {name: 'Search in', exact: true}).locator(`[data-value="${value}"]`).click();}
 async function words(page: Page, value: string) {await openFind(page); const field = find(page).getByRole('searchbox', {name: 'Find in text', exact: true}); await field.fill(value); await field.press('Enter');}
@@ -70,17 +70,17 @@ test('a delayed unresolved response cannot navigate a different edition', async 
   await page.getByLabel('Translation edition', {exact: true}).selectOption(other);
   const first = page.getByRole('textbox', {name: 'Translation passage 1', exact: true}); await first.fill('Another edition remains here.');
   await expect(page.locator('[data-segment="1"] .save-status')).toHaveAttribute('data-activity','saved'); release();
-  await page.getByRole('button', {name: 'Processing', exact: true}).click();
+  await menuCommand(page, 'Processing history');
   await expect(first).toHaveText('Another edition remains here.'); await expect(page.locator('[data-segment="1"]')).toHaveClass(/active/);
 });
 
 
-test('refresh rechecks the current filter after an explicit Ready decision', async ({page}) => {
+test('a Ready decision updates the current filter on its own', async ({page}) => {
   await open(page);await filter(page,'not_ready');await expect.poll(()=>rows(page)).toEqual([1,3]);
   await page.locator('[data-segment="1"]').hover();await page.locator('[data-segment="1"]').getByRole('button',{name:'Mark Ready',exact:true}).click();
   await expect(page.getByText('Passage marked Ready.',{exact:true})).toBeVisible();
-  await showNavigation(page);await showNavigation(page);await page.getByRole('button',{name:'Refresh text',exact:true}).click();await expect.poll(()=>rows(page)).toEqual([3]);
-  await page.getByRole('button',{name:'Reader',exact:true}).click();
+  await expect.poll(()=>rows(page)).toEqual([3]);
+  await page.getByRole('button',{name:'Read',exact:true}).click();
   await expect(page.locator('.reading-unit')).toHaveCount(1);await expect(page.locator('.reading-unit')).toHaveAttribute('data-segment','3');
 });
 

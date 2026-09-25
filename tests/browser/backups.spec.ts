@@ -37,10 +37,12 @@ test('GUI backup and portable restore retain an unsent editing session after flu
 test('background status polling cannot override another window’s backup settings', async ({page}) => {
   await page.goto('/'); await menuCommand(page, 'Backups');
   const original = await (await page.request.get('/api/backups')).json();
-  await page.getByLabel('Interval (minutes)', {exact: true}).fill('120');
+  // Another window changes the interval first; this window's edit then saves itself against the older version.
   const changed = await page.request.put('/api/backups/preferences', {headers: {'X-Kanava-Client': 'second-window'}, data: {expected_version: original.version, data: {...original.preferences, interval_minutes: 240}}}); expect(changed.ok()).toBeTruthy();
-  await page.waitForResponse(r => r.url().endsWith('/api/backups') && r.request().method() === 'GET');
-  await page.getByRole('button', {name: 'Save backup settings', exact: true}).click();
+  const rejected = page.waitForResponse(r => r.url().endsWith('/api/backups/preferences') && r.request().method() === 'PUT');
+  await page.getByLabel('Interval (minutes)', {exact: true}).fill('120');
+  expect((await rejected).status()).toBe(409);
   await expect(page.getByText('Settings changed in another window.', {exact: true})).toBeVisible();
+  await expect(page.locator('.bar-save')).toHaveAttribute('data-state', 'failed');
   const current = await (await page.request.get('/api/backups')).json(); expect(current.preferences.interval_minutes).toBe(240);
 });

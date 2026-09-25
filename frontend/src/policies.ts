@@ -9,6 +9,8 @@ import {applyPolicyProseChoice, changePolicyFields, changePolicy, indexPolicyEnt
 import {bindPolicyText, policyProse, restorePolicyFocus} from './policy_text';
 import {PolicyDraftSession, findBackgroundPolicyJournal, policyComposing, savedPolicyHistory, policyContent, policyJournals, retainPolicyJournal, type PolicyDraft, type PolicyJournal, type PolicyDraftSummary} from './policy_drafts';
 import type {Edition, GlossaryEntry, Policy} from './types';
+/** Where a collection applies, in the translator's words. */
+const scopes: Record<string, string> = {global: 'all texts', project: 'this text', edition: 'this edition'};
 
 type Context = {selection: string[] | null; selection_version: number; effective: {collections: Policy[]; conflicts: {headword: string; message: string}[]}};
 type History = {current_revision: number; items: {revision: number; created_at: string; name: string; entry_count: number}[]; next_before: number | null};
@@ -68,15 +70,15 @@ export class PolicyPane {
     shared.append(field('Shared collection selection', mode), choices, button('Apply shared collections', async () => {
       await this.draft?.flush();shared.inert = true;try {
       const result = await api<{selection: string[] | null; selection_version: number}>(`/projects/${this.projectId}/shared-policies`, 'PUT', {expected_version: this.context.selection_version, collection_ids: mode.value === 'all' ? null : [...selected]});
-      Object.assign(this.context, result);notify('Shared collections updated. Affected passages need policy review.');
+      Object.assign(this.context, result);notify('Shared collections updated. Passages they affect are marked for a look.');
       this.context = await api<Context>(`/editions/${this.edition.translation_edition_id}/policy-context?summary=true`);
       if (this.root.isConnected) this.render();
       } finally {shared.inert = false;}
   }, 'quiet'));this.root.append(shared);
-    const options = [{label: 'New collection', value: ''}, ...this.relevant().map(p => ({label: `${p.name} · ${p.scope} · r${p.revision}${p.active ? '' : ' · retired'}`, value: p.policy_id}))];
+    const options = [{label: 'New collection', value: ''}, ...this.relevant().map(p => ({label: `${p.name} · ${scopes[p.scope] ?? p.scope} · revision ${p.revision}${p.active ? '' : ' · retired'}`, value: p.policy_id}))];
     if (this.choice && !options.some(p => p.value === this.choice)) options.push({label: 'Unsaved collection', value: this.choice});
     const menu = select(options, this.choice);menu.onchange = () => {const selected = menu.value;void (async () => {await this.draft?.flush();this.choice = selected;localStorage.removeItem(this.contextKey + ':draft');await this.edit();})().catch(report);};
-    this.root.append(button('Import collection', () => {if (this.draft) throw new Error('Save or discard the current policy edits before importing.');importPolicies(this.projectId, this.edition, this.relevant(), async policy => {if (!this.draft) this.current = policy;await this.acceptSaved(policy, null);});}, 'quiet'), button('Recover policy drafts', () => this.recoveries(), 'quiet'), button('Recovery history', () => this.recoveryHistory(), 'quiet'), field('Collection', menu), this.status, this.content);
+    this.root.append(button('Import collection', () => {if (this.draft) throw new Error('Apply or discard your changes before importing.');importPolicies(this.projectId, this.edition, this.relevant(), async policy => {if (!this.draft) this.current = policy;await this.acceptSaved(policy, null);});}, 'quiet'), button('Recover unsaved changes', () => this.recoveries(), 'quiet'), button('Recovery history', () => this.recoveryHistory(), 'quiet'), field('Collection', menu), this.status, this.content);
     const conflicts = el('div', 'policy-conflicts');for (const conflict of this.context.effective.conflicts) conflicts.append(el('p', 'finding', `${conflict.headword} — ${conflict.message}`));this.root.append(conflicts);
     void this.edit().catch(report);
   }
@@ -84,7 +86,7 @@ export class PolicyPane {
     const sequence = ++this.editSequence;
     const summary = this.relevant().find(p => p.policy_id === this.choice);
     const old = summary ? await completePolicy(summary) : undefined;
-    let value: Policy = structuredClone(copy ?? old ?? {policy_id: operation(), name: 'Translation policy', scope: 'project', scope_id: this.projectId, revision: 0, entries: [], guidelines: {translation: '', terminology: '', style: '', context: ''}, active: true});
+    let value: Policy = structuredClone(copy ?? old ?? {policy_id: operation(), name: 'Glossary and guidelines', scope: 'project', scope_id: this.projectId, revision: 0, entries: [], guidelines: {translation: '', terminology: '', style: '', context: ''}, active: true});
     const draftChoice = localStorage.getItem(this.contextKey + ':draft');
     const local = (await policyJournals(this.library)).filter(j => draftChoice !== '' && j.client_id === clientId && j.policy.policy_id === this.choice && (!draftChoice || j.draft_id === draftChoice)).sort((a, b) => b.updated_at.localeCompare(a.updated_at))[0] ?? (draftChoice !== '' ? await findBackgroundPolicyJournal(this.library, clientId, this.choice, draftChoice ?? undefined) : undefined);
     const editing = recovered ?? (!copy && local ? PolicyDraftSession.existing(local) ?? new PolicyDraftSession(this.library, this.projectId, this.edition.translation_edition_id, local.policy, local) : null);
@@ -96,7 +98,7 @@ export class PolicyPane {
     this.choice = value.policy_id;this.current = value;this.dirty = !!this.draft || !!copy || !old;
     indexPolicyEntries(value);
     const prepared = !editing && value.entries.length > 2000 ? new PolicyDraftSession(this.library, this.projectId, this.edition.translation_edition_id, value, undefined, true) : null;
-    const undo = button('Undo policy change', () => travel('undo'), 'quiet'), redo = button('Redo policy change', () => travel('redo'), 'quiet');
+    const undo = button('Undo change', () => travel('undo'), 'quiet'), redo = button('Redo change', () => travel('redo'), 'quiet');
     const historyStatus = el('span', 'muted policy-undo-status');
     const status = () => {if (this.root.isConnected && this.current === value) {undo.disabled = !history.undo.length || this.historyBusy;redo.disabled = !history.redo.length || this.historyBusy;undo.title = history.undo.at(-1)?.label ?? 'No changes to undo';redo.title = history.redo.at(-1)?.label ?? 'No changes to redo';historyStatus.textContent = history.undo.length ? `Undo: ${history.undo.at(-1)!.label}` : 'No changes to undo';this.status.textContent = this.draft?.status ?? (old ? `Saved revision ${old.revision}` : 'New collection · edit to start a draft.');if (this.draft) {try {localStorage.setItem(this.contextKey + ':draft', this.draft.journal.draft_id);} catch { /* Library recovery remains available. */ }}if (this.draft?.error instanceof ApiError) for (const item of this.draft.error.diagnostics as {path: string; message: string}[]) this.status.append(el('span', 'finding', ` ${item.path}: ${item.message}`));}};
     this.updateHistoryStatus = status;
@@ -131,14 +133,14 @@ export class PolicyPane {
     status();this.content.replaceChildren();const historyBar = el('div', 'panel-actions policy-undo');historyBar.append(undo, redo, historyStatus);this.content.append(historyBar);
     const name = input(value.name);text(name, ['name'], 'Collection name');this.content.append(field('Collection name', name));
     const scope = select([{value: 'global', label: 'Shared glossary · reusable in projects'}, {value: 'project', label: 'This project'}, {value: 'edition', label: 'This translation edition'}], value.scope);scope.disabled = value.revision > 0;scope.dataset.policyField = JSON.stringify(['scope']);
-    scope.onchange = () => {const scopeId = scope.value === 'global' ? null : scope.value === 'project' ? this.projectId : this.edition.translation_edition_id;recordPolicy(history, {label: 'Collection scope', at: Date.now(), patches: [{path: ['scope'], before: value.scope, after: scope.value}, {path: ['scope_id'], before: value.scope_id, after: scopeId}], beforeFocus: {path: ['scope']}, afterFocus: {path: ['scope']}});value.scope = scope.value;value.scope_id = scopeId;remember();};this.content.append(field('Collection scope', scope));
+    scope.onchange = () => {const scopeId = scope.value === 'global' ? null : scope.value === 'project' ? this.projectId : this.edition.translation_edition_id;recordPolicy(history, {label: 'Applies to', at: Date.now(), patches: [{path: ['scope'], before: value.scope, after: scope.value}, {path: ['scope_id'], before: value.scope_id, after: scopeId}], beforeFocus: {path: ['scope']}, afterFocus: {path: ['scope']}});value.scope = scope.value;value.scope_id = scopeId;remember();};this.content.append(field('Applies to', scope));
     const active = input();active.type = 'checkbox';active.checked = value.active;active.dataset.policyField = JSON.stringify(['active']);active.onchange = () => change(['active'], active.checked, 'Collection active', {beforeFocus: {path: ['active']}, afterFocus: {path: ['active']}});this.content.append(field('Collection active', active));
     if (old) this.content.append(el('p', 'muted', this.context.effective.collections.some(p => p.policy_id === old.policy_id) ? 'Applied to this edition. Edition overrides take precedence over project and shared terms.' : 'This collection is not applied to this edition.'));
-    if (value.revision && this.navigateImpact) this.content.append(button('Policy impact', () => policyImpact(value, this.navigateImpact!), 'quiet'));
+    if (value.revision && this.navigateImpact) this.content.append(button('Affected passages', () => policyImpact(value, this.navigateImpact!), 'quiet'));
     const focus = history.focus;
     if (this.mode === 'guidelines') {
       this.content.append(button('Guideline presets', () => guidelinePresets(value.guidelines, async preset => {
-        if (!this.root.isConnected || this.current !== value) throw new Error('The policy changed while the preset was open. Review it in the current panel.');
+        if (!this.root.isConnected || this.current !== value) throw new Error('The guidelines changed while the preset was open. Review them in the current panel.');
         const patches = [...sections.map(([key]) => ({path: ['guidelines', key] as PolicyPath, before: value.guidelines[key], after: preset.guidelines[key]})), {path: ['guidelines', 'prose_marks'], before: value.guidelines.prose_marks ?? null, after: preset.guidelines.prose_marks ?? null}];
         recordPolicy(history, {label: 'Apply guideline preset', patches, at: Date.now(), beforeFocus: {path: ['guidelines', 'translation']}, afterFocus: {path: ['guidelines', 'translation']}});
         value.guidelines = structuredClone(preset.guidelines); remember(); await this.draft!.flush();
@@ -153,12 +155,12 @@ export class PolicyPane {
       const legacy=el('details','legacy-entry-editor');legacy.append(el('summary','','Advanced entry metadata and recovery'));legacy.open=this.legacyOpen||focus?.path[0]==='entries';legacy.ontoggle=()=>{if(legacy.isConnected)this.legacyOpen=legacy.open;};this.content.append(legacy);this.terms(value,change,text,focus,legacy);
     }
     const actions = el('div', 'panel-actions');
-    actions.append(button('Save policy revision', async () => {
+    actions.append(button('Apply changes', async () => {
       if (!this.draft) remember();const editing = this.draft!;this.content.inert = true;
-      try {const saved = await editing.apply();await this.acceptSaved(saved, editing);notify('Policy revision saved.');} finally {this.content.inert = false;}
-    }, 'primary'), button('Discard unsaved changes', async () => {
+      try {const saved = await editing.apply();await this.acceptSaved(saved, editing);notify('Changes applied.');} finally {this.content.inert = false;}
+    }, 'primary'), button('Discard changes', async () => {
       const editing = this.draft;await editing?.discard();if (this.current !== value || !this.root.isConnected) return;this.draft = null;this.policies = await api<Policy[]>('/policies?summary=true');this.choice = old?.policy_id ?? '';localStorage.setItem(this.contextKey + ':draft', '');await this.edit();
-    }, 'quiet'), button('Compare with saved policy', () => this.compare(), 'quiet'), button('Retry draft save', async () => {await this.draft?.flush();}, 'quiet'), button('Save as separate draft', async () => {const current = this.draft;if (!current) return;const separate = new PolicyDraftSession(this.library, this.projectId, this.edition.translation_edition_id, current.policy);separate.journal.history = structuredClone(current.journal.history ?? emptyPolicyHistory());separate.changed();await separate.flush();current.suspend();await this.edit(undefined, separate);}, 'quiet'));
+    }, 'quiet'), button('Compare with saved version', () => this.compare(), 'quiet'), button('Retry draft save', async () => {await this.draft?.flush();}, 'quiet'), button('Keep as a separate draft', async () => {const current = this.draft;if (!current) return;const separate = new PolicyDraftSession(this.library, this.projectId, this.edition.translation_edition_id, current.policy);separate.journal.history = structuredClone(current.journal.history ?? emptyPolicyHistory());separate.changed();await separate.flush();current.suspend();await this.edit(undefined, separate);}, 'quiet'));
     actions.append(button('Duplicate collection', () => {const duplicate = structuredClone(value);duplicate.policy_id = operation();duplicate.revision = 0;duplicate.name += ' copy';this.choice = duplicate.policy_id;void this.edit(duplicate).catch(report);}, 'quiet'));
     actions.append(button('Export collection', () => {const url = URL.createObjectURL(new Blob([JSON.stringify({schema_version: 1, name: value.name, entries: value.entries, guidelines: value.guidelines}, null, 2) + '\n'], {type: 'application/json'}));const link = el('a');link.href = url;link.download = 'kanava-policy.json';link.click();setTimeout(() => URL.revokeObjectURL(url), 1000);}, 'quiet'));
     if (old) actions.append(button('Revision history', () => this.history(old), 'quiet'), button('Used by', () => this.usage(old), 'quiet'));
@@ -205,14 +207,14 @@ export class PolicyPane {
     });
   }
   private async recoveries() {
-    const modal = dialog('Recover policy drafts', true), list = el('div'), preview = el('div');modal.append(el('p', 'muted', 'Copy an unfinished draft into this window. Its original remains retained. Drafts do not affect translations until you save a policy revision.'), list, preview);
+    const modal = dialog('Recover unsaved changes', true), list = el('div'), preview = el('div');modal.append(el('p', 'muted', 'Continue changes left unsaved in another window or an earlier session. They affect translations only once you apply them.'), list, preview);
     const locals = (await policyJournals(this.library)).filter(j => j.policy.scope === 'global' || j.project_id === this.projectId && (j.policy.scope === 'project' || j.policy.scope_id === this.edition.translation_edition_id));const seen = new Set<string>();let selection = 0;
     const show = (summary: PolicyDraftSummary | PolicyJournal | BackgroundSummary) => {
       const localChoice = 'key' in summary ? summary : locals.find(j => j.draft_id === summary.id);const id = 'key' in summary ? summary.draft_id : summary.id;if (seen.has(id)) return;seen.add(id);
       const name = 'key' in summary ? summary.policy.name : summary.name;
       list.append(button(`${name} · ${localChoice && localChoice.generation !== localChoice.savedGeneration ? 'local recovery' : 'library draft'} · ${when(summary.updated_at)}`, async () => {
         const chosen = ++selection;const local = localChoice && 'entry_count' in localChoice ? await backgroundJournal(localChoice.key) : localChoice;const retained = local ?? await api<PolicyDraft>(`/policy-drafts/${id}`);if (!modal.isConnected || chosen !== selection) return;preview.replaceChildren();this.previewPolicy(preview, retained.policy);
-        if (local?.pendingApply || local?.legacyApply) preview.prepend(el('p', 'finding', 'An earlier revision save is unconfirmed. Recovery first reconciles that exact save, then retains your local content as a draft.'));
+        if (local?.pendingApply || local?.legacyApply) preview.prepend(el('p', 'finding', 'An earlier apply was not confirmed. Recovering first finishes it, then keeps your changes as unsaved changes.'));
         preview.append(button('Copy draft into this window', async () => {
           await this.draft?.flush();let policy = structuredClone(retained.policy);let copied: PolicyDraft | undefined;
           if (local?.pendingApply) {const result = await api<{policy: Policy}>(`/policy-drafts/${id}/apply`, 'POST', {client_id: local.client_id, expected_sequence: local.pendingApply.sequence}, local.pendingApply.id);policy.revision = result.policy.revision;}
@@ -227,14 +229,14 @@ export class PolicyPane {
         }, 'primary'));
       }, 'quiet'));
     };
-    const page = async (before = 0) => {const result = await api<{items: PolicyDraftSummary[]; next_before: number | null}>(`/editions/${this.edition.translation_edition_id}/policy-drafts?before=${before}`);for (const item of result.items) show(item);if (result.next_before !== null) list.append(button('Older policy drafts', async event => {await page(result.next_before!);(event.currentTarget as HTMLElement).remove();}, 'quiet'));};
+    const page = async (before = 0) => {const result = await api<{items: PolicyDraftSummary[]; next_before: number | null}>(`/editions/${this.edition.translation_edition_id}/policy-drafts?before=${before}`);for (const item of result.items) show(item);if (result.next_before !== null) list.append(button('Older unsaved changes', async event => {await page(result.next_before!);(event.currentTarget as HTMLElement).remove();}, 'quiet'));};
     const localPage = async (before = '') => {const result = await backgroundSummaries(this.library, before);for (const item of result.items) if (item.policy.scope === 'global' || item.project_id === this.projectId && (item.policy.scope === 'project' || item.policy.scope_id === this.edition.translation_edition_id)) show(item);if (result.next) list.append(button('Older local recovery drafts', async event => {await localPage(result.next!);(event.currentTarget as HTMLElement).remove();}, 'quiet'));};
-    for (const item of locals) show(item);await localPage();await page();if (!seen.size) list.append(el('p', 'muted', 'No unfinished policy drafts.'));
+    for (const item of locals) show(item);await localPage();await page();if (!seen.size) list.append(el('p', 'muted', 'No unsaved changes.'));
   }
   private async compare() {
-    if (!this.draft) throw new Error('Edit a policy before comparing its draft.');const editing = this.draft;
+    if (!this.draft) throw new Error('Make a change before comparing.');const editing = this.draft;
     const preview = await editing.compare();if (!this.root.isConnected || this.draft !== editing) return;
-    const modal = dialog('Compare policy changes', true);modal.append(el('p', 'muted', `Saved revision ${preview.current_revision}. Independent field changes are combined. Choose every conflicting field, then review the merged draft before applying it.`));
+    const modal = dialog('Compare changes', true);modal.append(el('p', 'muted', `Saved revision ${preview.current_revision}. Independent field changes are combined. Choose every conflicting field, then review the merged draft before applying it.`));
     const choices: Record<string, string> = {};const list = el('div'), combinedContent = el('div');let page = 0;
     const renderCombined = () => {const candidate = structuredClone(preview.candidate);for (const c of preview.conflicts) {const chosen = choices[c.conflict_id];if (!chosen) continue;const value = structuredClone(chosen === 'local' ? c.local : c.current);if (c.path.at(-1) === '__prose__') applyPolicyProseChoice(candidate, c.path, value);else if (c.path[0] === 'guidelines') candidate.guidelines[c.path[1] as keyof Policy['guidelines']] = value as string;else if (c.path[0] === 'entries') {const index = candidate.entries.findIndex(e => e.entry_id === c.path[1]);if (c.path.length === 2) {if (index >= 0) candidate.entries.splice(index, 1);if (value) candidate.entries.push(value as GlossaryEntry);} else if (index >= 0) Object.assign(candidate.entries[index], {[c.path[2]]: value});} else Object.assign(candidate, {[c.path[0]]: value});}const entries = new Map(candidate.entries.map(e => [e.entry_id, e]));candidate.entries = preview.entry_order.flatMap(id => entries.has(id) ? [entries.get(id)!] : []);combinedContent.replaceChildren();this.previewPolicy(combinedContent, candidate);};
     const render = () => {
@@ -244,7 +246,7 @@ export class PolicyPane {
         card.append(el('h3', '', label));
         const original = el('details');original.append(el('summary', '', 'Original base'));policyValue(original, conflict.base, conflict.path.at(-1));card.append(original);
         const values = el('div', 'policy-conflict-values');
-        for (const [title, value] of [['Your draft', conflict.local], ['Saved policy', conflict.current]] as const) {const section = el('section');section.append(el('p', 'caption', title));policyValue(section, value, conflict.path.at(-1));values.append(section);}
+        for (const [title, value] of [['Your draft', conflict.local], ['Saved version', conflict.current]] as const) {const section = el('section');section.append(el('p', 'caption', title));policyValue(section, value, conflict.path.at(-1));values.append(section);}
         card.append(values);
         const choose = select([{value: '', label: 'Choose a value'}, {value: 'local', label: 'Use my draft'}, {value: 'current', label: 'Use saved value'}], choices[conflict.conflict_id] ?? '');
         choose.onchange = () => {if (choose.value) choices[conflict.conflict_id] = choose.value;else delete choices[conflict.conflict_id];renderCombined();};
@@ -301,7 +303,7 @@ export class PolicyPane {
     container.append(field('Search glossary', search), field('Term status', lifecycle), field('Sort terms', order), pages, entries, add);render();
   }
   private async history(policy: Policy) {
-    const modal = dialog('Collection revision history', true);const list = el('div', 'policy-history');const preview = el('div');modal.append(el('p', 'muted', 'Restoring creates a new revision. Previous revisions and translations remain retained.'), list, preview);
+    const modal = dialog('Collection revision history', true);const list = el('div', 'policy-history');const preview = el('div');modal.append(el('p', 'muted', 'Restoring creates a new revision; earlier revisions and translations are kept.'), list, preview);
     let selectionSequence = 0;
     const page = async (before = 0) => {const result = await api<History>(`/policies/${policy.policy_id}/history?before=${before}`);for (const item of result.items) list.append(button(`Revision ${item.revision} · ${item.name} · ${item.entry_count} terms`, async () => {
       const sequence = ++selectionSequence;const historical = await api<{policy: Policy}>(`/policies/${policy.policy_id}/revisions/${item.revision}`);if (!modal.isConnected || sequence !== selectionSequence) return;preview.replaceChildren();
@@ -313,7 +315,7 @@ export class PolicyPane {
       preview.append(comparison);
       const restoreOperation = operation();
       if (item.revision !== policy.revision) preview.append(button('Restore as new revision', async () => {
-        if (this.dirty || this.current?.policy_id !== policy.policy_id || this.current.revision !== policy.revision) throw new Error('Save or discard the current policy edits before restoring a revision.');
+        if (this.dirty || this.current?.policy_id !== policy.policy_id || this.current.revision !== policy.revision) throw new Error('Apply or discard your changes before restoring a revision.');
         const result = await api<{policy: Policy}>(`/policies/${policy.policy_id}/restore`, 'POST', {revision: item.revision, expected_revision: policy.revision}, restoreOperation);await this.acceptSaved(result.policy, null);modal.close();notify(`Restored revision ${item.revision} as revision ${result.policy.revision}.`);
       }, 'primary'));
     }, 'quiet'));if (result.next_before !== null) {const more = button('Older revisions', async () => {await page(result.next_before!);more.remove();}, 'quiet');list.append(more);}};

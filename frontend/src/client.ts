@@ -1,4 +1,5 @@
 import {iconButton} from './navigation_icons';
+import {saveState} from './save_state';
 export class ApiError extends Error {
   constructor(public code: string, message: string, public status: number, public diagnostics: unknown[] = []) { super(message); }
 }
@@ -6,7 +7,11 @@ export const clientId = sessionStorage.getItem('kanava-client') ?? crypto.random
 sessionStorage.setItem('kanava-client', clientId);
 export const operation = () => crypto.randomUUID();
 export async function api<T>(path: string, method = 'GET', body?: unknown, op: string = operation()): Promise<T> {
-  const response = await fetch('/api' + path, { method, headers: { 'Content-Type': 'application/json', 'X-Kanava-Client': clientId, 'X-Operation-Id': op }, body: body === undefined ? undefined : JSON.stringify(body) });
+  let response: Response;
+  // A request the library never answers means it can't be reached; the bar then says Offline.
+  try { response = await fetch('/api' + path, { method, headers: { 'Content-Type': 'application/json', 'X-Kanava-Client': clientId, 'X-Operation-Id': op }, body: body === undefined ? undefined : JSON.stringify(body) }); }
+  catch (error) { saveState.reach(false); throw error; }
+  saveState.reach(true);
   if (!response.ok) {
     const data = await response.json().catch(() => ({code: 'CONNECTION_ERROR', message: 'The local service could not complete this operation.'}));
     throw new ApiError(data.code, data.message, response.status, data.diagnostics);
@@ -23,6 +28,12 @@ export function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = ''
 }
 export function button(label: string, action: (event: MouseEvent) => void | Promise<void>, className = '') {
   const node = el('button', className, label); node.type = 'button'; node.addEventListener('click', event => { Promise.resolve().then(() => action(event)).catch(report); }); return node;
+}
+/** Hashes, IDs and other exact identifiers: available, just not at eye level (S5). */
+export function details(lines: (string | Node)[], label = 'Details') {
+  const box = el('details', 'details'), body = el('div', 'details-body'); box.append(el('summary', '', label), body);
+  for (const line of lines) body.append(typeof line === 'string' ? el('p', '', line) : line);
+  return box;
 }
 export function field(label: string, control: HTMLElement, hint?: string) {
   const wrap = el('label', 'field'); const name = el('span', 'field-label', label); name.id = 'label-' + crypto.randomUUID(); control.setAttribute('aria-labelledby', name.id); wrap.append(name, control); if (hint) { const help = el('small', '', hint); help.id = 'hint-' + crypto.randomUUID(); control.setAttribute('aria-describedby', help.id); wrap.append(help); } return wrap;

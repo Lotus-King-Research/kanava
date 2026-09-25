@@ -34,7 +34,7 @@ export function reviewPane(editionId: string, segmentId: number, initial: Segmen
       card.append(el('p', 'eyebrow', proposal.state), el('p', '', proposal.reason), el('small', 'muted', 'BEFORE'),
         el('div', 'before translation-preview', proposal.old_text || 'Insertion'), el('small', 'muted', 'AFTER'),
         el('div', 'after translation-preview', proposal.new_text || 'Deletion'));
-      if (proposal.policy_outdated) card.append(el('p', 'finding', 'Suggested under earlier glossary or guideline instructions. Review against the current policy.'));
+      if (proposal.policy_outdated) card.append(el('p', 'finding', 'Suggested under an earlier glossary or guidelines. Check it against the current ones.'));
       const apply = (decision: 'accept' | 'decline') => button(decision === 'accept' ? 'Accept' : 'Decline', async () => {
         if (busy) return; busy = true;
         const buttons = card.querySelectorAll('button'); buttons.forEach(b => b.disabled = true);

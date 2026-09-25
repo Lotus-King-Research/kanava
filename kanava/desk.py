@@ -1,0 +1,183 @@
+"""What the bar and the Library show at a glance: processing, progress, and when a text was last worked on.
+
+Everything here is read with a few indexed queries, so the bar can poll it. Progress counts Ready marks
+on each passage's current accepted version. The reading index (passages.py) stays the exact authority:
+it also withholds Ready from a passage that a later glossary or guideline change affects, and the text
+view uses its counts.
+"""
+from __future__ import annotations
+
+import json
+import re
+
+from .errors import KanavaError, fail
+
+ACTIVE = ('running', 'queued', 'paused', 'blocked', 'failed')
+# The job that best describes what is happening now: work under way, then work that needs you.
+PURPOSES = {'readable': 0, 'close': 1, 'custom': 2}
+FIRST = "CASE state WHEN 'running' THEN 0 WHEN 'blocked' THEN 1 WHEN 'failed' THEN 2 WHEN 'paused' THEN 3 ELSE 4 END"
+
+
+def _error(text):
+    if not text:
+        return None
+    try:
+        value = json.loads(text)
+    except ValueError:
+        return {'code': 'UNKNOWN', 'message': text}
+    if not isinstance(value, dict):
+        return {'code': 'UNKNOWN', 'message': str(value)}
+    return {'code': str(value.get('code') or 'UNKNOWN'), 'message': str(value.get('message') or '')}
+
+
+def processing(services, db, project_id):
+    """Counts of unfinished work, the job that describes it best, and the jobs that need attention."""
+    marks = ','.join('?' * len(ACTIVE))
+    counts = dict.fromkeys(ACTIVE, 0)
+    for state, count in db.execute(f'SELECT state,count(*) FROM jobs WHERE project_id=? AND state IN ({marks}) GROUP BY state',
+                                   (project_id, *ACTIVE)):
+        counts[state] = count
+    row = db.execute(f'SELECT id,run_id,kind,state,error,updated_at FROM jobs WHERE project_id=? AND state IN ({marks}) '
+                     f'ORDER BY {FIRST},rowid DESC LIMIT 1', (project_id, *ACTIVE)).fetchone()
+    active = None
+    if row:
+        run = None
+        if row['run_id']:
+            found = db.execute("SELECT data FROM entities WHERE id=? AND kind='pipeline_run'", (row['run_id'],)).fetchone()
+            run = json.loads(found['data']) if found else None
+        active = {'job_id': row['id'], 'kind': row['kind'], 'state': row['state'], 'updated_at': row['updated_at'],
+                  'stage': run.get('current_stage') if run else None, 'segment': run.get('current_segment') if run else None,
+                  'completed': (run.get('completed_segments') or 0) if run else 0, 'total': (run.get('total_segments') or 0) if run else 0,
+                  'failed': (run.get('failed_segments') or 0) if run else 0, 'error': _error(row['error'])}
+    attention = [{'job_id': item['id'], 'kind': item['kind'], 'state': item['state'], 'error': _error(item['error'])}
+                 for item in db.execute("SELECT id,kind,state,error FROM jobs WHERE project_id=? AND state IN ('blocked','failed') "
+                                        'ORDER BY rowid DESC LIMIT 5', (project_id,))]
+    state = next((name for name in ('running', 'blocked', 'failed', 'queued', 'paused') if counts[name]), 'idle')
+    worker = services.pipeline.thread
+    return {'state': state, 'counts': counts, 'active': active, 'attention': attention,
+            'worker_running': bool(worker and worker.is_alive())}
+
+
+def _title(db, edition_id, text_version_id):
+    """The edition's translation of the text's title: its first Heading 1 near the start, else its first heading."""
+    rows = db.execute("""
+        SELECT COALESCE(json_extract(f.data,'$.formatting'),json_extract(s.data,'$.initial_formatting')) AS formatting,
+          COALESCE(json_extract(d.data,'$.text'),v.target_text,'') AS target
+        FROM segments s
+        LEFT JOIN settings f ON f.scope=s.text_version_id AND f.key='formatting:'||s.segment_id
+        LEFT JOIN heads h ON h.edition_id=? AND h.segment_id=s.segment_id
+        LEFT JOIN revisions v ON v.id=h.record_id
+        LEFT JOIN drafts d ON d.edition_id=? AND d.segment_id=s.segment_id
+        WHERE s.text_version_id=? AND s.segment_id<=20 ORDER BY s.segment_id
+    """, (edition_id, edition_id, text_version_id)).fetchall()
+    headings = [(row['formatting'] or '', ' '.join(row['target'].split())) for row in rows
+                if (row['formatting'] or '').startswith('h') and row['target'].strip()]
+    chosen = [text for formatting, text in headings if formatting == 'h1'] or [text for _, text in headings]
+    # A heading's closing full stop is sentence punctuation, not part of the title.
+    return re.sub(r'(?<!\.)\.$', '', chosen[0])[:180] if chosen else None
+
+
+def editions(db, project_id):
+    """Each current translation edition's size, accepted and Ready counts, title, and last change."""
+    out = []
+    for row in db.execute("SELECT id,data FROM entities WHERE kind='translation_edition' AND project_id=? "
+                          "ORDER BY json_extract(data,'$.created_at'),id", (project_id,)):
+        edition = json.loads(row['data'])
+        if edition.get('archived'):
+            continue
+        version = edition['text_version_id']
+        manifest = db.execute('SELECT segment_count FROM manifests WHERE text_version_id=?', (version,)).fetchone()
+        accepted = db.execute('SELECT count(*) FROM heads WHERE edition_id=?', (row['id'],)).fetchone()[0]
+        ready = db.execute('SELECT count(*) FROM ready r JOIN heads h ON h.edition_id=r.edition_id AND h.segment_id=r.segment_id '
+                           'WHERE r.edition_id=? AND r.ready=1 AND r.revision=h.revision', (row['id'],)).fetchone()[0]
+        last = db.execute('SELECT created_at FROM events WHERE entity_id=? ORDER BY sequence DESC LIMIT 1', (row['id'],)).fetchone()
+        out.append({'translation_edition_id': row['id'], 'name': edition['name'], 'target_language': edition['target_language'],
+                    'purpose': edition['purpose'], 'source_edition_id': edition['source_edition_id'], 'text_version_id': version,
+                    'total': manifest[0] if manifest else None, 'accepted': accepted, 'ready': ready,
+                    'title': _title(db, row['id'], version) if manifest else None, 'last_edited_at': last[0] if last else None})
+    # Readable first, as the Library lists it.
+    return sorted(out, key=lambda item: (PURPOSES.get(item['purpose'], 3), item['name'].casefold()))
+
+
+def _summary(services, db, project_id, project):
+    current = editions(db, project_id)
+    # The Library's English title is the readable edition's, from the source edition in use.
+    selected = [edition for edition in current if edition['source_edition_id'] == project.get('selected_source_edition_id')] or current
+    readable = next((edition for edition in selected if edition['purpose'] == 'readable'), selected[0] if selected else None)
+    edited = [edition['last_edited_at'] for edition in current if edition['last_edited_at']]
+    return {'project_id': project_id, 'title': project.get('title'), 'author': project.get('author') or '',
+            'english_title': readable['title'] if readable else None,
+            'last_edited_at': max(edited) if edited else None, 'editions': current,
+            'processing': processing(services, db, project_id)}
+
+
+def status(services, project_id):
+    """The bar's poll: processing, and each edition's progress and title."""
+    r = services.workspace.repo
+    with r.connection() as db:
+        db.execute('BEGIN')
+        row = db.execute("SELECT data FROM entities WHERE id=? AND kind='project'", (project_id,)).fetchone()
+        if not row:
+            fail('NOT_FOUND', 'Project not found.', 404)
+        return _summary(services, db, project_id, json.loads(row['data']))
+
+
+def place(services, project_id):
+    """The Library's Continue card: a text's summary, and where the translator was in it, the edition and
+    view last used and the passage there, as the text opens again."""
+    r = services.workspace.repo
+    with r.connection() as db:
+        db.execute('BEGIN')
+        row = db.execute("SELECT data FROM entities WHERE id=? AND kind='project'", (project_id,)).fetchone()
+        if not row:
+            fail('NOT_FOUND', 'Project not found.', 404)
+        project = json.loads(row['data'])
+        summary = _summary(services, db, project_id, project)
+        preferences = r.setting(db, project_id, 'workspace', {})[0] or {}
+        view = 'reader' if preferences.get('view') == 'reader' else 'editor'
+        current = summary['editions']
+        selected = [edition for edition in current if edition['source_edition_id'] == project.get('selected_source_edition_id')] or current
+        chosen = (next((edition for edition in current if edition['translation_edition_id'] == preferences.get('editionId')), None)
+                  or next((edition for edition in selected if edition['purpose'] == 'readable'), None) or (selected[0] if selected else None))
+        segment = None
+        if chosen:
+            position = r.setting(db, chosen['translation_edition_id'], view + '_position', None)[0]
+            if isinstance(position, dict) and position.get('text_version_id') == chosen['text_version_id']:
+                segment = position.get('segment_id')
+        summary['place'] = {'translation_edition_id': chosen['translation_edition_id'] if chosen else None, 'view': view, 'segment_id': segment}
+        return summary
+
+
+def desk(services, project_ids):
+    """The Library's view of a page of texts, one query set per text."""
+    ids = [value for value in dict.fromkeys(project_ids) if value]
+    if len(ids) > 100:
+        fail('SCHEMA_INVALID', 'Ask for at most 100 texts at a time.')
+    r = services.workspace.repo
+    with r.connection() as db:
+        db.execute('BEGIN')
+        result = {}
+        for project_id in ids:
+            row = db.execute("SELECT data FROM entities WHERE id=? AND kind='project'", (project_id,)).fetchone()
+            if row:
+                result[project_id] = _summary(services, db, project_id, json.loads(row['data']))
+        return {'projects': result}
+
+
+def resume(services, project_id):
+    """Starts every blocked or failed job of a project again, as the Retry of the bar's status does."""
+    r = services.workspace.repo
+    with r.connection() as db:
+        if not db.execute("SELECT 1 FROM entities WHERE id=? AND kind='project'", (project_id,)).fetchone():
+            fail('NOT_FOUND', 'Project not found.', 404)
+        ids = [row[0] for row in db.execute("SELECT id FROM jobs WHERE project_id=? AND state IN ('blocked','failed') ORDER BY rowid",
+                                            (project_id,))]
+    resumed = 0
+    for job_id in ids:
+        try:
+            services.pipeline.control(job_id, 'resume')
+            resumed += 1
+        except KanavaError:
+            # A job that finished or started meanwhile needs nothing more.
+            continue
+    return {'resumed': resumed}

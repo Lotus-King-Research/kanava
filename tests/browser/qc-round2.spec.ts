@@ -1,5 +1,5 @@
 import {test,expect,type Page} from '@playwright/test';
-import {chooseProject} from './navigation_helpers';
+import {chooseProject, menuCommand} from './navigation_helpers';
 const headers={'X-Kanava-Client':'qc-round2'};
 const pane=(page:Page)=>page.locator('.glossary-pane');
 const cells=(source='',target='')=>[source,target,'','','','','',''];
@@ -7,7 +7,7 @@ async function open(page:Page){
   const p=await(await page.request.post('/__test/alignment/project',{headers})).json();
   const ids=[crypto.randomUUID(),crypto.randomUUID()];
   for(const [i,id]of ids.entries()){const r=await page.request.put(`/api/policies/${id}`,{headers:{...headers,'X-Operation-Id':crypto.randomUUID()},data:{name:`QC collection ${i+1}`,scope:'project',scope_id:p.project.project_id,expected_revision:0,entries:[],guidelines:{},active:true}});expect(r.ok()).toBeTruthy();}
-  await page.goto('/');await chooseProject(page,new RegExp(p.project.title));await page.getByRole('button',{name:'Glossary',exact:true}).click();
+  await page.goto('/');await chooseProject(page,new RegExp(p.project.title));await menuCommand(page, 'Glossary');
   await page.getByLabel('Glossary collection',{exact:true}).selectOption(ids[0]);await expect(pane(page).getByRole('button',{name:'Edit collection',exact:true})).toBeEnabled();
   return {p,ids};
 }
@@ -29,10 +29,10 @@ test('QC a late quick-add acknowledgement cannot erase newer recovery in a reope
   const {ids}=await open(page),held=await holdSave(page,ids[0]);
   await quick(page,'བོད་','Posted word');await pane(page).getByRole('button',{name:'Add word',exact:true}).click();await held.sent;
   // Leave the Glossary view and come back to it.
-  await page.getByRole('button',{name:'Close glossary',exact:true}).click();await page.getByRole('button',{name:'Glossary',exact:true}).click();
+  await page.getByRole('button',{name:'Close glossary',exact:true}).click();await menuCommand(page, 'Glossary');
   await expect(pane(page).getByLabel('English',{exact:true})).toHaveValue('Posted word');await quick(page,'སེམས་','Later unsent word');
   const delivered=page.waitForResponse(r=>r.request().method()==='PATCH'&&r.url().endsWith(`/policies/${ids[0]}/table`));held.release();await delivered;await page.waitForTimeout(150);
-  await page.reload();await page.getByRole('button',{name:'Glossary',exact:true}).click();
+  await page.reload();await menuCommand(page, 'Glossary');
   await expect(pane(page).getByLabel('English',{exact:true})).toHaveValue('Later unsent word');
   await expect(pane(page).getByLabel('Tibetan',{exact:true})).toHaveValue('སེམས་');
 });
@@ -59,7 +59,7 @@ test('QC typing during a glossary response must not silently rebase over a concu
   expect((await save(initial,cells('བོད་','Concurrent decision'))).ok()).toBeTruthy();const held=await holdSave(page,id);
   await page.getByRole('textbox',{name:'Meaning and scope row 1',exact:true}).fill('My independent definition');await held.sent;
   await english.fill('My later typing');held.release();
-  await expect(page.locator('.glossary-table-status')).toContainText('Conflict');await expect(english).toHaveValue('My later typing');
+  await expect(page.locator('.glossary-table-status')).toContainText('Changed elsewhere');await expect(english).toHaveValue('My later typing');
   const saved=await(await page.request.get(`/api/policies/${id}/table`)).json();expect(saved.rows[0].cells[1]).toBe('Concurrent decision');expect(saved.rows[0].cells[2]).toBe('My independent definition');
   await page.getByRole('button',{name:'Review conflicting changes',exact:true}).click();const dialog=page.getByRole('dialog',{name:'Compare glossary changes',exact:true});await expect(dialog).toContainText('Concurrent decision');await expect(dialog).toContainText('My later typing');
 });
@@ -71,7 +71,7 @@ test('QC a post acknowledged after returning to its pair preserves the newer uns
   await notes(page);await pairNotes(page);let release!:()=>void,arrived!:()=>void;const held=new Promise<void>(r=>release=r),sent=new Promise<void>(r=>arrived=r);
   await page.route('**/api/projects/*/threads',async route=>{if(route.request().method()!=='POST')return route.continue();const response=await route.fetch();arrived();await held;await route.fulfill({response});});
   const text=page.getByRole('textbox',{name:'Write an annotation',exact:true});await page.locator('.thread-composer').first().getByRole('button',{name:'Assign to Reviewer',exact:true}).click();
-  await text.fill('Posted request');await page.getByRole('button',{name:'Post annotation',exact:true}).click();await sent;
+  await text.fill('Posted request');await page.getByRole('button',{name:'Post note',exact:true}).click();await sent;
   await pairNotes(page,2);await pairNotes(page,1);await text.fill('My next unsent request');
   const ack=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/threads'));release();await ack;await page.waitForTimeout(150);
   await page.reload();await pairNotes(page);await expect(text).toHaveValue('My next unsent request');
@@ -92,9 +92,9 @@ test('QC a duplicate acknowledgement cannot clear a later note after the origina
   const p=await notes(page);await pairNotes(page);let release!:()=>void,arrived!:()=>void;const held=new Promise<void>(r=>release=r),sent=new Promise<void>(r=>arrived=r);let first=true;const operations:string[]=[];
   await page.route('**/api/projects/*/threads',async route=>{if(route.request().method()!=='POST')return route.continue();operations.push(route.request().postDataJSON().operation_id);const response=await route.fetch();if(first){first=false;arrived();await held;}await route.fulfill({response});});
   const text=page.getByRole('textbox',{name:'Write an annotation',exact:true});await page.locator('.thread-composer').first().getByRole('button',{name:'Assign to Reviewer',exact:true}).click();
-  await text.fill('First request');await page.getByRole('button',{name:'Post annotation',exact:true}).click();await sent;
-  await pairNotes(page,2);await pairNotes(page,1);await page.getByRole('button',{name:'Post annotation',exact:true}).click();await expect(text).toHaveValue('');
-  await text.fill('Second request');await page.getByRole('button',{name:'Post annotation',exact:true}).click();await expect(text).toHaveValue('');await text.fill('Third, still unsent');
+  await text.fill('First request');await page.getByRole('button',{name:'Post note',exact:true}).click();await sent;
+  await pairNotes(page,2);await pairNotes(page,1);await page.getByRole('button',{name:'Post note',exact:true}).click();await expect(text).toHaveValue('');
+  await text.fill('Second request');await page.getByRole('button',{name:'Post note',exact:true}).click();await expect(text).toHaveValue('');await text.fill('Third, still unsent');
   const ack=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/threads'));release();await ack;await page.waitForTimeout(150);
   await page.reload();await pairNotes(page);await expect(text).toHaveValue('Third, still unsent');
   expect(operations[0]).toBe(operations[1]);expect(operations[2]).not.toBe(operations[0]);const eid=await page.getByLabel('Translation edition',{exact:true}).inputValue();

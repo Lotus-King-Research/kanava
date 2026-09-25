@@ -92,7 +92,7 @@ def save(services, policy_id, request: TableSave):
                 at = order.index(change.after_id) + 1 if change.after_id in order else (0 if change.after_id is None else len(order))
                 order.insert(at, change.entry_id)
             elif existing is None:
-                fail('TABLE_CONFLICT', 'This row was removed elsewhere. Your local cells are retained.', 409)
+                fail('TABLE_CONFLICT', 'This row was removed elsewhere. Your cells are kept here.', 409)
             if change.after is None:
                 if current != change.before:
                     fail('TABLE_CONFLICT', 'This row changed before removal. Compare its saved cells.', 409)

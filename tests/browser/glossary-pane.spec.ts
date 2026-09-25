@@ -1,12 +1,12 @@
 import {test,expect,type Page} from '@playwright/test';
-import {chooseProject} from './navigation_helpers';
+import {chooseProject, menuCommand} from './navigation_helpers';
 const headers={'X-Kanava-Client':'glossary-pane-test'};
 async function open(page:Page){
   const p=await(await page.request.post('/__test/alignment/project',{headers})).json();
   const id='glossary-'+crypto.randomUUID();
   await page.request.put(`/api/policies/${id}`,{headers:{...headers,'X-Operation-Id':crypto.randomUUID()},data:{name:'Project words',scope:'project',scope_id:p.project.project_id,expected_revision:0,entries:[],guidelines:{},active:true}});
   await page.goto('/');await chooseProject(page,new RegExp(p.project.title));
-  await page.getByRole('button',{name:'Glossary',exact:true}).click();
+  await menuCommand(page, 'Glossary');
   await expect(page.getByLabel('Glossary collection',{exact:true})).toHaveValue(id);
   return {p,id};
 }
@@ -76,10 +76,10 @@ test('creating a glossary selects it for the project and all-collection search s
   await expect(page.locator('dialog[open]')).toHaveCount(0);const selected=await page.getByLabel('Glossary collection',{exact:true}).inputValue();expect(selected).not.toBe(id);
   await pane(page).getByLabel('Tibetan',{exact:true}).fill('ཆོས་');await pane(page).getByLabel('English',{exact:true}).fill(keyword);await pane(page).getByRole('button',{name:'Add word',exact:true}).click();
   await expect(pane(page).locator('.glossary-quick-status')).toHaveText('Word added · saved');
-  await page.reload();await page.getByRole('button',{name:'Glossary',exact:true}).click();await expect(page.getByLabel('Glossary collection',{exact:true})).toHaveValue(selected);
+  await page.reload();await menuCommand(page, 'Glossary');await expect(page.getByLabel('Glossary collection',{exact:true})).toHaveValue(selected);
   let release!:()=>void,arrived!:()=>void;const held=new Promise<void>(r=>release=r),sent=new Promise<void>(r=>arrived=r);
   await page.route('**/api/projects/*/glossary',async route=>{if(route.request().method()!=='PUT')return route.continue();const response=await route.fetch();arrived();await held;await route.fulfill({response});});
-  await page.getByLabel('Glossary collection',{exact:true}).selectOption(id);await sent;await pane(page).getByLabel('Glossary search scope',{exact:true}).selectOption('all');
+  await page.getByLabel('Glossary collection',{exact:true}).selectOption(id);await sent;await pane(page).getByLabel('Search in',{exact:true}).selectOption('all');
   await pane(page).getByRole('searchbox',{name:'Search glossary words',exact:true}).fill(keyword);release();await expect(pane(page).getByRole('searchbox',{name:'Search glossary words',exact:true})).toHaveValue(keyword);await expect(pane(page).locator('.glossary-word')).toHaveCount(1);await expect(pane(page).locator('.glossary-word')).toContainText('Second glossary');
   const eid=await page.getByLabel('Translation edition',{exact:true}).inputValue();expect((await(await page.request.get(`/api/projects/${p.project.project_id}/glossary?edition_id=${eid}`)).json()).selected_id).toBe(id);
 });
@@ -87,8 +87,8 @@ test('creating a glossary selects it for the project and all-collection search s
 test('recovery link opens actionable recovery and incomplete rows continue safely in the table',async({page})=>{
   const {id,p}=await open(page);const eid=await page.getByLabel('Translation edition',{exact:true}).inputValue();
   await page.request.put('/api/policy-drafts/'+crypto.randomUUID(),{headers:{...headers,'X-Operation-Id':crypto.randomUUID()},data:{client_id:'earlier-window',project_id:p.project.project_id,translation_edition_id:eid,expected_sequence:0,policy:{policy_id:id,name:'Project words',scope:'project',scope_id:p.project.project_id,revision:1,entries:[{entry_id:'unfinished',headword:'',preferred:'',language:'',definition:'Do not lose this note.'}],guidelines:{},active:true}}});
-  await page.reload();await page.getByRole('button',{name:'Glossary',exact:true}).click();await pane(page).getByRole('button',{name:/unfinished draft.*Review and recover/}).first().click();
-  const modal=page.getByRole('dialog',{name:'Recover policy drafts',exact:true});await expect(modal).toBeVisible();await modal.getByRole('button',{name:/Project words · library draft/}).click();
+  await page.reload();await menuCommand(page, 'Glossary');await pane(page).getByRole('button',{name:/unfinished draft.*Review and recover/}).first().click();
+  const modal=page.getByRole('dialog',{name:'Recover unsaved changes',exact:true});await expect(modal).toBeVisible();await modal.getByRole('button',{name:/Project words · library draft/}).click();
   await modal.getByRole('button',{name:'Copy draft into this window',exact:true}).click();await expect(modal).toHaveCount(0);
   await page.locator('.glossary-legacy').getByRole('button',{name:'Edit collection',exact:true}).click();
   await expect(page.getByRole('textbox',{name:'Meaning and scope row 1',exact:true})).toHaveValue('Do not lose this note.');

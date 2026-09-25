@@ -85,7 +85,7 @@ class Phonetics:
             segment = self.w.segment(db, source.active_text_version_id, segment_id)
             snapshot = self.w.latest_source_snapshot(db, segment.text_version_id, segment_id)
             if snapshot is None:
-                fail('TOKEN_SNAPSHOT_INVALID', 'KVP generation requires retained source word grouping.')
+                fail('TOKEN_SNAPSHOT_INVALID', 'KVP phonetics need the Tibetan word boundaries first.')
             exceptions = self.exceptions(db, source.project_id, source_id)
             if any(conflict['source'] in segment.source_text for conflict in exceptions['conflicts']):
                 fail('POLICY_CONFLICT', 'Resolve conflicting phonetic exceptions for this source passage.')

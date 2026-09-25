@@ -1,5 +1,5 @@
 import type {Appearance} from './appearance';
-import {api, ApiError, button, dialog, el, field, input, notify} from './client';
+import {api, ApiError, button, dialog, el, field, input, notify, report} from './client';
 
 export interface WorkspacePreferences {
   view: 'editor' | 'reader'; editionId: string | null; projectSourceId: string | null;
@@ -13,7 +13,7 @@ const states = new Map<string, State>();
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const keys = (value: WorkspacePreferences) => Object.keys(value) as (keyof WorkspacePreferences)[];
 export const workspacePending = () => [...states.values()].some(s => s.dirty || s.flight);
-function retain(state: State) { try { localStorage.setItem(state.key, JSON.stringify({base: state.base, preferences: state.preferences, version: state.version})); } catch { notify('Workspace recovery could not be journaled in this browser.', true); } }
+function retain(state: State) { try { localStorage.setItem(state.key, JSON.stringify({base: state.base, preferences: state.preferences, version: state.version})); } catch { notify('Your workspace choices could not be kept in this browser.', true); } }
 async function mergeChoices(base: WorkspacePreferences, local: WorkspacePreferences, remote: WorkspacePreferences) {
   const merged = {...remote}, conflicts: (keyof WorkspacePreferences)[] = [];
   for (const key of keys(local)) {
@@ -23,16 +23,16 @@ async function mergeChoices(base: WorkspacePreferences, local: WorkspacePreferen
   }
   if (!conflicts.length) return merged;
   return new Promise<WorkspacePreferences>((resolve, reject) => {
-    const modal = dialog('Review workspace preference conflicts', true); let committed = false;
-    modal.append(el('p', 'muted', 'Independent changes have been combined. Choose a value for each field changed in both windows.'));
+    const modal = dialog('Workspace choices differ', true); let committed = false;
+    modal.append(el('p', 'muted', 'Changes from both windows are combined. Choose a value for each setting changed in both.'));
     for (const key of conflicts) {
       const choices = document.createElement('select');
       for (const [value, label] of [['saved', 'Saved: ' + String(remote[key])], ['local', 'This window: ' + String(local[key])]]) { const option = document.createElement('option'); option.value = value; option.textContent = label; choices.append(option); }
       choices.onchange = () => Object.assign(merged, {[key]: choices.value === 'local' ? local[key] : remote[key]});
       modal.append(field(key.replaceAll('_', ' '), choices));
     }
-    modal.append(button('Save reviewed workspace choices', () => { committed = true; modal.close(); resolve(merged); }, 'primary'));
-    modal.addEventListener('close', () => { if (!committed) reject(new Error('Workspace conflicts remain unresolved. Local choices are retained.')); });
+    modal.append(button('Use these choices', () => { committed = true; modal.close(); resolve(merged); }, 'primary'));
+    modal.addEventListener('close', () => { if (!committed) reject(new Error('Workspace choices still differ between windows; this window’s choices are kept until you choose.')); });
   });
 }
 export async function loadWorkspace(projectId: string, libraryId: string): Promise<Saved> {
@@ -43,15 +43,15 @@ export async function loadWorkspace(projectId: string, libraryId: string): Promi
   else {
     let journal: {base: WorkspacePreferences; preferences: WorkspacePreferences} | null = null;
     try {journal = JSON.parse(localStorage.getItem(key) ?? 'null');}
-    catch {throw new Error('The workspace recovery journal is unreadable. It has been retained rather than overwritten.');}
+    catch {throw new Error('The workspace choices kept in this browser could not be read; they were left unchanged.');}
     if (journal && !equal(journal.preferences, remote.preferences)) {
-      if (!journal.base || !journal.preferences) throw new Error('The workspace recovery journal has an unsupported shape and was retained.');
+      if (!journal.base || !journal.preferences) throw new Error('The workspace choices kept in this browser are in an older form; they were left unchanged.');
       const useLocal = await new Promise<boolean>((resolve, reject) => {
         const modal = dialog('Recover workspace choices'); let decided = false;
-        modal.append(el('p', '', 'This browser retained workspace choices that were not acknowledged by the library.'),
+        modal.append(el('p', '', 'This browser kept workspace choices the library has not saved.'),
           button('Review recovered choices', () => {decided = true; modal.close(); resolve(true);}, 'primary'),
           button('Use library choices', () => {decided = true; modal.close(); resolve(false);}, 'quiet'));
-        modal.addEventListener('close', () => {if (!decided) reject(new Error('Workspace recovery is still pending. The local journal was retained.'));});
+        modal.addEventListener('close', () => {if (!decided) reject(new Error('The workspace choices kept in this browser are still waiting; they are unchanged.'));});
       });
       if (useLocal) {preferences = await mergeChoices(journal.base, journal.preferences, remote.preferences); dirty = !equal(preferences, remote.preferences);}
     }
@@ -105,8 +105,8 @@ export function workspaceDialog(appearance: Appearance, closed: () => void) {
   const value = el('output', '', control.value + ' px');
   const set = (width: number) => {control.value = String(width); value.textContent = width + ' px'; appearance.adjust(parameter.key, width);};
   control.oninput = () => set(Number(control.value));
-  modal.append(field('Inspector width', control, 'Arrow keys resize one pixel at a time. You can also drag the inspector’s edge.'), value,
-    button('Use the default width', () => set(Number(parameter.default)), 'quiet'),
-    button('Save workspace layout', async () => {await appearance.save(); modal.close();}, 'primary'));
-  modal.addEventListener('close', closed);
+  // The width saves as it changes, like every Appearance setting; the bar shows Saving… and Saved.
+  modal.append(field('Inspector width', control, 'Changes save as you go. Arrow keys resize one pixel at a time; you can also drag the inspector’s edge.'), value,
+    button('Use the default width', () => set(Number(parameter.default)), 'quiet'));
+  modal.addEventListener('close', () => {void appearance.save().catch(report); closed();});
 }

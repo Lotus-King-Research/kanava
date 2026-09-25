@@ -33,7 +33,7 @@
   .quick-open-list[hidden] + .quick-open-status { padding-block: var(--space-4); border-top: 0; font-size: var(--text-sm); }
 
   /* Keys, wherever a command teaches its shortcut. */
-  :is(.quick-open-keys, .tooltip-keys, .menu-keys, .find-project > kbd) { flex: none; color: var(--muted); font: inherit; font-size: var(--text-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  :is(.quick-open-keys, .tooltip-keys, .menu-keys, .bar-command-keys, .find-project > kbd) { flex: none; color: var(--muted); font: inherit; font-size: var(--text-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .tooltip-keys { margin-left: var(--space-2); }
   .find-project > kbd { margin-left: var(--space-2); }
   .app-menu > [role=menuitem]:has(.menu-keys) { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
@@ -47,11 +47,8 @@
   .chip-count:empty { display: none; }
   .chip[data-empty=true] .chip-count { opacity: .6; }
 
-  /* The toolbar keeps its one chrome-height row; the find bar opens beneath it. */
-  .workspace-header { flex-wrap: wrap; align-content: flex-start; }
-  .workspace-header > .editor-toolbar { flex: 1 0 100%; block-size: calc(var(--chrome-height) - 1px); }
-  .workspace-header[data-overflow-left=true]::before, .workspace-header[data-overflow-right=true]::after { bottom: auto; block-size: calc(var(--chrome-height) - 1px); }
-  .find-bar { display: flex; flex: 1 0 100%; flex-direction: column; gap: var(--space-2); min-width: 0; padding: var(--space-2) var(--space-6) var(--space-3); border-top: 1px solid var(--hairline); }
+  /* The find bar opens under the bar, over the text area only. */
+  .find-bar { display: flex; flex: 1 0 100%; flex-direction: column; gap: var(--space-2); min-width: 0; padding: var(--space-2) var(--space-6) var(--space-3); }
   .find-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); min-width: 0; }
   .find-row > .find-field { flex: 1 1 18em; min-inline-size: 12em; max-inline-size: 28em; border-color: var(--hairline); background: transparent; font-size: var(--text-sm); }
   .find-row > .icon-control { margin-left: auto; }
@@ -117,9 +114,8 @@
   /* Search the whole project: the same scopes as find. */
   .project-search .chip-group { margin-block: var(--space-3); }
 
-  @container (width < 96rem) { .find-bar { padding-inline: var(--space-4); } }
-  @container (width < 81rem) { .find-bar { padding-inline: var(--space-3); } }
   @media (width < 900px) {
+    .find-bar { padding-inline: var(--space-3); }
     .quick-open { margin-top: var(--space-4); max-height: calc(100dvh - var(--space-8)); }
     .shortcut-list { grid-template-columns: 1fr; }
     .shortcut-list > dd { margin-bottom: var(--space-2); }

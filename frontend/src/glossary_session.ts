@@ -13,7 +13,7 @@ export class GlossarySession {
   readonly key:string;
   constructor(readonly policyId:string,library:string,readonly language:string){this.key=`${library}:${clientId}:${policyId}`;}
   get pending(){return this.composing||!!this.attempt||!!this.flight||this.generation!==this.savedGeneration;}
-  get status(){return this.error instanceof ApiError&&this.error.status===409?'Conflict · local edits retained':this.error?'Save failed · keep this table open':this.pending?'Saving…':'All changes saved';}
+  get status(){return this.error instanceof ApiError&&this.error.status===409?'Changed elsewhere · your edits are kept':this.error?'Save failed · keep this table open':this.pending?'Saving…':'All changes saved';}
   async load(){this.state=await api<GridState>(`/policies/${this.policyId}/table`);this.rows=structuredClone(this.state.rows);this.base=structuredClone(this.state.rows);
     let local=await journal(this.key);if(local&&!local.attempt&&local.generation===local.savedGeneration&&JSON.stringify(local.rows)!==JSON.stringify(this.state.rows))local=null;if(local){Object.assign(this,{base:local.base,rows:local.rows,generation:local.generation,savedGeneration:local.savedGeneration,attempt:local.attempt,undo:local.undo,redo:local.redo});if(this.pending)void this.flush().catch(()=>{});}this.changed();}
   private retain(){const value:Journal={key:this.key,base:this.base,rows:this.rows,generation:this.generation,savedGeneration:this.savedGeneration,attempt:this.attempt,undo:this.undo,redo:this.redo};const copy=structuredClone(value);this.writing=this.writing.catch(()=>{}).then(async()=>{await journal(this.key,copy);});return this.writing;}

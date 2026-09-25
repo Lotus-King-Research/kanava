@@ -1,12 +1,12 @@
 import {test,expect,type Page} from '@playwright/test';
-import {chooseProject} from './navigation_helpers';
+import {chooseProject, menuCommand} from './navigation_helpers';
 const headers={'X-Kanava-Client':'thread-fixture'};
 async function open(page:Page){const p=await(await page.request.post('/__test/alignment/project',{headers})).json();await page.goto('/');await chooseProject(page,new RegExp(p.project.title));return p;}
 const row=(page:Page,id:number)=>page.locator(`.pair-row[data-segment="${id}"]`);
 const pane=(page:Page)=>page.locator('.thread-pane');
 async function pair(page:Page,id=1){await row(page,id).hover();await row(page,id).getByRole('button',{name:'Annotations',exact:true}).click();await expect(pane(page).locator('.thread-context')).toHaveText(`Passage ${String(id).padStart(2,'0')}`);}
 const projectNotes=(page:Page)=>page.getByRole('dialog',{name:'Notes',exact:true}).locator('.thread-pane');
-async function post(page:Page,body:string,scope=pane(page)){const reviewer=scope.locator(':scope > .thread-composer').getByRole('button',{name:'Assign to Reviewer',exact:true});if(await reviewer.getAttribute('aria-pressed')!=='true')await reviewer.click();await scope.getByRole('textbox',{name:'Write an annotation',exact:true}).fill(body);await scope.getByRole('button',{name:'Post annotation',exact:true}).click();await expect(scope.locator('.thread-card').filter({hasText:body})).toBeVisible();}
+async function post(page:Page,body:string,scope=pane(page)){const reviewer=scope.locator(':scope > .thread-composer').getByRole('button',{name:'Assign to Reviewer',exact:true});if(await reviewer.getAttribute('aria-pressed')!=='true')await reviewer.click();await scope.getByRole('textbox',{name:'Write an annotation',exact:true}).fill(body);await scope.getByRole('button',{name:'Post note',exact:true}).click();await expect(scope.locator('.thread-card').filter({hasText:body})).toBeVisible();}
 
 test('pair annotations and project Notes are two views of the same threads',async({page})=>{
   await open(page);await pair(page);await post(page,'Clarify the first passage.');
@@ -35,7 +35,7 @@ test('open completed and closed remain distinct with a retained closure reason',
   await card.getByRole('button',{name:'Close without completion',exact:true}).click();const modal=page.getByRole('dialog',{name:'Close without completion',exact:true});
   await modal.getByRole('textbox',{name:'Reason for closing',exact:true}).fill('Duplicate of the preceding discussion.');await modal.getByRole('button',{name:'Close annotation',exact:true}).click();
   await expect(modal).toHaveCount(0);await expect(card).toHaveAttribute('data-state','closed');await expect(card.locator('.thread-closure')).toHaveText('Duplicate of the preceding discussion.');
-  await page.getByRole('button',{name:'Notes',exact:true}).click();await expect(projectNotes(page).locator('.thread-card')).toHaveAttribute('data-state','closed');
+  await menuCommand(page, 'Notes');await expect(projectNotes(page).locator('.thread-card')).toHaveAttribute('data-state','closed');
 });
 
 test('translator assignments are automatically queued and results join the same discussion',async({page})=>{
@@ -58,8 +58,8 @@ test('lost post acknowledgement replays once and does not discard newer typing',
   const p=await open(page);await pair(page);const text=pane(page).getByRole('textbox',{name:'Write an annotation',exact:true});
   let first=true,release!:()=>void,arrived!:()=>void;const held=new Promise<void>(r=>release=r),sent=new Promise<void>(r=>arrived=r);const operations:string[]=[];
   await page.route('**/api/projects/*/threads',async route=>{if(route.request().method()!=='POST')return route.continue();operations.push(route.request().postDataJSON().operation_id);const response=await route.fetch();if(first){first=false;arrived();await held;await route.abort();}else await route.fulfill({response});});
-  await pane(page).locator(':scope > .thread-composer').getByRole('button',{name:'Assign to Reviewer',exact:true}).click();await text.fill('First posted request.');await pane(page).getByRole('button',{name:'Post annotation',exact:true}).click();await sent;await text.fill('Newer typing remains.');release();
-  await expect(pane(page).locator('.thread-compose-status').first()).toContainText('unconfirmed');await pane(page).getByRole('button',{name:'Post annotation',exact:true}).click();
+  await pane(page).locator(':scope > .thread-composer').getByRole('button',{name:'Assign to Reviewer',exact:true}).click();await text.fill('First posted request.');await pane(page).getByRole('button',{name:'Post note',exact:true}).click();await sent;await text.fill('Newer typing remains.');release();
+  await expect(pane(page).locator('.thread-compose-status').first()).toContainText('unconfirmed');await pane(page).getByRole('button',{name:'Post note',exact:true}).click();
   await expect(pane(page).locator('.thread-card')).toHaveCount(1);await expect(text).toHaveValue('Newer typing remains.');expect(operations).toHaveLength(2);expect(operations[0]).toBe(operations[1]);
   const values=await(await page.request.get(`/api/projects/${p.project.project_id}/annotations`)).json();expect(values.filter((n:{body:string})=>n.body==='First posted request.')).toHaveLength(1);
 });

@@ -4,9 +4,9 @@ import {stageLabels, stageOf} from './passage_state';
 import {renderText, textOffset, textPoint} from './text';
 import type {Edition, Mark, Row} from './types';
 
-type Layout = 'target' | 'target_phonetics' | 'target_phonetics_source' | 'source' | 'target_source';
+export type Layout = 'target' | 'target_phonetics' | 'target_phonetics_source' | 'source' | 'target_source';
 type Side = 'target' | 'source' | 'phonetic';
-type Item = {segment_id: number; source_length: number; target_length: number; type: 'verse' | 'prose'; formatting: string; heading: string; list_item_id?: string | null; statuses?: string[]};
+export type Item = {segment_id: number; source_length: number; target_length: number; type: 'verse' | 'prose'; formatting: string; heading: string; list_item_id?: string | null; statuses?: string[]};
 type Join = 'first' | 'lead' | 'line' | 'paragraph' | 'break' | 'heading';
 // A list's items share an id prefix ("l7-2" is item 2 of list 7); ids without that
 // convention all count as one list.
@@ -25,7 +25,7 @@ export type ViewUnit = {row?: Row; segment_id: number; source_text: string; targ
 type Note = {segment_id: number | null; anchor_status: string};
 export type ReadingPosition = {text_version_id: string; segment_id: number; side: Side; offset: number; inset: number; layout: Layout};
 type Index = {text_version_id: string; total: number; items: Item[]; counts?: Record<string, number>};
-const layouts: Record<Layout, string> = {target_source: 'Translation + Tibetan', target: 'Translation', target_phonetics: 'Translation + KVP', target_phonetics_source: 'Translation + KVP + Tibetan', source: 'Tibetan'};
+export const layouts: Record<Layout, string> = {target_source: 'Translation + Tibetan', target: 'Translation', target_phonetics: 'Translation + KVP', target_phonetics_source: 'Translation + KVP + Tibetan', source: 'Tibetan'};
 
 // Prefix sums retain measured heights without scanning 20,000 rows for every scroll event.
 class Heights {
@@ -65,6 +65,26 @@ export class TextViewport {
   /** What to show when no passage matches the search or filter; the text's passage count is given. */
   /** What to show when a find or filter leaves no passage: every passage's total, and the counts among passages that match the words. */
   emptyState: ((total: number, counts: Record<string, number>) => HTMLElement) | null = null;
+  /** No toolbar of its own: the outline rail shows contents, position and the reading layout (stage 5). */
+  bare = false;
+  /** Called after each render of the visible window, so the rail can follow the position. */
+  onRender: (() => void) | null = null;
+  /** The passages this view shows, in order: all of them, or those the find matches. */
+  get items(): readonly Item[] { return this.index.items; }
+  get readingLayout() { return this.layout; }
+  /** The first and last passages in view, by segment id. */
+  visibleRange(): {first: number; last: number} | null {
+    if (!this.ready || !this.index.items.length) return null;
+    const top = this.scroll.scrollTop - this.contentTop() + this.visibleTop() - this.scroll.getBoundingClientRect().top;
+    const first = this.index.items[Math.max(0, this.heights.at(Math.max(0, top)))], last = this.index.items[Math.max(0, this.heights.at(Math.max(0, top + this.scroll.clientHeight - 1)))];
+    return first && last ? {first: first.segment_id, last: last.segment_id} : null;
+  }
+  /** Shows the text in another reading layout, keeping the place. */
+  setLayout(layout: Layout) {
+    if (layout === this.layout || !(layout in layouts)) return;
+    this.retained = this.capturePosition(); this.layout = layout; this.canvas.dataset.parts = String(this.parts); if (this.position) this.position.layout = this.layout;
+    for (const node of this.mounted.values()) this.observer.unobserve(node); this.mounted.clear(); this.canvas.replaceChildren(); this.reflow(); this.changed();
+  }
   get segmentId() { return this.position?.segment_id ?? this.index.items[0]?.segment_id ?? 1; }
   /** Passages per state among those the search matches (the reading index's counts). */
   get counts() { return this.index.counts ?? {}; }
@@ -87,20 +107,20 @@ export class TextViewport {
     this.position = recovered ? pending : state.position;
     if (this.position?.text_version_id !== index.text_version_id) this.position = null;
     if (this.editor && this.position?.side === 'phonetic') this.position = {...this.position, side: 'source', offset: 0};
-    this.layout = this.position?.layout && this.position.layout in layouts ? this.position.layout : 'target_source';
+    this.layout = this.position?.layout && this.position.layout in layouts ? this.position.layout : 'target_source'; this.canvas.dataset.parts = String(this.parts);
     this.indices = new Map(index.items.map((item, i) => [item.segment_id, i]));
-    if(this.controls){this.controls.replaceChildren(this.toolbar);this.scroll.replaceChildren(this.notice,this.canvas);}else this.scroll.replaceChildren(this.toolbar,this.canvas); this.scroll.classList.toggle('reader-view', !this.editor); this.scroll.classList.add(this.editor ? 'continuous-editor' : 'continuous-reader'); this.scroll.dataset.virtualized = 'true';
+    if(this.bare)this.scroll.replaceChildren(this.notice,this.canvas);else if(this.controls){this.controls.replaceChildren(this.toolbar);this.scroll.replaceChildren(this.notice,this.canvas);}else this.scroll.replaceChildren(this.toolbar,this.canvas); this.scroll.classList.toggle('reader-view', !this.editor); this.scroll.classList.add(this.editor ? 'continuous-editor' : 'continuous-reader'); this.scroll.dataset.virtualized = 'true';
     const layout = select(Object.entries(layouts).map(([value, label]) => ({value, label})), this.layout);
-    layout.onchange = () => { this.retained = this.capturePosition(); this.layout = layout.value as Layout; if (this.position) this.position.layout = this.layout; for (const node of this.mounted.values()) this.observer.unobserve(node); this.mounted.clear(); this.canvas.replaceChildren(); this.reflow(); this.changed(); };
+    layout.onchange = () => this.setLayout(layout.value as Layout);
     const outline = select([{value: '', label: 'Contents'}, ...index.items.filter(item => item.heading).map(item => ({value: String(item.segment_id), label: `${'· '.repeat(Math.max(0, Number(item.formatting[1]) - 1))}${item.heading}`}))], '');
     outline.setAttribute('aria-label', this.editor ? 'Editor contents' : 'Reading contents'); outline.onchange = () => { if (outline.value) void this.navigate(Number(outline.value)).catch(report); };
     const passage = input('1'); passage.type = 'number'; passage.min = '1'; passage.max = String(index.total); passage.setAttribute('aria-label', 'Go to passage');
     const go = async () => {if(!Number.isInteger(passage.valueAsNumber)||!this.contains(passage.valueAsNumber)){notify('That passage is outside the current reading results.');return;}await this.navigate(passage.valueAsNumber);}; passage.addEventListener('keydown', event => { if (event.key === 'Enter') go(); });
     const jump = el('div', 'reading-jump'); jump.append(passage, button('Go', go, 'quiet'));
-    this.status.setAttribute('role', 'status'); this.notice.setAttribute('role', 'status'); this.toolbar.append(this.editor ? el('span', 'eyebrow', this.editor?.label ?? 'Tibetan · ' + this.edition.name) : field('Reading layout', layout), outline, jump, button('Refresh text', async () => {this.controls?.dispatchEvent(new Event('kanava:navigate'));await this.refresh();}, 'quiet'), this.status);if(!this.controls)this.toolbar.append(this.notice);
+    this.status.setAttribute('role', 'status'); this.notice.setAttribute('role', 'status'); this.toolbar.append(this.editor ? el('span', 'eyebrow', this.editor?.label ?? 'Tibetan · ' + this.edition.name) : field('Reading layout', layout), outline, jump, this.status);if(!this.controls&&!this.bare)this.toolbar.append(this.notice);
     this.canvas.setAttribute('role', 'document'); this.canvas.setAttribute('aria-label', `${this.edition.name} · working text`);
     if (!index.items.length) {
-      this.canvas.append(index.total ? this.emptyState?.(index.total, index.counts ?? {}) ?? el('p', 'muted', 'No matching passages.') : el('p', 'muted', 'The source is awaiting segmentation.'));
+      this.canvas.append(index.total ? this.emptyState?.(index.total, index.counts ?? {}) ?? el('p', 'muted', 'No matching passages.') : el('p', 'muted', 'The text is being divided into passages.'));
       if (this.editor && !index.total) { const source = await api<{version: {source_text: string}}>(`/sources/${index.text_version_id}`); if (!this.alive) return; const preview = el('div', 'source-preview'); preview.append(el('div', 'tibetan', source.version.source_text)); this.canvas.append(preview); }
       return;
     }
@@ -131,11 +151,20 @@ export class TextViewport {
         return (stacked ? source + target + v('pair-spacing') : Math.max(source, target)) + before + (heading ? quarter(v('heading-after')) : 0);
       }
       return Math.max(block(item.source_length, 'bo', sourceWidth) + v('bo-spacing') + v('phonetic-size') * v('phonetic-leading'), block(item.target_length || 24, 'target', targetWidth) + v('control-height')) + 2 * v('row-padding') + v('segment-spacing'); }
-    return 2 * v('row-padding') + v('control-height') + (ratio > 1 ? v('heading-before') + v('heading-after') : v('segment-spacing')) +
-      (this.layout !== 'source' ? lines(item.target_length || 22, 'target', ratio) + v('target-spacing') : 0) +
-      (this.layout.includes('phonetics') ? lines(item.source_length, 'phonetic') + v('phonetic-spacing') : 0) +
-      (this.layout === 'source' || this.layout.endsWith('_source') ? lines(item.source_length, 'bo', ratio) + v('bo-spacing') : 0); };
+    // The Reader: the same rhythm as its styles (tokens.css), and the state line only where it is in the flow.
+    const parts = this.parts, heading = item.formatting.startsWith('h'), join = this.joins[i] ?? 'paragraph', inner = quarter(v('pair-spacing')), apart = quarter(v('segment-spacing') * v('paragraph-rhythm') * 5);
+    const line = parts > 1 ? quarter(Math.max(v('pair-spacing') * 2, v('segment-spacing') * v('verse-rhythm') * 4)) : quarter(v('segment-spacing') * v('verse-rhythm'));
+    const before = join === 'first' || join === 'lead' ? 0 : heading ? quarter(v('heading-before')) : join === 'line' ? line : apart;
+    const content = (this.layout !== 'source' ? lines(item.target_length || 22, 'target', ratio) : 0) + (this.layout.includes('phonetics') ? lines(item.source_length, 'phonetic') : 0) +
+      (this.layout === 'source' || this.layout.endsWith('_source') ? lines(item.source_length, 'bo', ratio) : 0);
+    return before + content + inner * (parts - 1) + (this.reviewing ? inner + Math.round(v('control-height') * .75) : 0) + (heading ? quarter(v('heading-after')) : 0); };
   }
+  /** How many parts each passage shows in this layout. */
+  private get parts() { return (this.layout !== 'source' ? 1 : 0) + (this.layout.includes('phonetics') ? 1 : 0) + (this.layout === 'source' || this.layout.endsWith('_source') ? 1 : 0); }
+  /** Whether each passage's state line is in the flow: review state shown, or no hover to reveal it. */
+  private get reviewing() { return this.scroll.dataset.review === 'true' || matchMedia('(hover: none)').matches; }
+  /** Shows or hides each passage's state and tools in the Reader, keeping the place. */
+  setReview(shown: boolean) { if (this.scroll.dataset.review === String(shown)) return; this.retained = this.capturePosition(); this.scroll.dataset.review = String(shown); this.reflow(); }
   private visibleTop() { return this.controls ? this.scroll.getBoundingClientRect().top : Math.max(this.scroll.getBoundingClientRect().top, this.toolbar.getBoundingClientRect().bottom); }
   private contentTop() { return this.canvas.getBoundingClientRect().top - this.scroll.getBoundingClientRect().top + this.scroll.scrollTop; }
   private schedule() { if (!this.frame && this.alive) this.frame = requestAnimationFrame(() => { this.frame = 0; this.renderWindow(); }); }
@@ -160,7 +189,8 @@ export class TextViewport {
     if (needed.length) void this.load(needed.slice(0, 120));
     for (const id of this.cache.keys()) if (this.cache.size > 400 && !this.mounted.has(id)) { this.cache.delete(id); this.notes.delete(id); }
     const visible = this.index.items[Math.max(0, this.heights.at(Math.max(0, top)))];
-    this.status.textContent = `${visible?.segment_id ?? 1} of ${this.index.total} · working text`;
+    this.status.textContent = `Passage ${visible?.segment_id ?? 1} of ${this.index.total}`;
+    this.onRender?.();
   }
   private arrange() {
     this.canvas.style.height = Math.ceil(this.heights.sum(this.index.items.length)) + 'px';
@@ -214,7 +244,7 @@ export class TextViewport {
       node.addEventListener('mouseup', () => { const selection = getSelection(); if (selection && !selection.isCollapsed) void this.inspect(data.segment_id, ''); }); row.append(node);
     }
     const footer = el('footer', 'reading-unit-footer');
-    const label = this.layout === 'source' ? 'Source' : stageLabels[stageOf(data.ready, !!data.draft_ref, !!data.target_text)];
+    const label = this.layout === 'source' ? 'Tibetan' : stageLabels[stageOf(data.ready, !!data.draft_ref, !!data.target_text)];
     footer.append(button(`${data.segment_id} · ${label}`, () => this.inspect(data.segment_id, 'history'), 'quiet reading-review'), el('span', 'spacer'), button('Edit passage', () => this.edit(this.capturePosition(data.segment_id) ?? this.start(data.segment_id)), 'quiet'));
     const notes = this.notes.get(data.segment_id) ?? []; if (notes.length) footer.append(button(`${notes.length} notes${notes.some(n => n.anchor_status === 'unresolved') ? ' · unresolved' : ''}`, () => this.inspect(data.segment_id, 'notes'), 'quiet'));
     if (this.layout.includes('phonetics') && data.diagnostics.some(d => ['PHONETICS_UNRESOLVED', 'PHONETICS_OUTDATED'].includes(d.code))) footer.append(el('small', 'muted', 'KVP needs review'));

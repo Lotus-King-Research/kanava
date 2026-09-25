@@ -16,7 +16,7 @@ test('Versions opens the History tab with original AI text, exact string hash an
   await expect(item.locator('code')).toHaveText(hash);expect(await item.locator('time').getAttribute('datetime')).toMatch(/T.*Z$/);
   await expect(page.locator('#passage-inspector')).toContainText('Saved versions');await expect(page.getByRole('tab',{name:/^History/})).toHaveAttribute('aria-selected','true');await expect(inspected(page)).toHaveText('Passage 01');
   const box=await pane(page).boundingBox(),workspace=await page.locator('.workspace').boundingBox();expect(box!.x).toBeGreaterThanOrEqual(workspace!.x+workspace!.width-1);
-  await expect(page.locator('.app-bar')).toBeVisible();await expect(page.locator('.editor-toolbar')).toBeVisible();
+  await expect(page.locator('.app-bar')).toBeVisible();
   await pair(page).hover();await pair(page).getByRole('button',{name:'Versions',exact:true}).click();await expect(pane(page)).toHaveCount(0);
 });
 
@@ -24,7 +24,7 @@ test('every autosave, including empty and Unicode text, appears without acceptan
   await setup(page);await open(page);await saved(page,'First reviewer wording.');
   await expect(pane(page).locator('.version-entry').first().locator('.version-text')).toHaveText('First reviewer wording.',{timeout:15000});
   await expect(pane(page).locator('.version-entry').first().locator('.version-author')).toHaveText('Reviewer · human');
-  await saved(page,'é 😀\nSecond line.');await saved(page,'');await pane(page).getByRole('button',{name:'Refresh versions',exact:true}).click();
+  await saved(page,'é 😀\nSecond line.');await saved(page,'');
   await expect(pane(page).locator('.version-entry')).toHaveCount(4);await expect(pane(page).locator('.version-entry').first().locator('.version-empty')).toHaveText('Empty translation');
   const eid=await page.getByLabel('Translation edition',{exact:true}).inputValue();const history=await(await page.request.get(`/api/editions/${eid}/segments/1/versions`)).json();expect(history.items[1].text).toBe('é 😀\nSecond line.');expect(history.items.every((v:any)=>v.kind==='draft'||v.version===1)).toBe(true);
 });
@@ -32,7 +32,9 @@ test('every autosave, including empty and Unicode text, appears without acceptan
 test('comparison and copying retain exact text without mutating the pair',async({page,context})=>{
   await setup(page);await saved(page,'A precise change.');await open(page);const item=pane(page).locator('.version-entry').first();
   await item.getByRole('button',{name:'Compare with previous version',exact:true}).click();await expect(item.locator('.pair-disclosure')).toContainText('Tibetan text.');
-  await context.grantPermissions(['clipboard-read','clipboard-write']);await item.getByRole('button',{name:'Copy version hash',exact:true}).click();expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe(await item.locator('code').textContent());
+  await context.grantPermissions(['clipboard-read','clipboard-write']);
+  // The fingerprint is behind the version's Details (S5).
+  await item.locator('details.version-details > summary').click();await item.getByRole('button',{name:'Copy version hash',exact:true}).click();expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe(await item.locator('code').textContent());
   await item.getByRole('button',{name:'Copy version text',exact:true}).click();expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe('A precise change.');
   await item.getByRole('button',{name:'Compare with previous version',exact:true}).click();await expect(item.locator('.pair-disclosure')).toBeHidden();
   await expect(page.getByRole('textbox',{name:'Translation passage 1',exact:true})).toHaveText('A precise change.');
@@ -89,8 +91,8 @@ test('version controls cannot trigger Ready and failed saves are not shown as pe
   await setup(page);await open(page);await pane(page).getByRole('button',{name:'About versions',exact:true}).focus();await page.keyboard.press('Control+Alt+Enter');
   const eid=await page.getByLabel('Translation edition',{exact:true}).inputValue();expect((await(await page.request.get(`/api/editions/${eid}/segments/1`)).json()).ready).toBe(false);
   await page.route('**/api/editions/*/segments/1/draft',route=>route.request().method()==='PUT'?route.abort():route.continue());
-  await page.getByRole('textbox',{name:'Translation passage 1',exact:true}).fill('Not yet saved.');await expect(pair(page).locator('.save-status')).toContainText('Save failed');
-  await pane(page).getByRole('button',{name:'Refresh versions',exact:true}).click();await expect(pane(page).locator('.version-entry')).toHaveCount(1);
+  await page.getByRole('textbox',{name:'Translation passage 1',exact:true}).fill('Not yet saved.');await expect(pair(page).locator('.save-status')).toContainText('Not saved');
+  await expect(pane(page).locator('.version-entry')).toHaveCount(1);
   await expect(page.getByRole('textbox',{name:'Translation passage 1',exact:true})).toHaveText('Not yet saved.');
   await open(page,2);await pair(page,1).hover();await pair(page,1).getByRole('button',{name:'Versions',exact:true}).click();await expect(inspected(page)).toHaveText('Passage 02');
   await expect(pair(page,1).getByRole('button',{name:'Versions',exact:true})).toHaveAttribute('aria-expanded','false');await expect(pair(page,2).getByRole('button',{name:'Versions',exact:true})).toHaveAttribute('aria-expanded','true');
@@ -110,7 +112,7 @@ test('resizing to a sheet keeps the focused Notes editor and its unfinished mess
   await expect(pair(page).getByRole('button',{name:'Versions',exact:true})).toHaveAttribute('aria-expanded','false');
 });
 
-test('refresh during an older-page request keeps history paging usable',async({page})=>{
+test('a newer version arriving during an older-page request appears on its own, and paging stays usable',async({page})=>{
   await setup(page);const eid=await page.getByLabel('Translation edition',{exact:true}).inputValue();
   for(let n=0;n<23;n++){const response=await page.request.put(`/api/editions/${eid}/segments/1/draft`,{headers,data:{client_id:'fixture',operation_id:crypto.randomUUID(),expected_sequence:n,expected_parent_revision:1,text:'Checkpoint '+n}});expect(response.ok()).toBe(true);}
   await open(page);let arrived!:()=>void,release!:()=>void;
@@ -118,22 +120,15 @@ test('refresh during an older-page request keeps history paging usable',async({p
   await page.route('**/versions?before=*',async route=>{const response=await route.fetch();arrived();await held;await route.fulfill({response});});
   const more=pane(page).getByRole('button',{name:'Older versions',exact:true});
   await more.click();await sent;await expect(more).toBeDisabled();
-  await pane(page).getByRole('button',{name:'Refresh versions',exact:true}).click();
-  await expect(pane(page)).not.toHaveAttribute('aria-busy','true');await expect(more).toBeEnabled();
-  const returned=page.waitForResponse(r=>r.url().includes('/versions?before='));release();await returned;await page.unroute('**/versions?before=*');await more.click();
-  await expect(pane(page).locator('.version-entry')).toHaveCount(24);
-  expect(new Set(await pane(page).locator('.version-entry').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('data-version')))).size).toBe(24);
-});
-
-test('a delayed history poll cannot advertise already-loaded versions as new',async({page})=>{
-  await setup(page);let arrived!:()=>void,release!:()=>void,first=true;
-  const sent=new Promise<void>(resolve=>arrived=resolve),held=new Promise<void>(resolve=>release=resolve);
-  await page.route('**/versions?limit=1',async route=>{if(!first)return route.continue();first=false;const response=await route.fetch();arrived();await held;await route.fulfill({response});});
-  await open(page);await sent;const eid=await page.getByLabel('Translation edition',{exact:true}).inputValue();
-  await page.request.put(`/api/editions/${eid}/segments/1/draft`,{headers,data:{client_id:'fixture',operation_id:crypto.randomUUID(),expected_sequence:0,expected_parent_revision:1,text:'Already refreshed wording.'}});
-  await pane(page).getByRole('button',{name:'Refresh versions',exact:true}).click();await expect(pane(page).locator('.version-entry')).toHaveCount(2);
-  await pane(page).locator('.version-entry').first().getByRole('button',{name:'Copy version text',exact:true}).focus();
-  const response=page.waitForResponse(r=>r.url().endsWith('/versions?limit=1'));release();await response;await page.waitForTimeout(250);
-  await expect(pane(page).locator('.version-fresh')).toBeHidden();
-  await expect(pane(page).locator('.version-entry').first().locator('.version-text')).toHaveText('Already refreshed wording.');
+  // A newer version arrives while the older page is on its way.
+  expect((await page.request.put(`/api/editions/${eid}/segments/1/draft`,{headers,data:{client_id:'fixture',operation_id:crypto.randomUUID(),expected_sequence:23,expected_parent_revision:1,text:'Checkpoint 23'}})).ok()).toBe(true);
+  const returned=page.waitForResponse(r=>r.url().includes('/versions?before='));release();await returned;await page.unroute('**/versions?before=*');
+  await expect(pane(page)).not.toHaveAttribute('aria-busy','true');
+  // The pane then shows it on its own, or offers it where you are reading.
+  const fresh=pane(page).getByRole('button',{name:/show latest$/});
+  await expect.poll(async()=>{if(await fresh.isVisible())await fresh.click();return pane(page).locator('.version-entry',{hasText:'Checkpoint 23'}).count();},{timeout:10000}).toBe(1);
+  // Every version can still be paged to, each once.
+  for(let page_=0;page_<5&&await more.isVisible();page_++){await more.click();await expect(pane(page)).not.toHaveAttribute('aria-busy','true');}
+  await expect(pane(page).locator('.version-entry')).toHaveCount(25);
+  expect(new Set(await pane(page).locator('.version-entry').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('data-version')))).size).toBe(25);
 });

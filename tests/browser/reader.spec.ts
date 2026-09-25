@@ -1,4 +1,4 @@
-import {chooseProject, showNavigation} from './navigation_helpers';
+import {chooseProject, goToPassage, menuCommand, showRail} from './navigation_helpers';
 import {test, expect} from '@playwright/test';
 import {selectView} from './view_helpers';
 
@@ -8,14 +8,15 @@ test('reader keeps logical grouping, all layouts, saved position, and exact edit
   const fixture = await fixtureResponse.json();
   await page.goto('/'); await chooseProject(page, new RegExp(fixture.project.title));
   const edition = await page.getByLabel('Translation edition', {exact: true}).inputValue();
-  await page.getByRole('button', {name: 'Reader', exact: true}).click();
+  await page.getByRole('button', {name: 'Read', exact: true}).click();
   await expect(page.locator('.reading-unit[data-segment="1"] .source-text')).toHaveText('ཆོས་ཀྱི་དབྱིངས།');
   const first = page.locator('.reading-unit[data-segment="1"]');
   expect(await first.locator('[data-reader-part]').evaluateAll(nodes => nodes.map(node => (node as HTMLElement).dataset.readerPart))).toEqual(['target', 'source']);
   await expect(page.getByRole('button', {name: 'Next passages'})).toHaveCount(0);
-  await showNavigation(page); await page.getByLabel('Reading layout').selectOption('target_phonetics_source');
+  // The reading layout is a visible control in the outline rail (C5).
+  await (await showRail(page)).getByLabel('Reading layout').selectOption('target_phonetics_source');
   await expect(first.locator('[data-reader-part]')).toHaveCount(3);
-  await showNavigation(page); await page.getByLabel('Go to passage').fill('24'); await page.getByRole('button', {name: 'Go', exact: true}).click();
+  await goToPassage(page, 24);
   const chosen = page.locator('.reading-unit[data-segment="24"]'); await expect(chosen.locator('.source-text')).toBeVisible();
   await expect.poll(async () => {
     const state = await (await page.request.get(`/api/editions/${edition}/reading-position`)).json(); return state.position?.segment_id;
@@ -25,7 +26,7 @@ test('reader keeps logical grouping, all layouts, saved position, and exact edit
   await chosen.getByRole('button', {name: 'Edit passage', exact: true}).click();
   await expect(page.getByRole('textbox', {name: 'Translation passage 24', exact: true})).toBeFocused();
   await page.getByRole('textbox', {name: 'Translation passage 24', exact: true}).fill('A passage kept at its source location.');
-  await page.getByRole('button', {name: 'Reader', exact: true}).click();
+  await page.getByRole('button', {name: 'Read', exact: true}).click();
   await expect(chosen.locator('.target-text')).toHaveText('A passage kept at its source location.');
   await expect(chosen.getByRole('button', {name: /· Draft$/})).toBeVisible();
   await page.screenshot({path: 'test-results/reader-continuous.png'});
@@ -37,12 +38,12 @@ test('reader typography preserves a Tibetan selection and logical scroll anchor'
   await page.request.post('/__test/appearance/project', {headers: {'X-Kanava-Client': 'reader'}});
   await page.goto('/'); await chooseProject(page, /Appearance acceptance fixture/);
   await selectView(page, 'reader');
-  await showNavigation(page); await page.getByLabel('Go to passage').fill('15'); await page.getByRole('button', {name: 'Go', exact: true}).click();
+  await goToPassage(page, 15);
   const source = page.locator('.reading-unit[data-segment="15"] .source-text'); await expect(source).toBeVisible();
   await source.evaluate(node => { const range = document.createRange(); range.selectNodeContents(node); const selected = getSelection()!; selected.removeAllRanges(); selected.addRange(range); });
   const before = await source.evaluate(node => { const range = document.createRange(); range.setStart(node.firstChild!, 0); range.collapse(true); return range.getBoundingClientRect().top; });
   expect(before).toBeGreaterThan(0);
-  await page.getByRole('button', {name: 'Appearance', exact: true}).first().click();
+  await menuCommand(page, 'Appearance');
   await page.getByLabel('Edit appearance for').selectOption('reader');
   const size = page.locator('[data-parameter="bo-size"] input[type="number"]'); await size.fill('38'); await size.press('Tab');
   await expect(source).toHaveCSS('font-size', '38px');
@@ -64,15 +65,15 @@ test('reader retains failed position saves, survives reload, and keeps empty sea
   const edition = await page.getByLabel('Translation edition', {exact: true}).inputValue();
   // Establish an acknowledged starting position so the injected write failure is real.
   await expect(page.locator('.continuous-reader')).toBeVisible();
-  await showNavigation(page); await page.getByLabel('Go to passage').fill('1'); await page.getByRole('button', {name: 'Go', exact: true}).click();
+  await goToPassage(page, 1);
   await expect.poll(async () => (await (await page.request.get(`/api/editions/${edition}/reading-position`)).json()).position?.segment_id).toBe(1);
   let failures = 0;
   await page.route('**/reading-position', async route => { if (route.request().method() === 'PUT') { failures++; await route.abort('failed'); } else await route.continue(); });
-  await showNavigation(page); await page.getByLabel('Go to passage').fill('22'); await page.getByRole('button', {name: 'Go', exact: true}).click();
+  await goToPassage(page, 22);
   await expect(page.locator('.reader-recovery')).toHaveText('Reading position remains in local recovery.');
-  await page.getByRole('button', {name: 'Editor', exact: true}).click();
+  await page.getByRole('button', {name: 'Translate', exact: true}).click();
   expect(failures).toBeLessThan(8);
-  await page.getByRole('button', {name: 'Reader', exact: true}).click();
+  await page.getByRole('button', {name: 'Read', exact: true}).click();
   // The view transition has its own durable workspace acknowledgement. Keep
   // position writes failing until Reader is actually reopened, then test reload.
   await expect(page.locator('.continuous-reader')).toBeVisible();
@@ -81,13 +82,13 @@ test('reader retains failed position saves, survives reload, and keeps empty sea
   await expect(page.locator('.continuous-reader')).toBeVisible();
   await expect.poll(async () => (await (await page.request.get(`/api/editions/${edition}/reading-position`)).json()).position?.segment_id).toBe(22);
   // Find (⌘F) works in the reader too.
-  await page.getByRole('button', {name: 'Find in text', exact: true}).click();
+  await page.keyboard.press('ControlOrMeta+f');
   await page.getByRole('searchbox', {name: 'Find in text', exact: true}).fill('not-a-passage-000');
   await page.getByRole('searchbox', {name: 'Find in text', exact: true}).press('Enter');
   await expect(page.getByText('No passage contains “not-a-passage-000”.', {exact: true})).toBeVisible();
   await expect(page.locator('.reading-unit')).toHaveCount(0);
   // Observe two normal processing polls; neither may replace a deliberate empty search.
-  let jobPolls = 0; page.on('response', response => { const url = new URL(response.url()); if (/\/projects\/[^/]+\/jobs-page$/.test(url.pathname) && !url.searchParams.has('kind')) jobPolls++; });
+  let jobPolls = 0; page.on('response', response => { const url = new URL(response.url()); if (/\/projects\/[^/]+\/status$/.test(url.pathname)) jobPolls++; });
   await expect.poll(() => jobPolls, {timeout: 6000}).toBeGreaterThanOrEqual(2);
   await expect(page.getByText('No passage contains “not-a-passage-000”.', {exact: true})).toBeVisible();
   expect(errors).toEqual([]);
@@ -97,8 +98,8 @@ test('a reader opened before segmentation shows arriving passages automatically'
   const response = await page.request.post('/api/projects', {headers: {'X-Kanava-Client': 'reader-fixture', 'X-Operation-Id': 'waiting-reader-fixture'}, data: {title: 'Waiting reader fixture', text: 'བོད།'}});
   expect(response.ok(), await response.text()).toBeTruthy(); const fixture = await response.json();
   await page.goto('/'); await chooseProject(page, /Waiting reader fixture/);
-  await page.getByRole('button', {name: 'Reader', exact: true}).click();
-  await expect(page.getByText('The source is awaiting segmentation.', {exact: true})).toBeVisible();
+  await page.getByRole('button', {name: 'Read', exact: true}).click();
+  await expect(page.getByText('The text is being divided into passages.', {exact: true})).toBeVisible();
   await page.request.post(`/__test/reader/segment/${fixture.project.project_id}/${fixture.source_edition.active_text_version_id}`, {headers: {'X-Kanava-Client': 'reader-fixture'}});
   await expect(page.locator('.reading-unit[data-segment="1"] .source-text')).toHaveText('བོད།');
 });

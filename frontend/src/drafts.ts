@@ -107,7 +107,7 @@ export class DraftSession {
           text: state.text, source_token_snapshot_id: state.source, alignment: state.alignment, marks: state.marks, origin: 'human', provenance_ref: null, action:sent.action,
         }, sent.op);
         this.attempt=undefined;
-        if(draft.sequence<this.sequence || draft.base_revision<this.revision)throw new ApiError('DRAFT_CONFLICT','This checkpoint was saved before a newer revision. Compare your retained local text.',409);
+        if(draft.sequence<this.sequence || draft.base_revision<this.revision)throw new ApiError('DRAFT_CONFLICT','This text was saved before a newer version. Compare it with the text kept in this browser.',409);
         this.sequence = draft.sequence; this.draft = draft; this.row.draft = draft; this.failed = false;
         if (state.source === null && draft.source_token_snapshot_id !== null) {
           const signature = content(state);

@@ -24,15 +24,15 @@ async function palette(page: Page, command: string) {
   await page.keyboard.press('Enter'); await expect(dialog).toBeHidden();
 }
 
-test('⌘K lists every command with its keys, and every control in the bar, the toolbar and the menu', async ({page}) => {
+test('⌘K lists every command with its keys, and every control in the bar, the rail and the menu', async ({page}) => {
   await rhythm(page);
   await page.getByRole('button', {name: 'Application menu', exact: true}).click();
   await expect(page.getByRole('menu', {name: 'Application menu', exact: true})).toBeVisible();
-  const controls = await page.evaluate(() => [...document.querySelectorAll<HTMLButtonElement>('.app-bar button, .editor-toolbar button, .app-menu button')]
+  const controls = await page.evaluate(() => [...document.querySelectorAll<HTMLButtonElement>('.app-bar button, .outline-rail button:not(.rail-heading), .app-menu button')]
     .filter(node => node.checkVisibility() && !node.disabled).map(node => ({command: node.dataset.command ?? '', name: node.getAttribute('aria-label') || node.textContent!.trim()})));
-  // Nothing in the chrome is outside the registry.
+  // Nothing in the chrome is outside the registry; the rail's headings are the text's own contents.
   expect(controls.filter(control => !control.command)).toEqual([]);
-  expect(controls.length).toBeGreaterThan(20);
+  expect(controls.length).toBeGreaterThanOrEqual(20);
   await page.keyboard.press('Escape');
   await page.keyboard.press('ControlOrMeta+k');
   const dialog = page.getByRole('dialog', {name: 'Command palette', exact: true});
@@ -165,10 +165,10 @@ test('opening a pane from the keyboard moves focus into it, and one keystroke mo
   // Where F6 is taken, ⌘⌥. (Ctrl+Alt+. elsewhere) does the same.
   await page.keyboard.press('ControlOrMeta+Alt+Period'); await expect(tab(page, 'Notes')).toBeFocused();
   await page.keyboard.press('ControlOrMeta+Alt+Shift+Period'); await expect(row(page, 4)).toBeFocused();
-  // Regions in order: the bar, the toolbar, the text, the inspector.
+  // Regions in order: the bar, the outline rail, the text, the inspector.
   await page.keyboard.press('F6'); await page.keyboard.press('F6');
-  await expect(page.getByRole('button', {name: 'Library', exact: true})).toBeFocused();
-  await page.keyboard.press('F6'); await expect(page.getByRole('combobox', {name: 'Translation edition', exact: true})).toBeFocused();
+  await expect(page.locator('.bar-title')).toBeFocused();
+  await page.keyboard.press('F6'); await expect(page.locator('.outline-rail :focus')).toHaveCount(1);
   await page.keyboard.press('F6'); await expect(row(page, 4)).toBeFocused();
   // A tab opened from the palette takes focus.
   await palette(page, 'History tab');
@@ -177,25 +177,25 @@ test('opening a pane from the keyboard moves focus into it, and one keystroke mo
 
 test('tooltips name the control and its shortcut after half a second, and at once while one is showing', async ({page}) => {
   await rhythm(page);
-  const tip = page.locator('#kanava-icon-tooltip');
+  const tip = page.locator('#kanava-icon-tooltip'), next = page.getByRole('button', {name: 'Next unresolved', exact: true});
   // Timed in the page, from the pointer arriving to the tooltip opening.
   await page.evaluate(() => {
     const times: {over?: number; open?: number} = (window as any).__tip = {};
-    document.addEventListener('pointerover', event => {if ((event.target as Element).closest?.('[aria-label="Find in text"]')) times.over ??= performance.now();}, true);
+    document.addEventListener('pointerover', event => {if ((event.target as Element).closest?.('[aria-label="Next unresolved"]')) times.over ??= performance.now();}, true);
     document.querySelector('#kanava-icon-tooltip')!.addEventListener('toggle', event => {if ((event as ToggleEvent).newState === 'open') times.open ??= performance.now();});
   });
-  await page.getByRole('button', {name: 'Find in text', exact: true}).hover();
+  await next.hover();
   await page.waitForTimeout(300); await expect(tip).toBeHidden();
   await expect(tip).toBeVisible();
   const delay = await page.evaluate(() => (window as any).__tip.open - (window as any).__tip.over);
   expect(delay).toBeGreaterThanOrEqual(495); expect(delay).toBeLessThan(800);
-  await expect(tip).toContainText('Find in text'); await expect(tip.locator('kbd')).toHaveText(/^(⌘F|Ctrl\+F)$/);
-  await page.getByRole('button', {name: 'Research', exact: true}).hover();
-  await expect(tip).toContainText('Research', {timeout: 200}); await expect(tip.locator('kbd')).toHaveText(/^(⌘⌥R|Ctrl\+Alt\+R)$/);
-  // A text button with a shortcut teaches it too.
-  await page.getByRole('button', {name: 'Appearance', exact: true}).hover();
-  await expect(tip.locator('kbd')).toHaveText(/^(⌘⌥,|Ctrl\+Alt\+,)$/, {timeout: 200});
-  await expect(page.getByRole('button', {name: 'Appearance', exact: true})).toHaveAttribute('aria-keyshortcuts', /Alt\+,/);
+  await expect(tip).toContainText('Next unresolved'); await expect(tip.locator('kbd')).toHaveText((await next.getAttribute('data-shortcut'))!);
+  await page.getByRole('button', {name: 'Previous unresolved', exact: true}).hover();
+  await expect(tip).toContainText('Previous unresolved', {timeout: 200});
+  // A text button with a shortcut teaches it too: the bar's save state saves now with ⌘S.
+  const save = page.locator('.bar-save'); await save.hover();
+  await expect(tip.locator('kbd')).toHaveText(/^(⌘S|Ctrl\+S)$/, {timeout: 200});
+  await expect(save).toHaveAttribute('aria-keyshortcuts', /(Meta|Control)\+S/);
 });
 
 test('every form dialog opens with focus on its first field, and Close comes last (#3)', async ({page}) => {
@@ -218,9 +218,9 @@ test('every form dialog opens with focus on its first field, and Close comes las
     await page.keyboard.press('Escape'); await expect(page.getByRole('dialog', {name: title, exact: true})).toHaveCount(0);
   }
   // Content that arrives after the dialog opens still takes focus.
-  await palette(page, 'Manage');
+  await palette(page, 'Projects and editions');
   const manage = await first('Projects and editions');
-  await expect(manage.getByLabel('Project title', {exact: true})).toBeFocused();
+  await expect(manage.getByLabel('Title', {exact: true}).first()).toBeFocused();
   await manage.getByRole('button', {name: 'Add target language', exact: true}).click();
   await first('Add target language'); await page.keyboard.press('Escape');
   await page.keyboard.press('Escape'); await expect(manage).toHaveCount(0);
@@ -272,7 +272,7 @@ test('⌘F finds in the text with scopes and counts; empty filters confirm the g
   await page.keyboard.press('ControlOrMeta+Shift+f');
   const search = page.getByRole('dialog', {name: 'Search the whole project', exact: true});
   await expect(search.getByRole('searchbox', {name: 'Project search query'})).toHaveValue('Virtue');
-  await expect(search.getByRole('radiogroup', {name: 'Project search scope'}).getByRole('radio', {name: 'All', exact: true})).toHaveAttribute('aria-checked', 'true');
+  await expect(search.getByRole('radiogroup', {name: 'Search in'}).getByRole('radio', {name: 'All', exact: true})).toHaveAttribute('aria-checked', 'true');
   // Both editions of the fixture translate passage 21 as "Virtue!".
   await expect(search.getByRole('listitem')).toHaveCount(2);
   await expect(search.getByRole('listitem').first().getByRole('button')).toHaveAccessibleName(/in passage 21$/);

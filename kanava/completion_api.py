@@ -224,6 +224,24 @@ def register_completion_routes(app, services):
     def job_history_page(project_id: str, before: int = 0, limit: int = 30, kind: str | None = None):
         return histories.jobs(project_id, before, limit, kind)
 
+    from . import desk
+
+    @app.get('/api/projects/{project_id}/status')
+    def project_status(project_id: str):
+        return desk.status(services, project_id)
+
+    @app.post('/api/projects/{project_id}/processing/resume')
+    def resume_processing(project_id: str):
+        return desk.resume(services, project_id)
+
+    @app.get('/api/library/desk')
+    def library_desk(ids: str = ''):
+        return desk.desk(services, ids.split(','))
+
+    @app.get('/api/projects/{project_id}/place')
+    def project_place(project_id: str):
+        return desk.place(services, project_id)
+
     @app.get('/api/jobs/{job_id}/summary')
     def job_summary(job_id: str):
         return histories.job(job_id, include_steps=False)

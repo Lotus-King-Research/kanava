@@ -1,3 +1,4 @@
+import {autosave} from './autosave';
 import {api, ApiError, button, clientId, dialog, el, field, input, operation, report} from './client';
 import {readText} from './text';
 import type {Phonetic} from './types';
@@ -43,9 +44,9 @@ class PhoneticSession {
     }
     await new Promise<void>((resolve, reject) => {
       const modal = dialog('Review phonetic recovery', true); let decided = false;
-      modal.append(el('p', 'muted', 'The browser draft belongs to another saved base. Compare both versions before continuing. Closing keeps the recovery journal untouched.'),
+      modal.append(el('p', 'muted', 'The phonetics kept in this browser were started from a different saved version. Compare both before continuing; closing leaves them unchanged.'),
         el('h3', '', 'Current saved phonetics'), el('blockquote', 'phonetics completion-prose', this.text),
-        el('h3', '', 'Retained browser draft'), el('blockquote', 'phonetics completion-prose', local.text),
+        el('h3', '', 'Kept in this browser'), el('blockquote', 'phonetics completion-prose', local.text),
         button('Use recovered content as current-base draft', () => {
           localStorage.setItem(this.key + ':displaced:' + Date.now(), raw);
           this.edit({text: local.text, reason: local.reason}); decided = true; modal.close(); resolve();
@@ -54,7 +55,7 @@ class PhoneticSession {
           localStorage.setItem(this.key + ':displaced:' + Date.now(), raw);
           this.retain(); decided = true; modal.close(); resolve();
         }, 'quiet'));
-      modal.addEventListener('close', () => {if (!decided) reject(new Error('Phonetic recovery remains pending. Its browser journal has not been changed.'));});
+      modal.addEventListener('close', () => {if (!decided) reject(new Error('Your unsaved phonetics are still kept in this browser.'));});
     });
   }
 
@@ -162,16 +163,16 @@ export async function phoneticEditor(root: HTMLElement, libraryId: string, sourc
     await edit.accept();
     await refreshed(); if (root.isConnected) await phoneticEditor(root, libraryId, sourceId, versionId, segment, refreshed);
   }, 'primary'));
-  root.replaceChildren(el('p', 'muted', `KVP revision ${state.current.revision} · ${state.current.origin}. Editing saves a draft; acceptance appends an immutable phonetic correction, never a translation Ready mark.`),
+  root.replaceChildren(el('p', 'muted', `KVP revision ${state.current.revision} · ${state.current.origin}. Edits save as a draft; accepting keeps them as a correction and never marks the translation Ready.`),
     field('Phonetic text', text), field('Reason for phonetic correction', reason), status, actions);
   if (edit.base !== state.current.revision) root.append(el('p', 'finding', 'This draft is based on an earlier phonetic revision. Compare and recover it against the current revision before acceptance.'));
-  root.append(button('Compare retained phonetic drafts', async () => {
+  root.append(button('Compare phonetic drafts', async () => {
     await edit.flush(); const modal = dialog('Phonetic draft recovery', true), list = el('div'), nav = el('div'); modal.append(list, nav);
     const load = async (before = 0) => {
       const current = await api<State>(path + '/editor?' + query + '&before=' + before); list.replaceChildren(); nav.replaceChildren();
       for (const item of current.recoverable) list.append(button(`Draft based on revision ${item.base_revision} · ${item.client_id === clientId ? 'this browser' : 'another browser'}`, async () => {
         const draft = await api<Draft>('/phonetic-drafts/' + item.id), compare = dialog('Review phonetic recovery', true);
-        compare.append(el('h3', '', 'Current saved phonetics'), el('blockquote', 'phonetics', current.current!.output_text), el('h3', '', 'Retained draft'), el('blockquote', 'phonetics', draft.text),
+        compare.append(el('h3', '', 'Current saved phonetics'), el('blockquote', 'phonetics', current.current!.output_text), el('h3', '', 'Kept draft'), el('blockquote', 'phonetics', draft.text),
           button('Recover against this saved revision', async () => {
             const saved = await api<Draft>(path + '/draft/recover', 'POST', {operation_id: operation(), client_id: clientId, text_version_id: versionId, expected_version: edit.version,
               expected_head_revision: current.current!.revision, recovery_draft_id: item.id, expected_recovery_version: item.version});
@@ -186,7 +187,7 @@ export async function phoneticEditor(root: HTMLElement, libraryId: string, sourc
     await edit.flush(); await api(path + '/generate', 'POST', {}); await phoneticEditor(root, libraryId, sourceId, versionId, segment, refreshed);
   }, 'quiet'));
   const renderCandidate = (candidate: State['candidates'][number]) => {
-    const card = el('section', 'completion-card'); card.append(el('p', 'muted', `Engine candidate revision ${candidate.revision} · ${candidate.unresolved_token_ids.length} unresolved tokens`), el('p', 'phonetics', candidate.output_text),
+    const card = el('section', 'completion-card'); card.append(el('p', 'muted', `Engine candidate revision ${candidate.revision} · ${candidate.unresolved_token_ids.length} unresolved words`), el('p', 'phonetics', candidate.output_text),
       button('Compare phonetic candidate', () => {
         const modal = dialog('Review engine phonetic candidate', true), why = input('Explicitly adopt the reviewed engine rendering.');
         modal.append(el('h3', '', 'Current saved phonetics'), el('blockquote', 'phonetics', state.current!.output_text), el('h3', '', 'Engine proposal'), el('blockquote', 'phonetics', candidate.output_text), field('Reason for candidate adoption', why),
@@ -206,13 +207,17 @@ export async function phoneticEditor(root: HTMLElement, libraryId: string, sourc
 
 async function exceptions(sourceId: string, versionId: string) {
   const result = await api<{entries: {entry_id: string; source: string; phonetic: string}[]; version: number}>(`/source-editions/${sourceId}/phonetic-exceptions?text_version_id=${encodeURIComponent(versionId)}`);
-  const modal = dialog('KVP source exceptions', true), list = el('div'), entries = structuredClone(result.entries);
+  const modal = dialog('KVP exceptions', true), list = el('div'), entries = structuredClone(result.entries); let version = result.version;
+  // The list saves itself once every row is complete (H2).
+  const saver = autosave([list], async () => {
+    const saved = await api<{version: number}>(`/source-editions/${sourceId}/phonetic-exceptions`, 'PUT', {operation_id: operation(), text_version_id: versionId, expected_version: version, entries: structuredClone(entries)});
+    version = saved.version;
+  }, {valid: () => entries.every(entry => entry.source.trim() && entry.phonetic.trim()) && new Set(entries.map(entry => entry.source)).size === entries.length, invalid: 'each exception needs its own Tibetan word or phrase and a KVP rendering.', within: modal});
   const render = () => {list.replaceChildren(); for (const [index, entry] of entries.entries()) {
     const row = el('section', 'completion-card'), source = input(entry.source), phonetic = input(entry.phonetic); source.oninput = () => {entry.source = source.value;}; phonetic.oninput = () => {entry.phonetic = phonetic.value;};
-    row.append(field('Exact Tibetan word or phrase', source), field('Preferred KVP rendering', phonetic), button('Remove exception', () => {entries.splice(index, 1); render();}, 'quiet')); list.append(row);
+    row.append(field('Exact Tibetan word or phrase', source), field('Preferred KVP rendering', phonetic), button('Remove exception', () => {entries.splice(index, 1); render(); saver.changed(true);}, 'quiet')); list.append(row);
   }};
-  modal.append(el('p', 'muted', 'These exceptions apply to this source edition. They never change source characters or silently replace saved human phonetics. Generate and review a new engine comparison afterwards.'), list,
-    button('Add phonetic exception', () => {entries.push({entry_id: operation(), source: '', phonetic: ''}); render();}, 'quiet'),
-    button('Save source phonetic exceptions', async () => {await api(`/source-editions/${sourceId}/phonetic-exceptions`, 'PUT', {operation_id: operation(), text_version_id: versionId, expected_version: result.version, entries}); modal.close();}, 'primary'));
+  modal.append(el('p', 'muted', 'These exceptions apply to this Tibetan edition and save as you type. They never change the Tibetan text or replace phonetics you have already corrected. Compare the phonetics again afterwards.'), list,
+    button('Add phonetic exception', () => {entries.push({entry_id: operation(), source: '', phonetic: ''}); render(); list.querySelector<HTMLInputElement>('.completion-card:last-child input')?.focus();}, 'quiet'));
   render();
 }

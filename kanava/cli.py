@@ -59,7 +59,7 @@ class Cli:
         if not executable:
             fail("EXECUTION_FAILED", "Codex CLI is not installed or its executable is unavailable.", 409)
         if not profile.enabled:
-            fail("EXECUTION_DISABLED", "CLI execution is paused in Kanava settings.", 409)
+            fail("EXECUTION_DISABLED", "AI processing is paused in Kanava settings.", 409)
         try:
             version = subprocess.run([executable, "--version"], capture_output=True, text=True, timeout=15, env=self.environment(), check=True)
             login = subprocess.run([executable, "login", "status"], capture_output=True, text=True, timeout=20, env=self.environment())
@@ -95,7 +95,7 @@ class Cli:
         input_upper_bound = len(prompt) + len(schema) + HARNESS_RESERVE_TOKENS
         effective = preflight["effective_context_window"]
         if input_upper_bound + profile.output_reserve_tokens > effective:
-            fail("CONTEXT_TOO_LARGE", "The complete source, policies and response budget exceed the verified CLI context. No source was omitted or compacted.", 409)
+            fail("CONTEXT_TOO_LARGE", "The passage, with its glossary, guidelines and room for the answer, is more than the AI can read at once. Nothing was left out or shortened.", 409)
         return {"schema_version": 1, "method": "UTF-8 byte upper bound plus retained harness reserve",
                 "prompt_bytes": len(prompt), "schema_bytes": len(schema), "harness_reserve_tokens": HARNESS_RESERVE_TOKENS,
                 "input_upper_bound": input_upper_bound, "output_reserve_tokens": profile.output_reserve_tokens,
@@ -285,7 +285,7 @@ class Cli:
                 stdout, stderr = (root / "stdout.jsonl").read_bytes(), (root / "stderr.txt").read_bytes()
                 raw_response = response_path.read_bytes() if response_path.is_file() else None
                 if status == "cancelled":
-                    fail("EXECUTION_CANCELLED", "The CLI request was cancelled.")
+                    fail("EXECUTION_CANCELLED", "The AI request was cancelled.")
                 if error:
                     fail(error["code"], error["message"])
                 if exit_code != 0:

@@ -1,5 +1,5 @@
 import {test,expect,type Page} from '@playwright/test';
-import {chooseProject,showNavigation} from './navigation_helpers';
+import {chooseProject, showRail} from './navigation_helpers';
 const headers={'X-Kanava-Client':'navigation-polish'};
 async function open(page:Page){
   const p=await(await page.request.post('/__test/alignment/project',{headers})).json();
@@ -8,7 +8,7 @@ async function open(page:Page){
 }
 
 test('a delayed Library search cannot replace newer results or expose stale choices',async({page})=>{
-  const p=await open(page);await page.getByRole('button',{name:'Library',exact:true}).click();
+  const p=await open(page);await page.locator('.bar-title').click();
   const modal=page.getByRole('dialog',{name:'Library',exact:true}),search=modal.getByRole('searchbox');
   let entered!:()=>void,release!:()=>void;const sent=new Promise<void>(r=>entered=r),held=new Promise<void>(r=>release=r);
   await page.route('**/api/library?*',async route=>{
@@ -28,7 +28,7 @@ test('Library pages every text and a keyboard choice opens its exact project',as
     const response=await page.request.post('/api/projects',{headers:{...headers,'X-Operation-Id':crypto.randomUUID()},data:{title:prefix+' '+String(index).padStart(2,'0'),text:'བོད།'}});
     expect(response.ok()).toBeTruthy();
   }
-  await page.getByRole('button',{name:'Library',exact:true}).click();
+  await page.locator('.bar-title').click();
   const modal=page.getByRole('dialog',{name:'Library',exact:true}),search=modal.getByRole('searchbox');
   await search.fill(prefix);await expect(modal.locator('.library-text')).toHaveCount(40);
   await modal.getByRole('button',{name:'More texts',exact:true}).click();await expect(modal.locator('.library-text')).toHaveCount(45);
@@ -49,21 +49,22 @@ test('keyboard formatting uses the selected pair and preserves its exact Unicode
   await expect(page.getByRole('toolbar',{name:'Formatting',exact:true})).toBeVisible();
   await target.press('ControlOrMeta+i');
   await expect(target.locator('em,i')).toHaveText('Tibetan');await expect(page.locator('[data-segment="1"] .target-text em')).toHaveCount(0);
-  await page.getByRole('button',{name:'Undo',exact:true}).click();await expect(target.locator('em,i')).toHaveCount(0);
+  await target.press('ControlOrMeta+z');await expect(target.locator('em,i')).toHaveCount(0);
   await expect(target).toHaveText('A😀 Tibetan text.');
 });
 
-test('the navigator cannot open an old viewport while a reader transition saves pending text',async({page})=>{
+test('switching to Read waits for pending text to save, then shows the Reader with its layout control',async({page})=>{
   const p=await open(page);const target=page.getByRole('textbox',{name:'Translation passage 1',exact:true});
   let entered!:()=>void,release!:()=>void;const sent=new Promise<void>(r=>entered=r),held=new Promise<void>(r=>release=r);
   await page.route('**/segments/1/draft',async route=>{const response=await route.fetch();entered();await held;await route.fulfill({response});});
   await target.fill('Retain this pending transition.');
-  await page.getByRole('button',{name:'Reader',exact:true}).click();await sent;
-  await expect(page.getByRole('button',{name:'Navigate passages',exact:true})).toBeDisabled();
-  release();await expect(page.locator('.continuous-reader')).toBeVisible();await showNavigation(page);
-  await expect(page.getByLabel('Reading layout',{exact:true})).toBeVisible();await page.keyboard.press('Escape');
+  await page.getByRole('button',{name:'Read',exact:true}).click();await sent;
+  // Nothing switches while the text is still saving.
+  await expect(page.getByRole('button',{name:'Read',exact:true})).not.toHaveAttribute('aria-current','page');await expect(page.locator('.continuous-editor')).toBeVisible();
+  release();await expect(page.locator('.continuous-reader')).toBeVisible();const rail=await showRail(page);
+  await expect(rail.getByLabel('Reading layout',{exact:true})).toBeVisible();
   expect(await page.locator('#app').getAttribute('data-project')).toBe(p.project.project_id);
-  await page.getByRole('button',{name:'Editor',exact:true}).click();await expect(target).toHaveText('Retain this pending transition.');
+  await page.getByRole('button',{name:'Translate',exact:true}).click();await expect(target).toHaveText('Retain this pending transition.');
 });
 
 test('menu reversals and reduced motion leave a single truthful application menu',async({page})=>{

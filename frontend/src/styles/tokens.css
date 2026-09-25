@@ -81,8 +81,17 @@
     --measure-field: 16rem;
     --measure-prose: 72ch;
 
-    /* Fixed geometry that script also relies on: glossary_table.ts virtualises rows of this height. */
+    /* Fixed geometry that script also relies on: glossary_table.ts virtualises rows of this height,
+       and pane_layout.ts gives the outline rail its column only where the text keeps its measure beside it. */
     --grid-row-height: 116px;
+    --rail-width: 160px;
+    /* The Reader's rhythm (stage 5), from the same sliders: a passage's parts sit close (12 px),
+       passages, stanzas and lists stand apart (40 px), and the lines of a stanza sit between the
+       two, closer still when each line is a single part (24 px, or 8 px). */
+    --reader-inner: round(var(--pair-spacing), 4px);
+    --reader-apart: round(var(--segment-spacing) * var(--paragraph-rhythm) * 5, 4px);
+    --reader-line: round(max(var(--pair-spacing) * 2, var(--segment-spacing) * var(--verse-rhythm) * 4), 4px);
+    --reader-line-single: round(var(--segment-spacing) * var(--verse-rhythm), 4px);
 
     /* Shape: 4 px for controls and 8 px for containers at the default corner radius. */
     --radius-control: var(--radius);

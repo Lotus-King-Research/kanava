@@ -224,7 +224,7 @@ class Realignment:
             draft = None
             if request.decision == 'accept':
                 if not self._matches(db, item):
-                    fail('PROPOSAL_STALE', 'The text, word grouping or policy changed. Generate a new mapping for the current passage.', 409)
+                    fail('PROPOSAL_STALE', 'The text, word grouping or glossary changed. Ask for new suggested links for this passage.', 409)
                 edition = self.w.edition(db, item['translation_edition_id'])
                 _, current, head, text = self._base(db, edition, item['segment_id'])
                 result = self.r.document(db, item['result_ref'])

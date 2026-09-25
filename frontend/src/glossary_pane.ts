@@ -30,6 +30,12 @@ export class GlossaryPane {
   async mount() {
     this.root.classList.add('glossary-pane');
     this.root.addEventListener('glossary:help',()=>void this.toggleHelp());
+    // The collections stay current on their own (C5): coming back to this window after it was hidden reads them
+    // again, unless you are working in the pane: a quick entry under way, or the entry editor, which keeps its own draft.
+    const returned=()=>{if(!this.root.isConnected){document.removeEventListener('visibilitychange',returned);return;}
+      if(document.visibilityState!=='visible'||this.legacyPane||this.legacyFlight||this.root.closest('[hidden]')||this.root.contains(document.activeElement)||this.quickBusy||localStorage.getItem(this.quickKey))return;
+      void this.refresh().catch(()=>{});};
+    document.addEventListener('visibilitychange',returned);
     this.data=await api<Overview>(`${this.endpoint}?edition_id=${this.edition.translation_edition_id}`);
     if(!this.root.isConnected)return;
     this.collection=this.data.selected_id??this.data.collections.find(c=>c.editable&&c.active)?.id??'';
@@ -132,7 +138,7 @@ export class GlossaryPane {
   private searchSection(){
     const section=this.section('Find a word'),row=el('div','glossary-search-row');
     const query=input(this.query,'Tibetan, English, or a note…');query.type='search';query.setAttribute('aria-label','Search glossary words');
-    const scope=select([{value:'current',label:'This collection'},{value:'all',label:'All collections'}],this.across?'all':'current');scope.setAttribute('aria-label','Glossary search scope');
+    const scope=select([{value:'current',label:'This collection'},{value:'all',label:'All collections'}],this.across?'all':'current');scope.setAttribute('aria-label','Search in');
     const update=()=>{this.query=query.value;this.across=scope.value==='all';clearTimeout(this.timer);this.ticket++;this.results.inert=true;this.timer=window.setTimeout(()=>void this.search().catch(report),180);};
     query.oninput=update;scope.onchange=update;query.onkeydown=event=>{if(event.key==='Enter'&&!event.isComposing){clearTimeout(this.timer);void this.search().catch(report);}};
     row.append(query,scope);this.results=el('div','glossary-results');this.resultStatus=el('p','muted glossary-search-status');this.resultStatus.role='status';section.append(row,this.resultStatus,this.results);this.content.append(section);
@@ -178,7 +184,6 @@ export class GlossaryPane {
       iconButton('copy','Duplicate glossary collection',()=>this.create(true)),
       iconButton('download','Export glossary CSV',()=>this.export()),
       iconButton('upload','Import glossary collection',async()=>{const pane=await this.ensureLegacy();await pane.openImport();}),
-      iconButton('refresh','Refresh glossary collections',()=>this.refresh()),
     ]);
     const history=this.section('History and recovery',[
       iconButton('history','Glossary revision history',async()=>{const pane=await this.ensureLegacy();await pane.openHistory(this.collection);}),

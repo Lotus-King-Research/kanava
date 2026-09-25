@@ -8,7 +8,7 @@ worker.onmessage = event => {
   const {id, value, error} = event.data, item = waiting.get(id); if (!item) return; waiting.delete(id);
   if (error) item.reject(error.code ? new ApiError(error.code, error.message, error.status, error.diagnostics) : new Error(error.message)); else item.resolve(value);
 };
-worker.onerror = event => {for (const item of waiting.values()) item.reject(new Error(event.message || 'Policy recovery worker failed.')); waiting.clear();};
+worker.onerror = event => {for (const item of waiting.values()) item.reject(new Error(event.message || 'Recovering unsaved glossary changes failed.')); waiting.clear();};
 export function policyBackground<T>(command: string, key: string, data: Record<string, unknown> = {}): Promise<T> {
   return new Promise((resolve, reject) => {const id = ++next; waiting.set(id, {resolve, reject}); worker.postMessage({id, command, key, ...data});});
 }

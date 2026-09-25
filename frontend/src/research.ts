@@ -66,7 +66,7 @@ export class ResearchPane {
   }
   private result(container: HTMLElement, detail: ResearchDetail, origin: Origin, reload: () => Promise<void>) {
     const response = detail.result.response;
-    container.append(el('p', 'eyebrow', response ? 'AI EXPLANATION · RETAINED CONTEXT' : 'LOCAL EXAMPLES · RETAINED SOURCES'), el('blockquote', detail.selection.side === 'source' ? 'tibetan' : '', detail.selection.selected_text));
+    container.append(el('p', 'eyebrow', response ? 'AI EXPLANATION · CONTEXT' : 'EXAMPLES FROM YOUR LIBRARY'), el('blockquote', detail.selection.side === 'source' ? 'tibetan' : '', detail.selection.selected_text));
     if (response) {
       container.append(el('h3', '', response.title));
       for (const section of response.sections) {
@@ -82,7 +82,7 @@ export class ResearchPane {
       container.append(card);
     }
     container.append(button('Pin as research note', async () => { await api(`/research/${detail.result.research_result_id}/pin`, 'POST'); notify('Research note saved on its original passage.'); }, 'quiet'));
-    const references = el('details', 'research-references'); references.append(el('summary', '', `Retained references · ${detail.references.length}`));
+    const references = el('details', 'research-references'); references.append(el('summary', '', `References · ${detail.references.length}`));
     if (!detail.references.length) references.append(el('p', 'muted', 'No matching local references were supplied.'));
     for (const ref of detail.references) {
       references.append(el('h4', '', `${ref.reference_id} · ${ref.kind.replaceAll('_', ' ')}`));
@@ -90,13 +90,13 @@ export class ResearchPane {
       else if (ref.kind === 'source_corpus') references.append(this.corpusCard(ref.content as CorpusEntry, origin));
       else if (ref.kind === 'dictionary_entry') references.append(dictionaryEntry(ref.content as DictionaryEntry));
       else references.append(el('p', 'research-prose', (ref.content as {body: string}).body));
-      const artifact = el('a', 'quiet', 'Retained source'); artifact.href = '/api/artifacts/' + ref.record_ref; artifact.download = ''; references.append(artifact);
+      const artifact = el('a', 'quiet', 'Source'); artifact.href = '/api/artifacts/' + ref.record_ref; artifact.download = ''; references.append(artifact);
     }
     container.append(references);
     if (!response) container.append(el('p', 'muted', `${detail.retrieval.corpus_matches} source occurrences · ${detail.retrieval.memory_matches} translation versions. No external corpus is connected.`));
   }
   private search(container: HTMLElement, origin: Origin, memory: boolean) {
-    const query = input(origin.selectedText, 'Search retained text'); query.setAttribute('aria-label', memory ? 'Search translation memory' : 'Search source corpus');
+    const query = input(origin.selectedText, 'Search your texts'); query.setAttribute('aria-label', memory ? 'Search translation memory' : 'Search source corpus');
     const match = select([{label: 'Literal match', value: 'literal'}, {label: 'Approximate match', value: 'approximate'}], 'literal');
     const language = input(origin.language); const edition = select([{label: 'All editions', value: ''}, {label: 'Current edition', value: origin.editionId}], '');
     const results = el('div', 'reference-results'); let serial = 0;
@@ -105,7 +105,7 @@ export class ResearchPane {
       if (memory) { params.set('approximate', String(match.value === 'approximate')); if (language.value.trim()) params.set('language', language.value.trim()); if (edition.value) params.set('edition_id', edition.value); }
       const data = await api<{entries: (MemoryEntry | CorpusEntry)[]; matched: number; next_offset: number | null; candidate_limit_reached?: boolean}>(`/${memory ? 'memory' : 'corpus'}?${params}`);
       if (sequence !== serial) return;
-      results.replaceChildren(el('p', 'muted', data.matched ? `${data.matched} ${memory ? 'translation versions' : 'source occurrences'}` : 'No matching retained text.'));
+      results.replaceChildren(el('p', 'muted', data.matched ? `${data.matched} ${memory ? 'translation versions' : 'source occurrences'}` : 'Nothing in your texts matches.'));
       if (data.candidate_limit_reached) results.append(el('p', 'finding', 'Showing matches from the first 1,000 candidates. Narrow the query or choose an edition.'));
       for (const entry of data.entries) results.append(memory ? this.memoryCard(entry as MemoryEntry, origin) : this.corpusCard(entry as CorpusEntry, origin));
       const pages = el('div', 'panel-actions'); if (offset) pages.append(button('Previous', () => run(Math.max(0, offset - 30)), 'quiet')); if (data.next_offset !== null) pages.append(button('More results', () => run(data.next_offset!), 'quiet')); results.append(pages);

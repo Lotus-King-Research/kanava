@@ -1,24 +1,42 @@
 import {expect,type Page} from '@playwright/test';
 
+/** The text is on screen: the editor or the Reader has mounted its passages, or source editing is open. */
+export async function textReady(page:Page,timeout=15000) {
+  await expect.poll(async()=>await page.locator('.source-edit-workspace').isVisible()||await page.locator('.text-scroll[data-mounted="true"]').count()>0,{timeout}).toBe(true);
+}
 export async function chooseProject(page:Page,name:string|RegExp,timeout=5000) {
-  const search=page.getByRole('searchbox',{name:'Search projects',exact:true});
-  if(!await search.isVisible())await page.getByRole('button',{name:'Library',exact:true}).click();
+  const search=page.getByRole('searchbox',{name:'Search texts',exact:true});
+  // The bar's title opens the Library; on the Library screen its search is already there. Whichever shows first decides.
+  const title=page.locator('.bar-title');await expect(search.or(title).first()).toBeVisible();
+  if(!await search.isVisible())await title.click();
   await expect(search).toBeVisible();
   const query=typeof name==='string'?name:name.source.replace(/\\(.)/g,'$1').replace(/^\^|\$$/g,'');
   await search.fill(query);
-  const choice=page.locator('.library-browser').getByRole('button',{name,exact:typeof name==='string'});
+  const choice=page.locator('.library-texts').getByRole('button',{name,exact:typeof name==='string'});
   await expect(choice).toBeVisible();await expect(page.locator('.library-browser[aria-busy="true"]')).toHaveCount(0);
   const id=await choice.getAttribute('data-project');await choice.click();
   await expect(page.locator('#app')).toHaveAttribute('data-project',id!);
   await expect(page.locator('.library-dialog')).toHaveCount(0,{timeout});
-  await expect.poll(async()=>await page.locator('.source-edit-workspace').isVisible()||await page.getByRole('button',{name:'Navigate passages',exact:true}).isEnabled()).toBe(true);
+  await textReady(page);
 }
-export async function showNavigation(page:Page) {
-  const toggle=page.getByRole('button',{name:'Navigate passages',exact:true});
-  if(await page.locator('.source-edit-workspace').isVisible())return;
-  await expect(toggle).toBeVisible();await expect(toggle).toBeEnabled();
-  if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
-  await expect(page.getByRole('dialog',{name:'Passage navigation',exact:true})).toBeVisible();
+/** Goes to a passage as a translator does, with ⌘P and its number; source editing keeps its own go-to field. */
+export async function goToPassage(page:Page,id:number) {
+  // After a reload the text must be there before ⌘P can offer its passages.
+  await textReady(page);
+  if(await page.locator('.source-edit-workspace').isVisible()){await page.getByLabel('Go to passage',{exact:true}).fill(String(id));await page.getByRole('button',{name:'Go',exact:true}).click();return;}
+  await page.keyboard.press('ControlOrMeta+p');
+  const field=page.getByRole('combobox',{name:'Go to',exact:true});await expect(field).toBeFocused();
+  await field.fill(String(id));await expect(page.getByRole('option',{name:new RegExp(`^Passage ${id}\\b`)})).toBeVisible();
+  await field.press('Enter');await expect(field).toHaveCount(0);
+  await expect(page.locator(`.text-scroll [data-segment="${id}"]`).first()).toBeVisible();
+}
+/** The outline rail, open: a column where there is room, otherwise the strip opened over the text. */
+export async function showRail(page:Page) {
+  const rail=page.getByRole('complementary',{name:'Outline',exact:true});await expect(rail).toBeVisible();
+  const toggle=rail.getByRole('button',{name:'Contents',exact:true});
+  if(await toggle.isVisible()&&await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
+  await expect(rail.locator('.rail-legend')).toBeVisible();
+  return rail;
 }
 export async function menuCommand(page:Page,name:string) {
   const toggle=page.getByRole('button',{name:'Application menu',exact:true});

@@ -126,7 +126,7 @@ class SourceEditing:
 
     def _editable(self, db, draft, revision, expected):
         if draft.state != 'editing' or revision != expected:
-            fail('DRAFT_CONFLICT', 'This source draft changed in another window. Its saved history is retained.', 409)
+            fail('DRAFT_CONFLICT', 'This Tibetan draft changed in another window. Its saved history is kept.', 409)
         source_id = draft.working_source_edition_id or draft.parent_source_edition_id
         source, _ = self.r.entity(db, source_id, SourceEdition, 'source_edition')
         if source.active_text_version_id != draft.base_text_version_id:
@@ -157,7 +157,7 @@ class SourceEditing:
         # Deleting a passage is explicit draft content; any remaining separators stay in the source partition.
         pieces = [p for p in pieces if p['text'] and not is_separator(p['text'])]
         if not pieces:
-            fail('SOURCE_EMPTY', 'The source needs non-separator content before checkpointing.')
+            fail('SOURCE_EMPTY', 'The Tibetan text is empty; add text before finishing.')
         proposals = [SegmentProposal(text=p['text'], type=p['type'], formatting=p['formatting'], list_item_id=p['list_item_id'],
                                      boundary_uncertain=False, boundary_reason=None) for p in pieces]
         candidate = version.model_copy(update={'source_text': result, 'source_sha256': digest(result)})
@@ -212,7 +212,7 @@ class SourceEditing:
             draft, revision = self._get(db, draft_id)
             self._editable(db, draft, revision, request.expected_revision)
             if not draft.working_source_edition_id or not (draft.passages or draft.join_after) or not draft.reason.strip():
-                fail('SCHEMA_INVALID', 'Make a source correction and give its editorial reason before finishing.')
+                fail('SCHEMA_INVALID', 'Correct the Tibetan and say why before finishing.')
             text, proposals, pieces, _, _, base = self._compose(db, draft)
             version, imported = self.projects._source(db, pasted(text, 'source_edit'), draft.base_text_version_id, draft.reason)
             source, source_revision = self.r.entity(db, draft.working_source_edition_id, SourceEdition, 'source_edition')
