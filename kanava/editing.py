@@ -35,7 +35,7 @@ from .integrity import (
     validate_tokens,
 )
 from .policies import Policies
-from .storage import identity, now
+from .storage import AUDIT_ACTOR, identity, now
 from .translation import Translations
 
 REVIEW_RUBRIC = {
@@ -91,14 +91,17 @@ class Editor:
                 diagnostics = exc.diagnostics or [Diagnostic(code=exc.code, path="alignment", message=str(exc))]
         else:
             diagnostics = [Diagnostic(code="ALIGNMENT_INCOMPLETE", path="alignment", message="Text is saved; alignment needs review.")]
-        if request.origin != "human" and request.provenance_ref is None:
+        origin = "agent" if AUDIT_ACTOR.get() == "agent" and request.origin == "human" else request.origin
+        if origin not in {"human", "agent"} and request.provenance_ref is None:
             fail("ARTIFACT_MISSING", "Suggestion and memory edits need their retained origin.")
         if request.provenance_ref:
             self.r.content(db, request.provenance_ref)
         previous_row = db.execute('SELECT record_id FROM drafts WHERE edition_id=? AND segment_id=?', (edition_id, segment_id)).fetchone()
-        provenance = ({'schema_version': 1, 'kind': 'human_draft_edit'} if request.origin == 'human'
-                      else self.r.document(db, request.provenance_ref))
-        provenance_ref = self.r.artifact(db, {**provenance, 'actor': 'translator-ai' if request.origin == 'ai_annotation' else 'local-user', 'action': request.action,
+        if origin == 'human' or origin == 'agent' and request.provenance_ref is None:
+            provenance = {'schema_version': 1, 'kind': origin + '_draft_edit'}
+        else:
+            provenance = self.r.document(db, request.provenance_ref)
+        provenance_ref = self.r.artifact(db, {**provenance, 'actor': 'agent' if AUDIT_ACTOR.get() == 'agent' else 'translator-ai' if request.origin == 'ai_annotation' else 'local-user', 'action': request.action,
             'operation_id': request.operation_id, 'client_id': request.client_id,
             'input_provenance_ref': request.provenance_ref,
             'previous_draft_ref': self.r.reference(db, previous_row[0]) if previous_row else None,
@@ -106,7 +109,7 @@ class Editor:
         draft = Draft(project_id=edition.project_id, translation_edition_id=edition_id, text_version_id=edition.text_version_id,
                       segment_id=segment_id, client_id=request.client_id, sequence=sequence + 1, base_revision=revision,
                       text=text, text_sha256=digest(text), source_token_snapshot_id=snapshot_id, alignment=request.alignment,
-                      alignment_valid=valid, diagnostics=diagnostics, marks=request.marks, origin=request.origin,
+                      alignment_valid=valid, diagnostics=diagnostics, marks=request.marks, origin=origin,
                       provenance_ref=provenance_ref, updated_at=now())
         self._write_draft(db, draft)
         changed = not head or text != head["target_text"] or request.alignment != self._head_alignment(head) or snapshot_id != head["source_token_snapshot_id"] or [m.model_dump() for m in request.marks] != self._retained_marks(db, head)
@@ -286,7 +289,7 @@ class Editor:
             else:
                 self.r.load(db, origin.get("pair_revision_id", ""), PairRevision, "pair_revision")
         policy_ref = self.p.pin(db, edition)
-        change = ChangeRecord(change_id=identity("change_"), idempotency_key=request.operation_id, actor="local-user",
+        change = ChangeRecord(change_id=identity("change_"), idempotency_key=request.operation_id, actor="agent" if AUDIT_ACTOR.get() == "agent" else "local-user",
                               kind=draft.origin, before_ref=self.r.reference(db, head["pair_revision_id"]) if head else None,
                               after_ref=candidate_ref, lineage_ref=draft.provenance_ref,
                               expected_parent_revision=request.expected_parent_revision,
@@ -402,7 +405,7 @@ class Editor:
                         new_text = new_text[:proposal.start] + proposal.new_text + new_text[proposal.end:]
                     provenance = self.r.artifact(db, {"schema_version": 1, "kind": "suggestion_acceptance",
                                                      "proposal_ids": request.proposal_ids, "operation_id": request.operation_id,
-                                                     "actor": "local-user", "before": text, "after": new_text})
+                                                     "actor": "agent" if AUDIT_ACTOR.get() == "agent" else "local-user", "before": text, "after": new_text})
                     # Exact full-passage suggestions may carry a complete mapping; partial edits require realignment.
                     full = len(proposals) == 1 and first.start == 0 and first.end == len(text)
                     alignment = first.proposed_alignment if full else None
@@ -525,6 +528,9 @@ class Editor:
         return reviews
 
     def ready(self, edition_id: str, segment_id: int, request: ReadyInput, operation_id: str):
+        # Ready is an explicit human review contract, including direct service callers.
+        if request.ready and AUDIT_ACTOR.get() == "agent":
+            fail("HUMAN_REVIEW_REQUIRED", "An agent cannot grant human Ready approval.", 403)
         payload = {"edition_id": edition_id, "segment_id": segment_id, "request": request.model_dump()}
         with self.r.transaction() as db:
             previous = self.r.operation(db, operation_id, payload)
@@ -550,6 +556,7 @@ class Editor:
                 fail("REVIEW_ACKNOWLEDGEMENT_REQUIRED", "Review the outstanding findings and acknowledge them when marking Ready.", 409)
             policy_ref = self.p.pin(db, edition)
             event_id = self.w.audit(db, edition_id, "ready.changed", {"segment_id": segment_id, "revision": request.revision,
+                                       "actor": "agent" if AUDIT_ACTOR.get() == "agent" else "local-user",
                                        "pair_revision_ref": self.r.reference(db, head["pair_revision_id"]),
                                        "text_version_id": edition.text_version_id, "policy_snapshot_ref": policy_ref,
                                        "ready": request.ready, "acknowledge_findings": request.acknowledge_findings})

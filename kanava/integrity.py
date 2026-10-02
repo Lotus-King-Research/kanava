@@ -162,12 +162,16 @@ def validate_tokens(text: str, tokens: list[Token], profile: CharacterProfile) -
 
 def tokens_from_chunks(text: str, chunks: list[str], profile: CharacterProfile) -> list[Token]:
     tokens, cursor = [], 0
-    for chunk in chunks:
+    for index, chunk in enumerate(chunks, 1):
         if not chunk:
             fail("TOKEN_SNAPSHOT_INVALID", "Empty proposed token.")
         start = text.find(chunk, cursor)
         if start < 0 or any(c not in WHITESPACE for c in text[cursor:start]):
-            fail("TOKEN_SNAPSHOT_INVALID", "Proposed tokens changed or omitted non-whitespace source.")
+            fail("TOKEN_SNAPSHOT_INVALID",
+                 f"Proposed token {index} starts {json.dumps(chunk[:64], ensure_ascii=True)} and changed or omitted "
+                 f"non-whitespace source at scalar {cursor}. Exact next source (up to 64 scalars): "
+                 f"{json.dumps(text[cursor:cursor + 64], ensure_ascii=True)}. "
+                 "Copy exact source chunks; omit whitespace-only chunks because the application restores them.")
         if start > cursor:
             tokens.append(Token(token_id=len(tokens) + 1, start=cursor, end=start,
                                 text=text[cursor:start], kind="whitespace"))
@@ -243,7 +247,14 @@ def validate_alignment(source: list[Token], target: list[Token], groups: list[Al
         elif group.transliteration_profile_ref is not None or group.transliteration_tag is not None:
             valid = False
         if not valid:
-            ds.append(Diagnostic(code="ALIGNMENT_KIND_INVALID", path=path, message="The declared relationship has invalid token kinds, sides, or metadata."))
+            message = "The declared relationship has invalid token kinds, sides, or metadata."
+            if group.kind == "target_grammar":
+                message = ("target_grammar requires target-only lexical ownership: empty source_token_ids, "
+                           "nonempty target tokens/spans, an explicit reason, and no transliteration metadata.")
+            elif group.kind == "source_implicit":
+                message = ("source_implicit requires source-only lexical ownership: nonempty source_token_ids, "
+                           "empty target tokens/spans, an explicit reason, and no transliteration metadata.")
+            ds.append(Diagnostic(code="ALIGNMENT_KIND_INVALID", path=path, message=message))
         if group.kind in ("target_grammar", "source_implicit") and valid:
             ds.append(Diagnostic(code=group.kind.upper() + "_REVIEW", path=path, message=group.reason or "", severity="notice"))
     for side, used, token_map in (("source", used_source, source_map), ("target", used_target, target_map)):

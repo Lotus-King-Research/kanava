@@ -79,8 +79,10 @@ class Phonetics:
         data, _ = self.r.setting(db, version_id, f'phonetic:{segment_id}', None)
         return self.r.load(db, data['record_id'], PhoneticRevision, 'phonetic_revision') if data else None
 
-    def generate(self, source_id: str, segment_id: int) -> PhoneticRevision:
+    def generate(self, source_id: str, segment_id: int, *, guard=None) -> PhoneticRevision:
         with self.r.transaction() as db:
+            if guard:
+                guard(db)
             source, _ = self.r.entity(db, source_id, SourceEdition, 'source_edition')
             segment = self.w.segment(db, source.active_text_version_id, segment_id)
             snapshot = self.w.latest_source_snapshot(db, segment.text_version_id, segment_id)

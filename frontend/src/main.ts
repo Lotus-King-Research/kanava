@@ -1732,7 +1732,10 @@ class Workbench {
           const source = await api<SourceVersion>(`/sources/${textVersionId}`);
           if (source.segment_count && this.edition?.translation_edition_id === eid && this.viewport === reader) await this.loadRows();
         }
-        if (this.view === 'editor' && (changed || processing.state === 'running')) await reader.refreshMounted();
+        if (changed || processing.state === 'running' || reader.pendingRefresh) {
+          if (this.view === 'reader') reader.preserveLayout();
+          await reader.refreshMounted();
+        }
         if (changed) {this.scheduleRailRefresh(); this.scheduleFilterRefresh();}
       }
     } finally { this.polling = false; }

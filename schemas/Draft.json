@@ -263,6 +263,7 @@
     "origin": {
       "enum": [
         "human",
+        "agent",
         "accepted_suggestion",
         "memory_reuse",
         "ai_annotation"

@@ -35,6 +35,8 @@ class TranslationVersions:
         origin = value.get('origin')
         if value.get('proposal_id') and value.get('request_id'):
             return 'translator'
+        if origin == 'agent':
+            return 'agent'
         if origin in {'ai', 'ai_annotation'}:
             return 'translator'
         ref = value.get('provenance_ref')
@@ -74,8 +76,12 @@ class TranslationVersions:
             author = self.provenance_author(db, value) if changed else previous['author']
             kind, origin = row['kind'], value.get('origin', '')
             saved_by = 'translator' if origin == 'ai' or kind == 'draft' and origin == 'ai_annotation' else 'reviewer'
-            if origin not in {'ai', 'ai_annotation', 'human', 'accepted_suggestion', 'memory_reuse'}:
+            if origin not in {'ai', 'ai_annotation', 'human', 'agent', 'accepted_suggestion', 'memory_reuse'}:
                 saved_by = 'unknown'
+            actor_ref = value.get('change_record_ref') or value.get('provenance_ref')
+            agent_saved = origin == 'agent' or actor_ref and self.r.document(db, actor_ref).get('actor') == 'agent'
+            if agent_saved:
+                saved_by = 'agent'
             activity = 'AI translation' if origin == 'ai' else 'Accepted revision' if kind == 'pair_revision' else 'Saved draft'
             if kind == 'draft' and value.get('provenance_ref'):
                 provenance = self.r.document(db, value['provenance_ref'])
@@ -83,7 +89,7 @@ class TranslationVersions:
                 activity = {'ai_annotation': 'AI annotation', 'accepted_suggestion': 'Applied suggestion',
                             'memory_reuse': 'Reused translation'}.get(origin, activity)
             if kind == 'draft' and not changed and previous['activity'] == 'Accepted revision':
-                saved_by, activity = 'reviewer', 'Accepted checkpoint'
+                saved_by, activity = 'agent' if agent_saved else 'reviewer', 'Accepted checkpoint'
             ordinal = previous['ordinal'] + 1 if previous else 1
             latest[key] = {'ordinal': ordinal, 'text_sha256': text_hash, 'author': author, 'activity': activity}
             db.execute('INSERT INTO memory_versions VALUES(?,?,?,?,?,?,?,?,?,?,?)',
@@ -104,11 +110,14 @@ class TranslationVersions:
                 row['edition_id'], row['segment_id'], row['version_id'], row['text_sha256']):
             fail('HASH_MISMATCH', 'The history index differs from its retained translation.', 500)
         pair = 'target_text' in value
+        actor_ref = value.get('change_record_ref') or value.get('provenance_ref')
+        # Older rebuildable index rows may predate agent attribution support.
+        saved_by = 'agent' if value.get('origin') == 'agent' or actor_ref and self.r.document(db, actor_ref).get('actor') == 'agent' else row['saved_by']
         return {'record_id': row['record_id'], 'cursor': row['cursor'], 'version': row['ordinal'],
                 'kind': 'accepted' if pair else 'draft', 'text': text, 'text_sha256': digest(text),
                 'record_sha256': self.r.reference(db, row['record_id']),
                 'timestamp': value['created_at'] if pair else value['updated_at'],
-                'author': row['author'], 'saved_by': row['saved_by'], 'activity': row['activity'],
+                'author': row['author'], 'saved_by': saved_by, 'activity': row['activity'],
                 'text_changed': bool(row['text_changed']), 'current': row['record_id'] == current_id,
                 'accepted_revision': value.get('revision'), 'draft_sequence': value.get('sequence'),
                 'marks': self.s.editor._retained_marks(db, value) if pair else value.get('marks', [])}

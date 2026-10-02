@@ -42,6 +42,13 @@
       "title": "Schema Version",
       "type": "integer"
     },
+    "max_parallel_segments": {
+      "default": 1,
+      "maximum": 16,
+      "minimum": 1,
+      "title": "Max Parallel Segments",
+      "type": "integer"
+    },
     "pipeline_run_id": {
       "maxLength": 160,
       "minLength": 1,

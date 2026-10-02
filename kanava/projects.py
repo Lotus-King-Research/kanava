@@ -73,13 +73,16 @@ class Projects:
         self.r.put_entity(db, edition.translation_edition_id, "translation_edition", edition, 0, project_id)
         return edition
 
-    def _enqueue(self, db, project_id: str, source_edition_id: str, edition_ids: list[str]):
+    def _enqueue(self, db, project_id: str, source_edition_id: str, edition_ids: list[str], *, auto_process: bool = True, max_parallel_segments: int = 1):
         job_id, timestamp = identity("job_"), now()
+        state = "queued" if auto_process else "paused"
         source, _ = self.r.entity(db, source_edition_id, SourceEdition, "source_edition")
         payload = {"schema_version": 1, "source_edition_id": source_edition_id, "text_version_id": source.active_text_version_id, "edition_ids": edition_ids}
+        if max_parallel_segments != 1:
+            payload["max_parallel_segments"] = max_parallel_segments
         db.execute("INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?,?,?)",
-                   (job_id, project_id, identity("run_"), "pipeline", json_bytes(payload).decode(), "queued", None, None, timestamp, timestamp))
-        self.w.audit(db, project_id, "pipeline.queued", {"job_id": job_id, **payload})
+                   (job_id, project_id, identity("run_"), "pipeline", json_bytes(payload).decode(), state, None, None, timestamp, timestamp))
+        self.w.audit(db, project_id, "pipeline.queued" if auto_process else "pipeline.paused", {"job_id": job_id, **payload})
         return job_id
 
     def create(self, request: ProjectCreate, operation_id: str, imported: Imported | None = None) -> dict:
@@ -110,7 +113,8 @@ class Projects:
                         for name, purpose in [("Word translation", "close"), ("Readable translation", "readable")]]
             result = {"project": project.model_dump(), "source_edition": source.model_dump(),
                       "editions": [e.model_dump() for e in editions],
-                      "job_id": self._enqueue(db, project_id, source_id, [e.translation_edition_id for e in editions])}
+                      "job_id": self._enqueue(db, project_id, source_id, [e.translation_edition_id for e in editions],
+                                              auto_process=request.auto_process, max_parallel_segments=request.max_parallel_segments)}
             self.r.finish_operation(db, operation_id, request, result)
             return result
 

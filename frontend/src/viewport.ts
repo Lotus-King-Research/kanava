@@ -50,6 +50,8 @@ export class TextViewport {
   private canvas = el('div', 'reading-canvas'); private toolbar = el('div', 'reading-toolbar'); private status = el('span', 'reader-position'); private notice = el('span', 'reader-recovery');
   private index: Index = {text_version_id: '', total: 0, items: []}; private indices = new Map<number, number>(); private heights = new Heights([]); private joins: Join[] = [];
   private mounted = new Map<number, HTMLElement>(); private cache = new Map<number, ViewUnit>(); private notes = new Map<number, Note[]>(); private loading = new Set<number>(); private failed = new Set<number>();
+  private deferred = new Set<number>();
+  get pendingRefresh() { return this.deferred.size > 0; }
   private layout: Layout = 'target_source'; private alive = true; private frame = 0; private saving: Promise<void> | null = null; private saveTimer = 0; private version = 0; private dirty = false;
   private position: ReadingPosition | null = null; private retained: ReadingPosition | null = null; private arranging = false; private expectedScroll = 0; private ready = false; private width = 0;
   private observer = new ResizeObserver(() => this.measure()); private surfaceObserver = new ResizeObserver(() => { if (this.width !== this.canvas.clientWidth) { this.width = this.canvas.clientWidth; this.reflow(); } });
@@ -83,7 +85,7 @@ export class TextViewport {
   setLayout(layout: Layout) {
     if (layout === this.layout || !(layout in layouts)) return;
     this.retained = this.capturePosition(); this.layout = layout; this.canvas.dataset.parts = String(this.parts); if (this.position) this.position.layout = this.layout;
-    for (const node of this.mounted.values()) this.observer.unobserve(node); this.mounted.clear(); this.canvas.replaceChildren(); this.reflow(); this.changed();
+    for (const node of this.mounted.values()) this.observer.unobserve(node); this.mounted.clear(); this.deferred.clear(); this.canvas.replaceChildren(); this.reflow(); this.changed();
   }
   get segmentId() { return this.position?.segment_id ?? this.index.items[0]?.segment_id ?? 1; }
   /** Passages per state among those the search matches (the reading index's counts). */
@@ -175,7 +177,7 @@ export class TextViewport {
     const last = Math.min(this.index.items.length - 1, this.heights.at(top + this.scroll.clientHeight * 2)); const wanted = new Set<number>();
     for (let i = first; i <= last; i++) wanted.add(this.index.items[i].segment_id);
     if (this.position) wanted.add(this.position.segment_id);
-    for (const [id, node] of this.mounted) if (!wanted.has(id) && !this.pinned(node)) { this.observer.unobserve(node); node.remove(); this.mounted.delete(id); this.editor?.release(id); if (this.editor) this.cache.delete(id); }
+    for (const [id, node] of this.mounted) if (!wanted.has(id) && !this.pinned(node)) { this.observer.unobserve(node); node.remove(); this.mounted.delete(id); this.deferred.delete(id); this.editor?.release(id); if (this.editor) this.cache.delete(id); }
     const needed: number[] = [];
     for (const id of wanted) {
       if (!this.mounted.has(id)) {
@@ -208,7 +210,12 @@ export class TextViewport {
     const flight = this.fetch(ids); ids.forEach(id => this.flights.set(id, flight));
     try { await Promise.all([...waiting, flight]); } finally { ids.forEach(id => this.flights.delete(id)); }
   }
-  async refreshMounted() { await this.load([...this.mounted.keys()].filter(id => !this.failed.has(id))); }
+  async refreshMounted() {
+    // A changed edition also invalidates visited passages outside the current window.
+    // Refetch them when they return, even if processing has already finished.
+    for (const id of this.cache.keys()) if (!this.mounted.has(id)) { this.cache.delete(id); this.notes.delete(id); }
+    await this.load([...this.mounted.keys()].filter(id => !this.failed.has(id)));
+  }
   mountedIds() { return [...this.mounted.keys()]; }
   neighbour(id: number, direction: number) { return this.index.items[(this.indices.get(id) ?? -1) + direction]?.segment_id; }
   private async fetch(ids: number[]) {
@@ -217,16 +224,32 @@ export class TextViewport {
       const response = await api<{text_version_id: string; units: ViewUnit[]; annotations: Note[]; rows?: Row[]}>(this.endpoint('window'), 'POST', {segment_ids: ids});
       if (!this.alive) return; if (response.text_version_id !== this.index.text_version_id) throw new Error('The source version changed. Reopen this reading view.');
       for (const data of response.units) {
-        if (this.editor && !this.mounted.has(data.segment_id)) continue;
+        if (!this.mounted.has(data.segment_id)) continue;
         data.row = response.rows?.find(row => row.segment.segment_id === data.segment_id);
         this.cache.set(data.segment_id, data); this.notes.set(data.segment_id, response.annotations.filter(note => note.segment_id === data.segment_id));
-        const old = this.mounted.get(data.segment_id); if (old && this.editor && !old.classList.contains('reading-placeholder')) { if (data.row) data.row = this.editor.update(data.row, data); } else if (old) { const node = this.unit(data); node.dataset.segment = String(data.segment_id); node.style.top = old.style.top; old.replaceWith(node); this.observer.unobserve(old); this.mounted.set(data.segment_id, node); this.observer.observe(node); }
+        const old = this.mounted.get(data.segment_id);
+        if (old && !old.classList.contains('reading-placeholder')) {
+          if (this.editor) { if (data.row) data.row = this.editor.update(data.row, data); }
+          else this.updateReadingUnit(old, data);
+        } else if (old) { const node = this.unit(data); node.dataset.segment = String(data.segment_id); node.style.top = old.style.top; old.replaceWith(node); this.observer.unobserve(old); this.mounted.set(data.segment_id, node); this.observer.observe(node); }
       }
       this.measure(); this.renderWindow();
     } catch (error) {
       if (!this.alive) return;
       for (const id of ids) { this.failed.add(id); const node = this.mounted.get(id); if (node && !this.cache.has(id)) { node.replaceChildren(el('p', 'muted', error instanceof Error ? error.message : 'Reading could not load.'), button('Retry passage', () => this.load([id]), 'quiet')); } }
     } finally { ids.forEach(id => this.loading.delete(id)); }
+  }
+  private updateReadingUnit(row: HTMLElement, data: ViewUnit) {
+    const updated = this.unit(data);
+    this.deferred.delete(data.segment_id);
+    row.dataset.kind = updated.dataset.kind; row.dataset.format = updated.dataset.format;
+    // Keep unchanged text nodes and controls: live generation must not detach a selection or focus.
+    [...updated.children].forEach((next, index) => {
+      const previous = row.children[index] as HTMLElement;
+      if (previous.isEqualNode(next)) return;
+      if (this.pinned(previous)) { this.deferred.add(data.segment_id); return; }
+      previous.replaceWith(next);
+    });
   }
   private unit(data: ViewUnit) {
     if (this.editor && data.row) { const row = this.editor.mount(data.row, data); row.classList.add('editing-unit'); for (const side of ['source','target']) { const node = row.querySelector<HTMLElement>(`[data-side="${side}"]`); if (node) node.dataset.readerPart = side; } return row; }

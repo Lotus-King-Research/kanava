@@ -7,6 +7,7 @@ import sqlite3
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TypeVar
@@ -18,6 +19,8 @@ from .integrity import digest, json_bytes
 
 T = TypeVar("T", bound=BaseModel)
 SCHEMA_VERSION = 1
+# HTTP request context is copied into FastAPI worker threads; native workers use system.
+AUDIT_ACTOR = ContextVar[str]("kanava_audit_actor", default="system")
 
 
 def identity(prefix: str = "") -> str:
@@ -209,7 +212,7 @@ class Repository:
 
     def event(self, db: sqlite3.Connection, entity_id: str, kind: str, data: dict) -> str:
         event_id = identity("evt_")
-        data = {"schema_version": 1, **data}
+        data = {"schema_version": 1, "actor": AUDIT_ACTOR.get(), **data}
         ref = self.artifact(db, data)
         db.execute("INSERT INTO events(event_id,entity_id,kind,artifact_ref,created_at) VALUES(?,?,?,?,?)",
                    (event_id, entity_id, kind, ref, now()))

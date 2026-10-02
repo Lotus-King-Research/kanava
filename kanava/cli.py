@@ -26,11 +26,11 @@ _ALLOWED_EVENTS = {"thread.started", "turn.started", "turn.completed", "turn.fai
 # Codex emits these transport notifications as errors even when the same turn eventually succeeds.
 # Keep the allowlist narrow: an arbitrary error or warning is not proof of successful recovery.
 _RECONNECT_NOTICE = re.compile(
-    r"Reconnecting\.\.\. (?:[1-9][0-9]*/[1-9][0-9]* \(stream disconnected before completion: [^\r\n]+\)"
+    r"Reconnecting\.\.\. (?:[1-9][0-9]*/[1-9][0-9]* \((?:stream disconnected before completion: [^\r\n]+|request timed out)\)"
     r"|waiting for network \(Connection failed: error sending request[^\r\n]*\))"
 )
 _TRANSPORT_FALLBACK = re.compile(
-    r"Falling back from WebSockets to HTTPS transport\. stream disconnected before completion: [^\r\n]+"
+    r"Falling back from WebSockets to HTTPS transport\. (?:stream disconnected before completion: [^\r\n]+|request timed out)"
 )
 _ALLOWED_ITEMS = {"agent_message", "reasoning", "todo_list"}
 

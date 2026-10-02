@@ -8,7 +8,7 @@ import type {Mark} from './types';
 interface Version {record_id:string;cursor:number;version:number;kind:'draft'|'accepted';text:string;text_sha256:string;
   timestamp:string;author:string;saved_by:string;activity:string;text_changed:boolean;current:boolean;marks:Mark[]}
 interface Page {items:Version[];total:number;current_id:string|null;edition_name:string;next_before:number|null}
-const role=(value:string)=>value==='translator'?'Translator · AI':value==='reviewer'?'Reviewer · human':'Authorship not recorded';
+const role=(value:string)=>value==='translator'?'Translator · AI':value==='reviewer'?'Reviewer · human':value==='agent'?'Agent · AI':'Authorship not recorded';
 
 /** Read-only history; viewing and copying never touch translation or Ready state. It is a section of the passage inspector's History tab. */
 export class TranslationVersionsPane {

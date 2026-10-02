@@ -10,6 +10,27 @@
       ],
       "title": "Action",
       "type": "string"
+    },
+    "expected_state": {
+      "anyOf": [
+        {
+          "enum": [
+            "queued",
+            "running",
+            "paused",
+            "cancelled",
+            "blocked",
+            "failed",
+            "completed"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Expected State"
     }
   },
   "required": [

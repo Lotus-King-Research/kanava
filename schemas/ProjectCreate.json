@@ -41,6 +41,18 @@
       "pattern": "^[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*$",
       "title": "Target Language",
       "type": "string"
+    },
+    "auto_process": {
+      "default": true,
+      "title": "Auto Process",
+      "type": "boolean"
+    },
+    "max_parallel_segments": {
+      "default": 1,
+      "maximum": 16,
+      "minimum": 1,
+      "title": "Max Parallel Segments",
+      "type": "integer"
     }
   },
   "title": "ProjectCreate",

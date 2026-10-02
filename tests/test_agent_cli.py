@@ -1,0 +1,677 @@
+import json
+from pathlib import Path
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from test_pipeline import FixtureCli
+
+from kanava import agent_cli
+from kanava.api import create_app
+from kanava.imports import pasted
+
+
+@pytest.fixture
+def native_cli(tmp_path, monkeypatch):
+    app = create_app(tmp_path / "library", enable_workers=False)
+    monkeypatch.setattr("kanava.projects.fetch_lotsawa", lambda _url: pasted("བོད་ ཡིག།"))
+    monkeypatch.setattr(agent_cli.httpx, "Client", lambda **kwargs: TestClient(app, base_url=kwargs["base_url"]))
+    policy = tmp_path / "policy.json"
+    policy.write_bytes(json.dumps({"name": "Exact standard", "scope": "global", "entries": [
+        {"entry_id": "term1", "headword": "བོད་", "preferred": "Tibetan", "status": "Established",
+         "grammatical_forms": "Proposal only; not approved", "related_entries": "Preserve the family"}],
+        "guidelines": {"translation": "First line.\r\nSecond line.", "context": "Pinned source revision."}
+    }, ensure_ascii=False).encode())
+    return app.state.services, policy
+
+
+def translate(policy):
+    return ["translate", "--url", "https://www.lotsawahouse.org/bo/example", "--policy", str(policy),
+            "--operation-id", "demonstration"]
+
+
+def test_translate_installs_exact_policy_before_processing_and_retry_does_not_restart(native_cli, capsys):
+    services, path = native_cli
+    assert agent_cli.main(translate(path)) == 0
+    first = json.loads(capsys.readouterr().out)
+    assert first["job_state"] == "queued"
+    assert json.loads(services.pipeline.detail(first["job_id"])["job"]["payload"])["max_parallel_segments"] == 4
+    repo = services.workspace.repo
+    with repo.connection() as db:
+        policy, _ = repo.entity(db, first["policy_id"])
+        assert policy["scope"] == "project" and policy["scope_id"] == first["project_id"]
+        original_entry = json.loads(path.read_text())["entries"][0]
+        assert {key: policy["entries"][0][key] for key in original_entry} == original_entry
+        assert policy["entries"][0]["grammatical_forms"] == "Proposal only; not approved"
+        assert policy["guidelines"]["translation"] == "First line.\r\nSecond line."
+        source = repo.load(db, first["policy_source_id"])
+        assert repo.content(db, source["original_text_ref"]) == path.read_bytes()
+    assert agent_cli.main(translate(path)) == 0
+    second = json.loads(capsys.readouterr().out)
+    assert second == first
+    fixture = FixtureCli(services)
+    services.pipeline.cli = fixture
+    assert services.pipeline.run_next()
+    before = len(fixture.calls)
+    assert agent_cli.main(translate(path)) == 0
+    third = json.loads(capsys.readouterr().out)
+    assert third["job_id"] == first["job_id"] and third["job_state"] == "completed"
+    assert not services.pipeline.run_next() and len(fixture.calls) == before
+    with repo.connection() as db:
+        assert len(repo.entities(db, "project")) == 1
+        assert len(repo.entities(db, "policy")) == 1
+        assert db.execute("SELECT count(*) FROM ready WHERE ready=1").fetchone()[0] == 0
+
+
+
+@pytest.mark.parametrize("concurrent_action,expected_state,exit_code", [("cancel", "cancelled", 1), ("resume", "queued", 0)])
+def test_translate_resume_respects_concurrent_job_control(native_cli, capsys, monkeypatch, concurrent_action, expected_state, exit_code):
+    services, path = native_cli
+    request = agent_cli._request
+    raced_jobs = []
+
+    def race(client, method, route, **kwargs):
+        if method == "POST" and route.endswith("/control") and kwargs.get("json", {}).get("action") == "resume":
+            job_id = route.split("/")[-2]
+            assert services.pipeline.detail(job_id)["job"]["state"] == "paused"
+            services.pipeline.control(job_id, concurrent_action)
+            raced_jobs.append(job_id)
+        return request(client, method, route, **kwargs)
+
+    monkeypatch.setattr(agent_cli, "_request", race)
+    assert agent_cli.main(translate(path)) == exit_code
+    result = json.loads(capsys.readouterr().out)
+    assert len(raced_jobs) == 1
+    assert services.pipeline.detail(raced_jobs[0])["job"]["state"] == expected_state
+    if concurrent_action == "cancel":
+        assert result["error"]["code"] == "REVISION_CONFLICT"
+        assert not services.pipeline.run_next()
+    else:
+        assert result["job_state"] == "queued"
+
+
+def test_selected_standard_excludes_global_policies_and_retry_preserves_later_choices(native_cli, capsys):
+    from kanava.contracts import PolicyInput
+
+    services, path = native_cli
+    services.policies.save("unrelated_global", PolicyInput(
+        name="Unrelated global policy", scope="global", entries=[{
+            "entry_id": "different_term", "headword": "བོད་", "preferred": "Different vocabulary",
+            "context": "A distinct context must not leak into this project"}],
+        guidelines={"translation": "Use unrelated translation instructions."}), "seed-global")
+    assert agent_cli.main(translate(path)) == 0
+    result = json.loads(capsys.readouterr().out)
+    repo = services.workspace.repo
+    with repo.connection() as db:
+        edition = services.workspace.edition(db, result["edition_ids"][0])
+        effective = services.policies.effective(db, edition)
+        assert [entry["preferred"] for entry in effective["entries"]] == ["Tibetan"]
+        assert [guide["collection_id"] for guide in effective["guidelines"]] == [result["policy_id"]]
+        assert repo.setting(db, result["project_id"], "shared_policies")[0] == []
+    # A later human choice must survive replay of the original import command.
+    with agent_cli.httpx.Client(base_url="http://127.0.0.1:8743") as http:
+        agent_cli._request(http, "PUT", f"/api/projects/{result['project_id']}/glossary",
+                           operation_id="human-glossary-choice",
+                           json={"collection_id": "unrelated_global", "expected_version": 1})
+        agent_cli._request(http, "PUT", f"/api/projects/{result['project_id']}/shared-policies",
+                           operation_id="human-guideline-choice",
+                           json={"collection_ids": ["unrelated_global"], "expected_version": 1})
+    assert agent_cli.main(translate(path)) == 0
+    capsys.readouterr()
+    with repo.connection() as db:
+        assert repo.setting(db, result["project_id"], "glossary_selection")[0]["collection_id"] == "unrelated_global"
+        assert repo.setting(db, result["project_id"], "shared_policies")[0] == ["unrelated_global"]
+
+
+def test_policy_failure_keeps_import_paused_and_error_is_json(native_cli, capsys):
+    services, path = native_cli
+    value = json.loads(path.read_text())
+    value["entries"][0]["preferred"] = ""
+    path.write_text(json.dumps(value))
+    assert agent_cli.main(translate(path)) == 1
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "SCHEMA_INVALID"
+    with services.workspace.repo.connection() as db:
+        assert db.execute("SELECT state FROM jobs").fetchone()[0] == "paused"
+    assert not services.pipeline.run_next()
+
+
+def test_changed_policy_cannot_reuse_operation_id(native_cli, capsys):
+    _, path = native_cli
+    assert agent_cli.main(translate(path)) == 0
+    capsys.readouterr()
+    value = json.loads(path.read_text())
+    value["guidelines"]["translation"] = "Changed instructions"
+    path.write_text(json.dumps(value))
+    assert agent_cli.main(translate(path)) == 1
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "IDEMPOTENCY_CONFLICT"
+
+
+def mock_api(monkeypatch, handler):
+    client_class = httpx.Client
+    monkeypatch.setattr(agent_cli.httpx, "Client", lambda **kwargs: client_class(
+        **kwargs, transport=httpx.MockTransport(handler)))
+
+
+@pytest.mark.parametrize("command", ["wait", "status"])
+@pytest.mark.parametrize("state,ready,code", [("ready_for_review", True, 0), ("blocked", False, 1), ("revision_required", False, 1)])
+def test_terminal_states(monkeypatch, capsys, command, state, ready, code):
+    monkeypatch.setattr(agent_cli.time, "sleep", lambda _: pytest.fail("Terminal status must return immediately."))
+    def handler(request):
+        assert request.url.path == "/api/projects/project1/translation-workflow"
+        return httpx.Response(200, json={"project_id": "project1", "state": state,
+                                       "ready_for_review": ready, "blockers": []})
+    mock_api(monkeypatch, handler)
+    assert agent_cli.main([command, "project1"]) == code
+    assert json.loads(capsys.readouterr().out)["state"] == state
+
+
+@pytest.mark.parametrize("timeout,expected_calls", [(2, 1), (3, 2)])
+def test_wait_timeout_is_bounded_and_preserves_last_progress(monkeypatch, capsys, timeout, expected_calls):
+    clock = [0.0]
+    monkeypatch.setattr(agent_cli.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(agent_cli.time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+    calls = []
+    def handler(request):
+        assert clock[0] < timeout, "Do not issue another request after the deadline."
+        calls.append(request)
+        return httpx.Response(200, json={"project_id": "project1", "state": "processing",
+                                       "ready_for_review": False, "editions": [{"translated": 3}]})
+    mock_api(monkeypatch, handler)
+    assert agent_cli.main(["wait", "project1", "--timeout", str(timeout)]) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result["timed_out"] and result["error"]["code"] == "WAIT_TIMEOUT"
+    assert result["editions"] == [{"translated": 3}]
+    assert clock[0] == timeout and len(calls) == expected_calls
+
+
+def test_control_and_custom_base_url_are_forwarded(monkeypatch, capsys):
+    def handler(request):
+        assert str(request.url) == "http://localhost:9999/api/jobs/job1/control"
+        assert request.headers["x-kanava-client"] == "agent-cli"
+        assert json.loads(request.content) == {"action": "pause"}
+        return httpx.Response(200, json={"job_id": "job1", "state": "paused"})
+    mock_api(monkeypatch, handler)
+    assert agent_cli.main(["control", "job1", "pause", "--base-url", "http://localhost:9999"]) == 0
+    assert json.loads(capsys.readouterr().out)["state"] == "paused"
+
+
+@pytest.mark.parametrize("argv", [[], ["wait", "p", "--timeout", "nan"], ["wait", "p", "--timeout", "-1"]])
+def test_argument_errors_are_json(argv, capsys):
+    assert agent_cli.main(argv) == 1
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "ARGUMENT_ERROR"
+
+
+def test_launch_dispatch_preserves_existing_server_arguments(monkeypatch, tmp_path):
+    from kanava import __main__
+    monkeypatch.setattr(__main__.sys, "argv", ["kanava", "agent", "status", "p"])
+    monkeypatch.setattr(agent_cli, "main", lambda argv: 17 if argv == ["status", "p"] else 18)
+    assert __main__.main() == 17
+    app = object()
+    calls = []
+    monkeypatch.setattr(__main__.sys, "argv", ["kanava", "--library", str(tmp_path), "--port", "8749"])
+    monkeypatch.setattr(__main__, "create_app", lambda path, **kwargs: app if path == Path(tmp_path) else None)
+    monkeypatch.setattr(__main__.uvicorn, "run", lambda *args, **kwargs: calls.append((args, kwargs)))
+    assert __main__.main() is None
+    assert calls == [((app,), {"host": "127.0.0.1", "port": 8749})]
+
+
+def existing_project(services, *, auto_process=False):
+    from kanava.contracts import ProjectCreate
+
+    return services.projects.create(ProjectCreate(text="བོད་ ཡིག།", auto_process=auto_process), "existing-edition")
+
+
+def start(project_id, path):
+    return ["start", project_id, "--policy", str(path), "--operation-id", "existing-workflow"]
+
+
+def test_start_existing_project_replays_one_job_and_preserves_completed_translations(native_cli, capsys):
+    services, path = native_cli
+    existing = existing_project(services)
+    project_id = existing["project"]["project_id"]
+    assert agent_cli.main(start(project_id, path)) == 0
+    first = json.loads(capsys.readouterr().out)
+    assert first["project_id"] == project_id
+    assert json.loads(services.pipeline.detail(first["job_id"])["job"]["payload"])["max_parallel_segments"] == 4
+    assert first["source_edition_id"] == existing["source_edition"]["source_edition_id"]
+    assert first["edition_ids"] == sorted(e["translation_edition_id"] for e in existing["editions"])
+    assert agent_cli.main(start(project_id, path)) == 0  # Replaying its own queued job is allowed.
+    assert json.loads(capsys.readouterr().out) == first
+    services.pipeline.cli = FixtureCli(services)
+    services.pipeline.cli.review_outcome = "pass"
+    assert services.pipeline.run_next()
+    repo = services.workspace.repo
+    with repo.connection() as db:
+        heads = [tuple(row) for row in db.execute("SELECT * FROM heads ORDER BY edition_id")]
+        assert len(heads) == 2
+        assert db.execute("SELECT state FROM jobs WHERE id=?", (existing["job_id"],)).fetchone()[0] == "cancelled"
+    from kanava.translation_workflow import status
+    assert status(services, project_id)["ready_for_review"]
+    with agent_cli.httpx.Client(base_url="http://127.0.0.1:8743") as http:
+        agent_cli._request(http, "PUT", f"/api/projects/{project_id}/glossary",
+                           operation_id="later-human-choice", json={"collection_id": None, "expected_version": 1})
+    assert agent_cli.main(start(project_id, path)) == 0
+    last = json.loads(capsys.readouterr().out)
+    assert last["job_id"] == first["job_id"] and last["job_state"] == "completed"
+    with repo.connection() as db:
+        assert [tuple(row) for row in db.execute("SELECT * FROM heads ORDER BY edition_id")] == heads
+        assert len(repo.entities(db, "project")) == len(repo.entities(db, "source_edition")) == 1
+        assert db.execute("SELECT count(*) FROM jobs WHERE kind='pipeline'").fetchone()[0] == 2
+        assert repo.setting(db, project_id, "glossary_selection")[0]["collection_id"] is None
+    changed = json.loads(path.read_text())
+    changed["guidelines"]["translation"] = "Changed input may not replay the original operation."
+    path.write_text(json.dumps(changed))
+    assert agent_cli.main(start(project_id, path)) == 1
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "IDEMPOTENCY_CONFLICT"
+
+
+@pytest.mark.parametrize("state", ["queued", "running"])
+def test_start_refuses_active_source_job_before_policy_mutation(native_cli, capsys, state):
+    services, path = native_cli
+    existing = existing_project(services, auto_process=True)
+    with services.workspace.repo.transaction() as db:
+        db.execute("UPDATE jobs SET state=? WHERE id=?", (state, existing["job_id"]))
+    assert agent_cli.main(start(existing["project"]["project_id"], path)) == 1
+    error = json.loads(capsys.readouterr().out)["error"]
+    assert error["code"] == "PROJECT_PROCESSING" and error["job_id"] == existing["job_id"]
+    assert f"control {existing['job_id']} pause" in error["message"]
+    with services.workspace.repo.connection() as db:
+        assert services.workspace.repo.entities(db, "policy") == []
+
+
+def test_start_interrupted_setup_refuses_subsequent_policy_selection_drift(native_cli, capsys, monkeypatch):
+    services, path = native_cli
+    existing = existing_project(services)
+    project_id = existing["project"]["project_id"]
+    request = agent_cli._request
+    def interrupt(client, method, url, **kwargs):
+        if method == "POST" and url.endswith("/process"):
+            raise httpx.ConnectError("Fixture interruption before processing")
+        return request(client, method, url, **kwargs)
+    monkeypatch.setattr(agent_cli, "_request", interrupt)
+    assert agent_cli.main(start(project_id, path)) == 1
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "API_UNAVAILABLE"
+    monkeypatch.setattr(agent_cli, "_request", request)
+    with agent_cli.httpx.Client(base_url="http://127.0.0.1:8743") as http:
+        request(http, "PUT", f"/api/projects/{project_id}/glossary",
+                operation_id="human-intervenes", json={"collection_id": None, "expected_version": 1})
+    assert agent_cli.main(start(project_id, path)) == 1
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "POLICY_SELECTION_CHANGED"
+    with services.workspace.repo.connection() as db:
+        assert db.execute("SELECT count(*) FROM jobs").fetchone()[0] == 1
+        assert services.workspace.repo.setting(db, project_id, "glossary_selection")[0]["collection_id"] is None
+
+
+def test_start_fills_missing_work_without_replacing_existing_translations(native_cli, capsys):
+    services, path = native_cli
+    existing = existing_project(services, auto_process=True)
+    services.pipeline.cli = FixtureCli(services)
+    assert services.pipeline.run_next()
+    repo = services.workspace.repo
+    with repo.connection() as db:
+        heads = [tuple(row) for row in db.execute("SELECT * FROM heads ORDER BY edition_id")]
+    translations_before = sum(operation == "translation" for operation, _ in services.pipeline.cli.calls)
+    assert agent_cli.main(start(existing["project"]["project_id"], path)) == 0
+    result = json.loads(capsys.readouterr().out)
+    for _ in range(5):  # Two policy reviews plus the existing-source processing job.
+        if not services.pipeline.run_next():
+            break
+    with repo.connection() as db:
+        assert [tuple(row) for row in db.execute("SELECT * FROM heads ORDER BY edition_id")] == heads
+        assert db.execute("SELECT state FROM jobs WHERE id=?", (result["job_id"],)).fetchone()[0] == "completed"
+    assert sum(operation == "translation" for operation, _ in services.pipeline.cli.calls) == translations_before
+
+
+def test_superseded_cleanup_excludes_other_jobs_and_guards_observed_state(monkeypatch):
+    payload = {"source_edition_id": "source", "text_version_id": "version", "edition_ids": ["edition"]}
+    current = {"id": "current", "created_at": "2026-10-02T02:00:00Z"}
+    jobs = [
+        {"id": "paused", "kind": "pipeline", "state": "paused", "payload": payload},
+        {"id": "broader", "kind": "pipeline", "state": "paused", "payload": {**payload, "edition_ids": ["edition", "other"]}},
+        {"id": "source", "kind": "pipeline", "state": "paused", "payload": {**payload, "source_edition_id": "other"}},
+        {"id": "version", "kind": "pipeline", "state": "paused", "payload": {**payload, "text_version_id": "other"}},
+        {"id": "review", "kind": "review", "state": "paused", "payload": payload},
+        {"id": "research", "kind": "research", "state": "paused", "payload": payload},
+        {"id": "running", "kind": "pipeline", "state": "running", "payload": payload},
+        {"id": "newer", "kind": "pipeline", "state": "paused", "payload": payload, "created_at": "2026-10-02T03:00:00Z"},
+    ]
+    jobs = [{"created_at": "2026-10-02T01:00:00Z", **job} for job in jobs]
+    cancelled = []
+    def request(_client, method, url, **kwargs):
+        if method == "POST":
+            cancelled.append((url, kwargs["json"]))
+            return {"state": "cancelled"}
+        if url.endswith("/jobs"):
+            return jobs
+        return {"job": next(job for job in jobs if url.endswith("/" + job["id"]))}
+    monkeypatch.setattr(agent_cli, "_request", request)
+    agent_cli._cancel_superseded_jobs(None, "project", current, "source", "version", ["edition"])
+    assert cancelled == [("/api/jobs/paused/control", {"action": "cancel", "expected_state": "paused"})]
+
+
+def test_start_replay_finishes_interrupted_superseded_job_cleanup(native_cli, capsys, monkeypatch):
+    services, path = native_cli
+    existing = existing_project(services)
+    project_id = existing["project"]["project_id"]
+    request = agent_cli._request
+    def interrupt(client, method, url, **kwargs):
+        if method == "POST" and kwargs.get("json", {}).get("action") == "cancel":
+            raise httpx.ConnectError("Fixture interruption during superseded-job cleanup")
+        return request(client, method, url, **kwargs)
+    monkeypatch.setattr(agent_cli, "_request", interrupt)
+    assert agent_cli.main(start(project_id, path)) == 1
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "API_UNAVAILABLE"
+    monkeypatch.setattr(agent_cli, "_request", request)
+    assert agent_cli.main(start(project_id, path)) == 0
+    capsys.readouterr()
+    with services.workspace.repo.connection() as db:
+        assert db.execute("SELECT count(*) FROM jobs WHERE kind='pipeline'").fetchone()[0] == 2
+        assert db.execute("SELECT state FROM jobs WHERE id=?", (existing["job_id"],)).fetchone()[0] == "cancelled"
+
+
+def test_new_start_operation_versions_one_project_policy_without_duplicate_guidelines(native_cli, capsys):
+    services, path = native_cli
+    existing = existing_project(services)
+    project_id = existing["project"]["project_id"]
+    assert agent_cli.main(start(project_id, path)) == 0
+    first = json.loads(capsys.readouterr().out)
+    services.pipeline.cli = FixtureCli(services)
+    assert services.pipeline.run_next()
+    policy = json.loads(path.read_text())
+    policy["guidelines"]["translation"] = "Revised complete standard."
+    path.write_text(json.dumps(policy))
+    second_args = start(project_id, path)
+    second_args[-1] = "new-workflow-operation"
+    assert agent_cli.main(second_args) == 0
+    second = json.loads(capsys.readouterr().out)
+    assert second["policy_id"] == first["policy_id"]
+    assert second["policy_revision"] == 2 and first["policy_revision"] == 1
+    assert second["guideline_collection_count"] == 1 and second["additional_guidelines"] == []
+    assert agent_cli.main(second_args) == 0
+    assert json.loads(capsys.readouterr().out) == second
+    assert services.policies.history(first["policy_id"])["current_revision"] == 2
+    assert services.policies.revision(first["policy_id"], 1)["policy"]["guidelines"]["translation"] == "First line.\r\nSecond line."
+    with services.workspace.repo.connection() as db:
+        assert len(services.workspace.repo.entities(db, "policy", project_id)) == 1
+
+
+def test_start_reports_other_effective_project_guidelines_without_retiring_them(native_cli, capsys):
+    from kanava.contracts import PolicyInput
+
+    services, path = native_cli
+    existing = existing_project(services)
+    project_id = existing["project"]["project_id"]
+    services.policies.save("human-guidelines", PolicyInput(name="Human project instructions", scope="project",
+        scope_id=project_id, guidelines={"context": "Preserve these separately authored project instructions."}), "human-policy")
+    assert agent_cli.main(start(project_id, path)) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["guideline_collection_count"] == 2
+    assert result["additional_guidelines"] == [{"policy_id": "human-guidelines", "name": "Human project instructions",
+                                                "edition_ids": result["edition_ids"]}]
+    with services.workspace.repo.connection() as db:
+        assert services.workspace.repo.entity(db, "human-guidelines")[0]["active"] is True
+
+
+@pytest.mark.parametrize("parallel", [1, 16])
+@pytest.mark.parametrize("command", ["translate", "start"])
+def test_commands_accept_explicit_parallel_bounds(native_cli, capsys, parallel, command):
+    services, path = native_cli
+    args = translate(path) if command == "translate" else start(existing_project(services)["project"]["project_id"], path)
+    assert agent_cli.main(args + ["--parallel", str(parallel)]) == 0
+    result = json.loads(capsys.readouterr().out)
+    payload = json.loads(services.pipeline.detail(result['job_id'])['job']['payload'])
+    assert payload.get('max_parallel_segments', 1) == parallel
+    services.pipeline.cli = FixtureCli(services)
+    assert services.pipeline.run_next()
+    assert services.pipeline.detail(result['job_id'])['run'].get('max_parallel_segments', 1) == parallel
+
+
+@pytest.mark.parametrize("parallel", [0, 17])
+def test_cli_rejects_invalid_parallel_before_import(native_cli, capsys, parallel):
+    services, path = native_cli
+    assert agent_cli.main(translate(path) + ["--parallel", str(parallel)]) != 0
+    assert json.loads(capsys.readouterr().out)['error']['code'] == 'ARGUMENT_ERROR'
+    with services.workspace.repo.connection() as db:
+        assert services.workspace.repo.entities(db, 'project') == []
+
+
+@pytest.mark.parametrize("command", ["translate", "start"])
+def test_omitted_parallel_replays_retained_width_and_explicit_change_conflicts(native_cli, capsys, command):
+    services, path = native_cli
+    args = translate(path) if command == 'translate' else start(existing_project(services)['project']['project_id'], path)
+    assert agent_cli.main(args + ['--parallel', '1']) == 0
+    first = json.loads(capsys.readouterr().out)
+    assert agent_cli.main(args) == 0
+    assert json.loads(capsys.readouterr().out) == first
+    assert agent_cli.main(args + ['--parallel', '8']) == 1
+    assert json.loads(capsys.readouterr().out)['error']['code'] == 'IDEMPOTENCY_CONFLICT'
+
+
+def test_wait_request_exhausting_overall_budget_preserves_last_progress(monkeypatch, capsys):
+    clock = [0.0]
+    monkeypatch.setattr(agent_cli.time, 'monotonic', lambda: clock[0])
+    monkeypatch.setattr(agent_cli.time, 'sleep', lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        if len(calls) == 1:
+            return httpx.Response(200, json={'project_id': 'project1', 'state': 'processing',
+                'ready_for_review': False, 'editions': [{'translated': 3}]})
+        assert request.extensions['timeout']['read'] == 1
+        clock[0] = 3
+        raise httpx.ReadTimeout('Overall wait budget exhausted.', request=request)
+
+    mock_api(monkeypatch, handler)
+    assert agent_cli.main(['wait', 'project1', '--timeout', '3']) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result['error']['code'] == 'WAIT_TIMEOUT' and result['timed_out']
+    assert result['state'] == 'processing' and result['editions'] == [{'translated': 3}]
+    assert len(calls) == 2 and clock[0] == 3
+
+
+@pytest.mark.parametrize('failure,elapsed', [(httpx.ReadTimeout, .2), (httpx.ConnectError, .2), (httpx.ConnectError, 1)])
+def test_wait_does_not_mask_transport_failure_as_budget_expiry(monkeypatch, capsys, failure, elapsed):
+    clock = [0.0]
+    monkeypatch.setattr(agent_cli.time, 'monotonic', lambda: clock[0])
+    monkeypatch.setattr(agent_cli.time, 'sleep', lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        if len(calls) == 1:
+            return httpx.Response(200, json={'project_id': 'project1', 'state': 'processing', 'ready_for_review': False})
+        clock[0] += elapsed
+        raise failure('Genuine transport failure.', request=request)
+
+    mock_api(monkeypatch, handler)
+    assert agent_cli.main(['wait', 'project1', '--timeout', '3']) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result['error']['code'] == 'API_UNAVAILABLE'
+    assert 'timed_out' not in result and len(calls) == 2
+
+
+def test_wait_zero_budget_does_not_issue_an_expired_request(monkeypatch, capsys):
+    def handler(request):
+        pytest.fail('An exhausted wait budget must not send a request.')
+
+    mock_api(monkeypatch, handler)
+    assert agent_cli.main(['wait', 'project1', '--timeout', '0']) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result['project_id'] == 'project1' and result['error']['code'] == 'WAIT_TIMEOUT'
+
+
+@pytest.fixture
+def reviewed_cli(native_cli, capsys):
+    services, policy = native_cli
+    assert agent_cli.main(translate(policy)) == 0
+    project = json.loads(capsys.readouterr().out)
+    services.pipeline.cli = FixtureCli(services)
+    assert services.pipeline.run_next()
+    return services, project['edition_ids'][0]
+
+
+def test_selected_proposal_alignment_and_commit_queue_native_review(reviewed_cli, capsys, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from test_realignment import MappingCli
+
+    services, eid = reviewed_cli
+    assert agent_cli.main(['passage', eid, '1']) == 0
+    passage = json.loads(capsys.readouterr().out)
+    assert passage['reviews'][-1]['outcome'] == 'changes_requested'
+    selected = passage['proposals'][0]['proposal_id']
+    accept = ['accept-proposals', selected, '--operation-id', 'selected-correction']
+    assert agent_cli.main(accept) == 0
+    accepted = json.loads(capsys.readouterr().out)
+    assert accepted['draft']['text'] == 'Written Tibetan text.'
+    assert accepted['draft']['client_id'] == 'agent-cli'
+    assert not accepted['draft']['alignment_valid']
+    assert agent_cli.main(accept) == 0
+    assert json.loads(capsys.readouterr().out) == accepted
+    assert agent_cli.main(['commit', eid, '1', '--operation-id', 'unaligned-commit']) == 1
+    assert json.loads(capsys.readouterr().out)['error']['code'] == 'ALIGNMENT_INCOMPLETE'
+    assert agent_cli.main(['alignments', eid, '1']) == 0
+    queued = json.loads(capsys.readouterr().out)
+    assert len(queued) == 1 and queued[0]['state'] == 'queued' and queued[0]['automatic']
+    services.pipeline.cli = MappingCli(services)
+    # Advance the worker clock past automatic alignment's two-second debounce.
+    available = (datetime.now(UTC) + timedelta(seconds=3)).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+    with monkeypatch.context() as clock:
+        clock.setattr('kanava.pipeline.now', lambda: available)
+        assert services.pipeline.run_next()
+    assert agent_cli.main(['alignments', eid, '1']) == 0
+    alignment = json.loads(capsys.readouterr().out)[0]
+    assert alignment['state'] == 'pending' and alignment['result']['response']['alignment']
+    accept_alignment = ['accept-alignment', alignment['request_id'], '--operation-id', 'selected-alignment']
+    assert agent_cli.main(accept_alignment) == 0
+    mapped = json.loads(capsys.readouterr().out)
+    assert mapped['draft']['alignment_valid'] and mapped['draft']['text'] == accepted['draft']['text']
+    assert agent_cli.main(accept_alignment) == 0
+    assert json.loads(capsys.readouterr().out) == mapped
+    commit = ['commit', eid, '1', '--operation-id', 'accepted-correction', '--reason', 'Resolve selected review finding']
+    assert agent_cli.main(commit) == 0
+    committed = json.loads(capsys.readouterr().out)
+    assert committed['revision']['revision'] == 2
+    assert committed['revision']['target_text'] == accepted['draft']['text']
+    assert agent_cli.main(commit) == 0
+    assert json.loads(capsys.readouterr().out) == committed
+    assert agent_cli.main([*commit[:-1], 'Changed reason']) == 1
+    assert json.loads(capsys.readouterr().out)['error']['code'] == 'IDEMPOTENCY_CONFLICT'
+    with services.workspace.repo.connection() as db:
+        repo = services.workspace.repo
+        change = repo.document(db, committed['revision']['change_record_ref'])
+        assert change['actor'] == 'agent'
+        assert db.execute('SELECT count(*) FROM ready WHERE ready=1').fetchone()[0] == 0
+        assert db.execute("SELECT count(*) FROM jobs WHERE kind='review' AND state='queued'").fetchone()[0] == 1
+    services.pipeline.cli = FixtureCli(services)
+    services.pipeline.cli.review_outcome = 'pass'
+    assert services.pipeline.run_next()
+    assert agent_cli.main(['passage', eid, '1']) == 0
+    reviewed = json.loads(capsys.readouterr().out)
+    assert reviewed['head']['pair_revision_id'] == committed['revision']['pair_revision_id']
+    assert reviewed['reviews'][-1]['outcome'] == 'pass'
+    assert reviewed['reviews'][-1]['reviewer_kind'] == 'ai' and not reviewed['ready']
+
+
+def test_commit_guard_preserves_concurrent_draft(reviewed_cli, monkeypatch, capsys):
+    from kanava.contracts import DraftSave
+
+    services, eid = reviewed_cli
+    head = services.editor.state(eid, 1)['head']
+    services.editor.save(eid, 1, DraftSave(client_id='human-window', operation_id='seed-edit',
+        expected_sequence=0, expected_parent_revision=1, text='Written text.', alignment=head['alignment']))
+    original = agent_cli._request
+
+    def concurrent_edit(client, method, path, **kwargs):
+        result = original(client, method, path, **kwargs)
+        if method == 'GET' and path == f'/api/editions/{eid}/segments/1':
+            services.editor.save(eid, 1, DraftSave(client_id='human-window', operation_id='later-edit',
+                expected_sequence=result['draft']['sequence'], expected_parent_revision=1,
+                text='Human revision.', alignment=head['alignment']))
+        return result
+
+    monkeypatch.setattr(agent_cli, '_request', concurrent_edit)
+    assert agent_cli.main(['commit', eid, '1', '--operation-id', 'stale-commit']) == 1
+    assert json.loads(capsys.readouterr().out)['error']['code'] == 'DRAFT_CONFLICT'
+    after = services.editor.state(eid, 1)
+    assert after['draft']['text'] == 'Human revision.'
+    assert after['head']['pair_revision_id'] == head['pair_revision_id']
+
+
+def test_accept_proposals_forwards_only_explicit_selection(monkeypatch, capsys):
+    def handler(request):
+        assert request.method == 'POST' and request.url.path == '/api/proposals/decide'
+        assert request.headers['X-Kanava-Client'] == 'agent-cli'
+        assert json.loads(request.content) == {'proposal_ids': ['proposal_a', 'proposal_b'],
+            'operation_id': 'select-two', 'decision': 'accept', 'client_id': 'agent-cli'}
+        return httpx.Response(200, json={'decision': 'accepted', 'proposal_ids': ['proposal_a', 'proposal_b']})
+
+    mock_api(monkeypatch, handler)
+    assert agent_cli.main(['accept-proposals', 'proposal_a', 'proposal_b', '--operation-id', 'select-two']) == 0
+    assert json.loads(capsys.readouterr().out)['proposal_ids'] == ['proposal_a', 'proposal_b']
+
+
+def test_save_draft_preserves_full_native_payload_and_supplied_guards(tmp_path, monkeypatch, capsys):
+    body = {'action': 'edit', 'client_id': 'agent-cli', 'operation_id': 'exact-draft',
+        'expected_sequence': 7, 'expected_parent_revision': 3, 'text': 'བོད་\nWritten text.',
+        'source_token_snapshot_id': 'tokens_source', 'alignment': [{'source_token_ids': [1],
+            'target_token_ids': [1], 'kind': 'lexical', 'reason': None, 'transliteration_tag': None,
+            'transliteration_profile_ref': None}],
+        'marks': [{'start': 0, 'end': 4, 'kind': 'italic', 'href': None}],
+        'origin': 'agent', 'provenance_ref': 'a' * 64}
+    path = tmp_path / 'draft.json'
+    path.write_text(json.dumps(body, ensure_ascii=False))
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        assert request.method == 'PUT' and request.url.path == '/api/editions/edition1/segments/57/draft'
+        assert request.headers['X-Kanava-Client'] == 'agent-cli'
+        assert request.headers['X-Operation-Id'] == body['operation_id']
+        assert json.loads(request.content) == body
+        return httpx.Response(200, json={'sequence': 8})
+
+    mock_api(monkeypatch, handler)
+    assert agent_cli.main(['save-draft', 'edition1', '57', '--input', str(path)]) == 0
+    assert json.loads(capsys.readouterr().out) == {'sequence': 8}
+    assert len(calls) == 1  # No latest-state read can replace the supplied guards.
+
+
+@pytest.mark.parametrize('invalid', ['{', '{}', json.dumps({'client_id': 'agent-cli',
+    'operation_id': 'invalid-draft', 'expected_sequence': '7', 'expected_parent_revision': 3, 'text': 'Draft'})])
+def test_save_draft_rejects_invalid_native_input_before_http(tmp_path, monkeypatch, capsys, invalid):
+    path = tmp_path / 'invalid.json'
+    path.write_text(invalid)
+    mock_api(monkeypatch, lambda _: pytest.fail('Invalid DraftSave must not reach the API.'))
+    assert agent_cli.main(['save-draft', 'edition1', '57', '--input', str(path)]) == 1
+    error = json.loads(capsys.readouterr().out)['error']
+    assert error['code'] == 'SCHEMA_INVALID' and error['diagnostics']
+
+
+def test_save_draft_native_receipt_retries_and_stale_guards(reviewed_cli, tmp_path, capsys):
+    services, eid = reviewed_cli
+    head = services.editor.state(eid, 1)['head']
+    body = {'client_id': 'agent-cli', 'operation_id': 'native-draft', 'expected_sequence': 0,
+        'expected_parent_revision': 1, 'text': 'Corrected Tibetan text.', 'origin': 'agent',
+        'source_token_snapshot_id': head['source_token_snapshot_id'], 'alignment': None, 'marks': []}
+    path = tmp_path / 'draft.json'
+    path.write_text(json.dumps(body))
+    command = ['save-draft', eid, '1', '--input', str(path)]
+    assert agent_cli.main(command) == 0
+    saved = json.loads(capsys.readouterr().out)
+    assert saved['sequence'] == 1 and saved['text'] == body['text'] and saved['origin'] == 'agent'
+    assert not saved['alignment_valid']
+    assert agent_cli.main(command) == 0
+    assert json.loads(capsys.readouterr().out) == saved
+    with agent_cli.httpx.Client(base_url='http://127.0.0.1:8743') as http:
+        receipt = agent_cli._request(http, 'GET', '/api/operations/native-draft')
+    assert receipt['found'] and receipt['result'] == saved
+    path.write_text(json.dumps({**body, 'text': 'Different text.'}))
+    assert agent_cli.main(command) == 1
+    assert json.loads(capsys.readouterr().out)['error']['code'] == 'IDEMPOTENCY_CONFLICT'
+    path.write_text(json.dumps({**body, 'operation_id': 'stale-draft', 'text': 'Different text.'}))
+    assert agent_cli.main(command) == 1
+    assert json.loads(capsys.readouterr().out)['error']['code'] == 'DRAFT_CONFLICT'
+    current = services.editor.state(eid, 1)
+    assert current['draft'] == saved and current['head']['pair_revision_id'] == head['pair_revision_id']

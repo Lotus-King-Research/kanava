@@ -90,7 +90,7 @@ from .realignment import Realignment
 from .research import Research
 from .resource_worker import ResourceWorker
 from .source_editing import SourceEditing
-from .storage import Repository, identity, now
+from .storage import AUDIT_ACTOR, Repository, identity, now
 from .translation import Translations
 
 
@@ -170,7 +170,11 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
             return JSONResponse({"code": "ORIGIN_FORBIDDEN", "message": "This origin cannot access the local library."}, status_code=403)
         if request.method not in {"GET", "HEAD", "OPTIONS"} and not request.headers.get("x-kanava-client"):
             return JSONResponse({"code": "CLIENT_HEADER_REQUIRED", "message": "A local client identity is required."}, status_code=403)
-        response = await call_next(request)
+        actor_token = AUDIT_ACTOR.set("agent" if request.headers.get("x-kanava-client") == "agent-cli" else "local-user")
+        try:
+            response = await call_next(request)
+        finally:
+            AUDIT_ACTOR.reset(actor_token)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers.setdefault("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
@@ -191,6 +195,15 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
         return {"status": "ok", "version": __version__, "library": str(r.directory),
                 "worker_running": bool(services.pipeline.thread and services.pipeline.thread.is_alive()), "worker_error": services.pipeline.worker_error}
 
+    @app.get("/api/operations/{operation_id}")
+    def operation_receipt(operation_id: str):
+        with r.connection() as db:
+            row = db.execute("SELECT payload_hash,result_ref,created_at FROM operations WHERE idempotency_key=?", (operation_id,)).fetchone()
+            if row is None:
+                return {"found": False, "result": None}
+            return {"found": True, "result": r.document(db, row["result_ref"]),
+                    "payload_hash": row["payload_hash"], "created_at": row["created_at"]}
+
     @app.get("/api/projects")
     def projects():
         with r.connection() as db:
@@ -208,6 +221,11 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
                     "source_editions": r.entities(db, "source_edition", project_id),
                     "language_versions": r.entities(db, "language_version", project_id),
                     "editions": r.entities(db, "translation_edition", project_id)}
+
+    @app.get("/api/projects/{project_id}/translation-workflow")
+    def translation_workflow(project_id: str):
+        from .translation_workflow import status
+        return status(services, project_id)
 
     @app.patch("/api/projects/{project_id}")
     def update_project(project_id: str, body: ProjectUpdate):
@@ -590,7 +608,7 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
 
     @app.post("/api/jobs/{job_id}/control")
     def control_job(job_id: str, body: JobControl):
-        return services.pipeline.control(job_id, body.action)
+        return services.pipeline.control(job_id, body.action, body.expected_state)
 
     @app.post("/api/projects/{project_id}/process")
     def process_project(project_id: str, body: ProcessInput, x_operation_id: str = Header()):
@@ -606,7 +624,8 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
                 edition = w.edition(db, eid)
                 if (edition.project_id, edition.source_edition_id, edition.text_version_id) != (project_id, source.source_edition_id, source.active_text_version_id):
                     fail("TARGET_MISMATCH", "Requested editions do not share this exact source edition/version.")
-            result = {"job_id": services.projects._enqueue(db, project_id, body.source_edition_id, body.edition_ids)}
+            result = {"job_id": services.projects._enqueue(db, project_id, body.source_edition_id, body.edition_ids,
+                max_parallel_segments=body.max_parallel_segments)}
             r.finish_operation(db, x_operation_id, payload, result)
         services.pipeline.wake.set()
         return result
