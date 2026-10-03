@@ -10,8 +10,9 @@ RUN pip install --no-cache-dir . && npm ci --ignore-scripts && python scripts/ex
 FROM python:3.12-slim-bookworm
 ARG CODEX_VERSION=0.160.0
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git openssh-client curl bubblewrap \
-    && curl -fsSL "https://github.com/openai/codex/releases/download/rust-v${CODEX_VERSION}/codex-x86_64-unknown-linux-gnu.tar.gz" -o /tmp/codex.tgz \
-    && tar -xzf /tmp/codex.tgz -C /tmp && mv /tmp/codex-x86_64-unknown-linux-gnu /usr/local/bin/codex \
+    && curl -fsSL "https://github.com/openai/codex/releases/download/rust-v${CODEX_VERSION}/codex-x86_64-unknown-linux-musl.tar.gz" -o /tmp/codex.tgz \
+    && echo "306865417d4ee7a927785852910a527f41e1e159add390ac5ae3accb67d44a13  /tmp/codex.tgz" | sha256sum -c - \
+    && tar -xzf /tmp/codex.tgz -C /tmp && mv /tmp/codex-x86_64-unknown-linux-musl /usr/local/bin/codex \
     && chmod 755 /usr/local/bin/codex && rm -rf /tmp/codex.tgz /var/lib/apt/lists/* \
     && useradd --uid 10001 --create-home kanava
 WORKDIR /app
