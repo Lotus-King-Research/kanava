@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 import math
+import os
 import time
 from pathlib import Path
 from urllib.parse import quote
@@ -353,7 +354,10 @@ def _wait(client, args):
 def main(argv=None):
     try:
         args = _parser().parse_args(argv)
-        with httpx.Client(base_url=args.base_url.rstrip("/"), timeout=30) as client:
+        token_file = os.environ.get("KANAVA_TOKEN_FILE")
+        token = Path(token_file).read_text().strip() if token_file else os.environ.get("KANAVA_TOKEN", "")
+        headers = {"Authorization": "Bearer " + token} if token else {}
+        with httpx.Client(base_url=args.base_url.rstrip("/"), timeout=30, headers=headers) as client:
             if args.command == "translate":
                 result = _translate(client, args)
             elif args.command == "start":

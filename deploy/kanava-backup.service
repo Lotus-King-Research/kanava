@@ -1,0 +1,8 @@
+[Unit]
+Description=Checkpoint Kanava work as individual files in private Git
+After=docker.service network-online.target
+Requires=docker.service
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/docker compose -f /opt/apps/kanava/deploy/compose.yml exec -T kanava python -m kanava.server_cli backup --checkout /backup
+TimeoutStartSec=10min

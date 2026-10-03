@@ -1,0 +1,28 @@
+name: kanava
+services:
+  kanava:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: kanava:latest
+    restart: unless-stopped
+    init: true
+    volumes:
+      - /var/lib/kanava:/var/lib/kanava
+      - /var/backups/kanava-git:/backup
+      - /etc/kanava/backup-key:/run/kanava-backup-key:ro
+      - /etc/kanava/known_hosts:/run/kanava-known-hosts:ro
+    environment:
+      GIT_SSH_COMMAND: ssh -i /run/kanava-backup-key -o UserKnownHostsFile=/run/kanava-known-hosts -o IdentitiesOnly=yes
+    networks: [edge]
+    mem_limit: 2g
+    memswap_limit: 2g
+    cpus: 2.0
+    pids_limit: 256
+    security_opt: [no-new-privileges:true]
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: '3'}
+networks:
+  edge:
+    external: true

@@ -1,0 +1,168 @@
+"""Lossless individual-file checkpoints and empty-datastore recovery for Git transport."""
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import sqlite3
+import tempfile
+from pathlib import Path
+
+from .backups import FONTS, audit_database, expected_schema, hash_file, publish_directory
+from .errors import fail
+from .integrity import digest, json_bytes
+from .storage import Repository
+
+FORMAT = 'kanava-files-1'
+
+
+def write_changed(path: Path, data: bytes):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_file() and path.read_bytes() == data:
+        return
+    temporary = path.with_suffix(path.suffix + '.pending')
+    temporary.write_bytes(data)
+    temporary.replace(path)
+
+
+def export_library(directory: Path, destination: Path):
+    """Use an online SQLite checkpoint; never combine rows from different transactions."""
+    directory, destination = Path(directory), Path(destination)
+    files, tables = {}, {}
+
+    def retain(name, data):
+        write_changed(destination / name, data)
+        files[name] = {'sha256': digest(data), 'size': len(data)}
+
+    with tempfile.TemporaryDirectory(prefix='kanava-files-') as tmp:
+        snapshot = Path(tmp) / 'kanava.sqlite3'
+        with sqlite3.connect(directory / 'kanava.sqlite3') as source, sqlite3.connect(snapshot) as target:
+            source.backup(target)
+        audit = audit_database(snapshot)
+        with sqlite3.connect(snapshot) as db:
+            db.row_factory = sqlite3.Row
+            for table in sorted({name for (kind, name) in expected_schema() if kind == 'table' and not name.startswith('memory_')} - {'sqlite_sequence'}):
+                info = db.execute(f'PRAGMA table_info("{table}")').fetchall()
+                if not info:
+                    continue
+                columns = [row[1] for row in info]
+                keys = [row[1] for row in sorted(info, key=lambda x: x[5]) if row[5]]
+                paths = []
+                for row in db.execute(f'SELECT rowid AS _rowid_,* FROM "{table}" ORDER BY rowid'):
+                    data = dict(row)
+                    if table == 'metadata' and data['key'].startswith(('memory_', 'project_search_')):
+                        continue
+                    key = [data[k] for k in keys] or [data['_rowid_']]
+                    row_name = str(key[0]) if len(key) == 1 and re.fullmatch(r'[A-Za-z0-9_-]{1,120}', str(key[0])) else digest(json_bytes(key))
+                    name = f'rows/{table}/{row_name}.json'
+                    if table == 'artifacts':
+                        media = data['media_type'].split(';')[0]
+                        extension = {'application/json': 'json', 'application/schema+json': 'json',
+                                     'text/plain': 'txt', 'text/html': 'html', 'application/x-ndjson': 'jsonl'}.get(media, 'bin')
+                        artifact_name = f'artifacts/{data["hash"][:2]}/{data["hash"]}.{extension}'
+                        retain(artifact_name, bytes(data.pop('content')))
+                        data['content_file'] = artifact_name
+                    retain(name, json_bytes(data))
+                    paths.append(name)
+                tables[table] = {'columns': columns, 'rows': paths}
+        for sha in audit['objects']:
+            retain(f'resources/objects/{sha}', (directory / 'resources' / 'objects' / sha).read_bytes())
+        fonts = directory / 'fonts' if (directory / 'fonts' / 'manifest.json').is_file() else FONTS
+        font_manifest = json.loads((fonts / 'manifest.json').read_bytes())
+        retain('fonts/manifest.json', (fonts / 'manifest.json').read_bytes())
+        for entry in font_manifest['resources']:
+            if Path(entry['file']).name != entry['file']:
+                fail('BACKUP_INTEGRITY', 'Unsafe font filename.')
+            data = (fonts / entry['file']).read_bytes()
+            if digest(data) != entry['sha256']:
+                fail('BACKUP_INTEGRITY', 'Font does not match its retained hash.')
+            retain('fonts/' + entry['file'], data)
+        for attempt in audit['incomplete']:
+            for filename in ['stdout.jsonl', 'stderr.txt', 'response.json']:
+                source = directory / 'runtime' / attempt / filename
+                if source.is_file():
+                    retain(f'runtime/{attempt}/{filename}', source.read_bytes()[:64 * 1024**2])
+        # Manifest is published last. Git commits only after every account has been exported successfully.
+        manifest = {'format': FORMAT, 'schema_version': 1, 'library_id': audit['library_id'],
+                    'counts': audit['counts'], 'tables': tables, 'files': files}
+        write_changed(destination / 'manifest.json', json_bytes(manifest))
+        # Prune superseded projections, preserving immutable revisions still in the snapshot.
+        retained = set(files) | {'manifest.json'}
+        for path in destination.rglob('*'):
+            if path.is_file() and path.relative_to(destination).as_posix() not in retained:
+                path.unlink()
+        return {'library_id': audit['library_id'], 'counts': audit['counts'], 'files': len(files)}
+
+
+def restore_library(source: Path, destination: Path):
+    source, destination = Path(source).resolve(), Path(destination).resolve()
+    if destination.exists():
+        fail('RESTORE_DESTINATION', 'Restore requires a new, empty destination.', 409)
+    manifest = json.loads((source / 'manifest.json').read_bytes())
+    if manifest.get('format') != FORMAT or manifest.get('schema_version') != 1:
+        fail('BACKUP_SCHEMA', 'Unsupported individual-file backup format.')
+    schemas = expected_schema()
+    trusted_tables = {name for kind, name in schemas if kind == 'table' and not name.startswith('memory_')} - {'sqlite_sequence'}
+    if not set(manifest['tables']) <= trusted_tables:
+        fail('BACKUP_SCHEMA', 'Backup contains unsupported tables.')
+    for name, info in manifest['files'].items():
+        path = source / name
+        if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(source):
+            fail('BACKUP_INTEGRITY', 'A required backup file is missing or unsafe.')
+        if path.stat().st_size != info['size'] or hash_file(path) != info['sha256']:
+            fail('BACKUP_INTEGRITY', f'Backup file failed integrity verification: {name}')
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='.kanava-rebuild-', dir=destination.parent) as tmp:
+        stage = Path(tmp) / 'library'
+        repository = Repository(stage)
+        with repository.connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            db.execute('PRAGMA defer_foreign_keys=ON')
+            db.execute('DELETE FROM metadata')
+            for table, description in manifest['tables'].items():
+                actual = [row[1] for row in db.execute(f'PRAGMA table_info("{table}")')]
+                if description['columns'] != actual:
+                    fail('BACKUP_SCHEMA', 'Backup columns differ from the supported schema.')
+                columns = ['rowid', *actual]
+                quoted = ','.join('"' + name + '"' for name in columns)
+                placeholders = ','.join('?' for _ in columns)
+                for name in description['rows']:
+                    if name not in manifest['files']:
+                        fail('BACKUP_INTEGRITY', 'A table row is not included in the checkpoint.')
+                    value = json.loads((source / name).read_bytes())
+                    if table == 'artifacts':
+                        content_name = value.pop('content_file')
+                        if content_name not in manifest['files']:
+                            fail('BACKUP_INTEGRITY', 'An artifact is not included in the checkpoint.')
+                        value['content'] = (source / content_name).read_bytes()
+                    values = [value.pop('_rowid_'), *[value[column] for column in actual]]
+                    db.execute(f'INSERT INTO "{table}" ({quoted}) VALUES ({placeholders})', values)
+            db.commit()
+        for name in manifest['files']:
+            if name.startswith(('fonts/', 'resources/', 'runtime/')):
+                target = stage / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source / name, target)
+        # Full native validation covers source coverage, hashes, relations, drafts, reviews and dependencies.
+        audit = audit_database(repository.path)
+        if audit['counts'] != manifest['counts'] or audit['library_id'] != manifest['library_id']:
+            fail('BACKUP_INTEGRITY', 'Restored library differs from its declared checkpoint.')
+        # Recovery never silently launches jobs or model processes from the lost server.
+        with repository.transaction() as db:
+            db.execute("UPDATE jobs SET state='paused' WHERE state IN ('running','queued')")
+            for kind in ['pipeline_run', 'publication_task', 'dictionary_task', 'backup_task']:
+                for entry in repository.entities(db, kind):
+                    if entry.get('state') in {'running', 'queued'}:
+                        eid = entry.get('pipeline_run_id') or entry.get('task_id')
+                        value, version = repository.entity(db, eid, kind=kind)
+                        value['state'] = 'paused' if kind in {'pipeline_run', 'publication_task'} else 'cancelled'
+                        if kind == 'publication_task':
+                            value['attempt_id'] = None
+                        repository.put_entity(db, eid, kind, value, version, value.get('project_id'))
+            pref, version = repository.setting(db, 'global', 'backup')
+            if pref:
+                pref['directory'] = str(destination.with_name(destination.name + '-backups'))
+                repository.save_setting(db, 'global', 'backup', pref, version)
+        audit_database(repository.path)
+        publish_directory(stage, destination)
+    return {'library_id': audit['library_id'], 'counts': audit['counts']}

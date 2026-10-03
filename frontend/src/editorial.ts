@@ -1,3 +1,4 @@
+import {recoveryStorage} from './account';
 import {autosave, type Autosave} from './autosave';
 import {api, ApiError, button, clientId, dialog, el, field, input, notify, operation, report, select} from './client';
 import {stamped} from './dates';
@@ -143,7 +144,7 @@ export class EditorialPane {
       ...(scope.value === 'project' && !note && !parent ? {anchor_side: 'source' as const, text_version_id: null, segment_id: null, translation_edition_id: null, revision: null, draft_sequence: null, start: null, end: null, anchor_text: ''} : {}),
       lemma: type.value === 'pedurma' ? lemma.value : '', original_marker: type.value === 'pedurma' ? marker.value : '',
       raw_apparatus: type.value === 'pedurma' ? readText(raw) : '', variants: type.value === 'pedurma' ? draft.variants : []});
-    const journal = () => { try { localStorage.setItem(journalKey, JSON.stringify({id, base: version, value: collect(), pending})); } catch { notify('The local note recovery copy could not be saved.', true); } };
+    const journal = () => { try { recoveryStorage.setItem(journalKey, JSON.stringify({id, base: version, value: collect(), pending})); } catch { notify('The local note recovery copy could not be saved.', true); } };
     // An existing note saves as you type (H2); a change made by a button, not typing, says so here.
     let saver: Autosave | null = null; const edited = () => { journal(); saver?.changed(); };
     const renderVariants = () => {
@@ -174,11 +175,11 @@ export class EditorialPane {
       try {
         const saved = await this.save(id, sent.version, sent.value, sent.op);
         version = saved.entity_version; pending = null;
-        if (recoveredLegacy !== null && localStorage.getItem(legacyKey) === recoveredLegacy) localStorage.removeItem(legacyKey);
+        if (recoveredLegacy !== null && recoveryStorage.getItem(legacyKey) === recoveredLegacy) recoveryStorage.removeItem(legacyKey);
         recoveredLegacy = null;
         const oldKey = journalKey; journalKey = `kanava-note:${this.host.libraryId}:${this.host.projectId}:${id}:${clientId}`;
-        if (oldKey !== journalKey) localStorage.removeItem(oldKey);
-        if (JSON.stringify(collect()) !== JSON.stringify(sent.value)) journal(); else localStorage.removeItem(journalKey);
+        if (oldKey !== journalKey) recoveryStorage.removeItem(oldKey);
+        if (JSON.stringify(collect()) !== JSON.stringify(sent.value)) journal(); else recoveryStorage.removeItem(journalKey);
       } catch (error) {
         if (error instanceof ApiError && error.status >= 400 && error.status < 500) {pending = null; journal();}
         throw error;
@@ -190,7 +191,7 @@ export class EditorialPane {
       try {
         await commit();
         // Text typed while the note was being added stays here, and adding again saves it to the same note.
-        if (localStorage.getItem(journalKey) !== null) { notify('Note added. Your newer changes are still here; add them again to save them too.'); return; }
+        if (recoveryStorage.getItem(journalKey) !== null) { notify('Note added. Your newer changes are still here; add them again to save them too.'); return; }
         modal.close(); if (this.root.isConnected) await this.mount();
       } finally { add!.disabled = false; }
     }, 'primary');
@@ -204,7 +205,7 @@ export class EditorialPane {
       el('p', 'muted', note ? 'Changes save as you type; each save is kept in the note’s history.' : 'What you write is kept in this browser until you add it.'), ...(add ? [add] : []));
     modal.addEventListener('input', journal);
     try {
-      const localRaw = localStorage.getItem(journalKey), legacyRaw = localRaw === null ? localStorage.getItem(legacyKey) : null;
+      const localRaw = recoveryStorage.getItem(journalKey), legacyRaw = localRaw === null ? recoveryStorage.getItem(legacyKey) : null;
       const recovered = JSON.parse(localRaw ?? legacyRaw ?? 'null') as {id?: string; base: number; value: NoteInput; pending?: {op: string; version: number; value: NoteInput} | null} | null;
       if (recovered) modal.append(button('Review recovered note draft', () => {
         const compare = dialog('Recovered note draft', true); compare.append(el('p', 'muted', `Recovery base ${recovered.base}; current note ${version}. Review differences before saving.`), el('div', 'completion-prose', recovered.value.body),

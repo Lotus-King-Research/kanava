@@ -1,3 +1,6 @@
+import {hostedAccount} from './account';
+import {startHosted, signOut} from './hosted';
+import {recoveryStorage} from './account';
 import {processingHistory} from './processing_history';
 import {EditorialPane, type Note, type NoteInput} from './editorial';
 import {ThreadPane} from './note_threads';
@@ -193,7 +196,7 @@ class Workbench {
     });
     saveState.register(() => pendingPolicies() || workspacePending() || pendingPhonetics() || this.appearance.pending || this.sourceEditor?.pending || this.glossaryTable?.pending ? 'saving' : null);
     saveState.subscribe(kind => this.renderSave(kind)); saveState.start();
-    try { this.reviewShown = localStorage.getItem('kanava-reader-review') === 'true'; } catch { /* The choice lasts for this window. */ }
+    try { this.reviewShown = recoveryStorage.getItem('kanava-reader-review') === 'true'; } catch { /* The choice lasts for this window. */ }
     window.addEventListener('beforeunload', event => { if (threadComposing() || this.glossaryTable?.pending || [...this.sessions.values()].some(s => s.dirty) || this.appearance.pending || this.sourceEditor?.pending || pendingPolicies() || workspacePending() || pendingPhonetics()) { event.preventDefault(); void this.flush().catch(report); } });
     document.addEventListener('paste', event => { const target = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>('[contenteditable]') : null; if (target && !event.defaultPrevented) { event.preventDefault(); insertPlainText(target, event.clipboardData?.getData('text/plain') ?? ''); } });
     document.addEventListener('selectionchange', () => {
@@ -209,7 +212,7 @@ class Workbench {
     document.addEventListener('focusin',event=>{if(event.target instanceof HTMLElement&&event.target.closest('.thread-pane textarea,.version-inspector')){this.editingSelection=null;this.syncToolbar();}});
     await this.appearance.load(); await this.reloadLibrary();
     void Promise.all([document.fonts.load('24px \"Noto Serif Tibetan\"', 'བོད་'), document.fonts.load('19px Lora', 'Translation')]).then(fonts => { if (fonts.some(f => f.length === 0)) notify('A bundled font could not load. The current display is using a fallback.', true); }).catch(report);
-    const previous = localStorage.getItem('kanava-project'); if (previous && this.projects.some(p => !p.archived && p.project_id === previous)) await this.openProject(previous); else this.empty();
+    const previous = recoveryStorage.getItem('kanava-project'); if (previous && this.projects.some(p => !p.archived && p.project_id === previous)) await this.openProject(previous); else this.empty();
     this.depth = (history.state as Visit | null)?.depth ?? 0; this.remember();
     window.setInterval(() => void this.pollProcessing().catch(() => {}), 1500);
     const pending = await pendingDrafts(); if (pending.length) notify(`${pending.length} local draft${pending.length === 1 ? '' : 's'} available for recovery. Open the corresponding passage to review.`);
@@ -602,8 +605,8 @@ class Workbench {
   private empty() {if(this.focusMode)void this.setFocus(false);this.layout.view='other';this.layout.update();this.renderHeader();this.scroll.replaceChildren();const section=el('section','library-home'),content=el('div');section.append(el('h1','','Library'),content);this.scroll.append(section);this.libraryBrowser?.dispose();this.libraryBrowser=new LibraryBrowser(content,null,this.libraryHost(id=>this.goToText(id)));void this.libraryBrowser.mount().catch(report);}
   private get recentKey() {return `kanava-recent:${this.appearance.libraryId}`;}
   /** Texts opened most recently first, for the Library's Continue card. */
-  private recent(): string[] {try {const value = JSON.parse(localStorage.getItem(this.recentKey) ?? '[]'); return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];} catch {return [];}}
-  private rememberText(id: string) {try {localStorage.setItem(this.recentKey, JSON.stringify([id, ...this.recent().filter(item => item !== id)].slice(0, 8)));} catch { /* The Library falls back to the text edited last. */ }}
+  private recent(): string[] {try {const value = JSON.parse(recoveryStorage.getItem(this.recentKey) ?? '[]'); return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];} catch {return [];}}
+  private rememberText(id: string) {try {recoveryStorage.setItem(this.recentKey, JSON.stringify([id, ...this.recent().filter(item => item !== id)].slice(0, 8)));} catch { /* The Library falls back to the text edited last. */ }}
   private libraryHost(open: (id: string) => Promise<void>) {return {open, create: () => this.commands.run('new'), recent: () => this.recent()};}
   private importDialog() {
     const modal = dialog('New translation', true); const title = input('', 'Text title'); const author = input('', 'Author'); const mode = select([{label: 'Paste Tibetan text', value: 'paste'}, {label: 'Lotsawa House URL', value: 'url'}], 'paste');
@@ -620,20 +623,20 @@ class Workbench {
     clearAlignmentHighlight();
     await this.flush(); if(this.project?.project.project_id!==id){await this.closeFullscreen(false);await this.closePanel(false);this.clearInspector();this.findOpen=false;} this.sourceEditor?.dispose(); this.sourceEditor = null; const sequence = ++this.loadSequence; const project = await api<ProjectDetail>(`/projects/${id}`); if (sequence !== this.loadSequence) return;
     let saved: {view?: 'editor' | 'reader'; editionId?: string; projectSourceId?: string; projectSourceVersion?: string; sourceDraftId?: string | null; searchQuery?:string; searchScope?:string; passageFilter?:string} = {};
-    try { const parsed = JSON.parse(localStorage.getItem(`kanava-workspace:${this.appearance.libraryId}:${id}`) ?? '{}'); if (parsed && typeof parsed === 'object') saved = parsed; } catch { /* Invalid navigation preferences do not block a project. */ }
+    try { const parsed = JSON.parse(recoveryStorage.getItem(`kanava-workspace:${this.appearance.libraryId}:${id}`) ?? '{}'); if (parsed && typeof parsed === 'object') saved = parsed; } catch { /* Invalid navigation preferences do not block a project. */ }
     const portable = await loadWorkspace(id, this.appearance.libraryId); if (sequence !== this.loadSequence) return;
     if (portable.version > 0 || portable.preferences.editionId) saved = {...portable.preferences, editionId: portable.preferences.editionId ?? undefined, projectSourceId: portable.preferences.projectSourceId ?? undefined, projectSourceVersion: portable.preferences.projectSourceVersion ?? undefined};
     this.searchQuery=typeof saved.searchQuery==='string'?saved.searchQuery:'';this.searchScope=scopes.some(([value])=>value===saved.searchScope)?saved.searchScope!:'all';this.passageFilter=passageFilters.some(([value])=>value===saved.passageFilter)?saved.passageFilter!:'all';
     this.view = saved.view === 'reader' ? 'reader' : 'editor';
     await this.appearance.setContext(id, this.view); if (sequence !== this.loadSequence) return;
     this.project = project; this.edition = (saved.projectSourceId === project.project.selected_source_edition_id && saved.projectSourceVersion === project.source_editions.find(s => s.source_edition_id === project.project.selected_source_edition_id)?.active_text_version_id ? project.editions.find(e => !e.archived && e.translation_edition_id === saved.editionId) : null) ?? project.editions.find(e => !e.archived && e.source_edition_id === project.project.selected_source_edition_id && e.text_version_id === project.source_editions.find(s => s.source_edition_id === project.project.selected_source_edition_id)?.active_text_version_id && e.purpose === 'readable') ?? project.editions.find(e => !e.archived) ?? null;
-    this.active = null; this.activeState = null; this.editingSelection=null; this.selected = null; this.status = null; this.statusSignature = ''; localStorage.setItem('kanava-project', id); this.rememberText(id); this.renderHeader();
+    this.active = null; this.activeState = null; this.editingSelection=null; this.selected = null; this.status = null; this.statusSignature = ''; recoveryStorage.setItem('kanava-project', id); this.rememberText(id); this.renderHeader();
     // The bar's progress and processing status arrive at once rather than on the next poll.
     void this.pollProcessing().catch(() => {});
     if (!this.edition) { this.viewport?.dispose(); this.viewport = null; this.sessions.clear(); this.top.replaceChildren(button('Projects and editions', () => this.manage(), 'primary')); this.scroll.replaceChildren(el('p', 'muted', 'Every edition of this text is archived. Restore one in Projects and editions.')); return; }
     if (saved.sourceDraftId) { const draft = await api<SourceDraftState>(`/source-drafts/${saved.sourceDraftId}`); if (draft.project_id === id && draft.state === 'editing') { await this.startSourceDraft(draft); return; } }
     await this.loadRows();
-    const tableId=localStorage.getItem(this.glossaryTableKey());if(tableId&&this.project?.project.project_id===id)await this.openGlossaryTable(tableId);
+    const tableId=recoveryStorage.getItem(this.glossaryTableKey());if(tableId&&this.project?.project.project_id===id)await this.openGlossaryTable(tableId);
   }
   /** One bar (stage 5): which text, edition and progress on the left; Translate · Read · Publish in the
    * centre; processing, the save state, the palette and the menu on the right. */
@@ -699,6 +702,7 @@ class Workbench {
       project ? [['Glossary', 'glossary'], ['Guidelines', 'guidelines'], ['Notes', 'notes'], ['Projects and editions', 'manage']] : [['Projects and editions', 'manage']],
       [...(project ? [['Focus mode', 'focus', () => this.focusMode]] as [string, string, () => boolean][] : []), ['Daylight', 'theme.daylight', daylight, () => this.appearance.choose('theme', daylight() ? 'dark' : 'daylight')], ['Appearance', 'appearance'], ['Workspace', 'workspace'], ['Keyboard shortcuts', 'shortcuts']],
       [['Processing history', 'processing.history'], ['Backups', 'backups'], ['Dictionaries', 'dictionaries']],
+      ...(hostedAccount ? [[['Sign out', 'account.signout', undefined, async () => {await this.flush(true); await signOut();}]] as [string, string, (() => boolean)?, (() => unknown)?][]] : []),
     ];
     this.menuChecks.clear();
     sections.forEach((items, index) => {
@@ -772,7 +776,7 @@ class Workbench {
       projectSourceVersion: this.project.source_editions.find(s => s.source_edition_id === this.project!.project.selected_source_edition_id)?.active_text_version_id ?? null,
       sourceDraftId: this.sourceEditor?.id ?? null};
     updateWorkspace(this.project.project.project_id, value);
-    try { localStorage.setItem(`kanava-workspace:${this.appearance.libraryId}:${this.project.project.project_id}`, JSON.stringify(value)); }
+    try { recoveryStorage.setItem(`kanava-workspace:${this.appearance.libraryId}:${this.project.project.project_id}`, JSON.stringify(value)); }
     catch { notify('The local view recovery copy could not be saved. Library persistence will still be attempted.', true); }
   }
   /** Changes run one after another, so a second press waits for the first; the mode buttons stay usable and keep focus. */
@@ -913,7 +917,7 @@ class Workbench {
   private railControls() {
     const viewport = this.viewport;
     this.rail.controls(this.view === 'reader' && viewport ? {layout: viewport.readingLayout, layouts, setLayout: layout => viewport.setLayout(layout), review: this.reviewShown,
-      setReview: shown => {this.reviewShown = shown; viewport.setReview(shown); try { localStorage.setItem('kanava-reader-review', String(shown)); } catch { /* The choice lasts for this window. */ }}} : null);
+      setReview: shown => {this.reviewShown = shown; viewport.setReview(shown); try { recoveryStorage.setItem('kanava-reader-review', String(shown)); } catch { /* The choice lasts for this window. */ }}} : null);
   }
   private renderRow(row: Row, unit: ViewUnit) {
     const eid = this.edition!.translation_edition_id;
@@ -1328,9 +1332,9 @@ class Workbench {
     const destination = overview.collections.find(c => c.id === overview.selected_id && c.kind === 'glossary' && c.editable && c.active);
     if (destination) {
       const key = `kanava-glossary-quick:${this.appearance.libraryId}:${clientId}:${destination.id}`; let quick: {cells?: string[]; attempt?: unknown} | null = null;
-      try {quick = JSON.parse(localStorage.getItem(key) ?? 'null');} catch {/* The glossary keeps an unreadable entry for recovery. */}
+      try {quick = JSON.parse(recoveryStorage.getItem(key) ?? 'null');} catch {/* The glossary keeps an unreadable entry for recovery. */}
       if (quick?.attempt || quick?.cells?.some(value => value)) notify('Finish the word already in the glossary’s quick entry, then add this one.', true);
-      else localStorage.setItem(key, JSON.stringify({cells: [tibetan, english, '', '', '', '', '', '']}));
+      else recoveryStorage.setItem(key, JSON.stringify({cells: [tibetan, english, '', '', '', '', '', '']}));
     }
     await this.openFullscreen('glossary');
     this.fullscreen?.body.querySelector<HTMLInputElement>('.glossary-quick-fields input[aria-label="English"]')?.focus({preventScroll: true});
@@ -1754,7 +1758,7 @@ class Workbench {
     if(this.glossaryTable){await this.closeGlossaryTable(false);}
     await this.flush();this.tableFocus=document.activeElement as HTMLElement;this.tableInspector=this.inspectorMotion.open;
     const table=new GlossaryTable(policyId,this.appearance.libraryId,this.edition.target_language,()=>this.closeGlossaryTable());
-    this.glossaryTable=table;localStorage.setItem(this.glossaryTableKey(),policyId);this.top.inert=true;this.scroll.inert=true;this.top.setAttribute('aria-hidden','true');this.scroll.setAttribute('aria-hidden','true');
+    this.glossaryTable=table;recoveryStorage.setItem(this.glossaryTableKey(),policyId);this.top.inert=true;this.scroll.inert=true;this.top.setAttribute('aria-hidden','true');this.scroll.setAttribute('aria-hidden','true');
     this.main.append(table.root);if(this.fullscreen)this.fullscreen.root.inert=true;void this.inspectorMotion.set(false);this.syncToolbar();
     table.root.animate({opacity:[0,1],transform:['translateY(4px)','translateY(0)']},motion());
     try{await table.mount();if(entryId)table.focusEntry(entryId);}catch(error){await this.closeGlossaryTable(false);throw error;}
@@ -1766,9 +1770,9 @@ class Workbench {
     const table=this.glossaryTable;if(!table||this.tableClosing)return;this.tableClosing=true;
     try{
     await table.flush();if(this.glossaryTable!==table)return;
-    localStorage.removeItem(this.glossaryTableKey());table.root.inert=true;
+    recoveryStorage.removeItem(this.glossaryTableKey());table.root.inert=true;
     await table.root.animate({opacity:[1,0],transform:['translateY(0)','translateY(3px)']},motion('fast')).finished;
-    table.dispose();localStorage.removeItem(this.glossaryTableKey());this.glossaryTable=null;
+    table.dispose();recoveryStorage.removeItem(this.glossaryTableKey());this.glossaryTable=null;
     // The table may have opened over the Glossary view, which then takes the text area back.
     if(this.fullscreen)this.fullscreen.root.inert=false;else{this.top.inert=false;this.scroll.inert=false;this.top.removeAttribute('aria-hidden');this.scroll.removeAttribute('aria-hidden');}
     if(restore&&this.tableInspector&&!this.fullscreen){await this.inspectorMotion.set(true);await this.renderPanel();}
@@ -1801,4 +1805,4 @@ class Workbench {
     }, policy => this.openGlossaryTable(policy.policy_id));await pane.mount();return pane;
   }
 }
-void new Workbench().start().catch(report);
+void startHosted().then(() => new Workbench().start()).catch(report);

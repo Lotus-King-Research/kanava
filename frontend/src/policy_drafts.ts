@@ -1,3 +1,4 @@
+import {recoveryStorage, accountDatabase} from './account';
 import {policyBackground, backgroundSummaries, backgroundJournal} from './policy_background';
 import {api, ApiError, clientId, operation} from './client';
 import type {Policy} from './types';
@@ -14,14 +15,14 @@ export function beginPolicyComposition(node: HTMLElement) {if (compositions.has(
 export function endPolicyComposition(node: HTMLElement) {compositions.get(node)?.finish();compositions.delete(node);}
 export function policyInput(node: HTMLInputElement | HTMLTextAreaElement, update: () => void) {let composing = false;node.addEventListener('compositionstart', () => {composing = true;beginPolicyComposition(node);});node.addEventListener('compositionend', () => {composing = false;update();endPolicyComposition(node);});node.addEventListener('input', event => {if (!composing && !(event as InputEvent).isComposing) update();});}
 const database = new Promise<IDBDatabase>((resolve, reject) => {
-  const request = indexedDB.open('kanava-policy-drafts');
+  const request = indexedDB.open(accountDatabase('kanava-policy-drafts'));
   request.onupgradeneeded = () => {if (!request.result.objectStoreNames.contains('journals')) request.result.createObjectStore('journals', {keyPath: 'key'});};
   request.onsuccess = () => resolve(request.result);request.onerror = () => reject(request.error);
 });
 // A separate store lets existing windows keep their v1 draft connection open.
 // Adding undo must not block recovery behind an IndexedDB version upgrade.
 const historyDatabase = new Promise<IDBDatabase>((resolve, reject) => {
-  const request = indexedDB.open('kanava-policy-history', 1);request.onupgradeneeded = () => request.result.createObjectStore('histories', {keyPath: 'key'});request.onsuccess = () => resolve(request.result);request.onerror = () => reject(request.error);
+  const request = indexedDB.open(accountDatabase('kanava-policy-history'), 1);request.onupgradeneeded = () => request.result.createObjectStore('histories', {keyPath: 'key'});request.onsuccess = () => resolve(request.result);request.onerror = () => reject(request.error);
 });
 async function write(value: PolicyJournal | string) {
   const db = await database;await new Promise<void>((resolve, reject) => {const tx = db.transaction('journals', 'readwrite');const store = tx.objectStore('journals');if (typeof value === 'string') store.delete(value);else store.put(value);tx.oncomplete = () => resolve();tx.onerror = () => reject(tx.error);tx.onabort = () => reject(tx.error);});
@@ -172,7 +173,7 @@ export class PolicyDraftSession {
   async retain() {await this.persist();}
   private async close() {
     this.closed = true;clearTimeout(this.timer);await this.writing.catch(() => {});await write(this.journal.key);await policyBackground('delete', this.journal.key);sessions.delete(this.journal.key);
-    try {localStorage.removeItem(`kanava-policy-draft:${this.journal.library}:${this.journal.client_id}:${this.policy.policy_id}`);localStorage.removeItem(`kanava-policy-draft:${this.journal.library}:${this.journal.client_id}:${this.policy.policy_id}:operation`);} catch { /* The acknowledged library state remains authoritative. */ }
+    try {recoveryStorage.removeItem(`kanava-policy-draft:${this.journal.library}:${this.journal.client_id}:${this.policy.policy_id}`);recoveryStorage.removeItem(`kanava-policy-draft:${this.journal.library}:${this.journal.client_id}:${this.policy.policy_id}:operation`);} catch { /* The acknowledged library state remains authoritative. */ }
   }
 }
 

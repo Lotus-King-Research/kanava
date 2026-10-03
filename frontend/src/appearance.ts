@@ -1,3 +1,4 @@
+import {recoveryStorage} from './account';
 import {api, ApiError, button, dialog, el, field, input, notify, report, select} from './client';
 import {applyTheme, resolveTheme, themeLabels} from './theme';
 import type {Parameter, Preferences, Settings, Values} from './types';
@@ -34,9 +35,9 @@ export class Appearance {
     this.install(context); this.apply(); if (this.panelNode?.isConnected) this.panel(this.panelNode);
   }
   private install(context: Context) {
-    this.context = context; const remembered = localStorage.getItem(this.scopeKey()) as Layer | null; if (remembered && context.layers[remembered]) this.editing = remembered; if (!context.layers[this.editing]) this.editing = 'global';
+    this.context = context; const remembered = recoveryStorage.getItem(this.scopeKey()) as Layer | null; if (remembered && context.layers[remembered]) this.editing = remembered; if (!context.layers[this.editing]) this.editing = 'global';
     const layer = context.layers[this.editing]!; this.version = layer.version; this.saved = layer.data; this.values = {...layer.data.values}; this.dirty = false; this.touched.clear(); this.conflict = false; this.message = 'Saved';
-    const raw = localStorage.getItem(this.cacheKey());
+    const raw = recoveryStorage.getItem(this.cacheKey());
     if (raw) {
       try {
         const pending = JSON.parse(raw) as {version: number; data: Preferences; touched: string[]};
@@ -53,7 +54,7 @@ export class Appearance {
     }
   }
   async publicationPanel(container: HTMLElement) {
-    await this.save(); this.editing = 'publication'; localStorage.setItem(this.scopeKey(), this.editing);
+    await this.save(); this.editing = 'publication'; recoveryStorage.setItem(this.scopeKey(), this.editing);
     this.install(this.context); this.apply(); this.panel(container);
   }
   private valid(key: string, value: string | number) {
@@ -62,7 +63,7 @@ export class Appearance {
   }
   private scopeKey() { return `kanava-appearance-scope:${this.context.library_id}:${this.context.project_id ?? 'global'}`; }
   private cacheKey() { return `kanava-appearance:${this.context.library_id}:${this.context.layers[this.editing]!.scope}`; }
-  private cache() { try { if (this.dirty) localStorage.setItem(this.cacheKey(), JSON.stringify({version: this.version, data: {...this.saved, values: this.values}, touched: [...this.touched]})); else localStorage.removeItem(this.cacheKey()); } catch { this.message = 'Browser recovery storage is unavailable. Keep this window open until settings are saved.'; } }
+  private cache() { try { if (this.dirty) recoveryStorage.setItem(this.cacheKey(), JSON.stringify({version: this.version, data: {...this.saved, values: this.values}, touched: [...this.touched]})); else recoveryStorage.removeItem(this.cacheKey()); } catch { this.message = 'Browser recovery storage is unavailable. Keep this window open until settings are saved.'; } }
   private order(layer: Layer): Layer[] { return layer === 'global' ? ['global'] : layer === 'project' ? ['global', 'project'] : ['global', 'project', layer]; }
   resolved(layer: Layer = this.context.project_id ? this.context.view : 'global') {
     const values: Values = Object.fromEntries(this.parameters.map(p => [p.key, p.default])); const origins: Record<string, string> = Object.fromEntries(this.parameters.map(p => [p.key, 'default']));
@@ -173,9 +174,9 @@ export class Appearance {
     const header = el('tr'); for (const title of ['Control', 'Saved', 'Local']) header.append(el('th', '', title)); table.append(header);
     for (const key of this.touched) { const p = this.parameters.find(p => p.key === key)!; const row = el('tr'); for (const text of [p.label, String(layer.data.values[key] ?? 'Inherited'), String(this.values[key] ?? 'Inherited')]) row.append(el('td', '', text)); table.append(row); }
     const actions = el('div', 'panel-actions');
-    actions.append(button('Use saved values', () => { localStorage.removeItem(this.cacheKey()); this.install(remote); this.apply(); if (this.panelNode) this.panel(this.panelNode); modal.close(); }, 'quiet'), button('Keep my changed controls', async () => {
+    actions.append(button('Use saved values', () => { recoveryStorage.removeItem(this.cacheKey()); this.install(remote); this.apply(); if (this.panelNode) this.panel(this.panelNode); modal.close(); }, 'quiet'), button('Keep my changed controls', async () => {
       const changed = new Set(this.touched); const local = {...this.values}; const merged = {...layer.data.values}; for (const key of changed) { if (Object.hasOwn(local, key)) merged[key] = local[key]; else delete merged[key]; }
-      localStorage.removeItem(this.cacheKey()); this.install(remote); this.replace(merged, {...layer.data.retired_values, ...this.saved.retired_values}); this.touched = changed; this.conflict = false; await this.save(); this.apply(); if (this.panelNode) this.panel(this.panelNode); modal.close();
+      recoveryStorage.removeItem(this.cacheKey()); this.install(remote); this.replace(merged, {...layer.data.retired_values, ...this.saved.retired_values}); this.touched = changed; this.conflict = false; await this.save(); this.apply(); if (this.panelNode) this.panel(this.panelNode); modal.close();
     }, 'primary'));
     modal.append(el('p', 'muted', 'Keeping your changes preserves saved controls you did not edit.'), table, actions);
   }
@@ -196,7 +197,7 @@ export class Appearance {
   }
   panel(container: HTMLElement, sample?: Sample) {
     if (sample) this.sampleText = sample; this.panelNode = container; container.replaceChildren(); const scopes = Object.keys(this.context.layers) as Layer[];
-    const layer = select(scopes.map(value => ({value, label: names[value]})), this.editing); layer.onchange = () => void (async () => { const target = layer.value as Layer; await this.save(); this.editing = target; localStorage.setItem(this.scopeKey(), target); this.install(this.context); this.apply(); this.panel(container); })().catch(error => { layer.value = this.editing; report(error); });
+    const layer = select(scopes.map(value => ({value, label: names[value]})), this.editing); layer.onchange = () => void (async () => { const target = layer.value as Layer; await this.save(); this.editing = target; recoveryStorage.setItem(this.scopeKey(), target); this.install(this.context); this.apply(); this.panel(container); })().catch(error => { layer.value = this.editing; report(error); });
     container.append(field('Edit appearance for', layer), el('p', 'muted', 'Global → project → view. Each control shows its inherited value or override. Publication has its own preview.'));
     this.statusNode = el('p', 'muted'); const compare = button('Compare local and saved settings', () => this.compare(), 'quiet appearance-conflict'); container.append(this.statusNode, compare);
     // The preview shows the passage you are working on, so a change is judged on your own text.

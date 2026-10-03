@@ -1,3 +1,4 @@
+import {recoveryStorage} from './account';
 import {autosave} from './autosave';
 import {api, ApiError, button, clientId, dialog, el, field, input, operation, report} from './client';
 import {readText} from './text';
@@ -25,11 +26,11 @@ class PhoneticSession {
     this.saved = {text: this.text, reason: this.reason}; this.history = [this.saved];
   }
   retain() {
-    localStorage.setItem(this.key, JSON.stringify({text: this.text, reason: this.reason, version: this.version,
+    recoveryStorage.setItem(this.key, JSON.stringify({text: this.text, reason: this.reason, version: this.version,
       base: this.base, dirty: this.dirty, attempt: this.attempt, acceptance: this.acceptance, history: this.history, cursor: this.cursor}));
   }
   async recoverJournal() {
-    const raw = localStorage.getItem(this.key); if (!raw) return;
+    const raw = recoveryStorage.getItem(this.key); if (!raw) return;
     const local = JSON.parse(raw) as {text: string; reason: string; version: number; base: number; dirty: boolean; attempt: Attempt | null; acceptance?: AcceptAttempt | null; history: EditValue[]; cursor: number};
     if (local.acceptance) {
       Object.assign(this, {text: local.text, reason: local.reason, dirty: local.dirty, attempt: local.attempt,
@@ -48,11 +49,11 @@ class PhoneticSession {
         el('h3', '', 'Current saved phonetics'), el('blockquote', 'phonetics completion-prose', this.text),
         el('h3', '', 'Kept in this browser'), el('blockquote', 'phonetics completion-prose', local.text),
         button('Use recovered content as current-base draft', () => {
-          localStorage.setItem(this.key + ':displaced:' + Date.now(), raw);
+          recoveryStorage.setItem(this.key + ':displaced:' + Date.now(), raw);
           this.edit({text: local.text, reason: local.reason}); decided = true; modal.close(); resolve();
         }, 'primary'),
         button('Keep current saved phonetics', () => {
-          localStorage.setItem(this.key + ':displaced:' + Date.now(), raw);
+          recoveryStorage.setItem(this.key + ':displaced:' + Date.now(), raw);
           this.retain(); decided = true; modal.close(); resolve();
         }, 'quiet'));
       modal.addEventListener('close', () => {if (!decided) reject(new Error('Your unsaved phonetics are still kept in this browser.'));});
@@ -176,7 +177,7 @@ export async function phoneticEditor(root: HTMLElement, libraryId: string, sourc
           button('Recover against this saved revision', async () => {
             const saved = await api<Draft>(path + '/draft/recover', 'POST', {operation_id: operation(), client_id: clientId, text_version_id: versionId, expected_version: edit.version,
               expected_head_revision: current.current!.revision, recovery_draft_id: item.id, expected_recovery_version: item.version});
-            sessions.delete(key); localStorage.removeItem(key); compare.close(); modal.close(); void saved;
+            sessions.delete(key); recoveryStorage.removeItem(key); compare.close(); modal.close(); void saved;
             if (root.isConnected) await phoneticEditor(root, libraryId, sourceId, versionId, segment, refreshed);
           }, 'primary'));
       }, 'quiet'));

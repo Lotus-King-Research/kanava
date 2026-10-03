@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -45,6 +46,22 @@ class Result:
 class Cli:
     def __init__(self, workspace: Workspace):
         self.w, self.r = workspace, workspace.repo
+        self.slots = None
+
+    @contextmanager
+    def execution_slot(self, cancel=None):
+        if self.slots is None:
+            yield
+            return
+        while not self.slots.acquire(timeout=.1):
+            if cancel and cancel.is_set():
+                fail("EXECUTION_CANCELLED", "The AI request was cancelled while waiting for capacity.")
+        try:
+            if cancel and cancel.is_set():
+                fail("EXECUTION_CANCELLED", "The AI request was cancelled.")
+            yield
+        finally:
+            self.slots.release()
 
     @staticmethod
     def environment() -> dict:
@@ -55,6 +72,8 @@ class Cli:
         return environment
 
     def preflight(self, profile: ExecutionProfile) -> dict:
+        if getattr(self.r, "hosted_root", None) and profile.executable != "codex":
+            fail("EXECUTION_FORBIDDEN", "Hosted execution uses the installed Codex CLI.", 403)
         executable = shutil.which(profile.executable)
         if not executable:
             fail("EXECUTION_FAILED", "Codex CLI is not installed or its executable is unavailable.", 409)
@@ -255,7 +274,7 @@ class Cli:
                            "-c", 'web_search="disabled"', "--disable", "shell_tool", "--disable", "multi_agent",
                            "--disable", "memories", "--disable", "skill_search", "--disable", "enable_mcp_apps",
                            "--output-schema", str(schema_path), "--output-last-message", str(response_path), "--json", "--color", "never", "-"]
-                with prompt_path.open("rb") as stdin, (root / "stdout.jsonl").open("wb") as out, (root / "stderr.txt").open("wb") as err:
+                with self.execution_slot(cancel), prompt_path.open("rb") as stdin, (root / "stdout.jsonl").open("wb") as out, (root / "stderr.txt").open("wb") as err:
                     host_specification = root / "command.json"
                     host_specification.write_text(json.dumps({"command": command, "parent_pid": os.getpid()}))
                     process = subprocess.Popen([sys.executable, str(Path(__file__).with_name("cli_host.py")), str(host_specification)],
@@ -309,6 +328,8 @@ class Cli:
                     fail("RESPONSE_ENVELOPE_INVALID", "The CLI stream and last-message file disagree.")
                 status, verified, evidence = "completed", True, events["context_evidence"]
         except KanavaError as exc:
+            if exc.code == "EXECUTION_CANCELLED":
+                status = "cancelled"
             error = exc.payload()
             value = None
         except (OSError, subprocess.SubprocessError) as exc:

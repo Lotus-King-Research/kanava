@@ -1,0 +1,82 @@
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+from kanava.api import Services, create_app
+from kanava.errors import KanavaError
+from kanava.file_backups import export_library, restore_library
+from kanava.server_cli import restore_accounts
+
+pytest_plugins = ('test_backups',)
+
+
+def test_individual_files_rebuild_history_drafts_resources_and_search(library, tmp_path):
+    backup, project, eid = library
+    source = backup.r.directory
+    # Populate disposable search indexes to exercise rebuilding rather than copying SQLite internals.
+    services = Services(source)
+    with services.workspace.repo.connection() as db:
+        services.memory.sync(db)
+    files = tmp_path / 'files'
+    exported = export_library(source, files)
+    assert not list(files.rglob('*.sqlite3'))
+    assert list((files / 'artifacts').rglob('*.json'))
+    assert list((files / 'rows' / 'drafts').rglob('*.json'))
+    manifest_before = (files / 'manifest.json').read_bytes()
+    export_library(source, files)
+    assert (files / 'manifest.json').read_bytes() == manifest_before
+    target = tmp_path / 'recovered'
+    result = restore_library(files, target)
+    assert result['library_id'] == exported['library_id']
+    restored = Services(target)
+    state = restored.editor.state(eid, 1)
+    assert state['draft']['text'] == 'Unreviewed edited text.'
+    assert state['head']['target_text'] == 'Tibetan text.'
+    with services.workspace.repo.connection() as original, restored.workspace.repo.connection() as db:
+        assert list(map(tuple, original.execute('SELECT rowid,id,artifact_ref FROM records')))[:10] == list(map(tuple, db.execute('SELECT rowid,id,artifact_ref FROM records')))[:10]
+        assert db.execute("SELECT count(*) FROM jobs WHERE state IN ('queued','running')").fetchone()[0] == 0
+        assert db.execute("SELECT value FROM metadata WHERE key='memory_cursor'").fetchone() is None
+        restored.memory.sync(db)
+        assert db.execute('SELECT count(*) FROM memory_index').fetchone()[0] > 0
+    with TestClient(create_app(target, enable_workers=False), base_url="http://127.0.0.1:8743") as client:
+        assert client.get('/api/projects/' + project['project']['project_id']).status_code == 200
+
+
+def test_corrupt_file_and_existing_destination_fail_safely(library, tmp_path):
+    backup, _, _ = library
+    files = tmp_path / 'files'
+    export_library(backup.r.directory, files)
+    manifest = json.loads((files / 'manifest.json').read_bytes())
+    artifact = next(name for name in manifest['files'] if name.startswith('artifacts/'))
+    (files / artifact).write_bytes(b'corrupted')
+    destination = tmp_path / 'recovered'
+    with pytest.raises(KanavaError) as error:
+        restore_library(files, destination)
+    assert error.value.code == 'BACKUP_INTEGRITY'
+    assert not destination.exists()
+    destination.mkdir()
+    with pytest.raises(KanavaError) as error:
+        restore_library(files, destination)
+    assert error.value.code == 'RESTORE_DESTINATION'
+
+
+def test_account_identity_recovery_requires_fresh_credentials(tmp_path):
+    from kanava.accounts import Accounts
+    from kanava.integrity import json_bytes
+    root = tmp_path / 'original'
+    accounts = Accounts(root)
+    aid = accounts.create('mikko', 'long-example-password')
+    library = root / 'accounts' / aid / 'library'
+    Services(library)
+    checkout = tmp_path / 'backup'
+    export_library(library, checkout / 'accounts' / aid / 'library')
+    (checkout / 'accounts.json').write_bytes(json_bytes({'format': 'kanava-accounts-1', 'accounts': accounts.list()}))
+    destination = tmp_path / 'recovered'
+    restore_accounts(checkout, destination)
+    recovered = Accounts(destination)
+    assert recovered.list() == accounts.list()
+    with pytest.raises(KanavaError):
+        recovered.login('mikko', 'long-example-password', 'ip')
+    recovered.reset('mikko', 'different-long-password')
+    assert recovered.login('mikko', 'different-long-password', 'ip')

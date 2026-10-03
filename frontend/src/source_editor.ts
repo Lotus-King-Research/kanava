@@ -1,3 +1,4 @@
+import {accountDatabase} from './account';
 import {api, ApiError, button, clientId, dialog, el, field, input, operation, report} from './client';
 import {capture, insertPlainText, readText, restoreSelection, type TextSelection} from './text';
 import {TextViewport, type ViewUnit} from './viewport';
@@ -9,7 +10,7 @@ interface Content { name: string; reason: string; passages: SourcePassage[]; joi
 interface Journal { key: string; token: string; base: number; content: Content }
 interface Change { before: Content; after: Content; id: number | null; selection: TextSelection | null; at: number; kind: string }
 interface Mounted { node: HTMLElement; row: HTMLElement; original: string; controls: HTMLElement }
-const database = new Promise<IDBDatabase>((resolve,reject)=>{const request=indexedDB.open('kanava-source-drafts',1);request.onupgradeneeded=()=>request.result.createObjectStore('pending',{keyPath:'key'});request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});
+const database = new Promise<IDBDatabase>((resolve,reject)=>{const request=indexedDB.open(accountDatabase('kanava-source-drafts'),1);request.onupgradeneeded=()=>request.result.createObjectStore('pending',{keyPath:'key'});request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});
 async function journal(key: string, value?: Journal | null, token?: string): Promise<Journal | null> {
   const db=await database;return new Promise((resolve,reject)=>{const tx=db.transaction('pending',value===undefined?'readonly':'readwrite');const store=tx.objectStore('pending');const request=store.get(key);let result:Journal|null=null;
     request.onsuccess=()=>{result=request.result??null;if(value)store.put(value);else if(value===null&&(!token||result?.token===token))store.delete(key);};tx.oncomplete=()=>resolve(result);tx.onerror=()=>reject(tx.error);});

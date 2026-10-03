@@ -1,3 +1,4 @@
+import {recoveryStorage} from './account';
 import {api, ApiError, button, clientId, dialog, el, field, input, operation, report, select} from './client';
 import {motion} from './motion';
 import {iconButton} from './navigation_icons';
@@ -33,7 +34,7 @@ export class GlossaryPane {
     // The collections stay current on their own (C5): coming back to this window after it was hidden reads them
     // again, unless you are working in the pane: a quick entry under way, or the entry editor, which keeps its own draft.
     const returned=()=>{if(!this.root.isConnected){document.removeEventListener('visibilitychange',returned);return;}
-      if(document.visibilityState!=='visible'||this.legacyPane||this.legacyFlight||this.root.closest('[hidden]')||this.root.contains(document.activeElement)||this.quickBusy||localStorage.getItem(this.quickKey))return;
+      if(document.visibilityState!=='visible'||this.legacyPane||this.legacyFlight||this.root.closest('[hidden]')||this.root.contains(document.activeElement)||this.quickBusy||recoveryStorage.getItem(this.quickKey))return;
       void this.refresh().catch(()=>{});};
     document.addEventListener('visibilitychange',returned);
     this.data=await api<Overview>(`${this.endpoint}?edition_id=${this.edition.translation_edition_id}`);
@@ -96,11 +97,11 @@ export class GlossaryPane {
     if(current)void this.search().catch(report);
   }
   private quickEntry(){
-    let quick:Quick={cells:Array(8).fill('')};try{quick=JSON.parse(localStorage.getItem(this.quickKey)??'null')??quick;}catch{/* Preserve unreadable recovery outside this form. */}
+    let quick:Quick={cells:Array(8).fill('')};try{quick=JSON.parse(recoveryStorage.getItem(this.quickKey)??'null')??quick;}catch{/* Preserve unreadable recovery outside this form. */}
     if(!Array.isArray(quick.cells)||quick.cells.length!==8)quick={cells:Array(8).fill('')};
     const key=this.quickKey,collection=this.collection,section=this.section('Add a word'),form=el('form','glossary-quick-form'),note=el('p','muted glossary-quick-status');
     const controls:(HTMLInputElement|HTMLTextAreaElement)[]=[];let composing=false;
-    const retain=()=>{try{localStorage.setItem(key,JSON.stringify(quick));}catch{note.textContent='This word cannot be kept in browser recovery. Add it before leaving.';}};
+    const retain=()=>{try{recoveryStorage.setItem(key,JSON.stringify(quick));}catch{note.textContent='This word cannot be kept in browser recovery. Add it before leaving.';}};
     const add=iconButton('plus','Add word',()=>submit());add.classList.add('glossary-add-word');
     const state=()=>{add.disabled=this.quickBusy||this.changingCollection||composing||!quick.attempt&&(!quick.cells[0].trim()||!quick.cells[1].trim());};this.quickState=state;
     bindFormRecovery<Quick>(form,key,({value,message})=>{
@@ -172,10 +173,10 @@ export class GlossaryPane {
     const destination=this.data.collections.find(c=>c.id===this.data.selected_id&&c.editable&&c.kind==='glossary');
     if(!destination){void this.create();return;}
     const key=`kanava-glossary-quick:${this.library}:${clientId}:${destination.id}`;
-    const old=JSON.parse(localStorage.getItem(key)??'null') as Quick|null;
+    const old=JSON.parse(recoveryStorage.getItem(key)??'null') as Quick|null;
     if(old?.attempt||old?.cells.some(v=>v)){report(new Error('Finish the word already in quick entry before copying another.'));this.collection=destination.id;this.render();return;}
     const cells=match.cells?[...match.cells]:[match.headword??'','',new DOMParser().parseFromString(match.description??'','text/html').body.textContent??'','','','',`${match.collection_name} · entry ${match.entry_number} · ${match.data_revision}\nSource SHA-256: ${match.data_sha256}`,'Choose and verify the English rendering.'];
-    localStorage.setItem(key,JSON.stringify({cells}));this.collection=destination.id;this.render();
+    recoveryStorage.setItem(key,JSON.stringify({cells}));this.collection=destination.id;this.render();
     this.content.querySelector<HTMLInputElement>('.glossary-quick-fields input[aria-label="English"]')?.focus({preventScroll:true});
   }
   private advancedSection(){

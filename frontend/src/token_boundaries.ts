@@ -1,3 +1,4 @@
+import {recoveryStorage} from './account';
 import {button, el, input} from './client';
 import {capture, readText, restoreSelection} from './text';
 import type {SegmentState} from './types';
@@ -15,20 +16,20 @@ export function wordBoundaries(source:HTMLElement,state:SegmentState,key:string,
   const reason=input('','Reason (optional)');reason.className='boundary-reason';reason.setAttribute('aria-label','Word grouping reason');
   const help=el('p','muted boundary-help','Place the caret in the Tibetan and press Space to split a word there. Press Backspace or Delete at a boundary, or select across words, to join them; ⌘Z undoes. Your changes are saved when you finish, with Done or Esc, and the translation’s word links then need a look.');help.id=`boundary-help-${crypto.randomUUID()}`;help.hidden=true;
   const about=button('?',()=>{help.hidden=!help.hidden;about.setAttribute('aria-expanded',String(!help.hidden));},'quiet boundary-about');about.setAttribute('aria-label','About word boundaries');about.setAttribute('aria-expanded','false');about.setAttribute('aria-controls',help.id);
-  const store=()=>{if(conflict)return;try{if(!reason.value&&same(cuts,initial)){localStorage.removeItem(key);return;}localStorage.setItem(key,JSON.stringify({source:text,snapshot:state.source_tokens?.token_snapshot_id??null,preference:state.source_token_preference_version,cuts,reason:reason.value}));}catch{status.textContent='These word boundaries could not be saved to local recovery.';}};
-  try{const pending=JSON.parse(localStorage.getItem(key)??'null');if(pending){const valid=pending.source===text&&Array.isArray(pending.cuts)&&pending.cuts.every((n:unknown)=>typeof n==='number'&&Number.isInteger(n)&&n>0&&n<chars.length)&&typeof pending.reason==='string';if(valid){recovered={cuts:[...new Set<number>(pending.cuts)].sort((a,b)=>a-b),reason:pending.reason};if(pending.snapshot===(state.source_tokens?.token_snapshot_id??null)&&pending.preference===state.source_token_preference_version){cuts=recovered.cuts;reason.value=recovered.reason;status.textContent='Recovered unsaved word boundaries.';}else{conflict=true;status.textContent='The saved grouping has changed. Review your recovered boundaries against the current source before saving them as a new correction.';}}else{conflict=true;status.textContent='The local word-boundary recovery copy does not match this source.';}}}catch{conflict=true;status.textContent='The local word-boundary recovery copy could not be read.';}
+  const store=()=>{if(conflict)return;try{if(!reason.value&&same(cuts,initial)){recoveryStorage.removeItem(key);return;}recoveryStorage.setItem(key,JSON.stringify({source:text,snapshot:state.source_tokens?.token_snapshot_id??null,preference:state.source_token_preference_version,cuts,reason:reason.value}));}catch{status.textContent='These word boundaries could not be saved to local recovery.';}};
+  try{const pending=JSON.parse(recoveryStorage.getItem(key)??'null');if(pending){const valid=pending.source===text&&Array.isArray(pending.cuts)&&pending.cuts.every((n:unknown)=>typeof n==='number'&&Number.isInteger(n)&&n>0&&n<chars.length)&&typeof pending.reason==='string';if(valid){recovered={cuts:[...new Set<number>(pending.cuts)].sort((a,b)=>a-b),reason:pending.reason};if(pending.snapshot===(state.source_tokens?.token_snapshot_id??null)&&pending.preference===state.source_token_preference_version){cuts=recovered.cuts;reason.value=recovered.reason;status.textContent='Recovered unsaved word boundaries.';}else{conflict=true;status.textContent='The saved grouping has changed. Review your recovered boundaries against the current source before saving them as a new correction.';}}else{conflict=true;status.textContent='The local word-boundary recovery copy does not match this source.';}}}catch{conflict=true;status.textContent='The local word-boundary recovery copy could not be read.';}
   // Finishing saves the changes (H2): Done, Esc, or leaving for another passage. Nothing to save is fine;
   // recovered boundaries that no longer match wait in local recovery until they are reviewed or discarded.
   let flight:Promise<boolean>|null=null;
   const finish=():Promise<boolean>=>flight??=(async()=>{
-    if(conflict)return false;if(same(cuts,initial)){if(!reason.value)localStorage.removeItem(key);return true;}
+    if(conflict)return false;if(same(cuts,initial)){if(!reason.value)recoveryStorage.removeItem(key);return true;}
     const splits=cuts.filter(n=>!initial.includes(n)).length,joins=initial.filter(n=>!cuts.includes(n)).length;
     const why=reason.value.trim()||`Corrected Tibetan word boundaries of passage ${state.segment.segment_id} in the editor: ${splits} ${splits===1?'split':'splits'}, ${joins} ${joins===1?'join':'joins'}.`;
-    done.disabled=true;store();const sent=localStorage.getItem(key);
-    try{await save([...cuts],why);if(localStorage.getItem(key)===sent)localStorage.removeItem(key);return true;}finally{done.disabled=false;flight=null;}
+    done.disabled=true;store();const sent=recoveryStorage.getItem(key);
+    try{await save([...cuts],why);if(recoveryStorage.getItem(key)===sent)recoveryStorage.removeItem(key);return true;}finally{done.disabled=false;flight=null;}
   })();
   const done=button('Done',async()=>{if(conflict)throw new Error('Review the recovered boundaries or discard them first.');if(await finish())closed();},'primary');done.setAttribute('aria-label','Done with word boundaries');
-  const discard=button('Discard changes',()=>{localStorage.removeItem(key);cuts=[...initial];closed();},'quiet');discard.setAttribute('aria-label','Discard word boundary changes');
+  const discard=button('Discard changes',()=>{recoveryStorage.removeItem(key);cuts=[...initial];closed();},'quiet');discard.setAttribute('aria-label','Discard word boundary changes');
   const sync=()=>{done.disabled=conflict;};
   // The words are spans of the unchanged source; readText() and scalar offsets are unaffected.
   const render=()=>{const selected=document.activeElement===source?capture(source):null,offsets=[0,...cuts,chars.length];source.replaceChildren(...offsets.slice(1).map((end,i)=>el('span','source-word',chars.slice(offsets[i],end).join(''))));if(selected)restoreSelection(source,selected);sync();};

@@ -1,0 +1,142 @@
+"""Small operator interface for hosted accounts, Git checkpoints and disaster recovery."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+from pathlib import Path
+
+from .accounts import Accounts
+from .api import create_app
+from .backups import hash_file
+from .errors import KanavaError, fail
+from .file_backups import export_library, restore_library, write_changed
+from .integrity import json_bytes
+
+
+def backup(root: Path, checkout: Path):
+    accounts = Accounts(root)
+    if not (checkout / '.git').is_dir():
+        fail('BACKUP_REPOSITORY', 'Use a checkout of the private backup repository.')
+    try:
+        # No pulls or unreviewed merges: this server is the only backup writer.
+        entries = accounts.list()
+        summaries = {}
+        for account in entries:
+            account_root = root / 'accounts' / account['id']
+            libraries = sorted(path.parent for path in account_root.glob('*/kanava.sqlite3'))
+            account['libraries'] = [path.name for path in libraries]
+            summaries[account['id']] = {path.name: export_library(path, checkout / 'accounts' / account['id'] / path.name) for path in libraries}
+        write_changed(checkout / 'accounts.json', json_bytes({'format': 'kanava-accounts-1', 'accounts': entries}))
+        subprocess.run(['git', '-C', str(checkout), 'add', '--', 'accounts.json', 'accounts'], check=True)
+        changed = subprocess.run(['git', '-C', str(checkout), 'diff', '--cached', '--quiet']).returncode
+        if changed:
+            subprocess.run(['git', '-C', str(checkout), 'commit', '-q', '-m', 'Checkpoint Kanava account work'], check=True)
+        # Push even with no new changes: failed earlier pushes must be retried.
+        subprocess.run(['git', '-C', str(checkout), 'push', '-q', 'origin', 'HEAD:main'], check=True, timeout=180)
+        import time
+        result = {'state': 'completed', 'completed_at': time.time(), 'accounts': summaries,
+                  'commit': subprocess.check_output(['git', '-C', str(checkout), 'rev-parse', 'HEAD'], text=True).strip()}
+        write_changed(root / 'git-backup-status.json', json_bytes(result))
+        return result
+    except Exception as exc:
+        write_changed(root / 'git-backup-status.json', json_bytes({'state': 'failed', 'error': type(exc).__name__}))
+        raise
+
+
+def restore_accounts(checkout: Path, destination: Path):
+    if destination.exists():
+        fail('RESTORE_DESTINATION', 'Use a new destination for account recovery.', 409)
+    manifest = json.loads((checkout / 'accounts.json').read_bytes())
+    if manifest.get('format') != 'kanava-accounts-1':
+        fail('BACKUP_SCHEMA', 'Unsupported account backup format.')
+    entries = manifest['accounts']
+    # Stage the whole account datastore; a failed account does not expose a partial restore.
+    import tempfile
+
+    from .backups import publish_directory
+    from .hosted import ACCOUNT_ID
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='.kanava-account-restore-', dir=destination.parent) as tmp:
+        stage = Path(tmp) / 'server'
+        accounts = Accounts(stage)
+        accounts.restore_identities(entries)
+        for account in entries:
+            if not ACCOUNT_ID.fullmatch(account['id']):
+                fail('BACKUP_SCHEMA', 'Unsafe account identity in backup.')
+            for name in account.get('libraries', ['library']):
+                if not isinstance(name, str) or Path(name).name != name or name in {'.', '..'}:
+                    fail('BACKUP_SCHEMA', 'Unsafe library identity in backup.')
+                source = checkout / 'accounts' / account['id'] / name
+                restore_library(source, stage / 'accounts' / account['id'] / name)
+        publish_directory(stage, destination)
+    return {'accounts': len(entries), 'destination': str(destination), 'login': 'operator-password-reset-required'}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--root', type=Path, default=Path(os.environ.get('KANAVA_SERVER_ROOT', '/var/lib/kanava')))
+    commands = parser.add_subparsers(dest='command', required=True)
+    for name in ['add-user', 'reset-password']:
+        command = commands.add_parser(name)
+        command.add_argument('username')
+        command.add_argument('--password-file', required=True, type=Path)
+    commands.add_parser('list-users')
+    token = commands.add_parser('issue-token')
+    token.add_argument('username')
+    token.add_argument('--output', required=True, type=Path)
+    attach = commands.add_parser('import-library')
+    attach.add_argument('username')
+    attach.add_argument('library', type=Path)
+    export = commands.add_parser('backup')
+    export.add_argument('--checkout', required=True, type=Path)
+    restore = commands.add_parser('restore')
+    restore.add_argument('--checkout', required=True, type=Path)
+    restore.add_argument('--destination', required=True, type=Path)
+    args = parser.parse_args(argv)
+    try:
+        accounts = Accounts(args.root)
+        if args.command == 'add-user':
+            result = {'account_id': accounts.create(args.username, args.password_file.read_text().strip())}
+        elif args.command == 'reset-password':
+            accounts.reset(args.username, args.password_file.read_text().strip())
+            result = {'reset': True}
+        elif args.command == 'list-users':
+            result = {'accounts': accounts.list()}
+        elif args.command == 'issue-token':
+            account = next((a for a in accounts.list() if a['username'] == args.username), None)
+            if not account:
+                fail('ACCOUNT_MISSING', 'The account does not exist.', 404)
+            token = accounts.issue(account['id'])
+            fd = os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, 'w') as output:
+                output.write(token + '\n')
+            result = {'token_file': str(args.output)}
+        elif args.command == 'import-library':
+            account = next((a for a in accounts.list() if a['username'] == args.username), None)
+            if not account:
+                fail('ACCOUNT_MISSING', 'The account does not exist.', 404)
+            destination = args.root / 'accounts' / account['id'] / 'library'
+            if destination.exists():
+                fail('RESTORE_DESTINATION', 'Account already has a library.', 409)
+            import tempfile
+            with tempfile.TemporaryDirectory(prefix='kanava-account-import-') as tmp:
+                export_library(args.library, Path(tmp))
+                restore_library(Path(tmp), destination)
+            # Install runtime state only after lossless native verification.
+            create_app(destination, enable_workers=False)
+            result = {'library': str(destination), 'database_sha256': hash_file(destination / 'kanava.sqlite3')}
+        elif args.command == 'backup':
+            result = backup(args.root, args.checkout)
+        else:
+            result = restore_accounts(args.checkout, args.destination)
+        print(json.dumps(result))
+        return 0
+    except KanavaError as exc:
+        print(json.dumps(exc.payload()))
+        return 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

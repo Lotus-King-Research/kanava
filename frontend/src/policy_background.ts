@@ -1,7 +1,8 @@
+import {hostedAccount} from './account';
 import {ApiError} from './client';
 import type {PolicyJournal} from './policy_drafts';
 import type {Policy} from './types';
-const worker = new Worker(new URL('./policy_worker.ts', import.meta.url), {type: 'module'});
+const worker = new Worker(new URL('./policy_worker.ts', import.meta.url), {type: 'module', name: hostedAccount});
 let next = 0;
 const waiting = new Map<number, {resolve: (value: any) => void; reject: (error: unknown) => void}>();
 worker.onmessage = event => {

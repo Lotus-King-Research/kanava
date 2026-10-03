@@ -1,0 +1,236 @@
+"""Authenticated account routing around unchanged native library applications."""
+from __future__ import annotations
+
+import asyncio
+import html
+import json
+import re
+import threading
+from contextlib import AsyncExitStack, asynccontextmanager
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from starlette.requests import Request as ASGIRequest
+
+from .accounts import Accounts
+from .api import create_app
+from .errors import KanavaError, fail
+from .integrity import digest, json_bytes
+
+COOKIE = '__Host-kanava-session'
+DIST = Path(__file__).resolve().parent.parent / 'frontend' / 'dist'
+ACCOUNT_ID = re.compile(r'^account_[0-9a-f]{32}$')
+
+
+def create_hosted_app(directory, origin: str, *, enable_workers=True, max_executions=2):
+    root = Path(directory).resolve()
+    origin = origin.rstrip('/')
+    if urlsplit(origin).scheme != 'https' or not urlsplit(origin).hostname or urlsplit(origin).path:
+        raise ValueError('Hosted Kanava requires an HTTPS origin without a path.')
+    accounts = Accounts(root)
+    apps = {}
+    stack = AsyncExitStack()
+    lock = asyncio.Lock()
+    slots = threading.BoundedSemaphore(max_executions)
+
+    async def library(aid, name="library"):
+        if not ACCOUNT_ID.fullmatch(aid):
+            fail('ACCOUNT_INVALID', 'Invalid account identity.')
+        if Path(name).name != name or name in {'.', '..'}:
+            fail('LIBRARY_INVALID', 'Invalid account library.')
+        key = (aid, name)
+        async with lock:
+            if key not in apps:
+                account_root = root / 'accounts' / aid
+                inner = create_app(account_root / name, allowed_hosts=[urlsplit(origin).hostname],
+                                   allowed_origins=[origin], enable_workers=enable_workers)
+                repo = inner.state.services.workspace.repo
+                repo.account_id = aid
+                repo.hosted_root = account_root
+                repo.hosted_server_root = root
+                inner.state.services.pipeline.cli.slots = slots
+                await stack.enter_async_context(inner.router.lifespan_context(inner))
+                apps[key] = inner
+            return apps[key]
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        async with stack:
+            for account in accounts.list():
+                if account['enabled']:
+                    await library(account['id'], account.get('library', 'library'))
+            yield
+
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+    app.state.accounts = accounts
+    app.state.libraries = apps
+
+    def authenticated(request, *, session_only=False):
+        authorization = request.headers.get('authorization', '')
+        kind = 'agent' if authorization.startswith('Bearer ') else 'session'
+        if session_only and kind != 'session':
+            fail('AUTHENTICATION_REQUIRED', 'Sign in with your account.', 401)
+        token = authorization[7:] if kind == 'agent' else request.cookies.get(COOKIE, '')
+        account = accounts.identify(token, kind) if token else None
+        if not account:
+            fail('AUTHENTICATION_REQUIRED', 'Sign in to Kanava.', 401)
+        request.scope['kanava.actor'] = 'agent' if kind == 'agent' else 'local-user'
+        request.scope['kanava.account'] = account['id']
+        return account
+
+    @app.middleware('http')
+    async def boundary(request, next_call):
+        if request.url.hostname != urlsplit(origin).hostname:
+            return JSONResponse({'code': 'HOST_FORBIDDEN', 'message': 'Invalid host.'}, status_code=403)
+        supplied = request.headers.get('origin')
+        if supplied and supplied != origin:
+            return JSONResponse({'code': 'ORIGIN_FORBIDDEN', 'message': 'Invalid origin.'}, status_code=403)
+        if request.method not in {'GET', 'HEAD', 'OPTIONS'} and not request.headers.get('authorization', '').startswith('Bearer '):
+            # Normal form login and cookie-authenticated writes require a same-origin browser request.
+            if supplied != origin:
+                return JSONResponse({'code': 'ORIGIN_REQUIRED', 'message': 'A same-origin request is required.'}, status_code=403)
+        try:
+            response = await next_call(request)
+        except KanavaError as exc:
+            response = JSONResponse(exc.payload(), status_code=exc.status)
+        response.headers['Cache-Control'] = 'no-store' if not request.url.path.startswith('/assets/') else 'public,max-age=3600'
+        response.headers['X-Content-Type-Options'] = 'nosniff'
+        response.headers['Referrer-Policy'] = 'no-referrer'
+        response.headers['Content-Security-Policy'] = "default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        return response
+
+    @app.exception_handler(KanavaError)
+    async def error(_request, exc):
+        return JSONResponse(exc.payload(), status_code=exc.status)
+
+    @app.get('/login')
+    def login_page(error: bool = False):
+        styles = sorted((DIST / 'assets').glob('*.css')) if (DIST / 'assets').is_dir() else []
+        links = ''.join(f'<link rel="stylesheet" href="/assets/{p.name}">' for p in styles)
+        notice = '<p role="alert">The username or password is incorrect.</p>' if error else ''
+        return HTMLResponse(f'''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+            <title>Sign in · Kanava</title>{links}<body><main style="max-width:24rem;margin:15vh auto;padding:24px">
+            <h1>Kanava</h1><form action="/auth/login" method="post">{notice}
+            <label class="field">Username<input name="username" autocomplete="username" required autofocus></label>
+            <label class="field">Password<input type="password" name="password" autocomplete="current-password" required></label>
+            <button class="primary" type="submit">Sign in</button></form></main></body></html>''')
+
+    @app.post('/auth/login')
+    async def login(request: Request):
+        body = await request.body()
+        if len(body) > 8192:
+            fail('LOGIN_FAILED', 'Invalid login request.', 400)
+        is_json = request.headers.get('content-type', '').startswith('application/json')
+        try:
+            data = json.loads(body) if is_json else {key: value[0] for key, value in parse_qs(body.decode()).items()}
+        except (ValueError, UnicodeError):
+            fail('LOGIN_FAILED', 'Invalid login request.', 400)
+        if not isinstance(data, dict):
+            fail('LOGIN_FAILED', 'Invalid login request.', 400)
+        try:
+            token = await asyncio.to_thread(accounts.login, str(data.get('username', '')), str(data.get('password', '')),
+                                            request.client.host if request.client else 'unknown')
+        except KanavaError as exc:
+            if not is_json and exc.status == 401:
+                return RedirectResponse('/login?error=true', status_code=303)
+            raise
+        response = JSONResponse({'signed_in': True}) if is_json else RedirectResponse('/', status_code=303)
+        response.set_cookie(COOKIE, token, max_age=7 * 86400, secure=True, httponly=True, samesite='strict', path='/')
+        return response
+
+    @app.get('/auth/session')
+    def session(request: Request):
+        return authenticated(request)
+
+    @app.post('/auth/logout')
+    def logout(request: Request):
+        authenticated(request, session_only=True)
+        accounts.revoke(request.cookies.get(COOKIE, ''))
+        response = JSONResponse({'signed_out': True})
+        response.delete_cookie(COOKIE, secure=True, httponly=True, samesite='strict', path='/')
+        return response
+
+    @app.post('/auth/tokens')
+    def token(request: Request):
+        account = authenticated(request, session_only=True)
+        return {'token': accounts.issue(account['id']), 'expires_in_days': 30}
+
+    @app.delete('/auth/tokens')
+    def revoke_token(request: Request):
+        authenticated(request)
+        authorization = request.headers.get('authorization', '')
+        if not authorization.startswith('Bearer '):
+            fail('TOKEN_INVALID', 'Supply the agent token to revoke.')
+        accounts.revoke(authorization[7:])
+        return {'revoked': True}
+
+    @app.put('/api/account/library')
+    async def select_library(request: Request):
+        account = authenticated(request)
+        body = await request.json()
+        name = body.get('name', '')
+        if not isinstance(name, str) or Path(name).name != name or name in {'', '.', '..'}:
+            fail('LIBRARY_INVALID', 'Choose a restored account library.')
+        path = root / 'accounts' / account['id'] / name / 'kanava.sqlite3'
+        if not path.is_file():
+            fail('LIBRARY_MISSING', 'The account library does not exist.', 404)
+        from .backups import audit_database
+        await asyncio.to_thread(audit_database, path)
+        accounts.select_library(account['id'], name)
+        return {'library': name}
+
+    @app.get('/api/account/recovery')
+    async def recovery(request: Request):
+        account = authenticated(request)
+        inner = await library(account['id'], account.get('library', 'library'))
+        repo = inner.state.services.workspace.repo
+        with repo.connection() as db:
+            return {'entries': repo.entities(db, 'account_recovery')}
+
+    @app.put('/api/account/recovery')
+    async def save_recovery(request: Request):
+        account = authenticated(request)
+        raw = await request.body()
+        if len(raw) > 64 * 1024**2:
+            fail('RECOVERY_TOO_LARGE', 'This recovery copy exceeds sixty-four megabytes.', 413)
+        data = json.loads(raw)
+        key = data.get('key')
+        if not isinstance(key, str) or not key.startswith('kanava-') or len(key) > 512:
+            fail('RECOVERY_INVALID', 'Invalid recovery identity.')
+        inner = await library(account['id'], account.get('library', 'library'))
+        repo = inner.state.services.workspace.repo
+        rid = 'recovery_' + digest(key)
+        value = {'recovery_id': rid, 'key': key, 'value': data.get('value')}
+        with repo.transaction() as db:
+            existing = db.execute('SELECT data,version FROM entities WHERE id=?', (rid,)).fetchone()
+            if existing is None or existing['data'] != json_bytes(value).decode():
+                repo.put_entity(db, rid, 'account_recovery', value, existing['version'] if existing else 0)
+        return {'saved': True}
+
+    class Dispatch:
+        async def __call__(self, scope, receive, send):
+            request = ASGIRequest(scope)
+            # Login styling is public; translation files, fonts and every data endpoint are authenticated.
+            if request.url.path.startswith('/assets/'):
+                from starlette.staticfiles import StaticFiles
+                asset_scope = {**scope, 'root_path': scope.get('root_path', '') + '/assets'}
+                return await StaticFiles(directory=DIST / 'assets')(asset_scope, receive, send)
+            try:
+                account = authenticated(request)
+            except KanavaError as exc:
+                response = (JSONResponse(exc.payload(), status_code=exc.status) if request.url.path.startswith('/api/')
+                            else RedirectResponse('/login', status_code=303))
+                return await response(scope, receive, send)
+            inner = await library(account['id'], account.get('library', 'library'))
+            if request.method == 'GET' and not request.url.path.startswith(('/api/', '/auth/', '/fonts/', '/icons/')) and request.url.path.rsplit('/', 1)[-1] not in {'theme.js', 'sw.js', 'manifest.webmanifest'}:
+                if not (DIST / 'index.html').is_file():
+                    return await inner(scope, receive, send)
+                content = (DIST / 'index.html').read_text().replace('<head>',
+                    f'<head><meta name="kanava-account" content="{html.escape(account["id"])}">')
+                return await HTMLResponse(content)(scope, receive, send)
+            await inner(scope, receive, send)
+
+    app.mount('/', Dispatch())
+    return app

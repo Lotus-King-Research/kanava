@@ -1,3 +1,4 @@
+import {recoveryStorage} from './account';
 import {api, ApiError, button, el, field, input, notify, report, select} from './client';
 import {stackedPairs} from './breakpoints';
 import {stageLabels, stageOf} from './passage_state';
@@ -104,7 +105,7 @@ export class TextViewport {
     ]);
     if (!this.alive) return; this.index = index; this.version = state.version;
     let pending: ReadingPosition | null = null;
-    try { pending = JSON.parse(localStorage.getItem(this.key) ?? 'null')?.position ?? null; } catch { /* Retain an unreadable recovery copy. */ }
+    try { pending = JSON.parse(recoveryStorage.getItem(this.key) ?? 'null')?.position ?? null; } catch { /* Retain an unreadable recovery copy. */ }
     const recovered = pending?.text_version_id === index.text_version_id && Number.isSafeInteger(pending.segment_id) && Number.isSafeInteger(pending.offset) && pending.offset >= 0 && Number.isFinite(pending.inset) && Math.abs(pending.inset) <= 2000 && ['source', 'target', 'phonetic'].includes(pending.side) && Object.hasOwn(layouts, pending.layout);
     this.position = recovered ? pending : state.position;
     if (this.position?.text_version_id !== index.text_version_id) this.position = null;
@@ -379,12 +380,12 @@ export class TextViewport {
     this.renderWindow();
   }
   formatting(id: number, format: string) { const item = this.index.items[this.indices.get(id)!]; if (item) item.formatting = format; const data = this.cache.get(id); if (data) data.formatting = format; const node = this.mounted.get(id); if (node) { node.dataset.format = format; const parts = this.editor ? [] : [...node.querySelectorAll<HTMLElement>('[data-reader-part]')]; parts.forEach((part, i) => { part.removeAttribute('role'); part.removeAttribute('aria-level'); if (i === 0 && format.startsWith('h')) { part.setAttribute('role', 'heading'); part.setAttribute('aria-level', format[1]); } }); } this.reflow(); }
-  private changed() { if (!this.position) return; this.dirty = true; try { localStorage.setItem(this.key, JSON.stringify({position: this.position, version: this.version})); } catch { this.notice.textContent = 'Reading position could not be cached locally.'; } clearTimeout(this.saveTimer); this.saveTimer = window.setTimeout(() => void this.flush(), 500); }
+  private changed() { if (!this.position) return; this.dirty = true; try { recoveryStorage.setItem(this.key, JSON.stringify({position: this.position, version: this.version})); } catch { this.notice.textContent = 'Reading position could not be cached locally.'; } clearTimeout(this.saveTimer); this.saveTimer = window.setTimeout(() => void this.flush(), 500); }
   async flush(): Promise<void> {
     clearTimeout(this.saveTimer); if (this.saving) { await this.saving; return; } if (!this.dirty || !this.position) return;
     const position = {...this.position}; this.dirty = false; let succeeded = false;
     this.saving = (async () => {
-      try { const value = await api<{version: number}>(this.endpoint('position'), 'PUT', {expected_version: this.version, position}); this.version = value.version; succeeded = true; this.notice.textContent = ''; if (!this.dirty) { try { localStorage.removeItem(this.key); } catch { this.notice.textContent = 'Saved; the browser recovery copy could not be cleared.'; } } }
+      try { const value = await api<{version: number}>(this.endpoint('position'), 'PUT', {expected_version: this.version, position}); this.version = value.version; succeeded = true; this.notice.textContent = ''; if (!this.dirty) { try { recoveryStorage.removeItem(this.key); } catch { this.notice.textContent = 'Saved; the browser recovery copy could not be cleared.'; } } }
       catch (error) { this.dirty = true; this.notice.textContent = 'Reading position remains in local recovery.'; if (error instanceof ApiError && error.code === 'REVISION_CONFLICT') { try { const latest = await api<{version: number}>(this.endpoint('position')); this.version = latest.version; } catch { /* Retry on the next movement or explicit save. */ } } }
       finally { this.saving = null; if (succeeded && this.dirty && this.alive) this.saveTimer = window.setTimeout(() => void this.flush(), 500); }
     })(); await this.saving;

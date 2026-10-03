@@ -1,3 +1,4 @@
+import {recoveryStorage} from './account';
 import {compactPolicyActions} from './compact_policy_actions';
 import {when} from './dates';
 import {backgroundSummaries, backgroundJournal, type BackgroundSummary} from './policy_background';
@@ -48,7 +49,7 @@ export class PolicyPane {
     if(this.mode==='glossary')compactPolicyActions(this.root);
     [this.policies, this.context] = await Promise.all([api<Policy[]>('/policies?summary=true'), api<Context>(`/editions/${this.edition.translation_edition_id}/policy-context?summary=true`)]);
     if (!this.root.isConnected) return;
-    try {this.choice = localStorage.getItem(this.contextKey) ?? '';} catch { /* Saving will report unavailable storage. */ }
+    try {this.choice = recoveryStorage.getItem(this.contextKey) ?? '';} catch { /* Saving will report unavailable storage. */ }
     await this.migrateLegacy();this.render();
     const [retained, journals] = await Promise.all([api<{items: PolicyDraftSummary[]; next_before: number | null}>(`/editions/${this.edition.translation_edition_id}/policy-drafts`), policyJournals(this.library)]);
     if (this.root.isConnected) {const ids = new Set(retained.items.map(d => d.id));for (const j of journals) if (j.policy.scope === 'global' || j.project_id === this.projectId && (j.policy.scope === 'project' || j.policy.scope_id === this.edition.translation_edition_id)) ids.add(j.draft_id);if (ids.size) this.root.prepend(button(`${ids.size}${retained.next_before ? '+' : ''} unfinished drafts · Review and recover`, () => this.recoveries(), 'quiet glossary-recovery-link'));}
@@ -77,7 +78,7 @@ export class PolicyPane {
   }, 'quiet'));this.root.append(shared);
     const options = [{label: 'New collection', value: ''}, ...this.relevant().map(p => ({label: `${p.name} · ${scopes[p.scope] ?? p.scope} · revision ${p.revision}${p.active ? '' : ' · retired'}`, value: p.policy_id}))];
     if (this.choice && !options.some(p => p.value === this.choice)) options.push({label: 'Unsaved collection', value: this.choice});
-    const menu = select(options, this.choice);menu.onchange = () => {const selected = menu.value;void (async () => {await this.draft?.flush();this.choice = selected;localStorage.removeItem(this.contextKey + ':draft');await this.edit();})().catch(report);};
+    const menu = select(options, this.choice);menu.onchange = () => {const selected = menu.value;void (async () => {await this.draft?.flush();this.choice = selected;recoveryStorage.removeItem(this.contextKey + ':draft');await this.edit();})().catch(report);};
     this.root.append(button('Import collection', () => {if (this.draft) throw new Error('Apply or discard your changes before importing.');importPolicies(this.projectId, this.edition, this.relevant(), async policy => {if (!this.draft) this.current = policy;await this.acceptSaved(policy, null);});}, 'quiet'), button('Recover unsaved changes', () => this.recoveries(), 'quiet'), button('Recovery history', () => this.recoveryHistory(), 'quiet'), field('Collection', menu), this.status, this.content);
     const conflicts = el('div', 'policy-conflicts');for (const conflict of this.context.effective.conflicts) conflicts.append(el('p', 'finding', `${conflict.headword} — ${conflict.message}`));this.root.append(conflicts);
     void this.edit().catch(report);
@@ -87,7 +88,7 @@ export class PolicyPane {
     const summary = this.relevant().find(p => p.policy_id === this.choice);
     const old = summary ? await completePolicy(summary) : undefined;
     let value: Policy = structuredClone(copy ?? old ?? {policy_id: operation(), name: 'Glossary and guidelines', scope: 'project', scope_id: this.projectId, revision: 0, entries: [], guidelines: {translation: '', terminology: '', style: '', context: ''}, active: true});
-    const draftChoice = localStorage.getItem(this.contextKey + ':draft');
+    const draftChoice = recoveryStorage.getItem(this.contextKey + ':draft');
     const local = (await policyJournals(this.library)).filter(j => draftChoice !== '' && j.client_id === clientId && j.policy.policy_id === this.choice && (!draftChoice || j.draft_id === draftChoice)).sort((a, b) => b.updated_at.localeCompare(a.updated_at))[0] ?? (draftChoice !== '' ? await findBackgroundPolicyJournal(this.library, clientId, this.choice, draftChoice ?? undefined) : undefined);
     const editing = recovered ?? (!copy && local ? PolicyDraftSession.existing(local) ?? new PolicyDraftSession(this.library, this.projectId, this.edition.translation_edition_id, local.policy, local) : null);
     const history = editing ? editing.journal.history ??= emptyPolicyHistory() : await savedPolicyHistory(this.library, value);
@@ -100,16 +101,16 @@ export class PolicyPane {
     const prepared = !editing && value.entries.length > 2000 ? new PolicyDraftSession(this.library, this.projectId, this.edition.translation_edition_id, value, undefined, true) : null;
     const undo = button('Undo change', () => travel('undo'), 'quiet'), redo = button('Redo change', () => travel('redo'), 'quiet');
     const historyStatus = el('span', 'muted policy-undo-status');
-    const status = () => {if (this.root.isConnected && this.current === value) {undo.disabled = !history.undo.length || this.historyBusy;redo.disabled = !history.redo.length || this.historyBusy;undo.title = history.undo.at(-1)?.label ?? 'No changes to undo';redo.title = history.redo.at(-1)?.label ?? 'No changes to redo';historyStatus.textContent = history.undo.length ? `Undo: ${history.undo.at(-1)!.label}` : 'No changes to undo';this.status.textContent = this.draft?.status ?? (old ? `Saved revision ${old.revision}` : 'New collection · edit to start a draft.');if (this.draft) {try {localStorage.setItem(this.contextKey + ':draft', this.draft.journal.draft_id);} catch { /* Library recovery remains available. */ }}if (this.draft?.error instanceof ApiError) for (const item of this.draft.error.diagnostics as {path: string; message: string}[]) this.status.append(el('span', 'finding', ` ${item.path}: ${item.message}`));}};
+    const status = () => {if (this.root.isConnected && this.current === value) {undo.disabled = !history.undo.length || this.historyBusy;redo.disabled = !history.redo.length || this.historyBusy;undo.title = history.undo.at(-1)?.label ?? 'No changes to undo';redo.title = history.redo.at(-1)?.label ?? 'No changes to redo';historyStatus.textContent = history.undo.length ? `Undo: ${history.undo.at(-1)!.label}` : 'No changes to undo';this.status.textContent = this.draft?.status ?? (old ? `Saved revision ${old.revision}` : 'New collection · edit to start a draft.');if (this.draft) {try {recoveryStorage.setItem(this.contextKey + ':draft', this.draft.journal.draft_id);} catch { /* Library recovery remains available. */ }}if (this.draft?.error instanceof ApiError) for (const item of this.draft.error.diagnostics as {path: string; message: string}[]) this.status.append(el('span', 'finding', ` ${item.path}: ${item.message}`));}};
     this.updateHistoryStatus = status;
     const remember = () => {
       this.dirty = true;
       if (!this.draft) {this.draft = prepared ?? new PolicyDraftSession(this.library, this.projectId, this.edition.translation_edition_id, value);this.draft.journal.policy = value;}
       this.draft.journal.history = history;this.draft.onStatus = status;this.draft.changed();
-      try {localStorage.setItem(this.contextKey, value.policy_id);localStorage.setItem(this.contextKey + ':draft', this.draft?.journal.draft_id ?? '');} catch { /* Durable drafts remain discoverable in the library. */ }
+      try {recoveryStorage.setItem(this.contextKey, value.policy_id);recoveryStorage.setItem(this.contextKey + ':draft', this.draft?.journal.draft_id ?? '');} catch { /* Durable drafts remain discoverable in the library. */ }
     };
     if (this.draft) this.draft.onStatus = status;
-    try {localStorage.setItem(this.contextKey, value.policy_id);localStorage.setItem(this.contextKey + ':draft', this.draft?.journal.draft_id ?? '');} catch { /* Durable drafts remain discoverable in the library. */ }
+    try {recoveryStorage.setItem(this.contextKey, value.policy_id);recoveryStorage.setItem(this.contextKey + ':draft', this.draft?.journal.draft_id ?? '');} catch { /* Durable drafts remain discoverable in the library. */ }
     const change = (path: PolicyPath, after: unknown, label: string, options: Partial<PolicyAction> = {}) => {if (changePolicy(value, history, path, after, label, options)) remember();};
     const text = (node: HTMLElement, path: PolicyPath, label: string, convert: (text: string) => unknown = value => value) => {
       const rich = node.classList.contains('policy-prose');
@@ -159,7 +160,7 @@ export class PolicyPane {
       if (!this.draft) remember();const editing = this.draft!;this.content.inert = true;
       try {const saved = await editing.apply();await this.acceptSaved(saved, editing);notify('Changes applied.');} finally {this.content.inert = false;}
     }, 'primary'), button('Discard changes', async () => {
-      const editing = this.draft;await editing?.discard();if (this.current !== value || !this.root.isConnected) return;this.draft = null;this.policies = await api<Policy[]>('/policies?summary=true');this.choice = old?.policy_id ?? '';localStorage.setItem(this.contextKey + ':draft', '');await this.edit();
+      const editing = this.draft;await editing?.discard();if (this.current !== value || !this.root.isConnected) return;this.draft = null;this.policies = await api<Policy[]>('/policies?summary=true');this.choice = old?.policy_id ?? '';recoveryStorage.setItem(this.contextKey + ':draft', '');await this.edit();
     }, 'quiet'), button('Compare with saved version', () => this.compare(), 'quiet'), button('Retry draft save', async () => {await this.draft?.flush();}, 'quiet'), button('Keep as a separate draft', async () => {const current = this.draft;if (!current) return;const separate = new PolicyDraftSession(this.library, this.projectId, this.edition.translation_edition_id, current.policy);separate.journal.history = structuredClone(current.journal.history ?? emptyPolicyHistory());separate.changed();await separate.flush();current.suspend();await this.edit(undefined, separate);}, 'quiet'));
     actions.append(button('Duplicate collection', () => {const duplicate = structuredClone(value);duplicate.policy_id = operation();duplicate.revision = 0;duplicate.name += ' copy';this.choice = duplicate.policy_id;void this.edit(duplicate).catch(report);}, 'quiet'));
     actions.append(button('Export collection', () => {const url = URL.createObjectURL(new Blob([JSON.stringify({schema_version: 1, name: value.name, entries: value.entries, guidelines: value.guidelines}, null, 2) + '\n'], {type: 'application/json'}));const link = el('a');link.href = url;link.download = 'kanava-policy.json';link.click();setTimeout(() => URL.revokeObjectURL(url), 1000);}, 'quiet'));
@@ -169,7 +170,7 @@ export class PolicyPane {
   private async acceptSaved(policy: Policy, expectedDraft?: PolicyDraftSession | null) {
     this.policies = [...this.policies.filter(p => p.policy_id !== policy.policy_id), policy];
     if (this.current?.policy_id !== policy.policy_id || expectedDraft !== undefined && this.draft !== expectedDraft) return;
-    this.draft = null;localStorage.setItem(this.contextKey + ':draft', '');
+    this.draft = null;recoveryStorage.setItem(this.contextKey + ':draft', '');
     this.choice = policy.policy_id;this.dirty = false;
     try {this.context = await api<Context>(`/editions/${this.edition.translation_edition_id}/policy-context?summary=true`);} catch (error) {report(error);}
     if (this.root.isConnected && this.current?.policy_id === policy.policy_id) this.render();
@@ -178,11 +179,11 @@ export class PolicyPane {
     const prefix = `kanava-policy-draft:${this.library}:`, journals = await policyJournals(this.library);
     for (const key of Object.keys(localStorage).filter(k => k.startsWith(prefix) && !k.endsWith(':operation'))) {
       try {
-        const policy = JSON.parse(localStorage.getItem(key) ?? 'null') as Policy;
+        const policy = JSON.parse(recoveryStorage.getItem(key) ?? 'null') as Policy;
         const originalClient = key.slice(prefix.length).split(':')[0];
         if (!policy?.policy_id || !Array.isArray(policy.entries) || !policy.guidelines || journals.some(j => j.client_id === originalClient && j.policy.policy_id === policy.policy_id)) continue;
         if (policy.scope !== 'global' && policy.scope_id !== this.projectId && policy.scope_id !== this.edition.translation_edition_id) continue;
-        const id = 'policy_draft_' + operation();const retry = JSON.parse(localStorage.getItem(key + ':operation') ?? 'null');
+        const id = 'policy_draft_' + operation();const retry = JSON.parse(recoveryStorage.getItem(key + ':operation') ?? 'null');
         const retained: PolicyJournal = {key: `${this.library}:${id}`, library: this.library, draft_id: id, client_id: originalClient, project_id: this.projectId, translation_edition_id: this.edition.translation_edition_id, sequence: 0, policy: policyContent(policy), generation: 1, savedGeneration: 0, updated_at: new Date().toISOString()};
         if (retry?.identity && retry?.payload) retained.legacyApply = retry;
         await retainPolicyJournal(retained);journals.push(retained);

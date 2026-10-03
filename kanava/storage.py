@@ -213,6 +213,8 @@ class Repository:
     def event(self, db: sqlite3.Connection, entity_id: str, kind: str, data: dict) -> str:
         event_id = identity("evt_")
         data = {"schema_version": 1, "actor": AUDIT_ACTOR.get(), **data}
+        if getattr(self, "account_id", None):
+            data["account_id"] = self.account_id
         ref = self.artifact(db, data)
         db.execute("INSERT INTO events(event_id,entity_id,kind,artifact_ref,created_at) VALUES(?,?,?,?,?)",
                    (event_id, entity_id, kind, ref, now()))
