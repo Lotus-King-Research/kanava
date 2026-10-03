@@ -100,10 +100,11 @@ class Accounts:
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
             db.execute('DELETE FROM login_attempts WHERE attempted_at<?', (stamp - 900,))
-            attempts = db.execute('SELECT count(*) FROM login_attempts WHERE ip=?', (ip,)).fetchone()[0]
-            if attempts >= 10:
+            keys = ['ip:' + ip, 'user:' + username.strip().lower()]
+            attempts = [db.execute('SELECT count(*) FROM login_attempts WHERE ip=?', (key,)).fetchone()[0] for key in keys]
+            if max(attempts) >= 10:
                 fail('LOGIN_RATE_LIMIT', 'Too many sign-in attempts. Try again in fifteen minutes.', 429)
-            db.execute('INSERT INTO login_attempts VALUES(?,?)', (ip, stamp))
+            db.executemany('INSERT INTO login_attempts VALUES(?,?)', [(key, stamp) for key in keys])
             row = db.execute('SELECT * FROM accounts WHERE username=?', (username.strip().lower(),)).fetchone()
             db.commit()
         if not password_matches(password, row['password_hash'] if row else '') or not row or not row['enabled']:
