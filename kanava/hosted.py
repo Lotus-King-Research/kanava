@@ -116,7 +116,8 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
             response = JSONResponse(exc.payload(), status_code=exc.status)
         response.headers['Cache-Control'] = 'no-store' if not request.url.path.startswith('/assets/') else 'public,max-age=3600'
         response.headers['X-Content-Type-Options'] = 'nosniff'
-        response.headers['Referrer-Policy'] = 'no-referrer'
+        # Same-origin form posts need their Origin; no-referrer turns it into null in Chromium.
+        response.headers['Referrer-Policy'] = 'same-origin'
         response.headers['Content-Security-Policy'] = "default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
         return response
 

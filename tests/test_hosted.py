@@ -117,3 +117,18 @@ def test_shared_execution_slots_cancel_without_starting_a_process(work):
     with cli.execution_slot():
         assert not cli.slots.acquire(blocking=False)
     assert cli.slots.acquire(blocking=False)
+
+
+def test_browser_form_login_keeps_same_origin_and_secure_cookie(hosted):
+    _app, client, _first, _second = hosted
+    page = client.get("/login")
+    assert page.headers["Referrer-Policy"] == "same-origin"
+    response = client.post("/auth/login", headers={"Origin": ORIGIN},
+                           data={"username": "first", "password": PASSWORD}, follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/"
+    cookie = response.headers["set-cookie"]
+    assert "Secure" in cookie and "HttpOnly" in cookie and "SameSite=strict" in cookie
+    assert client.get("/api/projects").status_code == 200
+    assert client.post("/auth/login", headers={"Origin": "null"},
+                       data={"username": "first", "password": PASSWORD}).status_code == 403

@@ -155,7 +155,9 @@ def audit_database(path):
             "SELECT records.id,records.kind,content FROM records JOIN artifacts ON artifact_ref=hash"
         ):
             value = json.loads(row[2])
-            refs(value)
+            # Browser recovery is an opaque working buffer, including stale or incomplete references.
+            if row[1] != "account_recovery":
+                refs(value)
             if row[1] == "dictionary_resource":
                 objects[value["raw_sha256"]] = value["raw_bytes"]
                 objects[value["index_sha256"]] = value["index_bytes"]

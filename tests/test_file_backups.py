@@ -80,3 +80,16 @@ def test_account_identity_recovery_requires_fresh_credentials(tmp_path):
         recovered.login('mikko', 'long-example-password', 'ip')
     recovered.reset('mikko', 'different-long-password')
     assert recovered.login('mikko', 'different-long-password', 'ip')
+
+
+def test_incomplete_browser_recovery_is_preserved_without_becoming_domain_authority(work, tmp_path):
+    repo = work[0].repo
+    Services(repo.directory)
+    with repo.transaction() as db:
+        repo.put_entity(db, 'recovery_example', 'account_recovery',
+                        {'key': 'kanava-browser:test', 'value': {'policy_ref': '0' * 64, 'text': 'Unfinished work'}}, 0)
+    files = tmp_path / 'files'
+    export_library(repo.directory, files)
+    restore_library(files, tmp_path / 'recovered')
+    with Services(tmp_path / 'recovered').workspace.repo.connection() as db:
+        assert 'Unfinished work' in db.execute("SELECT data FROM entities WHERE kind='account_recovery'").fetchone()[0]
