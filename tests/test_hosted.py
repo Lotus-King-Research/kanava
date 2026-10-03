@@ -71,8 +71,8 @@ def test_origin_paths_executable_and_recovery_are_account_bound(hosted):
     login(client)
     headers = {'Origin': ORIGIN, 'X-Kanava-Client': 'browser'}
     assert client.put('/api/account/recovery', headers={'Origin': 'https://other.example'}, json={}).status_code == 403
-    assert client.put('/api/account/recovery', headers=headers, json={'key': 'kanava-browser:test', 'value': {'note': 'Unsaved work'}}).status_code == 200
-    assert client.get('/api/account/recovery').json()['entries'][0]['value']['note'] == 'Unsaved work'
+    assert client.put('/api/account/recovery', headers=headers, json={'key': 'kanava-browser:test', 'value': {'local': {'kanava-note': 'Unsaved work'}, 'databases': []}}).status_code == 200
+    assert client.get('/api/account/recovery').json()['entries'][0]['value']['local']['kanava-note'] == 'Unsaved work'
     for path, body in [('/api/backups/preferences', {'data': {'directory': str(app.state.accounts.directory / 'elsewhere')}, 'expected_version': 0}),
                        ('/api/settings/global/execution', {'data': {'executable': '/bin/sh'}, 'expected_version': 0})]:
         result = client.put(path, headers=headers, json=body)

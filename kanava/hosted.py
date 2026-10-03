@@ -8,10 +8,12 @@ import re
 import threading
 from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from pydantic import BaseModel, Field, ValidationError
 from starlette.requests import Request as ASGIRequest
 
 from .accounts import Accounts
@@ -22,6 +24,23 @@ from .integrity import digest, json_bytes
 COOKIE = '__Host-kanava-session'
 DIST = Path(__file__).resolve().parent.parent / 'frontend' / 'dist'
 ACCOUNT_ID = re.compile(r'^account_[0-9a-f]{32}$')
+
+
+class RecoveryStore(BaseModel):
+    keyPath: str | list[str] | None
+    autoIncrement: bool
+    rows: list[dict[str, Any]]
+
+
+class RecoveryDatabase(BaseModel):
+    name: str
+    version: int = Field(ge=1)
+    stores: dict[str, RecoveryStore]
+
+
+class RecoverySnapshot(BaseModel):
+    local: dict[str, str]
+    databases: list[RecoveryDatabase]
 
 
 def create_hosted_app(directory, origin: str, *, enable_workers=True, max_executions=2):
@@ -195,14 +214,20 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
         raw = await request.body()
         if len(raw) > 64 * 1024**2:
             fail('RECOVERY_TOO_LARGE', 'This recovery copy exceeds sixty-four megabytes.', 413)
-        data = json.loads(raw)
+        try:
+            data = json.loads(raw)
+            if not isinstance(data, dict):
+                raise ValueError('Not an object')
+            snapshot = RecoverySnapshot.model_validate(data.get('value'))
+        except (ValueError, ValidationError):
+            fail('RECOVERY_INVALID', 'Invalid browser recovery snapshot.')
         key = data.get('key')
         if not isinstance(key, str) or not key.startswith('kanava-') or len(key) > 512:
             fail('RECOVERY_INVALID', 'Invalid recovery identity.')
         inner = await library(account['id'], account.get('library', 'library'))
         repo = inner.state.services.workspace.repo
         rid = 'recovery_' + digest(key)
-        value = {'recovery_id': rid, 'key': key, 'value': data.get('value')}
+        value = {'recovery_id': rid, 'key': key, 'value': snapshot.model_dump()}
         with repo.transaction() as db:
             existing = db.execute('SELECT data,version FROM entities WHERE id=?', (rid,)).fetchone()
             if existing is None or existing['data'] != json_bytes(value).decode():
@@ -220,10 +245,18 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
             try:
                 account = authenticated(request)
             except KanavaError as exc:
+                if request.url.path.startswith('/fonts/'):
+                    from starlette.staticfiles import StaticFiles
+                    font_scope = {**scope, 'root_path': scope.get('root_path', '') + '/fonts'}
+                    return await StaticFiles(directory=DIST / 'fonts')(font_scope, receive, send)
                 response = (JSONResponse(exc.payload(), status_code=exc.status) if request.url.path.startswith('/api/')
                             else RedirectResponse('/login', status_code=303))
                 return await response(scope, receive, send)
             inner = await library(account['id'], account.get('library', 'library'))
+            if request.method == 'GET' and request.url.path == '/sw.js':
+                from fastapi.responses import Response
+                code = (DIST / 'sw.js').read_text().replace('Start it on this computer, for example with <code>uv run kanava</code> in its folder.', 'The server cannot be reached.')
+                return await Response(code, media_type='text/javascript')(scope, receive, send)
             if request.method == 'GET' and not request.url.path.startswith(('/api/', '/auth/', '/fonts/', '/icons/')) and request.url.path.rsplit('/', 1)[-1] not in {'theme.js', 'sw.js', 'manifest.webmanifest'}:
                 if not (DIST / 'index.html').is_file():
                     return await inner(scope, receive, send)
