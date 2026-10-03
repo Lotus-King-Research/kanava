@@ -65,8 +65,11 @@ def export_library(directory: Path, destination: Path):
                     retain(name, json_bytes(data))
                     paths.append(name)
                 tables[table] = {'columns': columns, 'rows': paths}
-        for sha in audit['objects']:
-            retain(f'resources/objects/{sha}', (directory / 'resources' / 'objects' / sha).read_bytes())
+        for sha, size in audit['objects'].items():
+            data = (directory / 'resources' / 'objects' / sha).read_bytes()
+            if digest(data) != sha or len(data) != size:
+                fail('BACKUP_INTEGRITY', 'Dictionary dependency differs from its pinned hash or size.')
+            retain(f'resources/objects/{sha}', data)
         fonts = directory / 'fonts' if (directory / 'fonts' / 'manifest.json').is_file() else FONTS
         font_manifest = json.loads((fonts / 'manifest.json').read_bytes())
         retain('fonts/manifest.json', (fonts / 'manifest.json').read_bytes())

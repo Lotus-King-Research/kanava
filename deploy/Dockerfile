@@ -1,5 +1,5 @@
 FROM node:24-bookworm-slim AS node
-FROM python:3.12-slim-bookworm AS build
+FROM python:3.12-slim-trixie AS build
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm
@@ -7,7 +7,7 @@ WORKDIR /app
 COPY . .
 RUN pip install --no-cache-dir . && npm ci --ignore-scripts && python scripts/export_contracts.py && npm run build --ignore-scripts && npm prune --omit=dev --ignore-scripts
 
-FROM python:3.12-slim-bookworm
+FROM python:3.12-slim-trixie
 ARG CODEX_VERSION=0.160.0
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git openssh-client curl bubblewrap \
     && curl -fsSL "https://github.com/openai/codex/releases/download/rust-v${CODEX_VERSION}/codex-x86_64-unknown-linux-musl.tar.gz" -o /tmp/codex.tgz \

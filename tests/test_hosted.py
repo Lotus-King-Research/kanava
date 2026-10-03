@@ -42,6 +42,9 @@ def test_authentication_all_data_and_downloads_isolation_and_restart(hosted):
     assert len(client.get('/api/projects').json()) == 1
     # A forged client label cannot grant human approval to an agent token.
     token = client.post('/auth/tokens', headers={'Origin': ORIGIN}).json()['token']
+    edition = response.json()['editions'][0]['translation_edition_id']
+    denied = client.post(f'/api/editions/{edition}/segments/1/ready', headers={'Authorization': 'Bearer ' + token, 'X-Kanava-Client': 'human-browser', 'X-Operation-Id': 'spoof-ready'}, json={'revision': 1, 'ready': True})
+    assert denied.status_code == 403 and denied.json()['code'] == 'HUMAN_REVIEW_REQUIRED'
     assert app.state.accounts.identify(token, 'agent')['id'] == first
     assert app.state.accounts.identify(credential, 'agent') is None
     assert client.post('/auth/logout', headers={'Origin': ORIGIN}).status_code == 200
