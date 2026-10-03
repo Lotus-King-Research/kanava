@@ -155,7 +155,9 @@ def audit_database(path):
             "SELECT records.id,records.kind,content FROM records JOIN artifacts ON artifact_ref=hash"
         ):
             value = json.loads(row[2])
-            refs(value)
+            # Browser recovery is an opaque working buffer, including stale or incomplete references.
+            if row[1] != "account_recovery":
+                refs(value)
             if row[1] == "dictionary_resource":
                 objects[value["raw_sha256"]] = value["raw_bytes"]
                 objects[value["index_sha256"]] = value["index_bytes"]
@@ -370,6 +372,8 @@ class Backups:
         if not path.is_absolute():
             fail("BACKUP_DIRECTORY", "Choose an absolute backup directory.")
         path = path.resolve()
+        if getattr(self.r, "hosted_root", None) and not path.is_relative_to(self.r.hosted_root):
+            fail("BACKUP_DIRECTORY", "Hosted backups stay within your account directory.", 403)
         if path == self.r.directory or path.is_relative_to(self.r.directory):
             fail("BACKUP_DIRECTORY", "Backups must be outside the live library directory.")
         return path
@@ -394,7 +398,17 @@ class Backups:
             pref, version = self.preferences(db)
         successes = [t for t in tasks if t["action"] == "create" and t["state"] == "completed"]
         failures = [t for t in tasks if t["state"] == "failed"]
+        git_status = None
+        server_root = getattr(self.r, "hosted_server_root", None)
+        if server_root:
+            path = server_root / "git-backup-status.json"
+            if path.is_file():
+                status = json.loads(path.read_bytes())
+                git_status = {key: status[key] for key in ["state", "completed_at", "commit", "error"] if key in status}
+            else:
+                git_status = {"state": "pending"}
         return {
+            "git_backup": git_status,
             "preferences": pref.model_dump(),
             "version": version,
             "tasks": tasks[:100],
@@ -433,6 +447,8 @@ class Backups:
                 if not target.is_absolute():
                     fail("RESTORE_DESTINATION", "Choose an absolute path for the new library.")
                 target = target.resolve()
+                if getattr(self.r, "hosted_root", None) and not target.is_relative_to(self.r.hosted_root):
+                    fail("RESTORE_DESTINATION", "Hosted restores stay within your account directory.", 403)
                 if target.exists() or target == self.r.directory or target.is_relative_to(self.r.directory):
                     fail(
                         "RESTORE_DESTINATION",

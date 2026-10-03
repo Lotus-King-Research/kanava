@@ -1,3 +1,4 @@
+import {recoveryStorage} from './account';
 import {compact} from './breakpoints';
 
 /** Where the passage inspector sits, and how wide the text block is.
@@ -21,11 +22,11 @@ export class PaneLayout {
     matchMedia(compact).addEventListener('change', () => this.update());
     document.addEventListener('kanava:after-appearance', () => this.update());
   }
-  get pinned() { try { return localStorage.getItem(this.pinKey()) === 'true'; } catch { return false; } }
-  set pinned(value: boolean) { try { localStorage.setItem(this.pinKey(), String(value)); } catch { /* The choice lasts for this window. */ } this.update(); }
+  get pinned() { try { return recoveryStorage.getItem(this.pinKey()) === 'true'; } catch { return false; } }
+  set pinned(value: boolean) { try { recoveryStorage.setItem(this.pinKey(), String(value)); } catch { /* The choice lasts for this window. */ } this.update(); }
   /** The outline rail collapsed to its strip by choice, where a column would fit: kept, like the pin, for the library. */
-  get railCollapsed() { try { return localStorage.getItem(this.railKey()) === 'true'; } catch { return false; } }
-  set railCollapsed(value: boolean) { try { localStorage.setItem(this.railKey(), String(value)); } catch { /* The choice lasts for this window. */ } this.update(); }
+  get railCollapsed() { try { return recoveryStorage.getItem(this.railKey()) === 'true'; } catch { return false; } }
+  set railCollapsed(value: boolean) { try { recoveryStorage.setItem(this.railKey(), String(value)); } catch { /* The choice lasts for this window. */ } this.update(); }
   /** Whether the window has room for the rail's column beside the full measure and the inspector. */
   railFits = false;
   get width() { return parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--inspector-width')) || 350; }

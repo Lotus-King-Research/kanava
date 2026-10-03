@@ -1,3 +1,4 @@
+import {recoveryStorage} from './account';
 import {api,ApiError,button,clientId,dialog,el,operation} from './client';
 import {iconButton} from './navigation_icons';
 import {bindFormRecovery,settleFormRecovery} from './form_recovery';
@@ -27,7 +28,7 @@ export class ThreadComposer {
     this.text.placeholder=parent?'Add to the conversation…':'What needs attention in this passage?';
     if(host.segmentId===null&&!parent)this.text.placeholder='Add a project-wide note…';
     this.text.value=edit?.body??'';this.assigned=edit?(edit.assigned_to??'reviewer'):parent?'reviewer':'translator';this.editBase=edit?.entity_version??0;this.editOriginal=edit?.body??'';
-    try{const saved=JSON.parse(localStorage.getItem(this.key)??'null') as Journal|null;if(saved){this.text.value=saved.body;this.assigned=saved.assigned;this.attempt=saved.attempt;this.editBase=saved.baseRevision??this.editBase;this.editOriginal=saved.baseBody??this.editOriginal;}}catch{this.status.textContent='The local recovery copy could not be read.';}
+    try{const saved=JSON.parse(recoveryStorage.getItem(this.key)??'null') as Journal|null;if(saved){this.text.value=saved.body;this.assigned=saved.assigned;this.attempt=saved.attempt;this.editBase=saved.baseRevision??this.editBase;this.editOriginal=saved.baseBody??this.editOriginal;}}catch{this.status.textContent='The local recovery copy could not be read.';}
     const rail=el('div','thread-compose-rail'),roles=el('div','thread-role-group');roles.role='group';roles.setAttribute('aria-label','New annotation assignment');
     if(!parent&&!edit)roles.append(this.reviewer,this.translator);this.conflict.hidden=true;rail.append(roles,this.status,this.conflict,this.send);this.root.append(this.text,rail,this.hint);
     this.text.addEventListener('compositionstart',()=>{this.composing=true;composingInputs.add(this.text);this.sync();});
@@ -40,7 +41,7 @@ export class ThreadComposer {
       const post=saved as Note|undefined;if(this.edit&&post)this.edit=post;
       this.status.textContent=post&&this.text.value&&(this.edit?this.text.value!==post.body:true)?'Posted · newer typing kept':message;
       this.conflict.hidden=!(this.edit&&!post&&message.startsWith('This post changed elsewhere'));this.sync();
-      if(this.edit&&post&&!this.composing&&this.text.value===post.body){localStorage.removeItem(this.key);this.root.dispatchEvent(new CustomEvent('thread:edited',{detail:post}));}
+      if(this.edit&&post&&!this.composing&&this.text.value===post.body){recoveryStorage.removeItem(this.key);this.root.dispatchEvent(new CustomEvent('thread:edited',{detail:post}));}
     });
     this.status.role='status';this.sync();
     if(this.attempt)this.status.textContent='Post unconfirmed · send again to reconcile';
@@ -48,7 +49,7 @@ export class ThreadComposer {
   }
   private assign(role:Role){this.assigned=this.assigned===role?'unassigned':role;this.retain();this.sync();}
   private retain(){
-    try{if(this.text.value||this.attempt||!this.parent&&!this.edit&&this.assigned!=='translator')localStorage.setItem(this.key,JSON.stringify({body:this.text.value,assigned:this.assigned,attempt:this.attempt,baseRevision:this.editBase,baseBody:this.editOriginal}));else localStorage.removeItem(this.key);}
+    try{if(this.text.value||this.attempt||!this.parent&&!this.edit&&this.assigned!=='translator')recoveryStorage.setItem(this.key,JSON.stringify({body:this.text.value,assigned:this.assigned,attempt:this.attempt,baseRevision:this.editBase,baseBody:this.editOriginal}));else recoveryStorage.removeItem(this.key);}
     catch{this.status.textContent='Local recovery unavailable · keep this pane open';}
   }
   private sync(){
@@ -96,7 +97,7 @@ export class ThreadComposer {
     if(!this.root.isConnected)return;
     const modal=dialog('Compare post changes',true);
     modal.append(el('h3','','Saved post'),el('p','thread-prose',current.body),el('h3','','Your recovered draft'),el('p','thread-prose',this.text.value),
-      button('Use saved post',()=>{this.edit=current;this.editBase=current.entity_version;this.editOriginal=current.body;this.text.value=current.body;this.attempt=undefined;localStorage.removeItem(this.key);this.conflict.hidden=true;modal.close();this.root.dispatchEvent(new CustomEvent('thread:edited',{detail:current}));},'quiet'),
+      button('Use saved post',()=>{this.edit=current;this.editBase=current.entity_version;this.editOriginal=current.body;this.text.value=current.body;this.attempt=undefined;recoveryStorage.removeItem(this.key);this.conflict.hidden=true;modal.close();this.root.dispatchEvent(new CustomEvent('thread:edited',{detail:current}));},'quiet'),
       button('Keep my version',async()=>{this.edit=current;this.editBase=current.entity_version;this.editOriginal=current.body;this.attempt=undefined;this.retain();modal.close();await this.submit();},'primary'));
   }
 

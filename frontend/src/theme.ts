@@ -1,3 +1,4 @@
+import {recoveryStorage} from './account';
 /** The page's theme (stage 6): dark, the designed default, or daylight for a bright room, or whichever of
  * the two the system prefers. It comes from the Theme appearance setting; tokens.css derives both themes
  * from the same three palette colours. */
@@ -14,7 +15,7 @@ export function resolveTheme(setting: string): Theme { return setting === 'dayli
  * also kept in this browser, so the next start opens in it before the settings arrive (public/theme.js). */
 export function applyTheme(setting: string) {
   chosen = setting; render();
-  try { localStorage.setItem('kanava-theme', setting); } catch { /* The next start opens dark until the settings arrive. */ }
+  try { recoveryStorage.setItem('kanava-theme', setting); } catch { /* The next start opens dark until the settings arrive. */ }
 }
 
 function render() {
@@ -23,7 +24,7 @@ function render() {
   // An installed window's title bar takes the page's colour, which the palette may also have changed.
   const color = hex(getComputedStyle(root).backgroundColor);
   document.querySelector<HTMLMetaElement>('meta[name=theme-color]')?.setAttribute('content', color);
-  try { localStorage.setItem('kanava-theme-color', color); } catch { /* theme.js falls back to the manifest's colour. */ }
+  try { recoveryStorage.setItem('kanava-theme-color', color); } catch { /* theme.js falls back to the manifest's colour. */ }
   if (changed) document.dispatchEvent(new Event('kanava:theme'));
 }
 light.addEventListener('change', () => { if (chosen === 'system') render(); });

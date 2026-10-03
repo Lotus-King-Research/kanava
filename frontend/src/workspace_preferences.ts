@@ -1,3 +1,4 @@
+import {recoveryStorage} from './account';
 import type {Appearance} from './appearance';
 import {api, ApiError, button, dialog, el, field, input, notify, report} from './client';
 
@@ -13,7 +14,7 @@ const states = new Map<string, State>();
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const keys = (value: WorkspacePreferences) => Object.keys(value) as (keyof WorkspacePreferences)[];
 export const workspacePending = () => [...states.values()].some(s => s.dirty || s.flight);
-function retain(state: State) { try { localStorage.setItem(state.key, JSON.stringify({base: state.base, preferences: state.preferences, version: state.version})); } catch { notify('Your workspace choices could not be kept in this browser.', true); } }
+function retain(state: State) { try { recoveryStorage.setItem(state.key, JSON.stringify({base: state.base, preferences: state.preferences, version: state.version})); } catch { notify('Your workspace choices could not be kept in this browser.', true); } }
 async function mergeChoices(base: WorkspacePreferences, local: WorkspacePreferences, remote: WorkspacePreferences) {
   const merged = {...remote}, conflicts: (keyof WorkspacePreferences)[] = [];
   for (const key of keys(local)) {
@@ -42,7 +43,7 @@ export async function loadWorkspace(projectId: string, libraryId: string): Promi
   if (old?.dirty) { preferences = await mergeChoices(old.base, old.preferences, remote.preferences); dirty = !equal(preferences, remote.preferences); }
   else {
     let journal: {base: WorkspacePreferences; preferences: WorkspacePreferences} | null = null;
-    try {journal = JSON.parse(localStorage.getItem(key) ?? 'null');}
+    try {journal = JSON.parse(recoveryStorage.getItem(key) ?? 'null');}
     catch {throw new Error('The workspace choices kept in this browser could not be read; they were left unchanged.');}
     if (journal && !equal(journal.preferences, remote.preferences)) {
       if (!journal.base || !journal.preferences) throw new Error('The workspace choices kept in this browser are in an older form; they were left unchanged.');
@@ -57,7 +58,7 @@ export async function loadWorkspace(projectId: string, libraryId: string): Promi
     }
   }
   const state: State = {...remote, preferences, base: structuredClone(remote.preferences), key, dirty}; states.set(projectId, state);
-  if (dirty) retain(state); else localStorage.removeItem(key);
+  if (dirty) retain(state); else recoveryStorage.removeItem(key);
   return {preferences, version: remote.version};
 }
 export function updateWorkspace(projectId: string, patch: Partial<WorkspacePreferences>) {
@@ -65,7 +66,7 @@ export function updateWorkspace(projectId: string, patch: Partial<WorkspacePrefe
   state.preferences = {...state.preferences, ...patch}; state.dirty = !equal(state.preferences, state.base);
   clearTimeout(state.timer);
   if (!state.dirty) {
-    if (state.flight) retain(state); else localStorage.removeItem(state.key);
+    if (state.flight) retain(state); else recoveryStorage.removeItem(state.key);
     return;
   }
   retain(state);
@@ -81,7 +82,7 @@ async function saveWorkspace(projectId: string): Promise<void> {
         const result = await api<Saved>(`/projects/${projectId}/workspace`, 'PUT', {expected_version: state.version, preferences: sent});
         state.version = result.version; state.base = result.preferences;
         state.dirty = !equal(state.preferences, sent);
-        if (state.dirty) retain(state); else localStorage.removeItem(state.key);
+        if (state.dirty) retain(state); else recoveryStorage.removeItem(state.key);
       } catch (error) {
         if (!(error instanceof ApiError) || error.status !== 409) {retain(state); throw error;}
         const remote = await api<Saved>(`/projects/${projectId}/workspace`);

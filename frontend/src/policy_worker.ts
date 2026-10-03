@@ -1,3 +1,4 @@
+import {accountDatabase} from './account';
 // Expensive collection cloning, durable checkpointing and HTTP serialization run
 // here, never in a text-input handler. Small deltas are committed between full
 // checkpoints; a crash can replay at most 64 retained deltas for a journal.
@@ -6,7 +7,7 @@ import type {GlossaryEntry, Policy} from './types';
 type Change = {id: string; index: number; entry: GlossaryEntry | null};
 type Update = {meta: Omit<PolicyJournal, 'policy' | 'history' | 'pendingSave'>; policy: Omit<Policy, 'entries'>; changes: Change[]; history: {replace?: PolicyJournal['history']; undo: number; redo: number; lastUndo?: unknown; lastRedo?: unknown; focus?: unknown}; pendingSave?: {id: string; generation: number}};
 const db = new Promise<IDBDatabase>((resolve, reject) => {
-  const request = indexedDB.open('kanava-policy-worker', 1);
+  const request = indexedDB.open(accountDatabase('kanava-policy-worker'), 1);
   request.onupgradeneeded = () => {
     const database = request.result;
     database.createObjectStore('bases', {keyPath: 'key'});

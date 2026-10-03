@@ -170,7 +170,7 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
             return JSONResponse({"code": "ORIGIN_FORBIDDEN", "message": "This origin cannot access the local library."}, status_code=403)
         if request.method not in {"GET", "HEAD", "OPTIONS"} and not request.headers.get("x-kanava-client"):
             return JSONResponse({"code": "CLIENT_HEADER_REQUIRED", "message": "A local client identity is required."}, status_code=403)
-        actor_token = AUDIT_ACTOR.set("agent" if request.headers.get("x-kanava-client") == "agent-cli" else "local-user")
+        actor_token = AUDIT_ACTOR.set(request.scope.get("kanava.actor") or ("agent" if request.headers.get("x-kanava-client") == "agent-cli" else "local-user"))
         try:
             response = await call_next(request)
         finally:
@@ -563,6 +563,8 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
             if scope != "global":
                 fail("SCHEMA_INVALID", "Execution settings use the global scope.")
             data = ExecutionProfile.model_validate(data).model_dump()
+            if getattr(r, "hosted_root", None) and data["executable"] != "codex":
+                fail("EXECUTION_FORBIDDEN", "Hosted execution uses the installed Codex CLI.", 403)
         elif key == "dictionary_preferences":
             if scope != 'global':
                 fail('SCHEMA_INVALID', 'Dictionary preferences use the global scope.')

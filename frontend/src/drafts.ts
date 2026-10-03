@@ -1,3 +1,4 @@
+import {accountDatabase} from './account';
 import {api, ApiError, clientId, operation, report} from './client';
 import {capture, extractMarks, insertPlainText, readText, renderText, restoreSelection, type TextSelection} from './text';
 import type {PassageStatus} from './passage_state';
@@ -17,7 +18,7 @@ export function undoPassage(edition: string, redo = false) {
 interface SaveAttempt {op:string;state:EditState;action:'edit'|'undo'|'redo';sequence:number;revision:number;client:string}
 export interface Pending { client?:string; library?:string; attempt?:SaveAttempt; key: string; editionId: string; segmentId: number; text: string; marks?: Mark[]; alignment?: Alignment[] | null; source?: string | null; baseRevision: number; sequence: number; savedAt: number }
 const openDb = new Promise<IDBDatabase>((resolve, reject) => {
-  const request = indexedDB.open('kanava-drafts', 1);
+  const request = indexedDB.open(accountDatabase('kanava-drafts'), 1);
   request.onupgradeneeded = () => request.result.createObjectStore('pending', {keyPath: 'key'});
   request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error);
 });

@@ -1,9 +1,10 @@
+import {accountDatabase} from './account';
 import {api,ApiError,clientId,operation} from './client';
 import {gridDiff,overlayChanges,equalCells,type GridRow,type GridPatch,type GridState} from './glossary_data';
 export interface GridAction {patches:GridPatch[];row:string;column:number;at:number;group?:string}
 interface Attempt {operation_id:string;client_id:string;language:string;patches:GridPatch[];generation:number;rows:GridRow[]}
 interface Journal {key:string;base:GridRow[];rows:GridRow[];generation:number;savedGeneration:number;attempt?:Attempt;undo:GridAction[];redo:GridAction[]}
-const database=new Promise<IDBDatabase>((resolve,reject)=>{const r=indexedDB.open('kanava-glossary-tables',1);r.onupgradeneeded=()=>r.result.createObjectStore('journals',{keyPath:'key'});r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
+const database=new Promise<IDBDatabase>((resolve,reject)=>{const r=indexedDB.open(accountDatabase('kanava-glossary-tables'),1);r.onupgradeneeded=()=>r.result.createObjectStore('journals',{keyPath:'key'});r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
 async function journal(key:string,value?:Journal|null):Promise<Journal|null>{const db=await database;return new Promise((resolve,reject)=>{const tx=db.transaction('journals',value===undefined?'readonly':'readwrite'),store=tx.objectStore('journals');let result:Journal|null=null;
   const r=store.get(key);r.onsuccess=()=>{result=r.result??null;if(value)store.put(value);else if(value===null)store.delete(key);};tx.oncomplete=()=>resolve(result);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);});}
 export class GlossarySession {
