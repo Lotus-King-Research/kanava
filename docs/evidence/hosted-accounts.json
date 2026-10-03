@@ -1,0 +1,122 @@
+{
+  "verified_at": "2026-10-03T13:39:51.463651+00:00",
+  "url": "https://translate.padma.io",
+  "browser": {
+    "url": "https://translate.padma.io/",
+    "ready_for_review": true,
+    "total_segments": 340,
+    "editions": [
+      {
+        "translation_edition_id": "edition_69ebe7ab4fa742c4afcefe83c586620c",
+        "name": "Readable translation",
+        "target_language": "en",
+        "purpose": "readable",
+        "policy_snapshot_ref": "b9f9e22a29c4f3712a086039afd2692ef0d1c4d5bab230512a110197cb678c5a",
+        "total": 340,
+        "translated": 340,
+        "reviewed": 340,
+        "structurally_valid": 340,
+        "phonetics": 340,
+        "uncommitted_drafts": 0,
+        "review_findings": 52,
+        "translation_issues": 253,
+        "validation_findings": 427,
+        "terminology_findings": 50,
+        "unresolved_phonetic_tokens": 0,
+        "review_outcomes": {
+          "pass": 294,
+          "uncertain": 46
+        },
+        "ready_for_review": true
+      },
+      {
+        "translation_edition_id": "edition_7011c8bef727498db11ae58b4a323391",
+        "name": "Word translation",
+        "target_language": "en",
+        "purpose": "close",
+        "policy_snapshot_ref": "131a6b5654cee39bc44223688981a65d728e4d3182ee95bbb88a278cac8b7da6",
+        "total": 340,
+        "translated": 340,
+        "reviewed": 340,
+        "structurally_valid": 340,
+        "phonetics": 340,
+        "uncommitted_drafts": 0,
+        "review_findings": 49,
+        "translation_issues": 254,
+        "validation_findings": 408,
+        "terminology_findings": 42,
+        "unresolved_phonetic_tokens": 0,
+        "review_outcomes": {
+          "uncertain": 43,
+          "pass": 297
+        },
+        "ready_for_review": true
+      }
+    ],
+    "session": {
+      "secure": true,
+      "httpOnly": true,
+      "sameSite": "Strict"
+    },
+    "browser_recovery": true,
+    "reader": true,
+    "errors": []
+  },
+  "restore": {
+    "backup_commit": "6a48194090452d6c743b8cb0b88b36207897c3f0",
+    "fresh_git_clone": true,
+    "sqlite_files_in_git": 0,
+    "library_id": "library_ced42f877c654a9690b03430ff7a7039",
+    "counts": {
+      "artifacts": 41239,
+      "records": 17688,
+      "entities": 1816,
+      "events": 15378,
+      "drafts": 32,
+      "revisions": 712,
+      "segments": 340,
+      "settings": 1026
+    },
+    "ready_for_review": true,
+    "total_segments": 340,
+    "editions": [
+      {
+        "purpose": "readable",
+        "translated": 340,
+        "reviewed": 340,
+        "policy_snapshot_ref": "b9f9e22a29c4f3712a086039afd2692ef0d1c4d5bab230512a110197cb678c5a"
+      },
+      {
+        "purpose": "close",
+        "translated": 340,
+        "reviewed": 340,
+        "policy_snapshot_ref": "131a6b5654cee39bc44223688981a65d728e4d3182ee95bbb88a278cac8b7da6"
+      }
+    ],
+    "glossary_rows": 222,
+    "guidelines_match_original": true,
+    "human_ready": 0,
+    "second_project_state": "paused",
+    "credentials_excluded": true
+  },
+  "runtime": {
+    "codex_version": "0.160.0",
+    "authentication": "ChatGPT",
+    "actual_codex_json_response": {
+      "ok": true
+    },
+    "pdf": {
+      "engine": "Chromium",
+      "bytes": 7643
+    },
+    "cpu_limit": 2,
+    "memory_limit_gib": 2
+  },
+  "checks": {
+    "backend_regression": 571,
+    "existing_browser_recovery": 5,
+    "final_account_and_file_backup_tests": 9,
+    "typecheck_and_build": "passed",
+    "ruff": "passed"
+  }
+}
