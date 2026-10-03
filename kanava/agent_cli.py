@@ -1,0 +1,397 @@
+"""Small JSON command-line adapter for Kanava's supported HTTP operations."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import time
+from pathlib import Path
+from urllib.parse import quote
+
+import httpx
+from pydantic import ValidationError
+
+from .contracts import DraftSave
+
+
+class AgentError(Exception):
+    def __init__(self, code, message, **details):
+        self.payload = {"code": code, "message": message, **details}
+        super().__init__(message)
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise AgentError("ARGUMENT_ERROR", message)
+
+
+def _timeout(value):
+    try:
+        seconds = float(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("timeout must be a finite nonnegative number") from exc
+    if not math.isfinite(seconds) or seconds < 0:
+        raise argparse.ArgumentTypeError("timeout must be a finite nonnegative number")
+    return seconds
+
+
+def _parser():
+    parser = Parser(prog="kanava agent", description="Operate Kanava through its local API; output is JSON.")
+    parser.add_argument("--base-url", default="http://127.0.0.1:8743")
+    commands = parser.add_subparsers(dest="command", required=True)
+    translate = commands.add_parser("translate", help="Import Tibetan, install policy, and start native processing.")
+    translate.add_argument("--url", required=True)
+    translate.add_argument("--policy", type=Path, required=True)
+    translate.add_argument("--operation-id", required=True)
+    translate.add_argument("--parallel", type=int, choices=range(1, 17), help="Concurrent passages (default: 4; retries retain the recorded value).")
+    start = commands.add_parser("start", help="Translate the selected source of an existing project.")
+    start.add_argument("project_id")
+    start.add_argument("--policy", type=Path, required=True)
+    start.add_argument("--operation-id", required=True)
+    start.add_argument("--parallel", type=int, choices=range(1, 17), help="Concurrent passages (default: 4; retries retain the recorded value).")
+    status = commands.add_parser("status", help="Read translation coverage and review readiness.")
+    status.add_argument("project_id")
+    control = commands.add_parser("control", help="Control an existing processing job.")
+    control.add_argument("job_id")
+    control.add_argument("action", choices=("pause", "cancel", "resume", "retry"))
+    wait = commands.add_parser("wait", help="Wait a bounded time for a project to be ready for human review.")
+    wait.add_argument("project_id")
+    wait.add_argument("--timeout", type=_timeout, default=60)
+    passage = commands.add_parser("passage", help="Inspect exact passage text, findings and proposals.")
+    alignments = commands.add_parser("alignments", help="Inspect retained alignment proposals for a passage.")
+    commit = commands.add_parser("commit", help="Accept the current aligned draft and queue fresh AI review.")
+    save_draft = commands.add_parser("save-draft", help="Save native DraftSave JSON with its exact supplied revision guards.")
+    save_draft.add_argument("--input", type=Path, required=True)
+    for command in (passage, alignments, commit, save_draft):
+        command.add_argument("edition_id")
+        command.add_argument("segment_id", type=int)
+    proposals = commands.add_parser("accept-proposals", help="Apply explicitly selected suggestions to their draft.")
+    proposals.add_argument("proposal_ids", nargs="+")
+    alignment = commands.add_parser("accept-alignment", help="Apply an explicitly selected alignment to its draft.")
+    alignment.add_argument("request_id")
+    for command in (proposals, alignment, commit):
+        command.add_argument("--operation-id", required=True)
+    commit.add_argument("--reason", default="Agent correction")
+    for command in (translate, start, status, control, wait, passage, alignments, proposals, alignment, commit, save_draft):
+        command.add_argument("--base-url", default=argparse.SUPPRESS)
+    return parser
+
+
+def _key(operation_id, step):
+    return "agent_" + hashlib.sha256(f"{operation_id}:{step}".encode()).hexdigest()
+
+
+def _id(value):
+    return quote(value, safe="")
+
+
+def _request(client, method, path, *, operation_id=None, timeout=None, **kwargs):
+    headers = {"X-Kanava-Client": "agent-cli"}
+    if operation_id:
+        headers["X-Operation-Id"] = operation_id
+    if timeout is not None:
+        kwargs["timeout"] = timeout
+    response = client.request(method, path, headers=headers, **kwargs)
+    try:
+        value = response.json()
+    except ValueError as exc:
+        raise AgentError("API_RESPONSE_INVALID", "Kanava returned a non-JSON response.",
+                         http_status=response.status_code) from exc
+    if not response.is_success:
+        if isinstance(value, dict):
+            raise AgentError(value.get("code", "API_ERROR"), value.get("message", "Kanava rejected the operation."),
+                             http_status=response.status_code, diagnostics=value.get("diagnostics", []))
+        raise AgentError("API_ERROR", "Kanava rejected the operation.", http_status=response.status_code)
+    return value
+
+
+def _load_policy(args):
+    original = args.policy.read_bytes().decode("utf-8")
+    try:
+        policy = json.loads(original)
+    except ValueError as exc:
+        raise AgentError("POLICY_INVALID", "The policy file must contain a native PolicyInput JSON object.") from exc
+    if not isinstance(policy, dict):
+        raise AgentError("POLICY_INVALID", "The policy file must contain a native PolicyInput JSON object.")
+    if not args.operation_id.strip():
+        raise AgentError("ARGUMENT_ERROR", "operation-id must not be empty")
+    return original, policy
+
+
+def _install_policy(client, args, project_id, original, policy):
+    source = _request(client, "POST", "/api/policy-imports/sources",
+                      operation_id=_key(args.operation_id, "policy-source"),
+                      json={"text": original, "format": "json", "filename": args.policy.name})
+    receipt = _receipt(client, args.operation_id, "policy-save")
+    if receipt["found"]:
+        prior = receipt["result"]["policy"]
+        policy_id, revision = prior["policy_id"], prior["revision"] - 1
+    else:
+        policy_id = "policy_agent_" + hashlib.sha256(project_id.encode()).hexdigest()[:32]
+        try:
+            revision = _request(client, "GET", f"/api/policies/{policy_id}/history?limit=1")["current_revision"]
+        except AgentError as exc:
+            if exc.payload.get("http_status") != 404:
+                raise
+            revision = 0
+    policy = {**policy, "scope": "project", "scope_id": project_id, "expected_revision": revision}
+    saved = _request(client, "PUT", f"/api/policies/{policy_id}",
+                     operation_id=_key(args.operation_id, "policy-save"), json=policy)
+    return {"policy_id": policy_id, "policy_revision": saved["policy"]["revision"],
+            "policy_source_id": source["source_id"]}
+
+
+def _parallel(args, job=None):
+    if args.parallel is not None:
+        return args.parallel
+    if job is None:
+        return 4
+    payload = json.loads(job["payload"]) if isinstance(job["payload"], str) else job["payload"]
+    return payload.get("max_parallel_segments", 1)
+
+
+def _translate(client, args):
+    original, policy = _load_policy(args)
+    prior = _receipt(client, args.operation_id, "import")
+    previous_job = _request(client, "GET", f"/api/jobs/{_id(prior['result']['job_id'])}")["job"] if prior["found"] else None
+    project = _request(client, "POST", "/api/projects", operation_id=_key(args.operation_id, "import"),
+                       json={"url": args.url, "auto_process": False, "max_parallel_segments": _parallel(args, previous_job)})
+    project_id, job_id = project["project"]["project_id"], project["job_id"]
+    installed = _install_policy(client, args, project_id, original, policy)
+    policy_id = installed["policy_id"]
+    _request(client, "PUT", f"/api/projects/{_id(project_id)}/glossary",
+             operation_id=_key(args.operation_id, "glossary-selection"),
+             json={"collection_id": policy_id, "expected_version": 0})
+    _request(client, "PUT", f"/api/projects/{_id(project_id)}/shared-policies",
+             operation_id=_key(args.operation_id, "shared-policies"),
+             json={"collection_ids": [], "expected_version": 0})
+    job = _request(client, "GET", f"/api/jobs/{_id(job_id)}")["job"]
+    if job["state"] in {"paused", "interrupted"}:
+        try:
+            job = _request(client, "POST", f"/api/jobs/{_id(job_id)}/control",
+                           json={"action": "resume", "expected_state": job["state"]})
+        except AgentError as exc:
+            # Concurrent retries can both read paused; the later one must not restart active/completed work.
+            if exc.payload.get("http_status") != 409:
+                raise
+            job = _request(client, "GET", f"/api/jobs/{_id(job_id)}")["job"]
+            if job["state"] not in {"queued", "running", "completed"}:
+                raise
+    return {"project_id": project_id, "source_edition_id": project["source_edition"]["source_edition_id"],
+            "edition_ids": [edition["translation_edition_id"] for edition in project["editions"]],
+            "job_id": job_id, "job_state": job["state"], **installed,
+            "operation_id": args.operation_id}
+
+
+def _receipt(client, operation_id, step):
+    return _request(client, "GET", f"/api/operations/{_key(operation_id, step)}")
+
+
+def _select_existing(client, args, policy_id):
+    choices = (("glossary-selection", "glossary_selection", "glossary", "collection_id", policy_id),
+               ("shared-policies", "shared_policies", "shared-policies", "collection_ids", []))
+    for step, setting, route, field, wanted in choices:
+        current = _request(client, "GET", f"/api/settings/{_id(args.project_id)}/{setting}")
+        value = current["data"].get("collection_id") if setting == "glossary_selection" else current["data"]
+        if value == wanted:
+            continue
+        if _receipt(client, args.operation_id, step)["found"]:
+            raise AgentError("POLICY_SELECTION_CHANGED", "Project policy selection changed after this operation prepared it. "
+                             "Use a new operation-id to begin a new workflow with the supplied policy.")
+        _request(client, "PUT", f"/api/projects/{_id(args.project_id)}/{route}",
+                 operation_id=_key(args.operation_id, step),
+                 json={field: wanted, "expected_version": current["version"]})
+
+
+def _guard_active_source_jobs(client, project_id, source_id):
+    jobs = _request(client, "GET", f"/api/projects/{_id(project_id)}/jobs")
+    for job in jobs:
+        if job["kind"] != "pipeline" or job["state"] not in {"queued", "running"}:
+            continue
+        retained = _request(client, "GET", f"/api/jobs/{_id(job['id'])}")["job"]
+        payload = json.loads(retained["payload"]) if isinstance(retained["payload"], str) else retained["payload"]
+        if payload["source_edition_id"] == source_id and retained["state"] in {"queued", "running"}:
+            raise AgentError("PROJECT_PROCESSING", f"Pause the active job with `kanava agent control {job['id']} pause`, "
+                             "then retry start to install the policy before processing.", job_id=job["id"])
+
+
+
+def _cancel_superseded_jobs(client, project_id, current_job, source_id, version_id, edition_ids):
+    covered = set(edition_ids)
+    jobs = _request(client, "GET", f"/api/projects/{_id(project_id)}/jobs")
+    for item in jobs:
+        if (item["id"] == current_job["id"] or item["kind"] != "pipeline"
+                or item["state"] not in {"paused", "blocked", "failed", "interrupted"}
+                or item["created_at"] > current_job["created_at"]):
+            continue
+        job = _request(client, "GET", f"/api/jobs/{_id(item['id'])}")["job"]
+        payload = json.loads(job["payload"]) if isinstance(job["payload"], str) else job["payload"]
+        if (job["state"] not in {"paused", "blocked", "failed", "interrupted"}
+                or payload.get("source_edition_id") != source_id or payload.get("text_version_id") != version_id
+                or not payload.get("edition_ids") or not set(payload["edition_ids"]) <= covered):
+            continue
+        _request(client, "POST", f"/api/jobs/{_id(item['id'])}/control",
+                 json={"action": "cancel", "expected_state": job["state"]})
+
+
+
+def _guideline_collections(client, edition_ids):
+    collections = {}
+    for eid in edition_ids:
+        context = _request(client, "GET", f"/api/editions/{_id(eid)}/policy-context?summary=true")["effective"]
+        names = {item["policy_id"]: item["name"] for item in context["collections"]}
+        for guide in context["guidelines"]:
+            cid = guide["collection_id"]
+            if cid not in collections:
+                collections[cid] = {"policy_id": cid, "name": names[cid], "edition_ids": []}
+            collections[cid]["edition_ids"].append(eid)
+    return list(collections.values())
+
+
+def _start(client, args):
+    original, policy = _load_policy(args)
+    project = _request(client, "GET", f"/api/projects/{_id(args.project_id)}")
+    source_id = project["project"]["selected_source_edition_id"]
+    source = next((item for item in project["source_editions"] if item["source_edition_id"] == source_id), None)
+    if source is None or source["archived"] or project["project"]["archived"]:
+        raise AgentError("PROJECT_NOT_ACTIVE", "Start requires an active project and selected source edition.")
+    edition_ids = sorted(item["translation_edition_id"] for item in project["editions"]
+                         if not item["archived"] and item["source_edition_id"] == source_id
+                         and item["text_version_id"] == source["active_text_version_id"])
+    if not edition_ids:
+        raise AgentError("NO_ACTIVE_EDITIONS", "The selected source has no active translation editions.")
+    prior = _receipt(client, args.operation_id, "process")
+    job = None
+    if not prior["found"]:
+        _guard_active_source_jobs(client, args.project_id, source_id)
+    else:
+        job = _request(client, "GET", f"/api/jobs/{_id(prior['result']['job_id'])}")["job"]
+        if job["project_id"] != args.project_id:
+            raise AgentError("IDEMPOTENCY_CONFLICT", "This operation-id belongs to a different project.")
+    # Reissue native idempotent operations to reject changed input, even on a completed replay.
+    installed = _install_policy(client, args, args.project_id, original, policy)
+    if not prior["found"]:
+        _select_existing(client, args, installed["policy_id"])
+        _guard_active_source_jobs(client, args.project_id, source_id)
+    result = _request(client, "POST", f"/api/projects/{_id(args.project_id)}/process",
+                      operation_id=_key(args.operation_id, "process"),
+                      json={"source_edition_id": source_id, "edition_ids": edition_ids, "max_parallel_segments": _parallel(args, job)})
+    job_id = result["job_id"]
+    job = _request(client, "GET", f"/api/jobs/{_id(job_id)}")["job"]
+    _cancel_superseded_jobs(client, args.project_id, job, source_id, source["active_text_version_id"], edition_ids)
+    guides = _guideline_collections(client, edition_ids)
+    return {"project_id": args.project_id, "source_edition_id": source_id, "edition_ids": edition_ids,
+            "job_id": job_id, "job_state": job["state"], **installed, "operation_id": args.operation_id,
+            "guideline_collection_count": len(guides),
+            "additional_guidelines": [item for item in guides if item["policy_id"] != installed["policy_id"]]}
+
+
+def _passage(client, args):
+    return _request(client, "GET", f"/api/editions/{_id(args.edition_id)}/segments/{args.segment_id}")
+
+
+def _save_draft(client, args):
+    try:
+        draft = DraftSave.model_validate_json(args.input.read_bytes().decode("utf-8"))
+    except ValidationError as exc:
+        raise AgentError("SCHEMA_INVALID", "The input file must contain a native DraftSave JSON object.",
+                         diagnostics=[{"path": ".".join(map(str, error["loc"])), "message": error["msg"]}
+                                      for error in exc.errors()]) from exc
+    return _request(client, "PUT", f"/api/editions/{_id(args.edition_id)}/segments/{args.segment_id}/draft",
+                    operation_id=draft.operation_id, json=draft.model_dump(mode="json"))
+
+
+def _commit(client, args):
+    prior = _request(client, "GET", f"/api/operations/{_id(args.operation_id)}")
+    if prior["found"]:
+        result = prior["result"]
+        if not isinstance(result, dict) or not result.get("revision") or not result.get("draft"):
+            raise AgentError("IDEMPOTENCY_CONFLICT", "This operation-id belongs to a different operation.")
+        # Reconstruct the original guards so the backend validates retries, including changed arguments.
+        sequence = result["draft"]["sequence"] - 1
+        revision = result["revision"]["parent_revision"]
+    else:
+        current = _passage(client, args)
+        if current["draft"] is None:
+            raise AgentError("DRAFT_MISSING", "There is no saved translation draft to commit.")
+        sequence = current["draft"]["sequence"]
+        revision = current["head"]["revision"] if current["head"] else 0
+    return _request(client, "POST", f"/api/editions/{_id(args.edition_id)}/segments/{args.segment_id}/commit",
+                    operation_id=args.operation_id, json={"operation_id": args.operation_id,
+                        "expected_sequence": sequence, "expected_parent_revision": revision, "reason": args.reason})
+
+
+def _status(client, project_id, *, timeout=None):
+    return _request(client, "GET", f"/api/projects/{_id(project_id)}/translation-workflow", timeout=timeout)
+
+
+def _wait(client, args):
+    deadline = time.monotonic() + args.timeout
+    result = {"project_id": args.project_id}
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        try:
+            result = _status(client, args.project_id, timeout=min(30, remaining))
+        except httpx.TimeoutException:
+            # Only an HTTP wait clipped by the exhausted overall budget is a
+            # workflow timeout. Earlier transport timeouts remain API failures.
+            if remaining > 30 or time.monotonic() < deadline:
+                raise
+            break
+        if result["ready_for_review"] or result["state"] in {"blocked", "revision_required"}:
+            return result
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(2, remaining))
+    return {**result, "timed_out": True, "error": {"code": "WAIT_TIMEOUT",
+            "message": "The project is not ready for review within the requested wait."}}
+
+
+def main(argv=None):
+    try:
+        args = _parser().parse_args(argv)
+        with httpx.Client(base_url=args.base_url.rstrip("/"), timeout=30) as client:
+            if args.command == "translate":
+                result = _translate(client, args)
+            elif args.command == "start":
+                result = _start(client, args)
+            elif args.command == "status":
+                result = _status(client, args.project_id)
+            elif args.command == "control":
+                result = _request(client, "POST", f"/api/jobs/{_id(args.job_id)}/control", json={"action": args.action})
+            elif args.command == "passage":
+                result = _passage(client, args)
+            elif args.command == "alignments":
+                result = _request(client, "GET", f"/api/editions/{_id(args.edition_id)}/segments/{args.segment_id}/alignment-proposals")
+            elif args.command == "accept-proposals":
+                result = _request(client, "POST", "/api/proposals/decide", operation_id=args.operation_id,
+                                  json={"operation_id": args.operation_id, "proposal_ids": args.proposal_ids,
+                                        "decision": "accept", "client_id": "agent-cli"})
+            elif args.command == "accept-alignment":
+                result = _request(client, "POST", f"/api/alignment-proposals/{_id(args.request_id)}/decide",
+                                  operation_id=args.operation_id, json={"operation_id": args.operation_id,
+                                        "decision": "accept", "client_id": "agent-cli"})
+            elif args.command == "save-draft":
+                result = _save_draft(client, args)
+            elif args.command == "commit":
+                result = _commit(client, args)
+            else:
+                result = _wait(client, args)
+        print(json.dumps(result, ensure_ascii=False))
+        return int(isinstance(result, dict) and (result.get("state") in {"blocked", "revision_required"}
+                   or result.get("timed_out", False) or result.get("job_state") in {"blocked", "failed", "cancelled"}))
+    except AgentError as exc:
+        error = exc.payload
+    except (OSError, UnicodeError) as exc:
+        error = {"code": "FILE_ERROR", "message": str(exc)}
+    except (httpx.RequestError, httpx.InvalidURL) as exc:
+        error = {"code": "API_UNAVAILABLE", "message": str(exc)}
+    except (KeyError, TypeError, ValueError) as exc:
+        error = {"code": "API_RESPONSE_INVALID", "message": str(exc)}
+    except KeyboardInterrupt:
+        error = {"code": "INTERRUPTED", "message": "Client interrupted; server processing continues independently."}
+    print(json.dumps({"error": error}, ensure_ascii=False))
+    return 1

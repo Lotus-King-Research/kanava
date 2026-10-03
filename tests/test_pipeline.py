@@ -1,4 +1,8 @@
 
+import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 
 from kanava.api import Services
@@ -12,6 +16,7 @@ from kanava.contracts import (
     TranslationResponse,
 )
 from kanava.pipeline import Pipeline
+from kanava.segmentation import IndexedSegmentationResponse, indexed_source
 from kanava.storage import identity, now
 
 
@@ -20,6 +25,8 @@ class FixtureCli:
         self.s = services
         self.calls = []
         self.fail_operation = None
+        self.fail_request = lambda operation, prompt: False
+        self.transform_result = None
         self.during_call = None
 
     def preflight(self, profile):
@@ -35,8 +42,14 @@ class FixtureCli:
             self.during_call(operation)
         error = None
         if operation == 'segmentation':
-            result = SegmentationResponse.model_validate({'segments': [{'text': part, 'type': 'prose', 'formatting': 'body', 'list_item_id': None,
-                'boundary_uncertain': False, 'boundary_reason': None} for part in context['whole_source']['source_text'].split('\n\n')]})
+            proposals, cursor = [], 1
+            for part in context['whole_source']['source_text'].split('\n\n'):
+                size = len(indexed_source(part))
+                address = {'first_atom': cursor, 'last_atom': cursor + size - 1} if model is IndexedSegmentationResponse else {'text': part}
+                proposals.append({**address, 'type': 'prose', 'formatting': 'body', 'list_item_id': None,
+                                  'boundary_uncertain': False, 'boundary_reason': None})
+                cursor += size
+            result = model.model_validate({'segments': proposals})
         elif operation == 'tokenization':
             result = TokenizationResponse(tokens=['བོད་', 'ཡིག', '།'])
         elif operation == 'translation':
@@ -48,11 +61,13 @@ class FixtureCli:
                     'target_text': 'Tibetan text.', 'alignment': [{'source_token_ids': ids, 'target_spans': [{'start': 0, 'end': 13}],
                       'kind': 'lexical', 'reason': None, 'transliteration_tag': None, 'transliteration_profile_ref': None}], 'translation_issues': []} for e in request['edition_targets']]})
         elif operation == 'review':
-            result = ReviewResponse.model_validate({'outcome': 'changes_requested', 'findings': [{'code': 'word_choice',
+            result = ReviewResponse.model_validate({'outcome': getattr(self, 'review_outcome', 'changes_requested'), 'findings': [{'code': 'word_choice',
                 'note': 'Consider an alternative rendering.', 'source_token_ids': [1], 'target_spans': [{'start': 0, 'end': 7}], 'suggestion': 'Written Tibetan'}]})
         else:
             raise AssertionError(operation)
-        if operation == self.fail_operation:
+        if self.transform_result:
+            result = self.transform_result(operation, result)
+        if operation == self.fail_operation or self.fail_request(operation, prompt):
             error = {'code': getattr(self, 'fail_code', 'RATE_LIMITED'), 'message': 'Fixture recoverable failure'}
         with self.s.workspace.repo.transaction() as db:
             r = self.s.workspace.repo
@@ -96,6 +111,43 @@ def test_full_automatic_machine_run_never_marks_ready_and_has_attributed_suggest
         context = prompt['context']
         full = context.get('whole_source', context.get('source'))
         assert full['source_text'] == 'བོད་ ཡིག།\n\nབོད་ ཡིག།'
+
+
+def test_retained_literal_segmentation_request_resumes_without_migration(queued, monkeypatch):
+    s, pipeline, fixture, project = queued
+    original = pipeline._request
+
+    def legacy_request(run, operation, segment_id, instructions, context, model):
+        if operation == 'segmentation':
+            context = {'whole_source': context['whole_source']}
+            model, instructions = SegmentationResponse, 'Retained literal-text segmentation instructions.'
+        return original(run, operation, segment_id, instructions, context, model)
+
+    monkeypatch.setattr(pipeline, '_request', legacy_request)
+    fixture.fail_operation = 'segmentation'
+    pipeline.run_next()
+    first = next(prompt for operation, prompt in fixture.calls if operation == 'segmentation')
+    assert 'source_atoms' not in first['context']
+    assert pipeline.detail(project['job_id'])['run']['state'] == 'blocked'
+    monkeypatch.setattr(pipeline, '_request', original)
+    fixture.fail_operation = None
+    pipeline.control(project['job_id'], 'retry')
+    pipeline.run_next()
+    assert pipeline.detail(project['job_id'])['run']['state'] == 'completed'
+    assert [prompt for operation, prompt in fixture.calls if operation == 'segmentation'] == [first, first]
+
+
+def test_job_control_rejects_a_changed_observed_state(queued):
+    from kanava.errors import KanavaError
+
+    _, pipeline, _, project = queued
+    job_id = project['job_id']
+    pipeline.control(job_id, 'pause', expected_state='queued')
+    pipeline.control(job_id, 'resume', expected_state='paused')
+    with pytest.raises(KanavaError) as caught:
+        pipeline.control(job_id, 'cancel', expected_state='paused')
+    assert caught.value.code == 'REVISION_CONFLICT'
+    assert pipeline.detail(job_id)['job']['state'] == 'queued'
 
 
 @pytest.mark.parametrize("failure_code", ["RATE_LIMITED", "NETWORK_UNAVAILABLE"])
@@ -258,3 +310,333 @@ def test_instructions_changed_during_first_translation_apply_to_its_review(queue
         assert not state['reviews'][-1]['policy_outdated']
         assert state['reviews'][-1]['policy_snapshot_ref'] != state['head']['policy_snapshot_ref']
     assert first_translation['source']['source_text'] == reviews[0]['whole_source']['source_text']
+
+
+def parallel_project(tmp_path, width, segments):
+    services = Services(tmp_path)
+    project = services.projects.create(ProjectCreate(title='Bounded parallel fixture',
+        text='\n\n'.join(['བོད་ ཡིག།'] * segments), max_parallel_segments=width), 'parallel-import')
+    return services, project
+
+
+def test_parallel_window_bounds_requests_and_covers_every_passage(tmp_path):
+    services, project = parallel_project(tmp_path, 3, 6)
+
+    class ConcurrentCli(FixtureCli):
+        def __init__(self, services):
+            super().__init__(services)
+            self.barrier, self.lock = threading.Barrier(3), threading.Lock()
+            self.active = self.maximum = 0
+
+        def execute(self, request_id, operation, prompt, *args, **kwargs):
+            with self.lock:
+                self.active += 1
+                self.maximum = max(self.maximum, self.active)
+            try:
+                if operation == 'tokenization':
+                    self.barrier.wait(timeout=5)
+                return super().execute(request_id, operation, prompt, *args, **kwargs)
+            finally:
+                with self.lock:
+                    self.active -= 1
+
+    fixture = ConcurrentCli(services)
+    pipeline = Pipeline(services, fixture)
+    assert pipeline.run_next()
+    detail = pipeline.detail(project['job_id'])
+    assert detail['run']['state'] == 'completed', detail
+    assert detail['run']['max_parallel_segments'] == 3
+    assert detail['run']['completed_segments'] == 6
+    assert fixture.maximum == 3 and fixture.active == 0
+    assert [op for op, _ in fixture.calls].count('translation') == 6
+    with services.workspace.repo.connection() as db:
+        assert db.execute('SELECT count(*) FROM revisions').fetchone()[0] == 12
+        assert db.execute("SELECT count(*) FROM records WHERE kind='review'").fetchone()[0] == 12
+        assert db.execute('SELECT count(*) FROM ready').fetchone()[0] == 0
+
+
+def test_parallel_pause_rejects_all_inflight_responses_and_resume_reuses_work(tmp_path):
+    services, project = parallel_project(tmp_path, 3, 6)
+
+    class PausingCli(FixtureCli):
+        gated = True
+        barrier, release = threading.Barrier(4), threading.Event()
+
+        def execute(self, request_id, operation, prompt, *args, **kwargs):
+            if self.gated and operation == 'translation':
+                self.barrier.wait(timeout=5)
+                assert self.release.wait(timeout=5)
+            return super().execute(request_id, operation, prompt, *args, **kwargs)
+
+    fixture = PausingCli(services)
+    pipeline = Pipeline(services, fixture)
+    with ThreadPoolExecutor(max_workers=1) as driver:
+        future = driver.submit(pipeline.run_next)
+        fixture.barrier.wait(timeout=5)
+        try:
+            pipeline.control(project['job_id'], 'pause')
+        finally:
+            fixture.release.set()
+        assert future.result(timeout=5)
+    assert pipeline.detail(project['job_id'])['run']['state'] == 'paused'
+    with services.workspace.repo.connection() as db:
+        assert db.execute('SELECT count(*) FROM revisions').fetchone()[0] == 0
+        assert db.execute("SELECT count(*) FROM token_index WHERE side='source'").fetchone()[0] == 3
+    fixture.gated = False
+    pipeline.control(project['job_id'], 'resume')
+    assert pipeline.run_next()
+    assert pipeline.detail(project['job_id'])['run']['state'] == 'completed'
+    assert [op for op, _ in fixture.calls].count('translation') == 6
+    with services.workspace.repo.connection() as db:
+        assert db.execute('SELECT count(*) FROM revisions').fetchone()[0] == 12
+
+
+def test_parallel_block_cancels_sibling_before_join_and_retry_keeps_completed_passages(tmp_path):
+    services, project = parallel_project(tmp_path, 2, 4)
+
+    class BlockingCli(FixtureCli):
+        blocked = True
+        barrier = threading.Barrier(2)
+        sibling_cancelled = threading.Event()
+
+        def execute(self, request_id, operation, prompt, *args, **kwargs):
+            segment = prompt['context'].get('target_segment', {}).get('segment_id')
+            if self.blocked and operation == 'tokenization' and segment in {3, 4}:
+                self.barrier.wait(timeout=5)
+                if segment == 4:
+                    assert self._await_cancel(kwargs['cancel'])
+                    self.sibling_cancelled.set()
+            return super().execute(request_id, operation, prompt, *args, **kwargs)
+
+        @staticmethod
+        def _await_cancel(cancel):
+            for _ in range(100):
+                if cancel.wait(.05):
+                    return True
+            return False
+
+    fixture = BlockingCli(services)
+    fixture.fail_request = lambda operation, prompt: fixture.blocked and operation == 'tokenization' and prompt['context']['target_segment']['segment_id'] == 3
+    pipeline = Pipeline(services, fixture)
+    assert pipeline.run_next()
+    detail = pipeline.detail(project['job_id'])
+    assert detail['run']['state'] == 'blocked', detail
+    assert detail['run']['error']['code'] == 'RATE_LIMITED'
+    assert detail['run']['completed_segments'] == 2
+    assert fixture.sibling_cancelled.is_set()
+    with services.workspace.repo.connection() as db:
+        assert db.execute('SELECT count(*) FROM revisions').fetchone()[0] == 4
+        assert db.execute("SELECT count(*) FROM token_index WHERE side='source'").fetchone()[0] == 2
+    fixture.blocked = False
+    pipeline.control(project['job_id'], 'retry')
+    assert pipeline.run_next()
+    detail = pipeline.detail(project['job_id'])
+    assert detail['run']['state'] == 'completed', detail
+    assert detail['run']['completed_segments'] == 4
+    assert [op for op, _ in fixture.calls].count('translation') == 4
+    assert [op for op, _ in fixture.calls].count('review') == 8
+    with services.workspace.repo.connection() as db:
+        assert db.execute('SELECT count(*) FROM revisions').fetchone()[0] == 8
+
+
+def test_parallel_default_keeps_existing_request_hashes_and_payloads(queued):
+    from pydantic import ValidationError
+
+    from kanava.contracts import ProcessInput
+
+    _, pipeline, _, project = queued
+    assert 'max_parallel_segments' not in ProjectCreate(text='བོད་').model_dump()
+    assert 'max_parallel_segments' not in ProcessInput(source_edition_id='source', edition_ids=['edition']).model_dump()
+    for invalid in (0, 17):
+        with pytest.raises(ValidationError):
+            ProjectCreate(text='བོད་', max_parallel_segments=invalid)
+        with pytest.raises(ValidationError):
+            ProcessInput(source_edition_id='source', edition_ids=['edition'], max_parallel_segments=invalid)
+    assert pipeline.run_next()
+    detail = pipeline.detail(project['job_id'])
+    assert 'max_parallel_segments' not in json.loads(detail['job']['payload'])
+    assert 'max_parallel_segments' not in detail['run']
+
+
+def test_pause_between_stage_check_and_phonetics_write_prevents_promotion(queued, monkeypatch):
+    services, pipeline, _, project = queued
+    generate = pipeline.phonetics.generate
+
+    def paused_before_write(*args, **kwargs):
+        pipeline.control(project['job_id'], 'pause')
+        return generate(*args, **kwargs)
+
+    monkeypatch.setattr(pipeline.phonetics, 'generate', paused_before_write)
+    assert pipeline.run_next()
+    assert pipeline.detail(project['job_id'])['job']['state'] == 'paused'
+    with services.workspace.repo.connection() as db:
+        assert db.execute('SELECT count(*) FROM revisions').fetchone()[0] == 2
+        assert db.execute("SELECT count(*) FROM records WHERE kind='phonetic_revision'").fetchone()[0] == 0
+        assert db.execute("SELECT count(*) FROM records WHERE kind='policy_check'").fetchone()[0] == 0
+
+
+def test_rolling_window_uses_free_slot_while_earliest_passage_remains_busy(tmp_path):
+    services, project = parallel_project(tmp_path, 2, 4)
+
+    class SlowFirstCli(FixtureCli):
+        advanced, release = threading.Event(), threading.Event()
+
+        def execute(self, request_id, operation, prompt, *args, **kwargs):
+            if operation == 'translation' and prompt['request']['target_segment_id'] == 1:
+                assert self.release.wait(timeout=5)
+            if operation == 'tokenization' and prompt['context']['target_segment']['segment_id'] == 3:
+                self.advanced.set()
+            return super().execute(request_id, operation, prompt, *args, **kwargs)
+
+    fixture = SlowFirstCli(services)
+    pipeline = Pipeline(services, fixture)
+    with ThreadPoolExecutor(max_workers=1) as driver:
+        future = driver.submit(pipeline.run_next)
+        try:
+            assert fixture.advanced.wait(timeout=5), 'A free slot must process passage 3 while passage 1 is still busy.'
+            detail = pipeline.detail(project['job_id'])
+            assert detail['run']['current_segment'] == 1
+            assert detail['run']['completed_segments'] >= 1
+        finally:
+            fixture.release.set()
+        assert future.result(timeout=5)
+    assert pipeline.detail(project['job_id'])['run']['state'] == 'completed'
+    assert [op for op, _ in fixture.calls].count('translation') == 4
+
+
+def test_rolling_window_stops_dispatch_for_interactive_work_and_drains_before_yield(tmp_path):
+    from test_research_memory import ResearchCli
+
+    from kanava.contracts import ResearchInput
+    from kanava.integrity import digest
+
+    services, project = parallel_project(tmp_path, 2, 4)
+
+    class InteractiveCli(FixtureCli):
+        queued, release = threading.Event(), threading.Event()
+        research_job = None
+
+        def execute(self, request_id, operation, prompt, *args, **kwargs):
+            if operation == 'translation' and prompt['request']['target_segment_id'] == 1:
+                assert self.release.wait(timeout=5)
+            if operation == 'review' and prompt['context']['target_segment']['segment_id'] == 2 and self.research_job is None:
+                self.research_job = services.research.prepare(project['project']['project_id'], ResearchInput(
+                    operation_id='interactive-window', action='lookup_word', translation_edition_id=project['editions'][0]['translation_edition_id'],
+                    segment_id=2, side='source', start=0, end=4, selected_text='བོད་', base_text_sha256=digest('བོད་ ཡིག།'),
+                    expected_revision=1, expected_draft_sequence=0))
+                self.queued.set()
+            return super().execute(request_id, operation, prompt, *args, **kwargs)
+
+    fixture = InteractiveCli(services)
+    pipeline = Pipeline(services, fixture)
+    with ThreadPoolExecutor(max_workers=1) as driver:
+        future = driver.submit(pipeline.run_next)
+        try:
+            assert fixture.queued.wait(timeout=5)
+            assert not future.done(), 'The pipeline must retain ownership until the slow passage drains.'
+            assert pipeline.detail(project['job_id'])['job']['state'] == 'running'
+        finally:
+            fixture.release.set()
+        assert future.result(timeout=5)
+    detail = pipeline.detail(project['job_id'])
+    assert detail['job']['state'] == 'queued' and detail['run']['completed_segments'] == 2
+    assert {prompt['context']['target_segment']['segment_id'] for op, prompt in fixture.calls if op == 'tokenization'} == {1, 2}
+    pipeline.cli = ResearchCli(services)
+    assert pipeline.run_next()
+    assert pipeline.detail(fixture.research_job['job_id'])['job']['state'] == 'completed'
+    pipeline.cli = fixture
+    assert pipeline.run_next()
+    assert pipeline.detail(project['job_id'])['job']['state'] == 'completed'
+    assert [op for op, _ in fixture.calls].count('translation') == 4
+
+
+def test_repair_projection_preserves_every_nonnull_value_without_mutation():
+    from pydantic import BaseModel
+
+    from kanava.errors import KanavaError
+    from kanava.pipeline import _repair_diagnostics
+
+    class Candidate(BaseModel):
+        data: dict
+
+    original = {'text': 'བོད་ \u00a0its', 'optional': None, 'empty': '', 'zero': 0, 'flag': False,
+                'list': [None, {'reason': None, 'source_token_ids': [], 'target_spans': [{'start': 0, 'end': 3}]}],
+                'nested': {'null': None, 'other': {'null': None, 'kept': 'exact'}}}
+    candidate = Candidate(data=original)
+    before = candidate.model_dump_json()
+    repair = _repair_diagnostics(KanavaError('VALIDATION_FAILED', 'Fresh validation.'), candidate)
+    assert repair['candidate']['data'] == {'text': original['text'], 'empty': '', 'zero': 0, 'flag': False,
+        'list': [None, {'source_token_ids': [], 'target_spans': [{'start': 0, 'end': 3}]}],
+        'nested': {'other': {'kept': 'exact'}}}
+    assert candidate.model_dump_json() == before
+    assert 'mean null' in repair['instruction'] and 'full response schema' in repair['instruction']
+
+
+@pytest.mark.parametrize('retained_valid,repair_timeout', [(False, False), (False, True), (True, False)])
+def test_failed_step_reuses_completed_candidate_before_failed_preflight(queued, monkeypatch, retained_valid, repair_timeout):
+    from kanava.errors import KanavaError
+
+    services, pipeline, fixture, project = queued
+    commit = services.translations.commit
+    checked = []
+
+    def validate(request_id, attempt_id, value, **kwargs):
+        checked.append(attempt_id)
+        if retained_valid and len(checked) == 1:
+            # A valid response can outlive a temporary acceptance failure too.
+            raise KanavaError('VALIDATION_FAILED', 'Temporary fixture validation failure.')
+        return commit(request_id, attempt_id, value, **kwargs)
+
+    monkeypatch.setattr(services.translations, 'commit', validate)
+
+    def invalid_first(operation, result):
+        if not retained_valid and operation == 'translation' and len([op for op, _ in fixture.calls if op == 'translation']) == 1:
+            result = result.model_copy(deep=True)
+            result.outputs[0].alignment[0].kind = 'source_implicit'
+            result.outputs[0].alignment[0].source_token_ids = []
+            result.outputs[0].alignment[0].reason = 'its'
+        return result
+
+    fixture.transform_result = invalid_first
+    fixture.fail_request = lambda operation, prompt: operation == 'translation' and len([op for op, _ in fixture.calls if op == 'translation']) == 2
+    fixture.fail_code = 'CONTEXT_TOO_LARGE'
+    assert pipeline.run_next()
+    detail = pipeline.detail(project['job_id'])
+    assert detail['job']['state'] == 'blocked', detail
+    step = next(item for item in detail['steps'] if item['key'] == 'translation:1')
+    assert step['state'] == 'failed' and step['error']['code'] == 'CONTEXT_TOO_LARGE'
+    assert len(step['attempt_ids']) == 2
+    with services.workspace.repo.connection() as db:
+        retained = services.workspace.repo.load(db, step['attempt_ids'][0], ExecutionRecord, 'execution')
+        retained_bytes = services.workspace.repo.content(db, retained.response_ref)
+        original_candidate = json.loads(retained_bytes)
+        preflight_failure = services.workspace.repo.load(db, step['attempt_ids'][1], ExecutionRecord, 'execution')
+        assert retained.status == 'completed' and retained.context_verified
+        assert preflight_failure.status == 'failed'
+    calls_before = len(fixture.calls)
+    fixture.transform_result = None
+    fixture.fail_request = lambda operation, prompt: repair_timeout and operation == 'translation' and len([op for op, _ in fixture.calls if op == 'translation']) == 3
+    fixture.fail_code = 'EXECUTION_TIMEOUT'
+    pipeline.control(project['job_id'], 'retry')
+    assert pipeline.run_next()
+    assert pipeline.detail(project['job_id'])['job']['state'] == 'completed'
+    # The exact retained execution is revalidated before any new model call.
+    assert checked[:2] == [retained.attempt_id, retained.attempt_id]
+    resumed_translations = [prompt for op, prompt in fixture.calls[calls_before:] if op == 'translation']
+    if retained_valid:
+        assert [prompt['request']['target_segment_id'] for prompt in resumed_translations] == [2]
+    else:
+        repair = resumed_translations[0]['previous_attempt_diagnostics']
+        assert repair['error']['code'] == 'VALIDATION_FAILED'
+        if repair_timeout:
+            assert resumed_translations[1]['previous_attempt_diagnostics'] == repair
+        assert repair['candidate']['outputs'][0]['target_text'] == original_candidate['outputs'][0]['target_text']
+        alignment = repair['candidate']['outputs'][0]['alignment'][0]
+        assert alignment['kind'] == 'source_implicit' and alignment['source_token_ids'] == [] and alignment['reason'] == 'its'
+        assert 'transliteration_tag' not in alignment
+        original_prompt = next(prompt for op, prompt in fixture.calls if op == 'translation')
+        assert resumed_translations[0]['context'] == original_prompt['context']
+        assert resumed_translations[0]['request'] == original_prompt['request']
+    with services.workspace.repo.connection() as db:
+        assert services.workspace.repo.content(db, retained.response_ref) == retained_bytes
+        assert db.execute('SELECT count(*) FROM revisions').fetchone()[0] == 4

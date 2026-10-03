@@ -242,6 +242,24 @@ class Policies:
     def applicable(snapshot: dict, source: str) -> list[dict]:
         return [entry for entry in snapshot["entries"] if any(term and term in source for term in [entry["headword"], *entry["aliases"]])]
 
+    def model_context(self, snapshot: dict) -> dict:
+        """Supply every glossary value and guideline once, with explicit table columns.
+
+        Common fields and column names are factored out of repeated rows. This is a
+        lossless representation of the full glossary, not retrieval or term filtering.
+        """
+        entries = snapshot["entries"]
+        keys = sorted(set().union(*(entry.keys() for entry in entries))) if entries else []
+        common = {key: entries[0].get(key) for key in keys
+                  if all(entry.get(key) == entries[0].get(key) for entry in entries)}
+        columns = [key for key in keys if key not in common]
+        return {**{key: value for key, value in snapshot.items() if key != "entries"},
+                "policy_snapshot_ref": digest(json_bytes(snapshot)),
+                "collections": [{key: value for key, value in collection.items()
+                                 if key not in {"entries", "guidelines"}} for collection in snapshot["collections"]],
+                "glossary": {"columns": columns, "common_fields": common,
+                             "rows": [[entry.get(key) for key in columns] for entry in entries]}}
+
     def fingerprint(self, snapshot: dict, source: str) -> str:
         # Collection version changes alone do not invalidate unrelated segments.
         entries = [semantic_entry(e)

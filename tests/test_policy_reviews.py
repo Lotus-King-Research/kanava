@@ -171,7 +171,11 @@ def test_policy_review_draft_binding_survives_restart_and_marks_intervening_sugg
     assert Pipeline(restarted, fixture).run_next()
     state = restarted.editor.state(eid, 1)
     assert state["proposals"][-1]["state"] == "conflicted" and state["draft"]["marks"][0]["kind"] == "italic"
-    assert digest(json_bytes(fixture.calls[0][1]["context"]["policy"])) == snapshot["policy_snapshot_ref"]
+    prompt = fixture.calls[0][1]
+    assert prompt["context"]["policy"]["policy_snapshot_ref"] == snapshot["policy_snapshot_ref"]
+    with restarted.workspace.repo.connection() as db:
+        retained = restarted.workspace.repo.document(db, prompt["request"]["context_ref"])
+        assert digest(json_bytes(retained["policy"])) == snapshot["policy_snapshot_ref"]
 
 
 @pytest.mark.parametrize('started', [False, True])

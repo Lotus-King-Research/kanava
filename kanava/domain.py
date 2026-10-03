@@ -114,7 +114,7 @@ class Workspace:
         return self.load_snapshot(db, row[0], version_id, segment_id, "source") if row else None
 
     def audit(self, db, entity_id: str, kind: str, payload: dict):
-        return self.repo.event(db, entity_id, kind, {"actor": "local-user", "created_at": now(), **payload})
+        return self.repo.event(db, entity_id, kind, {"created_at": now(), **payload})
 
     def head(self, db, edition_id: str, segment_id: int):
         row = db.execute("SELECT record_id FROM heads WHERE edition_id=? AND segment_id=?", (edition_id, segment_id)).fetchone()

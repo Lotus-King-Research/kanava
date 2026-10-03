@@ -307,3 +307,71 @@ def test_portable_restore_keeps_mapping_proposal_and_causal_graph(library, tmp_p
     restored = Services(target)
     assert restored.realignment.list(eid, 1)[0] == before
     assert decide(restored, item['request_id'])['draft']['alignment_valid']
+
+
+def test_alignment_model_receives_full_glossary_and_guidelines_once(library):
+    from kanava.contracts import PolicyInput
+
+    services, project, eid, _ = library
+    guide = 'Preserve every qualification and uncertainty.\n' * 10
+    services.policies.save('alignment-standard', PolicyInput(name='Canonical standard', scope='project',
+        scope_id=project['project']['project_id'], guidelines={'translation': guide}, entries=[
+            {'entry_id': 'here', 'headword': 'བོད་', 'preferred': 'Tibetan'},
+            {'entry_id': 'elsewhere', 'headword': 'རིག་པ་', 'preferred': 'awareness', 'grammatical_forms': 'exact original value'},
+        ]), 'alignment-standard')
+    save(services, eid)
+    item = request(services, eid)
+    cli = MappingCli(services)
+    assert Pipeline(services, cli).run_next()
+    supplied = cli.calls[0]['context']
+    compact = supplied['policy']
+    glossary = compact['glossary']
+    entries = [{key: value for key, value in {**glossary['common_fields'],
+        **dict(zip(glossary['columns'], row, strict=True))}.items() if value is not None} for row in glossary['rows']]
+    with services.workspace.repo.connection() as db:
+        req = services.workspace.repo.load(db, item['request_id'])
+        retained = services.workspace.repo.document(db, req['context_ref'])
+        assert entries == retained['policy']['entries']
+        assert retained['policy']['collections'][0]['guidelines']['translation'] == guide
+        restored = {**supplied, 'source_tokens': {**supplied['source_tokens'],
+            'tokens': [dict(zip(supplied['source_tokens']['tokens']['columns'], row, strict=True)) for row in supplied['source_tokens']['tokens']['rows']]},
+            'target_tokens': [dict(zip(supplied['target_tokens']['columns'], row, strict=True)) for row in supplied['target_tokens']['rows']]}
+        assert {key: value for key, value in restored.items() if key != 'policy'} == {key: value for key, value in retained.items() if key != 'policy'}
+        assert services.realignment.TOKEN_TABLE_NOTE in cli.calls[0]['instructions']
+        assert compact['policy_snapshot_ref'] == item['policy_ref']
+    assert compact['guidelines'][0]['sections']['translation'] == guide
+    assert all('guidelines' not in collection and 'entries' not in collection for collection in compact['collections'])
+    assert {entry['entry_id'] for entry in entries} == {'here', 'elsewhere'}
+
+
+def test_alignment_token_tables_are_lossless_and_fit_a_long_passage_budget():
+    import copy
+
+    from kanava.cli import Cli
+    from kanava.contracts import ExecutionProfile
+    from kanava.integrity import json_bytes
+    from kanava.realignment import Realignment
+
+    # Conservative byte budgeting counts repeated field names; table columns
+    # preserve even whitespace and repeated occurrences without that duplication.
+    tokens = [{'token_id': i + 1, 'start': i * 3, 'end': i * 3 + 3,
+               'text': 'བོད' if i % 2 else ' \u00a0 ', 'kind': 'lexical' if i % 2 else 'whitespace'} for i in range(400)]
+    context = {'source_tokens': {'tokens': tokens, 'token_snapshot_id': 'exact-source-snapshot'},
+               'target_tokens': copy.deepcopy(tokens), 'whole_source': {'source_text': 'whole source ' * 3300},
+               'policy': {'guidelines': ['full guide ' * 10500], 'glossary': {'all_fields': 'retained'}}}
+    before = copy.deepcopy(context)
+    projected = Realignment.model_context(context)
+    for table in [projected['source_tokens']['tokens'], projected['target_tokens']]:
+        assert [dict(zip(table['columns'], row, strict=True)) for row in table['rows']] == tokens
+    assert projected['policy'] == context['policy'] and projected['whole_source'] == context['whole_source']
+    assert context == before
+    raw_prompt = {'context': context, 'instructions': 'Fixed instructions.'}
+    compact_prompt = {'context': projected, 'instructions': 'Fixed instructions.\n' + Realignment.TOKEN_TABLE_NOTE}
+    schema = json_bytes(AlignmentResponse.model_json_schema())
+    preflight = {'effective_context_window': 258400}
+    profile = ExecutionProfile()
+    with pytest.raises(KanavaError) as rejected:
+        Cli.budget(json_bytes(raw_prompt), schema, preflight, profile)
+    assert rejected.value.code == 'CONTEXT_TOO_LARGE'
+    budget = Cli.budget(json_bytes(compact_prompt), schema, preflight, profile)
+    assert budget['input_upper_bound'] + budget['output_reserve_tokens'] <= 258400

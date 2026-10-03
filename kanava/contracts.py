@@ -225,7 +225,7 @@ class PairRevision(ArtifactModel):
     source_sha256: Hash
     revision: Positive
     parent_revision: Offset
-    origin: Literal["ai", "human", "accepted_suggestion", "memory_reuse", "ai_annotation"]
+    origin: Literal["ai", "human", "agent", "accepted_suggestion", "memory_reuse", "ai_annotation"]
     change_record_ref: Hash
     request_id: Identity | None
     attempt_id: Identity | None
@@ -256,7 +256,7 @@ class DraftSave(Model):
     source_token_snapshot_id: Identity | None = None
     alignment: list[AlignmentGroup] | None = None
     marks: list[Mark] = Field(default_factory=list)
-    origin: Literal["human", "accepted_suggestion", "memory_reuse", "ai_annotation"] = "human"
+    origin: Literal["human", "agent", "accepted_suggestion", "memory_reuse", "ai_annotation"] = "human"
     provenance_ref: Hash | None = None
 
 
@@ -523,6 +523,9 @@ class ProjectCreate(Model):
     url: str | None = None
     author: str = ""
     target_language: Language = "en"
+    # Omit the legacy default from retained payloads so pre-existing import retries remain valid.
+    auto_process: bool = Field(default=True, exclude_if=lambda value: value is True)
+    max_parallel_segments: int = Field(default=1, ge=1, le=16, exclude_if=lambda value: value == 1)
 
 
 class EditionCreate(Model):
@@ -607,7 +610,7 @@ class Draft(ArtifactModel):
     alignment_valid: bool
     diagnostics: list[Diagnostic]
     marks: list[Mark]
-    origin: Literal["human", "accepted_suggestion", "memory_reuse", "ai_annotation"]
+    origin: Literal["human", "agent", "accepted_suggestion", "memory_reuse", "ai_annotation"]
     provenance_ref: Hash | None
     updated_at: str
     policy_snapshot_ref: Hash | None = None
@@ -773,6 +776,7 @@ RunState = Literal["queued", "running", "paused", "cancelled", "blocked", "faile
 
 
 class PipelineRun(ArtifactModel):
+    max_parallel_segments: int = Field(default=1, ge=1, le=16, exclude_if=lambda value: value == 1)
     pipeline_run_id: Identity
     job_id: Identity
     project_id: Identity
@@ -808,6 +812,7 @@ class RunStep(ArtifactModel):
 
 class JobControl(Model):
     action: Literal["pause", "cancel", "resume", "retry"]
+    expected_state: RunState | None = None
 
 
 class PhoneticException(Model):
@@ -817,6 +822,7 @@ class PhoneticException(Model):
 
 
 class ProcessInput(Model):
+    max_parallel_segments: int = Field(default=1, ge=1, le=16, exclude_if=lambda value: value == 1)
     source_edition_id: Identity
     edition_ids: Annotated[list[Identity], Field(min_length=1)]
 

@@ -5,7 +5,7 @@ from .contracts import AnnotationSave, Project
 from .domain import Workspace
 from .errors import fail
 from .integrity import digest
-from .storage import now
+from .storage import AUDIT_ACTOR, now
 
 ANCHOR_FIELDS = ('anchor_side', 'draft_sequence', 'text_version_id', 'segment_id',
                  'translation_edition_id', 'revision', 'start', 'end', 'anchor_text')
@@ -18,7 +18,8 @@ class Annotations:
 
     def save(self, project_id: str, annotation_id: str, request: AnnotationSave):
         with self.r.transaction() as db:
-            return self.save_in(db, project_id, annotation_id, request)
+            return self.save_in(db, project_id, annotation_id, request,
+                                actor="agent" if AUDIT_ACTOR.get() == "agent" else "local-user")
 
     def save_in(self, db, project_id, annotation_id, request, *, actor="local-user", notify=True, extra=None):
         payload = {'project_id': project_id, 'annotation_id': annotation_id, 'request': request.model_dump()}
@@ -163,6 +164,32 @@ class Annotations:
         elif a.anchor_text:
             fail('SCHEMA_INVALID', 'Quoted anchor text needs its exact range.')
         return anchor_ref, text
+
+    def review_notes(self, db, pair, *, cache=None):
+        """Retain editorial notes applicable to this exact accepted pair and its source."""
+        pair = pair if isinstance(pair, dict) else pair.model_dump()
+        cache = {} if cache is None else cache
+        scope = (pair['project_id'], pair['text_version_id'], pair['translation_edition_id'])
+        if scope not in cache:
+            rows = db.execute("""SELECT record_id FROM entities WHERE project_id=? AND kind='annotation'
+                AND json_extract(data,'$.type')='editorial'
+                AND (json_extract(data,'$.text_version_id') IS NULL OR json_extract(data,'$.text_version_id')=?)
+                AND (json_extract(data,'$.translation_edition_id') IS NULL OR json_extract(data,'$.translation_edition_id')=?)
+                ORDER BY id""", scope)
+            cache[scope] = []
+            for row in rows:
+                ref = self.r.reference(db, row['record_id'])
+                cache[scope].append({**self.r.document(db, ref), 'annotation_ref': ref})
+        values = []
+        for note in cache[scope]:
+            if note['segment_id'] not in {None, pair['segment_id']}:
+                continue
+            if note['segment_id'] is not None:
+                expected = pair['source_sha256'] if note['anchor_side'] == 'source' else digest(pair['target_text'])
+                if expected != note['anchor_text_sha256']:
+                    continue
+            values.append(note)
+        return values
 
     def list(self, project_id: str, edition_id: str | None = None, segment_id: int | None = None):
         with self.r.connection() as db:

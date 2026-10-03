@@ -96,6 +96,23 @@ def test_source_tokenizer_only_fills_whitespace():
         tokens_from_chunks("a; b", ["a", "b"], character_profile())
 
 
+def test_source_tokenizer_reports_corrupted_nbsp_and_restores_exact_whitespace():
+    text = "སྟོང་ཉིད་ཆོས་སྐུ་ཞེས་བྱ་བ།\u00a0།\r\nབླ་མ་"
+    chunks = ["སྟོང་ཉིད་", "ཆོས་སྐུ་", "ཞེས་", "བྱ་བ", "།", "\x00a0", "།", "བླ་མ་"]
+    with pytest.raises(KanavaError) as error:
+        tokens_from_chunks(text, chunks, character_profile())
+    message = str(error.value)
+    assert error.value.code == "TOKEN_SNAPSHOT_INVALID"
+    assert "Proposed token 6" in message and "scalar 26" in message
+    assert r"\u0000a0" in message and r"\u00a0" in message
+    assert "omit whitespace-only chunks" in message
+    tokens = tokens_from_chunks(text, chunks[:5] + chunks[6:], character_profile())
+    assert "".join(token.text for token in tokens).encode() == text.encode()
+    assert [token.text for token in tokens if token.kind == "whitespace"] == ["\u00a0", "\r\n"]
+    with pytest.raises(KanavaError):
+        tokens_from_chunks(text, chunks[:5] + ["བླ་མ་"], character_profile())
+
+
 def test_occurrence_ownership_cannot_be_satisfied_by_repeated_word():
     source = target_tokens("a a", "bo", character_profile())
     target = target_tokens("the the", "en", character_profile())
@@ -114,6 +131,29 @@ def test_grammar_implicit_and_punctuation_require_explicit_reason():
     groups[1].reason = None
     with pytest.raises(KanavaError):
         validate_alignment(source, target, groups, set())
+
+
+@pytest.mark.parametrize("kind", ["target_grammar", "source_implicit"])
+def test_one_sided_alignment_directions_are_explicit_and_enforced(kind):
+    if kind == "target_grammar":
+        source, target = "book", "its book"
+        groups = [group([1], [3]), group([], [1], kind, "Possessive supplied for English.")]
+        reversed_kind, expected_side = "source_implicit", "source-only"
+    else:
+        source, target = "its book", "book"
+        groups = [group([3], [1]), group([1], [], kind, "Possessive left implicit in English.")]
+        reversed_kind, expected_side = "target_grammar", "target-only"
+    source_tokens = target_tokens(source, "bo", character_profile())
+    target_snapshot = target_tokens(target, "en", character_profile())
+    assert len(validate_alignment(source_tokens, target_snapshot, groups, set())) == 1
+    groups[1].kind = reversed_kind
+    with pytest.raises(KanavaError) as error:
+        validate_alignment(source_tokens, target_snapshot, groups, set())
+    assert len(error.value.diagnostics) == 1
+    diagnostic = error.value.diagnostics[0]
+    assert diagnostic.code == "ALIGNMENT_KIND_INVALID" and diagnostic.path == "alignment[1]"
+    assert reversed_kind in diagnostic.message and expected_side in diagnostic.message
+    assert "source_token_ids" in diagnostic.message and "target tokens/spans" in diagnostic.message
 
 
 def test_transliteration_requires_recoverable_profile():

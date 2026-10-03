@@ -193,6 +193,7 @@
       "enum": [
         "ai",
         "human",
+        "agent",
         "accepted_suggestion",
         "memory_reuse",
         "ai_annotation"

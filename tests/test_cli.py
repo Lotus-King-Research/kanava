@@ -171,11 +171,35 @@ def test_reconnected_same_turn_is_verified_with_retained_transport_evidence(work
         assert b'Falling back from WebSockets' in work[0].repo.content(db, result.execution.stdout_ref)
 
 
+def test_request_timeout_recovery_is_verified_only_after_same_turn_completes(work, cli_process):
+    notices = [
+        {'type': 'error', 'message': f'Reconnecting... {attempt}/5 (request timed out)'}
+        for attempt in range(2, 6)
+    ]
+    notices.append({'type': 'item.completed', 'item': {
+        'type': 'error', 'message': 'Falling back from WebSockets to HTTPS transport. request timed out'}})
+    base = reconnect_events()
+    evidence = inspect(base[:2] + notices + base[-2:])
+    assert len(evidence['transport_notices']) == 5
+    result = Cli(work[0]).execute('timeout-reconnect', 'tokenization', {'events': notices}, TokenizationResponse,
+                                 ExecutionProfile(), preflight=cli_process)
+    assert result.execution.status == 'completed' and result.execution.context_verified
+    assert result.value.tokens == ['བོད་', 'ཡིག', '།']
+    assert '5 retained transport notices' in result.execution.context_evidence
+    with pytest.raises(KanavaError):
+        inspect(base[:2] + notices + [
+            {'type': 'turn.failed', 'error': {'message': 'request timed out'}}] + base[-2:])
+    with pytest.raises(KanavaError):
+        inspect(base[:2] + notices + base[-2:-1])
+
+
 @pytest.mark.parametrize('event,code', [
     ({'type': 'turn.failed', 'error': {'message': 'You have hit your usage limit'}}, 'RATE_LIMITED'),
     ({'type': 'turn.failed', 'error': {'message': 'stream disconnected before completion'}}, 'NETWORK_UNAVAILABLE'),
     ({'type': 'error', 'message': 'Unknown internal error'}, 'EXECUTION_FAILED'),
     ({'type': 'error', 'message': 'Reconnecting... invented notice'}, 'EXECUTION_FAILED'),
+    ({'type': 'error', 'message': 'Reconnecting... 2/5 (request timed out: unknown error)'}, 'EXECUTION_FAILED'),
+    ({'type': 'item.completed', 'item': {'type': 'error', 'message': 'Falling back from WebSockets to HTTPS transport. request timed out: unknown error'}}, 'CONTEXT_UNVERIFIED'),
     ({'type': 'item.completed', 'item': {'type': 'error', 'message': 'Unknown fallback'}}, 'CONTEXT_UNVERIFIED'),
     ({'type': 'item.completed', 'item': {'type': 'command_execution'}}, 'CONTEXT_UNVERIFIED'),
     ({'type': 'item.completed', 'item': {'type': 'compaction'}}, 'CONTEXT_UNVERIFIED'),
