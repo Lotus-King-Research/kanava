@@ -57,6 +57,8 @@ class Policies:
         before = self.review_context(db, request.scope, request.scope_id) if self.on_changed and notify and (had_instructions or has_instructions) else {}
         record = {"schema_version": 1, "policy_id": policy_id, **request.model_dump(exclude={"expected_revision"}),
                   "revision": request.expected_revision + 1, "updated_at": now()}
+        if old and old.get('selected_only') and 'selected_only' not in request.model_fields_set:
+            record['selected_only'] = True
         revision = self.r.put_entity(db, policy_id, "policy", record, request.expected_revision, project_id)
         if self.on_changed and notify:
             self.on_changed(db, before)
@@ -178,6 +180,8 @@ class Policies:
                         selections[project_id] = self.r.setting(db, project_id, 'shared_policies', None)[0]
                     if selections[project_id] is not None and policy_id not in selections[project_id]:
                         continue
+                    if policy.get('selected_only') and policy_id not in (selections[project_id] or []):
+                        continue
                 items.append({"project_id": project_id, "project_title": projects[project_id]['title'],
                     "edition_id": edition['translation_edition_id'], "edition_name": edition['name'],
                     "language": edition['target_language'], "text_version_id": edition['text_version_id']})
@@ -192,6 +196,10 @@ class Policies:
             available = [p for p in available if p["policy_id"] != override["policy_id"]] + [dict(override)]
         for item in available:
             if not item["active"]:
+                continue
+            if (item.get('selected_only') and item['scope'] == 'global'
+                    and item['policy_id'] not in (selection or [])
+                    and item['policy_id'] != glossary_choice.get('collection_id')):
                 continue
             scope = item["scope"]
             if ((scope == "project" and item["scope_id"] != edition.project_id)

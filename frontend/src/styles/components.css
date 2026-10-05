@@ -162,3 +162,9 @@
     .icon-control { inline-size: var(--control-lg); block-size: var(--control-lg); min-height: var(--control-lg); }
   }
 }
+
+.note-evidence img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}

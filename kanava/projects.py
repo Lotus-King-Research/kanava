@@ -41,7 +41,7 @@ class Projects:
                               final_url=imported.final_url, retrieved_at=now(), content_type=imported.content_type,
                               original_response_ref=self.r.artifact(db, imported.raw, imported.content_type),
                               extractor_profile_ref=self.r.artifact(db, EXTRACTOR_PROFILE if imported.kind == "lotsawa" else
-                                                                   {"schema_version": 1, "profile_id": "identity-utf8-v1"}),
+                                                                   {"schema_version": 1, "profile_id": "paired-text/2" if imported.kind == "completed_package" else "identity-utf8-v1"}),
                               extraction_manifest_ref=self.r.artifact(db, imported.extraction), source_artifact_id=source.source_artifact_id,
                               title=imported.title, author=imported.author, notes=imported.notes, diagnostics=imported.diagnostics)
         self.r.record(db, record.import_id, "import", record)

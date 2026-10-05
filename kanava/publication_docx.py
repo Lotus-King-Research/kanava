@@ -369,7 +369,7 @@ class Writer:
             notes = [
                 (i, a)
                 for i, a in enumerate(publication.annotations, 1)
-                if a.segment_id == unit.segment_id and a.anchor_status != "unresolved"
+                if (a.segment_id == unit.segment_id or unit.segment_id in a.data.get("additional_segments", [])) and a.anchor_status != "unresolved"
             ]
             if notes:
                 p = self.paragraph("Notes: ", "note")

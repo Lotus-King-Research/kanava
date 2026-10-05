@@ -314,6 +314,8 @@ def audit_database(path):
             ]
             if segments != json.loads(row[2])["segments"]:
                 fail("BACKUP_INTEGRITY", "The segment index differs from the immutable manifest.")
+        from .completed_packages import audit_completed_packages
+        audit_completed_packages(db)
         counts = {
             table: db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
             for table in [

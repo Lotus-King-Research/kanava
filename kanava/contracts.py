@@ -356,6 +356,8 @@ class AnnotationInput(Model):
     draft_sequence: Offset | None = None
     type: Literal["research", "editorial", "pedurma"]
     body: str
+    body_marks: list[Mark] = Field(default_factory=list, exclude_if=lambda v: not v)
+    additional_segments: list[Positive] = Field(default_factory=list, exclude_if=lambda v: not v)
     text_version_id: Identity | None = None
     segment_id: Positive | None = None
     translation_edition_id: Identity | None = None
@@ -426,6 +428,7 @@ class PolicyInput(Model):
     entries: list[GlossaryEntry] = Field(default_factory=list)
     guidelines: Guidelines = Field(default_factory=Guidelines)
     active: bool = True
+    selected_only: bool = Field(default=False, exclude_if=lambda v: not v)
 
 
 class GlossaryDraftEntry(GlossaryEntry):
@@ -443,6 +446,7 @@ class PolicyDraftContent(Model):
     entries: list[GlossaryDraftEntry] = Field(default_factory=list)
     guidelines: Guidelines = Field(default_factory=Guidelines)
     active: bool = True
+    selected_only: bool = Field(default=False, exclude_if=lambda v: not v)
 
 
 class PolicyDraftSave(Model):
@@ -618,7 +622,7 @@ class Draft(ArtifactModel):
 
 class ImportRecord(ArtifactModel):
     import_id: Identity
-    kind: Literal["paste", "lotsawa", "source_edit"]
+    kind: Literal["paste", "lotsawa", "source_edit", "completed_package"]
     supplied_url: str | None
     final_url: str | None
     retrieved_at: str

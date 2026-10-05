@@ -167,12 +167,14 @@ class Publications:
                     or annotation['translation_edition_id'] not in {None, request.translation_edition_id}):
                 continue
             unit = by_segment.get(annotation['segment_id'])
+            if unit is None:
+                unit = next((by_segment[sid] for sid in annotation.get('additional_segments', []) if sid in by_segment), None)
             if annotation['segment_id'] is not None and unit is None:
                 continue
             status = 'project' if unit is None else 'attached'
             if unit:
                 anchor_text = unit.source_text if annotation['anchor_side'] == 'source' else unit.target_text
-                if anchor_text is None or digest(anchor_text) != annotation['anchor_text_sha256']:
+                if anchor_text is None or (unit.segment_id == annotation['segment_id'] and digest(anchor_text) != annotation['anchor_text_sha256']):
                     status = 'unresolved'
             bibliography = []
             ids, refs = annotation.get('reference_ids', []), annotation.get('reference_refs', [])
@@ -184,7 +186,7 @@ class Publications:
                     fail('TARGET_MISMATCH', 'The included bibliography does not match its retained identity.')
                 bibliography.append(Reference.model_validate(retained['reference']))
             values.append(PublicationAnnotation(bibliography=bibliography, annotation_id=annotation['annotation_id'],
-                          annotation_ref=self.entity_ref(db, annotation['annotation_id']), segment_id=annotation['segment_id'],
+                          annotation_ref=self.entity_ref(db, annotation['annotation_id']), segment_id=unit.segment_id if unit else None,
                           anchor_status=status, data={k: v for k, v in annotation.items() if k != 'entity_version'}))
         return sorted(values, key=lambda a: (a.segment_id or 0, a.annotation_id))
 

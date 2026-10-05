@@ -23,7 +23,7 @@ export function join(before: Item | undefined, item: Item): Join {
   return a && a === b && before.formatting === item.formatting ? 'line' : a || b ? 'break' : 'paragraph';
 }
 export type ViewUnit = {row?: Row; segment_id: number; source_text: string; target_text: string | null; target_marks: Mark[]; phonetic_text: string | null; type: string; formatting: string; ready: boolean; draft_ref: string | null; diagnostics: {code: string; message: string}[]};
-type Note = {segment_id: number | null; anchor_status: string};
+type Note = {segment_id: number | null; anchor_status: string; data?: {additional_segments?: number[]}};
 export type ReadingPosition = {text_version_id: string; segment_id: number; side: Side; offset: number; inset: number; layout: Layout};
 type Index = {text_version_id: string; total: number; items: Item[]; counts?: Record<string, number>};
 export const layouts: Record<Layout, string> = {target_source: 'Translation + Tibetan', target: 'Translation', target_phonetics: 'Translation + KVP', target_phonetics_source: 'Translation + KVP + Tibetan', source: 'Tibetan'};
@@ -227,7 +227,7 @@ export class TextViewport {
       for (const data of response.units) {
         if (!this.mounted.has(data.segment_id)) continue;
         data.row = response.rows?.find(row => row.segment.segment_id === data.segment_id);
-        this.cache.set(data.segment_id, data); this.notes.set(data.segment_id, response.annotations.filter(note => note.segment_id === data.segment_id));
+        this.cache.set(data.segment_id, data); this.notes.set(data.segment_id, response.annotations.filter(note => note.segment_id === data.segment_id || note.data?.additional_segments?.includes(data.segment_id)));
         const old = this.mounted.get(data.segment_id);
         if (old && !old.classList.contains('reading-placeholder')) {
           if (this.editor) { if (data.row) data.row = this.editor.update(data.row, data); }

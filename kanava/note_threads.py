@@ -92,9 +92,9 @@ class NoteThreads:
                 if segment_id is None:
                     fail('SCHEMA_INVALID', 'Choose a passage for pair notes.')
                 self.w.segment(db, edition.text_version_id, segment_id)
-                clauses.extend(["json_extract(e.data,'$.segment_id')=?", "json_extract(e.data,'$.text_version_id')=?",
+                clauses.extend(["(json_extract(e.data,'$.segment_id')=? OR EXISTS(SELECT 1 FROM json_each(e.data,'$.additional_segments') WHERE value=?))", "json_extract(e.data,'$.text_version_id')=?",
                                 "(json_extract(e.data,'$.translation_edition_id') IS NULL OR json_extract(e.data,'$.translation_edition_id')=?)"])
-                args.extend([segment_id, edition.text_version_id, edition_id])
+                args.extend([segment_id, segment_id, edition.text_version_id, edition_id])
             elif scope == 'project':
                 clauses.append("json_extract(e.data,'$.segment_id') IS NULL")
             if state != 'all':
@@ -173,6 +173,8 @@ class NoteThreads:
             for name in ('body', 'assigned_to', 'state'):
                 if getattr(request, name) is not None:
                     value[name] = getattr(request, name)
+            if request.body is not None and request.body != note['body']:
+                value['body_marks'] = []  # This composer explicitly edits plain text.
             if request.state == 'closed' and not request.reason.strip():
                 fail('SCHEMA_INVALID', 'Explain why this thread is being closed without completion.')
             if request.state is not None:
@@ -196,12 +198,14 @@ class NoteThreads:
         with self.r.connection() as db:
             db.execute('BEGIN')
             edition = self.w.edition(db, edition_id)
-            rows = db.execute("""SELECT json_extract(data,'$.segment_id') segment_id,count(*) total,
-                sum(json_extract(data,'$.state')='open') open FROM entities WHERE kind='annotation'
+            rows = db.execute("""WITH notes AS (SELECT data FROM entities WHERE kind='annotation'
                 AND project_id=? AND json_extract(data,'$.text_version_id')=?
                 AND (json_extract(data,'$.translation_edition_id') IS NULL OR json_extract(data,'$.translation_edition_id')=?)
                 AND json_extract(data,'$.parent_annotation_id') IS NULL AND json_extract(data,'$.segment_id') IS NOT NULL
-                GROUP BY json_extract(data,'$.segment_id')""", (edition.project_id, edition.text_version_id, edition_id)).fetchall()
+                ), sites AS (SELECT json_extract(data,'$.segment_id') segment_id,data FROM notes
+                UNION ALL SELECT j.value segment_id,n.data FROM notes n,json_each(n.data,'$.additional_segments') j)
+                SELECT segment_id,count(*) total,sum(json_extract(data,'$.state')='open') open FROM sites
+                GROUP BY segment_id""", (edition.project_id, edition.text_version_id, edition_id)).fetchall()
             return {'counts': [dict(row) for row in rows]}
 
     def retry(self, project_id, note_id, request):

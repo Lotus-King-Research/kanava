@@ -111,3 +111,8 @@ npm run test:e2e
 ```
 
 Browser tests run an isolated temporary library containing explicitly labeled fixtures. They do not add fixture translations to the user's library. Generated JSON schemas are under `schemas/`; regenerate them and initial CSS with `uv run python scripts/export_contracts.py`.
+
+Completed-work migration: `kanava agent completed-inspect`, `completed-validate`,
+`completed-import`, and `completed-export` operate through the native API. See the
+[bounded Blazing Lamp contract and supervisor runbook](docs/COMPLETED-PACKAGES.md)
+for exact input mapping, original-package export versus native backups, and remaining verification limits.

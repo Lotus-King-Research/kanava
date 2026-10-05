@@ -158,6 +158,8 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     app = FastAPI(title="Kanava", version=__version__, docs_url=None, redoc_url=None, lifespan=lifecycle)
     app.state.services = services
     w, r = services.workspace, services.workspace.repo
+    from .completed_packages import routes as completed_routes
+    completed_routes(app, services)
     hosts = set(allowed_hosts or ["127.0.0.1", "localhost", "::1"])
     origins = set(allowed_origins or ["http://127.0.0.1:8743", "http://localhost:8743", "http://127.0.0.1:4173", "http://localhost:4173"])
 

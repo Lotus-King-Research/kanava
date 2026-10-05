@@ -38,6 +38,21 @@
           "title": "Body",
           "type": "string"
         },
+        "body_marks": {
+          "items": {
+            "$ref": "#/$defs/Mark"
+          },
+          "title": "Body Marks",
+          "type": "array"
+        },
+        "additional_segments": {
+          "items": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "title": "Additional Segments",
+          "type": "array"
+        },
         "text_version_id": {
           "anyOf": [
             {

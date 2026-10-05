@@ -1,0 +1,25 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "path": {
+      "title": "Path",
+      "type": "string"
+    },
+    "sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Sha256",
+      "type": "string"
+    },
+    "data": {
+      "title": "Data",
+      "type": "string"
+    }
+  },
+  "required": [
+    "path",
+    "sha256",
+    "data"
+  ],
+  "title": "PackageFile",
+  "type": "object"
+}

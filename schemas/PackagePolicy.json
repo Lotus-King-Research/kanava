@@ -1,0 +1,37 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "name": {
+      "title": "Name",
+      "type": "string"
+    },
+    "revision": {
+      "title": "Revision",
+      "type": "string"
+    },
+    "glossary": {
+      "title": "Glossary",
+      "type": "string"
+    },
+    "standard": {
+      "title": "Standard",
+      "type": "string"
+    },
+    "context": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Context",
+      "type": "array"
+    }
+  },
+  "required": [
+    "name",
+    "revision",
+    "glossary",
+    "standard",
+    "context"
+  ],
+  "title": "PackagePolicy",
+  "type": "object"
+}

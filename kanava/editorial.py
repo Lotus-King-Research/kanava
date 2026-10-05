@@ -125,8 +125,8 @@ class Editorial:
             clauses.append("json_extract(data,'$.state')=?")
             args.append(state)
         if segment_id is not None:
-            clauses.append("json_extract(data,'$.segment_id')=?")
-            args.append(segment_id)
+            clauses.append("(json_extract(data,'$.segment_id')=? OR EXISTS(SELECT 1 FROM json_each(data,'$.additional_segments') WHERE value=?))")
+            args.extend([segment_id, segment_id])
         if query:
             clauses.append("instr(json_extract(data,'$.body') || char(10) || "
                            "coalesce(json_extract(data,'$.raw_apparatus'),'') || char(10) || "
