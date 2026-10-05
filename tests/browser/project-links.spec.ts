@@ -48,7 +48,8 @@ test('view and edition URLs preserve autosave and Back/Forward through native co
   const target = page.getByRole('textbox', {name: 'Translation passage 1', exact: true}); await target.fill('Bookmark autosave fixture.');
   await editionMenu(page).selectOption(readable); await at(page, p, readable, 'editor');
   await page.goBack(); await at(page, p, word, 'editor'); await expect(target).toHaveText('Bookmark autosave fixture.');
-  await page.goBack(); await at(page, p, word, 'reader'); await page.goForward(); await at(page, p, word, 'editor');
+  // Mode buttons update the current bookmark; edition changes retain their native Back/Forward entries.
+  await page.goForward(); await at(page, p, readable, 'editor'); await page.goBack(); await at(page, p, word, 'editor');
   await page.reload(); await at(page, p, word, 'editor'); await expect(target).toHaveText('Bookmark autosave fixture.');
 });
 
