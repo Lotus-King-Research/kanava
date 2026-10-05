@@ -27,6 +27,12 @@
   .segment-number { width: 100%; min-height: 0; padding: var(--space-2) 0; border: 0; background: transparent; color: var(--muted); font-size: var(--text-xs); }
   .segment-row.active .segment-number { color: var(--accent-text); }
   .source-text { align-self: start; margin-bottom: var(--bo-spacing); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .source-object-header { grid-column: 1 / -1; min-width: 0; }
+  .source-wrapper-heading { --passage-heading-ratio: var(--h2-ratio); margin-block: var(--heading-before) var(--heading-after); font-family: var(--heading-family); font-size: round(var(--target-size) * var(--passage-heading-ratio) * var(--heading-scale), 1px); font-weight: var(--heading-weight); line-height: var(--heading-leading); }
+  .source-object-identity { margin-block: 0 var(--space-2); color: var(--muted); font: var(--text-xs) / var(--leading-ui) var(--font-ui); overflow-wrap: anywhere; }
+  .source-object { min-width: 0; }
+  .source-facsimile { margin: 0; }
+  .source-facsimile img { display: block; max-width: 100%; height: auto; }
   .target-wrap { min-width: 0; max-width: var(--target-width); padding-top: var(--space-1); }
   .target-text { min-height: calc(var(--target-size) * var(--target-leading)); margin-bottom: var(--target-spacing); border-radius: var(--radius-control); outline: none; }
   .editable:empty::before { content: attr(data-placeholder); color: var(--muted); font-style: italic; pointer-events: none; }

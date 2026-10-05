@@ -1,4 +1,116 @@
 {
+  "$defs": {
+    "SourceAsset": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "minLength": 1,
+          "title": "Path",
+          "type": "string"
+        },
+        "sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        },
+        "alt": {
+          "title": "Alt",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "sha256",
+        "alt"
+      ],
+      "title": "SourceAsset",
+      "type": "object"
+    },
+    "SourceContent": {
+      "additionalProperties": false,
+      "description": "Original object identity and presentation; never a substitute transcription.",
+      "properties": {
+        "kind": {
+          "enum": [
+            "text",
+            "image",
+            "empty",
+            "metadata",
+            "graphic"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "external_pair_id": {
+          "maxLength": 160,
+          "minLength": 1,
+          "title": "External Pair Id",
+          "type": "string"
+        },
+        "role": {
+          "title": "Role",
+          "type": "string"
+        },
+        "roles": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Roles",
+          "type": "array"
+        },
+        "part": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Part"
+        },
+        "chapter": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chapter"
+        },
+        "heading": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Heading"
+        },
+        "assets": {
+          "items": {
+            "$ref": "#/$defs/SourceAsset"
+          },
+          "title": "Assets",
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind",
+        "external_pair_id",
+        "role"
+      ],
+      "title": "SourceContent",
+      "type": "object"
+    }
+  },
   "additionalProperties": false,
   "properties": {
     "text_version_id": {
@@ -30,6 +142,17 @@
       "pattern": "^[0-9a-f]{64}$",
       "title": "Source Sha256",
       "type": "string"
+    },
+    "source_content": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SourceContent"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "type": {
       "enum": [

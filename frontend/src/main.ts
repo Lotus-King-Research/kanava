@@ -48,6 +48,7 @@ import {BackupPane} from './backups';
 import {Publications} from './publications';
 import {layouts, TextViewport, type Item, type ReadingPosition, type ViewUnit} from './viewport';
 import {SourceEditor, type SourceDraftState} from './source_editor';
+import {sourceHeader, sourceObject} from './source_content';
 import {api, button, clientId, dialog, el, field, input, notify, operation, report, select} from './client';
 import {motion} from './motion';
 import {stamped} from './dates';
@@ -1022,7 +1023,8 @@ class Workbench {
           },'recovery');recover.dataset.recoveryKey=pending.key;targetWrap.append(recover);
         }
       }
-      const sourceWrap = el('div', 'source-wrap'); sourceWrap.append(source); article.append(rail, sourceWrap, targetWrap); this.syncPairControls(article); if (row.segment.boundary_uncertain) article.title = row.segment.boundary_reason ?? 'Uncertain source boundary'; this.formatRow(article, row.formatting ?? row.segment.initial_formatting); return article;
+      const header = sourceHeader(row.segment.source_content); if (header) article.append(header);
+      const sourceWrap = el('div', 'source-wrap'); sourceWrap.append(sourceObject(source, row.segment.source_content)); article.append(rail, sourceWrap, targetWrap); this.syncPairControls(article); if (row.segment.boundary_uncertain) article.title = row.segment.boundary_reason ?? 'Uncertain source boundary'; this.formatRow(article, row.formatting ?? row.segment.initial_formatting); return article;
   }
   private linkDialog() {
     const session = this.active ? this.sessions.get(this.active) : null; if (!session || session.composing) return;

@@ -27,9 +27,10 @@ from .storage import identity, now
 
 
 class _UnsavedPreview(Exception):
-    def __init__(self, document, style, fonts, total, start):
+    def __init__(self, document, style, fonts, total, start, assets):
         self.document, self.style, self.fonts = document, style, fonts
         self.total, self.start = total, start
+        self.assets = assets
 
 
 class Publications:
@@ -161,7 +162,16 @@ class Publications:
     def annotations(self, db, project_id, request, version_id, units):
         by_segment = {unit.segment_id: unit for unit in units}
         values = []
-        for annotation in self.r.entities(db, 'annotation', project_id):
+        if not request.annotation_types:
+            return values
+        rows = db.execute("""SELECT data FROM entities WHERE kind='annotation' AND project_id=?
+            AND json_extract(data,'$.type') IN (SELECT value FROM json_each(?))
+            AND (json_extract(data,'$.segment_id') IS NULL
+                OR json_extract(data,'$.segment_id') IN (SELECT value FROM json_each(?))
+                OR EXISTS(SELECT 1 FROM json_each(data,'$.additional_segments') WHERE value IN (SELECT value FROM json_each(?))))""",
+            (project_id, json.dumps(request.annotation_types), json.dumps(list(by_segment)), json.dumps(list(by_segment))))
+        for row in rows:
+            annotation = json.loads(row['data'])
             if (annotation['type'] not in request.annotation_types
                     or annotation['text_version_id'] not in {None, version_id}
                     or annotation['translation_edition_id'] not in {None, request.translation_edition_id}):
@@ -189,6 +199,20 @@ class Publications:
                           annotation_ref=self.entity_ref(db, annotation['annotation_id']), segment_id=unit.segment_id if unit else None,
                           anchor_status=status, data={k: v for k, v in annotation.items() if k != 'entity_version'}))
         return sorted(values, key=lambda a: (a.segment_id or 0, a.annotation_id))
+
+    def assets(self, db, document):
+        from .source_content import image_media
+
+        refs = {a.sha256 for u in document.units if u.source_content for a in u.source_content.assets}
+        refs.update(a['bytes_ref'] for n in document.annotations for a in n.data.get('assets', []))
+        assets = {}
+        for ref in refs:
+            raw = self.r.content(db, ref)
+            if digest(raw) != ref:
+                fail('HASH_MISMATCH', 'A publication image differs from its retained hash.')
+            if image_media(raw):
+                assets[ref] = raw
+        return assets
 
     def capture(self, project_id: str, request: PublicationRequest, operation_id: str, *, _preview=None):
         payload = {'project_id': project_id, 'request': request.model_dump()}
@@ -227,7 +251,7 @@ class Publications:
                 formatting_row = db.execute('SELECT record_id FROM settings WHERE scope=? AND key=?',
                                             (version_id, f'formatting:{segment.segment_id}')).fetchone()
                 units.append(PublicationUnit(segment_id=segment.segment_id, source_start=segment.source_start, source_end=segment.source_end,
-                             source_text=segment.source_text, type=segment.type, formatting=formatting['formatting'] if formatting else segment.initial_formatting,
+                             source_text=segment.source_text, source_content=segment.source_content, type=segment.type, formatting=formatting['formatting'] if formatting else segment.initial_formatting,
                              formatting_ref=self.r.reference(db, formatting_row[0]) if formatting_row else None, list_item_id=segment.list_item_id,
                              phonetic_revision_ref=phonetic_ref, phonetic_text=phonetic_text,
                              **{**target, 'diagnostics': target['diagnostics'] + phonetic_diagnostics}))
@@ -250,7 +274,7 @@ class Publications:
                         style_profile_ref=self.r.artifact(db, appearance), font_manifest_ref=font_manifest_ref, fonts=fonts,
                         units=units, annotations=annotations, diagnostics=diagnostics, created_at=now())
             if _preview is not None:
-                raise _UnsavedPreview(document, appearance, {font.filename: self.r.content(db, font.content_ref) for font in fonts}, len(manifest.segments), _preview[0])
+                raise _UnsavedPreview(document, appearance, {font.filename: self.r.content(db, font.content_ref) for font in fonts}, len(manifest.segments), _preview[0], self.assets(db, document))
             self.r.record(db, document.document_id, 'publication_document', document)
             self.r.finish_operation(db, operation_id, payload, document.model_dump())
             return document
@@ -264,7 +288,7 @@ class Publications:
             # Even font/style artifacts and operation records are not committed.
             self.capture(project_id, request.model_copy(update={'mode': 'draft'}), identity('preview_'), _preview=(start, limit))
         except _UnsavedPreview as result:
-            return {'html': render_html(result.document, result.style, result.fonts).decode('utf-8'),
+            return {'html': render_html(result.document, result.style, result.fonts, result.assets).decode('utf-8'),
                 'total_units': result.total, 'start': result.start, 'shown_units': len(result.document.units),
                 'next_start': result.start + len(result.document.units) if result.start + len(result.document.units) < result.total else None,
                 'diagnostics': [d.model_dump() for d in result.document.diagnostics],
@@ -289,6 +313,7 @@ class Publications:
             document_ref = self.r.reference(db, document.document_id)
             style = self.r.document(db, document.style_profile_ref)
             fonts = {font.filename: self.r.content(db, font.content_ref) for font in document.fonts}
+            assets = self.assets(db, document)
         # No write transaction is held during rendering. Only a complete set is published below.
         rendered = {}
         import fontTools
@@ -302,7 +327,7 @@ class Publications:
             if format_ == 'docx':
                 from . import publication_docx
                 try:
-                    content = publication_docx.render(document, style, renderer.docx_fonts(style, fonts))
+                    content = publication_docx.render(document, style, renderer.docx_fonts(style, fonts), assets)
                 except publication_docx.UnrepresentableText as exc:
                     fail('PUBLICATION_TEXT_UNREPRESENTABLE', str(exc))
                 rendered[format_] = (publication_docx.MEDIA_TYPE, content)
@@ -311,12 +336,12 @@ class Publications:
                 extra_sources['docx_template'] = publication_docx.TEMPLATE_AT_IMPORT
             elif format_ == 'pdf':
                 from . import publication_pdf
-                pdf, pdf_runtime = publication_pdf.render(renderer.render_html(document, style, fonts))
+                pdf, pdf_runtime = publication_pdf.render(renderer.render_html(document, style, fonts, assets))
                 runtime.update(pdf_runtime)
                 rendered[format_] = ('application/pdf', pdf)
                 extra_sources.update({'pdf_adapter': publication_pdf.SOURCE_AT_IMPORT, 'pdf_script': publication_pdf.SCRIPT_AT_IMPORT})
             elif format_ == 'html':
-                rendered[format_] = ('text/html; charset=utf-8', renderer.render_html(document, style, fonts))
+                rendered[format_] = ('text/html; charset=utf-8', renderer.render_html(document, style, fonts, assets))
             else:
                 rendered[format_] = ('text/markdown; charset=utf-8' if format_ == 'markdown' else 'text/plain; charset=utf-8',
                                      renderer.render_text(document, markdown=format_ == 'markdown'))

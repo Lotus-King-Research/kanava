@@ -67,6 +67,10 @@ def decode(package):
 
 
 def validate(package: CompletedPackage):
+    if package.manifest.adapter != "blazing-v1":
+        from .completed_series import validate_series
+
+        return validate_series(package)
     files = decode(package)
     m = package.manifest
 
@@ -245,7 +249,7 @@ def validate(package: CompletedPackage):
                 for g in n["golden_objects"]
             ):
                 reject(n["id"], "Unknown note source object.", "COMPLETED_NOTES")
-        for path in [*m.historical_notes, *m.evidence]:
+        for path in [*m.historical_notes, *m.evidence, *m.local_context]:
             raw(path)
         for path in m.historical_notes:
             historical = document(path)

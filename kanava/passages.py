@@ -93,6 +93,7 @@ class Passages:
             rows = db.execute("""
                 SELECT s.segment_id,s.source_text, json_extract(s.data,'$.type') AS type,
                   json_extract(s.data,'$.list_item_id') AS list_item_id,
+                  json_extract(s.data,'$.source_content') AS source_content,
                   COALESCE(json_extract(f.data,'$.formatting'),json_extract(s.data,'$.initial_formatting')) AS formatting,
                   COALESCE(json_extract(d.data,'$.text'),v.target_text,'') AS target_text,
                   h.record_id AS head_id,h.revision,hr.artifact_ref AS head_ref,v.policy_ref AS head_policy,
@@ -152,9 +153,11 @@ class Passages:
                     counts[key] += int(value)
                 if status != 'all' and not flags[status]:
                     continue
+                content = json.loads(row['source_content']) if row['source_content'] else None
                 items.append({'segment_id': row['segment_id'], 'source_length': len(source), 'target_length': len(target),
                     'type': row['type'], 'formatting': row['formatting'], 'list_item_id': row['list_item_id'],
                     'heading': (target or source)[:180] if row['formatting'].startswith('h') else '',
+                    **({'source_content': content} if content else {}),
                     'statuses': [key for key, value in flags.items() if value]})
             return {'text_version_id': edition.text_version_id, 'total': len(rows), 'items': items, 'counts': counts,
                     'query': query, 'scope': scope, 'status': status}

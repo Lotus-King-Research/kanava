@@ -1,6 +1,8 @@
 """Revisioned editorial content with exact, independently retained anchor identity."""
 from __future__ import annotations
 
+import json
+
 from .contracts import AnnotationSave, Project
 from .domain import Workspace
 from .errors import fail
@@ -21,7 +23,7 @@ class Annotations:
             return self.save_in(db, project_id, annotation_id, request,
                                 actor="agent" if AUDIT_ACTOR.get() == "agent" else "local-user")
 
-    def save_in(self, db, project_id, annotation_id, request, *, actor="local-user", notify=True, extra=None):
+    def save_in(self, db, project_id, annotation_id, request, *, actor="local-user", notify=True, extra=None, source_cache=None):
         payload = {'project_id': project_id, 'annotation_id': annotation_id, 'request': request.model_dump()}
         previous = self.r.operation(db, request.operation_id, payload)
         if previous is not None:
@@ -108,7 +110,7 @@ class Annotations:
         else:
             if old and not a.reattachment_reason.strip():
                 fail('ANNOTATION_ANCHOR_UNRESOLVED', 'Explain an explicit change of annotation anchor.', 409)
-            anchor_ref, text = self._anchor(db, project_id, a)
+            anchor_ref, text = self._anchor(db, project_id, a, source_cache=source_cache)
             text_hash = digest(text) if text is not None else None
             if old:
                 record = db.execute('SELECT record_id FROM entities WHERE id=?', (annotation_id,)).fetchone()[0]
@@ -133,20 +135,24 @@ class Annotations:
             self.on_saved(db, old, result)
         return result
 
-    def _anchor(self, db, project_id, a):
+    def _anchor(self, db, project_id, a, *, source_cache=None):
         anchor_ref, text = None, None
         if a.text_version_id:
-            pending = [v for s in self.r.entities(db, 'source_edition', project_id)
-                       for v in (s['base_text_version_id'], s['active_text_version_id'])]
-            versions = set()
-            while pending:
-                version_id = pending.pop()
-                if version_id in versions:
-                    continue
-                versions.add(version_id)
-                parent = self.w.version(db, version_id).parent_text_version_id
-                if parent:
-                    pending.append(parent)
+            cache = {} if source_cache is None else source_cache
+            if project_id not in cache:
+                pending = [v for s in self.r.entities(db, 'source_edition', project_id)
+                           for v in (s['base_text_version_id'], s['active_text_version_id'])]
+                versions = set()
+                while pending:
+                    version_id = pending.pop()
+                    if version_id in versions:
+                        continue
+                    versions.add(version_id)
+                    parent = self.w.version(db, version_id).parent_text_version_id
+                    if parent:
+                        pending.append(parent)
+                cache[project_id] = versions
+            versions = cache[project_id]
             if a.text_version_id not in versions:
                 fail('TARGET_MISMATCH', 'The annotation source version belongs to another project.')
             if a.segment_id is not None:
@@ -213,7 +219,7 @@ class Annotations:
     def list(self, project_id: str, edition_id: str | None = None, segment_id: int | None = None):
         with self.r.connection() as db:
             # Legacy API remains compatible; the editorial workbench uses paged endpoints.
-            sql, args = "SELECT id FROM entities WHERE project_id=? AND kind='annotation'", [project_id]
+            sql, args = "SELECT data,version FROM entities WHERE project_id=? AND kind='annotation'", [project_id]
             if edition_id:
                 sql += " AND (json_extract(data,'$.translation_edition_id') IS NULL OR json_extract(data,'$.translation_edition_id')=?)"
                 args.append(edition_id)
@@ -222,7 +228,7 @@ class Annotations:
                 args.extend([segment_id, segment_id])
             results = []
             for row in db.execute(sql + ' ORDER BY updated_at DESC,id', args):
-                annotation, version = self.r.entity(db, row['id'], kind='annotation')
+                annotation, version = json.loads(row['data']), row['version']
                 stale = False
                 if annotation['anchor_side'] == 'target':
                     draft = self.w.draft(db, annotation['translation_edition_id'], annotation['segment_id'])

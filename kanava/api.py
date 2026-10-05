@@ -741,7 +741,7 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     def publication_preview(publication_id: str):
         output, content = services.publications.output(publication_id, 'html')
         return Response(content, media_type=output.media_type, headers={
-            'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; font-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'; sandbox allow-same-origin",
+            'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'; sandbox allow-same-origin",
             'ETag': '"' + output.content_ref + '"',
         })
 
@@ -835,7 +835,16 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
             if not row:
                 fail("ARTIFACT_MISSING", "The requested artifact is unavailable.", 404)
             from fastapi.responses import Response
-            return Response(w.repo.content(db, ref), media_type=row[0], headers={"Content-Disposition": "attachment", "Cache-Control": "no-store"})
+
+            from .integrity import digest
+            from .source_content import image_media
+            raw = w.repo.content(db, ref)
+            if digest(raw) != ref:
+                fail("HASH_MISMATCH", "The retained artifact failed its hash check.")
+            media = image_media(raw)
+            return Response(raw, media_type=media or "application/octet-stream", headers={
+                "Content-Disposition": "inline" if media else "attachment", "Cache-Control": "private, no-store",
+                "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; sandbox"})
 
     from .completion_api import register_completion_routes
     register_completion_routes(app, services)
