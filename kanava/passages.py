@@ -88,6 +88,7 @@ class Passages:
                     fields += [str(v) for v in (note['reference'] or {}).values() if v is not None]
                     if not query or any(query in field for field in fields):
                         note_matches.add(note['segment_id'])
+                        note_matches.update(note.get('additional_segments', []))
 
             rows = db.execute("""
                 SELECT s.segment_id,s.source_text, json_extract(s.data,'$.type') AS type,

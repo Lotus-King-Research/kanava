@@ -40,7 +40,7 @@ async function retainAppliedHistory(library: string, policy: Policy, history: Po
 }
 export const retainPolicyJournal = (journal: PolicyJournal) => write(journal);
 export function policyContent(policy: Policy): Policy {
-  return {policy_id: policy.policy_id, name: policy.name, scope: policy.scope, scope_id: policy.scope_id, revision: policy.revision, entries: policy.entries, guidelines: policy.guidelines, active: policy.active};
+  return {policy_id: policy.policy_id, name: policy.name, scope: policy.scope, scope_id: policy.scope_id, revision: policy.revision, entries: policy.entries, guidelines: policy.guidelines, active: policy.active, ...(policy.selected_only ? {selected_only: true} : {})};
 }
 export function policyComposing() {return compositions.size > 0;}
 export function pendingPolicies() {return compositions.size > 0 || [...sessions.values()].some(s => s.pending);}

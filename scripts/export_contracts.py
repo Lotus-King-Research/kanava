@@ -3,13 +3,20 @@ import inspect
 import json
 from pathlib import Path
 
-from kanava import completion_contracts, contracts, glossary_browser, glossary_tables, note_contracts
+from kanava import (
+    completed_contracts,
+    completion_contracts,
+    contracts,
+    glossary_browser,
+    glossary_tables,
+    note_contracts,
+)
 from kanava.appearance import REGISTRY
 
 root = Path(__file__).resolve().parent.parent
 schema_dir = root / 'schemas'
 schema_dir.mkdir(exist_ok=True)
-for module in (note_contracts, contracts, completion_contracts, glossary_tables, glossary_browser):
+for module in (completed_contracts, note_contracts, contracts, completion_contracts, glossary_tables, glossary_browser):
     for name, model in inspect.getmembers(module, inspect.isclass):
         if issubclass(model, contracts.Model) and model.__module__ == module.__name__:
             (schema_dir / (name + '.json')).write_text(json.dumps(model.model_json_schema(), ensure_ascii=False, indent=2) + '\n')

@@ -306,6 +306,11 @@
       "default": true,
       "title": "Active",
       "type": "boolean"
+    },
+    "selected_only": {
+      "default": false,
+      "title": "Selected Only",
+      "type": "boolean"
     }
   },
   "required": [

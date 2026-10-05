@@ -52,7 +52,8 @@
       "enum": [
         "paste",
         "lotsawa",
-        "source_edit"
+        "source_edit",
+        "completed_package"
       ],
       "title": "Kind",
       "type": "string"

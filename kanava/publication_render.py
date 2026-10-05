@@ -14,7 +14,7 @@ from fontTools.ttLib import TTFont
 from fontTools.varLib.instancer import instantiateVariableFont
 
 from .appearance import REGISTRY, validate
-from .contracts import PublicationDocument
+from .contracts import Mark, PublicationDocument
 from .publication_content import components, note_text
 
 VERSION = "kanava-publication-2"
@@ -237,7 +237,7 @@ def render_html(document: PublicationDocument, style, fonts):
         notes = [
             a
             for a in document.annotations
-            if a.segment_id == unit.segment_id and a.anchor_status != "unresolved"
+            if (a.segment_id == unit.segment_id or unit.segment_id in a.data.get("additional_segments", [])) and a.anchor_status != "unresolved"
         ]
         if notes:
             parts.append(
@@ -269,7 +269,7 @@ def render_html(document: PublicationDocument, style, fonts):
             status = " · unresolved anchor" if annotation.anchor_status == "unresolved" else ""
             parts.append(
                 f'<li id="note-{note_numbers[annotation.annotation_id]}"><strong>{escape(annotation.data["type"].capitalize() + status)}</strong>\n'
-                + escape(note_text(annotation))
+                + marked_html(note_text(annotation), [Mark.model_validate(m) for m in annotation.data.get("body_marks", [])])
                 + "</li>"
             )
         parts.append("</ol></section>")
@@ -312,7 +312,7 @@ def render_text(document, markdown=False):
         notes = [
             str(i)
             for i, a in enumerate(document.annotations, 1)
-            if a.segment_id == unit.segment_id and a.anchor_status != "unresolved"
+            if (a.segment_id == unit.segment_id or unit.segment_id in a.data.get("additional_segments", [])) and a.anchor_status != "unresolved"
         ]
         if notes:
             group.append("Notes: " + ", ".join(notes))

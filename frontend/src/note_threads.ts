@@ -5,13 +5,14 @@ import {iconButton} from './navigation_icons';
 import {PairDisclosure} from './surface_motion';
 import {ThreadComposer,flushThreadInput,type ComposeHost} from './thread_composer';
 import type {Note} from './editorial';
+import {renderNoteBody} from './note_body';
 
 interface Task {id:string;state:string;error:{code:string;message:string}|null;updated_at:string}
 export interface ThreadNote extends Note {reply_count:number;task:Task|null;activity?:string;created_at?:string;edition_name?:string;depth?:number;cursor?:number;
   translator_result?:{applied:boolean;stale:boolean;before:string;after:string;captured_before?:string;proposed_after?:string;draft_sequence:number|null;outcome:string}}
 interface Page {entries:ThreadNote[];total:number;next_before:number|null}
 export interface ThreadHost extends Omit<ComposeHost,'posted'> {allNotes:()=>Promise<void>;navigate:(note:Note)=>Promise<void>;advanced:(root:HTMLElement)=>Promise<void>}
-const author=(note:Note)=>note.actor==='translator-ai'?'Translator · AI':'Reviewer';
+const author=(note:Note)=>note.actor==='completed-package-import'?`Imported evidence · ${note.imported_note_id ?? ''}`:note.actor==='translator-ai'?'Translator · AI':'Reviewer';
 const stateOf=(note:Note)=>note.state==='resolved'?'completed':note.state;
 const assignment=(note:Note)=>note.assigned_to==='unassigned'?'Unassigned':note.assigned_to==='translator'?'Translator · AI':'Reviewer';
 
@@ -29,13 +30,14 @@ class ThreadCard {
   }
   update(note:ThreadNote,force=false){
     if(!force&&JSON.stringify(this.note)===JSON.stringify(note))return;const previous=this.note;this.note=note;
-    const bodyKey=(value:ThreadNote)=>JSON.stringify([value.body,value.anchor_text,value.anchor_side,value.raw_apparatus,value.reference,value.variants]);
+    const bodyKey=(value:ThreadNote)=>JSON.stringify([value.body,value.body_marks,value.assets,value.anchor_text,value.anchor_side,value.raw_apparatus,value.reference,value.variants]);
     this.root.dataset.state=stateOf(note);this.root.dataset.assigned=note.assigned_to??'reviewer';
     const time=timestamp(note.created_at??note.updated_at,'muted');
     this.header.replaceChildren(el('span','thread-author',author(note)),time);
     if(note.segment_id){const jump=button(`Passage ${String(note.segment_id).padStart(2,'0')}`,()=>this.host.navigate(note),'quiet thread-scope');jump.title=note.edition_name??'Open the attached pair';this.header.append(jump);}
     else this.header.append(el('span','thread-scope muted','Project'));
-    if(!this.editing&&(force||bodyKey(previous)!==bodyKey(note))){this.body.replaceChildren();if(note.anchor_text)this.body.append(el('blockquote',note.anchor_side==='source'?'tibetan':'',note.anchor_text));this.body.append(el('p','thread-prose',note.body));
+    for(const sid of note.additional_segments??[]){this.header.append(button(`Passage ${String(sid).padStart(2,'0')}`,()=>this.host.navigate({...note,segment_id:sid}),'quiet thread-scope'));}
+    if(!this.editing&&(force||bodyKey(previous)!==bodyKey(note))){this.body.replaceChildren();if(note.anchor_text)this.body.append(el('blockquote',note.anchor_side==='source'?'tibetan':'',note.anchor_text));this.body.append(renderNoteBody(note));
       if(note.raw_apparatus)this.body.append(el('p','thread-prose tibetan',note.raw_apparatus));
       if(note.reference){const reference=el('details','thread-result');reference.append(el('summary','','Reference · '+(note.reference.title||'Earlier text')),el('p','muted',[note.reference.author,note.reference.locator].filter(Boolean).join(' · ')),el('blockquote','thread-prose',note.reference.passage));this.body.append(reference);}
       if(note.variants.length){const variants=el('details','thread-result');variants.append(el('summary','','Variant readings'));for(const v of note.variants)variants.append(el('small','muted',v.witness+' · '+v.locator),el('p','thread-prose tibetan',v.reading));this.body.append(variants);}

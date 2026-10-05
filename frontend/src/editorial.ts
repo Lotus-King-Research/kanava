@@ -3,6 +3,7 @@ import {autosave, type Autosave} from './autosave';
 import {api, ApiError, button, clientId, dialog, el, field, input, notify, operation, report, select} from './client';
 import {stamped} from './dates';
 import {readText} from './text';
+import {renderNoteBody} from './note_body';
 import type {SourceDraftState} from './source_editor';
 import type {Mark} from './types';
 
@@ -10,13 +11,14 @@ export interface Citation {title: string; author: string; url: string; locator: 
 export interface Reading {witness: string; witness_id?: string | null; reading: string; locator: string}
 export interface NoteInput {
   type: 'research' | 'editorial' | 'pedurma'; body: string; anchor_side: 'source' | 'target';
+  body_marks?: Mark[]; additional_segments?: number[];
   draft_sequence: number | null; text_version_id: string | null; segment_id: number | null;
   translation_edition_id: string | null; revision: number | null; start: number | null; end: number | null;
   anchor_text: string; reference: Citation | null; reference_ids: string[]; tags: string[];
   lemma: string; original_marker: string; raw_apparatus: string; variants: Reading[];
   parent_annotation_id: string | null; state: 'open' | 'resolved' | 'completed' | 'closed'; assigned_to?: 'reviewer' | 'translator' | 'unassigned'; closure_reason?: string; reattachment_reason: string;
 }
-export interface Note extends NoteInput {anchor_text_sha256: string | null; annotation_id: string; entity_version: number; anchor_status: string; updated_at: string; actor?: string}
+export interface Note extends NoteInput {anchor_text_sha256: string | null; annotation_id: string; entity_version: number; anchor_status: string; updated_at: string; actor?: string; imported_note_id?: string; package_id?: string; assets?: {path:string;media_type:string}[]}
 interface Resource {reference_id?: string; witness_id?: string; reference?: Citation; siglum?: string; description?: string; active: boolean; entity_version: number}
 interface Page<T> {entries: T[]; next_before: number | null; total?: number}
 export interface EditorialHost {
@@ -25,7 +27,7 @@ export interface EditorialHost {
   openDraft(draft: SourceDraftState, passage?: number): Promise<void>;
   navigate(note: Note): Promise<void>;
 }
-const empty = (): NoteInput => ({type: 'research', body: '', anchor_side: 'source', draft_sequence: null,
+const empty = (): NoteInput => ({type: 'research', body: '', body_marks: [], additional_segments: [], anchor_side: 'source', draft_sequence: null,
   text_version_id: null, segment_id: null, translation_edition_id: null, revision: null, start: null, end: null,
   anchor_text: '', reference: null, reference_ids: [], tags: [], lemma: '', original_marker: '', raw_apparatus: '',
   variants: [], parent_annotation_id: null, state: 'open', assigned_to: 'reviewer', closure_reason: '', reattachment_reason: ''});
@@ -92,7 +94,7 @@ export class EditorialPane {
     card.append(el('p', 'eyebrow', `${note.type} · ${note.state==='resolved'?'completed':note.state} · ${note.anchor_status}`));
     if (note.parent_annotation_id) card.append(el('small', 'muted', 'Reply to ' + note.parent_annotation_id));
     if (note.anchor_text) {const anchor = el('blockquote', note.anchor_side === 'source' ? 'tibetan' : '', note.anchor_text); anchor.dataset.noteField = 'anchor_text'; card.append(anchor);}
-    const body = el('div', 'completion-prose', note.body); body.dataset.noteField = 'body'; card.append(body);
+    card.append(renderNoteBody(note, 'completion-prose'));
     if (note.tags.length) card.append(el('small', 'muted', note.tags.join(' · ')));
     if (note.reference) card.append(el('p', 'muted', `${note.reference.title} · ${note.reference.locator}`), el('blockquote', '', note.reference.passage));
     if (note.raw_apparatus) {const raw = el('p', 'completion-prose tibetan', note.raw_apparatus); raw.dataset.noteField = 'raw_apparatus'; card.append(raw);}
@@ -108,6 +110,7 @@ export class EditorialPane {
       }, 'quiet'), button('Reply', () => this.edit(undefined, note), 'quiet'),
       button('Note history', () => this.history(note), 'quiet'));
     if (note.segment_id) actions.append(button('Open anchored passage', () => this.host.navigate(note), 'quiet'));
+    for (const sid of note.additional_segments ?? []) actions.append(button(`Open passage ${sid}`, () => this.host.navigate({...note, segment_id:sid}), 'quiet'));
     actions.append(button('Reattach to current selection', async () => {
       const anchor = await this.host.anchor();
       if (anchor.start === null || anchor.start === undefined) throw new Error('Select the exact replacement anchor first.');
@@ -127,7 +130,7 @@ export class EditorialPane {
   }
   private async edit(note?: Note, parent?: Note) {
     const anchor = note ? {} : parent ? noteInput(parent) : await this.host.anchor();
-    let draft = noteInput(note ?? {...empty(), ...anchor, ...(parent ? {body: '', parent_annotation_id: parent.annotation_id, assigned_to:'reviewer',state:'open',closure_reason:''} : {})});
+    let draft = noteInput(note ?? {...empty(), ...anchor, ...(parent ? {body: '', body_marks: [], parent_annotation_id: parent.annotation_id, assigned_to:'reviewer',state:'open',closure_reason:''} : {})});
     const modal = dialog(note ? 'Edit note' : parent ? 'Reply to note' : 'New note', true);
     let id = note?.annotation_id ?? operation(), version = note?.entity_version ?? 0;
     const legacyKey = `kanava-note:${this.host.libraryId}:${this.host.projectId}:${note?.annotation_id ?? 'new'}`;
@@ -140,7 +143,7 @@ export class EditorialPane {
     scope.disabled = !!note || !!parent;
     const lemma = input(draft.lemma), marker = input(draft.original_marker), raw = prose(draft.raw_apparatus, 'Raw apparatus', 'tibetan');
     const variants = el('div'), apparatus = el('section');
-    const collect = (): NoteInput => ({...draft, type: type.value as NoteInput['type'], body: readText(body), tags: tags.value.split(',').map(v => v.trim()).filter(Boolean),
+    const collect = (): NoteInput => ({...draft, type: type.value as NoteInput['type'], body: readText(body), body_marks: readText(body) === draft.body ? draft.body_marks : [], tags: tags.value.split(',').map(v => v.trim()).filter(Boolean),
       ...(scope.value === 'project' && !note && !parent ? {anchor_side: 'source' as const, text_version_id: null, segment_id: null, translation_edition_id: null, revision: null, draft_sequence: null, start: null, end: null, anchor_text: ''} : {}),
       lemma: type.value === 'pedurma' ? lemma.value : '', original_marker: type.value === 'pedurma' ? marker.value : '',
       raw_apparatus: type.value === 'pedurma' ? readText(raw) : '', variants: type.value === 'pedurma' ? draft.variants : []});

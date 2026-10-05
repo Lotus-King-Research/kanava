@@ -28,6 +28,18 @@ class Annotations:
             return previous
         self.r.entity(db, project_id, Project, 'project')
         a = request.annotation
+        from .contracts import validate_prose_marks
+        try:
+            validate_prose_marks(a.body, a.body_marks)
+        except ValueError as exc:
+            fail('SCHEMA_INVALID', str(exc))
+        if a.additional_segments:
+            if a.anchor_side != 'source' or not a.text_version_id or a.segment_id is None or a.start is not None:
+                fail('SCHEMA_INVALID', 'Multiple passage attachments require whole source-passage anchors.')
+            if len({a.segment_id, *a.additional_segments}) != len(a.additional_segments) + 1:
+                fail('SCHEMA_INVALID', 'Each note attachment must identify a distinct passage.')
+            for sid in a.additional_segments:
+                self.w.segment(db, a.text_version_id, sid)
         if a.state == 'closed' and not a.parent_annotation_id and not a.closure_reason.strip():
             fail('SCHEMA_INVALID', 'A closed thread needs a reason; use Completed when its request was addressed.')
         if a.parent_annotation_id and a.assigned_to == 'translator':
@@ -39,6 +51,11 @@ class Annotations:
                 fail('TARGET_MISMATCH', 'The annotation belongs to another project.')
             if old_version != request.expected_revision:
                 fail('REVISION_CONFLICT', 'This note changed in another window.', 409)
+            if 'additional_segments' not in a.model_fields_set:
+                a.additional_segments = old.get('additional_segments', [])
+            if 'body_marks' not in a.model_fields_set and a.body == old['body']:
+                from .contracts import Mark
+                a.body_marks = [Mark.model_validate(m) for m in old.get('body_marks', [])]
         if old and old['type'] != a.type and db.execute(
                 "SELECT 1 FROM entities WHERE kind='annotation' AND json_extract(data,'$.parent_annotation_id')=? LIMIT 1",
                 (annotation_id,)).fetchone():
@@ -76,7 +93,8 @@ class Annotations:
                 record = db.execute('SELECT record_id FROM entities WHERE id=?', (variant.witness_id,)).fetchone()[0]
                 witness_refs.append(self.r.reference(db, record))
         # A body/lifecycle edit can retain an unresolved, immutable historical anchor.
-        same_anchor = old is not None and all(old.get(k) == getattr(a, k) for k in ANCHOR_FIELDS)
+        same_anchor = (old is not None and all(old.get(k) == getattr(a, k) for k in ANCHOR_FIELDS)
+                       and old.get('additional_segments', []) == a.additional_segments)
         old_anchor_ref = None
         inherited = None
         if not old and a.parent_annotation_id:
@@ -99,7 +117,8 @@ class Annotations:
             reference_refs = old.get('reference_refs', reference_refs)
         if old and old.get('variants') == [v.model_dump() for v in a.variants]:
             witness_refs = old.get('witness_refs', witness_refs)
-        attribution = {k: old[k] for k in ('research_result_id', 'research_result_ref', 'execution_ref', 'translator_result', 'translator_job_id') if old and k in old}
+        attribution = {k: old[k] for k in ('research_result_id', 'research_result_ref', 'execution_ref', 'translator_result', 'translator_job_id',
+            'imported_note_id', 'imported_note_ref', 'imported_disposition', 'package_id', 'assets') if old and k in old}
         record = {**attribution, 'schema_version': 1, 'annotation_id': annotation_id, 'project_id': project_id,
                   **a.model_dump(), 'annotation_revision': request.expected_revision + 1,
                   'anchor_ref': anchor_ref, 'anchor_text_sha256': text_hash,
@@ -182,11 +201,11 @@ class Annotations:
                 cache[scope].append({**self.r.document(db, ref), 'annotation_ref': ref})
         values = []
         for note in cache[scope]:
-            if note['segment_id'] not in {None, pair['segment_id']}:
+            if note['segment_id'] not in {None, pair['segment_id']} and pair['segment_id'] not in note.get('additional_segments', []):
                 continue
             if note['segment_id'] is not None:
                 expected = pair['source_sha256'] if note['anchor_side'] == 'source' else digest(pair['target_text'])
-                if expected != note['anchor_text_sha256']:
+                if pair['segment_id'] == note['segment_id'] and expected != note['anchor_text_sha256']:
                     continue
             values.append(note)
         return values
@@ -199,8 +218,8 @@ class Annotations:
                 sql += " AND (json_extract(data,'$.translation_edition_id') IS NULL OR json_extract(data,'$.translation_edition_id')=?)"
                 args.append(edition_id)
             if segment_id is not None:
-                sql += " AND json_extract(data,'$.segment_id')=?"
-                args.append(segment_id)
+                sql += " AND (json_extract(data,'$.segment_id')=? OR EXISTS(SELECT 1 FROM json_each(data,'$.additional_segments') WHERE value=?))"
+                args.extend([segment_id, segment_id])
             results = []
             for row in db.execute(sql + ' ORDER BY updated_at DESC,id', args):
                 annotation, version = self.r.entity(db, row['id'], kind='annotation')
