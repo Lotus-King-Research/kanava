@@ -72,8 +72,12 @@ export class OutlineRail {
     this.findings.replaceChildren(el('span', 'rail-mark', '◆'), `${findings} ${findings === 1 ? 'finding' : 'findings'}`); this.findings.hidden = !findings;
     this.findings.dataset.tooltip = 'Next passage with findings'; this.findings.setAttribute('aria-label', `${findings} ${findings === 1 ? 'passage' : 'passages'} with findings · go to the next`);
     this.ready.replaceChildren(el('span', 'rail-mark', '✓'), `${ready} Ready`);
-    this.headings.replaceChildren(...this.items.filter(item => item.heading).map(item => {
-      const control = el('button', 'quiet rail-heading', item.heading); control.type = 'button'; control.dataset.passage = String(item.segment_id); control.dataset.level = String(level(item));
+    this.headings.replaceChildren(...this.items.flatMap(item => [
+      ...(item.source_content?.heading ? [{item, text: item.source_content.heading, rank: 1}] : []),
+      ...(item.heading ? [{item, text: item.heading, rank: level(item)}] : []),
+    ]).map(({item, text, rank}) => {
+      const control = el('button', 'quiet rail-heading', text); control.type = 'button'; control.dataset.passage = String(item.segment_id); control.dataset.level = String(rank);
+      if (item.source_content) control.title = `${item.source_content.external_pair_id} · ${item.source_content.role}`;
       control.addEventListener('click', () => void this.host.go(item.segment_id)); return control;
     }));
     this.headings.hidden = !this.headings.childElementCount; this.marked = null; this.update();

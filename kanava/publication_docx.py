@@ -19,7 +19,7 @@ from docx.oxml.ns import qn
 from docx.shared import Mm, Pt, RGBColor
 from lxml import etree
 
-from .publication_content import components, note_text
+from .publication_content import components, note_text, notes_by_segment, object_identity
 
 SOURCE_AT_IMPORT = Path(__file__).read_bytes()
 TEMPLATE_AT_IMPORT = (Path(docx.__file__).parent / "templates/default.docx").read_bytes()
@@ -105,7 +105,8 @@ def embed_fonts(document, families):
 
 
 class Writer:
-    def __init__(self, publication, values, fonts):
+    def __init__(self, publication, values, fonts, assets=None):
+        self.assets = assets or {}
         self.source, self.v, self.fonts = publication, values, fonts
         self.document = docx.Document(io.BytesIO(TEMPLATE_AT_IMPORT))
         self.next_bookmark = 1
@@ -333,7 +334,12 @@ class Writer:
         )
         if publication.mode == "draft":
             self.paragraph(f"Draft publication · {len(publication.diagnostics)} unresolved checks.", "note")
+        attached = notes_by_segment(publication)
         for unit in publication.units:
+            if unit.source_content:
+                if unit.source_content.heading:
+                    self.paragraph(unit.source_content.heading, 'target', 'h2', style='Heading 2')
+                self.paragraph(object_identity(unit.source_content), 'note')
             parts = []
             for index, (role, text) in enumerate(components(publication, unit)):
                 style = (
@@ -346,6 +352,11 @@ class Writer:
                 )
                 prefix = "bo" if role == "source" else role
                 parts.append((p, v[prefix + "-spacing"] * 0.75))
+                if role == 'source' and unit.source_content and unit.source_content.kind in {'image', 'graphic'}:
+                    for asset in unit.source_content.assets:
+                        image = self.image(asset.sha256, asset.alt)
+                        if image is not None:
+                            parts.append((image, v['bo-spacing'] * 0.75))
                 if index == 0:
                     self.bookmark(p, f"unit_{unit.segment_id}")
                     if unit.formatting.startswith("h"):
@@ -366,11 +377,7 @@ class Writer:
                     parts.append(
                         (self.paragraph(label + (": " if label and details else "") + details, "note"), 0)
                     )
-            notes = [
-                (i, a)
-                for i, a in enumerate(publication.annotations, 1)
-                if (a.segment_id == unit.segment_id or unit.segment_id in a.data.get("additional_segments", [])) and a.anchor_status != "unresolved"
-            ]
+            notes = attached.get(unit.segment_id, [])
             if notes:
                 p = self.paragraph("Notes: ", "note")
                 for index, (number, _) in enumerate(notes):
@@ -404,17 +411,34 @@ class Writer:
                 )
                 p.paragraph_format.space_after = Pt(v["entry-spacing"] * 0.75)
                 self.bookmark(p, f"note_{index}")
+                for asset in annotation.data.get('assets', []):
+                    self.image(asset['bytes_ref'], asset['path'])
         preserve_text(self.document, publication)
         stream = io.BytesIO()
         self.document.save(stream)
         return stream.getvalue()
 
+    def image(self, ref, alt):
+        raw = self.assets.get(ref)
+        if raw is None:
+            return None
+        p = self.document.add_paragraph()
+        try:
+            picture = p.add_run().add_picture(io.BytesIO(raw), width=self.document.sections[0].page_width
+                                            - self.document.sections[0].left_margin - self.document.sections[0].right_margin)
+        except (ValueError, docx.image.exceptions.UnrecognizedImageError) as exc:
+            raise UnrepresentableText('Word cannot display this retained image; use HTML or PDF.') from exc
+        picture._inline.docPr.set('descr', alt)
+        return p
 
-def render(document, style, fonts):
+
+def render(document, style, fonts, assets=None):
     strings = [document.title, document.author, document.source_name, document.edition_name or ""]
     strings += [text for unit in document.units for _, text in components(document, unit)]
     strings += [note_text(note) for note in document.annotations]
     strings += [mark.href for unit in document.units for mark in unit.target_marks if mark.href]
+    strings += [text for unit in document.units if unit.source_content for text in
+                [unit.source_content.heading or '', object_identity(unit.source_content)]]
     for text in strings:
         for character in text:
             value = ord(character)
@@ -427,4 +451,4 @@ def render(document, style, fonts):
                 raise UnrepresentableText(
                     f"Word cannot represent U+{value:04X}. The original text is retained; use Text or Markdown for an exact export."
                 )
-    return Writer(document, style["values"], fonts).render()
+    return Writer(document, style["values"], fonts, assets).render()

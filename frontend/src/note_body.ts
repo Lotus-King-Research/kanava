@@ -14,7 +14,7 @@ export function renderNoteBody(note: NoteBody, className = 'thread-prose') {
     const url = `/api/completed-packages/${encodeURIComponent(note.package_id)}/files/${asset.path.split('/').map(encodeURIComponent).join('/')}`;
     const details = el('details', 'note-evidence'); details.append(el('summary', '', asset.path));
     const link = el('a', '', 'Open retained evidence'); link.href = url; link.target = '_blank'; link.rel = 'noopener'; details.append(link);
-    if (asset.media_type === 'image/png' || asset.media_type === 'image/jpeg') {
+    if (['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(asset.media_type)) {
       const image = el('img'); image.src = url; image.alt = asset.path; image.loading = 'lazy'; details.append(image);
     }
     root.append(details);

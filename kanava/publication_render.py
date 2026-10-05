@@ -15,7 +15,8 @@ from fontTools.varLib.instancer import instantiateVariableFont
 
 from .appearance import REGISTRY, validate
 from .contracts import Mark, PublicationDocument
-from .publication_content import components, note_text
+from .publication_content import components, note_text, notes_by_segment, object_identity
+from .source_content import image_media
 
 VERSION = "kanava-publication-2"
 SOURCE_AT_IMPORT = Path(__file__).read_bytes()
@@ -111,6 +112,8 @@ article{max-width:var(--reader-measure);margin:0 auto;padding:var(--margin-top) 
 .unit .target{font-family:var(--target-family),"Noto Serif Tibetan",serif;font-weight:var(--target-weight);font-size:var(--target-size);line-height:var(--target-leading);letter-spacing:var(--target-tracking);word-spacing:var(--target-word-spacing);margin-bottom:var(--target-spacing)}
 .unit .phonetic{font-family:var(--phonetic-family),"Noto Serif Tibetan",serif;font-weight:var(--phonetic-weight);font-size:var(--phonetic-size);line-height:var(--phonetic-leading);margin-bottom:var(--phonetic-spacing);color:color-mix(in srgb,var(--foreground) calc(var(--phonetic-emphasis) * 100%),var(--background))}
 .unit>*+*{margin-top:var(--pair-spacing)}
+.source-object-identity{font-size:var(--note-size)}.source-wrapper-heading{font-family:var(--heading-family);font-weight:var(--heading-weight);font-size:calc(var(--target-size) * var(--heading-scale) * var(--h2-ratio));line-height:var(--heading-leading);margin:var(--heading-before) 0 var(--heading-after)}
+.source-facsimile{margin:0}.source-facsimile img{max-width:100%;height:auto}
 .unit[data-type=verse]{margin-bottom:calc(var(--publication-unit-spacing) * var(--verse-rhythm))}
 .unit[data-type=prose]{margin-bottom:calc(var(--publication-unit-spacing) * var(--paragraph-rhythm))}
 .unit[data-format^=h]{margin-top:var(--heading-before);margin-bottom:var(--heading-after);break-after:avoid-page}
@@ -193,14 +196,22 @@ article{max-width:var(--reader-measure);margin:0 auto;padding:var(--margin-top) 
     return "\n".join(css)
 
 
-def render_html(document: PublicationDocument, style, fonts):
+def image_html(ref, alt, assets):
+    raw = (assets or {}).get(ref)
+    media = image_media(raw) if raw else None
+    if not media:
+        return ""
+    return '<figure class="source-facsimile"><img src="data:' + media + ';base64,' + base64.b64encode(raw).decode('ascii') + '" alt="' + html.escape(alt, quote=True) + '"></figure>'
+
+
+def render_html(document: PublicationDocument, style, fonts, assets=None):
     escape = html.escape
     parts = [
         '<!doctype html><html lang="'
         + escape(document.target_language or "bo", quote=True)
         + '"><head><meta charset="utf-8">',
         '<meta name="viewport" content="width=device-width,initial-scale=1">',
-        '<meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; style-src &#39;unsafe-inline&#39;; font-src data:; base-uri &#39;none&#39;; form-action &#39;none&#39;">',
+        '<meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; style-src &#39;unsafe-inline&#39;; font-src data:; img-src data:; base-uri &#39;none&#39;; form-action &#39;none&#39;">',
         "<title>"
         + escape(document.title)
         + "</title><style>"
@@ -221,10 +232,15 @@ def render_html(document: PublicationDocument, style, fonts):
             + "</p>"
         )
     note_numbers = {a.annotation_id: i for i, a in enumerate(document.annotations, 1)}
+    attached = notes_by_segment(document)
     for unit in document.units:
+        if unit.source_content and unit.source_content.heading:
+            parts.append('<h2 class="source-wrapper-heading">' + escape(unit.source_content.heading) + '</h2>')
         parts.append(
             f'<section class="unit" id="unit-{unit.segment_id}" data-segment="{unit.segment_id}" data-type="{unit.type}" data-format="{unit.formatting}">'
         )
+        if unit.source_content:
+            parts.append('<p class="source-object-identity">' + escape(object_identity(unit.source_content)) + '</p>')
         for index, (role, text) in enumerate(components(document, unit)):
             tag = unit.formatting if unit.formatting.startswith("h") and index == 0 else "p"
             language = "bo" if role == "source" else document.target_language or "en"
@@ -234,11 +250,9 @@ def render_html(document: PublicationDocument, style, fonts):
                 else escape(text)
             )
             parts.append(f'<{tag} class="{role}" lang="{escape(language, quote=True)}">{content}</{tag}>')
-        notes = [
-            a
-            for a in document.annotations
-            if (a.segment_id == unit.segment_id or unit.segment_id in a.data.get("additional_segments", [])) and a.anchor_status != "unresolved"
-        ]
+            if role == 'source' and unit.source_content and unit.source_content.kind in {'image', 'graphic'}:
+                parts.extend(image_html(a.sha256, a.alt, assets) for a in unit.source_content.assets)
+        notes = [a for _, a in attached.get(unit.segment_id, [])]
         if notes:
             parts.append(
                 '<p class="note-calls">Notes: '
@@ -270,6 +284,7 @@ def render_html(document: PublicationDocument, style, fonts):
             parts.append(
                 f'<li id="note-{note_numbers[annotation.annotation_id]}"><strong>{escape(annotation.data["type"].capitalize() + status)}</strong>\n'
                 + marked_html(note_text(annotation), [Mark.model_validate(m) for m in annotation.data.get("body_marks", [])])
+                + ''.join(image_html(a['bytes_ref'], a['path'], assets) for a in annotation.data.get('assets', []))
                 + "</li>"
             )
         parts.append("</ol></section>")
@@ -296,8 +311,15 @@ def render_text(document, markdown=False):
         parts.append(escape(document.author))
     if document.mode == "draft":
         parts.append("DRAFT PUBLICATION — " + str(len(document.diagnostics)) + " unresolved checks.")
+    attached = notes_by_segment(document)
     for unit in document.units:
         group = []
+        if unit.source_content:
+            if unit.source_content.heading:
+                group.append(('## ' if markdown else '') + escape(unit.source_content.heading))
+            group.append(escape(object_identity(unit.source_content)))
+            if unit.source_content.kind in {'image', 'graphic'}:
+                group.extend(escape(f"Image: {a.alt} ({a.path}; SHA-256 {a.sha256})") for a in unit.source_content.assets)
         for index, (_, text) in enumerate(components(document, unit)):
             prefix = (
                 "#" * (int(unit.formatting[1]) + 1) + " "
@@ -309,11 +331,7 @@ def render_text(document, markdown=False):
             if document.layout != "source":
                 group.append("[Ready]" if unit.ready else "[Draft]")
             group.extend("[" + escape(d.message) + "]" for d in unit.diagnostics)
-        notes = [
-            str(i)
-            for i, a in enumerate(document.annotations, 1)
-            if (a.segment_id == unit.segment_id or unit.segment_id in a.data.get("additional_segments", [])) and a.anchor_status != "unresolved"
-        ]
+        notes = [str(i) for i, _ in attached.get(unit.segment_id, [])]
         if notes:
             group.append("Notes: " + ", ".join(notes))
         parts.append(("  \n" if markdown else "\n").join(group))

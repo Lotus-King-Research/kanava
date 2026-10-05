@@ -118,7 +118,7 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
         response.headers['X-Content-Type-Options'] = 'nosniff'
         # Same-origin form posts need their Origin; no-referrer turns it into null in Chromium.
         response.headers['Referrer-Policy'] = 'same-origin'
-        response.headers['Content-Security-Policy'] = "default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        response.headers.setdefault('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
         return response
 
     @app.exception_handler(KanavaError)

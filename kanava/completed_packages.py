@@ -13,14 +13,16 @@ from .contracts import (
     Diagnostic,
     Draft,
     EditionCreate,
+    Guidelines,
     Manifest,
+    PolicyInput,
     Project,
-    SegmentProposal,
     SourceEdition,
 )
 from .errors import fail
 from .imports import Imported
-from .integrity import digest, json_bytes, materialize_segments
+from .integrity import digest, json_bytes, strict_text
+from .source_content import bound_content, completed_segments, image_media, note_asset_paths
 from .storage import AUDIT_ACTOR, identity, now
 
 
@@ -40,6 +42,8 @@ def package_identity(package):
 
 def note_body(note):
     """Readable exact field values; source quotations are note text, not source projection."""
+    if "body" in note:
+        return note["body"], note.get("body_marks", [])
     body, marks = "", []
     for key, value in note.items():
         if key == "pairs":
@@ -56,12 +60,43 @@ def note_body(note):
     return body, marks
 
 
+def native_inputs(package, checked):
+    """Check native metadata/resources before opening the import transaction."""
+    from .completed_validation import safe_path
+    from .contracts import Mark, validate_prose_marks
+
+    files, pairs = checked["files"], checked["pairs"]
+    contents = [bound_content(pair, files) for pair in pairs]
+    if package.manifest.adapter != "blazing-v1" and any(c is None for c in contents):
+        fail("COMPLETED_MAPPING", "Each series pair needs explicit source content metadata.")
+    pairs_by_id = {p["id"]: p for p in pairs}
+    for note in checked["notes"]:
+        if len(set(note["pairs"])) != len(note["pairs"]) or not set(note["pairs"]) <= pairs_by_id.keys():
+            fail("COMPLETED_NOTES", "Note attachments must identify distinct retained pairs.")
+        body, marks = note_body(note)
+        try:
+            validate_prose_marks(body, [Mark.model_validate(m) for m in marks])
+        except ValueError as exc:
+            fail("COMPLETED_NOTES", str(exc))
+        for path in note_asset_paths(note, pairs_by_id, checked["assets"]):
+            safe_path(path)
+            if path not in files:
+                fail("COMPLETED_MISSING", "A note asset is missing from the retained package.")
+    for path in package.manifest.local_context:
+        safe_path(path)
+        if path not in files:
+            fail("COMPLETED_MISSING", "Project instructions are missing from the retained package.")
+        strict_text(files[path])
+    return contents
+
+
 class CompletedPackages:
     def __init__(self, services):
         self.s, self.w, self.r = services, services.workspace, services.workspace.repo
 
     def inspect(self, package: CompletedPackage):
         checked = validate(package)
+        native_inputs(package, checked)
         return {
             "valid": True,
             "package_sha256": package_identity(package),
@@ -76,6 +111,7 @@ class CompletedPackages:
                     "role": p["role"],
                     "golden": p["golden"],
                     "supplement": p.get("supplement"),
+                    **({"source_content": p["source_content"]} if "source_content" in p else {}),
                 }
                 for p in checked["pairs"]
             ],
@@ -84,6 +120,7 @@ class CompletedPackages:
     def import_package(self, request: CompletedImport):
         package = request.package
         checked = validate(package)  # all extraction and content checks precede writes
+        contents = native_inputs(package, checked)
         fingerprint = package_identity(package)
         payload = {"kind": "completed_package_import", "package_sha256": fingerprint}
         m = package.manifest
@@ -140,7 +177,11 @@ class CompletedPackages:
                         extraction={
                             "profile": "paired-text/2",
                             "package_ref": provenance,
-                            "projection": "golden texts remove one terminal LF; join LF within pairs; blank line between pairs",
+                            "projection": (
+                                "golden texts remove one terminal LF; join LF within pairs; blank line between pairs"
+                                if m.adapter == "blazing-v1" else
+                                "exact adapter source payloads, including empty/whitespace objects; blank line between pairs"
+                            ),
                             "source_container_ref": refs[m.source],
                         },
                     ),
@@ -196,6 +237,16 @@ class CompletedPackages:
                     )
                 self.r.save_setting(db, project_id, "shared_policies", [policy_id], 0)
                 self.r.save_setting(db, project_id, "glossary_selection", {"collection_id": policy_id}, 0)
+                if m.local_context:
+                    local_id = key + "_instructions"
+                    self.s.policies._save(db, local_id, PolicyInput(
+                        name=m.title + " — project instructions", scope="project", scope_id=project_id,
+                        guidelines=Guidelines(context="\n\n".join(strict_text(checked["files"][p]) for p in m.local_context)),
+                    ), notify=False)
+                    self.r.record(db, local_id + "_provenance", "completed_policy", {
+                        "policy_id": local_id, "source_revision": m.source_revision,
+                        "input_refs": {p: refs[p] for p in m.local_context},
+                    })
                 edition = self.s.projects._edition(
                     db,
                     project_id,
@@ -207,18 +258,7 @@ class CompletedPackages:
                         text_version_id=version.text_version_id,
                     ),
                 )
-                proposals = [
-                    SegmentProposal(
-                        text=p["source"],
-                        type="verse" if p["format"] == "verse" else "prose",
-                        formatting=p["format"] if p["format"].startswith("h") else "body",
-                        list_item_id=None,
-                        boundary_uncertain=False,
-                        boundary_reason=None,
-                    )
-                    for p in checked["pairs"]
-                ]
-                segments, parts = materialize_segments(version, proposals)
+                segments, parts = completed_segments(version, checked["pairs"], contents)
                 profile = self.r.artifact(
                     db,
                     {
@@ -300,17 +340,13 @@ class CompletedPackages:
                         }
                     )
                 segments_by_pair = {p["pair_id"]: p["segment_id"] for p in mappings}
+                pairs_by_id = {p["id"]: p for p in checked["pairs"]}
                 notes = []
+                source_cache = {}  # Validated membership, scoped to this import transaction.
                 for note in checked["notes"]:
                     sites = [segments_by_pair[pid] for pid in note["pairs"]]
                     body, marks = note_body(note)
-                    asset_paths = []
-                    source_keys = list(note["golden_objects"])
-                    for p in checked["pairs"]:
-                        if p["id"] in note["pairs"] and p.get("supplement"):
-                            source_keys.append(p["supplement"])
-                    for source_key in source_keys:
-                        asset_paths.extend(checked["assets"].get(source_key, []))
+                    asset_paths = note_asset_paths(note, pairs_by_id, checked["assets"])
                     annotation_id = identity("annotation_")
                     self.s.annotations.save_in(
                         db,
@@ -324,7 +360,7 @@ class CompletedPackages:
                                 body=body,
                                 body_marks=marks,
                                 text_version_id=version.text_version_id,
-                                segment_id=sites[0],
+                                segment_id=sites[0] if sites else None,
                                 additional_segments=sites[1:],
                                 translation_edition_id=edition.translation_edition_id,
                                 tags=[note["id"], note["category"], note["status"]],
@@ -336,6 +372,7 @@ class CompletedPackages:
                         ),
                         actor="completed-package-import",
                         notify=False,
+                        source_cache=source_cache,
                         extra={
                             "imported_note_id": note["id"],
                             "imported_note_ref": self.r.artifact(db, note),
@@ -413,7 +450,10 @@ class CompletedPackages:
             ref = retained["file_refs"].get(path)
             if ref is None:
                 fail("NOT_FOUND", "This retained package has no such file.", 404)
-            return self.r.content(db, ref), mimetypes.guess_type(path)[0] or "application/octet-stream"
+            raw = self.r.content(db, ref)
+            if digest(raw) != ref:
+                fail("HASH_MISMATCH", "The retained asset failed its hash check.")
+            return raw, image_media(raw) or "application/octet-stream"
 
 
 def routes(app, services):
@@ -443,13 +483,15 @@ def routes(app, services):
     def asset(package_id: str, path: str):
         content, media = service.asset(package_id, path)
         # No active HTML/SVG from the retained container can execute in the account origin.
-        inline = media in {"image/png", "image/jpeg", "text/plain"}
+        inline = media.startswith("image/")
         return Response(
             content,
             media_type=media if inline else "application/octet-stream",
             headers={
                 "Cache-Control": "private, no-store",
                 "Content-Disposition": "inline" if inline else "attachment",
+                "X-Content-Type-Options": "nosniff",
+                "Content-Security-Policy": "default-src 'none'; sandbox",
             },
         )
 
@@ -476,6 +518,7 @@ def audit_completed_packages(db):
             }
         )
         checked = validate(package)
+        contents = native_inputs(package, checked)
         if package_identity(package) != retained["package_sha256"]:
             fail("BACKUP_INTEGRITY", "The completed package fingerprint differs from its retained input.")
         result = retained["result"]
@@ -490,11 +533,17 @@ def audit_completed_packages(db):
             if (
                 not segment
                 or json.loads(segment[0])["source_text"] != pair["source"]
+                or json.loads(segment[0]).get("source_content") != (contents[sid - 1].model_dump() if contents[sid - 1] else None)
                 or mapping["pair_id"] != pair["id"]
                 or mapping["segment_id"] != sid
                 or baseline["extracted_payload"] != pair["target"]
             ):
                 fail("BACKUP_INTEGRITY", "A completed-package native mapping differs from its exact input.")
+        expected_notes = {n["id"]: n for n in checked["notes"]}
+        pairs_by_id = {p["id"]: p for p in checked["pairs"]}
+        segments_by_pair = {p["id"]: i for i, p in enumerate(checked["pairs"], 1)}
+        if [n["note_id"] for n in result["note_mappings"]] != list(expected_notes):
+            fail("BACKUP_INTEGRITY", "The completed package note inventory differs from its input.")
         for mapping in result["note_mappings"]:
             nrow = db.execute(
                 "SELECT data FROM entities WHERE id=? AND kind='annotation' AND project_id=?",
@@ -503,6 +552,11 @@ def audit_completed_packages(db):
             if nrow is None:
                 fail("BACKUP_INTEGRITY", "An imported native note is missing.")
             note = json.loads(nrow[0])
-            expected = next((n for n in checked["notes"] if n["id"] == mapping["note_id"]), None)
+            expected = expected_notes[mapping["note_id"]]
+            if mapping["segment_ids"] != [segments_by_pair[pid] for pid in expected["pairs"]]:
+                fail("BACKUP_INTEGRITY", "An imported note's original passage mapping changed.")
             if expected != json.loads(content(note["imported_note_ref"])):
                 fail("BACKUP_INTEGRITY", "An imported note lost its original identity/content.")
+            paths = note_asset_paths(expected, pairs_by_id, checked["assets"])
+            if [(a["path"], a["bytes_ref"]) for a in note.get("assets", [])] != [(p, retained["file_refs"][p]) for p in paths]:
+                fail("BACKUP_INTEGRITY", "An imported note lost its retained resources.")

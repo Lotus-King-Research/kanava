@@ -197,6 +197,12 @@ def audit_database(path):
         for row in db.execute("SELECT record_id FROM manifests"):
             manifest = Manifest.model_validate(record(row[0]))
             validate_manifest(TextVersion.model_validate(record(manifest.text_version_id)), manifest)
+            from .source_content import image_media
+            for segment in manifest.segments:
+                for asset in segment.source_content.assets if segment.source_content else []:
+                    raw = db.execute("SELECT content FROM artifacts WHERE hash=?", (asset.sha256,)).fetchone()
+                    if raw is None or digest(bytes(raw[0])) != asset.sha256 or not image_media(bytes(raw[0])):
+                        fail("BACKUP_INTEGRITY", "A source object's retained image is missing, corrupt or active content.")
         draft_layouts = set()
         for row in db.execute("SELECT id FROM records WHERE kind='source_draft'"):
             draft = SourceDraft.model_validate(record(row[0]))

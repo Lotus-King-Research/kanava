@@ -1,0 +1,26 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "path": {
+      "minLength": 1,
+      "title": "Path",
+      "type": "string"
+    },
+    "sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Sha256",
+      "type": "string"
+    },
+    "alt": {
+      "title": "Alt",
+      "type": "string"
+    }
+  },
+  "required": [
+    "path",
+    "sha256",
+    "alt"
+  ],
+  "title": "SourceAsset",
+  "type": "object"
+}

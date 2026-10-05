@@ -61,6 +61,24 @@
           "title": "Profile",
           "type": "string"
         },
+        "adapter": {
+          "default": "blazing-v1",
+          "enum": [
+            "blazing-v1",
+            "tashi-v1",
+            "pearls-v1",
+            "root-v1"
+          ],
+          "title": "Adapter",
+          "type": "string"
+        },
+        "local_context": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Local Context",
+          "type": "array"
+        },
         "title": {
           "minLength": 1,
           "title": "Title",

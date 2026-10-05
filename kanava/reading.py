@@ -35,7 +35,7 @@ class Reading:
                 phonetic_ref, phonetic_text, diagnostics = self.s.publications.phonetic(db, source, segment)
                 formatting, _ = self.r.setting(db, edition.text_version_id, f'formatting:{segment_id}', {'formatting': segment.initial_formatting})
                 units.append(PublicationUnit(segment_id=segment_id, source_start=segment.source_start, source_end=segment.source_end,
-                    source_text=segment.source_text, type=segment.type, formatting=formatting['formatting'], formatting_ref=None,
+                    source_text=segment.source_text, source_content=segment.source_content, type=segment.type, formatting=formatting['formatting'], formatting_ref=None,
                     list_item_id=segment.list_item_id, phonetic_revision_ref=phonetic_ref, phonetic_text=phonetic_text,
                     **{**target, 'diagnostics': [*target['diagnostics'], *diagnostics]}))
             annotations = self.s.publications.annotations(db, edition.project_id,

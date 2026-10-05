@@ -88,16 +88,24 @@ def validate_manifest(version: TextVersion, manifest: Manifest) -> list[Diagnost
     segment_map = {s.segment_id: s for s in manifest.segments}
     for i, segment in enumerate(manifest.segments, 1):
         path = f"segments[{i - 1}]"
+        content = segment.source_content
+        nontext = content is not None and content.kind != "text"
         if segment.segment_id != i or segment.text_version_id != version.text_version_id:
             error("SEGMENT_MISMATCH", path, "Segment IDs must be unique and follow source order.")
-        if not 0 <= segment.source_start < segment.source_end <= len(text):
+        if not (0 <= segment.source_start <= segment.source_end <= len(text)) or (segment.source_start == segment.source_end and not nontext):
             error("PARTITION_INVALID", path, "Source range is out of bounds or empty.")
             continue
         actual = text[segment.source_start:segment.source_end]
         if segment.source_text != actual or segment.source_sha256 != digest(actual):
             error("SEGMENT_MISMATCH", path, "Segment text/hash must equal its exact source slice.")
-        if is_separator(actual, segment.source_start):
+        if is_separator(actual, segment.source_start) and not nontext:
             error("SOURCE_EMPTY", path, "A segment must contain non-separator content.")
+        if content and content.kind == "image" and actual != "":
+            error("SEGMENT_MISMATCH", path, "Image-only objects have empty source text.")
+        if content and content.kind == "empty" and not is_separator(actual, segment.source_start):
+            error("SEGMENT_MISMATCH", path, "Empty objects can only retain separator whitespace.")
+        if content and content.kind == "image" and not content.assets:
+            error("SCHEMA_INVALID", path, "An image source needs a retained asset.")
         if ((segment.boundary_uncertain and not (segment.boundary_reason and segment.boundary_reason.strip()))
                 or (not segment.boundary_uncertain and segment.boundary_reason is not None)):
             error("SCHEMA_INVALID", path + ".boundary_reason", "Only uncertain boundaries require a nonempty reason.")
@@ -106,7 +114,10 @@ def validate_manifest(version: TextVersion, manifest: Manifest) -> list[Diagnost
     cursor, seen = 0, []
     for i, part in enumerate(manifest.source_parts):
         path = f"source_parts[{i}]"
-        if part.source_start != cursor or not part.source_start < part.source_end <= len(text):
+        segment = segment_map.get(part.segment_id) if part.kind == "segment" else None
+        nontext = segment is not None and segment.source_content is not None and segment.source_content.kind != "text"
+        if (part.source_start != cursor or not 0 <= part.source_start <= part.source_end <= len(text)
+                or (part.source_start == part.source_end and not nontext)):
             error("PARTITION_INVALID", path, "Parts must be nonempty, ordered, contiguous, and within source.")
         cursor = part.source_end
         if part.kind == "separator":

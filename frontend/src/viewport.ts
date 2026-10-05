@@ -3,11 +3,12 @@ import {api, ApiError, button, el, field, input, notify, report, select} from '.
 import {stackedPairs} from './breakpoints';
 import {stageLabels, stageOf} from './passage_state';
 import {renderText, textOffset, textPoint} from './text';
-import type {Edition, Mark, Row} from './types';
+import {sourceHeader, sourceObject} from './source_content';
+import type {Edition, Mark, Row, SourceContent} from './types';
 
 export type Layout = 'target' | 'target_phonetics' | 'target_phonetics_source' | 'source' | 'target_source';
 type Side = 'target' | 'source' | 'phonetic';
-export type Item = {segment_id: number; source_length: number; target_length: number; type: 'verse' | 'prose'; formatting: string; heading: string; list_item_id?: string | null; statuses?: string[]};
+export type Item = {segment_id: number; source_length: number; target_length: number; type: 'verse' | 'prose'; formatting: string; heading: string; source_content?: SourceContent; list_item_id?: string | null; statuses?: string[]};
 type Join = 'first' | 'lead' | 'line' | 'paragraph' | 'break' | 'heading';
 // A list's items share an id prefix ("l7-2" is item 2 of list 7); ids without that
 // convention all count as one list.
@@ -15,14 +16,14 @@ const run = (item: Item) => item.list_item_id ? 'list ' + (/-\d+$/.test(item.lis
 /** How a passage meets the one before it. The lines of a stanza and the items of a list
  * sit close, paragraphs stand apart, and a stanza, a list or a heading opens a break. */
 export function join(before: Item | undefined, item: Item): Join {
-  if (item.formatting.startsWith('h')) return 'heading';
+  if (item.formatting.startsWith('h') || item.source_content?.heading) return 'heading';
   if (!before) return 'first';
   if (before.segment_id !== item.segment_id - 1) return 'break';
   if (before.formatting.startsWith('h')) return 'lead';
   const a = run(before), b = run(item);
   return a && a === b && before.formatting === item.formatting ? 'line' : a || b ? 'break' : 'paragraph';
 }
-export type ViewUnit = {row?: Row; segment_id: number; source_text: string; target_text: string | null; target_marks: Mark[]; phonetic_text: string | null; type: string; formatting: string; ready: boolean; draft_ref: string | null; diagnostics: {code: string; message: string}[]};
+export type ViewUnit = {row?: Row; segment_id: number; source_text: string; source_content?: SourceContent; target_text: string | null; target_marks: Mark[]; phonetic_text: string | null; type: string; formatting: string; ready: boolean; draft_ref: string | null; diagnostics: {code: string; message: string}[]};
 type Note = {segment_id: number | null; anchor_status: string; data?: {additional_segments?: number[]}};
 export type ReadingPosition = {text_version_id: string; segment_id: number; side: Side; offset: number; inset: number; layout: Layout};
 type Index = {text_version_id: string; total: number; items: Item[]; counts?: Record<string, number>};
@@ -255,6 +256,7 @@ export class TextViewport {
   private unit(data: ViewUnit) {
     if (this.editor && data.row) { const row = this.editor.mount(data.row, data); row.classList.add('editing-unit'); for (const side of ['source','target']) { const node = row.querySelector<HTMLElement>(`[data-side="${side}"]`); if (node) node.dataset.readerPart = side; } return row; }
     const row = el('article', 'segment-row reading-unit'); row.dataset.segment = String(data.segment_id); row.dataset.kind = data.type; row.dataset.format = data.formatting;
+    const header = sourceHeader(data.source_content); if (header) row.append(header);
     const parts: [Side, string | null, string][] = [];
     if (this.layout !== 'source') parts.push(['target', data.target_text, 'target-text']);
     if (this.layout.includes('phonetics')) parts.push(['phonetic', data.phonetic_text, 'phonetics']);
@@ -265,7 +267,7 @@ export class TextViewport {
       else { if (side !== 'phonetic') node.dataset.side = side; renderText(node, text, side === 'target' ? data.target_marks : []); }
       if (side === 'phonetic') node.dataset.phoneticSegment = String(data.segment_id);
       if (data.formatting.startsWith('h') && index === 0) { node.setAttribute('role', 'heading'); node.setAttribute('aria-level', data.formatting[1]); }
-      node.addEventListener('mouseup', () => { const selection = getSelection(); if (selection && !selection.isCollapsed) void this.inspect(data.segment_id, ''); }); row.append(node);
+      node.addEventListener('mouseup', () => { const selection = getSelection(); if (selection && !selection.isCollapsed) void this.inspect(data.segment_id, ''); }); row.append(side === 'source' ? sourceObject(node, data.source_content) : node);
     }
     const footer = el('footer', 'reading-unit-footer');
     const label = this.layout === 'source' ? 'Tibetan' : stageLabels[stageOf(data.ready, !!data.draft_ref, !!data.target_text)];

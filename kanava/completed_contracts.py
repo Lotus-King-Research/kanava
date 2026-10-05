@@ -25,6 +25,10 @@ class PackageManifest(Model):
     model_config = {"serialize_by_alias": True}
     package_schema: Literal["kanava-completed/1"] = Field(alias="schema")
     profile: Literal["paired-text/2"]
+    adapter: Literal["blazing-v1", "tashi-v1", "pearls-v1", "root-v1"] = Field(
+        default="blazing-v1", exclude_if=lambda v: v == "blazing-v1"
+    )
+    local_context: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
     title: Annotated[str, Field(min_length=1)]
     source_revision: str
     source: str

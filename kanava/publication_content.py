@@ -5,6 +5,21 @@ from pathlib import Path
 SOURCE_AT_IMPORT = Path(__file__).read_bytes()
 
 
+def object_identity(content):
+    return " · ".join([content.external_pair_id, *(content.roles or [content.role]),
+                       *([content.kind.capitalize() + " source object"] if content.kind != "text" else [])])
+
+
+def notes_by_segment(document):
+    values = {}
+    for index, note in enumerate(document.annotations, 1):
+        if note.anchor_status == "unresolved":
+            continue
+        for sid in {note.segment_id, *note.data.get("additional_segments", [])} - {None}:
+            values.setdefault(sid, []).append((index, note))
+    return values
+
+
 def components(document, unit):
     values = []
     if document.layout != "source":

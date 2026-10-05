@@ -60,6 +60,24 @@ class TextVersion(ArtifactModel):
     created_at: str
 
 
+class SourceAsset(Model):
+    path: Annotated[str, Field(min_length=1)]
+    sha256: Hash
+    alt: str
+
+
+class SourceContent(Model):
+    """Original object identity and presentation; never a substitute transcription."""
+    kind: Literal["text", "image", "empty", "metadata", "graphic"]
+    external_pair_id: Identity
+    role: str
+    roles: list[str] = Field(default_factory=list)
+    part: str | None = None
+    chapter: int | None = None
+    heading: str | None = None
+    assets: list[SourceAsset] = Field(default_factory=list)
+
+
 class Segment(Model):
     text_version_id: Identity
     segment_id: Positive
@@ -67,6 +85,7 @@ class Segment(Model):
     source_end: Offset
     source_text: str
     source_sha256: Hash
+    source_content: SourceContent | None = Field(default=None, exclude_if=lambda v: v is None)
     type: Literal["verse", "prose"]
     initial_formatting: Formatting
     list_item_id: str | None
@@ -1091,6 +1110,7 @@ class PublicationUnit(Model):
     source_start: Offset
     source_end: Offset
     source_text: str
+    source_content: SourceContent | None = Field(default=None, exclude_if=lambda v: v is None)
     type: Literal['prose', 'verse']
     formatting: Formatting
     formatting_ref: Hash | None
