@@ -27,6 +27,7 @@ import {wordAdoption} from './word_adoption';
 import {wordBoundaries} from './token_boundaries';
 import './styles/index.css';
 import {LibraryBrowser} from './library_browser';
+import {projectURL, readProjectLink, type ProjectLink} from './project_links';
 import {FloatingPanel} from './floating_panel';
 import {iconButton} from './navigation_icons';
 import {pairTool, toolState, readyState, toolbarKey} from './pair_controls';
@@ -112,6 +113,7 @@ class Workbench {
   private readonly bubble = new SelectionBubble(command => this.formatSelection(command), command => command === 'link' ? `${modKey}K` : this.commands.shortcut(`edit.${command}`));
   private readonly regionFocus = new Map<HTMLElement, HTMLElement>(); private historyTimer = 0; private restoring = false; private jumping = false; private bubbleFrame = 0;
   private depth = 0; private departure: Place | null = null;
+  private historyFlight: Promise<void> = Promise.resolve(); private historyIntent = 0;
   private readonly hud = el('p', 'hud');
   // Focus mode (stage 6): the text alone, the active passage held on one line and the rest dimmed.
   private focusMode = false; private readonly focusEdge = el('div', 'focus-edge'); private readonly menuChecks = new Map<HTMLElement, () => boolean>();
@@ -177,7 +179,18 @@ class Workbench {
       if (event.key === 'Escape' && !document.querySelector('dialog[open]')) {if (this.fullscreen) {void this.closeFullscreen().catch(report); return;} if (this.boundary?.wanted && (!this.inspectorMotion.open || this.boundary.disclosure.node.contains(document.activeElement))) void this.closeWordBoundaries(); else if (this.focusMode && !this.inspectorMotion.open) void this.setFocus(false); else void this.closePanel();}
     });
     // Back and forward (⌘[ ⌘], or the browser's own) return to the places jumps left.
-    window.addEventListener('popstate', event => void this.restorePlace(event.state as Visit | null).catch(report));
+    window.addEventListener('popstate', event => {
+      const href = location.href, visit = event.state as Visit | null, intent = ++this.historyIntent;
+      this.historyFlight = this.historyFlight.catch(report).then(async () => {
+        if (intent !== this.historyIntent) return;
+        try {
+          const link = readProjectLink(href), place = visit?.kanava;
+          if (link && place?.project === link.project && place.edition === link.edition && place.view === link.view) await this.restorePlace(visit);
+          else if (link) {this.restoring = true; clearTimeout(this.historyTimer); await this.openBookmark(link);}
+        } catch (error) {report(error);}
+        finally {this.restoring = false; if (intent === this.historyIntent) {this.depth = visit?.depth ?? 0; this.remember();}}
+      });
+    });
     document.addEventListener('kanava:jumping', () => this.beforeJump()); document.addEventListener('kanava:jumped', () => this.afterJump());
     // The bubble follows its selection as the text scrolls, and goes when the selection leaves the view.
     this.scroll.addEventListener('scroll', () => {this.scheduleRemember(); if (this.bubble.shown) {cancelAnimationFrame(this.bubbleFrame); this.bubbleFrame = requestAnimationFrame(() => this.updateBubble());}}, {passive: true});
@@ -212,7 +225,8 @@ class Workbench {
     document.addEventListener('focusin',event=>{if(event.target instanceof HTMLElement&&event.target.closest('.thread-pane textarea,.version-inspector')){this.editingSelection=null;this.syncToolbar();}});
     await this.appearance.load(); await this.reloadLibrary();
     void Promise.all([document.fonts.load('24px \"Noto Serif Tibetan\"', 'བོད་'), document.fonts.load('19px Lora', 'Translation')]).then(fonts => { if (fonts.some(f => f.length === 0)) notify('A bundled font could not load. The current display is using a fallback.', true); }).catch(report);
-    const previous = recoveryStorage.getItem('kanava-project'); if (previous && this.projects.some(p => !p.archived && p.project_id === previous)) await this.openProject(previous); else this.empty();
+    try {const link = readProjectLink(); if (link) {this.restoring = true; const prior = (history.state as Visit | null)?.kanava; await this.openBookmark(link, prior?.project === link.project && prior.edition === link.edition && prior.view === link.view);}} catch (error) {report(error);} finally {this.restoring = false;}
+    if (!this.project) {const previous = recoveryStorage.getItem('kanava-project'); if (previous && this.projects.some(p => !p.archived && p.project_id === previous)) await this.openProject(previous); else this.empty();}
     this.depth = (history.state as Visit | null)?.depth ?? 0; this.remember();
     window.setInterval(() => void this.pollProcessing().catch(() => {}), 1500);
     const pending = await pendingDrafts(); if (pending.length) notify(`${pending.length} local draft${pending.length === 1 ? '' : 's'} available for recovery. Open the corresponding passage to review.`);
@@ -354,6 +368,15 @@ class Workbench {
     });
   }
   private async goToText(id: string) {await this.jump(() => this.openProject(id));}
+  private async openBookmark(link: ProjectLink, recoverSurface = false) {
+    if (this.sourceEditor) throw new Error('Leave source editing before opening a project link. Your source draft is retained.');
+    if (!this.projects.some(project => project.project_id === link.project && !project.archived)) throw new Error('This linked project is unavailable in the current library.');
+    if (this.project?.project.project_id !== link.project) {await this.openProject(link.project, link, recoverSurface); return;}
+    if (link.edition && !this.project.editions.some(edition => edition.translation_edition_id === link.edition && edition.project_id === link.project && !edition.archived)) throw new Error('This linked edition is unavailable in the requested project.');
+    await this.flush(); await this.closeGlossaryTable(false); await this.closeFullscreen(false);
+    if (link.edition) await this.switchEdition(link.edition);
+    if (link.view && link.view !== this.view) await this.switchView(link.view);
+  }
   private async switchEdition(id: string) {
     const project = this.project, next = project?.editions.find(e => e.translation_edition_id === id && !e.archived); if (!project || !next || this.edition?.translation_edition_id === id) return;
     await this.jump(async () => {await this.flush(); if (this.project !== project) return; this.edition = next; this.active = null; this.activeState = null; this.editingSelection = null; this.rememberView(); this.renderHeader(); if (this.inspectorMotion.open) await this.renderPanel(); await this.loadRows();});
@@ -364,7 +387,19 @@ class Workbench {
     if (!this.project || !this.edition || this.sourceEditor) return null;
     return {project: this.project.project.project_id, edition: this.edition.translation_edition_id, view: this.view, segment: this.active, position: this.viewport?.location() ?? null};
   }
-  private remember(push = false) {const place = this.place(); if (!place) return; if (push) this.depth++; history[push ? 'pushState' : 'replaceState']({kanava: place, depth: this.depth} satisfies Visit, '');}
+  private remember(push = false) {
+    const place = this.place();
+    if (!place) {
+      // A guarded navigation out of source editing must not leave a URL naming another project.
+      if (this.sourceEditor && this.project && this.edition) {
+        const current: Place = {project: this.project.project.project_id, edition: this.edition.translation_edition_id, view: this.view, segment: null, position: null};
+        history.replaceState({kanava: current, depth: this.depth} satisfies Visit, '', projectURL(current));
+      } else if (!this.project) history.replaceState(null, '', projectURL(null));
+      return;
+    }
+    if (push) this.depth++;
+    history[push ? 'pushState' : 'replaceState']({kanava: place, depth: this.depth} satisfies Visit, '', projectURL(place));
+  }
   /** Scrolling and activation keep the current entry up to date, so Back returns to where you actually were. */
   private scheduleRemember() {if (this.jumping || this.restoring) return; clearTimeout(this.historyTimer); this.historyTimer = window.setTimeout(() => {if (!this.jumping && !this.restoring) this.remember();}, 400);}
   private beforeJump() {if (this.jumping || this.restoring) return false; clearTimeout(this.historyTimer); this.remember(); this.departure = this.place(); this.jumping = true; return true;}
@@ -382,8 +417,10 @@ class Workbench {
     try {
       await this.flush(); await this.closeGlossaryTable(false); await this.closeFullscreen(false);
       if (this.project?.project.project_id !== place.project) {if (!this.projects.some(item => item.project_id === place.project && !item.archived)) return; await this.openProject(place.project);}
+      if (this.sourceEditor) return;
       const edition = this.project?.editions.find(item => item.translation_edition_id === place.edition && !item.archived);
-      if (edition && this.edition?.translation_edition_id !== edition.translation_edition_id) {this.edition = edition; this.active = null; this.activeState = null; this.editingSelection = null; this.rememberView(); this.renderHeader(); await this.loadRows();}
+      if (!edition) throw new Error('This history entry’s edition is unavailable in the requested project.');
+      await this.switchEdition(edition.translation_edition_id);
       if (place.view !== this.view) await this.switchView(place.view);
       // A place outside the current find is shown by showing every passage again.
       const target = place.position?.segment_id ?? place.segment;
@@ -574,7 +611,7 @@ class Workbench {
     if(!this.project&&this.libraryBrowser){this.libraryBrowser.focus();return;}
     const modal=dialog('Library',true),content=el('div');this.libraryModal=modal;modal.classList.add('library-dialog');modal.append(content);
     // The text already open only needs the dialog out of the way.
-    const browser=new LibraryBrowser(content,this.project?.project.project_id??null,this.libraryHost(async id=>{if(id!==this.project?.project.project_id)await this.goToText(id);modal.close();}));this.libraryBrowser=browser;
+    const browser=new LibraryBrowser(content,this.project?.project.project_id??null,this.libraryHost(async (id,reopen)=>{if(reopen||id!==this.project?.project.project_id)await this.goToText(id);if(modal.open)await new Promise<void>(resolve=>{modal.addEventListener('close',()=>resolve(),{once:true});modal.close();});}));this.libraryBrowser=browser;
     modal.addEventListener('close',()=>{browser.dispose();if(this.libraryModal===modal)this.libraryModal=null;});
     let fade=modal.animate({opacity:[0,1],transform:['translateY(-6px)','translateY(0)']},motion()),closing=false;
     const close=modal.close.bind(modal);modal.close=(value?:string)=>{if(closing||!modal.open)return;closing=true;modal.inert=true;const opacity=Number(getComputedStyle(modal).opacity);fade.cancel();fade=modal.animate({opacity:[opacity,0],transform:['translateY(0)','translateY(-4px)']},{...motion(),fill:'forwards'});void fade.finished.catch(()=>{}).then(()=>close(value));};
@@ -607,7 +644,7 @@ class Workbench {
   /** Texts opened most recently first, for the Library's Continue card. */
   private recent(): string[] {try {const value = JSON.parse(recoveryStorage.getItem(this.recentKey) ?? '[]'); return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];} catch {return [];}}
   private rememberText(id: string) {try {recoveryStorage.setItem(this.recentKey, JSON.stringify([id, ...this.recent().filter(item => item !== id)].slice(0, 8)));} catch { /* The Library falls back to the text edited last. */ }}
-  private libraryHost(open: (id: string) => Promise<void>) {return {open, create: () => this.commands.run('new'), recent: () => this.recent()};}
+  private libraryHost(open: (id: string, reopen?: boolean) => Promise<void>) {return {open: async (id: string, reopen = false) => {if (!this.projects.some(project => project.project_id === id)) await this.reloadLibrary(); await open(id, reopen);}, focusOpened: () => this.appbar.querySelector<HTMLElement>('.bar-title')?.focus({preventScroll: true}), create: () => this.commands.run('new'), recent: () => this.recent()};}
   private importDialog() {
     const modal = dialog('New translation', true); const title = input('', 'Text title'); const author = input('', 'Author'); const mode = select([{label: 'Paste Tibetan text', value: 'paste'}, {label: 'Lotsawa House URL', value: 'url'}], 'paste');
     const text = el('div', 'source-import tibetan editable'); text.contentEditable = 'true'; text.role = 'textbox'; text.ariaMultiLine = 'true'; text.dataset.placeholder = 'Paste the Tibetan source here…'; text.setAttribute('aria-label', 'Tibetan source');
@@ -618,25 +655,29 @@ class Workbench {
     // The Tibetan is what a new translation starts from, so it takes focus rather than the title.
     text.autofocus = true; modal.append(metadata, field('Source', mode), text, url, el('p', 'muted', 'Your imported Tibetan text is kept unchanged; corrections create a new edition of it.'), submit);
   }
-  private async openProject(id: string) {
+  private async openProject(id: string, link?: ProjectLink, recoverSurface = false) {
     await this.closeGlossaryTable(false);
     clearAlignmentHighlight();
     await this.flush(); if(this.project?.project.project_id!==id){await this.closeFullscreen(false);await this.closePanel(false);this.clearInspector();this.findOpen=false;} this.sourceEditor?.dispose(); this.sourceEditor = null; const sequence = ++this.loadSequence; const project = await api<ProjectDetail>(`/projects/${id}`); if (sequence !== this.loadSequence) return;
+    const linkedEdition = link?.edition ? project.editions.find(e => e.translation_edition_id === link.edition && e.project_id === id && !e.archived) : null;
+    if (link && (project.project.project_id !== id || project.project.archived || link.edition && !linkedEdition)) throw new Error('This linked project or edition is unavailable in the current library.');
     let saved: {view?: 'editor' | 'reader'; editionId?: string; projectSourceId?: string; projectSourceVersion?: string; sourceDraftId?: string | null; searchQuery?:string; searchScope?:string; passageFilter?:string} = {};
     try { const parsed = JSON.parse(recoveryStorage.getItem(`kanava-workspace:${this.appearance.libraryId}:${id}`) ?? '{}'); if (parsed && typeof parsed === 'object') saved = parsed; } catch { /* Invalid navigation preferences do not block a project. */ }
     const portable = await loadWorkspace(id, this.appearance.libraryId); if (sequence !== this.loadSequence) return;
     if (portable.version > 0 || portable.preferences.editionId) saved = {...portable.preferences, editionId: portable.preferences.editionId ?? undefined, projectSourceId: portable.preferences.projectSourceId ?? undefined, projectSourceVersion: portable.preferences.projectSourceVersion ?? undefined};
     this.searchQuery=typeof saved.searchQuery==='string'?saved.searchQuery:'';this.searchScope=scopes.some(([value])=>value===saved.searchScope)?saved.searchScope!:'all';this.passageFilter=passageFilters.some(([value])=>value===saved.passageFilter)?saved.passageFilter!:'all';
-    this.view = saved.view === 'reader' ? 'reader' : 'editor';
+    this.view = link?.view ?? (saved.view === 'reader' ? 'reader' : 'editor');
     await this.appearance.setContext(id, this.view); if (sequence !== this.loadSequence) return;
-    this.project = project; this.edition = (saved.projectSourceId === project.project.selected_source_edition_id && saved.projectSourceVersion === project.source_editions.find(s => s.source_edition_id === project.project.selected_source_edition_id)?.active_text_version_id ? project.editions.find(e => !e.archived && e.translation_edition_id === saved.editionId) : null) ?? project.editions.find(e => !e.archived && e.source_edition_id === project.project.selected_source_edition_id && e.text_version_id === project.source_editions.find(s => s.source_edition_id === project.project.selected_source_edition_id)?.active_text_version_id && e.purpose === 'readable') ?? project.editions.find(e => !e.archived) ?? null;
+    this.project = project; this.edition = linkedEdition ?? (saved.projectSourceId === project.project.selected_source_edition_id && saved.projectSourceVersion === project.source_editions.find(s => s.source_edition_id === project.project.selected_source_edition_id)?.active_text_version_id ? project.editions.find(e => !e.archived && e.translation_edition_id === saved.editionId) : null) ?? project.editions.find(e => !e.archived && e.source_edition_id === project.project.selected_source_edition_id && e.text_version_id === project.source_editions.find(s => s.source_edition_id === project.project.selected_source_edition_id)?.active_text_version_id && e.purpose === 'readable') ?? project.editions.find(e => !e.archived) ?? null;
     this.active = null; this.activeState = null; this.editingSelection=null; this.selected = null; this.status = null; this.statusSignature = ''; recoveryStorage.setItem('kanava-project', id); this.rememberText(id); this.renderHeader();
     // The bar's progress and processing status arrive at once rather than on the next poll.
     void this.pollProcessing().catch(() => {});
     if (!this.edition) { this.viewport?.dispose(); this.viewport = null; this.sessions.clear(); this.top.replaceChildren(button('Projects and editions', () => this.manage(), 'primary')); this.scroll.replaceChildren(el('p', 'muted', 'Every edition of this text is archived. Restore one in Projects and editions.')); return; }
-    if (saved.sourceDraftId) { const draft = await api<SourceDraftState>(`/source-drafts/${saved.sourceDraftId}`); if (draft.project_id === id && draft.state === 'editing') { await this.startSourceDraft(draft); return; } }
+    // Explicit edition/view links show the requested surface; the stored source draft remains recoverable.
+    const explicitView = !!(link?.edition || link?.view) && !recoverSurface;
+    if (saved.sourceDraftId && !explicitView) { const draft = await api<SourceDraftState>(`/source-drafts/${saved.sourceDraftId}`); if (draft.project_id === id && draft.state === 'editing') { await this.startSourceDraft(draft); return; } }
     await this.loadRows();
-    const tableId=recoveryStorage.getItem(this.glossaryTableKey());if(tableId&&this.project?.project.project_id===id)await this.openGlossaryTable(tableId);
+    const tableId=recoveryStorage.getItem(this.glossaryTableKey());if(tableId&&!explicitView&&this.project?.project.project_id===id)await this.openGlossaryTable(tableId);
   }
   /** One bar (stage 5): which text, edition and progress on the left; Translate · Read · Publish in the
    * centre; processing, the save state, the palette and the menu on the right. */
@@ -784,7 +825,7 @@ class Workbench {
     const project = this.project?.project.project_id, edition = this.edition?.translation_edition_id;
     const change = this.viewFlight.catch(() => {}).then(async () => {
       if (this.sourceEditor || this.project?.project.project_id !== project || this.edition?.translation_edition_id !== edition) return;
-      await this.changeView(view, position);
+      await this.jump(() => this.changeView(view, position));
     });
     this.viewFlight = change; return change;
   }
