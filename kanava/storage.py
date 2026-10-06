@@ -21,6 +21,7 @@ T = TypeVar("T", bound=BaseModel)
 SCHEMA_VERSION = 1
 # HTTP request context is copied into FastAPI worker threads; native workers use system.
 AUDIT_ACTOR = ContextVar[str]("kanava_audit_actor", default="system")
+AUDIT_CREDENTIAL = ContextVar[str | None]("kanava_audit_credential", default=None)
 
 
 def identity(prefix: str = "") -> str:
@@ -215,6 +216,9 @@ class Repository:
         data = {"schema_version": 1, "actor": AUDIT_ACTOR.get(), **data}
         if getattr(self, "account_id", None):
             data["account_id"] = self.account_id
+        data.pop("credential_id", None)
+        if AUDIT_CREDENTIAL.get():
+            data["credential_id"] = AUDIT_CREDENTIAL.get()
         ref = self.artifact(db, data)
         db.execute("INSERT INTO events(event_id,entity_id,kind,artifact_ref,created_at) VALUES(?,?,?,?,?)",
                    (event_id, entity_id, kind, ref, now()))

@@ -2,6 +2,7 @@
 
 - Read this file before every task or handoff.
 - Product capabilities must be available through the supported local API, with browser-free verification.
+- For hosted access, inspect the installed CLI's `agent connection-list` and `agent connection-status` before asking for credentials. Saved user profiles are independent of Chrome and projects; never display tokens. See `docs/AGENT-ACCESS.md`. Isolate tests from real profiles and use `--no-profile` for intentional local work.
 - Keep business rules, authoritative state, validation and durable workflow execution in the backend.
 - Frontend and agent adapters use the same application operations; do not duplicate rules or write storage directly.
 - Preserve existing UX, capabilities, saved libraries, history, shortcuts, autosave, undo and recovery.

@@ -15,6 +15,27 @@ from .file_backups import export_library, restore_library, write_changed
 from .integrity import json_bytes
 
 
+def credential_file(accounts, output: Path, issue):
+    """Reserve a private output before issuing; never retain an inaccessible live secret."""
+    fd = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+    issued = None
+    try:
+        with os.fdopen(fd, 'w') as stream:
+            os.fchmod(stream.fileno(), 0o600)
+            issued = issue()
+            stream.write(issued['token'] + '\n')
+            stream.flush()
+            os.fsync(stream.fileno())
+        return {'token_file': str(output), **{key: value for key, value in issued.items() if key != 'token'}}
+    except BaseException:
+        try:
+            if issued:
+                accounts.revoke(issued['token'])
+        finally:
+            output.unlink(missing_ok=True)
+        raise
+
+
 def backup(root: Path, checkout: Path):
     accounts = Accounts(root)
     if not (checkout / '.git').is_dir():
@@ -86,6 +107,17 @@ def main(argv=None):
     token = commands.add_parser('issue-token')
     token.add_argument('username')
     token.add_argument('--output', required=True, type=Path)
+    agent = commands.add_parser('issue-agent', help='Provision a named account/library credential, valid until revoked.')
+    agent.add_argument('username')
+    agent.add_argument('--label', required=True)
+    agent.add_argument('--library', required=True)
+    agent.add_argument('--persistent', action='store_true', required=True)
+    agent.add_argument('--output', required=True, type=Path)
+    agents = commands.add_parser('list-agents', help='List nonsecret named agent credential metadata.')
+    agents.add_argument('username')
+    revoke = commands.add_parser('revoke-agent', help='Revoke one named agent credential by public ID.')
+    revoke.add_argument('username')
+    revoke.add_argument('credential_id')
     attach = commands.add_parser('import-library')
     attach.add_argument('username')
     attach.add_argument('library', type=Path)
@@ -104,15 +136,19 @@ def main(argv=None):
             result = {'reset': True}
         elif args.command == 'list-users':
             result = {'accounts': accounts.list()}
-        elif args.command == 'issue-token':
+        elif args.command in {'issue-token', 'issue-agent', 'list-agents', 'revoke-agent'}:
             account = next((a for a in accounts.list() if a['username'] == args.username), None)
             if not account:
                 fail('ACCOUNT_MISSING', 'The account does not exist.', 404)
-            token = accounts.issue(account['id'])
-            fd = os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            with os.fdopen(fd, 'w') as output:
-                output.write(token + '\n')
-            result = {'token_file': str(args.output)}
+            if args.command == 'issue-token':
+                result = credential_file(accounts, args.output, lambda: {'token': accounts.issue(account['id'])})
+            elif args.command == 'issue-agent':
+                result = credential_file(accounts, args.output, lambda: accounts.issue_agent(
+                    account['id'], label=args.label, library=args.library, persistent=args.persistent))
+            elif args.command == 'list-agents':
+                result = {'account_id': account['id'], 'credentials': accounts.list_agents(account['id'])}
+            else:
+                result = accounts.revoke_agent(account['id'], args.credential_id)
         elif args.command == 'import-library':
             account = next((a for a in accounts.list() if a['username'] == args.username), None)
             if not account:
@@ -135,6 +171,9 @@ def main(argv=None):
         return 0
     except KanavaError as exc:
         print(json.dumps(exc.payload()))
+        return 1
+    except OSError:
+        print(json.dumps({'code': 'OPERATOR_FILE_ERROR', 'message': 'Could not read or write the requested operator file.'}))
         return 1
 
 

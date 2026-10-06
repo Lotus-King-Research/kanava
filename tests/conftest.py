@@ -8,6 +8,15 @@ from kanava.storage import Repository, identity, now
 from kanava.translation import Translations
 
 
+@pytest.fixture(autouse=True)
+def isolated_agent_connections(tmp_path, monkeypatch):
+    """No test may discover a real user's hosted profile or ambient credential."""
+    monkeypatch.setenv("KANAVA_CONFIG_DIR", str(tmp_path / "agent-config"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg-config"))
+    for name in ("KANAVA_TOKEN", "KANAVA_TOKEN_FILE", "KANAVA_BASE_URL", "KANAVA_PROFILE"):
+        monkeypatch.delenv(name, raising=False)
+
+
 @pytest.fixture
 def work(tmp_path):
     w = Workspace(Repository(tmp_path))

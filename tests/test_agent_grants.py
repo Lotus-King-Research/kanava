@@ -1,0 +1,245 @@
+"""Persistent machine authorization using isolated synthetic accounts only."""
+import hashlib
+import json
+import re
+import stat
+import time
+
+import pytest
+import test_hosted as protocol
+from fastapi.testclient import TestClient
+
+from kanava import server_cli
+from kanava.accounts import Accounts
+from kanava.api import create_app
+from kanava.errors import KanavaError
+from kanava.hosted import create_hosted_app
+
+hosted = protocol.hosted
+
+
+def grant(app, account_id, label="Synthetic workstation"):
+    return app.state.accounts.issue_agent(account_id, label=label, library="library", persistent=True)
+
+
+def headers(issued, **extra):
+    return {"Authorization": "Bearer " + issued["token"], "X-Kanava-Client": "agent-cli", **extra}
+
+
+def test_persistent_grant_restart_metadata_and_legacy_lifetimes(hosted, monkeypatch):
+    app, client, first, _ = hosted
+    accounts = app.state.accounts
+    session = protocol.login(client)
+    legacy = accounts.issue(first)
+    for body in ({"label": "Synthetic", "library": "library"},
+                 {"label": "Synthetic", "library": "library", "persistent": False}):
+        assert client.post('/auth/agents', headers={'Origin': protocol.ORIGIN}, json=body).status_code == 422
+    assert accounts.list_agents(first) == []
+    response = client.post('/auth/agents', headers={'Origin': protocol.ORIGIN}, json={
+        'label': 'Synthetic workstation', 'library': 'library', 'persistent': True})
+    assert response.status_code == 200
+    issued = response.json()
+    public = issued['credential']
+    assert re.fullmatch(r'agent_credential_[0-9a-f]{32}', public['id'])
+    assert public['kind'] == 'agent' and public['persistent'] is True and public['expires_at'] is None
+    assert public['last_used_at'] is None
+    assert set(public) == {'id', 'label', 'library', 'kind', 'created_at', 'last_used_at', 'expires_at', 'persistent'}
+    with accounts.connection() as db:
+        retained = dict(db.execute('SELECT * FROM agent_grants WHERE id=?', (public['id'],)).fetchone())
+    assert retained['hash'] == hashlib.sha256(issued['token'].encode()).hexdigest()
+    assert issued['token'] not in json.dumps(retained)
+    restarted = create_hosted_app(accounts.directory, protocol.ORIGIN, enable_workers=False)
+    with TestClient(restarted, base_url=protocol.ORIGIN) as another:
+        identity = another.get('/auth/session', headers=headers(issued)).json()
+        assert identity['id'] == first and identity['library'] == 'library'
+        assert identity['credential']['id'] == public['id'] and identity['credential']['last_used_at'] is not None
+        assert 'hash' not in json.dumps(identity) and issued['token'] not in json.dumps(identity)
+        future = time.time() + 31 * 86400
+        monkeypatch.setattr('kanava.accounts.time.time', lambda: future)
+        assert another.get('/auth/session', headers=headers(issued)).status_code == 200
+        assert accounts.identify(legacy, 'agent') is None
+        assert accounts.identify(session, 'session') is None
+        assert another.delete('/auth/tokens', headers=headers(issued)).status_code == 200
+        assert another.get('/auth/session', headers=headers(issued)).status_code == 401
+
+
+def test_fixed_library_authority_and_request_local_credential_audit(hosted):
+    app, client, first, _ = hosted
+    protocol.login(client)
+    issued = grant(app, first)
+    # Case-insensitive Bearer must work on mutations as well as reads, without Origin.
+    agent_headers = headers(issued, Authorization='bEaReR ' + issued['token'],
+                            **{'X-Kanava-Client': 'human-browser', 'X-Kanava-Credential': 'forged'})
+    created = client.post('/api/projects', headers={**agent_headers, 'X-Operation-Id': 'grant-create'},
+                          json={'title': 'Grant-owned fixture', 'text': 'ཆོས།', 'auto_process': False})
+    assert created.status_code == 200, created.text
+    project = created.json()['project']['project_id']
+    edition = created.json()['editions'][0]['translation_edition_id']
+    repo = app.state.libraries[(first, 'library')].state.services.workspace.repo
+    with repo.connection() as db:
+        events = [json.loads(row[0]) for row in db.execute(
+            'SELECT content FROM events JOIN artifacts ON artifact_ref=hash WHERE entity_id=?', (project,))]
+    assert events and all(event['actor'] == 'agent' and event['account_id'] == first
+                          and event['credential_id'] == issued['credential']['id'] for event in events)
+    denied = client.post(f'/api/editions/{edition}/segments/1/ready',
+                         headers={**agent_headers, 'X-Operation-Id': 'grant-spoof-ready'},
+                         json={'revision': 1, 'ready': True})
+    assert denied.status_code == 403 and denied.json()['code'] == 'HUMAN_REVIEW_REQUIRED'
+    create_app(app.state.accounts.directory / 'accounts' / first / 'alternate', enable_workers=False)
+    switched = client.put('/api/account/library', headers={'Origin': protocol.ORIGIN}, json={'name': 'alternate'})
+    assert switched.status_code == 200
+    assert client.get('/api/projects').json() == []
+    assert client.get('/api/projects', headers=agent_headers).json()[0]['project_id'] == project
+    identity = client.get('/auth/session', headers=agent_headers).json()
+    assert identity['library'] == identity['credential']['library'] == 'library'
+    denied = client.put('/api/account/library', headers=agent_headers, json={'name': 'library'})
+    assert denied.status_code == 403 and denied.json()['code'] == 'AGENT_LIBRARY_FIXED'
+    human = client.post('/api/projects', headers={'Origin': protocol.ORIGIN, 'X-Kanava-Client': 'browser',
+                                                 'X-Operation-Id': 'human-create'},
+                        json={'title': 'Human fixture', 'text': 'ཆོས།', 'auto_process': False})
+    assert human.status_code == 200
+    other_repo = app.state.libraries[(first, 'alternate')].state.services.workspace.repo
+    with other_repo.connection() as db:
+        human_events = [json.loads(row[0]) for row in db.execute(
+            'SELECT content FROM events JOIN artifacts ON artifact_ref=hash WHERE entity_id=?',
+            (human.json()['project']['project_id'],))]
+    assert human_events and all(event['actor'] == 'local-user' and 'credential_id' not in event for event in human_events)
+
+
+def test_authorization_header_never_falls_back_to_valid_human_cookie(hosted):
+    app, client, first, _ = hosted
+    protocol.login(client)
+    for value in ('', 'Basic unrelated', 'Bearer', 'Bearer ', 'Bearer invalid token', 'Bearer unknown'):
+        auth = {'Authorization': value, 'Origin': protocol.ORIGIN}
+        assert client.get('/auth/session', headers=auth).status_code == 401
+        assert client.get('/api/projects', headers=auth).status_code == 401
+        assert client.post('/auth/agents', headers=auth,
+                           json={'label': 'Denied', 'library': 'library', 'persistent': True}).status_code == 401
+    assert app.state.accounts.list_agents(first) == []
+    assert client.get('/auth/session').json()['id'] == first
+
+
+def test_grant_management_is_owner_and_session_authorized(hosted):
+    app, client, first, second = hosted
+    first_grant, second_grant = grant(app, first), grant(app, second)
+    accounts = app.state.accounts
+    escaped = accounts.directory / 'accounts' / first / 'other-account'
+    escaped.symlink_to(accounts.directory / 'accounts' / second / 'library', target_is_directory=True)
+    with pytest.raises(KanavaError) as error:
+        accounts.issue_agent(first, label='Denied library escape', library='other-account', persistent=True)
+    assert error.value.code == 'LIBRARY_MISSING'
+    assert len(accounts.list_agents(first)) == 1
+    # A sibling account has the same parent, but must never be an alias for this account.
+    owner = accounts.directory / 'accounts' / first
+    retained_owner = owner.with_name(first + '-retained')
+    owner.rename(retained_owner)
+    try:
+        owner.symlink_to(accounts.directory / 'accounts' / second, target_is_directory=True)
+        with pytest.raises(KanavaError) as error:
+            accounts.issue_agent(first, label='Denied account alias', library='library', persistent=True)
+        assert error.value.code == 'ACCOUNT_INVALID'
+        assert len(accounts.list_agents(first)) == 1
+        assert client.get('/auth/session', headers=headers(first_grant)).status_code == 401
+    finally:
+        owner.unlink(missing_ok=True)
+        retained_owner.rename(owner)
+    assert client.get('/auth/session', headers=headers(first_grant)).status_code == 200
+    protocol.login(client, 'second')
+    listing = client.get('/auth/agents').json()['credentials']
+    assert [item['id'] for item in listing] == [second_grant['credential']['id']]
+    assert 'hash' not in json.dumps(listing) and second_grant['token'] not in json.dumps(listing)
+    other_id = first_grant['credential']['id']
+    assert client.delete('/auth/agents/' + other_id, headers={'Origin': protocol.ORIGIN}).status_code == 404
+    # A valid human cookie alongside an agent bearer cannot mint or administer grants.
+    auth = headers(first_grant, Origin=protocol.ORIGIN)
+    assert client.get('/auth/agents', headers=auth).status_code == 401
+    assert client.post('/auth/agents', headers=auth,
+                       json={'label': 'Denied child grant', 'library': 'library', 'persistent': True}).status_code == 401
+    assert client.post('/auth/tokens', headers=auth).status_code == 401
+    assert client.delete('/auth/agents/' + other_id, headers=auth).status_code == 401
+    protocol.login(client)
+    assert client.delete('/auth/agents/' + other_id, headers={'Origin': protocol.ORIGIN}).json()['revoked']
+    assert client.get('/auth/session', headers=headers(first_grant)).status_code == 401
+    assert client.get('/auth/session', headers=headers(second_grant)).status_code == 200
+
+
+def test_disable_reset_missing_library_and_restore_invalidate_grants(hosted, tmp_path):
+    app, client, first, _ = hosted
+    accounts = app.state.accounts
+    issued, legacy = grant(app, first), accounts.issue(first)
+    with accounts.connection() as db:
+        db.execute('UPDATE accounts SET enabled=0 WHERE id=?', (first,))
+    assert client.get('/auth/session', headers=headers(issued)).status_code == 401
+    assert accounts.identify(legacy, 'agent') is None
+    with pytest.raises(KanavaError, match='disabled'):
+        grant(app, first)
+    with accounts.connection() as db:
+        db.execute('UPDATE accounts SET enabled=1 WHERE id=?', (first,))
+    database = accounts.directory / 'accounts' / first / 'library' / 'kanava.sqlite3'
+    moved = database.with_suffix('.temporarily-moved')
+    database.rename(moved)
+    try:
+        assert client.get('/auth/session', headers=headers(issued)).status_code == 401
+        assert not database.exists()  # Authentication must not initialize an empty replacement.
+    finally:
+        moved.rename(database)
+    restored = Accounts(tmp_path / 'restored-identities')
+    restored.restore_identities(accounts.list())
+    assert restored.list_agents(first) == [] and restored.identify(issued['token'], 'agent') is None
+    assert 'hash' not in json.dumps(accounts.list()) and issued['token'] not in json.dumps(accounts.list())
+    accounts.reset('first', 'a-different-fixture-password')
+    assert client.get('/auth/session', headers=headers(issued)).status_code == 401
+    assert accounts.identify(legacy, 'agent') is None
+    assert accounts.list_agents(first)[0]['revoked_at'] is not None
+
+
+def test_operator_private_output_existing_path_and_public_lifecycle(hosted, tmp_path, capsys):
+    app, _, first, _ = hosted
+    accounts = app.state.accounts
+    output = tmp_path / 'agent.token'
+    output.write_text('existing fixture file')
+    common = ['--root', str(accounts.directory)]
+    issue = ['issue-agent', 'first', '--label', 'Synthetic operator grant', '--library', 'library',
+             '--persistent', '--output', str(output)]
+    assert server_cli.main(common + issue) == 1
+    capsys.readouterr()
+    assert accounts.list_agents(first) == [] and output.read_text() == 'existing fixture file'
+    with accounts.connection() as db:
+        old_count = db.execute('SELECT count(*) FROM credentials').fetchone()[0]
+    assert server_cli.main(common + ['issue-token', 'first', '--output', str(output)]) == 1
+    capsys.readouterr()
+    with accounts.connection() as db:
+        assert db.execute('SELECT count(*) FROM credentials').fetchone()[0] == old_count
+    output.unlink()
+    assert server_cli.main(common + issue) == 0
+    response = capsys.readouterr().out
+    token = output.read_text().strip()
+    value = json.loads(response)
+    assert token not in response and stat.S_IMODE(output.stat().st_mode) == 0o600
+    assert accounts.identify(token, 'agent')['credential']['id'] == value['credential']['id']
+    assert server_cli.main(common + ['list-agents', 'first']) == 0
+    listing = capsys.readouterr().out
+    assert token not in listing and 'hash' not in listing
+    assert server_cli.main(common + ['revoke-agent', 'first', value['credential']['id']]) == 0
+    assert token not in capsys.readouterr().out
+    assert accounts.identify(token, 'agent') is None
+
+
+def test_operator_failed_output_write_revokes_and_removes_new_secret(hosted, tmp_path, monkeypatch):
+    app, _, first, _ = hosted
+    output = tmp_path / 'unwritten.token'
+    issued = []
+
+    def issue():
+        issued.append(grant(app, first))
+        return issued[-1]
+
+    def failed_sync(_fd):
+        raise OSError('Synthetic output failure')
+
+    monkeypatch.setattr(server_cli.os, 'fsync', failed_sync)
+    with pytest.raises(OSError, match='Synthetic output failure'):
+        server_cli.credential_file(app.state.accounts, output, issue)
+    assert not output.exists()
+    assert app.state.accounts.identify(issued[0]['token'], 'agent') is None
+    assert app.state.accounts.list_agents(first)[0]['revoked_at'] is not None

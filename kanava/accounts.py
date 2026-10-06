@@ -10,7 +10,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from .errors import fail
+from .errors import KanavaError, fail
 from .storage import identity
 
 _PASSWORD_SLOTS = threading.BoundedSemaphore(2)
@@ -49,6 +49,11 @@ class Accounts:
                 CREATE TABLE IF NOT EXISTS credentials(
                     hash TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id),
                     kind TEXT NOT NULL, expires_at REAL NOT NULL);
+                CREATE TABLE IF NOT EXISTS agent_grants(
+                    id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id),
+                    library TEXT NOT NULL, label TEXT NOT NULL, hash TEXT UNIQUE NOT NULL,
+                    created_at REAL NOT NULL, last_used_at REAL, revoked_at REAL);
+                CREATE INDEX IF NOT EXISTS agent_grants_account ON agent_grants(account_id,created_at);
                 CREATE TABLE IF NOT EXISTS login_attempts(ip TEXT NOT NULL, attempted_at REAL NOT NULL);
                 CREATE INDEX IF NOT EXISTS login_attempt_ip ON login_attempts(ip,attempted_at);
             ''')
@@ -93,6 +98,8 @@ class Accounts:
                 fail('ACCOUNT_MISSING', 'The account does not exist.', 404)
             db.execute('UPDATE accounts SET password_hash=? WHERE id=?', (encoded, row['id']))
             db.execute('DELETE FROM credentials WHERE account_id=?', (row['id'],))
+            db.execute('UPDATE agent_grants SET revoked_at=? WHERE account_id=? AND revoked_at IS NULL',
+                       (time.time(), row['id']))
             db.commit()
 
     def login(self, username: str, password: str, ip: str):
@@ -121,16 +128,93 @@ class Accounts:
                        (hashlib.sha256(token.encode()).hexdigest(), account_id, kind, time.time() + days * 86400))
         return token
 
+    def _agent_library(self, account_id: str, library: str):
+        if (not isinstance(library, str) or not library or library in {'.', '..'}
+                or any(c in '/\\' or ord(c) < 32 or ord(c) == 127 for c in library)):
+            fail('LIBRARY_INVALID', 'Choose an existing account library.')
+        libraries = (self.directory / 'accounts').resolve()
+        owner = (libraries / account_id).resolve()
+        if owner != libraries / account_id:
+            fail('ACCOUNT_INVALID', 'The account library path is invalid.')
+        database = owner / library / 'kanava.sqlite3'
+        if not database.is_file() or not database.resolve().is_relative_to(owner):
+            fail('LIBRARY_MISSING', 'The named account library does not exist.', 404)
+
+    @staticmethod
+    def _agent_metadata(row):
+        return {key: row[key] for key in ('id', 'label', 'library', 'created_at', 'last_used_at')} | {
+            'kind': 'agent', 'expires_at': None, 'persistent': True,
+        }
+
+    def issue_agent(self, account_id: str, *, label: str, library: str, persistent: bool = False):
+        """Create an explicitly persistent agent grant; only this return contains its secret."""
+        if persistent is not True:
+            fail('PERSISTENCE_REQUIRED', 'Explicitly authorize a persistent agent credential, valid until revoked.')
+        if not isinstance(label, str) or not label.strip() or len(label) > 160 or any(ord(c) < 32 for c in label):
+            fail('AGENT_LABEL_INVALID', 'Use a nonblank agent label of up to 160 characters.')
+        stamp, token = time.time(), secrets.token_urlsafe(32)
+        grant = {'id': identity('agent_credential_'), 'account_id': account_id, 'label': label.strip(),
+                 'library': library, 'created_at': stamp, 'last_used_at': None, 'revoked_at': None}
+        with self.connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            account = db.execute('SELECT enabled FROM accounts WHERE id=?', (account_id,)).fetchone()
+            if not account:
+                fail('ACCOUNT_MISSING', 'The account does not exist.', 404)
+            if not account['enabled']:
+                fail('ACCOUNT_DISABLED', 'The account is disabled.', 403)
+            self._agent_library(account_id, library)
+            db.execute('INSERT INTO agent_grants(id,account_id,library,label,hash,created_at) VALUES(?,?,?,?,?,?)',
+                       (grant['id'], account_id, library, grant['label'], hashlib.sha256(token.encode()).hexdigest(), stamp))
+            db.commit()
+        return {'token': token, 'account_id': account_id, 'credential': self._agent_metadata(grant)}
+
+    def list_agents(self, account_id: str):
+        with self.connection() as db:
+            return [self._agent_metadata(row) | {'revoked_at': row['revoked_at']}
+                    for row in db.execute('SELECT * FROM agent_grants WHERE account_id=? ORDER BY created_at,id', (account_id,))]
+
+    def revoke_agent(self, account_id: str, credential_id: str):
+        with self.connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute('SELECT id FROM agent_grants WHERE id=? AND account_id=?', (credential_id, account_id)).fetchone()
+            if not row:
+                fail('AGENT_CREDENTIAL_MISSING', 'The agent credential does not exist in this account.', 404)
+            db.execute('UPDATE agent_grants SET revoked_at=COALESCE(revoked_at,?) WHERE id=?', (time.time(), credential_id))
+            db.commit()
+        return {'credential_id': credential_id, 'revoked': True}
+
     def identify(self, token: str, kind: str):
+        token_hash, stamp = hashlib.sha256(token.encode()).hexdigest(), time.time()
         with self.connection() as db:
             row = db.execute('''SELECT a.id,a.username,a.library FROM credentials c JOIN accounts a ON a.id=c.account_id
                 WHERE c.hash=? AND c.kind=? AND c.expires_at>? AND a.enabled=1''',
-                (hashlib.sha256(token.encode()).hexdigest(), kind, time.time())).fetchone()
-            return dict(row) if row else None
+                (token_hash, kind, stamp)).fetchone()
+            if row:
+                return dict(row)
+            if kind != 'agent':
+                return None
+            grant = db.execute('''SELECT g.*,a.username FROM agent_grants g JOIN accounts a ON a.id=g.account_id
+                WHERE g.hash=? AND g.revoked_at IS NULL AND a.enabled=1''', (token_hash,)).fetchone()
+            if not grant:
+                return None
+            try:
+                self._agent_library(grant['account_id'], grant['library'])
+            except (KanavaError, ValueError, OSError):
+                return None
+            # Coarsen activity bookkeeping; every request still checks revocation.
+            if grant['last_used_at'] is None or grant['last_used_at'] < stamp - 60:
+                db.execute('UPDATE agent_grants SET last_used_at=? WHERE id=? AND revoked_at IS NULL', (stamp, grant['id']))
+                grant = dict(grant) | {'last_used_at': stamp}
+            return {'id': grant['account_id'], 'username': grant['username'], 'library': grant['library'],
+                    'credential': self._agent_metadata(grant)}
 
     def revoke(self, token: str):
         with self.connection() as db:
-            db.execute('DELETE FROM credentials WHERE hash=?', (hashlib.sha256(token.encode()).hexdigest(),))
+            db.execute('BEGIN IMMEDIATE')
+            token_hash = hashlib.sha256(token.encode()).hexdigest()
+            db.execute('DELETE FROM credentials WHERE hash=?', (token_hash,))
+            db.execute('UPDATE agent_grants SET revoked_at=COALESCE(revoked_at,?) WHERE hash=?', (time.time(), token_hash))
+            db.commit()
 
     def restore_identities(self, entries):
         with self.connection() as db:
