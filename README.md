@@ -58,7 +58,9 @@ For interface development, run `uv run kanava` and `npm run dev` in separate ter
 
 ## Agent workflow
 
-With Kanava running, the agent CLI uses its local HTTP API and writes the same native projects, policies, translations and reviews displayed by the interface:
+For hosted Kanava, establish a [persistent agent connection](docs/AGENT-ACCESS.md) once. The installed CLI then discovers the saved account and library profile in fresh sessions, across projects, without a browser login or per-command token exports. Start with `kanava agent connection-status` and `kanava agent api-get /api/projects`. Use `--no-profile` when intentionally working against a local server instead of a saved hosted default.
+
+With Kanava running, the agent CLI uses the selected local or hosted HTTP API and writes the same native projects, policies, translations and reviews displayed by the interface:
 
 ```sh
 uv run kanava agent translate --url https://www.lotsawahouse.org/bo/... --policy /path/to/policy.json --operation-id unique-import-id

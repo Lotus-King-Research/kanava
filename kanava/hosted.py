@@ -43,6 +43,13 @@ class RecoverySnapshot(BaseModel):
     databases: list[RecoveryDatabase]
 
 
+class AgentGrantInput(BaseModel):
+    model_config = {'extra': 'forbid'}
+    label: str = Field(min_length=1, max_length=160)
+    library: str = Field(min_length=1, max_length=160)
+    persistent: bool = Field(strict=True)
+
+
 def create_hosted_app(directory, origin: str, *, enable_workers=True, max_executions=2):
     root = Path(directory).resolve()
     origin = origin.rstrip('/')
@@ -87,16 +94,24 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
     app.state.libraries = apps
 
     def authenticated(request, *, session_only=False):
-        authorization = request.headers.get('authorization', '')
-        kind = 'agent' if authorization.startswith('Bearer ') else 'session'
+        # A supplied Authorization header never falls back to a human cookie.
+        authorization = request.headers.get('authorization')
+        kind = 'agent' if authorization is not None else 'session'
         if session_only and kind != 'session':
             fail('AUTHENTICATION_REQUIRED', 'Sign in with your account.', 401)
-        token = authorization[7:] if kind == 'agent' else request.cookies.get(COOKIE, '')
+        if kind == 'agent':
+            parts = authorization.split(' ', 1)
+            if len(parts) != 2 or parts[0].lower() != 'bearer' or not parts[1] or any(c.isspace() for c in parts[1]):
+                fail('AUTHENTICATION_REQUIRED', 'Supply a valid agent bearer credential.', 401)
+            token = parts[1]
+        else:
+            token = request.cookies.get(COOKIE, '')
         account = accounts.identify(token, kind) if token else None
         if not account:
             fail('AUTHENTICATION_REQUIRED', 'Sign in to Kanava.', 401)
         request.scope['kanava.actor'] = 'agent' if kind == 'agent' else 'local-user'
         request.scope['kanava.account'] = account['id']
+        request.scope['kanava.credential_id'] = account.get('credential', {}).get('id')
         return account
 
     @app.middleware('http')
@@ -106,7 +121,7 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
         supplied = request.headers.get('origin')
         if supplied and supplied != origin:
             return JSONResponse({'code': 'ORIGIN_FORBIDDEN', 'message': 'Invalid origin.'}, status_code=403)
-        if request.method not in {'GET', 'HEAD', 'OPTIONS'} and not request.headers.get('authorization', '').startswith('Bearer '):
+        if request.method not in {'GET', 'HEAD', 'OPTIONS'} and request.headers.get('authorization', '')[:7].lower() != 'bearer ':
             # Normal form login and cookie-authenticated writes require a same-origin browser request.
             if supplied != origin:
                 return JSONResponse({'code': 'ORIGIN_REQUIRED', 'message': 'A same-origin request is required.'}, status_code=403)
@@ -181,14 +196,38 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
     def revoke_token(request: Request):
         authenticated(request)
         authorization = request.headers.get('authorization', '')
-        if not authorization.startswith('Bearer '):
+        if authorization[:7].lower() != 'bearer ':
             fail('TOKEN_INVALID', 'Supply the agent token to revoke.')
         accounts.revoke(authorization[7:])
         return {'revoked': True}
 
+    @app.get('/auth/agents')
+    def agents(request: Request):
+        account = authenticated(request, session_only=True)
+        return {'credentials': accounts.list_agents(account['id'])}
+
+    @app.post('/auth/agents')
+    async def issue_agent(request: Request):
+        account = authenticated(request, session_only=True)
+        body = await request.body()
+        if len(body) > 8192:
+            fail('AGENT_CREDENTIAL_INVALID', 'The agent credential request is too large.')
+        try:
+            value = AgentGrantInput.model_validate_json(body)
+        except (ValueError, ValidationError):
+            fail('AGENT_CREDENTIAL_INVALID', 'Supply a label, existing library, and explicit persistence choice.')
+        return accounts.issue_agent(account['id'], **value.model_dump())
+
+    @app.delete('/auth/agents/{credential_id}')
+    def revoke_agent(credential_id: str, request: Request):
+        account = authenticated(request, session_only=True)
+        return accounts.revoke_agent(account['id'], credential_id)
+
     @app.put('/api/account/library')
     async def select_library(request: Request):
         account = authenticated(request)
+        if account.get('credential'):
+            fail('AGENT_LIBRARY_FIXED', 'A named agent credential cannot change the account library.', 403)
         body = await request.json()
         name = body.get('name', '')
         if not isinstance(name, str) or Path(name).name != name or name in {'', '.', '..'}:

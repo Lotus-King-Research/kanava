@@ -90,7 +90,7 @@ from .realignment import Realignment
 from .research import Research
 from .resource_worker import ResourceWorker
 from .source_editing import SourceEditing
-from .storage import AUDIT_ACTOR, Repository, identity, now
+from .storage import AUDIT_ACTOR, AUDIT_CREDENTIAL, Repository, identity, now
 from .translation import Translations
 
 
@@ -177,10 +177,12 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
         if request.method not in {"GET", "HEAD", "OPTIONS"} and not request.headers.get("x-kanava-client"):
             return JSONResponse({"code": "CLIENT_HEADER_REQUIRED", "message": "A local client identity is required."}, status_code=403)
         actor_token = AUDIT_ACTOR.set(request.scope.get("kanava.actor") or ("agent" if request.headers.get("x-kanava-client") == "agent-cli" else "local-user"))
+        credential_token = AUDIT_CREDENTIAL.set(request.scope.get("kanava.credential_id"))
         try:
             response = await call_next(request)
         finally:
             AUDIT_ACTOR.reset(actor_token)
+            AUDIT_CREDENTIAL.reset(credential_token)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers.setdefault("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")

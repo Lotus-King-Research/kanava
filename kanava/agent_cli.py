@@ -5,7 +5,7 @@ import argparse
 import hashlib
 import json
 import math
-import os
+import re
 import time
 from pathlib import Path
 from urllib.parse import quote
@@ -13,7 +13,7 @@ from urllib.parse import quote
 import httpx
 from pydantic import ValidationError
 
-from . import agent_review
+from . import agent_connections, agent_review
 from .contracts import DraftSave
 
 
@@ -39,9 +39,16 @@ def _timeout(value):
 
 
 def _parser():
-    parser = Parser(prog="kanava agent", description="Operate Kanava through its local API; output is JSON.")
-    parser.add_argument("--base-url", default="http://127.0.0.1:8743")
+    parser = Parser(prog="kanava agent", description="Operate Kanava through its native API; output is JSON. Saved connections work across projects and sessions.")
+    parser.add_argument("--base-url", help="Exact server origin; defaults to the selected profile, then loopback.")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--profile", help="Saved connection name (otherwise KANAVA_PROFILE or the saved default).")
+    selection.add_argument("--no-profile", action="store_true", help="Ignore saved profiles for intentional local or explicit legacy-token use.")
     commands = parser.add_subparsers(dest="command", required=True)
+    agent_connections.register(commands)
+    api_get = commands.add_parser("api-get", help="GET one native /api/ path, with an optional query, using the selected connection.")
+    api_get.add_argument("path")
+    api_get.add_argument("--base-url", default=argparse.SUPPRESS)
     agent_review.register(commands)
     for action in ('inspect', 'validate', 'import', 'export'):
         command = commands.add_parser('completed-' + action,
@@ -100,6 +107,19 @@ def _id(value):
     return quote(value, safe="")
 
 
+def _redact(value, token):
+    """Never echo the active credential, including nested server diagnostics."""
+    if not token:
+        return value
+    if isinstance(value, str):
+        return value.replace(token, "[credential redacted]")
+    if isinstance(value, list):
+        return [_redact(item, token) for item in value]
+    if isinstance(value, dict):
+        return {_redact(key, token): _redact(item, token) for key, item in value.items()}
+    return value
+
+
 def _request(client, method, path, *, operation_id=None, timeout=None, **kwargs):
     headers = {"X-Kanava-Client": "agent-cli"}
     if operation_id:
@@ -107,6 +127,14 @@ def _request(client, method, path, *, operation_id=None, timeout=None, **kwargs)
     if timeout is not None:
         kwargs["timeout"] = timeout
     response = client.request(method, path, headers=headers, **kwargs)
+    if response.is_redirect:
+        raise AgentError("API_REDIRECT_REFUSED", "Kanava returned a redirect. Configure the final exact origin explicitly; no redirect was followed.",
+                         http_status=response.status_code)
+    if response.status_code == 401:
+        raise AgentError("AUTHENTICATION_REQUIRED", "Kanava requires a valid credential. The selected grant may be revoked, expired or disabled; check connection-status or reconfigure it explicitly.",
+                         http_status=401)
+    authorization = client.headers.get("Authorization", "")
+    token = authorization.removeprefix("Bearer ") if authorization.startswith("Bearer ") else ""
     try:
         value = response.json()
     except ValueError as exc:
@@ -114,10 +142,17 @@ def _request(client, method, path, *, operation_id=None, timeout=None, **kwargs)
                          http_status=response.status_code) from exc
     if not response.is_success:
         if isinstance(value, dict):
-            raise AgentError(value.get("code", "API_ERROR"), value.get("message", "Kanava rejected the operation."),
-                             http_status=response.status_code, diagnostics=value.get("diagnostics", []))
+            safe = _redact(value, token)
+            code = safe.get("code", "API_ERROR")
+            if not isinstance(code, str) or not re.fullmatch(r"[A-Z][A-Z0-9_]{0,79}", code):
+                code = "API_ERROR"
+            message = safe.get("message")
+            raise AgentError(code, message if isinstance(message, str) else "Kanava rejected the operation.",
+                             http_status=response.status_code, diagnostics=safe.get("diagnostics", []))
         raise AgentError("API_ERROR", "Kanava rejected the operation.", http_status=response.status_code)
-    return value
+    # Identity metadata is validated before it can be stored or displayed; a
+    # credential echo there must fail validation instead of becoming a label.
+    return value if path == "/auth/session" else _redact(value, token)
 
 
 def _load_policy(args):
@@ -364,64 +399,74 @@ def _wait(client, args):
             "message": "The project is not ready for review within the requested wait."}}
 
 
+def _execute(client, args):
+    if args.command in agent_review.COMMANDS:
+        return agent_review.execute(client, args, _request, AgentError)
+    if args.command == "api-get":
+        return _request(client, "GET", args.path)
+    if args.command.startswith('completed-'):
+        action = args.command.removeprefix('completed-')
+        if action == 'export':
+            result = _request(client, 'GET', f'/api/completed-packages/{_id(args.package_id)}/export')
+            with args.output.open('x', encoding='utf-8') as output:
+                json.dump(result, output, ensure_ascii=False, sort_keys=True)
+            return {'output': str(args.output), 'content': 'original input package; native edits require backup'}
+        body = json.loads(args.input.read_text(encoding='utf-8'))
+        if action == 'import':
+            body = {'operation_id': args.operation_id, 'package': body}
+        return _request(client, 'POST', '/api/completed-packages/' + action, json=body, timeout=120)
+    if args.command == "translate":
+        return _translate(client, args)
+    if args.command == "start":
+        return _start(client, args)
+    if args.command == "status":
+        return _status(client, args.project_id)
+    if args.command == "control":
+        return _request(client, "POST", f"/api/jobs/{_id(args.job_id)}/control", json={"action": args.action})
+    if args.command == "passage":
+        return _passage(client, args)
+    if args.command == "alignments":
+        return _request(client, "GET", f"/api/editions/{_id(args.edition_id)}/segments/{args.segment_id}/alignment-proposals")
+    if args.command == "accept-proposals":
+        return _request(client, "POST", "/api/proposals/decide", operation_id=args.operation_id,
+                        json={"operation_id": args.operation_id, "proposal_ids": args.proposal_ids,
+                              "decision": "accept", "client_id": "agent-cli"})
+    if args.command == "accept-alignment":
+        return _request(client, "POST", f"/api/alignment-proposals/{_id(args.request_id)}/decide",
+                        operation_id=args.operation_id, json={"operation_id": args.operation_id,
+                              "decision": "accept", "client_id": "agent-cli"})
+    if args.command == "save-draft":
+        return _save_draft(client, args)
+    if args.command == "commit":
+        return _commit(client, args)
+    return _wait(client, args)
+
+
 def main(argv=None):
     try:
         args = _parser().parse_args(argv)
-        token_file = os.environ.get("KANAVA_TOKEN_FILE")
-        token = Path(token_file).read_text().strip() if token_file else os.environ.get("KANAVA_TOKEN", "")
-        headers = {"Authorization": "Bearer " + token} if token else {}
-        with httpx.Client(base_url=args.base_url.rstrip("/"), timeout=30, headers=headers) as client:
-            if args.command in agent_review.COMMANDS:
-                result = agent_review.execute(client, args, _request, AgentError)
-            elif args.command.startswith('completed-'):
-                action = args.command.removeprefix('completed-')
-                if action == 'export':
-                    result = _request(client, 'GET', f'/api/completed-packages/{_id(args.package_id)}/export')
-                    with args.output.open('x', encoding='utf-8') as output:
-                        json.dump(result, output, ensure_ascii=False, sort_keys=True)
-                    result = {'output': str(args.output), 'content': 'original input package; native edits require backup'}
-                else:
-                    body = json.loads(args.input.read_text(encoding='utf-8'))
-                    if action == 'import':
-                        body = {'operation_id': args.operation_id, 'package': body}
-                    result = _request(client, 'POST', '/api/completed-packages/' + action, json=body, timeout=120)
-            elif args.command == "translate":
-                result = _translate(client, args)
-            elif args.command == "start":
-                result = _start(client, args)
-            elif args.command == "status":
-                result = _status(client, args.project_id)
-            elif args.command == "control":
-                result = _request(client, "POST", f"/api/jobs/{_id(args.job_id)}/control", json={"action": args.action})
-            elif args.command == "passage":
-                result = _passage(client, args)
-            elif args.command == "alignments":
-                result = _request(client, "GET", f"/api/editions/{_id(args.edition_id)}/segments/{args.segment_id}/alignment-proposals")
-            elif args.command == "accept-proposals":
-                result = _request(client, "POST", "/api/proposals/decide", operation_id=args.operation_id,
-                                  json={"operation_id": args.operation_id, "proposal_ids": args.proposal_ids,
-                                        "decision": "accept", "client_id": "agent-cli"})
-            elif args.command == "accept-alignment":
-                result = _request(client, "POST", f"/api/alignment-proposals/{_id(args.request_id)}/decide",
-                                  operation_id=args.operation_id, json={"operation_id": args.operation_id,
-                                        "decision": "accept", "client_id": "agent-cli"})
-            elif args.command == "save-draft":
-                result = _save_draft(client, args)
-            elif args.command == "commit":
-                result = _commit(client, args)
-            else:
-                result = _wait(client, args)
+        if args.command == "api-get":
+            agent_connections.api_path(args.path)  # Validate before opening any credential.
+        if args.command in agent_connections.COMMANDS:
+            result = agent_connections.execute(args, _request)
+        else:
+            connection = agent_connections.resolve(args)
+            with httpx.Client(base_url=connection.base_url, timeout=30,
+                              headers=connection.headers(), follow_redirects=False) as client:
+                if connection.profile:
+                    agent_connections.verify(client, connection, _request)
+                result = _execute(client, args)
         print(json.dumps(result, ensure_ascii=False))
         return int(isinstance(result, dict) and (result.get("state") in {"blocked", "revision_required"}
                    or result.get("timed_out", False) or result.get("job_state") in {"blocked", "failed", "cancelled"}))
-    except AgentError as exc:
+    except (AgentError, agent_connections.ConnectionError) as exc:
         error = exc.payload
-    except (OSError, UnicodeError) as exc:
-        error = {"code": "FILE_ERROR", "message": str(exc)}
-    except (httpx.RequestError, httpx.InvalidURL) as exc:
-        error = {"code": "API_UNAVAILABLE", "message": str(exc)}
-    except (KeyError, TypeError, ValueError) as exc:
-        error = {"code": "API_RESPONSE_INVALID", "message": str(exc)}
+    except (OSError, UnicodeError):
+        error = {"code": "FILE_ERROR", "message": "A local file operation failed. Check the selected file's existence and permissions."}
+    except (httpx.RequestError, httpx.InvalidURL):
+        error = {"code": "API_UNAVAILABLE", "message": "Kanava could not be reached at the selected origin. Check connection-status and the server's availability."}
+    except (KeyError, TypeError, ValueError):
+        error = {"code": "API_RESPONSE_INVALID", "message": "Kanava returned an invalid response or the supplied JSON has an invalid shape."}
     except KeyboardInterrupt:
         error = {"code": "INTERRUPTED", "message": "Client interrupted; server processing continues independently."}
     print(json.dumps({"error": error}, ensure_ascii=False))
