@@ -137,6 +137,8 @@ class Services:
         self.note_threads = NoteThreads(self)
         self.note_tasks = NoteTasks(self)
         self.annotations.on_saved = self.note_tasks.changed
+        from .external_reviews import ExternalReviews
+        self.external_reviews = ExternalReviews(self)
 
 
 def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=None, enable_workers=True) -> FastAPI:
@@ -160,6 +162,8 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     w, r = services.workspace, services.workspace.repo
     from .completed_packages import routes as completed_routes
     completed_routes(app, services)
+    from .external_review_api import routes as external_review_routes
+    external_review_routes(app, services)
     hosts = set(allowed_hosts or ["127.0.0.1", "localhost", "::1"])
     origins = set(allowed_origins or ["http://127.0.0.1:8743", "http://localhost:8743", "http://127.0.0.1:4173", "http://localhost:4173"])
 

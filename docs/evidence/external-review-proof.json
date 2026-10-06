@@ -1,0 +1,551 @@
+{
+  "schema_version": 1,
+  "proof": "tashi_external_review_software_delivery",
+  "status": "passed",
+  "scope": "isolated temporary libraries; actual pinned Tashi input; API and agent adapter exercised in process",
+  "limitations": [
+    "No substantive Tibetan reading or translation accuracy is asserted.",
+    "No four-part review, correction, independent verification or human approval was submitted.",
+    "Artifact and image bytes were received and hash checked; consultation or image interpretation is not asserted.",
+    "No production library, deployed server or network service was used."
+  ],
+  "stage": "complete",
+  "input": {
+    "filename": "Tashi-Kanava-66308728.json",
+    "file_sha256": "2da6e5810394340e3e1dac5aca790b5555ca0e208455e8ee17e6cc2f32810099",
+    "bytes": 14995082,
+    "adapter": "tashi-v1",
+    "source_revision": "663087289424f144d8966e5362635c72ed30c80c",
+    "segments": 117,
+    "source_map_sha256": "53768527c92ca7014ab1c26ccf5b19272f449b8d19e2725b4588492d17c3281b",
+    "fixed_source_sha256": "d0e5862072b7cfa762deda6a75a65f2332f8fd123d5b90b80f15e092ae4e2c5f"
+  },
+  "execution": {
+    "script_sha256": "5bbcb90bb25da71859a4c7ff245d83a104df9bdd900e9182811f254ebc725c7b",
+    "process_id": 37934,
+    "python_version": "3.12.12",
+    "executable": "/Users/mikkokotila/dev/kanava-tashi-review/.venv/bin/python",
+    "started_at": "2026-10-06T06:47:57+00:00",
+    "model": null,
+    "human_review_performed": false
+  },
+  "inventory": {
+    "expected": 117,
+    "all_bound_to_original_drafts": true,
+    "accepted_revisions": 0,
+    "status_pages": 3,
+    "counts": {
+      "expected": 117,
+      "reviewed": 0,
+      "unreviewed": 117,
+      "changed": 0,
+      "independently_verified": 0,
+      "uncertain": 0,
+      "source_limited": 0,
+      "supported_ambiguity": 0,
+      "needs_investigation": 0,
+      "correction_pending": 0,
+      "stale": 0,
+      "disagreements": 0,
+      "human_ready": 0,
+      "verification_uncertain": 0,
+      "verification_source_limited": 0
+    },
+    "inventory_ref": "577d0bd0767039057bf1b489b921ff919903f984acf521397b1c278fe3fc7a88",
+    "source_hash_inventory_sha256": "afdb02d97f7920cc4324da0ed5efd448861f771317809bad957fb50db34a6310",
+    "draft_hash_inventory_sha256": "17a3038fbff6a4a2caabd92ba481275de7b2c80f912bc84be003a7f00d7eb693",
+    "native_baseline_sha256": "9324122325452871c566f603febede0057c7f81276a3c7253c42c60b8ed120e7"
+  },
+  "terminology": {
+    "pages": 3,
+    "segments": 117,
+    "selection": "frozen_current_working_edition",
+    "input_kinds": {
+      "draft": 117,
+      "accepted_revision": 0,
+      "untranslated": 0
+    },
+    "alignment_incomplete": 117,
+    "alignment_aware_qc_complete": false,
+    "lexical_verdicts_asserted": 0,
+    "not_checked": [
+      "alignment-aware lexical meaning",
+      "unlisted-word consistency",
+      "ranking calibration"
+    ]
+  },
+  "run": {
+    "run_id": "review_run_2b6b881901b34c5aa105ea45fbaf261e",
+    "session_id": "review_session_c92ccf30cbc17699b1db7944a0a10faf",
+    "reviewer_id": "software-delivery-probe-pid-37934",
+    "edit_authority": "review_only",
+    "identity_assurance": "external_session_declared",
+    "model": null
+  },
+  "samples": [
+    {
+      "segment_id": 1,
+      "external_pair_id": "BMD-000001",
+      "source_kind": "text",
+      "formatting": "h1",
+      "source_sha256": "59f5e16b00431423f4cff89f03eb2a0ef3bd5e014ab184bafaeb38b164208774",
+      "draft_sha256": "5718e6cec50b488cc7f24a8a16e844dc06cf9a1728372c225286ed0cdb6575a9",
+      "context_id": "review_context_0230527f6c144a328de31ebc93523ef9",
+      "context_ref": "cbb576e4b6b793ffa1e7a700b26afcc51ce6a157c2d761d64203114c27b247c4",
+      "initial_analysis": "Software delivery probe only; no substantive Tibetan reading performed.",
+      "source_delivery": {
+        "pages": 6,
+        "parts_delivered": 295,
+        "parts_expected": 295,
+        "evidence_items": 295,
+        "counts_by_kind": {
+          "context_scope": 1,
+          "governing_glossary": 283,
+          "note_asset": 4,
+          "source_facts": 1,
+          "source_image": 2,
+          "source_locator": 2,
+          "source_segment": 2
+        },
+        "largest_page_bytes": 64310,
+        "complete_delivery": true,
+        "consultation_asserted": false
+      },
+      "reveal_delivery": {
+        "pages": 43,
+        "parts_delivered": 1208,
+        "parts_expected": 1208,
+        "evidence_items": 331,
+        "counts_by_kind": {
+          "alignment": 2,
+          "context_scope": 1,
+          "current_target": 2,
+          "governing_glossary": 283,
+          "governing_policy": 1,
+          "imported_note_history": 3,
+          "imported_pair_mapping": 2,
+          "imported_project_evidence": 22,
+          "note_asset": 4,
+          "project_note": 3,
+          "retrieval_disclosure": 1,
+          "source_facts": 1,
+          "source_image": 2,
+          "source_locator": 2,
+          "source_segment": 2
+        },
+        "largest_page_bytes": 130987,
+        "complete_delivery": true,
+        "consultation_asserted": false
+      },
+      "secondary_attachment_checked": false,
+      "four_part_review_submitted": false,
+      "correction_applied": false
+    },
+    {
+      "segment_id": 2,
+      "external_pair_id": "BMD-000002",
+      "source_kind": "image",
+      "formatting": "body",
+      "source_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "draft_sha256": "5d68296b1861bd0dc0d2fac98921396d8ca6bee3900b5d262dcbe121dad369b3",
+      "context_id": "review_context_0da774ff37de46ba941b285b2e065880",
+      "context_ref": "9594d8d1cdcfbec35f78d8c5dc35a98076a943cb7c3e3a451ce8cfcb39416a2d",
+      "initial_analysis": "Software delivery probe only; no substantive Tibetan reading performed.",
+      "source_delivery": {
+        "pages": 7,
+        "parts_delivered": 302,
+        "parts_expected": 302,
+        "evidence_items": 302,
+        "counts_by_kind": {
+          "context_scope": 1,
+          "governing_glossary": 283,
+          "note_asset": 8,
+          "source_facts": 1,
+          "source_image": 3,
+          "source_locator": 3,
+          "source_segment": 3
+        },
+        "largest_page_bytes": 64310,
+        "complete_delivery": true,
+        "consultation_asserted": false
+      },
+      "reveal_delivery": {
+        "pages": 44,
+        "parts_delivered": 1220,
+        "parts_expected": 1220,
+        "evidence_items": 343,
+        "counts_by_kind": {
+          "alignment": 3,
+          "context_scope": 1,
+          "current_target": 3,
+          "governing_glossary": 283,
+          "governing_policy": 1,
+          "imported_note_history": 4,
+          "imported_pair_mapping": 3,
+          "imported_project_evidence": 22,
+          "note_asset": 8,
+          "project_note": 4,
+          "retrieval_disclosure": 1,
+          "source_facts": 1,
+          "source_image": 3,
+          "source_locator": 3,
+          "source_segment": 3
+        },
+        "largest_page_bytes": 130987,
+        "complete_delivery": true,
+        "consultation_asserted": false
+      },
+      "secondary_attachment_checked": false,
+      "four_part_review_submitted": false,
+      "correction_applied": false
+    },
+    {
+      "segment_id": 4,
+      "external_pair_id": "BMD-000004",
+      "source_kind": "text",
+      "formatting": "h1",
+      "source_sha256": "9d836f9f5857eef316bdca660c1854c427c721ffc81f493e5a91e8138a7750f6",
+      "draft_sha256": "398281bdc73a130c272636cb51c8468c60b6d268286cd4338de50df47303c106",
+      "context_id": "review_context_04be2442a0e5442fa6e64e0a1a53014a",
+      "context_ref": "3e7f1eece8207ff4998701f23409a046867270cad13ea5c2dcaf24770be51133",
+      "initial_analysis": "Software delivery probe only; no substantive Tibetan reading performed.",
+      "source_delivery": {
+        "pages": 6,
+        "parts_delivered": 300,
+        "parts_expected": 300,
+        "evidence_items": 300,
+        "counts_by_kind": {
+          "context_scope": 1,
+          "governing_glossary": 283,
+          "note_asset": 6,
+          "source_facts": 1,
+          "source_image": 3,
+          "source_locator": 3,
+          "source_segment": 3
+        },
+        "largest_page_bytes": 64310,
+        "complete_delivery": true,
+        "consultation_asserted": false
+      },
+      "reveal_delivery": {
+        "pages": 44,
+        "parts_delivered": 1214,
+        "parts_expected": 1214,
+        "evidence_items": 337,
+        "counts_by_kind": {
+          "alignment": 3,
+          "context_scope": 1,
+          "current_target": 3,
+          "governing_glossary": 283,
+          "governing_policy": 1,
+          "imported_note_history": 2,
+          "imported_pair_mapping": 3,
+          "imported_project_evidence": 22,
+          "note_asset": 6,
+          "project_note": 2,
+          "retrieval_disclosure": 1,
+          "source_facts": 1,
+          "source_image": 3,
+          "source_locator": 3,
+          "source_segment": 3
+        },
+        "largest_page_bytes": 130987,
+        "complete_delivery": true,
+        "consultation_asserted": false
+      },
+      "secondary_attachment_checked": true,
+      "four_part_review_submitted": false,
+      "correction_applied": false
+    },
+    {
+      "segment_id": 112,
+      "external_pair_id": "BMD-000112",
+      "source_kind": "text",
+      "formatting": "body",
+      "source_sha256": "d99a881c10bc7357fe4d86b8a6c54c7676895cabdba8f597555c80c77a6ba685",
+      "draft_sha256": "668508e3878a68d22075c3eae0b5c743d2daca228b68e54c92af5eaa1e05cfbf",
+      "context_id": "review_context_355ad241478d4148bd22853c0d34b611",
+      "context_ref": "f7004129d6709521ca74ee0b476e0badd639f654680a7ffa3dcad73e1fb64eb4",
+      "initial_analysis": "Software delivery probe only; no substantive Tibetan reading performed.",
+      "source_delivery": {
+        "pages": 7,
+        "parts_delivered": 306,
+        "parts_expected": 306,
+        "evidence_items": 306,
+        "counts_by_kind": {
+          "context_scope": 1,
+          "governing_glossary": 283,
+          "note_asset": 11,
+          "source_facts": 1,
+          "source_image": 4,
+          "source_locator": 3,
+          "source_segment": 3
+        },
+        "largest_page_bytes": 64310,
+        "complete_delivery": true,
+        "consultation_asserted": false
+      },
+      "reveal_delivery": {
+        "pages": 44,
+        "parts_delivered": 1230,
+        "parts_expected": 1230,
+        "evidence_items": 347,
+        "counts_by_kind": {
+          "alignment": 3,
+          "context_scope": 1,
+          "current_target": 3,
+          "governing_glossary": 283,
+          "governing_policy": 1,
+          "imported_note_history": 4,
+          "imported_pair_mapping": 3,
+          "imported_project_evidence": 22,
+          "note_asset": 11,
+          "project_note": 4,
+          "retrieval_disclosure": 1,
+          "source_facts": 1,
+          "source_image": 4,
+          "source_locator": 3,
+          "source_segment": 3
+        },
+        "largest_page_bytes": 130987,
+        "complete_delivery": true,
+        "consultation_asserted": false
+      },
+      "secondary_attachment_checked": false,
+      "four_part_review_submitted": false,
+      "correction_applied": false
+    },
+    {
+      "segment_id": 117,
+      "external_pair_id": "BMD-000117",
+      "source_kind": "text",
+      "formatting": "body",
+      "source_sha256": "17e7bd1d4d482dab3207ca1fed1f97e6c4b7c6504483a3b7556490c8ba573f6a",
+      "draft_sha256": "ece6ef2cdf62631be0df05d2ac301f657bf331386d129a082d6b280b92d1bbf9",
+      "context_id": "review_context_13ff1de57eb0408190009cdf1d772b97",
+      "context_ref": "3448c1693299cf76e83a6098d656408d483161b83ffec601947813bbdfc365c4",
+      "initial_analysis": "Software delivery probe only; no substantive Tibetan reading performed.",
+      "source_delivery": {
+        "pages": 7,
+        "parts_delivered": 305,
+        "parts_expected": 305,
+        "evidence_items": 305,
+        "counts_by_kind": {
+          "context_scope": 1,
+          "governing_glossary": 283,
+          "note_asset": 14,
+          "source_facts": 1,
+          "source_image": 2,
+          "source_locator": 2,
+          "source_segment": 2
+        },
+        "largest_page_bytes": 64310,
+        "complete_delivery": true,
+        "consultation_asserted": false
+      },
+      "reveal_delivery": {
+        "pages": 44,
+        "parts_delivered": 1239,
+        "parts_expected": 1239,
+        "evidence_items": 341,
+        "counts_by_kind": {
+          "alignment": 2,
+          "context_scope": 1,
+          "current_target": 2,
+          "governing_glossary": 283,
+          "governing_policy": 1,
+          "imported_note_history": 3,
+          "imported_pair_mapping": 2,
+          "imported_project_evidence": 22,
+          "note_asset": 14,
+          "project_note": 3,
+          "retrieval_disclosure": 1,
+          "source_facts": 1,
+          "source_image": 2,
+          "source_locator": 2,
+          "source_segment": 2
+        },
+        "largest_page_bytes": 130987,
+        "complete_delivery": true,
+        "consultation_asserted": false
+      },
+      "secondary_attachment_checked": false,
+      "four_part_review_submitted": false,
+      "correction_applied": false
+    }
+  ],
+  "delivery": {
+    "sample_bound": 5,
+    "sample_count": 5,
+    "unique_artifact_pins_verified": 429,
+    "image_payloads": [
+      {
+        "sha256": "e32e9175380db63bc4dc4384c7a95d110f52f2d5ce8a5acbfeb284b5e5e53a33",
+        "byte_count": 13652,
+        "media_type": "image/png",
+        "bytes_received_and_hash_checked": true,
+        "image_interpreted": false
+      },
+      {
+        "sha256": "8bda50e8bf4e61b19aa251b9cb6f436c362d2fadaa944c2a9543004ca317f6e0",
+        "byte_count": 45616,
+        "media_type": "image/png",
+        "bytes_received_and_hash_checked": true,
+        "image_interpreted": false
+      },
+      {
+        "sha256": "fb8765c70e3be0b44f6cd2620020eecf9ebb03d13174e2087832801424061db0",
+        "byte_count": 46644,
+        "media_type": "image/png",
+        "bytes_received_and_hash_checked": true,
+        "image_interpreted": false
+      },
+      {
+        "sha256": "7bda227cc0c9ac06998b3f4f67ee35a9fe94f2807ef8793a782e2f2ae55ea17d",
+        "byte_count": 68996,
+        "media_type": "image/png",
+        "bytes_received_and_hash_checked": true,
+        "image_interpreted": false
+      },
+      {
+        "sha256": "0b5a6084c4308ed945fb2954995820b042ed1f03a6eddb13bbbc90c6572639bf",
+        "byte_count": 63910,
+        "media_type": "image/png",
+        "bytes_received_and_hash_checked": true,
+        "image_interpreted": false
+      },
+      {
+        "sha256": "84999a90e418b0fb514d385c62d4ff74b7fe409c02f46854186c6f1ce9f7940f",
+        "byte_count": 65367,
+        "media_type": "image/png",
+        "bytes_received_and_hash_checked": true,
+        "image_interpreted": false
+      },
+      {
+        "sha256": "7e49df1435a9bee8e53d012b43ca9c7f2d354aaa772c62076b5e7bfa7b027c85",
+        "byte_count": 22612,
+        "media_type": "image/png",
+        "bytes_received_and_hash_checked": true,
+        "image_interpreted": false
+      },
+      {
+        "sha256": "d0b7b84ff003c0ad7f180a813797e403861a6ee5ce928c71d797f23bd2674c15",
+        "byte_count": 63263,
+        "media_type": "image/png",
+        "bytes_received_and_hash_checked": true,
+        "image_interpreted": false
+      },
+      {
+        "sha256": "e025157ce3e7ff67124bf225625f5ea8ca4550462853893044e1e309ea889819",
+        "byte_count": 70354,
+        "media_type": "image/png",
+        "bytes_received_and_hash_checked": true,
+        "image_interpreted": false
+      },
+      {
+        "sha256": "59fd495545867aae34ff9bf6dfe0245973ef09b938abd5816cd059360ff53ddb",
+        "byte_count": 65425,
+        "media_type": "image/png",
+        "bytes_received_and_hash_checked": true,
+        "image_interpreted": false
+      },
+      {
+        "sha256": "4918761a74ccf9d1199e386b4303ba3243cc9e8e466a7c9594e601d230543f68",
+        "byte_count": 67027,
+        "media_type": "image/png",
+        "bytes_received_and_hash_checked": true,
+        "image_interpreted": false
+      },
+      {
+        "sha256": "55282d03f948f616ce81e45109c429a773d950eef0b70df907674277e57076dc",
+        "byte_count": 66752,
+        "media_type": "image/png",
+        "bytes_received_and_hash_checked": true,
+        "image_interpreted": false
+      }
+    ],
+    "image_bytes_received": 659618,
+    "source_or_image_interpretation_asserted": false
+  },
+  "restart": {
+    "receipts_verified": 264,
+    "mutations_replayed": 22,
+    "baseline_unchanged": true,
+    "counts_unchanged": true
+  },
+  "final_counts": {
+    "expected": 117,
+    "reviewed": 0,
+    "unreviewed": 117,
+    "changed": 0,
+    "independently_verified": 0,
+    "uncertain": 0,
+    "source_limited": 0,
+    "supported_ambiguity": 0,
+    "needs_investigation": 0,
+    "correction_pending": 0,
+    "stale": 0,
+    "disagreements": 0,
+    "human_ready": 0,
+    "verification_uncertain": 0,
+    "verification_source_limited": 0
+  },
+  "restore": {
+    "receipts_verified": 264,
+    "mutations_replayed": 22,
+    "mode": "native individual-file export and new empty-library restore",
+    "status_pages": 3,
+    "exported_files": 6072,
+    "exported_counts": {
+      "artifacts": 2276,
+      "records": 483,
+      "entities": 92,
+      "events": 351,
+      "drafts": 117,
+      "revisions": 0,
+      "segments": 117,
+      "settings": 3
+    },
+    "restored_counts": {
+      "artifacts": 2276,
+      "records": 483,
+      "entities": 92,
+      "events": 351,
+      "drafts": 117,
+      "revisions": 0,
+      "segments": 117,
+      "settings": 3
+    },
+    "sample_contexts_retained": 5,
+    "image_payloads_rechecked": 12,
+    "baseline_unchanged": true
+  },
+  "native_counts": {
+    "drafts": 117,
+    "heads": 0,
+    "ready": 0,
+    "revisions": 0,
+    "jobs": 0,
+    "proposal_state": 0,
+    "segment_review": 0,
+    "execution": 0,
+    "external_review_verification": 0,
+    "external_review_reading": 5,
+    "review_run": 1,
+    "external_review_context": 5
+  },
+  "adapter_calls": {
+    "exact_receipt_replay": 44,
+    "review-context": 5,
+    "review-page": 252,
+    "review-reading": 5,
+    "review-session": 1,
+    "review-start": 1,
+    "review-status": 9,
+    "review-terminology": 3
+  },
+  "source_and_english_unchanged": true,
+  "original_package_unchanged": true,
+  "temporary_libraries_removed": true,
+  "completed_at": "2026-10-06T06:48:30+00:00"
+}

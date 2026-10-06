@@ -1,0 +1,34 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "operation_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Operation Id",
+      "type": "string"
+    },
+    "initial_analysis": {
+      "maxLength": 24000,
+      "minLength": 1,
+      "title": "Initial Analysis",
+      "type": "string"
+    },
+    "prior_exposure": {
+      "enum": [
+        "none_declared",
+        "current_translation",
+        "prior_conclusions",
+        "both"
+      ],
+      "title": "Prior Exposure",
+      "type": "string"
+    }
+  },
+  "required": [
+    "operation_id",
+    "initial_analysis",
+    "prior_exposure"
+  ],
+  "title": "ReviewInitialReading",
+  "type": "object"
+}

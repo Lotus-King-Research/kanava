@@ -191,29 +191,117 @@ class Annotations:
         return anchor_ref, text
 
     def review_notes(self, db, pair, *, cache=None):
-        """Retain editorial notes applicable to this exact accepted pair and its source."""
+        """Retain the same current note evidence used by research and external review.
+
+        The historical name is kept for native review callers. A stale anchor is
+        disclosed evidence, not a reason to silently omit the note's current state.
+        """
+        return self.evidence_notes(db, pair, cache=cache)
+
+    def evidence_notes(self, db, pair, *, cache=None):
+        """Select current notes in the exact source/edition scope, in stable ID order.
+
+        Whole-project notes and secondary attachments apply. Replies inherit their
+        thread's attachments; their own body and the current thread disposition are
+        retained separately. Only current entity revisions are selected; immutable
+        annotation references keep the original statement and anchor auditable.
+        """
         pair = pair if isinstance(pair, dict) else pair.model_dump()
         cache = {} if cache is None else cache
-        scope = (pair['project_id'], pair['text_version_id'], pair['translation_edition_id'])
+        scope = ('evidence-notes-v1', pair['project_id'], pair['text_version_id'], pair['translation_edition_id'])
         if scope not in cache:
-            rows = db.execute("""SELECT record_id FROM entities WHERE project_id=? AND kind='annotation'
-                AND json_extract(data,'$.type')='editorial'
+            rows = db.execute("""SELECT record_id,version FROM entities WHERE project_id=? AND kind='annotation'
+                AND json_extract(data,'$.type') IN ('editorial','research','pedurma')
                 AND (json_extract(data,'$.text_version_id') IS NULL OR json_extract(data,'$.text_version_id')=?)
                 AND (json_extract(data,'$.translation_edition_id') IS NULL OR json_extract(data,'$.translation_edition_id')=?)
-                ORDER BY id""", scope)
+                ORDER BY id""", scope[1:])
             cache[scope] = []
             for row in rows:
                 ref = self.r.reference(db, row['record_id'])
-                cache[scope].append({**self.r.document(db, ref), 'annotation_ref': ref})
+                cache[scope].append({**self.r.document(db, ref), 'annotation_ref': ref,
+                                     'entity_version': row['version']})
+        by_id = {note['annotation_id']: note for note in cache[scope]}
         values = []
         for note in cache[scope]:
-            if note['segment_id'] not in {None, pair['segment_id']} and pair['segment_id'] not in note.get('additional_segments', []):
+            chain, seen = [note], {note['annotation_id']}
+            parent = note.get('parent_annotation_id')
+            while parent in by_id and parent not in seen:
+                chain.append(by_id[parent])
+                seen.add(parent)
+                parent = by_id[parent].get('parent_annotation_id')
+            attachments = [item for item in chain if item.get('segment_id') in {None, pair['segment_id']}
+                           or pair['segment_id'] in item.get('additional_segments', [])]
+            if not attachments:
                 continue
-            if note['segment_id'] is not None:
-                expected = pair['source_sha256'] if note['anchor_side'] == 'source' else digest(pair['target_text'])
-                if pair['segment_id'] == note['segment_id'] and expected != note['anchor_text_sha256']:
-                    continue
-            values.append(note)
+            attachment = attachments[0]
+            primary = note.get('segment_id')
+            reasons = []
+            current_anchor = None
+            anchor_ref = note.get('anchor_ref')
+            if primary is not None:
+                if not anchor_ref:
+                    reasons.append('anchor_reference_unavailable')
+                elif not db.execute('SELECT 1 FROM artifacts WHERE hash=?', (anchor_ref,)).fetchone():
+                    reasons.append('anchor_artifact_unavailable')
+                if note.get('anchor_side', 'source') == 'source':
+                    if primary == pair['segment_id']:
+                        expected = pair.get('source_sha256')
+                        if expected is None:
+                            expected = self.w.segment(db, pair['text_version_id'], primary).source_sha256
+                    else:
+                        row = db.execute('SELECT source_text FROM segments WHERE text_version_id=? AND segment_id=?',
+                                         (pair['text_version_id'], primary)).fetchone()
+                        expected = digest(row[0]) if row else None
+                    if expected is None:
+                        reasons.append('primary_source_attachment_unavailable')
+                    elif expected != note.get('anchor_text_sha256'):
+                        reasons.append('source_text_changed')
+                    current_anchor = {'side': 'source', 'segment_id': primary,
+                                      'text_version_id': pair['text_version_id'], 'text_sha256': expected}
+                else:
+                    if primary == pair['segment_id']:
+                        target = pair.get('target_text', pair.get('text', ''))
+                        target_sequence = pair.get('draft_sequence', pair.get('sequence', 0))
+                        target_revision = pair.get('revision', 0)
+                    else:
+                        # Legacy/imported records may retain a target attachment
+                        # secondarily. Its anchor still belongs to the primary
+                        # passage, never to the passage used to discover this note.
+                        edition_id = note.get('translation_edition_id') or pair['translation_edition_id']
+                        draft = self.w.draft(db, edition_id, primary)
+                        head = self.w.head(db, edition_id, primary)
+                        target = draft['text'] if draft else head['target_text'] if head else ''
+                        target_sequence = draft['sequence'] if draft else 0
+                        target_revision = head['revision'] if head else 0
+                        if draft is None and head is None:
+                            reasons.append('primary_target_attachment_unavailable')
+                    if digest(target) != note.get('anchor_text_sha256'):
+                        reasons.append('target_text_changed')
+                    captured_sequence = note.get('draft_sequence')
+                    if captured_sequence is not None and captured_sequence != target_sequence:
+                        reasons.append('draft_sequence_changed')
+                    if captured_sequence is None and note.get('revision') is not None and note['revision'] != target_revision:
+                        reasons.append('target_revision_changed')
+                    current_anchor = {'side': 'target', 'segment_id': primary,
+                                      'translation_edition_id': note.get('translation_edition_id') or pair['translation_edition_id'],
+                                      'text_sha256': digest(target), 'draft_sequence': target_sequence,
+                                      'revision': target_revision}
+            root = chain[-1]
+            values.append({**note,
+                'anchor_status': 'unresolved' if reasons else 'attached' if primary is not None else 'project',
+                'anchor_stale_reasons': reasons,
+                'anchor_current': current_anchor,
+                'attachment': 'project' if attachment.get('segment_id') is None else
+                              'primary' if attachment['segment_id'] == pair['segment_id'] else 'secondary',
+                'attachment_annotation_id': attachment['annotation_id'],
+                'is_current_revision': True,
+                'thread_annotation_id': root['annotation_id'],
+                'thread_ref': root['annotation_ref'],
+                'disposition': {'state': note.get('state', 'open'), 'thread_state': root.get('state', 'open'),
+                                'imported_disposition': note.get('imported_disposition'),
+                                'imported_disposition_is_historical': bool(note.get('imported_disposition')),
+                                'authorizes_translation_change': False},
+            })
         return values
 
     def list(self, project_id: str, edition_id: str | None = None, segment_id: int | None = None):

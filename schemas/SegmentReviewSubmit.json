@@ -1,0 +1,222 @@
+{
+  "$defs": {
+    "ReviewExactEdit": {
+      "additionalProperties": false,
+      "properties": {
+        "start": {
+          "minimum": 0,
+          "title": "Start",
+          "type": "integer"
+        },
+        "end": {
+          "minimum": 0,
+          "title": "End",
+          "type": "integer"
+        },
+        "old_text": {
+          "title": "Old Text",
+          "type": "string"
+        },
+        "new_text": {
+          "title": "New Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "start",
+        "end",
+        "old_text",
+        "new_text"
+      ],
+      "title": "ReviewExactEdit",
+      "type": "object"
+    },
+    "ReviewSharedAnalysis": {
+      "additionalProperties": false,
+      "properties": {
+        "analysis_id": {
+          "maxLength": 160,
+          "minLength": 1,
+          "title": "Analysis Id",
+          "type": "string"
+        },
+        "segment_ids": {
+          "items": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "maxItems": 100,
+          "minItems": 2,
+          "title": "Segment Ids",
+          "type": "array"
+        },
+        "analysis": {
+          "maxLength": 24000,
+          "minLength": 1,
+          "title": "Analysis",
+          "type": "string"
+        }
+      },
+      "required": [
+        "analysis_id",
+        "segment_ids",
+        "analysis"
+      ],
+      "title": "ReviewSharedAnalysis",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "question": {
+      "maxLength": 24000,
+      "minLength": 1,
+      "title": "Question",
+      "type": "string"
+    },
+    "alternatives": {
+      "maxLength": 24000,
+      "minLength": 1,
+      "title": "Alternatives",
+      "type": "string"
+    },
+    "evidence": {
+      "maxLength": 24000,
+      "minLength": 1,
+      "title": "Evidence",
+      "type": "string"
+    },
+    "decision": {
+      "maxLength": 24000,
+      "minLength": 1,
+      "title": "Decision",
+      "type": "string"
+    },
+    "operation_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Operation Id",
+      "type": "string"
+    },
+    "context_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Context Id",
+      "type": "string"
+    },
+    "expected_version": {
+      "minimum": 0,
+      "title": "Expected Version",
+      "type": "integer"
+    },
+    "outcome": {
+      "enum": [
+        "keep",
+        "correct",
+        "supported_ambiguity",
+        "needs_investigation",
+        "source_limited"
+      ],
+      "title": "Outcome",
+      "type": "string"
+    },
+    "severity": {
+      "enum": [
+        "none",
+        "minor",
+        "material",
+        "critical"
+      ],
+      "title": "Severity",
+      "type": "string"
+    },
+    "confidence": {
+      "maximum": 1,
+      "minimum": 0,
+      "title": "Confidence",
+      "type": "number"
+    },
+    "cited_reference_ids": {
+      "items": {
+        "maxLength": 160,
+        "minLength": 1,
+        "type": "string"
+      },
+      "maxItems": 2000,
+      "minItems": 1,
+      "title": "Cited Reference Ids",
+      "type": "array"
+    },
+    "exact_edit": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ReviewExactEdit"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "shared_analysis": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ReviewSharedAnalysis"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "shared_analysis_ids": {
+      "items": {
+        "maxLength": 160,
+        "minLength": 1,
+        "type": "string"
+      },
+      "maxItems": 100,
+      "title": "Shared Analysis Ids",
+      "type": "array"
+    },
+    "adjudication_reason": {
+      "anyOf": [
+        {
+          "maxLength": 24000,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Adjudication Reason"
+    },
+    "resolves_verification_ids": {
+      "items": {
+        "maxLength": 160,
+        "minLength": 1,
+        "type": "string"
+      },
+      "maxItems": 100,
+      "title": "Resolves Verification Ids",
+      "type": "array"
+    }
+  },
+  "required": [
+    "question",
+    "alternatives",
+    "evidence",
+    "decision",
+    "operation_id",
+    "context_id",
+    "expected_version",
+    "outcome",
+    "severity",
+    "confidence",
+    "cited_reference_ids"
+  ],
+  "title": "SegmentReviewSubmit",
+  "type": "object"
+}

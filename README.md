@@ -116,3 +116,5 @@ Completed-work migration: `kanava agent completed-inspect`, `completed-validate`
 `completed-import`, and `completed-export` operate through the native API. See the
 [bounded Blazing Lamp contract and supervisor runbook](docs/COMPLETED-PACKAGES.md)
 for exact input mapping, original-package export versus native backups, and remaining verification limits.
+
+External review of existing drafts: `kanava agent review-*` retains four-part decisions, exact evidence, authorized corrections and separate verification in the existing Review/Notes panes. See the [external review runbook](docs/EXTERNAL-REVIEW.md). Human Ready and publication guards are unchanged.

@@ -14,6 +14,7 @@
 @import './features/translation-versions.css';
 @import './features/inspector.css';
 @import './features/note-threads.css';
+@import './features/external-reviews.css';
 @import './features/completion.css';
 @import './features/glossary-pane.css';
 @import './features/glossary-table.css';
