@@ -13,6 +13,7 @@ from urllib.parse import quote
 import httpx
 from pydantic import ValidationError
 
+from . import agent_review
 from .contracts import DraftSave
 
 
@@ -41,6 +42,7 @@ def _parser():
     parser = Parser(prog="kanava agent", description="Operate Kanava through its local API; output is JSON.")
     parser.add_argument("--base-url", default="http://127.0.0.1:8743")
     commands = parser.add_subparsers(dest="command", required=True)
+    agent_review.register(commands)
     for action in ('inspect', 'validate', 'import', 'export'):
         command = commands.add_parser('completed-' + action,
             help='Completed-work package: ' + ('export retained ORIGINAL input (native edits/history use backup).' if action == 'export' else action + ' through the native API; no translation jobs.'))
@@ -369,7 +371,9 @@ def main(argv=None):
         token = Path(token_file).read_text().strip() if token_file else os.environ.get("KANAVA_TOKEN", "")
         headers = {"Authorization": "Bearer " + token} if token else {}
         with httpx.Client(base_url=args.base_url.rstrip("/"), timeout=30, headers=headers) as client:
-            if args.command.startswith('completed-'):
+            if args.command in agent_review.COMMANDS:
+                result = agent_review.execute(client, args, _request, AgentError)
+            elif args.command.startswith('completed-'):
                 action = args.command.removeprefix('completed-')
                 if action == 'export':
                     result = _request(client, 'GET', f'/api/completed-packages/{_id(args.package_id)}/export')

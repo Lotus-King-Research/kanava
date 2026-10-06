@@ -1,14 +1,17 @@
 import {api, button, el} from './client';
 import type {SegmentState} from './types';
+import {ExternalReviewPane} from './external_reviews';
 
 /** The findings Ready asks you to acknowledge, and the suggestions still waiting for a decision. */
 export const reviewFindings = (state: SegmentState) => (state.head?.translation_issues?.length ?? 0) + (state.validation_findings?.length ?? 0) + state.terminology_findings.length + state.reviews.reduce((count, review) => count + review.findings.length, 0);
 export const openSuggestions = (state: SegmentState) => state.proposals.filter(proposal => proposal.state === 'pending' || proposal.state === 'conflicted').length;
 
 export function reviewPane(editionId: string, segmentId: number, initial: SegmentState,
-  decide: (id: string, decision: 'accept' | 'decline') => Promise<void>, changed?: (state: SegmentState) => void) {
+  decide: (id: string, decision: 'accept' | 'decline') => Promise<void>, changed?: (state: SegmentState) => void,
+  navigate?: () => void | Promise<void>) {
   const root = el('section', 'pane-section review-findings'), status = el('p', 'muted'), content = el('div'), heading = el('div', 'pane-section-header');
   heading.append(el('h3', 'pane-section-label', 'Review & suggestions')); root.append(heading, status, content);
+  root.append(new ExternalReviewPane(editionId, segmentId, navigate).root);
   let signature = '', busy = false;
   const render = (state: SegmentState) => {
     const next = JSON.stringify([state.head?.revision, state.head?.translation_issues, state.validation_findings, state.reviews, state.proposals, state.terminology_findings]);

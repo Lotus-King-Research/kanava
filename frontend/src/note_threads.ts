@@ -6,12 +6,13 @@ import {PairDisclosure} from './surface_motion';
 import {ThreadComposer,flushThreadInput,type ComposeHost} from './thread_composer';
 import type {Note} from './editorial';
 import {renderNoteBody} from './note_body';
+import {ExternalReviewPane} from './external_reviews';
 
 interface Task {id:string;state:string;error:{code:string;message:string}|null;updated_at:string}
 export interface ThreadNote extends Note {reply_count:number;task:Task|null;activity?:string;created_at?:string;edition_name?:string;depth?:number;cursor?:number;
   translator_result?:{applied:boolean;stale:boolean;before:string;after:string;captured_before?:string;proposed_after?:string;draft_sequence:number|null;outcome:string}}
 interface Page {entries:ThreadNote[];total:number;next_before:number|null}
-export interface ThreadHost extends Omit<ComposeHost,'posted'> {allNotes:()=>Promise<void>;navigate:(note:Note)=>Promise<void>;advanced:(root:HTMLElement)=>Promise<void>}
+export interface ThreadHost extends Omit<ComposeHost,'posted'> {allNotes:()=>Promise<void>;navigate:(note:Note)=>Promise<void>;advanced:(root:HTMLElement)=>Promise<void>;currentPassage?:()=>void|Promise<void>}
 const author=(note:Note)=>note.actor==='completed-package-import'?`Imported evidence · ${note.imported_note_id ?? ''}`:note.actor==='translator-ai'?'Translator · AI':'Reviewer';
 const stateOf=(note:Note)=>note.state==='resolved'?'completed':note.state;
 const assignment=(note:Note)=>note.assigned_to==='unassigned'?'Unassigned':note.assigned_to==='translator'?'Translator · AI':'Reviewer';
@@ -151,6 +152,7 @@ export class ThreadPane {
   private filters=new PairDisclosure('note-filters-'+operation());private help=new PairDisclosure('note-help-'+operation());
   private advanced=new PairDisclosure('note-advanced-'+operation());private legacyLoaded=false;private loading=false;
   private composer:ThreadComposer;
+  private externalReviews:ExternalReviewPane|null=null;
   constructor(readonly root:HTMLElement,private host:ThreadHost){this.composer=new ThreadComposer({...host,posted:()=>this.refresh()});}
   async mount(){
     this.root.classList.add('thread-pane');this.root.dataset.segment=String(this.host.segmentId??'project');
@@ -166,6 +168,7 @@ export class ThreadPane {
       el('p','','Translator is selected by default for new annotations. Click either active assignment again to leave the thread Unassigned. Reviewer leaves the work for a person; Unassigned queues no AI work. Translator automatically reads the thread and may save changes to this pair as an AI draft. It never marks a passage Ready.'),
       el('p','','Open means action remains. Completed means the request was addressed. Closed means it was not completed; the reason is kept. Comments can reply to any post. Reopen a thread to request further translator work.'));
     this.summary.role='status';this.root.replaceChildren(top,this.help.node,this.filters.node,this.composer.root,this.summary,this.list,this.paging);
+    if(this.host.segmentId!==null){this.externalReviews=new ExternalReviewPane(this.host.editionId,this.host.segmentId,this.host.currentPassage);this.root.append(this.externalReviews.root);}
     const advancedToggle=button('References & advanced',async()=>{const open=!this.advanced.open;advancedToggle.setAttribute('aria-expanded',String(open));const moving=this.advanced.set(open);if(open&&!this.legacyLoaded){this.legacyLoaded=true;try{await this.host.advanced(this.advanced.content);}catch(error){this.legacyLoaded=false;throw error;}}await moving;},'quiet thread-advanced-toggle disclosure-toggle');
     advancedToggle.setAttribute('aria-expanded','false');advancedToggle.setAttribute('aria-controls',this.advanced.node.id);this.root.append(advancedToggle,this.advanced.node);
     const changed=()=>{filter.setAttribute('aria-pressed',String(!!this.search.value||this.status.value!=='all'||this.scope.value!=='all'));this.ticket++;clearTimeout(this.debounce);this.list.inert=true;this.debounce=window.setTimeout(()=>void this.refresh().catch(report),180);};
@@ -203,5 +206,5 @@ export class ThreadPane {
       document.dispatchEvent(new Event('kanava:note-counts-refresh'));
     }finally{if(ticket===this.ticket){this.loading=false;this.list.inert=false;}}
   }
-  dispose(){this.alive=false;this.ticket++;clearTimeout(this.timer);clearTimeout(this.debounce);this.filters.dispose();this.help.dispose();this.advanced.dispose();for(const card of this.cards.values())card.dispose();}
+  dispose(){this.alive=false;this.ticket++;clearTimeout(this.timer);clearTimeout(this.debounce);this.filters.dispose();this.help.dispose();this.advanced.dispose();this.externalReviews?.dispose();for(const card of this.cards.values())card.dispose();}
 }

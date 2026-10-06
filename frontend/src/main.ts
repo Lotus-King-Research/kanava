@@ -1308,7 +1308,7 @@ class Workbench {
       // A review that arrives while the tab is open updates the counts and the footer.
       const current = this.activeState;
       if (this.active === id && current?.segment.segment_id === id && (fresh.head?.revision ?? 0) >= (current.head?.revision ?? 0) && (fresh.draft?.sequence ?? 0) >= (current.draft?.sequence ?? 0)) {this.activeState = fresh; this.syncInspector();}
-    }));
+    }, async () => {if (this.edition?.translation_edition_id === eid) await this.viewport?.reveal(id, 'target', false);}));
   }
   /** The selection in the active passage. A selection made before the passage's text changed has no counterpart. */
   private wordsSelection(state: SegmentState): WordsSelection | null {
@@ -1390,7 +1390,8 @@ class Workbench {
     const root = el('section', 'notes-workbench'); this.inspectorBody.replaceChildren(root);
     const pane = new ThreadPane(root, {projectId: project, editionId: edition.translation_edition_id, libraryId: this.appearance.libraryId, segmentId: id,
       prepare: async () => {await this.flush(); if (this.project?.project.project_id !== project || this.edition?.translation_edition_id !== edition.translation_edition_id) throw new Error('Return to this project and edition before posting. Your note draft is kept.');},
-      allNotes: async () => {await this.projectNotes();}, navigate: note => this.showNote(note), advanced: area => this.legacyNotesPanel(area)});
+      allNotes: async () => {await this.projectNotes();}, navigate: note => this.showNote(note), advanced: area => this.legacyNotesPanel(area),
+      currentPassage: async () => {if (this.edition?.translation_edition_id === edition.translation_edition_id) await this.viewport?.reveal(id, 'target', false);}});
     this.threadPane = pane; await pane.mount();
   }
   private async historyTab() {
