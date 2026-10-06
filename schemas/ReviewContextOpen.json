@@ -1,0 +1,58 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "operation_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Operation Id",
+      "type": "string"
+    },
+    "session_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Session Id",
+      "type": "string"
+    },
+    "expected_binding": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Expected Binding",
+      "type": "string"
+    },
+    "purpose": {
+      "default": "review",
+      "enum": [
+        "review",
+        "verification"
+      ],
+      "title": "Purpose",
+      "type": "string"
+    },
+    "expected_subject_ref": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Expected Subject Ref"
+    },
+    "neighbor_radius": {
+      "default": 1,
+      "maximum": 10,
+      "minimum": 0,
+      "title": "Neighbor Radius",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "operation_id",
+    "session_id",
+    "expected_binding"
+  ],
+  "title": "ReviewContextOpen",
+  "type": "object"
+}

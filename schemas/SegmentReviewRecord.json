@@ -1,0 +1,284 @@
+{
+  "$defs": {
+    "ReviewExactEdit": {
+      "additionalProperties": false,
+      "properties": {
+        "start": {
+          "minimum": 0,
+          "title": "Start",
+          "type": "integer"
+        },
+        "end": {
+          "minimum": 0,
+          "title": "End",
+          "type": "integer"
+        },
+        "old_text": {
+          "title": "Old Text",
+          "type": "string"
+        },
+        "new_text": {
+          "title": "New Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "start",
+        "end",
+        "old_text",
+        "new_text"
+      ],
+      "title": "ReviewExactEdit",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "record_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Record Id",
+      "type": "string"
+    },
+    "run_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Run Id",
+      "type": "string"
+    },
+    "project_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Project Id",
+      "type": "string"
+    },
+    "translation_edition_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Translation Edition Id",
+      "type": "string"
+    },
+    "text_version_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Text Version Id",
+      "type": "string"
+    },
+    "segment_id": {
+      "minimum": 1,
+      "title": "Segment Id",
+      "type": "integer"
+    },
+    "context_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Context Id",
+      "type": "string"
+    },
+    "context_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Context Ref",
+      "type": "string"
+    },
+    "decision_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Decision Ref",
+      "type": "string"
+    },
+    "session_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Session Ref",
+      "type": "string"
+    },
+    "reviewer_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Reviewer Id",
+      "type": "string"
+    },
+    "outcome": {
+      "enum": [
+        "keep",
+        "correct",
+        "supported_ambiguity",
+        "needs_investigation",
+        "source_limited"
+      ],
+      "title": "Outcome",
+      "type": "string"
+    },
+    "question": {
+      "maxLength": 24000,
+      "minLength": 1,
+      "title": "Question",
+      "type": "string"
+    },
+    "alternatives": {
+      "maxLength": 24000,
+      "minLength": 1,
+      "title": "Alternatives",
+      "type": "string"
+    },
+    "evidence": {
+      "maxLength": 24000,
+      "minLength": 1,
+      "title": "Evidence",
+      "type": "string"
+    },
+    "decision": {
+      "maxLength": 24000,
+      "minLength": 1,
+      "title": "Decision",
+      "type": "string"
+    },
+    "severity": {
+      "enum": [
+        "none",
+        "minor",
+        "material",
+        "critical"
+      ],
+      "title": "Severity",
+      "type": "string"
+    },
+    "confidence": {
+      "maximum": 1,
+      "minimum": 0,
+      "title": "Confidence",
+      "type": "number"
+    },
+    "cited_reference_ids": {
+      "items": {
+        "maxLength": 160,
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Cited Reference Ids",
+      "type": "array"
+    },
+    "shared_analysis_ids": {
+      "items": {
+        "maxLength": 160,
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Shared Analysis Ids",
+      "type": "array"
+    },
+    "exact_edit": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ReviewExactEdit"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "correction": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Correction"
+    },
+    "correction_history": {
+      "items": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "title": "Correction History",
+      "type": "array"
+    },
+    "verification_ids": {
+      "items": {
+        "maxLength": 160,
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Verification Ids",
+      "type": "array"
+    },
+    "resolved_verification_ids": {
+      "items": {
+        "maxLength": 160,
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Resolved Verification Ids",
+      "type": "array"
+    },
+    "adjudication_reason": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Adjudication Reason"
+    },
+    "previous_record_ref": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Previous Record Ref"
+    },
+    "created_at": {
+      "title": "Created At",
+      "type": "string"
+    },
+    "updated_at": {
+      "title": "Updated At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "record_id",
+    "run_id",
+    "project_id",
+    "translation_edition_id",
+    "text_version_id",
+    "segment_id",
+    "context_id",
+    "context_ref",
+    "decision_ref",
+    "session_ref",
+    "reviewer_id",
+    "outcome",
+    "question",
+    "alternatives",
+    "evidence",
+    "decision",
+    "severity",
+    "confidence",
+    "cited_reference_ids",
+    "shared_analysis_ids",
+    "exact_edit",
+    "created_at",
+    "updated_at"
+  ],
+  "title": "SegmentReviewRecord",
+  "type": "object"
+}

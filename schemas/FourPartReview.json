@@ -1,0 +1,37 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "question": {
+      "maxLength": 24000,
+      "minLength": 1,
+      "title": "Question",
+      "type": "string"
+    },
+    "alternatives": {
+      "maxLength": 24000,
+      "minLength": 1,
+      "title": "Alternatives",
+      "type": "string"
+    },
+    "evidence": {
+      "maxLength": 24000,
+      "minLength": 1,
+      "title": "Evidence",
+      "type": "string"
+    },
+    "decision": {
+      "maxLength": 24000,
+      "minLength": 1,
+      "title": "Decision",
+      "type": "string"
+    }
+  },
+  "required": [
+    "question",
+    "alternatives",
+    "evidence",
+    "decision"
+  ],
+  "title": "FourPartReview",
+  "type": "object"
+}

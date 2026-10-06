@@ -364,75 +364,79 @@ class Editor:
     def decide(self, request: ProposalDecision) -> dict:
         try:
             with self.r.transaction() as db:
-                previous = self.r.operation(db, request.operation_id, request)
-                if previous is not None:
-                    return previous
-                if len(set(request.proposal_ids)) != len(request.proposal_ids):
-                    fail("PROPOSAL_AMBIGUOUS", "A suggestion appears more than once in this selection.")
-                proposals = [self.r.load(db, pid, Proposal, "proposal") for pid in request.proposal_ids]
-                states = [db.execute("SELECT state FROM proposal_state WHERE proposal_id=?", (pid,)).fetchone() for pid in request.proposal_ids]
-                if any(s is None or s[0] not in {"pending", "conflicted"} for s in states):
-                    fail("PROPOSAL_STALE", "One of these suggestions already has a decision.", 409)
-                if request.decision == "decline":
-                    for proposal in proposals:
-                        db.execute("UPDATE proposal_state SET state='declined',updated_at=? WHERE proposal_id=?", (now(), proposal.proposal_id))
-                        self.w.audit(db, proposal.translation_edition_id, "proposal.declined", {"proposal_id": proposal.proposal_id})
-                    result = {"decision": "declined", "proposal_ids": request.proposal_ids}
-                else:
-                    first = proposals[0]
-                    binding = (first.translation_edition_id, first.text_version_id, first.segment_id,
-                               first.base_revision, first.base_draft_sequence, first.base_text_sha256)
-                    if any((p.translation_edition_id, p.text_version_id, p.segment_id, p.base_revision,
-                            p.base_draft_sequence, p.base_text_sha256) != binding for p in proposals):
-                        fail("PROPOSAL_AMBIGUOUS", "A batch must refer to the same passage and exact edit base.", 409)
-                    edition_id, segment_id = first.translation_edition_id, first.segment_id
-                    current, head = self.w.draft(db, edition_id, segment_id), self.w.head(db, edition_id, segment_id)
-                    text = current["text"] if current else head["target_text"] if head else ""
-                    revision, sequence = head["revision"] if head else 0, current["sequence"] if current else 0
-                    if (revision, sequence, digest(text)) != (first.base_revision, first.base_draft_sequence, first.base_text_sha256):
-                        fail("PROPOSAL_STALE", "The passage changed since this suggestion was generated. Regenerate it against the current text.", 409)
-                    ordered = sorted(proposals, key=lambda p: (p.start, p.end, p.proposal_id))
-                    for index, proposal in enumerate(ordered):
-                        if not 0 <= proposal.start <= proposal.end <= len(text) or text[proposal.start:proposal.end] != proposal.old_text:
-                            fail("PROPOSAL_STALE", "The suggestion's exact text range no longer matches.", 409)
-                        if index and proposal.start <= ordered[index - 1].end:
-                            # Adjacent nonempty replacements are compatible; competing boundary insertions aren't.
-                            previous_p = ordered[index - 1]
-                            if proposal.start < previous_p.end or proposal.start == proposal.end or previous_p.start == previous_p.end:
-                                fail("PROPOSAL_AMBIGUOUS", "Selected suggestion ranges overlap or insert at the same boundary.", 409)
-                    new_text = text
-                    for proposal in reversed(ordered):
-                        new_text = new_text[:proposal.start] + proposal.new_text + new_text[proposal.end:]
-                    provenance = self.r.artifact(db, {"schema_version": 1, "kind": "suggestion_acceptance",
-                                                     "proposal_ids": request.proposal_ids, "operation_id": request.operation_id,
-                                                     "actor": "agent" if AUDIT_ACTOR.get() == "agent" else "local-user", "before": text, "after": new_text})
-                    # Exact full-passage suggestions may carry a complete mapping; partial edits require realignment.
-                    full = len(proposals) == 1 and first.start == 0 and first.end == len(text)
-                    alignment = first.proposed_alignment if full else None
-                    marks = [Mark.model_validate(m) for m in (current["marks"] if current else self._retained_marks(db, head))]
-                    adjusted = []
-                    for mark in marks:
-                        if any(p.start < mark.end and p.end > mark.start or p.start == p.end and mark.start < p.start < mark.end for p in proposals):
-                            continue
-                        shift = sum(len(p.new_text) - (p.end - p.start) for p in proposals if p.end <= mark.start)
-                        adjusted.append(mark.model_copy(update={"start": mark.start + shift, "end": mark.end + shift}))
-                    draft = self._save(db, edition_id, segment_id,
-                                       DraftSave(client_id=request.client_id, operation_id=request.operation_id,
-                                                 expected_sequence=sequence, expected_parent_revision=revision, text=new_text,
-                                                 source_token_snapshot_id=first.source_token_snapshot_id, alignment=alignment,
-                                                 marks=adjusted, origin="accepted_suggestion", provenance_ref=provenance))
-                    for proposal in proposals:
-                        db.execute("UPDATE proposal_state SET state='accepted',updated_at=? WHERE proposal_id=?", (now(), proposal.proposal_id))
-                        self.w.audit(db, edition_id, "proposal.accepted", {"proposal_id": proposal.proposal_id, "draft_sequence": draft.sequence})
-                    result = {"decision": "accepted", "draft": draft.model_dump(), "proposal_ids": request.proposal_ids}
-                self.r.finish_operation(db, request.operation_id, request, result)
-                return result
+                return self.decide_in(db, request)
         except KanavaError as exc:
             if exc.code == "PROPOSAL_STALE":
                 with self.r.transaction() as db:
                     for pid in request.proposal_ids:
                         db.execute("UPDATE proposal_state SET state='conflicted',updated_at=? WHERE proposal_id=? AND state='pending'", (now(), pid))
             raise
+
+    def decide_in(self, db, request: ProposalDecision) -> dict:
+        """Apply native proposals inside a caller's guarded transaction."""
+        previous = self.r.operation(db, request.operation_id, request)
+        if previous is not None:
+            return previous
+        if len(set(request.proposal_ids)) != len(request.proposal_ids):
+            fail("PROPOSAL_AMBIGUOUS", "A suggestion appears more than once in this selection.")
+        proposals = [self.r.load(db, pid, Proposal, "proposal") for pid in request.proposal_ids]
+        states = [db.execute("SELECT state FROM proposal_state WHERE proposal_id=?", (pid,)).fetchone() for pid in request.proposal_ids]
+        if any(s is None or s[0] not in {"pending", "conflicted"} for s in states):
+            fail("PROPOSAL_STALE", "One of these suggestions already has a decision.", 409)
+        if request.decision == "decline":
+            for proposal in proposals:
+                db.execute("UPDATE proposal_state SET state='declined',updated_at=? WHERE proposal_id=?", (now(), proposal.proposal_id))
+                self.w.audit(db, proposal.translation_edition_id, "proposal.declined", {"proposal_id": proposal.proposal_id})
+            result = {"decision": "declined", "proposal_ids": request.proposal_ids}
+        else:
+            first = proposals[0]
+            binding = (first.translation_edition_id, first.text_version_id, first.segment_id,
+                       first.base_revision, first.base_draft_sequence, first.base_text_sha256)
+            if any((p.translation_edition_id, p.text_version_id, p.segment_id, p.base_revision,
+                    p.base_draft_sequence, p.base_text_sha256) != binding for p in proposals):
+                fail("PROPOSAL_AMBIGUOUS", "A batch must refer to the same passage and exact edit base.", 409)
+            edition_id, segment_id = first.translation_edition_id, first.segment_id
+            current, head = self.w.draft(db, edition_id, segment_id), self.w.head(db, edition_id, segment_id)
+            text = current["text"] if current else head["target_text"] if head else ""
+            revision, sequence = head["revision"] if head else 0, current["sequence"] if current else 0
+            if (revision, sequence, digest(text)) != (first.base_revision, first.base_draft_sequence, first.base_text_sha256):
+                fail("PROPOSAL_STALE", "The passage changed since this suggestion was generated. Regenerate it against the current text.", 409)
+            ordered = sorted(proposals, key=lambda p: (p.start, p.end, p.proposal_id))
+            for index, proposal in enumerate(ordered):
+                if not 0 <= proposal.start <= proposal.end <= len(text) or text[proposal.start:proposal.end] != proposal.old_text:
+                    fail("PROPOSAL_STALE", "The suggestion's exact text range no longer matches.", 409)
+                if index and proposal.start <= ordered[index - 1].end:
+                    # Adjacent nonempty replacements are compatible; competing boundary insertions aren't.
+                    previous_p = ordered[index - 1]
+                    if proposal.start < previous_p.end or proposal.start == proposal.end or previous_p.start == previous_p.end:
+                        fail("PROPOSAL_AMBIGUOUS", "Selected suggestion ranges overlap or insert at the same boundary.", 409)
+            new_text = text
+            for proposal in reversed(ordered):
+                new_text = new_text[:proposal.start] + proposal.new_text + new_text[proposal.end:]
+            provenance = self.r.artifact(db, {"schema_version": 1, "kind": "suggestion_acceptance",
+                                             "proposal_ids": request.proposal_ids, "operation_id": request.operation_id,
+                                             "actor": "agent" if AUDIT_ACTOR.get() == "agent" else "local-user", "before": text, "after": new_text})
+            # Exact full-passage suggestions may carry a complete mapping; partial edits require realignment.
+            full = len(proposals) == 1 and first.start == 0 and first.end == len(text)
+            alignment = first.proposed_alignment if full else None
+            marks = [Mark.model_validate(m) for m in (current["marks"] if current else self._retained_marks(db, head))]
+            adjusted = []
+            for mark in marks:
+                if any(p.start < mark.end and p.end > mark.start or p.start == p.end and mark.start < p.start < mark.end for p in proposals):
+                    continue
+                shift = sum(len(p.new_text) - (p.end - p.start) for p in proposals if p.end <= mark.start)
+                adjusted.append(mark.model_copy(update={"start": mark.start + shift, "end": mark.end + shift}))
+            draft = self._save(db, edition_id, segment_id,
+                               DraftSave(client_id=request.client_id, operation_id=request.operation_id,
+                                         expected_sequence=sequence, expected_parent_revision=revision, text=new_text,
+                                         source_token_snapshot_id=first.source_token_snapshot_id, alignment=alignment,
+                                         marks=adjusted, origin="accepted_suggestion", provenance_ref=provenance))
+            for proposal in proposals:
+                db.execute("UPDATE proposal_state SET state='accepted',updated_at=? WHERE proposal_id=?", (now(), proposal.proposal_id))
+                self.w.audit(db, edition_id, "proposal.accepted", {"proposal_id": proposal.proposal_id, "draft_sequence": draft.sequence})
+            result = {"decision": "accepted", "draft": draft.model_dump(), "proposal_ids": request.proposal_ids}
+        self.r.finish_operation(db, request.operation_id, request, result)
+        return result
 
     def formatting(self, version_id: str, segment_id: int, request: FormattingInput):
         payload = {"text_version_id": version_id, "segment_id": segment_id, "request": request.model_dump()}
@@ -569,6 +573,14 @@ class Editor:
             self.r.finish_operation(db, operation_id, payload, result)
             return result
 
+    def ready_status_in(self, db, edition, segment, head):
+        """Return native approval currentness without treating a historical row as approval."""
+        row = db.execute("SELECT revision,policy_ref,ready FROM ready WHERE edition_id=? AND segment_id=?",
+                         (edition.translation_edition_id, segment.segment_id)).fetchone()
+        ready = bool(row and row[2] and head and row[0] == head["revision"])
+        outdated = bool(ready and self.p.status(db, edition, segment.source_text, row[1])["outdated"])
+        return ready and not outdated, outdated
+
     def state(self, edition_id: str, segment_id: int):
         with self.r.connection() as db:
             edition = self.w.edition(db, edition_id)
@@ -576,10 +588,8 @@ class Editor:
             head, draft = self.w.head(db, edition_id, segment_id), self.w.draft(db, edition_id, segment_id)
             snapshot_id = draft["source_token_snapshot_id"] if draft else head["source_token_snapshot_id"] if head else None
             source = self.w.load_snapshot(db, snapshot_id, edition.text_version_id, segment_id, "source") if snapshot_id else self.w.latest_source_snapshot(db, edition.text_version_id, segment_id)
-            row = db.execute("SELECT revision,policy_ref,ready FROM ready WHERE edition_id=? AND segment_id=?", (edition_id, segment_id)).fetchone()
             policy = self.p.status(db, edition, segment.source_text, head["policy_snapshot_ref"]) if head else None
-            ready = bool(row and row[2] and head and row[0] == head["revision"])
-            ready_outdated = bool(ready and self.p.status(db, edition, segment.source_text, row[1])["outdated"])
+            ready, ready_outdated = self.ready_status_in(db, edition, segment, head)
             current_policy = self.p.effective(db, edition)
             proposals = []
             for p in db.execute("SELECT proposal_id,state FROM proposal_state WHERE edition_id=? AND segment_id=? ORDER BY rowid", (edition_id, segment_id)):

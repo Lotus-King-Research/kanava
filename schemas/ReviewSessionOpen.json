@@ -1,0 +1,58 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "operation_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Operation Id",
+      "type": "string"
+    },
+    "reviewer_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Reviewer Id",
+      "type": "string"
+    },
+    "external_session_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "External Session Id",
+      "type": "string"
+    },
+    "tool": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Tool",
+      "type": "string"
+    },
+    "model": {
+      "anyOf": [
+        {
+          "maxLength": 160,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Model"
+    },
+    "execution_evidence": {
+      "maxLength": 24000,
+      "minLength": 1,
+      "title": "Execution Evidence",
+      "type": "string"
+    }
+  },
+  "required": [
+    "operation_id",
+    "reviewer_id",
+    "external_session_id",
+    "tool",
+    "execution_evidence"
+  ],
+  "title": "ReviewSessionOpen",
+  "type": "object"
+}

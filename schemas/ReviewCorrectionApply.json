@@ -1,0 +1,35 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "operation_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Operation Id",
+      "type": "string"
+    },
+    "session_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Session Id",
+      "type": "string"
+    },
+    "expected_version": {
+      "minimum": 1,
+      "title": "Expected Version",
+      "type": "integer"
+    },
+    "expected_binding": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Expected Binding",
+      "type": "string"
+    }
+  },
+  "required": [
+    "operation_id",
+    "session_id",
+    "expected_version",
+    "expected_binding"
+  ],
+  "title": "ReviewCorrectionApply",
+  "type": "object"
+}

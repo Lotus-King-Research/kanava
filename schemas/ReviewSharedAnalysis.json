@@ -1,0 +1,34 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "analysis_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Analysis Id",
+      "type": "string"
+    },
+    "segment_ids": {
+      "items": {
+        "minimum": 1,
+        "type": "integer"
+      },
+      "maxItems": 100,
+      "minItems": 2,
+      "title": "Segment Ids",
+      "type": "array"
+    },
+    "analysis": {
+      "maxLength": 24000,
+      "minLength": 1,
+      "title": "Analysis",
+      "type": "string"
+    }
+  },
+  "required": [
+    "analysis_id",
+    "segment_ids",
+    "analysis"
+  ],
+  "title": "ReviewSharedAnalysis",
+  "type": "object"
+}

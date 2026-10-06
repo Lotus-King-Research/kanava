@@ -1,0 +1,104 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "operation_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Operation Id",
+      "type": "string"
+    },
+    "translation_edition_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Translation Edition Id",
+      "type": "string"
+    },
+    "expected_text_version_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Expected Text Version Id",
+      "type": "string"
+    },
+    "label": {
+      "maxLength": 240,
+      "minLength": 1,
+      "title": "Label",
+      "type": "string"
+    },
+    "lead_reviewer_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Lead Reviewer Id",
+      "type": "string"
+    },
+    "checker_ids": {
+      "items": {
+        "maxLength": 160,
+        "minLength": 1,
+        "type": "string"
+      },
+      "maxItems": 20,
+      "title": "Checker Ids",
+      "type": "array"
+    },
+    "adjudicator_ids": {
+      "items": {
+        "maxLength": 160,
+        "minLength": 1,
+        "type": "string"
+      },
+      "maxItems": 10,
+      "title": "Adjudicator Ids",
+      "type": "array"
+    },
+    "edit_authority": {
+      "default": "review_only",
+      "enum": [
+        "review_only",
+        "draft_corrections"
+      ],
+      "title": "Edit Authority",
+      "type": "string"
+    },
+    "segment_ids": {
+      "anyOf": [
+        {
+          "items": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "maxItems": 10000,
+          "minItems": 1,
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Segment Ids"
+    },
+    "expected_segment_count": {
+      "anyOf": [
+        {
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Expected Segment Count"
+    }
+  },
+  "required": [
+    "operation_id",
+    "translation_edition_id",
+    "expected_text_version_id",
+    "label",
+    "lead_reviewer_id"
+  ],
+  "title": "ReviewRunStart",
+  "type": "object"
+}

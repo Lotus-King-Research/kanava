@@ -1,0 +1,98 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "question": {
+      "maxLength": 24000,
+      "minLength": 1,
+      "title": "Question",
+      "type": "string"
+    },
+    "alternatives": {
+      "maxLength": 24000,
+      "minLength": 1,
+      "title": "Alternatives",
+      "type": "string"
+    },
+    "evidence": {
+      "maxLength": 24000,
+      "minLength": 1,
+      "title": "Evidence",
+      "type": "string"
+    },
+    "decision": {
+      "maxLength": 24000,
+      "minLength": 1,
+      "title": "Decision",
+      "type": "string"
+    },
+    "operation_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Operation Id",
+      "type": "string"
+    },
+    "context_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Context Id",
+      "type": "string"
+    },
+    "expected_version": {
+      "minimum": 1,
+      "title": "Expected Version",
+      "type": "integer"
+    },
+    "outcome": {
+      "enum": [
+        "verified",
+        "disagrees",
+        "uncertain",
+        "source_limited"
+      ],
+      "title": "Outcome",
+      "type": "string"
+    },
+    "severity": {
+      "enum": [
+        "none",
+        "minor",
+        "material",
+        "critical"
+      ],
+      "title": "Severity",
+      "type": "string"
+    },
+    "confidence": {
+      "maximum": 1,
+      "minimum": 0,
+      "title": "Confidence",
+      "type": "number"
+    },
+    "cited_reference_ids": {
+      "items": {
+        "maxLength": 160,
+        "minLength": 1,
+        "type": "string"
+      },
+      "maxItems": 2000,
+      "minItems": 1,
+      "title": "Cited Reference Ids",
+      "type": "array"
+    }
+  },
+  "required": [
+    "question",
+    "alternatives",
+    "evidence",
+    "decision",
+    "operation_id",
+    "context_id",
+    "expected_version",
+    "outcome",
+    "severity",
+    "confidence",
+    "cited_reference_ids"
+  ],
+  "title": "ReviewVerificationSubmit",
+  "type": "object"
+}
