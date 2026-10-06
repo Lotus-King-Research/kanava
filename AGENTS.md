@@ -15,3 +15,4 @@
 - Check retries, resumption and cross-client visibility where the workflow requires them.
 - Run focused checks during changes and bounded regression checks at integration; repeat only for a concrete reason.
 - Report working outcomes, remaining blockers and evidence concisely. Do not claim completion from fixtures alone.
+- Existing-draft external review uses the native `review-*` protocol: retain source-first reading, exact bindings, edit authority and separate verification; software fixtures never count as semantic coverage. See `docs/EXTERNAL-REVIEW.md`.
