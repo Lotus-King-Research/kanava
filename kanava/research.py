@@ -20,12 +20,20 @@ keyword: explain definition, senses, grammatical role, inflection/tense where ap
 lookup_word: explain the selected word in its context; this is an AI explanation, not a quotation from a dictionary.
 explain_grammar: analyze morphology, syntax, alternative readings, implied elements, and uncertainty of the selected Tibetan passage.
 suggest_translation: propose a rendering, alternatives, word/phrase analysis and doubts. Keep research prose out of proposed replacement text.
-Only cite reference_ids present in consulted_references. A supplied reference is evidence only for what it actually says.
+Only cite reference_ids present in supplied_references. Supplied references are available evidence, not proof they were consulted.
+Inspect the references you cite. Distinguish current note/thread dispositions from imported history, and disclose stale anchors and retrieval limits.
 Do not invent dictionary/corpus hits, publication references or URLs. Distinguish your own explanation from retained references.
 Only suggest_translation may return edit proposals. Proposals must identify exact old_text at scalar start/end offsets within target_base.text.
 For a target selection, edit only that selected range. For a source selection, use its aligned target spans; if none exist, explain without an edit proposal.
 Use Unicode scalar offsets, not bytes or UTF-16. Include uncertainty rather than guessing when the source is unclear.
 Never accept edits, mark Ready, or use tools.'''
+
+NOTE_CONTEXT_LIMIT = 100
+
+
+def supplied_references(context):
+    """Read legacy retained requests without assigning consultation to new input."""
+    return context.get('supplied_references', context.get('consulted_references', []))
 
 
 class Research:
@@ -81,14 +89,15 @@ class Research:
                 refs.append({'reference_id': f'memory_{index+1}', 'kind': 'translation_memory', 'record_ref': entry['record_ref'], 'content': entry})
             for index, entry in enumerate(corpus['entries']):
                 refs.append({'reference_id': f'corpus_{index+1}', 'kind': 'source_corpus', 'record_ref': entry['record_ref'], 'content': entry})
-            for annotation in self.r.entities(db, 'annotation', project_id):
-                if annotation['type'] != 'research' or annotation['segment_id'] not in {None, request.segment_id}:
-                    continue
-                if annotation['text_version_id'] not in {None, edition.text_version_id}:
-                    continue
-                state = db.execute('SELECT record_id FROM entities WHERE id=?', (annotation['annotation_id'],)).fetchone()
+            notes = self.s.annotations.evidence_notes(db, {
+                'project_id': project_id, 'text_version_id': edition.text_version_id,
+                'translation_edition_id': edition.translation_edition_id, 'segment_id': request.segment_id,
+                'source_sha256': segment.source_sha256, 'target_text': target,
+                'revision': revision, 'draft_sequence': sequence,
+            })
+            for annotation in notes[:NOTE_CONTEXT_LIMIT]:
                 refs.append({'reference_id': 'note_'+annotation['annotation_id'], 'kind': 'project_note',
-                             'record_ref': self.r.reference(db, state[0]), 'content': annotation})
+                             'record_ref': self.r.artifact(db, annotation), 'content': annotation})
             dictionary_lookup = self.s.dictionaries.search_in(db, query, mode='description' if request.side == 'target' else 'exact', limit=12) if request.action != 'find_examples' else {'entries': [], 'state': 'not_requested', 'unavailable': [], 'normalized_query': query, 'matched': 0}
             seen_dictionary_rows = set()
             for entry in dictionary_lookup['entries']:
@@ -101,15 +110,27 @@ class Research:
             source = self.w.version(db, edition.text_version_id)
             draft_row = db.execute('SELECT record_id FROM drafts WHERE edition_id=? AND segment_id=?', (edition.translation_edition_id, request.segment_id)).fetchone()
             target_ref = self.r.reference(db, draft_row[0]) if draft_row else self.r.reference(db, head['pair_revision_id']) if head else self.r.artifact(db, {'text': ''})
-            context = {'schema_version': 1, 'selection': request.model_dump(), 'whole_source': source.model_dump(),
+            context = {'schema_version': 2, 'selection': request.model_dump(), 'whole_source': source.model_dump(),
                 'source_edition_id': edition.source_edition_id, 'target_segment': segment.model_dump(),
                 'source_snapshot': selected_tokens.model_dump() if selected_tokens else None, 'policy': policy,
                 'target_base': {'text': target, 'record_ref': target_ref, 'revision': revision, 'draft_sequence': sequence},
-                'allowed_target_spans': allowed, 'consulted_references': refs,
+                'allowed_target_spans': allowed, 'supplied_references': refs,
                 'retrieval': {'query': query, 'memory_matches': memory['matched'], 'corpus_matches': corpus['matched'],
+                              'reference_status': 'supplied_not_consulted',
+                              'memory_supplied': len(memory['entries']), 'memory_limit': 15,
+                              'corpus_supplied': len(corpus['entries']), 'corpus_limit': 15,
+                              'notes_matches': len(notes), 'notes_supplied': min(len(notes), NOTE_CONTEXT_LIMIT),
+                              'notes_limit': NOTE_CONTEXT_LIMIT, 'notes_truncated': len(notes) > NOTE_CONTEXT_LIMIT,
+                              'notes_omitted': [{'reference_id': 'note_'+n['annotation_id'],
+                                  'record_ref': self.r.artifact(db, n), 'annotation_ref': n['annotation_ref'],
+                                  'artifact_url': '/api/artifacts/'+self.r.artifact(db, n),
+                                  'content_supplied': False} for n in notes[NOTE_CONTEXT_LIMIT:]],
+                              'notes_scope': 'editorial, research and pedurma; primary, secondary, inherited and project attachments',
+                              'whole_source_characters': len(source.source_text), 'whole_source_truncated': False,
                               'memory_candidate_limit_reached': memory['candidate_limit_reached'],
                               'dictionary_state': dictionary_lookup['state'], 'dictionary_unavailable': dictionary_lookup['unavailable'],
-                              'dictionary_query': dictionary_lookup['normalized_query'], 'dictionary_matches': dictionary_lookup['matched']}}
+                              'dictionary_query': dictionary_lookup['normalized_query'], 'dictionary_matches': dictionary_lookup['matched'],
+                              'dictionary_supplied': len(seen_dictionary_rows), 'dictionary_limit': 12}}
             settings, _ = self.r.setting(db, 'global', 'execution', {})
             profile_ref = self.r.artifact(db, ExecutionProfile.model_validate(settings))
             model_request = ModelRequest(request_id=identity('research_'), operation='research', project_id=project_id,
@@ -158,7 +179,7 @@ class Research:
                 fail('RESPONSE_ENVELOPE_INVALID', 'Research must match its completed retained execution and exact response.')
             context = self.r.document(db, request.context_ref)
             selected, base = context['selection'], context['target_base']
-            supplied_refs = {ref['reference_id'] for ref in context['consulted_references']}
+            supplied_refs = {ref['reference_id'] for ref in supplied_references(context)}
             if any(ref not in supplied_refs for section in response.sections for ref in section.reference_ids):
                 fail('RESPONSE_ENVELOPE_INVALID', 'Research cited a reference that was not supplied to this run.')
             if response.proposals and selected['action'] != 'suggest_translation':
@@ -210,7 +231,7 @@ class Research:
         with self.r.connection() as db:
             result = self.r.load(db, result_id, ResearchResult, 'research_result')
             context = self.r.document(db, result.context_ref)
-            return {'result': result.model_dump(), 'selection': context['selection'], 'references': context['consulted_references'],
+            return {'result': result.model_dump(), 'selection': context['selection'], 'references': supplied_references(context),
                     'retrieval': context['retrieval'], 'proposals': [dict(self.r.load(db, pid), state=db.execute('SELECT state FROM proposal_state WHERE proposal_id=?', (pid,)).fetchone()[0]) for pid in result.proposal_ids]}
 
     def pin(self, result_id):

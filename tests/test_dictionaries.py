@@ -313,7 +313,7 @@ def test_lookup_reference_snapshot_survives_resource_switch(fixture):
     with s.workspace.repo.connection() as db:
         request = s.workspace.repo.load(db, research["request_id"])
         context = s.workspace.repo.document(db, request["context_ref"])
-        entry = next(r for r in context["consulted_references"] if r["kind"] == "dictionary_entry")
+        entry = next(r for r in context["supplied_references"] if r["kind"] == "dictionary_entry")
     raw = s.dictionaries.files.temporary()
     raw.write_bytes(tsv([("ཆོས་", "New version.")]))
     sha, _ = s.dictionaries.files.put(raw)

@@ -131,7 +131,7 @@ def test_resume_does_not_reuse_note_stale_review_step(notes_workflow, retained_s
     assert report(client, project)['ready_for_review']
 
 
-def test_review_notes_exclude_other_scopes_and_unresolved_anchors(notes_workflow):
+def test_review_notes_exclude_other_scopes_and_disclose_unresolved_anchors(notes_workflow):
     services, _, client, project = notes_workflow
     assert services.pipeline.run_next()
     eid, other_eid = [item['translation_edition_id'] for item in project['editions']]
@@ -155,7 +155,9 @@ def test_review_notes_exclude_other_scopes_and_unresolved_anchors(notes_workflow
     note(client, other, 'other-project', text_version_id=None, translation_edition_id=None, segment_id=None)
     with services.workspace.repo.connection() as db:
         notes = services.annotations.review_notes(db, PairRevision.model_validate(head))
-    assert [item['annotation_id'] for item in notes] == ['current-target', 'project-note', 'source-note']
+    assert [item['annotation_id'] for item in notes] == ['current-target', 'old-target', 'project-note', 'research-note', 'source-note']
+    old = next(item for item in notes if item['annotation_id'] == 'old-target')
+    assert old['anchor_status'] == 'unresolved' and 'target_text_changed' in old['anchor_stale_reasons']
 
 
 def test_note_changed_during_review_does_not_pass_readiness(notes_workflow):

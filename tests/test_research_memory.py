@@ -78,7 +78,7 @@ class ResearchCli:
             proposals = [{'start': span['start'], 'end': span['end'], 'old_text': context['target_base']['text'][span['start']:span['end']],
                           'new_text': 'Written Tibetan.', 'reason': 'Fixture alternative.'}]
         response = ResearchResponse.model_validate({'title': 'Fixture explanation', 'sections': [{'heading': 'Meaning',
-            'text': 'A retained test explanation, not live model output.', 'reference_ids': [r['reference_id'] for r in context['consulted_references'][:1]]}],
+            'text': 'A retained test explanation, not live model output.', 'reference_ids': [r['reference_id'] for r in context['supplied_references'][:1]]}],
             'alternatives': [], 'uncertainty': ['Fixture uncertainty'], 'proposals': proposals})
         with self.s.workspace.repo.transaction() as db:
             r=self.s.workspace.repo
