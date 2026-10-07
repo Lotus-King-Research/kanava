@@ -17,9 +17,13 @@ FORMAT = 'kanava-files-1'
 
 
 def write_changed(path: Path, data: bytes):
+    try:
+        if path.read_bytes() == data:
+            return
+    except FileNotFoundError:
+        pass
+    # Unchanged checkpoint files need neither a stat nor repeated mkdir calls.
     path.parent.mkdir(parents=True, exist_ok=True)
-    if path.is_file() and path.read_bytes() == data:
-        return
     temporary = path.with_suffix(path.suffix + '.pending')
     temporary.write_bytes(data)
     temporary.replace(path)

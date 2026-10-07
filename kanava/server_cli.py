@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import os
 import subprocess
@@ -37,9 +38,19 @@ def credential_file(accounts, output: Path, issue):
 
 
 def backup(root: Path, checkout: Path):
-    accounts = Accounts(root)
     if not (checkout / '.git').is_dir():
         fail('BACKUP_REPOSITORY', 'Use a checkout of the private backup repository.')
+    # The lock belongs to the shared checkout, including manual/container callers.
+    with (checkout / '.git' / 'kanava-backup.lock').open('a') as handle:
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            fail('BACKUP_RUNNING', 'Another Git backup owns this checkout.', 409)
+        return _backup(root, checkout)
+
+
+def _backup(root: Path, checkout: Path):
+    accounts = Accounts(root)
     try:
         # No pulls or unreviewed merges: this server is the only backup writer.
         entries = accounts.list()

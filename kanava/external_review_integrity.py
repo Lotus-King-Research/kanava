@@ -28,6 +28,11 @@ def audit_external_reviews(db):
     ).fetchall()
     if not rows:
         return
+    # This audit reads one snapshot. Resolve retained edges once instead of
+    # repeatedly scanning a kind's entire history for each dependency hash.
+    retained_records = {}
+    for record_id, kind, ref in db.execute('SELECT id,kind,artifact_ref FROM records ORDER BY rowid'):
+        retained_records.setdefault((ref, kind), record_id)
     executions = {}
 
     def require(condition, message):
@@ -54,10 +59,10 @@ def audit_external_reviews(db):
         return document(row[1]), row[1]
 
     def retained(ref, kind):
-        row = db.execute("SELECT id FROM records WHERE artifact_ref=? AND kind=? LIMIT 1", (ref, kind)).fetchone()
-        if row is None:
+        record_id = retained_records.get((ref, kind))
+        if record_id is None:
             fail("BACKUP_DEPENDENCY_MISSING", f"External review requires a retained {kind} record for {ref}.")
-        return record(row[0], kind)[0]
+        return record(record_id, kind)[0]
 
     @lru_cache(maxsize=256)
     def entity(entity_id, kind):
