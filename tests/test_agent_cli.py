@@ -529,7 +529,8 @@ def test_selected_proposal_alignment_and_commit_queue_native_review(reviewed_cli
     assert not accepted['draft']['alignment_valid']
     assert agent_cli.main(accept) == 0
     assert json.loads(capsys.readouterr().out) == accepted
-    assert agent_cli.main(['commit', eid, '1', '--operation-id', 'unaligned-commit']) == 1
+    assert agent_cli.main(['commit', eid, '1', '--operation-id', 'unaligned-commit',
+                                  '--expected-sequence', str(accepted['draft']['sequence']), '--expected-parent-revision', '1']) == 1
     assert json.loads(capsys.readouterr().out)['error']['code'] == 'ALIGNMENT_INCOMPLETE'
     assert agent_cli.main(['alignments', eid, '1']) == 0
     queued = json.loads(capsys.readouterr().out)
@@ -549,7 +550,9 @@ def test_selected_proposal_alignment_and_commit_queue_native_review(reviewed_cli
     assert mapped['draft']['alignment_valid'] and mapped['draft']['text'] == accepted['draft']['text']
     assert agent_cli.main(accept_alignment) == 0
     assert json.loads(capsys.readouterr().out) == mapped
-    commit = ['commit', eid, '1', '--operation-id', 'accepted-correction', '--reason', 'Resolve selected review finding']
+    commit = ['commit', eid, '1', '--operation-id', 'accepted-correction',
+              '--expected-sequence', str(mapped['draft']['sequence']), '--expected-parent-revision', '1',
+              '--reason', 'Resolve selected review finding']
     assert agent_cli.main(commit) == 0
     committed = json.loads(capsys.readouterr().out)
     assert committed['revision']['revision'] == 2
@@ -557,6 +560,10 @@ def test_selected_proposal_alignment_and_commit_queue_native_review(reviewed_cli
     assert agent_cli.main(commit) == 0
     assert json.loads(capsys.readouterr().out) == committed
     assert agent_cli.main([*commit[:-1], 'Changed reason']) == 1
+    assert json.loads(capsys.readouterr().out)['error']['code'] == 'IDEMPOTENCY_CONFLICT'
+    changed_guards = commit.copy()
+    changed_guards[changed_guards.index('--expected-sequence') + 1] = '999'
+    assert agent_cli.main(changed_guards) == 1
     assert json.loads(capsys.readouterr().out)['error']['code'] == 'IDEMPOTENCY_CONFLICT'
     with services.workspace.repo.connection() as db:
         repo = services.workspace.repo
@@ -574,29 +581,51 @@ def test_selected_proposal_alignment_and_commit_queue_native_review(reviewed_cli
     assert reviewed['reviews'][-1]['reviewer_kind'] == 'ai' and not reviewed['ready']
 
 
-def test_commit_guard_preserves_concurrent_draft(reviewed_cli, monkeypatch, capsys):
+def test_commit_guard_preserves_edits_made_after_inspection(reviewed_cli, capsys):
     from kanava.contracts import DraftSave
 
     services, eid = reviewed_cli
     head = services.editor.state(eid, 1)['head']
     services.editor.save(eid, 1, DraftSave(client_id='human-window', operation_id='seed-edit',
         expected_sequence=0, expected_parent_revision=1, text='Written text.', alignment=head['alignment']))
-    original = agent_cli._request
-
-    def concurrent_edit(client, method, path, **kwargs):
-        result = original(client, method, path, **kwargs)
-        if method == 'GET' and path == f'/api/editions/{eid}/segments/1':
-            services.editor.save(eid, 1, DraftSave(client_id='human-window', operation_id='later-edit',
-                expected_sequence=result['draft']['sequence'], expected_parent_revision=1,
-                text='Human revision.', alignment=head['alignment']))
-        return result
-
-    monkeypatch.setattr(agent_cli, '_request', concurrent_edit)
-    assert agent_cli.main(['commit', eid, '1', '--operation-id', 'stale-commit']) == 1
-    assert json.loads(capsys.readouterr().out)['error']['code'] == 'DRAFT_CONFLICT'
+    assert agent_cli.main(['passage', eid, '1']) == 0
+    inspected = json.loads(capsys.readouterr().out)
+    services.editor.save(eid, 1, DraftSave(client_id='human-window', operation_id='later-edit',
+        expected_sequence=inspected['draft']['sequence'], expected_parent_revision=1,
+        text='Human revision.', alignment=head['alignment']))
+    command = ['commit', eid, '1', '--operation-id', 'stale-commit',
+               '--expected-sequence', str(inspected['draft']['sequence']),
+               '--expected-parent-revision', str(inspected['head']['revision'])]
+    for _ in range(2):
+        assert agent_cli.main(command) == 1
+        assert json.loads(capsys.readouterr().out)['error']['code'] == 'DRAFT_CONFLICT'
     after = services.editor.state(eid, 1)
     assert after['draft']['text'] == 'Human revision.'
     assert after['head']['pair_revision_id'] == head['pair_revision_id']
+
+
+def test_commit_forwards_supplied_guards_without_reading_current_state(monkeypatch, capsys):
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        assert request.method == 'POST' and request.url.path == '/api/editions/edition1/segments/1/commit'
+        assert json.loads(request.content) == {'operation_id': 'exact-commit', 'expected_sequence': 7,
+                                               'expected_parent_revision': 3, 'reason': 'Reviewed draft 7'}
+        return httpx.Response(200, json={'revision': {'revision': 4}})
+
+    mock_api(monkeypatch, handler)
+    assert agent_cli.main(['commit', 'edition1', '1', '--operation-id', 'exact-commit',
+                          '--expected-sequence', '7', '--expected-parent-revision', '3',
+                          '--reason', 'Reviewed draft 7']) == 0
+    capsys.readouterr()
+    assert len(calls) == 1
+
+
+def test_commit_requires_inspected_guards_before_http(monkeypatch, capsys):
+    mock_api(monkeypatch, lambda _: pytest.fail('Missing guards must not reach the API.'))
+    assert agent_cli.main(['commit', 'edition1', '1', '--operation-id', 'missing-guards']) == 1
+    assert json.loads(capsys.readouterr().out)['error']['code'] == 'ARGUMENT_ERROR'
 
 
 def test_accept_proposals_forwards_only_explicit_selection(monkeypatch, capsys):
@@ -675,3 +704,22 @@ def test_save_draft_native_receipt_retries_and_stale_guards(reviewed_cli, tmp_pa
     assert json.loads(capsys.readouterr().out)['error']['code'] == 'DRAFT_CONFLICT'
     current = services.editor.state(eid, 1)
     assert current['draft'] == saved and current['head']['pair_revision_id'] == head['pair_revision_id']
+
+
+@pytest.mark.parametrize('name', [None, 'DraftSave', 'ReviewCorrectionApply'])
+def test_schema_command_uses_native_api(native_cli, capsys, name):
+    from kanava.contracts import DraftSave
+    from kanava.review_contracts import ReviewCorrectionApply
+
+    command = ['schema', *([name] if name else [])]
+    assert agent_cli.main(command) == 0
+    result = json.loads(capsys.readouterr().out)
+    if name is None:
+        assert {'DraftCommit', 'DraftSave', 'ReviewCorrectionApply', 'SegmentReviewSubmit'} <= set(result['schemas'])
+    else:
+        model = {'DraftSave': DraftSave, 'ReviewCorrectionApply': ReviewCorrectionApply}[name]
+        assert result == model.model_json_schema()
+        assert result['additionalProperties'] is False
+    assert agent_cli.main(['schema', 'NoSuchRequest']) == 1
+    error = json.loads(capsys.readouterr().out)['error']
+    assert error['code'] == 'NOT_FOUND' and error['http_status'] == 404

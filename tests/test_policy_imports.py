@@ -310,3 +310,26 @@ def test_http_import_routes_preserve_preview_and_acceptance(tmp_path):
         assert (
             accepted.status_code == 200 and accepted.json()["policy"]["entries"][0]["preferred"] == "Tibetan"
         )
+
+
+@pytest.mark.parametrize('actor', ['agent', 'local-user'])
+def test_import_acceptance_and_policy_restore_keep_request_actor(library, actor):
+    from kanava.storage import AUDIT_ACTOR
+
+    services, project = library
+    token = AUDIT_ACTOR.set(actor)
+    try:
+        document = source(services)
+        candidate = preview(services, project, document)
+        accepted = services.policy_imports.accept(candidate['preview_id'], False, 'actor-accept')
+        policy_id = accepted['policy']['policy_id']
+        services.policies.restore(policy_id, 1, 1, 'actor-restore')
+    finally:
+        AUDIT_ACTOR.reset(token)
+    with services.workspace.repo.connection() as db:
+        repo = services.workspace.repo
+        acceptance = repo.load(db, candidate['preview_id'] + '_accepted')
+        assert acceptance['actor'] == actor
+        row = db.execute("SELECT artifact_ref FROM events WHERE entity_id=? AND kind='policy.restored'",
+                         (policy_id,)).fetchone()
+        assert repo.document(db, row[0])['actor'] == actor

@@ -96,6 +96,7 @@
     "provider": {
       "enum": [
         "ai",
+        "agent",
         "botok",
         "human",
         "unicode"

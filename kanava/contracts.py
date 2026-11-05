@@ -139,7 +139,7 @@ class TokenSnapshot(ArtifactModel):
     text_sha256: Hash
     side: Literal["source", "target"]
     language: Language
-    provider: Literal["ai", "botok", "human", "unicode"]
+    provider: Literal["ai", "agent", "botok", "human", "unicode"]
     profile_ref: Hash
     character_profile_ref: Hash
     provenance_ref: Hash
@@ -1277,7 +1277,7 @@ class SourceLineage(ArtifactModel):
     child_text_version_id: Identity
     source_draft_ref: Hash
     entries: list[SourceLineageEntry]
-    actor: Literal['local-user']
+    actor: Literal['local-user', 'agent']
     created_at: str
 
 

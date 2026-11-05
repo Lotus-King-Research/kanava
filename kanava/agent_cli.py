@@ -49,6 +49,9 @@ def _parser():
     api_get = commands.add_parser("api-get", help="GET one native /api/ path, with an optional query, using the selected connection.")
     api_get.add_argument("path")
     api_get.add_argument("--base-url", default=argparse.SUPPRESS)
+    schema = commands.add_parser("schema", help="List native request schemas, or retrieve one complete JSON Schema by name.")
+    schema.add_argument("name", nargs="?", help="Native request model, for example DraftSave or ReviewCorrectionApply.")
+    schema.add_argument("--base-url", default=argparse.SUPPRESS)
     agent_review.register(commands)
     for action in ('inspect', 'validate', 'import', 'export'):
         command = commands.add_parser('completed-' + action,
@@ -93,6 +96,8 @@ def _parser():
     alignment.add_argument("request_id")
     for command in (proposals, alignment, commit):
         command.add_argument("--operation-id", required=True)
+    commit.add_argument("--expected-sequence", type=int, required=True, help="Exact draft sequence inspected by the caller.")
+    commit.add_argument("--expected-parent-revision", type=int, required=True, help="Exact accepted revision inspected by the caller (0 if absent).")
     commit.add_argument("--reason", default="Agent correction")
     for command in (translate, start, status, control, wait, passage, alignments, proposals, alignment, commit, save_draft):
         command.add_argument("--base-url", default=argparse.SUPPRESS)
@@ -352,23 +357,10 @@ def _save_draft(client, args):
 
 
 def _commit(client, args):
-    prior = _request(client, "GET", f"/api/operations/{_id(args.operation_id)}")
-    if prior["found"]:
-        result = prior["result"]
-        if not isinstance(result, dict) or not result.get("revision") or not result.get("draft"):
-            raise AgentError("IDEMPOTENCY_CONFLICT", "This operation-id belongs to a different operation.")
-        # Reconstruct the original guards so the backend validates retries, including changed arguments.
-        sequence = result["draft"]["sequence"] - 1
-        revision = result["revision"]["parent_revision"]
-    else:
-        current = _passage(client, args)
-        if current["draft"] is None:
-            raise AgentError("DRAFT_MISSING", "There is no saved translation draft to commit.")
-        sequence = current["draft"]["sequence"]
-        revision = current["head"]["revision"] if current["head"] else 0
     return _request(client, "POST", f"/api/editions/{_id(args.edition_id)}/segments/{args.segment_id}/commit",
                     operation_id=args.operation_id, json={"operation_id": args.operation_id,
-                        "expected_sequence": sequence, "expected_parent_revision": revision, "reason": args.reason})
+                        "expected_sequence": args.expected_sequence,
+                        "expected_parent_revision": args.expected_parent_revision, "reason": args.reason})
 
 
 def _status(client, project_id, *, timeout=None):
@@ -404,6 +396,8 @@ def _execute(client, args):
         return agent_review.execute(client, args, _request, AgentError)
     if args.command == "api-get":
         return _request(client, "GET", args.path)
+    if args.command == "schema":
+        return _request(client, "GET", "/api/schemas" + ("/" + _id(args.name) if args.name else ""))
     if args.command.startswith('completed-'):
         action = args.command.removeprefix('completed-')
         if action == 'export':

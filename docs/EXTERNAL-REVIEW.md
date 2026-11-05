@@ -8,6 +8,8 @@ The authoritative operations live in `external_reviews.py`, with contracts in `r
 
 Select the exact project, existing translation edition and fixed text version using the native project/edition API. Run `kanava agent --help` for the adapter. Hosted calls use the existing `KANAVA_TOKEN_FILE` and `--base-url https://translate.padma.io` conventions from [Hosted Kanava](HOSTED-ACCOUNTS.md).
 
+Use `kanava agent schema` to list native request models and `kanava agent schema ReviewRunStart` (or `ReviewCorrectionApply`, `SegmentReviewSubmit`, etc.) to retrieve the server’s complete input contract.
+
 Save `run.json` with the native IDs and actual reviewer identities:
 
 ```json
