@@ -125,7 +125,7 @@ class Translations:
         for ref in refs:
             self.r.content(db, ref)
         attempt = self.r.load(db, attempt_id, ExecutionRecord, "execution")
-        if attempt.request_id != request.request_id or attempt.execution_profile_ref != request.execution_profile_ref:
+        if attempt.request_id != request.request_id or not self.w.execution_profile_matches(db, request.execution_profile_ref, attempt.execution_profile_ref):
             fail("RESPONSE_ENVELOPE_INVALID", "Execution belongs to another request or model profile.")
         if attempt.status != "completed" or attempt.exit_code != 0:
             fail("EXECUTION_INCOMPLETE", "The model execution did not complete successfully.")

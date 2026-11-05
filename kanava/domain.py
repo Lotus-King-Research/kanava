@@ -3,7 +3,15 @@ from __future__ import annotations
 
 import sqlite3
 
-from .contracts import CharacterProfile, Manifest, Segment, TextVersion, TokenSnapshot, TranslationEdition
+from .contracts import (
+    CharacterProfile,
+    ExecutionProfile,
+    Manifest,
+    Segment,
+    TextVersion,
+    TokenSnapshot,
+    TranslationEdition,
+)
 from .errors import fail
 from .integrity import character_profile, digest, json_bytes, validate_manifest, validate_tokens
 from .storage import Repository, identity, now
@@ -34,6 +42,14 @@ class Workspace:
             self.source_tokenizer_ref = repository.artifact(db, SOURCE_TOKENIZER)
             from .phonetics import retain_profile
             self.kvp_ref = retain_profile(repository, db)
+
+    def execution_profile_matches(self, db, requested_ref: str, actual_ref: str) -> bool:
+        if requested_ref == actual_ref:
+            return True
+        requested = self.repo.document(db, requested_ref)
+        # Only the explicit legacy-model upgrade may differ; all other settings stay pinned.
+        current = ExecutionProfile.from_retained(requested)
+        return requested.get("model") != current.model and actual_ref == digest(json_bytes(current))
 
     def character(self, db, ref=None) -> CharacterProfile:
         return CharacterProfile.model_validate_json(self.repo.content(db, ref or self.character_ref))

@@ -22,3 +22,31 @@ def test_local_boundary_and_typed_import_round_trip(tmp_path):
         invalid = client.put("/api/settings/global/appearance", json={"expected_version": 1, "data": {"schema_version": 1, "values": {"bo-size": 3}}}, headers=headers)
         assert invalid.status_code == 422
         assert client.get("/api/settings/global/appearance").json()["data"]["values"]["bo-size"] == 30
+
+
+def test_execution_settings_upgrade_and_enforce_sol_xhigh(tmp_path):
+    from kanava.contracts import ExecutionProfile
+
+    app = create_app(tmp_path, enable_workers=False)
+    repo = app.state.services.workspace.repo
+    legacy = {**ExecutionProfile(enabled=False, retry_limit=0).model_dump(), 'model': 'gpt-6-astra'}
+    with repo.transaction() as db:
+        repo.save_setting(db, 'global', 'execution', legacy, 0)
+    with TestClient(app, base_url="http://127.0.0.1:8743") as client:
+        settings = client.get('/api/settings/global/execution').json()
+        assert settings['version'] == 1
+        assert settings['data'] == {**legacy, 'model': 'gpt-6.1-sol'}
+        preflight = client.get('/api/execution/preflight')
+        assert preflight.status_code == 409 and preflight.json()['code'] == 'EXECUTION_DISABLED'
+        headers = {'X-Kanava-Client': 'test'}
+        for data in [legacy, {**settings['data'], 'reasoning': 'high'}, {**settings['data'], 'multi_agent': True}]:
+            response = client.put('/api/settings/global/execution',
+                                  json={'expected_version': 1, 'data': data}, headers=headers)
+            assert response.status_code == 422, response.text
+        response = client.put('/api/settings/global/execution',
+                              json={'expected_version': 1, 'data': settings['data']}, headers=headers)
+        assert response.status_code == 200, response.text
+    with repo.connection() as db:
+        assert repo.setting(db, 'global', 'execution')[0]['model'] == 'gpt-6.1-sol'
+        assert any(repo.document(db, row[0])['data'] == legacy for row in db.execute(
+            "SELECT artifact_ref FROM records WHERE kind='settings'"))

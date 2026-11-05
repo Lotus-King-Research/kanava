@@ -147,9 +147,21 @@ def test_find_examples_has_real_corpus_and_memory_without_cli(library):
 
 
 @pytest.mark.parametrize('action',['keyword','lookup_word','explain_grammar','suggest_translation'])
-def test_all_model_research_operations_capture_full_context_and_complete_queue(library,action):
+@pytest.mark.parametrize('legacy_profile', [False, True])
+def test_all_model_research_operations_capture_full_context_and_complete_queue(library, action, legacy_profile, monkeypatch):
+    from kanava.contracts import ExecutionProfile
+
     s,p,eid,_=library
-    result=s.research.prepare(p['project']['project_id'],research_input(s,eid,action))
+    original = s.workspace.repo.artifact
+
+    def retained_profile(db, value, media_type=None):
+        if legacy_profile and isinstance(value, ExecutionProfile):
+            value = {**value.model_dump(), 'model': 'gpt-6-astra'}
+        return original(db, value, media_type)
+
+    with monkeypatch.context() as retained:
+        retained.setattr(s.workspace.repo, 'artifact', retained_profile)
+        result=s.research.prepare(p['project']['project_id'],research_input(s,eid,action))
     cli=ResearchCli(s)
     pipeline=Pipeline(s,cli)
     assert pipeline.run_next()

@@ -106,7 +106,7 @@ class Realignment:
         target_ref = self.r.reference(db, row[0] if row else head['pair_revision_id'])
         request_id, job_id, run_id = identity('alignment_'), identity('job_'), identity('run_')
         settings, _ = self.r.setting(db, 'global', 'execution', {})
-        profile_ref = self.r.artifact(db, ExecutionProfile.model_validate(settings))
+        profile_ref = self.r.artifact(db, ExecutionProfile.from_retained(settings))
         item = {'schema_version': 1, 'request_id': request_id, 'job_id': job_id, 'project_id': edition.project_id,
             'translation_edition_id': edition.translation_edition_id, 'text_version_id': edition.text_version_id,
             'segment_id': segment_id, 'base': base, 'target_ref': target_ref,
@@ -172,7 +172,7 @@ class Realignment:
             retained = self.r.load(db, execution.attempt_id, kind='execution')
             if (retained['request_id'] != request_id or retained['operation'] != 'alignment' or retained['status'] != 'completed'
                     or not retained['context_verified'] or retained['response_ref'] != digest(json_bytes(response))
-                    or retained['execution_profile_ref'] != request.execution_profile_ref or retained['response_schema_ref'] != request.response_schema_ref):
+                    or not self.w.execution_profile_matches(db, request.execution_profile_ref, retained['execution_profile_ref']) or retained['response_schema_ref'] != request.response_schema_ref):
                 fail('RESPONSE_ENVELOPE_INVALID', 'The mapping differs from its completed retained CLI response.')
             context = self.r.document(db, request.context_ref)
             item, version = self.r.entity(db, request_id, kind='alignment_request')
