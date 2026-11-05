@@ -1,0 +1,33 @@
+name: Deploy Kanava
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kanava-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Release merged main on s0
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.KANAVA_DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.KANAVA_DEPLOY_KNOWN_HOSTS }}
+          HOST: ${{ secrets.KANAVA_DEPLOY_HOST }}
+          REVISION: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/kanava_deploy
+          chmod 600 ~/.ssh/kanava_deploy
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          printf '%s\n' "$REVISION" | ssh -T -i ~/.ssh/kanava_deploy \
+            -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o BatchMode=yes "root@$HOST"
