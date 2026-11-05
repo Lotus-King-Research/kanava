@@ -1,6 +1,8 @@
 # Kanava development mandate
 
 - Read this file before every task or handoff.
+- Use `gpt-6.1-sol` with `xhigh` reasoning for all model work.
+- Do the work yourself. Do not delegate tasks or spawn subagents.
 - Product capabilities must be available through the supported local API, with browser-free verification.
 - For hosted access, inspect the installed CLI's `agent connection-list` and `agent connection-status` before asking for credentials. Saved user profiles are independent of Chrome and projects; never display tokens. See `docs/AGENT-ACCESS.md`. Isolate tests from real profiles and use `--no-profile` for intentional local work.
 - Keep business rules, authoritative state, validation and durable workflow execution in the backend.

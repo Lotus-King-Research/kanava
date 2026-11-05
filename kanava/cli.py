@@ -96,7 +96,7 @@ class Cli:
         except (OSError, ValueError, StopIteration, TypeError):
             fail("CONTEXT_UNVERIFIED", "Codex model metadata is unavailable. Open Codex CLI once to refresh its model catalog.", 409)
         if profile.reasoning not in [level.get("effort") for level in model.get("supported_reasoning_levels", [])]:
-            fail("EXECUTION_FAILED", "The installed Codex model catalog does not support Astra 6 extra-high reasoning.", 409)
+            fail("EXECUTION_FAILED", "The installed Codex model catalog does not support Sol 6.1 extra-high reasoning.", 409)
         window = model.get("context_window")
         percentage = model.get("effective_context_window_percent")
         if not isinstance(window, int) or not isinstance(percentage, (float, int)) or not 1 <= percentage <= 100:
@@ -201,7 +201,7 @@ class Cli:
         cases = [
             (("usage_limit_reached", "rate_limit_exceeded", "usage limit", "rate limit"), "RATE_LIMITED", "Codex reported a usage or rate limit. Resume this run when the account is available."),
             (("authentication", "unauthorized", "not logged in", "token expired"), "AUTHENTICATION_REQUIRED", "Codex authentication needs attention. Sign in through Codex CLI, then resume this run."),
-            (("model_not_found", "model is not supported", "model is unavailable"), "MODEL_UNAVAILABLE", "The requested Astra model is unavailable to this CLI account. No fallback model was used."),
+            (("model_not_found", "model is not supported", "model is unavailable"), "MODEL_UNAVAILABLE", "The requested Sol 6.1 model is unavailable to this CLI account. No fallback model was used."),
             (("context_length_exceeded", "maximum context length", "context window exceeded"), "CONTEXT_TOO_LARGE", "Codex rejected the complete context. No source was shortened."),
             (("failed to lookup address information", "waiting for network", "stream disconnected", "error sending request"), "NETWORK_UNAVAILABLE", "Codex could not complete its network connection. Resume this run when the connection is available."),
         ]
@@ -271,7 +271,7 @@ class Cli:
                            "-c", f'model_reasoning_effort="{profile.reasoning}"',
                            "-c", f'model_context_window={preflight["context_window"]}',
                            "-c", f'model_auto_compact_token_limit={preflight["effective_context_window"]}',
-                           "-c", 'web_search="disabled"', "--disable", "shell_tool", "--disable", "multi_agent",
+                           "-c", 'web_search="disabled"', "--disable", "shell_tool", "--disable", "multi_agent", "--disable", "multi_agent_v2",
                            "--disable", "memories", "--disable", "skill_search", "--disable", "enable_mcp_apps",
                            "--output-schema", str(schema_path), "--output-last-message", str(response_path), "--json", "--color", "never", "-"]
                 with self.execution_slot(cancel), prompt_path.open("rb") as stdin, (root / "stdout.jsonl").open("wb") as out, (root / "stderr.txt").open("wb") as err:
@@ -371,7 +371,9 @@ class Cli:
                     if current.returncode == 0 and str(root / "command.json") in current.stdout:
                         return False
             with self.r.transaction() as db:
-                profile = ExecutionProfile.model_validate_json(self.r.content(db, event["profile_ref"]))
+                profile = self.r.document(db, event["profile_ref"])
+                # Validate the retained shape, but report the original requested model during recovery.
+                ExecutionProfile.from_retained(profile)
                 empty = self.r.artifact(db, b"")
                 def retained(name, media_type, attempt_root=root, empty_ref=empty):
                     path = attempt_root / name
@@ -383,7 +385,7 @@ class Cli:
                     response_schema_ref=event.get("response_schema_ref", empty), stdout_ref=retained("stdout.jsonl", "application/x-ndjson"),
                     stderr_ref=retained("stderr.txt", "text/plain"), response_ref=retained("response.json", "application/json") if (root / "response.json").is_file() else None,
                     command=json.loads((root / "command.json").read_text())["command"] if (root / "command.json").is_file() else [],
-                    requested_model=profile.model, requested_reasoning=profile.reasoning, effective_model=None, effective_reasoning=None,
+                    requested_model=profile["model"], requested_reasoning=profile["reasoning"], effective_model=None, effective_reasoning=None,
                     context_verified=False, context_evidence="Service interrupted before the execution outcome was committed; original inputs and available logs recovered.",
                     exit_code=None, status="interrupted", started_at=event.get("started_at", now()), completed_at=now())
                 self.r.record(db, attempt_id, "execution", record)

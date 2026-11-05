@@ -560,6 +560,8 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     def setting(scope: str, key: str):
         with r.connection() as db:
             data, version = r.setting(db, scope, key, {})
+            if scope == "global" and key == "execution":
+                data = ExecutionProfile.from_retained(data).model_dump()
             return {"data": data, "version": version}
 
     @app.put("/api/settings/{scope}/{key}")
@@ -644,7 +646,7 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     def preflight():
         with r.connection() as db:
             data, _ = r.setting(db, "global", "execution", {})
-        return services.pipeline.cli.preflight(ExecutionProfile.model_validate(data))
+        return services.pipeline.cli.preflight(ExecutionProfile.from_retained(data))
 
     @app.get("/api/source-editions/{source_id}/phonetics")
     def phonetic_rows(source_id: str, after: int = 0, limit: int = 50):

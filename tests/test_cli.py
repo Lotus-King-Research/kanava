@@ -31,8 +31,8 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':100,'output_to
 ''')
     script.chmod(0o755)
     return {'schema_version': 1, 'executable': str(script), 'cli_version': 'fixture', 'authentication': 'ChatGPT',
-            'requested_model': 'gpt-6-astra', 'requested_reasoning': 'xhigh', 'context_window': 272000,
-            'effective_context_window': 258400, 'model_metadata': {'schema_version': 1, 'slug': 'gpt-6-astra'}}
+            'requested_model': 'gpt-6.1-sol', 'requested_reasoning': 'xhigh', 'context_window': 272000,
+            'effective_context_window': 258400, 'model_metadata': {'schema_version': 1, 'slug': 'gpt-6.1-sol'}}
 
 
 def test_cli_schema_and_logs_retained_in_one_shot(work, cli_process):
@@ -47,6 +47,13 @@ def test_cli_schema_and_logs_retained_in_one_shot(work, cli_process):
         assert b'turn.completed' in w.repo.content(db, result.execution.stdout_ref)
         prompt = w.repo.document(db, result.execution.prompt_ref)
         assert prompt['source'] == 'བོད་ ཡིག།'
+    command = result.execution.command
+    assert command[command.index('--model') + 1] == 'gpt-6.1-sol'
+    assert 'model_reasoning_effort="xhigh"' in command
+    assert result.execution.requested_model == 'gpt-6.1-sol'
+    assert result.execution.requested_reasoning == 'xhigh'
+    assert '--ignore-user-config' in command
+    assert {command[i + 1] for i, arg in enumerate(command[:-1]) if arg == '--disable'} >= {'multi_agent', 'multi_agent_v2'}
     assert '--sandbox' in result.execution.command
     assert 'read-only' in result.execution.command
     assert not any('dangerously' in arg for arg in result.execution.command)
@@ -149,7 +156,7 @@ BUDGET = {'input_upper_bound': 45618, 'effective_context_window': 258400}
 
 
 def reconnect_events():
-    # Transport notices copied from a retained live Astra run; thread/message replaced by fixtures.
+    # Transport notices copied from a retained live CLI run; thread/message replaced by fixtures.
     return [json.loads(line) for line in Path('tests/fixtures/cli-reconnected.jsonl').read_text().splitlines()]
 
 
@@ -203,6 +210,7 @@ def test_request_timeout_recovery_is_verified_only_after_same_turn_completes(wor
     ({'type': 'item.completed', 'item': {'type': 'error', 'message': 'Unknown fallback'}}, 'CONTEXT_UNVERIFIED'),
     ({'type': 'item.completed', 'item': {'type': 'command_execution'}}, 'CONTEXT_UNVERIFIED'),
     ({'type': 'item.completed', 'item': {'type': 'compaction'}}, 'CONTEXT_UNVERIFIED'),
+    ({'type': 'item.completed', 'item': {'type': 'collab_tool_call', 'tool': 'spawn_agent'}}, 'CONTEXT_UNVERIFIED'),
 ])
 def test_transport_recovery_does_not_allow_other_errors_or_tools(work, cli_process, event, code):
     result = Cli(work[0]).execute('invalid-reconnect', 'tokenization', {'events': [*reconnect_events()[2:-2], event]},
@@ -242,3 +250,36 @@ def test_reconnect_context_usage_bound_and_failure_priority():
     code, _ = Cli.exit_failure(1, b'{"type":"error","message":"stream disconnected: context_length_exceeded"}', b'')
     assert code == 'CONTEXT_TOO_LARGE'
     assert Cli.exit_failure(1, b'null\n[]', b'')[0] == 'EXECUTION_FAILED'
+
+
+def test_interrupted_legacy_execution_recovers_original_model_provenance(work):
+    w, *_ = work
+    legacy = {**ExecutionProfile().model_dump(), 'model': 'gpt-6-astra'}
+    with w.repo.transaction() as db:
+        profile_ref = w.repo.artifact(db, legacy)
+        empty = w.repo.artifact(db, {})
+        w.audit(db, 'legacy-request', 'execution.started', {
+            'attempt_id': 'legacy-attempt', 'profile_ref': profile_ref, 'prompt_ref': empty,
+            'response_schema_ref': empty, 'operation': 'tokenization'})
+    assert Cli(w).recover_interrupted()
+    with w.repo.connection() as db:
+        recovered = w.repo.load(db, 'legacy-attempt')
+        assert recovered['status'] == 'interrupted'
+        assert recovered['requested_model'] == legacy['model']
+        assert recovered['execution_profile_ref'] == profile_ref
+        assert w.repo.document(db, profile_ref) == legacy
+
+
+def test_legacy_profile_upgrade_preserves_other_execution_guards(work):
+    w, *_ = work
+    legacy = {**ExecutionProfile(timeout_seconds=60, retry_limit=0, enabled=False).model_dump(), 'model': 'gpt-6-astra'}
+    current = ExecutionProfile.from_retained(legacy)
+    with w.repo.transaction() as db:
+        legacy_ref = w.repo.artifact(db, legacy)
+        current_ref = w.repo.artifact(db, current)
+        changed_ref = w.repo.artifact(db, current.model_copy(update={'enabled': True}))
+        assert w.execution_profile_matches(db, legacy_ref, current_ref)
+        assert not w.execution_profile_matches(db, legacy_ref, changed_ref)
+        assert not w.execution_profile_matches(db, current_ref, legacy_ref)
+    assert legacy['model'] == 'gpt-6-astra'
+    assert (current.timeout_seconds, current.retry_limit, current.enabled) == (60, 0, False)

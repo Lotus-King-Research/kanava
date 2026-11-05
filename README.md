@@ -86,7 +86,7 @@ Commands return JSON and nonzero exit status for errors, an expired wait or `rev
 
 ## Model execution
 
-Kanava invokes the installed Codex CLI with `gpt-6-astra` and `xhigh` reasoning. It uses the CLI's existing ChatGPT login, never a model SDK or API-key integration. Source text and selected translation context are sent through that CLI when an execution runs. Model inputs, schemas, outputs, logs and validation results are retained in the local library.
+Kanava invokes the installed Codex CLI with `gpt-6.1-sol` and `xhigh` reasoning. Each agent performs its own work; delegation and subagents are disabled. It uses the CLI's existing ChatGPT login, never a model SDK or API-key integration. Source text and selected translation context are sent through that CLI when an execution runs. Model inputs, schemas, outputs, logs and validation results are retained in the local library. Saved execution settings and unfinished requests upgrade to Sol on use; original profiles and historical run evidence keep their recorded provenance. The repository Codex configuration also pins Sol 6.1/xhigh and disables delegation.
 
 Import starts a persistent queue for segmentation, source words, multi-edition translation/alignment, KVP phonetics, policy checks and AI review. Manually accepted revisions also queue their own attributed review. Runs support pause, cancel and resume with retained attempts. Research commands and proposed alignment repairs share the queue and can run between completed translation passages. Saved text and word corrections schedule mapping proposals for explicit acceptance; they never rewrite the saved words. Find examples searches the local corpus and all retained translation versions without a model call.
 

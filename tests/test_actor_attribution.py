@@ -61,7 +61,7 @@ def test_background_ai_attribution_and_genuine_human_ready_are_preserved(tmp_pat
             assert head["origin"] == "ai"
             assert repo.document(db, head["change_record_ref"])["actor"] == "ai"
             reviews = services.editor._reviews(db, head["pair_revision_id"])
-            assert reviews and all(review["reviewer_kind"] == "ai" and review["reviewer_id"] == "astra-cli"
+            assert reviews and all(review["reviewer_kind"] == "ai" and review["reviewer_id"] == "codex-cli"
                                    and review["execution_ref"] for review in reviews)
             assert db.execute("SELECT count(*) FROM ready").fetchone()[0] == 0
         assert events(repo, eid, "translation.accepted")[-1]["actor"] == "system"

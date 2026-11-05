@@ -502,7 +502,7 @@ class Editor:
         sequence = db.execute("SELECT count(*) FROM events WHERE entity_id=? AND kind='review.created'", (pair_id,)).fetchone()[0] + 1
         event = ReviewEvent(review_event_id=identity("review_"), pair_revision_id=pair_id,
                             revision_sha256=self.r.reference(db, pair_id), review_sequence=sequence, reviewer_kind=reviewer_kind,
-                            reviewer_id="local-user" if reviewer_kind == "human" else "astra-cli",
+                            reviewer_id="local-user" if reviewer_kind == "human" else "codex-cli",
                             rubric_profile_ref=self.r.artifact(db, REVIEW_RUBRIC), policy_snapshot_ref=policy_ref, outcome=response.outcome,
                             findings=response.findings, execution_ref=execution_ref, created_at=now())
         self.r.record(db, event.review_event_id, "review", event)

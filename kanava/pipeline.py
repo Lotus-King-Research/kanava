@@ -225,7 +225,7 @@ class Pipeline:
                 run.state, run.error, run.updated_at = 'running', None, now()
             else:
                 settings, _ = self.r.setting(db, 'global', 'execution', {})
-                profile = ExecutionProfile.model_validate(settings)
+                profile = ExecutionProfile.from_retained(settings)
                 run = PipelineRun(pipeline_run_id=row['run_id'], job_id=row['id'], project_id=row['project_id'],
                     source_edition_id=source.source_edition_id, text_version_id=payload.get('text_version_id', source.active_text_version_id),
                     edition_ids=payload['edition_ids'], max_parallel_segments=payload.get('max_parallel_segments', 1), execution_profile_ref=payload.get('execution_profile_ref') or self.r.artifact(db, profile), state='running',
@@ -236,7 +236,7 @@ class Pipeline:
             db.execute("UPDATE jobs SET state='running',error=NULL,updated_at=? WHERE id=?", (now(), run.job_id))
         try:
             with self.r.connection() as db:
-                profile = ExecutionProfile.model_validate_json(self.r.content(db, run.execution_profile_ref))
+                profile = ExecutionProfile.from_retained(self.r.document(db, run.execution_profile_ref))
             preflight = self.cli.preflight(profile)
             if row['kind'] == 'annotation':
                 self.s.note_tasks.process(self, run, profile, preflight, payload)
@@ -279,7 +279,7 @@ class Pipeline:
         settings, _ = self.r.setting(db, 'global', 'execution', {})
         payload = {'source_edition_id': pair.source_edition_id, 'text_version_id': pair.text_version_id,
             'edition_ids': [pair.translation_edition_id], 'pair_revision_id': pair.pair_revision_id,
-            'draft_sequence': draft_sequence, 'execution_profile_ref': self.r.artifact(db, ExecutionProfile.model_validate(settings))}
+            'draft_sequence': draft_sequence, 'execution_profile_ref': self.r.artifact(db, ExecutionProfile.from_retained(settings))}
         db.execute('INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?,?,?)',
             (job_id, pair.project_id, identity('run_'), 'review', json_bytes(payload).decode(), 'queued', None, None, now(), now()))
         self.w.audit(db, pair.pair_revision_id, 'review.queued', {'job_id': job_id, 'draft_sequence': draft_sequence})
@@ -318,7 +318,7 @@ class Pipeline:
                 payload = {'source_edition_id': pair.source_edition_id, 'text_version_id': pair.text_version_id,
                     'edition_ids': [edition_id], 'pair_revision_id': pair.pair_revision_id, 'draft_sequence': sequence,
                     'policy_snapshot_ref': policy_ref, 'reason': 'policy_change',
-                    'execution_profile_ref': self.r.artifact(db, ExecutionProfile.model_validate(settings))}
+                    'execution_profile_ref': self.r.artifact(db, ExecutionProfile.from_retained(settings))}
                 retained = db.execute('SELECT state,error,run_id FROM jobs WHERE id=?', (job_id,)).fetchone()
                 if retained:
                     if retained['state'] == 'cancelled' and json.loads(retained['error'] or '{}').get('code') == 'POLICY_SUPERSEDED':

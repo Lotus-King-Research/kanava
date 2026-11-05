@@ -640,3 +640,42 @@ def test_failed_step_reuses_completed_candidate_before_failed_preflight(queued, 
     with services.workspace.repo.connection() as db:
         assert services.workspace.repo.content(db, retained.response_ref) == retained_bytes
         assert db.execute('SELECT count(*) FROM revisions').fetchone()[0] == 4
+
+
+def test_legacy_translation_request_resumes_on_sol_without_rewriting_history(queued, monkeypatch):
+    from kanava.contracts import ExecutionProfile
+
+    s, pipeline, fixture, project = queued
+    repo = s.workspace.repo
+    original = repo.artifact
+
+    def legacy_artifact(db, value, media_type=None):
+        if isinstance(value, ExecutionProfile):
+            value = {**value.model_dump(), 'model': 'gpt-6-astra'}
+        return original(db, value, media_type)
+
+    fixture.fail_operation = 'translation'
+    with monkeypatch.context() as legacy:
+        legacy.setattr(repo, 'artifact', legacy_artifact)
+        assert pipeline.run_next()
+    detail = pipeline.detail(project['job_id'])
+    assert detail['run']['state'] == 'blocked'
+    step = next(step for step in detail['steps'] if step['operation'] == 'translation')
+    with repo.connection() as db:
+        request = repo.load(db, step['request_id'])
+        legacy_ref = request['execution_profile_ref']
+        legacy_profile = repo.document(db, legacy_ref)
+        assert legacy_profile['model'] == 'gpt-6-astra'
+    fixture.fail_operation = None
+    pipeline.control(project['job_id'], 'retry')
+    assert pipeline.run_next()
+    detail = pipeline.detail(project['job_id'])
+    assert detail['run']['state'] == 'completed', detail
+    with repo.connection() as db:
+        assert repo.load(db, step['request_id']) == request
+        assert repo.document(db, legacy_ref) == legacy_profile
+        step = repo.entity(db, step['step_id'])[0]
+        execution = repo.load(db, step['attempt_ids'][-1])
+        assert repo.document(db, execution['execution_profile_ref'])['model'] == 'gpt-6.1-sol'
+        assert execution['execution_profile_ref'] != legacy_ref
+        assert db.execute('SELECT count(*) FROM ready').fetchone()[0] == 0
