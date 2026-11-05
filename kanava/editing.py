@@ -173,9 +173,11 @@ class Editor:
             if old and cuts == [t.end for t in old.tokens[:-1]]:
                 fail('TOKEN_SNAPSHOT_INVALID', 'The proposed word grouping is unchanged.')
             _, manifest_ref = self.w.manifest(db, edition.text_version_id)
-            profile_ref = self.r.artifact(db, {'schema_version': 1, 'profile_id': 'human-source-boundaries-1',
-                'offset_unit': 'unicode-scalar', 'canonical_text': 'unchanged', 'actor': 'local-user'})
-            provenance = self.r.artifact(db, {'schema_version': 1, 'kind': 'source_token_correction', 'actor': 'local-user',
+            actor = 'agent' if AUDIT_ACTOR.get() == 'agent' else 'local-user'
+            provider = 'agent' if actor == 'agent' else 'human'
+            profile_ref = self.r.artifact(db, {'schema_version': 1, 'profile_id': provider + '-source-boundaries-1',
+                'offset_unit': 'unicode-scalar', 'canonical_text': 'unchanged', 'actor': actor})
+            provenance = self.r.artifact(db, {'schema_version': 1, 'kind': 'source_token_correction', 'actor': actor,
                 'operation_id': request.operation_id, 'reason': request.reason, 'translation_edition_id': edition_id,
                 'previous_snapshot_ref': self.r.reference(db, snapshot_id) if snapshot_id else None,
                 'previous_preferred_snapshot_ref': self.r.reference(db, preferred.token_snapshot_id) if preferred else None,
@@ -187,7 +189,7 @@ class Editor:
                       for i, (start, end) in enumerate(zip(offsets, offsets[1:], strict=False), 1)]
             snapshot = TokenSnapshot(token_snapshot_id=identity('tokens_'), text_version_id=edition.text_version_id,
                 manifest_hash=manifest_ref, segment_id=segment_id, text_sha256=segment.source_sha256, side='source',
-                language='bo', provider='human', profile_ref=profile_ref, character_profile_ref=self.w.character_ref,
+                language='bo', provider=provider, profile_ref=profile_ref, character_profile_ref=self.w.character_ref,
                 provenance_ref=provenance, tokens=tokens, created_at=now())
             self.w.snapshot(db, snapshot, segment.source_text)
             new_preference_version = self.r.save_setting(db, edition.text_version_id, f'source_tokens:{segment_id}',
@@ -226,7 +228,7 @@ class Editor:
             if snapshot_id == preferred.token_snapshot_id:
                 fail('TOKEN_SNAPSHOT_INVALID', 'This translation already uses the preferred word grouping.')
             validate_tokens(segment.source_text, preferred.tokens, self.w.character(db, preferred.character_profile_ref))
-            provenance = self.r.artifact(db, {'schema_version': 1, 'kind': 'source_token_adoption', 'actor': 'local-user',
+            provenance = self.r.artifact(db, {'schema_version': 1, 'kind': 'source_token_adoption', 'actor': 'agent' if AUDIT_ACTOR.get() == 'agent' else 'local-user',
                 'operation_id': request.operation_id, 'translation_edition_id': edition_id,
                 'previous_snapshot_ref': self.r.reference(db, snapshot_id) if snapshot_id else None,
                 'adopted_snapshot_ref': self.r.reference(db, preferred.token_snapshot_id),
@@ -636,7 +638,7 @@ class Editor:
             head = self.r.load(db, row[0], kind="pair_revision")
             marks = self._retained_marks(db, head)
         with self.r.transaction() as db:
-            provenance = self.r.artifact(db, {"schema_version": 1, "kind": "history_restore", "pair_revision_id": head["pair_revision_id"], "actor": "local-user"})
+            provenance = self.r.artifact(db, {"schema_version": 1, "kind": "history_restore", "pair_revision_id": head["pair_revision_id"], "actor": "agent" if AUDIT_ACTOR.get() == "agent" else "local-user"})
         restored = request.model_copy(update={"text": head["target_text"], "alignment": self._head_alignment(head),
                                              "source_token_snapshot_id": head["source_token_snapshot_id"], "marks": [Mark.model_validate(m) for m in marks],
                                              "origin": "human", "provenance_ref": provenance})

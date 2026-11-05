@@ -39,6 +39,7 @@ from .contracts import (
     FormattingInput,
     JobControl,
     MemoryReuse,
+    Model,
     PhoneticEdit,
     PhoneticException,
     PolicyDraftAction,
@@ -211,6 +212,26 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
                 return {"found": False, "result": None}
             return {"found": True, "result": r.document(db, row["result_ref"]),
                     "payload_hash": row["payload_hash"], "created_at": row["created_at"]}
+
+    def request_models():
+        models = {}
+        for route in app.routes:
+            field = getattr(route, "body_field", None)
+            model = field.field_info.annotation if field else None
+            if isinstance(model, type) and issubclass(model, Model):
+                models[model.__name__] = model
+        return models
+
+    @app.get("/api/schemas")
+    def request_schema_list():
+        return {"schemas": sorted(request_models())}
+
+    @app.get("/api/schemas/{name}")
+    def request_schema(name: str):
+        model = request_models().get(name)
+        if model is None:
+            fail("NOT_FOUND", "The requested native request schema does not exist.", 404)
+        return model.model_json_schema()
 
     @app.get("/api/projects")
     def projects():

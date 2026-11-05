@@ -243,3 +243,36 @@ def test_operator_failed_output_write_revokes_and_removes_new_secret(hosted, tmp
     assert not output.exists()
     assert app.state.accounts.identify(issued[0]['token'], 'agent') is None
     assert app.state.accounts.list_agents(first)[0]['revoked_at'] is not None
+
+
+def test_request_schemas_use_authenticated_hosted_api(hosted):
+    from kanava.contracts import DraftSave
+
+    app, client, first, _ = hosted
+    for path in ['/api/schemas', '/api/schemas/DraftSave']:
+        assert client.get(path).status_code == 401
+    issued = grant(app, first)
+    response = client.get('/api/schemas', headers=headers(issued))
+    assert response.status_code == 200, response.text
+    assert {'DraftCommit', 'DraftSave', 'ReviewCorrectionApply'} <= set(response.json()['schemas'])
+    response = client.get('/api/schemas/DraftSave', headers=headers(issued))
+    assert response.status_code == 200, response.text
+    schema = response.json()
+    assert schema == DraftSave.model_json_schema()
+
+    def check_refs(value):
+        if isinstance(value, dict):
+            if '$ref' in value:
+                target = schema
+                assert value['$ref'].startswith('#/')
+                for key in value['$ref'][2:].split('/'):
+                    target = target[key]
+            for item in value.values():
+                check_refs(item)
+        elif isinstance(value, list):
+            for item in value:
+                check_refs(item)
+
+    check_refs(schema)
+    app.state.accounts.revoke_agent(first, issued['credential']['id'])
+    assert client.get('/api/schemas/DraftSave', headers=headers(issued)).status_code == 401

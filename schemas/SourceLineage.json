@@ -75,7 +75,10 @@
       "type": "array"
     },
     "actor": {
-      "const": "local-user",
+      "enum": [
+        "local-user",
+        "agent"
+      ],
       "title": "Actor",
       "type": "string"
     },

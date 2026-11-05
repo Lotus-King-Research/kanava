@@ -65,6 +65,8 @@ With Kanava running, the agent CLI uses the selected local or hosted HTTP API an
 ```sh
 uv run kanava agent translate --url https://www.lotsawahouse.org/bo/... --policy /path/to/policy.json --operation-id unique-import-id
 uv run kanava agent start PROJECT_ID --policy /path/to/policy.json --operation-id unique-workflow-id
+uv run kanava agent schema
+uv run kanava agent schema DraftSave
 uv run kanava agent status PROJECT_ID
 uv run kanava agent wait PROJECT_ID --timeout 60
 uv run kanava agent control JOB_ID pause
@@ -73,12 +75,12 @@ uv run kanava agent save-draft EDITION_ID SEGMENT_ID --input /path/to/draft.json
 uv run kanava agent accept-proposals PROPOSAL_ID --operation-id correction-id
 uv run kanava agent alignments EDITION_ID SEGMENT_ID
 uv run kanava agent accept-alignment REQUEST_ID --operation-id mapping-id
-uv run kanava agent commit EDITION_ID SEGMENT_ID --operation-id commit-id --reason "Resolve selected review finding"
+uv run kanava agent commit EDITION_ID SEGMENT_ID --operation-id commit-id --expected-sequence DRAFT_SEQUENCE --expected-parent-revision PARENT_REVISION --reason "Resolve selected review finding"
 ```
 
 `translate` imports a new source; `start` uses the selected source and active translations of an existing project. Supply a native `PolicyInput` JSON file containing the exact glossary and full guidelines. The CLI retains that file, installs and selects its policy before processing, and excludes unrelated shared policies. Reuse the operation ID for a retry; changing its input is rejected. `control` also supports `resume`, `retry` and `cancel`.
 
-For a review correction, inspect `passage` and explicitly choose proposal IDs. `accept-proposals` applies only those suggestions to the draft and queues alignment when needed. Inspect the resulting `alignments`, explicitly accept a suitable mapping, then `commit` the guarded draft to queue a fresh AI review. Each mutation takes its own operation ID for safe retry. These commands do not choose suggestions or grant human Ready. When a finding has no suitable proposal, `save-draft` accepts a native `DraftSave` JSON file containing `client_id`, `operation_id`, exact `expected_sequence` and `expected_parent_revision`, `text`, and the intended alignment, marks, source snapshot and provenance. It validates the contract and preserves those supplied guards; stale writes fail instead of refreshing the base. The JSON operation ID identifies the saved operation and its retries. An unaligned draft uses the same alignment and commit sequence.
+For a review correction, inspect `passage` and explicitly choose proposal IDs. `accept-proposals` applies only those suggestions to the draft and queues alignment when needed. Inspect the resulting `alignments`, explicitly accept a suitable mapping, then `commit` the guarded draft to queue a fresh AI review. Each mutation takes its own operation ID for safe retry. These commands do not choose suggestions or grant human Ready. `commit` requires the exact draft sequence and accepted revision inspected by the caller; retries keep those same guards. `schema` lists the server’s native request models, and `schema NAME` returns a complete JSON Schema including nested definitions through the authenticated API. When a finding has no suitable proposal, `save-draft` accepts a native `DraftSave` JSON file containing `client_id`, `operation_id`, exact `expected_sequence` and `expected_parent_revision`, `text`, and the intended alignment, marks, source snapshot and provenance. It validates the contract and preserves those supplied guards; stale writes fail instead of refreshing the base. The JSON operation ID identifies the saved operation and its retries. An unaligned draft uses the same alignment and commit sequence.
 
 Agent commands process four passages concurrently by default; `--parallel 1` through `--parallel 16` controls the bound. Existing interface and direct API defaults remain one passage at a time. Every passage retains its own validated translation, review, retry and cancellation checks.
 

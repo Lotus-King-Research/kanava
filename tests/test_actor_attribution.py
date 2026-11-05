@@ -275,3 +275,97 @@ def test_annotation_authorship_and_subsequent_editor_are_distinct(tmp_path, clie
         assert stale.status_code == 409
         listed = client.get(f"/api/projects/{pid}/annotations").json()
         assert len(listed) == 1 and listed[0]["actor"] == actor and listed[0]["last_actor"] == "local-user"
+
+
+@pytest.mark.parametrize('client_id,actor,provider', [
+    ('agent-cli', 'agent', 'agent'), ('browser-client', 'local-user', 'human')])
+def test_source_tokens_adoption_and_history_restore_retain_request_actor(tmp_path, client_id, actor, provider):
+    app = create_app(tmp_path, enable_workers=False)
+    services, repo = app.state.services, app.state.services.workspace.repo
+    with TestClient(app, base_url='http://127.0.0.1:8743', headers={'X-Kanava-Client': client_id}) as client:
+        created = client.post('/api/projects', json={'text': 'བོད་ ཡིག།'},
+                              headers={'X-Operation-Id': 'source-actor-import'}).json()
+        services.pipeline.cli = FixtureCli(services)
+        assert services.pipeline.run_next()
+        eid, other = [item['translation_edition_id'] for item in created['editions']]
+        path = f'/api/editions/{eid}/segments/1'
+        before = client.get(path).json()
+        restore_body = {'operation_id': 'actor-restore', 'client_id': client_id, 'expected_sequence': 0,
+                        'expected_parent_revision': 1, 'text': ''}
+        response = client.post(path + '/restore/1', json=restore_body)
+        assert response.status_code == 200, response.text
+        restored = response.json()
+        assert restored['origin'] == provider
+        with repo.connection() as db:
+            lineage = repo.document(db, restored['provenance_ref'])
+            assert lineage['actor'] == repo.document(db, lineage['input_provenance_ref'])['actor'] == actor
+        assert client.post(path + '/restore/1', json=restore_body).json() == restored
+        body = {'operation_id': 'actor-word-correction', 'client_id': client_id,
+                'expected_sequence': restored['sequence'], 'expected_parent_revision': 1,
+                'expected_source_snapshot_id': before['source_tokens']['token_snapshot_id'],
+                'expected_preference_version': before['source_token_preference_version'],
+                'boundaries': [2, 4, 5, 8], 'reason': 'Correct word grouping'}
+        response = client.post(path + '/source-tokens', json=body)
+        assert response.status_code == 200, response.text
+        corrected = response.json()
+        snapshot = corrected['source_tokens']
+        assert snapshot['provider'] == provider
+        with repo.connection() as db:
+            assert repo.document(db, snapshot['provenance_ref'])['actor'] == actor
+            profile = repo.document(db, snapshot['profile_ref'])
+            assert profile['actor'] == actor and profile['profile_id'] == provider + '-source-boundaries-1'
+            assert repo.load(db, before['source_tokens']['token_snapshot_id']) == before['source_tokens']
+        assert client.post(path + '/source-tokens', json=body).json() == corrected
+        other_path = f'/api/editions/{other}/segments/1'
+        state = client.get(other_path).json()
+        response = client.post(other_path + '/source-tokens/adopt', json={
+            'operation_id': 'actor-word-adoption', 'client_id': client_id, 'expected_sequence': 0,
+            'expected_parent_revision': 1, 'expected_source_snapshot_id': state['source_tokens']['token_snapshot_id'],
+            'expected_preference_version': corrected['preference_version'], 'preferred_snapshot_id': snapshot['token_snapshot_id']})
+        assert response.status_code == 200, response.text
+        with repo.connection() as db:
+            lineage = repo.document(db, response.json()['draft']['provenance_ref'])
+            assert lineage['actor'] == repo.document(db, lineage['input_provenance_ref'])['actor'] == actor
+            assert db.execute('SELECT count(*) FROM ready WHERE ready=1').fetchone()[0] == 0
+        assert client.get(path).json()['segment']['source_text'] == before['segment']['source_text']
+    from kanava.backups import audit_database
+    audit_database(repo.path)
+
+
+@pytest.mark.parametrize('client_id,actor', [('agent-cli', 'agent'), ('browser-client', 'local-user')])
+def test_source_derivation_and_checkpoint_provenance_follow_request_actor(tmp_path, client_id, actor):
+    app = create_app(tmp_path, enable_workers=False)
+    services, repo = app.state.services, app.state.services.workspace.repo
+    with TestClient(app, base_url='http://127.0.0.1:8743', headers={'X-Kanava-Client': client_id}) as client:
+        created = client.post('/api/projects', json={'text': 'བོད་ ཡིག།'},
+                              headers={'X-Operation-Id': 'derive-actor-import'}).json()
+        services.pipeline.cli = FixtureCli(services)
+        assert services.pipeline.run_next()
+        source = created['source_edition']
+        response = client.post(f"/api/source-editions/{source['source_edition_id']}/derive", json={
+            'operation_id': 'actor-derive', 'expected_version': 1, 'text': 'ཆོས།', 'name': 'Corrected source',
+            'reason': 'Correct transcription', 'proposals': [{'text': 'ཆོས།', 'type': 'prose', 'formatting': 'body',
+                'list_item_id': None, 'boundary_uncertain': False, 'boundary_reason': None}]})
+        assert response.status_code == 200, response.text
+        derived = response.json()['source_edition']
+        with repo.connection() as db:
+            manifest, _ = services.workspace.manifest(db, derived['active_text_version_id'])
+            assert repo.document(db, manifest.provenance_ref)['actor'] == actor
+        draft = client.post(f"/api/source-editions/{derived['source_edition_id']}/drafts/open", json={
+            'operation_id': 'actor-source-open', 'base_text_version_id': derived['active_text_version_id']}).json()
+        draft_path = f"/api/source-drafts/{draft['source_draft_id']}"
+        response = client.put(draft_path, json={'operation_id': 'actor-source-save', 'client_id': client_id,
+            'expected_revision': draft['entity_version'], 'reason': 'Correct transcription again',
+            'passages': [{'segment_id': 1, 'text': 'ཆོས་གསར།'}]})
+        assert response.status_code == 200, response.text
+        finish_body = {'operation_id': 'actor-source-finish', 'expected_revision': response.json()['entity_version']}
+        response = client.post(draft_path + '/finish', json=finish_body)
+        assert response.status_code == 200, response.text
+        finished = response.json()
+        with repo.connection() as db:
+            version_id = finished['source_edition']['active_text_version_id']
+            manifest, _ = services.workspace.manifest(db, version_id)
+            assert repo.document(db, manifest.provenance_ref)['actor'] == actor
+            setting, _ = repo.setting(db, version_id, 'source_lineage')
+            assert repo.document(db, setting['lineage_ref'])['actor'] == actor
+        assert client.post(draft_path + '/finish', json=finish_body).json() == finished
