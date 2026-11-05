@@ -201,7 +201,7 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
 
     @app.get("/api/health")
     def health():
-        return {"status": "ok", "version": __version__, "library": str(r.directory),
+        return {"status": "ok", "version": __version__, "revision": os.environ.get("KANAVA_REVISION"), "library": str(r.directory),
                 "worker_running": bool(services.pipeline.thread and services.pipeline.thread.is_alive()), "worker_error": services.pipeline.worker_error}
 
     @app.get("/api/operations/{operation_id}")
