@@ -13,7 +13,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && curl -fsSL "https://github.com/openai/codex/releases/download/rust-v${CODEX_VERSION}/codex-x86_64-unknown-linux-musl.tar.gz" -o /tmp/codex.tgz \
     && echo "306865417d4ee7a927785852910a527f41e1e159add390ac5ae3accb67d44a13  /tmp/codex.tgz" | sha256sum -c - \
     && tar -xzf /tmp/codex.tgz -C /tmp && mv /tmp/codex-x86_64-unknown-linux-musl /usr/local/bin/codex \
-    && chmod 755 /usr/local/bin/codex && rm -rf /tmp/codex.tgz /var/lib/apt/lists/* \
+    && curl -fsSL "https://github.com/openai/codex/releases/download/rust-v${CODEX_VERSION}/codex-code-mode-host-x86_64-unknown-linux-musl.tar.gz" -o /tmp/codex-code-mode-host.tgz \
+    && echo "ac6cd6288f0e39f46a33eba1cfd37711651f14f33dbc73d6a1b82eb45e038cac  /tmp/codex-code-mode-host.tgz" | sha256sum -c - \
+    && tar -xzf /tmp/codex-code-mode-host.tgz -C /tmp && mv /tmp/codex-code-mode-host-x86_64-unknown-linux-musl /usr/local/bin/codex-code-mode-host \
+    && chmod 755 /usr/local/bin/codex /usr/local/bin/codex-code-mode-host && rm -rf /tmp/codex.tgz /tmp/codex-code-mode-host.tgz /var/lib/apt/lists/* \
     && useradd --uid 10001 --create-home kanava
 WORKDIR /app
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
