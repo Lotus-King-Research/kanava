@@ -84,7 +84,9 @@ export class Publications {
         const result = await api<{html: string; total_units: number; shown_units: number; next_start: number | null; diagnostics: Finding[]}>(`/projects/${this.project.project.project_id}/publication-preview?start=${start}&limit=30`, 'POST', request);
         if (ticket !== this.previewEpoch || this.pending || !this.modal.isConnected) return;
         this.frame.removeAttribute('src'); this.frame.srcdoc = result.html; this.frame.hidden = false;
-        this.previewLabel.textContent = `Unsaved draft preview · passages ${start + 1}–${start + result.shown_units} of ${result.total_units}. Download links, when present, still refer to the selected saved publication.`;
+        this.result.replaceChildren(el('h3', '', `${request.mode === 'final' ? 'Final' : 'Draft'} preview · ${layouts[request.layout as Layout]}`));
+        const details = el('div'); this.renderFindings(details, result.diagnostics); this.result.append(details);
+        this.previewLabel.textContent = `Unsaved ${request.mode} preview · passages ${start + 1}–${start + result.shown_units} of ${result.total_units}. Create a publication to save files; final publication requires all checks to pass.`;
         liveStatus.textContent = `Preview ready · ${result.diagnostics.length} checks on this page · nothing saved yet.`;
         liveNavigation.replaceChildren();
         if (start) liveNavigation.append(button('Previous preview passages', () => preview(Math.max(0, start - 30)), 'quiet'));

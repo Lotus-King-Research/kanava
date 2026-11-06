@@ -93,6 +93,14 @@ def test_final_layout_components_and_human_ready_requirement(published, layout):
 
 
 def test_final_rejects_an_unaccepted_draft_and_draft_snapshot_retains_exact_text(published):
+    import io
+
+    import docx
+    from bs4 import BeautifulSoup
+    from pypdf import PdfReader
+
+    from kanava.contracts import PublicationRender
+
     ready(published)
     services, _, request = published
     services.editor.save(request.translation_edition_id, 1, DraftSave(client_id='writer', operation_id='draft',
@@ -103,6 +111,22 @@ def test_final_rejects_an_unaccepted_draft_and_draft_snapshot_retains_exact_text
     doc = capture(published)
     assert doc.units[0].target_text == 'Fresh draft with ā and ཆོས།'
     assert doc.units[0].draft_ref and not doc.units[0].ready and doc.units[1].ready
+    snapshot = services.publications.render(doc.project_id, PublicationRender(
+        document_id=doc.document_id, formats=['html', 'pdf', 'docx', 'text', 'markdown']), 'clean-draft')
+    outputs = {fmt: services.publications.output(snapshot.publication_id, fmt)[1]
+               for fmt in ['html', 'pdf', 'docx', 'text', 'markdown']}
+    soup = BeautifulSoup(outputs['html'], 'html.parser')
+    assert not soup.select('.unit-state')
+    rendered = [soup.get_text(),
+                '\n'.join(p.extract_text() for p in PdfReader(io.BytesIO(outputs['pdf'])).pages),
+                '\n'.join(p.text for p in docx.Document(io.BytesIO(outputs['docx'])).paragraphs),
+                outputs['text'].decode(), outputs['markdown'].decode()]
+    for text in rendered:
+        assert 'draft publication' in text.lower()
+        assert 'Fresh draft with ā and ཆོས།' in text
+        assert '[Draft]' not in text and '[Ready]' not in text
+        assert all(d.message not in text for d in doc.diagnostics)
+    assert services.publications.history(doc.project_id)[0]['diagnostics'] == doc.diagnostics
 
 
 def test_human_acknowledgement_of_new_policy_is_authority_for_final(published):

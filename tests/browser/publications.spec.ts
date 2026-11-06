@@ -53,6 +53,7 @@ test('all five HTML, DOCX and PDF layouts render from frozen text with offline T
       }
       expect(await preview.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
       await expect(preview.getByText(/Draft publication/)).toBeVisible();
+      await expect(preview.locator('.unit-state')).toHaveCount(0);
       if (layout === 'target_phonetics_source') await preview.screenshot({path: 'test-results/publication-three-lines.png'});
     }
   } finally { await standalone.close(); }
@@ -84,10 +85,16 @@ test('publication GUI saves current text, keeps old previews, gates final, and e
   const downloadPromise = page.waitForEvent('download'); await firstText.click();
   const download = await downloadPromise; expect(download.suggestedFilename()).toMatch(/\.txt$/);
   await modal.getByLabel('Publication status').selectOption('final');
+  await expect(modal.locator('.publication-result h3')).toHaveText('Final preview · Translation + Tibetan');
+  await expect(preview.locator('.draft-status,.unit-state')).toHaveCount(0);
+  await expect(modal.locator('.publication-result').getByText(/checks need attention/)).toBeVisible();
+  await expect(modal.getByRole('link', {name: 'Text', exact: true})).toHaveCount(0);
   await modal.getByRole('button', {name: 'Create publication', exact: true}).click();
   await expect(modal.getByRole('status')).toContainText('Final');
   await expect(modal.getByRole('alert').getByText(/checks need attention/)).toBeVisible();
+  await modal.locator('.publication-history-item').filter({hasText: 'Draft'}).first().click();
   await expect(modal.getByRole('link', {name: 'Text', exact: true})).toHaveAttribute('href', firstURL!);
+  await expect(preview.locator('.draft-status')).toBeVisible();
   await modal.getByLabel('Layout', {exact: true}).selectOption('source');
   await expect(modal.getByLabel('Translation edition', {exact: true})).toBeDisabled();
   await modal.getByRole('button', {name: 'Create publication', exact: true}).click();

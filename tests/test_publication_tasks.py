@@ -60,6 +60,35 @@ def test_preview_rolls_back_every_artifact_and_pages_exact_units(publication):
     assert len(document.units) == 4
 
 
+@pytest.mark.parametrize('mode', ['draft', 'final'])
+def test_preview_respects_status_without_publishing_or_weakening_final_checks(publication, mode):
+    from fastapi.testclient import TestClient
+
+    from kanava.api import create_app
+
+    s, pid, request = publication
+    request = request.model_copy(update={'mode': mode})
+    app = create_app(s.workspace.repo.directory, enable_workers=False)
+    before = authority_counts(s)
+    with TestClient(app, base_url='http://127.0.0.1') as client:
+        response = client.post(f'/api/projects/{pid}/publication-preview?limit=2',
+                               json=request.model_dump(), headers={'X-Kanava-Client': 'local'})
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result['mode'] == f'unsaved_{mode}_preview' and result['requested_mode'] == mode
+    assert bool('Draft publication' in result['html']) == (mode == 'draft')
+    assert 'unit-state' not in result['html']
+    assert {d['code'] for d in result['diagnostics']} == {'NOT_READY'}
+    assert all(d['message'] not in result['html'] for d in result['diagnostics'])
+    assert result['shown_units'] == 2 and result['next_start'] == 2
+    assert authority_counts(s) == before
+    with pytest.raises(KanavaError) as error:
+        s.publications.capture(pid, request.model_copy(update={'mode': 'final'}), 'still-not-ready')
+    assert error.value.code == 'PUBLICATION_NOT_READY'
+    assert len(error.value.diagnostics) == 4
+    assert authority_counts(s) == before
+
+
 def test_real_renderer_commits_task_and_complete_batch_once(publication):
     s, pid, request = publication
     task = task_for(s, pid, request)

@@ -370,13 +370,6 @@ class Writer:
                     p._p.get_or_add_pPr().insert_element_before(
                         borders, "w:tabs", "w:suppressAutoHyphens", "w:spacing", "w:ind", "w:jc"
                     )
-            if publication.mode == "draft":
-                label = "Ready" if unit.ready else "Draft" if publication.layout != "source" else ""
-                details = "; ".join(d.message for d in unit.diagnostics if d.code != "NOT_READY")
-                if label or details:
-                    parts.append(
-                        (self.paragraph(label + (": " if label and details else "") + details, "note"), 0)
-                    )
             notes = attached.get(unit.segment_id, [])
             if notes:
                 p = self.paragraph("Notes: ", "note")

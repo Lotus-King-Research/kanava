@@ -259,7 +259,9 @@ class Publications:
             diagnostics = [d for unit in units for d in unit.diagnostics]
             diagnostics += [Diagnostic(code='ANNOTATION_ANCHOR_UNRESOLVED', path=f'annotations.{a.annotation_id}',
                                        message='This included note no longer matches its exact anchor.') for a in annotations if a.anchor_status == 'unresolved']
-            if request.mode == 'final' and diagnostics:
+            # Unsaved previews show the requested layout and return checks separately;
+            # only a persisted final publication confers publication eligibility.
+            if _preview is None and request.mode == 'final' and diagnostics:
                 raise KanavaError('PUBLICATION_NOT_READY', 'Final publication requires complete components, accepted translations, current human Ready marks and attached notes.',
                      409, diagnostics)
             appearance = self.s.appearance.resolve(db, project_id, 'publication')
@@ -286,13 +288,13 @@ class Publications:
         try:
             # The capture transaction is deliberately rolled back before rendering.
             # Even font/style artifacts and operation records are not committed.
-            self.capture(project_id, request.model_copy(update={'mode': 'draft'}), identity('preview_'), _preview=(start, limit))
+            self.capture(project_id, request, identity('preview_'), _preview=(start, limit))
         except _UnsavedPreview as result:
             return {'html': render_html(result.document, result.style, result.fonts, result.assets).decode('utf-8'),
                 'total_units': result.total, 'start': result.start, 'shown_units': len(result.document.units),
                 'next_start': result.start + len(result.document.units) if result.start + len(result.document.units) < result.total else None,
                 'diagnostics': [d.model_dump() for d in result.document.diagnostics],
-                'mode': 'unsaved_draft_preview', 'requested_mode': request.mode,
+                'mode': f'unsaved_{request.mode}_preview', 'requested_mode': request.mode,
                 'text_version_id': result.document.text_version_id,
                 'preview_content_sha256': digest(json_bytes([u.model_dump() for u in result.document.units]))}
         raise RuntimeError('The preview transaction did not roll back.')
