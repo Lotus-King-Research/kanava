@@ -41,6 +41,7 @@ def test_precedence_is_global_project_view_with_explicit_origins(appearance_work
     assert editor["values"]["target-size"] == 20 and editor["origins"]["target-size"] == "global"
     assert reader["values"]["target-size"] == 22 and reader["origins"]["target-size"] == "reader"
     assert publication["values"]["bo-size"] == 18 and publication["values"]["background"] == "#FFFFFF"
+    assert publication["values"]["running-header"] == "none"
     assert a.context(second)["effective"]["values"]["bo-size"] == 28
     assert a.context(None)["effective"]["values"]["bo-size"] == 28
     for key in ["global", "project", "reader", "publication"]:

@@ -74,7 +74,7 @@
   --margin-left: 18mm;
   --margin-right: 18mm;
   --publication-unit-spacing: 12pt;
-  --running-header: title;
+  --running-header: none;
   --running-footer: none;
   --page-numbers: outside;
 }

@@ -345,6 +345,48 @@ def test_unresolved_note_is_explicit_in_draft_and_blocks_final_inclusion(publish
     assert not capture(published, 'without-note', mode='final').diagnostics
 
 
+@pytest.mark.parametrize('layout', ['target_source', 'target_phonetics_source'])
+@pytest.mark.parametrize(('paper_width', 'paper_height', 'target_size'), [(148, 210, 20), (210, 148, 24)])
+def test_pdf_keeps_complete_pairs_on_one_page_without_default_running_headers(
+        published, layout, paper_width, paper_height, target_size):
+    import io
+
+    from pypdf import PdfReader
+
+    from kanava.publication_pdf import render
+    from kanava.publication_render import render_html
+
+    services, *_ = published
+    original = capture(published, layout=layout)
+    # Renderer-only boundary cases; these are never stored as accepted translations.
+    units = [original.units[0].model_copy(update={
+        'segment_id': index,
+        'target_text': f'Pair {index:03d} translation start.\n' + 'Extra translation line.\n' * (index % 3)
+                       + f'Pair {index:03d} translation end.',
+        'source_text': f'Pair {index:03d} Tibetan བོད་ ཡིག།',
+        'phonetic_text': f'Pair {index:03d} phonetics bö yik.',
+        'target_marks': [],
+    }) for index in range(1, 25)]
+    document = original.model_copy(update={'units': units})
+    with services.workspace.repo.connection() as db:
+        style = services.workspace.repo.document(db, document.style_profile_ref)
+        style['values'].update({'paper-width': paper_width, 'paper-height': paper_height,
+                                'target-size': target_size})
+        fonts = {font.filename: services.workspace.repo.content(db, font.content_ref) for font in document.fonts}
+    pdf, _ = render(render_html(document, style, fonts))
+    pages = [' '.join(page.extract_text().split()) for page in PdfReader(io.BytesIO(pdf)).pages]
+    assert len(pages) >= 3
+    assert sum(page.count(document.title) for page in pages) == 1
+    for unit in units:
+        markers = [f'Pair {unit.segment_id:03d} translation start.',
+                   f'Pair {unit.segment_id:03d} translation end.', f'Pair {unit.segment_id:03d} Tibetan']
+        if 'phonetics' in layout:
+            markers.append(f'Pair {unit.segment_id:03d} phonetics')
+        locations = [[index for index, page in enumerate(pages) if marker in page] for marker in markers]
+        assert all(len(found) == 1 for found in locations), (unit.segment_id, locations)
+        assert all(found == locations[0] for found in locations), (unit.segment_id, locations)
+
+
 def test_pdf_splits_an_oversized_unit_without_losing_text(published, tmp_path):
     import io
 

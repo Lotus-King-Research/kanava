@@ -107,7 +107,7 @@ REGISTRY = [
     number("Publication", "margin-left", "Left margin", 18, 5, 60, 1, "mm"),
     number("Publication", "margin-right", "Right margin", 18, 5, 60, 1, "mm"),
     number("Publication", "publication-unit-spacing", "Unit spacing", 12, 0, 48, 1, "pt"),
-    select("Publication", "running-header", "Running header", "title", ["title", "edition", "none"]),
+    select("Publication", "running-header", "Running header", "none", ["title", "edition", "none"]),
     select("Publication", "running-footer", "Running footer", "none", ["title", "edition", "none"]),
     select("Publication", "page-numbers", "Page numbers", "outside", ["outside", "center", "none"]),
 ]
