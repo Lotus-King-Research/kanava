@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import html
 import json
+import os
 import re
 import threading
 from contextlib import AsyncExitStack, asynccontextmanager
@@ -130,6 +131,8 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
         except KanavaError as exc:
             response = JSONResponse(exc.payload(), status_code=exc.status)
         response.headers['Cache-Control'] = 'no-store' if not request.url.path.startswith('/assets/') else 'public,max-age=3600'
+        if revision := os.environ.get('KANAVA_REVISION'):
+            response.headers['X-Kanava-Revision'] = revision
         response.headers['X-Content-Type-Options'] = 'nosniff'
         # Same-origin form posts need their Origin; no-referrer turns it into null in Chromium.
         response.headers['Referrer-Policy'] = 'same-origin'

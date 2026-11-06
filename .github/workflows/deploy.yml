@@ -31,3 +31,30 @@ jobs:
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           printf '%s\n' "$REVISION" | ssh -T -i ~/.ssh/kanava_deploy \
             -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o BatchMode=yes "root@$HOST"
+      - name: Verify the revision served by translate.padma.io
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [ "$latest" != "$REVISION" ]; then
+            echo "Superseded by $latest; its queued deployment verifies the public release."
+            exit 0
+          fi
+          headers_file=$(mktemp)
+          trap 'rm -f "$headers_file"' EXIT
+          for attempt in $(seq 1 12); do
+            if code=$(curl --silent --show-error --fail --max-time 10 \
+                --header 'Cache-Control: no-cache' --dump-header "$headers_file" \
+                --output /dev/null --write-out '%{http_code}' https://translate.padma.io/login); then
+              served=$(awk 'tolower($1) == "x-kanava-revision:" {gsub("\r", "", $2); print $2}' "$headers_file")
+              if [ "$code" = 200 ] && [ "$served" = "$REVISION" ]; then
+                echo "translate.padma.io serves $REVISION."
+                exit 0
+              fi
+            fi
+            sleep 5
+          done
+          echo "translate.padma.io did not serve the expected release $REVISION." >&2
+          exit 1
