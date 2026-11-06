@@ -132,3 +132,14 @@ def test_browser_form_login_keeps_same_origin_and_secure_cookie(hosted):
     assert client.get("/api/projects").status_code == 200
     assert client.post("/auth/login", headers={"Origin": "null"},
                        data={"username": "first", "password": PASSWORD}).status_code == 403
+
+
+def test_public_login_identifies_the_running_release_without_account_access(hosted, monkeypatch):
+    _app, client, _first, _second = hosted
+    revision = 'a' * 40
+    monkeypatch.setenv('KANAVA_REVISION', revision)
+    response = client.get('/login', follow_redirects=False)
+    assert response.status_code == 200
+    assert response.headers['X-Kanava-Revision'] == revision
+    assert response.headers['Cache-Control'] == 'no-store'
+    assert client.get('/api/projects').status_code == 401
