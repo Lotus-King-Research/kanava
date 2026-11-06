@@ -121,11 +121,10 @@ article{max-width:var(--reader-measure);margin:0 auto;padding:var(--margin-top) 
 .unit[data-format^=h] .source{font-weight:var(--heading-weight)}
 .unit[data-format=citation]{padding-inline-start:var(--pair-spacing);border-inline-start:1px solid currentColor}
 .unit[data-format=colophon] .target{font-style:italic}
-.unit-state{font-size:var(--note-size);margin-top:var(--pair-spacing)}
 .note-calls{font-size:var(--note-size)}.notes{font-size:var(--note-size);line-height:var(--research-leading);margin-top:var(--heading-before)}
 .notes li{margin-bottom:var(--entry-spacing);white-space:pre-wrap;overflow-wrap:anywhere}
 .provenance{font-size:var(--note-size);margin-top:var(--heading-before);overflow-wrap:anywhere}.provenance pre{white-space:pre-wrap}
-@media print{article{max-width:none;padding:0}.provenance{display:none}.unit-state{font-size:var(--note-size)}a{text-decoration:none}}
+@media print{article{max-width:none;padding:0}.provenance{display:none}a{text-decoration:none}}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
 """)
     for rank in range(1, 6):
@@ -223,12 +222,10 @@ def render_html(document: PublicationDocument, style, fonts, assets=None):
         + "</p>",
     ]
     if document.mode == "draft":
-        detail = " Ready status appears for each translated unit." if document.layout != "source" else ""
         parts.append(
             '<p class="draft-status">Draft publication · '
             + str(len(document.diagnostics))
             + " unresolved checks."
-            + detail
             + "</p>"
         )
     note_numbers = {a.annotation_id: i for i, a in enumerate(document.annotations, 1)}
@@ -261,20 +258,6 @@ def render_html(document: PublicationDocument, style, fonts, assets=None):
                     for a in notes
                 )
                 + "</p>"
-            )
-        if document.mode == "draft" and document.layout != "source":
-            label = "Ready" if unit.ready else "Draft"
-            parts.append(
-                '<p class="unit-state">'
-                + escape(
-                    label
-                    + (": " + "; ".join(d.message for d in unit.diagnostics) if unit.diagnostics else "")
-                )
-                + "</p>"
-            )
-        elif document.mode == "draft" and unit.diagnostics:
-            parts.append(
-                '<p class="unit-state">' + escape("; ".join(d.message for d in unit.diagnostics)) + "</p>"
             )
         parts.append("</section>")
     if document.annotations:
@@ -327,10 +310,6 @@ def render_text(document, markdown=False):
                 else ""
             )
             group.append(prefix + escape(text))
-        if document.mode == "draft":
-            if document.layout != "source":
-                group.append("[Ready]" if unit.ready else "[Draft]")
-            group.extend("[" + escape(d.message) + "]" for d in unit.diagnostics)
         notes = [str(i) for i, _ in attached.get(unit.segment_id, [])]
         if notes:
             group.append("Notes: " + ", ".join(notes))
