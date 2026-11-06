@@ -437,8 +437,10 @@ def test_running_header_cannot_escape_the_standalone_style_element(published):
     doc = capture(published).model_copy(update={'title': '</style><script>alert(1)</script>'})
     with services.workspace.repo.connection() as db:
         style = services.workspace.repo.document(db, doc.style_profile_ref)
+        style['values']['running-header'] = 'title'
         fonts = {font.filename: services.workspace.repo.content(db, font.content_ref) for font in doc.fonts}
     soup = BeautifulSoup(render_html(doc, style, fonts), 'html.parser')
+    assert 'alert(1)' in soup.style.string
     assert not soup.select('script')
     assert soup.select_one('.title').get_text() == doc.title
 
