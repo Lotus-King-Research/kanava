@@ -363,8 +363,8 @@ def test_pdf_keeps_complete_pairs_on_one_page_without_default_running_headers(
         'segment_id': index,
         'target_text': f'Pair {index:03d} translation start.\n' + 'Extra translation line.\n' * (index % 3)
                        + f'Pair {index:03d} translation end.',
-        'source_text': f'Pair {index:03d} Tibetan བོད་ ཡིག།',
-        'phonetic_text': f'Pair {index:03d} phonetics bö yik.',
+        'source_text': f'Pair {index:03d} Tibetan start བོད་ ཡིག།\nPair {index:03d} Tibetan end.',
+        'phonetic_text': f'Pair {index:03d} phonetics start bö yik.\nPair {index:03d} phonetics end.',
         'target_marks': [],
     }) for index in range(1, 25)]
     document = original.model_copy(update={'units': units})
@@ -379,9 +379,11 @@ def test_pdf_keeps_complete_pairs_on_one_page_without_default_running_headers(
     assert sum(page.count(document.title) for page in pages) == 1
     for unit in units:
         markers = [f'Pair {unit.segment_id:03d} translation start.',
-                   f'Pair {unit.segment_id:03d} translation end.', f'Pair {unit.segment_id:03d} Tibetan']
+                   f'Pair {unit.segment_id:03d} translation end.',
+                   f'Pair {unit.segment_id:03d} Tibetan start', f'Pair {unit.segment_id:03d} Tibetan end.']
         if 'phonetics' in layout:
-            markers.append(f'Pair {unit.segment_id:03d} phonetics')
+            markers.extend([f'Pair {unit.segment_id:03d} phonetics start',
+                            f'Pair {unit.segment_id:03d} phonetics end.'])
         locations = [[index for index, page in enumerate(pages) if marker in page] for marker in markers]
         assert all(len(found) == 1 for found in locations), (unit.segment_id, locations)
         assert all(found == locations[0] for found in locations), (unit.segment_id, locations)
