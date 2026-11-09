@@ -929,7 +929,7 @@ class Workbench {
     if (this.view === 'reader') this.scroll.dataset.review = String(this.reviewShown); else delete this.scroll.dataset.review;
     this.viewport = viewport; await viewport.mount(query,this.searchScope,this.passageFilter);
     if (sequence !== this.loadSequence) {viewport.dispose(); return;}
-    viewport.setSegmentationStatus(segmentationStatus(this.status?.source_status?.processing));
+    viewport.setSegmentationStatus(segmentationStatus(this.status?.source_status));
     this.scroll.dataset.mounted = 'true'; this.syncToolbar(); this.renderFind(); this.railControls(); await this.refreshRail();
     if (this.focusMode) this.holdFocus(); else if (remembered('kanava-focus')) await this.setFocus(true);
   }
@@ -1783,7 +1783,7 @@ class Workbench {
         const reader = this.viewport;
         if (!reader.total) {
           if (status.source_status?.total) { await this.loadRows(); return; }
-          reader.setSegmentationStatus(segmentationStatus(status.source_status?.processing));
+          reader.setSegmentationStatus(segmentationStatus(status.source_status));
         }
         if (changed || processing.state === 'running' || reader.pendingRefresh) {
           if (this.view === 'reader') reader.preserveLayout();
