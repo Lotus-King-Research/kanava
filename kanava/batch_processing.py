@@ -132,10 +132,31 @@ class BatchProcessing:
             return result
 
     def _stage(self, operation, key, instructions, schema, prepare):
-        self.p._step(self.run, f"{operation}:batch:{key}",
-                     lambda: self._prepare(operation, instructions, prepare(), schema),
-                     schema, self.profile, self.preflight,
-                     lambda value, execution: self._apply(operation, value, execution))
+        def step(key, request):
+            return self.p._step(self.run, key, request, schema, self.profile, self.preflight,
+                                lambda value, execution: self._apply(operation, value, execution),
+                                recover_timeout=split)
+
+        def split(key, context, instructions):
+            items = context["items"]
+            if len(items) < 2:
+                return None
+            # Slice the retained request so members keep their original bindings.
+            midpoint = len(items) // 2
+            results, timeout = [], None
+            for part, subset in enumerate((items[:midpoint], items[midpoint:]), 1):
+                try:
+                    results.append(step(f"{key}:part:{part}", lambda: self.p._request(
+                        self.run, operation, None, instructions, {**context, "items": subset}, schema)))
+                except KanavaError as exc:
+                    if exc.code != "EXECUTION_TIMEOUT":
+                        raise
+                    timeout = exc
+            if timeout is not None:
+                raise timeout
+            return {"recovered_parts": results}
+
+        step(f"{operation}:batch:{key}", lambda: self._prepare(operation, instructions, prepare(), schema))
 
     def tokenize(self, source, segments, key, instructions):
         with self.r.connection() as db:
@@ -156,7 +177,7 @@ class BatchProcessing:
                                  for sid, eids in missing if eids])
 
     def review(self, segments, edition_id, key, instructions):
-        missing = []
+        candidates, missing = [], []
         with self.r.transaction() as db:
             self.p.guard(self.run.job_id)(db)
             edition = self.w.edition(db, edition_id)
@@ -169,11 +190,12 @@ class BatchProcessing:
                 pair = PairRevision.model_validate(head)
                 self.p._policy_check(db, pair, seg, policy, policy_ref)
                 notes = self.s.annotations.review_notes(db, pair)
+                candidates.append((pair, notes))
                 if not self.p._existing_review(db, pair, policy_ref, notes):
                     missing.append((pair, notes))
         if missing:
-            version = digest(json_bytes({"pairs": [p.pair_revision_id for p, _ in missing], "policy": policy_ref,
-                                         "notes": [notes for _, notes in missing]}))
+            version = digest(json_bytes({"pairs": [p.pair_revision_id for p, _ in candidates], "policy": policy_ref,
+                                         "notes": [notes for _, notes in candidates]}))
             self._stage("review", f"{key}:{edition_id}:{version}", instructions, BatchResponse[ReviewItem],
                         lambda: [self.p._review_request(self.run, pair, policy_ref=policy_ref, editorial_notes=notes)
                                  for pair, notes in missing])

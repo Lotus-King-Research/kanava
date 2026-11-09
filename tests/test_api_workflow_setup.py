@@ -158,3 +158,67 @@ def test_invalid_batch_member_rolls_back_and_retry_reuses_tokenization(client):
     detail = http.get(f'/api/jobs/{job_id}').json()
     assert detail['run']['state'] == 'completed', detail
     assert [operation for operation, _ in fixture.calls].count('tokenization') == 1
+
+
+@pytest.mark.parametrize('stage', ['tokenization', 'translation', 'review'])
+def test_batch_timeout_splits_and_retry_reuses_accepted_parts(client, stage):
+    http, services = client
+    fixture = FixtureCli(services)
+    fixture.review_outcome = 'pass'
+    fixture.fail_code = 'EXECUTION_TIMEOUT'
+    services.pipeline.cli = fixture
+    project = create(http, text='\n\n'.join(['བོད་ ཡིག།'] * 4), processing={'mode': 'whole'})
+    job_id = project['job_id']
+    eid = project['editions'][0]['translation_edition_id']
+
+    def members(operation, prompt):
+        if operation != stage:
+            return ()
+        context = prompt['context']
+        if stage == 'translation':
+            return tuple(item['target_segment_id'] for item in context['items'])
+        items = [{**context['shared'], **item['context']} for item in context['items']]
+        if stage == 'review':
+            if items[0]['pair']['translation_edition_id'] != eid:
+                return ()
+            return tuple(item['pair']['segment_id'] for item in items)
+        return tuple(item['target_segment']['segment_id'] for item in items)
+
+    def fail_request(operation, prompt):
+        ids = members(operation, prompt)
+        return ids == (1, 2, 3, 4) or 3 in ids
+
+    fixture.fail_request = fail_request
+    assert services.pipeline.run_next()
+    detail = http.get(f'/api/jobs/{job_id}').json()
+    assert detail['run']['state'] == 'failed', detail
+    calls = [(ids, prompt) for operation, prompt in fixture.calls if (ids := members(operation, prompt))]
+    assert [ids for ids, _ in calls[:3]] == [(1, 2, 3, 4), (1, 2), (3, 4)]
+    assert all(ids == (3,) for ids, _ in calls[3:-1])
+    assert calls[-1][0] == (4,)
+    root_items = calls[0][1]['context']['items']
+    for ids, prompt in calls[1:]:
+        assert prompt['context']['items'] == [root_items[sid - 1] for sid in ids]
+        assert prompt['context']['shared'] == calls[0][1]['context']['shared']
+
+    def state(sid):
+        return http.get(f'/api/editions/{eid}/segments/{sid}').json()
+
+    if stage == 'translation':
+        assert state(3)['head'] is None
+        assert all(state(sid)['head'] for sid in (1, 2, 4))
+    elif stage == 'review':
+        assert not state(3)['reviews']
+        assert all(state(sid)['reviews'] for sid in (1, 2, 4))
+
+    fixture.calls.clear()
+    fixture.fail_request = lambda operation, prompt: False
+    assert http.post(f'/api/jobs/{job_id}/control', json={'action': 'retry'}).status_code == 200
+    assert services.pipeline.run_next()
+    detail = http.get(f'/api/jobs/{job_id}').json()
+    assert detail['run']['state'] == 'completed', detail
+    assert detail['run']['completed_segments'] == 4
+    resumed = [(ids, prompt) for operation, prompt in fixture.calls if (ids := members(operation, prompt))]
+    assert [ids for ids, _ in resumed] == [(3,)]
+    assert resumed[0][1]['context']['items'] == [root_items[2]]
+    assert all(len(state(sid)['reviews']) == 1 for sid in range(1, 5))
