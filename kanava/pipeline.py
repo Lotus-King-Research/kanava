@@ -400,7 +400,7 @@ class Pipeline:
             self.r.record(db, request.request_id, 'model_request', request)
             return request
 
-    def _step(self, run, key, request_factory, model, profile, preflight, apply):
+    def _step(self, run, key, request_factory, model, profile, preflight, apply, *, recover_timeout=None):
         step_id = 'step_' + digest(run.pipeline_run_id + ':' + key)[:32]
         with self.r.connection() as db:
             exists = db.execute('SELECT 1 FROM entities WHERE id=?', (step_id,)).fetchone()
@@ -428,6 +428,18 @@ class Pipeline:
             else:
                 context = self.r.document(db, request['context_ref'])
                 instructions = self.r.document(db, request['instructions_ref'])['instructions']
+
+        def resume_smaller_requests():
+            if recover_timeout is not None:
+                result = recover_timeout(key, context, instructions)
+                if result is not None:
+                    self._step_finish(step, result)
+                    return result
+            return None
+
+        if step.error and step.error.code == 'EXECUTION_TIMEOUT':
+            if (result := resume_smaller_requests()) is not None:
+                return result
         # Interrupted libraries may retain the earlier literal-text segmentation
         # contract. Resume its exact request, without changing its schema or input.
         if step.operation == 'segmentation' and request['response_schema_ref'] == digest(json_bytes(SegmentationResponse.model_json_schema())):
@@ -490,6 +502,9 @@ class Pipeline:
                     _, version = self.r.entity(db, step.step_id, RunStep, 'run_step')
                     step.state, step.error, step.updated_at = 'failed', Diagnostic(code=exc.code, path=key, message=str(exc)), now()
                     self.r.put_entity(db, step.step_id, 'run_step', step, version, run.pipeline_run_id)
+                if exc.code == 'EXECUTION_TIMEOUT':
+                    if (result := resume_smaller_requests()) is not None:
+                        return result
                 if exc.code not in RETRYABLE or retry >= profile.retry_limit:
                     raise
                 if execution.value is not None or repair is None:
