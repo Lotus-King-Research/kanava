@@ -132,7 +132,7 @@ test('a passage is reviewed from start to finish without the pointer: read, chec
   // R marks it Ready: its finding needs acknowledging, and Enter confirms.
   await page.keyboard.press('r');
   const acknowledge = page.getByRole('dialog', {name: 'Review remaining findings', exact: true});
-  await expect(acknowledge.getByRole('button', {name: 'Mark Ready with acknowledgement', exact: true})).toBeFocused();
+  await expect(acknowledge.getByRole('button', {name: 'Mark Ready and acknowledge findings', exact: true})).toBeFocused();
   await page.keyboard.press('Enter');
   await expect.poll(async () => (await state(page, eid, 9)).ready).toBe(true);
   await expect(acknowledge).toBeHidden(); await expect(row(page, 9)).toBeFocused();

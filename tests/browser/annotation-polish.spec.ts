@@ -24,7 +24,7 @@ test('background polling preserves older thread pages and comment-page position'
   const card=page.locator(`[data-note="${posts[0].annotation_id}"]`);await card.getByRole('button',{name:'Comments',exact:true}).click();await expect(card.locator('.thread-comment')).toHaveCount(30);await card.getByRole('button',{name:'More comments',exact:true}).click();await expect(card.locator('.thread-comment')).toHaveCount(35);
   await create(page,pid,eid,'The next comment.',posts[0].annotation_id);
   await expect(card.locator('.thread-comment')).toHaveCount(36,{timeout:15000});await expect(page.locator('.thread-card')).toHaveCount(25);
-  expect(await page.locator('.thread-card>.thread-post-body p').allTextContents()).toEqual(posts.map(p=>p.body).reverse());
+  await expect(page.locator('.thread-card > .thread-post-body [data-note-field="body"]')).toHaveText(posts.map(p=>p.body).reverse());
 });
 
 test('composition is preserved when closing notes and Ready shortcuts cannot submit a note',async({page})=>{

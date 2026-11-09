@@ -147,7 +147,7 @@ class PublicationTasks:
                 with self.r.transaction() as db:
                     for row in db.execute("SELECT id FROM entities WHERE kind='publication_task' AND json_extract(data,'$.state')='running'").fetchall():
                         task, version = self._get(db, row['id'])
-                        task.update(state='paused', attempt_id=None, error='The previous renderer was interrupted. Retry from the retained document.', updated_at=now())
+                        task.update(state='paused', attempt_id=None, error='Export interrupted. Retry from the saved document.', updated_at=now())
                         self.r.put_entity(db, task['task_id'], 'publication_task', task, version, task['project_id'])
                 while not self.stop_event.is_set():
                     try:
@@ -204,6 +204,6 @@ class PublicationTasks:
             current, version = self._get(db, task['task_id'])
             if current['state'] == 'running' and current['attempt_id'] == attempt_id:
                 current.update(state='paused' if self.stop_event.is_set() else 'failed', attempt_id=None,
-                    error=reason or 'No completed publication batch was acknowledged. Retry the retained document.', updated_at=now())
+                    error=reason or 'Export completion unconfirmed. Retry from the saved document.', updated_at=now())
                 self.r.put_entity(db, task['task_id'], 'publication_task', current, version, current['project_id'])
         return True

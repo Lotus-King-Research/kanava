@@ -44,9 +44,9 @@ export const saveState = new SaveState();
 
 /** What the bar says for each state, and what it offers. */
 export const saveLabels: Record<SaveKind, {text: string; detail: string}> = {
-  saved: {text: 'Saved', detail: 'Every change is saved.'},
-  saving: {text: 'Saving…', detail: 'Your latest changes are being saved.'},
-  failed: {text: 'Not saved', detail: 'A change could not be saved yet. Your text is kept in this browser. Select to try again.'},
-  conflict: {text: 'Changed elsewhere', detail: 'A passage changed in another window. Select to choose which text to keep.'},
-  offline: {text: 'Offline', detail: 'Kanava cannot reach the library. Changes are kept in this browser and saved when it is back.'},
+  saved: {text: 'Saved', detail: 'Saved to the library.'},
+  saving: {text: 'Saving…', detail: 'Saving to the library.'},
+  failed: {text: 'Not saved', detail: 'Select to retry the save or open the affected passage.'},
+  conflict: {text: 'Changed elsewhere', detail: 'Passage changed in another window. Select to compare drafts.'},
+  offline: {text: 'Offline', detail: 'Library connection unavailable.'},
 };

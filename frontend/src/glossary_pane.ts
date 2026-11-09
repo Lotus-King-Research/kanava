@@ -58,7 +58,7 @@ export class GlossaryPane {
     const create=iconButton('plus','New glossary collection',()=>this.create());
     const manage=this.section('Collection',[create]);
     const menu=select([],this.collection);menu.setAttribute('aria-label','Glossary collection');
-    for(const [kind,label] of [['glossary','Your glossary collections'],['padma','Padma reference collections']] as const){
+    for(const [kind,label] of [['glossary','Glossary collections'],['padma','Padma reference collections']] as const){
       const group=el('optgroup');group.label=label;
       for(const c of this.data.collections.filter(c=>c.kind===kind)){const option=el('option','',c.name+(c.active?'':' · retired')+(c.kind==='padma'?' · reference'+(c.installed?'':' · not downloaded'):''));option.value=c.id;option.disabled=!c.active;group.append(option);}menu.append(group);
     }
@@ -89,7 +89,7 @@ export class GlossaryPane {
         });references.append(download,el('span','muted','Download for lookup'));
       }
       references.append(iconButton('research','Manage Padma reference collections',this.actions.dictionaries));
-      manage.append(references,el('p','muted glossary-reference-note',`Your project still uses ${this.data.collections.find(c=>c.id===this.data.selected_id)?.name??'no glossary'}. Reference definitions are not enforced; copy a word into your glossary to use a chosen rendering.`));
+      manage.append(references,el('p','muted glossary-reference-note',`Active glossary · ${this.data.collections.find(c=>c.id===this.data.selected_id)?.name??'None'}. Copy terms to the glossary to use them in translation.`));
     }
     this.quickState=null;this.content.append(manage);
     if(current?.kind==='glossary'&&current.editable)this.quickEntry();
@@ -130,7 +130,7 @@ export class GlossaryPane {
           const next=structuredClone(q);if(JSON.stringify(next.cells)===JSON.stringify(attempted.patches[0].after))next.cells=Array(8).fill('');delete next.attempt;return next;
         },'Word added · saved');if(this.current?.id===collection){this.current.count=result.rows.length;const line=this.content.querySelector('.glossary-collection-state');if(line)line.textContent='In use for this project · '+result.rows.length+(result.rows.length===1?' word':' words');}
         if(form.isConnected){controls[0].focus({preventScroll:true});await this.search();}
-      }catch(error){if(error instanceof ApiError&&error.status>=400&&error.status<500&&![408,409,429].includes(error.status)){settleFormRecovery<Quick>(key,q=>q.attempt?.operation_id===attempted.operation_id,q=>{const next=structuredClone(q);delete next.attempt;return next;},'Word not added. Check the fields and try again.');}else note.textContent='Not confirmed yet. Retry Add word; the same addition will not be duplicated.';report(error);}
+      }catch(error){if(error instanceof ApiError&&error.status>=400&&error.status<500&&![408,409,429].includes(error.status)){settleFormRecovery<Quick>(key,q=>q.attempt?.operation_id===attempted.operation_id,q=>{const next=structuredClone(q);delete next.attempt;return next;},'Word not added. Check the fields and try again.');}else note.textContent='Addition unconfirmed. Retry Add word without creating a duplicate.';report(error);}
       finally{this.quickBusy=false;state();this.quickState?.();}
     };
     form.onsubmit=event=>{event.preventDefault();void submit();};form.onkeydown=event=>{if(event.key==='Enter'&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!(event.target instanceof HTMLTextAreaElement)){event.preventDefault();if(!event.isComposing&&!composing){if(event.target===controls[0]&&!quick.cells[1].trim())controls[1].focus();else void submit();}}};
@@ -146,7 +146,7 @@ export class GlossaryPane {
   }
   private async search(offset=0){
     const ticket=++this.ticket,collection=this.across?'all':this.collection,results=this.results,status=this.resultStatus;
-    if(!collection||this.across&&!this.query.trim()){results.replaceChildren();results.inert=false;status.textContent=this.across?'Search all your glossaries and downloaded Padma references.':'';return;}
+    if(!collection||this.across&&!this.query.trim()){results.replaceChildren();results.inert=false;status.textContent=this.across?'Search glossaries and downloaded Padma references.':'';return;}
     results.inert=true;status.textContent='Searching…';
     try{const page=await api<Results>(`${this.endpoint}/search?`+new URLSearchParams({edition_id:this.edition.translation_edition_id,query:this.query,collection,offset:String(offset)}));
       if(ticket!==this.ticket||!results.isConnected)return;
@@ -159,7 +159,7 @@ export class GlossaryPane {
           if(match.cells![2])card.append(el('p','glossary-word-excerpt',match.cells![2]));
           if(match.editable)actions.append(iconButton('table','Edit word in table',()=>this.actions.table(match.collection_id,match.entry_id)));
         }else{card.append(dictionaryEntry(match as DictionaryEntry));}
-        actions.append(iconButton('copy',match.kind==='padma'?'Use as a starting point in my glossary':'Copy word to selected glossary',()=>this.copyWord(match)));card.append(actions);results.append(card);
+        actions.append(iconButton('copy',match.kind==='padma'?'Copy to glossary draft':'Copy word to selected glossary',()=>this.copyWord(match)));card.append(actions);results.append(card);
       }
       if(!page.entries.length)results.append(el('p','muted glossary-empty','No matching words in the available collections.'));
       if(page.unavailable.length)results.append(button(`${page.unavailable.length} Padma reference collections unavailable · Manage downloads`,()=>this.actions.dictionaries(),'quiet glossary-recovery-link'));
@@ -175,7 +175,7 @@ export class GlossaryPane {
     const key=`kanava-glossary-quick:${this.library}:${clientId}:${destination.id}`;
     const old=JSON.parse(recoveryStorage.getItem(key)??'null') as Quick|null;
     if(old?.attempt||old?.cells.some(v=>v)){report(new Error('Finish the word already in quick entry before copying another.'));this.collection=destination.id;this.render();return;}
-    const cells=match.cells?[...match.cells]:[match.headword??'','',new DOMParser().parseFromString(match.description??'','text/html').body.textContent??'','','','',`${match.collection_name} · entry ${match.entry_number} · ${match.data_revision}\nSource SHA-256: ${match.data_sha256}`,'Choose and verify the English rendering.'];
+    const cells=match.cells?[...match.cells]:[match.headword??'','',new DOMParser().parseFromString(match.description??'','text/html').body.textContent??'','','','',`${match.collection_name} · entry ${match.entry_number} · ${match.data_revision}\nSource SHA-256: ${match.data_sha256}`,''];
     recoveryStorage.setItem(key,JSON.stringify({cells}));this.collection=destination.id;this.render();
     this.content.querySelector<HTMLInputElement>('.glossary-quick-fields input[aria-label="English"]')?.focus({preventScroll:true});
   }
@@ -216,7 +216,7 @@ export class GlossaryPane {
     const modal=dialog(duplicate?'Duplicate glossary':'New glossary collection');
     const source=duplicate?this.collection:null,name=input(duplicate?this.current!.name+' copy':'','Collection name');
     const operationId=operation();let submitted:Record<string,unknown>|null=null;
-    modal.append(field('Glossary name',name),el('p','muted','This collection will be used for this project. Its terms guide translation; your text is not rewritten.'));
+    modal.append(field('Glossary name',name),el('p','muted','This glossary guides future translation and review for the project.'));
     const submit=button(duplicate?'Duplicate and use':'Create and use',async()=>{
       if(!name.value.trim())throw new Error('Give this glossary a name.');submit.disabled=true;name.disabled=true;
       submitted??={name:name.value,source_id:source,expected_selection_version:this.data.selection_version};
@@ -231,14 +231,14 @@ export class GlossaryPane {
   }
   private helpText(){
     this.help.id='glossary-help-'+operation();this.root.closest('.fullscreen-view')?.querySelector('.glossary-info')?.setAttribute('aria-controls',this.help.id);
-    this.help.append(el('h3','','Your translation vocabulary'),el('p','','A glossary records how you want Tibetan words and expressions rendered in English. It is a set of your translation decisions—not the list of texts in Library.'));
+    this.help.append(el('h3','','Translation vocabulary'),el('p','','A glossary sets preferred translations for Tibetan terms.'));
     for(const [heading,text] of [
-      ['Choose once for the project','Select a glossary in the collection dropdown. Your choice is saved for this project, across its translations. Choosing a different glossary changes the terminology used for future translation and review; it does not rewrite existing text or mark passages Ready. Older edition-specific overrides remain available in Advanced.'],
-      ['Add a word quickly','Enter Tibetan and English, then press Enter or the plus icon. The word is saved immediately. The other six columns are optional and live under More word details. Unsubmitted quick-entry text is kept in this browser until you add it.'],
-      ['Work in the table','The table icon opens all eight glossary columns across the editor area. Edits autosave. Paste as many rows as needed; additional rows are created. The × returns to your text. Incomplete rows are saved, but do not guide translation until Tibetan and English are filled.'],
-      ['Find words across collections','Search this collection or choose All collections. Results include your saved glossaries and downloaded Padma references, with the source named for each result. The row icon opens the exact word in its table.'],
-      ['Padma is reference material','Padma collections appear in the same chooser as read-only references. Browsing one does not replace your project glossary or make all dictionary definitions mandatory. Download a missing source from Dictionaries. Copy a useful entry into quick entry, choose the English rendering, then add it to your glossary.'],
-      ['Recover earlier work','The recovery link opens unfinished drafts for inspection. Nothing is discarded or applied just by opening it. Blank Tibetan or English fields can continue in the table; they no longer block the rest of a collection. Revision history and earlier settings stay in Advanced.'],
+      ['Choose once for the project','Select the project glossary in the collection menu. Edition overrides are listed in Advanced.'],
+      ['Add a word quickly','Enter Tibetan and English, then press Enter or select + to save. Optional fields are under More word details. Unsubmitted entries are stored in this browser.'],
+      ['Work in the table','The table shows all eight columns and autosaves edits. Paste rows to extend the table. Select × to return to the text.'],
+      ['Find words across collections','Search this collection or select All collections. Results show the source collection. The row icon opens the term in its table.'],
+      ['Padma is reference material','Padma collections are read-only references. Download sources from Dictionaries.'],
+      ['Recover earlier work','Open unfinished drafts from the recovery link. Revision history and earlier settings are in Advanced.'],
     ])this.help.append(el('h4','',heading),el('p','',text));
     this.help.append(button('Back to glossary',()=>this.toggleHelp(false),'quiet'));
   }

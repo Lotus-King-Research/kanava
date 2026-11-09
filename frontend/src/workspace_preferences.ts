@@ -14,7 +14,7 @@ const states = new Map<string, State>();
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const keys = (value: WorkspacePreferences) => Object.keys(value) as (keyof WorkspacePreferences)[];
 export const workspacePending = () => [...states.values()].some(s => s.dirty || s.flight);
-function retain(state: State) { try { recoveryStorage.setItem(state.key, JSON.stringify({base: state.base, preferences: state.preferences, version: state.version})); } catch { notify('Your workspace choices could not be kept in this browser.', true); } }
+function retain(state: State) { try { recoveryStorage.setItem(state.key, JSON.stringify({base: state.base, preferences: state.preferences, version: state.version})); } catch { notify('Workspace settings could not be saved in this browser.', true); } }
 async function mergeChoices(base: WorkspacePreferences, local: WorkspacePreferences, remote: WorkspacePreferences) {
   const merged = {...remote}, conflicts: (keyof WorkspacePreferences)[] = [];
   for (const key of keys(local)) {
@@ -33,7 +33,7 @@ async function mergeChoices(base: WorkspacePreferences, local: WorkspacePreferen
       modal.append(field(key.replaceAll('_', ' '), choices));
     }
     modal.append(button('Use these choices', () => { committed = true; modal.close(); resolve(merged); }, 'primary'));
-    modal.addEventListener('close', () => { if (!committed) reject(new Error('Workspace choices still differ between windows; this window’s choices are kept until you choose.')); });
+    modal.addEventListener('close', () => { if (!committed) reject(new Error('Workspace settings conflict between windows. Settings in this window remain active.')); });
   });
 }
 export async function loadWorkspace(projectId: string, libraryId: string): Promise<Saved> {
@@ -44,15 +44,15 @@ export async function loadWorkspace(projectId: string, libraryId: string): Promi
   else {
     let journal: {base: WorkspacePreferences; preferences: WorkspacePreferences} | null = null;
     try {journal = JSON.parse(recoveryStorage.getItem(key) ?? 'null');}
-    catch {throw new Error('The workspace choices kept in this browser could not be read; they were left unchanged.');}
+    catch {throw new Error('Local workspace settings could not be read.');}
     if (journal && !equal(journal.preferences, remote.preferences)) {
-      if (!journal.base || !journal.preferences) throw new Error('The workspace choices kept in this browser are in an older form; they were left unchanged.');
+      if (!journal.base || !journal.preferences) throw new Error('Local workspace settings use an older format.');
       const useLocal = await new Promise<boolean>((resolve, reject) => {
         const modal = dialog('Recover workspace choices'); let decided = false;
-        modal.append(el('p', '', 'This browser kept workspace choices the library has not saved.'),
+        modal.append(el('p', '', 'Unsaved workspace settings found in this browser.'),
           button('Review recovered choices', () => {decided = true; modal.close(); resolve(true);}, 'primary'),
           button('Use library choices', () => {decided = true; modal.close(); resolve(false);}, 'quiet'));
-        modal.addEventListener('close', () => {if (!decided) reject(new Error('The workspace choices kept in this browser are still waiting; they are unchanged.'));});
+        modal.addEventListener('close', () => {if (!decided) reject(new Error('Workspace recovery pending.'));});
       });
       if (useLocal) {preferences = await mergeChoices(journal.base, journal.preferences, remote.preferences); dirty = !equal(preferences, remote.preferences);}
     }
@@ -107,7 +107,7 @@ export function workspaceDialog(appearance: Appearance, closed: () => void) {
   const set = (width: number) => {control.value = String(width); value.textContent = width + ' px'; appearance.adjust(parameter.key, width);};
   control.oninput = () => set(Number(control.value));
   // The width saves as it changes, like every Appearance setting; the bar shows Saving… and Saved.
-  modal.append(field('Inspector width', control, 'Changes save as you go. Arrow keys resize one pixel at a time; you can also drag the inspector’s edge.'), value,
+  modal.append(field('Inspector width', control, 'Width autosaves. Use arrow keys for one-pixel changes or drag the inspector edge.'), value,
     button('Use the default width', () => set(Number(parameter.default)), 'quiet'));
   modal.addEventListener('close', () => {void appearance.save().catch(report); closed();});
 }

@@ -98,10 +98,10 @@ export class GlossaryTable {
     for(const [r,values]of grid.entries())for(const [c,value]of values.entries())rows[start+r].cells[column+c]=value;
     const id=rows[start].entry_id;this.selected.clear();this.session.commit(gridDiff(this.session.rows,rows),id,column);this.focus(id,column);
   }
-  private async review(){const {saved,patches}=await this.session.comparison();const modal=dialog('Compare glossary changes',true);modal.append(el('p','','The collection changed in another window. Review your changed cells against the saved values. Independent saved cells will be kept.'));
+  private async review(){const {saved,patches}=await this.session.comparison();const modal=dialog('Compare glossary changes',true);modal.append(el('p','','Collection changed in another window. Review conflicting cells. Other saved changes are kept.'));
     const current=new Map(saved.rows.map(r=>[r.entry_id,r]));
-    for(const p of patches){const section=el('section','glossary-conflict');for(let c=0;c<8;c++)if(p.before?.[c]!==p.after?.[c])section.append(el('h4','',glossaryColumns[c]),el('p','',`Saved: ${current.get(p.entry_id)?.cells[c]??'(row absent)'}`),el('p','',`Your edit: ${p.after?.[c]??'(remove row)'}`));modal.append(section);}
-    for(const [label,keep]of [['Use saved collection',false],['Apply my reviewed changes',true]] as const)modal.append(button(label,async()=>{await this.session.resolve(saved,keep);this.render();modal.close();},keep?'primary':'quiet'));
+    for(const p of patches){const section=el('section','glossary-conflict');for(let c=0;c<8;c++)if(p.before?.[c]!==p.after?.[c])section.append(el('h4','',glossaryColumns[c]),el('p','',`Saved: ${current.get(p.entry_id)?.cells[c]??'(row absent)'}`),el('p','',`Local edit · ${p.after?.[c]??'(remove row)'}`));modal.append(section);}
+    for(const [label,keep]of [['Use saved collection',false],['Apply reviewed changes',true]] as const)modal.append(button(label,async()=>{await this.session.resolve(saved,keep);this.render();modal.close();},keep?'primary':'quiet'));
   }
   async flush(){if(this.loading)await this.loading;await this.session.flush();}
   dispose(){this.alive=false;cancelAnimationFrame(this.frame);this.session.dispose();this.root.remove();}

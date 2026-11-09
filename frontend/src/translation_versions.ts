@@ -29,9 +29,9 @@ export class TranslationVersionsPane {
     const info=iconButton('info','About versions',async()=>{const open=!this.help.open;info.setAttribute('aria-expanded',String(open));await this.help.set(open);});
     info.setAttribute('aria-controls',this.help.node.id);info.setAttribute('aria-expanded','false');
     tools.append(info);heading.append(title,tools);
-    this.help.content.append(el('p','','Every save of this translation is kept here: your edits, undo, the AI’s changes and accepted revisions. Nothing here changes your working text.'),
-      el('p','','Translator always means the AI; Reviewer always means a person. Who wrote a text is shown apart from who saved or accepted it.'),
-      el('p','','Each version’s Details hold its fingerprint (SHA-256): identical fingerprints mean identical text, spaces and punctuation included. Times are in your time zone; hover one to see it to the second.'));
+    this.help.content.append(el('p','','History includes saved edits, undo, AI changes, and accepted revisions.'),
+      el('p','','Authorship, saving, and acceptance are recorded separately.'),
+      el('p','','Details show the text fingerprint. Hover a timestamp for the exact time.'));
     this.status.role='status';this.status.textContent='Loading saved versions…';this.fresh.hidden=true;this.more.hidden=true;
     this.scroll.append(this.help.node,this.context,this.status,this.fresh,this.list,this.more);this.root.append(heading,this.scroll);
   }
@@ -80,7 +80,7 @@ export class TranslationVersionsPane {
     const ticket=++this.ticket;this.loading=true;this.more.disabled=true;this.root.setAttribute('aria-busy','true');
     try{const page=await api<Page>(this.endpoint);if(!this.alive||ticket!==this.ticket)return;
       this.clear();this.insert(page);this.before=page.next_before;this.more.hidden=this.before===null;this.fresh.hidden=true;
-      if(!page.total)this.list.append(el('p','pane-empty version-empty','No translation has been saved for this pair yet. Its first saved translation will appear here.'));
+      if(!page.total)this.list.append(el('p','pane-empty version-empty','No saved translation for this passage.'));
     }catch(error){if(this.alive&&ticket===this.ticket)this.status.textContent='Could not load versions. Kanava tries again shortly.';throw error;}
     finally{if(ticket===this.ticket){this.loading=false;this.more.disabled=false;this.root.removeAttribute('aria-busy');}}
   }

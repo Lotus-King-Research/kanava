@@ -41,8 +41,8 @@ test('inspection is read-only; explicit Import opens the returned project and cl
   await expect(file(page)).toBeFocused(); await file(page).setInputFiles(upload()); await expect(submit(page)).toBeDisabled();
   mutations.length = 0; await checked(page);
   await expect(modal(page)).toContainText('Completed fixture'); await expect(modal(page)).toContainText('2 pairs · 3 notes · One English edition');
-  await expect(modal(page)).toContainText('Fine alignment: missing'); await expect(modal(page)).toContainText('Imported draft; not accepted or marked Ready');
-  await expect(modal(page)).toContainText('0 translation jobs'); expect(inspections).toBe(1); expect(imports).toBe(0); expect(mutations).toEqual([]);
+  await expect(modal(page)).toContainText('Fine alignment: missing'); await expect(modal(page)).toContainText('Imports as a draft. External reviews are kept as evidence.');
+  await expect(modal(page)).toContainText('No translation or review queued.'); expect(inspections).toBe(1); expect(imports).toBe(0); expect(mutations).toEqual([]);
   await submit(page).click(); await expect(page.locator('dialog[open]')).toHaveCount(0); await textReady(page);
   await expect(page.locator('#app')).toHaveAttribute('data-project', receipt.project_id); expect(imports).toBe(1); await expect(page.locator('.bar-title')).toBeFocused();
 });
@@ -58,7 +58,7 @@ test('a lost import response retries the same operation once and blocks double s
   });
   await open(page); await checked(page); await submit(page).evaluate(node => {(node as HTMLButtonElement).click(); (node as HTMLButtonElement).click();});
   await seen.promise; await expect(submit(page)).toBeDisabled(); expect(operations).toHaveLength(1); hold.release();
-  await expect(modal(page)).toContainText('Retry Import safely'); await submit(page).click(); await expect(modal(page)).toHaveCount(0);
+  await expect(modal(page)).toContainText('Retry with the same file.'); await submit(page).click(); await expect(modal(page)).toHaveCount(0);
   expect(operations).toHaveLength(2); expect(operations[0]).toBeTruthy(); expect(new Set(operations).size).toBe(1);
 });
 

@@ -14,7 +14,7 @@ const surfaces: [string, [string, string][]][] = [
 /** Every command with its keys, from the same registry the palette lists. */
 export function keyboardHelp(commands: Commands) {
   const modal = dialog('Keyboard shortcuts', true); modal.classList.add('shortcut-help');
-  modal.append(el('p', 'muted', `${mod}K lists every command. Shortcuts wait for composition to finish, and Ready is always your own decision.`));
+  modal.append(el('p', 'muted', `${mod}K lists every command. Shortcuts wait for text composition to finish.`));
   const table = (title: string, rows: [string, string][]) => {
     const section = el('section', 'shortcut-section'), list = el('dl', 'shortcut-list');
     for (const [keys, description] of rows) list.append(el('dt', '', keys), el('dd', '', description));

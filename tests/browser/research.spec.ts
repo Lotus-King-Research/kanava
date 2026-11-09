@@ -27,7 +27,7 @@ test('local examples retain origins, pin notes, and search all translation versi
   const {project} = await openOriginal(page);
   await selectSource(page);
   await page.getByRole('button', {name: 'Find examples', exact: true}).click();
-  await expect(page.getByText('EXAMPLES FROM YOUR LIBRARY', {exact: true})).toBeVisible();
+  await expect(page.getByText('LIBRARY EXAMPLES', {exact: true})).toBeVisible();
   await page.getByRole('button', {name: 'Pin as research note', exact: true}).click();
   await expect.poll(async()=>{
     const annotations = await (await page.request.get(`/api/projects/${project.project_id}/annotations`)).json();
@@ -39,7 +39,7 @@ test('local examples retain origins, pin notes, and search all translation versi
   await expect(page.locator('.reference-entry').filter({hasText:'Typography and editing fixture'}).first()).toContainText('Tibetan text.');
   await page.getByLabel('Query', {exact: true}).fill('[.*]');
   await page.getByRole('button', {name: 'Search', exact: true}).click();
-  await expect(page.getByText('Nothing in your texts matches.', {exact: true})).toBeVisible();
+  await expect(page.getByText('No matches in the library.', {exact: true})).toBeVisible();
   await page.getByLabel('Research mode').selectOption('corpus');
   const occurrences=new Set<string>();
   // Earlier tests add source texts: follow actual pagination, not a fixed page ceiling.

@@ -92,6 +92,6 @@ test('initial translation uncertainty is visible in findings and the Ready ackno
   await expect(page.getByRole('tab',{name:/^Review/})).toHaveAttribute('aria-selected','true');await expect(page.locator('.translation-uncertainty')).toContainText('Retained source uncertainty from the initial translation fixture.');
   await page.locator('[data-segment="1"]').hover();await page.locator('[data-segment="1"]').getByRole('button',{name:'Mark Ready',exact:true}).click();
   const dialog=page.getByRole('dialog',{name:'Review remaining findings',exact:true});await expect(dialog).toContainText('Retained source uncertainty from the initial translation fixture.');
-  await dialog.getByRole('button',{name:'Mark Ready with acknowledgement',exact:true}).click();
+  await dialog.getByRole('button',{name:'Mark Ready and acknowledge findings',exact:true}).click();
   await expect(page.locator('[data-segment="1"]')).toHaveAttribute('data-ready','true');
 });

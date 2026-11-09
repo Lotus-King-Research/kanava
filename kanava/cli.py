@@ -114,7 +114,7 @@ class Cli:
         input_upper_bound = len(prompt) + len(schema) + HARNESS_RESERVE_TOKENS
         effective = preflight["effective_context_window"]
         if input_upper_bound + profile.output_reserve_tokens > effective:
-            fail("CONTEXT_TOO_LARGE", "The passage, with its glossary, guidelines and room for the answer, is more than the AI can read at once. Nothing was left out or shortened.", 409)
+            fail("CONTEXT_TOO_LARGE", "The passage, glossary, and guidelines exceed the model’s context limit.", 409)
         return {"schema_version": 1, "method": "UTF-8 byte upper bound plus retained harness reserve",
                 "prompt_bytes": len(prompt), "schema_bytes": len(schema), "harness_reserve_tokens": HARNESS_RESERVE_TOKENS,
                 "input_upper_bound": input_upper_bound, "output_reserve_tokens": profile.output_reserve_tokens,
@@ -199,11 +199,11 @@ class Cli:
                 pass
         detail = ("\n".join(messages) + "\n" + stderr.decode("utf-8", "replace")).lower()
         cases = [
-            (("usage_limit_reached", "rate_limit_exceeded", "usage limit", "rate limit"), "RATE_LIMITED", "Codex reported a usage or rate limit. Resume this run when the account is available."),
-            (("authentication", "unauthorized", "not logged in", "token expired"), "AUTHENTICATION_REQUIRED", "Codex authentication needs attention. Sign in through Codex CLI, then resume this run."),
-            (("model_not_found", "model is not supported", "model is unavailable"), "MODEL_UNAVAILABLE", "The requested Sol 6.1 model is unavailable to this CLI account. No fallback model was used."),
-            (("context_length_exceeded", "maximum context length", "context window exceeded"), "CONTEXT_TOO_LARGE", "Codex rejected the complete context. No source was shortened."),
-            (("failed to lookup address information", "waiting for network", "stream disconnected", "error sending request"), "NETWORK_UNAVAILABLE", "Codex could not complete its network connection. Resume this run when the connection is available."),
+            (("usage_limit_reached", "rate_limit_exceeded", "usage limit", "rate limit"), "RATE_LIMITED", "Codex usage or rate limit reached. Resume when the limit resets."),
+            (("authentication", "unauthorized", "not logged in", "token expired"), "AUTHENTICATION_REQUIRED", "Codex sign-in required. Sign in through Codex CLI, then resume."),
+            (("model_not_found", "model is not supported", "model is unavailable"), "MODEL_UNAVAILABLE", "Sol 6.1 is unavailable to this Codex account."),
+            (("context_length_exceeded", "maximum context length", "context window exceeded"), "CONTEXT_TOO_LARGE", "Codex rejected the request because it exceeded the context limit."),
+            (("failed to lookup address information", "waiting for network", "stream disconnected", "error sending request"), "NETWORK_UNAVAILABLE", "Codex connection failed. Resume when the connection is available."),
         ]
         for markers, code, message in cases:
             if any(marker in detail for marker in markers):

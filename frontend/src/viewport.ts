@@ -387,8 +387,8 @@ export class TextViewport {
     clearTimeout(this.saveTimer); if (this.saving) { await this.saving; return; } if (!this.dirty || !this.position) return;
     const position = {...this.position}; this.dirty = false; let succeeded = false;
     this.saving = (async () => {
-      try { const value = await api<{version: number}>(this.endpoint('position'), 'PUT', {expected_version: this.version, position}); this.version = value.version; succeeded = true; this.notice.textContent = ''; if (!this.dirty) { try { recoveryStorage.removeItem(this.key); } catch { this.notice.textContent = 'Saved; the browser recovery copy could not be cleared.'; } } }
-      catch (error) { this.dirty = true; this.notice.textContent = 'Reading position remains in local recovery.'; if (error instanceof ApiError && error.code === 'REVISION_CONFLICT') { try { const latest = await api<{version: number}>(this.endpoint('position')); this.version = latest.version; } catch { /* Retry on the next movement or explicit save. */ } } }
+      try { const value = await api<{version: number}>(this.endpoint('position'), 'PUT', {expected_version: this.version, position}); this.version = value.version; succeeded = true; this.notice.textContent = ''; if (!this.dirty) { try { recoveryStorage.removeItem(this.key); } catch { this.notice.textContent = 'Reading position saved. Local copy retained.'; } } }
+      catch (error) { this.dirty = true; this.notice.textContent = 'Reading position stored in this browser.'; if (error instanceof ApiError && error.code === 'REVISION_CONFLICT') { try { const latest = await api<{version: number}>(this.endpoint('position')); this.version = latest.version; } catch { /* Retry on the next movement or explicit save. */ } } }
       finally { this.saving = null; if (succeeded && this.dirty && this.alive) this.saveTimer = window.setTimeout(() => void this.flush(), 500); }
     })(); await this.saving;
   }

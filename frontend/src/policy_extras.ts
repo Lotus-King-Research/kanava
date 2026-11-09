@@ -54,7 +54,7 @@ export async function guidelinePresets(current: Guidelines, apply: (preset: Guid
         for (const [heading, value] of [['Current draft', current], [preset.name, preset.guidelines]] as const) {
           const side = el('section'); side.append(el('h3', '', heading)); for (const [key, label] of sections) {const prose = el('div', 'completion-prose');renderText(prose, value[key] || 'Empty', value.prose_marks?.[key]);side.append(el('h4', '', label), prose);} columns.append(side);
         }
-        preview.append(columns, el('p', 'muted', 'Applying a preset changes only your unsaved changes. Translations and Ready marks are not touched.'), button('Apply preset to draft', async () => {await apply(preset); preview.close(); modal.close();}, 'primary'));
+        preview.append(columns, button('Apply preset to draft', async () => {await apply(preset); preview.close(); modal.close();}, 'primary'));
       }, 'quiet'), button('Edit preset', () => edit(preset), 'quiet'), button('Duplicate preset', () => edit(preset, true), 'quiet'),
         button('Export preset', () => download(preset.name, {schema_version: 1, name: preset.name, guidelines: preset.guidelines}), 'quiet'),
         button(preset.active ? 'Retire preset' : 'Reactivate preset', async () => {
@@ -64,7 +64,7 @@ export async function guidelinePresets(current: Guidelines, apply: (preset: Guid
     }
     if (before) navigation.append(button('Newest presets', () => load(), 'quiet'));
     if (page.next_before !== null) navigation.append(button('Older presets', () => load(page.next_before!), 'quiet'));
-    if (!page.items.length) list.append(el('p', 'muted', 'No presets. The unspecified style remains empty.'));
+    if (!page.items.length) list.append(el('p', 'muted', 'No presets.'));
   };
   const file = input(); file.type = 'file'; file.accept = '.json,application/json';
   modal.append(button('Create preset from current draft', () => edit(), 'primary'), field('Import guideline preset JSON', file), button('Import preset', async () => {
@@ -76,7 +76,7 @@ export async function guidelinePresets(current: Guidelines, apply: (preset: Guid
 
 export async function policyRecoveryHistory(projectId: string, editionId: string, previewPolicy: (root: HTMLElement, policy: Policy) => void, recovered: (draft: PolicyDraft) => Promise<void>) {
   const modal = dialog('Change history', true), list = el('div'), navigation = el('div', 'panel-actions'), checkpoints = el('div'), preview = el('div');
-  modal.append(el('p', 'muted', 'Every set of saved changes can be recovered, whether it was applied, discarded or is still open. Recovering starts new unsaved changes and leaves this history as it is. Undo steps in this window are not part of it.'), list, navigation, checkpoints, preview);
+  modal.append(el('p', 'muted', 'Recovery creates a new draft. Window undo history is separate.'), list, navigation, checkpoints, preview);
   const showCheckpoints = async (draftId: string, before = 0) => {
     const page = await api<{current_version: number; items: {event_sequence: number; draft_sequence: number; record_id: string; created_at: string}[]; next_before: number | null}>(`/policy-drafts/${draftId}/checkpoints?before=${before}`);
     checkpoints.replaceChildren(); preview.replaceChildren();
@@ -110,7 +110,7 @@ export interface PolicyImpact {
 }
 export async function policyImpact(policy: Policy, navigate: (impact: PolicyImpact) => Promise<void>) {
   const modal = dialog('Affected passages', true), list = el('div'), status = el('p', 'muted'), nav = el('div', 'panel-actions');
-  modal.append(el('p', 'muted', 'Passages translated under an earlier glossary or guidelines. Opening one never changes it or marks it Ready.'), status, list, nav);
+  modal.append(el('p', 'muted', 'Passages translated under an earlier glossary or guidelines.'), status, list, nav);
   const load = async (after?: {after_edition: string; after_segment: number}) => {
     const params = new URLSearchParams({expected_revision: String(policy.revision)});
     if (after) {params.set('after_edition', after.after_edition); params.set('after_segment', String(after.after_segment));}
@@ -120,12 +120,12 @@ export async function policyImpact(policy: Policy, navigate: (impact: PolicyImpa
     for (const item of page.items) {
       const card = el('section', 'completion-card'); card.append(el('h3', '', `${item.project_title} · ${item.edition_name} · passage ${item.segment_id}`),
         el('p', 'tibetan completion-prose', item.source_text), el('p', 'completion-prose', item.target_text),
-        el('small', 'muted', `Accepted revision ${item.revision} · ${item.outdated ? 'needs a look after glossary changes' : 'conflicts with the glossary'}`));
+        el('small', 'muted', `Accepted revision ${item.revision} · ${item.outdated ? 'glossary review required' : 'conflicts with the glossary'}`));
       if (item.occurrences.length) card.append(el('p', 'muted', item.occurrences.map(hit => `${hit.term} [${hit.start}, ${hit.end})`).join(' · ')));
       for (const conflict of item.conflicts) card.append(el('p', 'finding', conflict.message));
       card.append(button('Open affected passage', async () => {modal.close(); await navigate(item);}, 'quiet')); list.append(card);
     }
-    if (!page.items.length) list.append(el('p', 'muted', 'No affected passages on this checked page. Continue scanning when another page is available.'));
+    if (!page.items.length) list.append(el('p', 'muted', 'No affected passages on this page.'));
     if (after) nav.append(button('Restart impact scan', () => load(), 'quiet'));
     if (page.next) nav.append(button('Check next passages', () => load(page.next!), 'quiet'));
   }; await load();

@@ -162,7 +162,7 @@ class NoteTasks:
                 changed = changed[:edit.start] + edit.new_text + changed[edit.end:]
             execution_ref = self.r.reference(db, execution.attempt_id)
             if stale:
-                body = 'Not applied: the translation, glossary, or project/edition availability changed while I was working. Review this response and retry against the current text.\n\n' + body
+                body = 'Response not applied. The translation, policy, or archive status changed. Review before retrying.\n\n' + body
             elif edits and changed != current:
                 marks = [Mark.model_validate(m) for m in (draft['marks'] if draft else self.s.editor._retained_marks(db, head))]
                 adjusted = []

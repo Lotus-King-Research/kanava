@@ -252,7 +252,7 @@ class Editor:
             fail("DRAFT_CONFLICT", "The draft or accepted revision changed before this save completed.", 409)
         draft = Draft.model_validate(draft_data)
         if not draft.source_token_snapshot_id or draft.alignment is None:
-            fail("ALIGNMENT_INCOMPLETE", "The draft is safely saved. Complete its source-to-translation alignment before accepting a revision.")
+            fail("ALIGNMENT_INCOMPLETE", "Draft saved. Complete alignment before accepting the revision.")
         source = self.w.load_snapshot(db, draft.source_token_snapshot_id, edition.text_version_id, segment_id, "source")
         validate_tokens(segment.source_text, source.tokens, self.w.character(db, source.character_profile_ref))
         tokens = target_tokens(draft.text, edition.target_language, self.w.character(db))

@@ -24,7 +24,7 @@ for (const example of cases) test(`actual ${example.adapter}: prepared file impo
   await dialog.getByRole('button',{name:'Inspect file',exact:true}).click();
   await expect(dialog.getByRole('button',{name:'Import',exact:true})).toBeEnabled({timeout:60000});
   await expect(dialog).toContainText(`${example.pairs} pairs`);
-  await expect(dialog).toContainText('0 translation jobs');
+  await expect(dialog).toContainText('No translation or review queued.');
   await dialog.getByRole('button',{name:'Import',exact:true}).click();
   await expect(dialog).toHaveCount(0,{timeout:120000}); await textReady(page);
   const pid = await page.locator('#app').getAttribute('data-project');

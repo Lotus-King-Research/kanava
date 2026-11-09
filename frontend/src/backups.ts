@@ -10,7 +10,7 @@ export class BackupPane {
   private container!: HTMLElement; private activity = el('div', 'backup-activity'); private status = el('p', 'muted'); private data!: Status; private preferencesVersion = 0; private flush:()=>Promise<void>=async()=>{};
   async mount(container: HTMLElement, flush: () => Promise<void>) {
     this.flush=flush;this.container = container; this.data = await api<Status>('/backups'); this.preferencesVersion = this.data.version;
-    container.append(el('p', 'muted', 'Portable copies of your whole library, including drafts, history, dictionaries, fonts, notes, glossaries and guidelines.'));
+    container.append(el('p', 'muted', 'Portable library archives include drafts, history, dictionaries, fonts, notes, glossaries and guidelines.'));
     const enabled = input(); enabled.type = 'checkbox'; enabled.checked = this.data.preferences.enabled;
     const directory = input(this.data.preferences.directory); const interval = input(String(this.data.preferences.interval_minutes)); interval.type = 'number'; interval.min = '15'; interval.max = '10080';
     // The settings save themselves (H2); the bar shows Saving… and Saved.
@@ -19,7 +19,7 @@ export class BackupPane {
       this.preferencesVersion = result.version;
     }, {valid: () => interval.checkValidity() && !!directory.value.trim(), invalid: 'backups need a directory and an interval from 15 to 10,080 minutes.', within: container});
     const toggle = field('Automatic backups', enabled); toggle.classList.add('backup-toggle');
-    container.append(toggle, field('Backup directory', directory, 'Use a separate location outside this library. Existing backups are kept.'), field('Interval (minutes)', interval), this.status);
+    container.append(toggle, field('Backup directory', directory, 'Choose a location outside the library.'), field('Interval (minutes)', interval), this.status);
     container.append(button('Back up now', async () => { await flush(); await api('/backups', 'POST'); notify('Backup queued.'); await this.refresh(); }, 'primary'));
     const restore = el('details', 'backup-restore'); restore.append(el('summary', '', 'Restore a portable archive'));
     const file = input(); file.type = 'file'; file.accept = '.kanava,.zip';
@@ -32,10 +32,10 @@ export class BackupPane {
         const response = await fetch('/api/backups/import', {method: 'POST', headers: {'Content-Type': 'application/octet-stream', 'X-Kanava-Client': clientId, 'X-Operation-Id': operation()}, body: archive});
         const data = await response.json(); if (!response.ok) throw new Error(data.message);
         await api('/backups/restore', 'POST', {upload_id: data.upload_id, destination: destination.value});
-        result.textContent = 'Validation and restore queued. Your current library stays open.'; await this.refresh();
+        result.textContent = 'Restore queued. Current library stays open.'; await this.refresh();
       } finally { start.disabled = false; }
     }, 'primary');
-    restore.append(el('p', 'muted', 'The archive is checked in full before a new library is made from it. Processing in the restored library starts paused.'), field('Archive file', file), field('New library directory', destination), start, result);
+    restore.append(el('p', 'muted', 'Processing starts paused in the restored library.'), field('Archive file', file), field('New library directory', destination), start, result);
     container.append(restore, el('h3', '', 'Backup and restore history'), this.activity);
     this.renderStatus(); this.poll();
   }

@@ -383,7 +383,7 @@ class Backups:
             fail("BACKUP_DIRECTORY", "Choose an absolute backup directory.")
         path = path.resolve()
         if getattr(self.r, "hosted_root", None) and not path.is_relative_to(self.r.hosted_root):
-            fail("BACKUP_DIRECTORY", "Hosted backups stay within your account directory.", 403)
+            fail("BACKUP_DIRECTORY", "Hosted backups require a destination in the account directory.", 403)
         if path == self.r.directory or path.is_relative_to(self.r.directory):
             fail("BACKUP_DIRECTORY", "Backups must be outside the live library directory.")
         return path
@@ -458,7 +458,7 @@ class Backups:
                     fail("RESTORE_DESTINATION", "Choose an absolute path for the new library.")
                 target = target.resolve()
                 if getattr(self.r, "hosted_root", None) and not target.is_relative_to(self.r.hosted_root):
-                    fail("RESTORE_DESTINATION", "Hosted restores stay within your account directory.", 403)
+                    fail("RESTORE_DESTINATION", "Hosted restores require a destination in the account directory.", 403)
                 if target.exists() or target == self.r.directory or target.is_relative_to(self.r.directory):
                     fail(
                         "RESTORE_DESTINATION",
@@ -578,7 +578,7 @@ class Backups:
 
     def check_stop(self):
         if self.stop_event.is_set():
-            fail("BACKUP_INTERRUPTED", "Backup stopped at a safe checkpoint; it will resume after restart.")
+            fail("BACKUP_INTERRUPTED", "Backup paused. It resumes after restart.")
 
     def run_next(self):
         queued = [t for t in self.list() if t["state"] == "queued"]

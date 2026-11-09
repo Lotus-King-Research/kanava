@@ -59,7 +59,7 @@ export class LibraryBrowser {
         const state=el('span','library-state');state.id=`library-state-${project.project_id}`;choice.setAttribute('aria-describedby',state.id);
         choice.append(names,state);this.list.append(choice);entries.set(project.project_id,choice);
       }
-      if(!result.total)this.list.append(el('p','library-empty muted',query?'No texts match this search. Try a title, author, or a phrase from the source or translation.':'Your library is empty. Add a Tibetan text with New translation.'));
+      if(!result.total)this.list.append(el('p','library-empty muted',query?'No texts match this search. Try a title, author, or a phrase from the source or translation.':'Library empty. Select New translation to add a Tibetan text.'));
       if(result.next_offset!==null)this.footer.append(button('More texts',()=>this.load(result.next_offset!),'quiet'));
       void this.summarise(entries,ticket,!offset&&!query).catch(()=>{});
     } catch(error) {

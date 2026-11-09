@@ -70,7 +70,7 @@ export class PolicyDraftSession {
   get pending() {return !this.closed && (!!this.journal.pendingSave || this.journal.generation !== this.journal.savedGeneration);}
   get status() {
     if (this.journal.legacyApply) return 'An earlier apply is unconfirmed · apply again to finish it.';
-    if (this.error instanceof ApiError && this.error.code === 'REVISION_CONFLICT') return 'Changed elsewhere · your changes are kept. Compare them with the saved version.';
+    if (this.error instanceof ApiError && this.error.code === 'REVISION_CONFLICT') return 'Changed elsewhere. Compare the local draft with the saved version.';
     if (this.error instanceof ApiError && this.error.code === 'SCHEMA_INVALID' && this.journal.sequence) return 'Draft saved · complete required fields before applying.';
     if (this.error) return 'Draft save failed · retry before leaving this browser.';
     if (this.pending) return 'Saving…';

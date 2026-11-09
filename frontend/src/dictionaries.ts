@@ -46,7 +46,7 @@ export class DictionaryPane {
     const resourceArea = el('section', 'dictionary-resources');
     const sourceSummary = el('h3', 'pane-section-label dictionary-sources-summary'); const resourceBody = el('div'); const taskDetails = el('details', 'resource-tasks'); const taskSummary = el('summary'); const tasks = el('section'); taskDetails.append(taskSummary, tasks);
     resourceArea.append(sourceSummary, resourceBody);
-    container.append(el('p', 'muted', 'Padma dictionary references, distinct from AI explanations. Choose the sources to consult; the Words tab of the passage inspector looks your selection up in them.'), resourceArea, taskDetails);
+    container.append(el('p', 'muted', 'The Words tab searches installed Padma sources.'), resourceArea, taskDetails);
     const savePreferences = () => {
       saves = saves.catch(() => {}).then(async () => {
         const result = await api<{version: number}>('/settings/global/dictionary_preferences', 'PUT', {expected_version: preferenceVersion,
@@ -89,7 +89,7 @@ export class DictionaryPane {
             const response = await fetch(`/api/dictionaries/${source.label}/import?catalog_id=${overview.catalog.catalog_id}`, {method: 'POST',
               headers: {'Content-Type': 'application/octet-stream', 'X-Kanava-Client': clientId, 'X-Operation-Id': operation(), 'X-Kanava-Filename': encodeURIComponent(picked.name)}, body: picked});
             if (!response.ok) throw new Error((await response.json()).message);
-            notify('Dictionary import queued. Existing resource versions remain available.'); await poll(true);
+            notify('Dictionary import queued.'); await poll(true);
           } finally { file.disabled = false; }
         })().catch(report);
         details.append(field('Import a local Padma file', file, 'Tab-separated Tibetan and Description columns, or a ZIP containing one CSV.'));

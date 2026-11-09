@@ -37,7 +37,7 @@ export class Publications {
     };
     source.onchange = editions; editions();
     layout.onchange = () => { edition.disabled = layout.value === 'source'; };
-    this.controls.append(field('Source edition', source), field('Translation edition', edition), field('Layout', layout), field('Publication status', mode, 'A final publication needs every passage marked Ready under the current glossary and guidelines, with its text and transliteration complete.'));
+    this.controls.append(field('Source edition', source), field('Translation edition', edition), field('Layout', layout), field('Publication status', mode));
     const notes = el('fieldset', 'publication-checks'); notes.append(el('legend', '', 'Include notes'));
     for (const [value, label] of [['research', 'Research references'], ['editorial', 'Editorial comments'], ['pedurma', 'Pedurma apparatus']]) {
       const check = el('input'); check.type = 'checkbox'; check.value = value; const row = el('label'); row.append(check, document.createTextNode(label)); notes.append(row);
@@ -53,7 +53,7 @@ export class Publications {
         await this.flush(); this.status.textContent = 'Capturing the complete text…';
         const document = await api<{document_id: string}>(`/projects/${this.project.project.project_id}/publication-documents`, 'POST', request);
         const selectedFormats = [...output.querySelectorAll<HTMLInputElement>('input:checked')].map(n => n.value);
-        this.status.textContent = 'Preparing publication files… Completed files remain in history if you close this window.';
+        this.status.textContent = 'Preparing files… Completed files appear in publication history.';
         let task = await api<ExportTask>(`/projects/${this.project.project.project_id}/publication-tasks`, 'POST', {operation_id: operation(), render: {document_id: document.document_id, formats: selectedFormats}});
         await this.loadTasks();
         while (this.modal.isConnected && ['queued', 'running'].includes(task.state)) {
@@ -61,7 +61,7 @@ export class Publications {
           task = await api<ExportTask>(`/publication-tasks/${task.task_id}`);
         }
         if (!this.modal.isConnected) return;
-        if (task.state !== 'completed') throw new Error(task.error ?? `Publication ${task.state}. You can retry it.`);
+        if (task.state !== 'completed') throw new Error(task.error ?? `Publication ${task.state}. Retry from export tasks.`);
         this.selected = task.publication_id; await this.refresh(); this.status.textContent = 'Publication saved.';
         if (!this.modal.isConnected) notify('Publication files are ready in Publish history.');
       } catch (error) {
@@ -78,7 +78,7 @@ export class Publications {
       const ticket = ++this.previewEpoch;
       const request = {source_edition_id: source.value, translation_edition_id: layout.value === 'source' ? null : edition.value,
         layout: layout.value, mode: mode.value, annotation_types: [...notes.querySelectorAll<HTMLInputElement>('input:checked')].map(n => n.value)};
-      liveStatus.textContent = 'Preparing an unsaved preview…';
+      liveStatus.textContent = 'Preparing preview…';
       try {
         await this.flush();
         const result = await api<{html: string; total_units: number; shown_units: number; next_start: number | null; diagnostics: Finding[]}>(`/projects/${this.project.project.project_id}/publication-preview?start=${start}&limit=30`, 'POST', request);
@@ -86,8 +86,8 @@ export class Publications {
         this.frame.removeAttribute('src'); this.frame.srcdoc = result.html; this.frame.hidden = false;
         this.result.replaceChildren(el('h3', '', `${request.mode === 'final' ? 'Final' : 'Draft'} preview · ${layouts[request.layout as Layout]}`));
         const details = el('div'); this.renderFindings(details, result.diagnostics); this.result.append(details);
-        this.previewLabel.textContent = `Unsaved ${request.mode} preview · passages ${start + 1}–${start + result.shown_units} of ${result.total_units}. Create a publication to save files; final publication requires all checks to pass.`;
-        liveStatus.textContent = `Preview ready · ${result.diagnostics.length} checks on this page · nothing saved yet.`;
+        this.previewLabel.textContent = `Unsaved ${request.mode} preview · passages ${start + 1}–${start + result.shown_units} of ${result.total_units}.`;
+        liveStatus.textContent = '';
         liveNavigation.replaceChildren();
         if (start) liveNavigation.append(button('Previous preview passages', () => preview(Math.max(0, start - 30)), 'quiet'));
         if (result.next_start !== null) liveNavigation.append(button('Next preview passages', () => preview(result.next_start!), 'quiet'));
@@ -96,10 +96,10 @@ export class Publications {
     const schedulePreview = () => {clearTimeout(previewTimer); previewTimer = window.setTimeout(() => void preview(), 300);};
     for (const control of [source, edition, layout, mode, notes]) control.addEventListener('change', schedulePreview);
     const typography = button('Publication typography', async () => { const modal = dialog('Publication typography', true); const content = el('div'); modal.append(content); modal.addEventListener('close', schedulePreview); await this.appearance.publicationPanel(content); }, 'quiet');
-    this.controls.append(notes, output, el('small', 'muted', 'Typography changes apply to the next publication.'), typography, button('Preview without saving', () => preview(), 'quiet'), liveStatus, liveNavigation, create);
+    this.controls.append(notes, output, el('small', 'muted', 'Typography changes apply to the next publication.'), typography, button('Refresh preview', () => preview(), 'quiet'), liveStatus, liveNavigation, create);
     left.append(this.controls, this.status, this.findings, el('h3', '', 'Export tasks'), this.taskList, el('h3', '', 'Saved publications'), this.history);
     this.frame.title = 'Publication preview'; this.frame.sandbox.add('allow-same-origin'); this.frame.hidden = true;
-    this.result.append(el('p', 'muted', 'Choose a layout and create a publication to preview the complete text.'));
+    this.result.append(el('p', 'muted', 'Choose a layout to preview.'));
     right.append(this.result, this.previewLabel, this.frame); grid.append(left, right); this.modal.append(grid);
     try { await this.refresh(); await this.loadTasks(); if (!this.selected && this.previewEpoch === 0) schedulePreview(); } catch (error) { this.status.textContent = error instanceof Error ? error.message : 'History is unavailable.'; }
     const poll = window.setInterval(() => {if (this.modal.isConnected) void this.loadTasks(this.taskCursor).catch(() => {});}, 1000);
@@ -136,8 +136,8 @@ export class Publications {
     container.replaceChildren(); if (!diagnostics.length) return;
     const list = el('ul', 'publication-findings');
     for (const item of diagnostics.slice(0, 100)) list.append(el('li', '', `${item.path ? item.path + ' · ' : ''}${item.message}`));
-    const details = el('details'); details.append(el('summary', '', `${diagnostics.length} checks need attention`), list);
-    if (diagnostics.length > 100) details.append(el('p', 'muted', 'Showing the first 100 checks. The publication keeps the full list.'));
+    const details = el('details'); details.append(el('summary', '', `${diagnostics.length} unresolved checks`), list);
+    if (diagnostics.length > 100) details.append(el('p', 'muted', 'Showing the first 100 checks.'));
     container.append(details);
   }
 
@@ -153,7 +153,7 @@ export class Publications {
   }
 
   private show(row: History) {
-    this.previewEpoch++; this.frame.removeAttribute('srcdoc'); this.previewLabel.textContent = 'Saved publication · its text, typography and fonts are fixed.';
+    this.previewEpoch++; this.frame.removeAttribute('srcdoc'); this.previewLabel.textContent = 'Saved publication · fixed text, typography and fonts';
     this.selected = row.snapshot.publication_id;
     for (const button of this.history.querySelectorAll<HTMLButtonElement>('button')) { const selected = button.dataset.publication === this.selected; button.classList.toggle('selected', selected); button.setAttribute('aria-pressed', String(selected)); }
     this.result.replaceChildren(); const title = el('h3', '', `${row.document.mode === 'final' ? 'Final' : 'Draft'} · ${layouts[row.document.layout]}`);
@@ -163,6 +163,6 @@ export class Publications {
     this.result.append(links); const details = el('div'); this.renderFindings(details, row.diagnostics); this.result.append(details);
     const hasPreview = row.snapshot.outputs.some(o => o.format === 'html'); this.frame.hidden = !hasPreview;
     if (hasPreview) this.frame.src = `/api/publications/${row.snapshot.publication_id}/preview`;
-    else this.result.append(el('p', 'muted', 'This saved publication has no HTML preview. Its files remain available above.'));
+    else this.result.append(el('p', 'muted', 'No HTML preview for this publication.'));
   }
 }

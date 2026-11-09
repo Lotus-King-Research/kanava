@@ -70,7 +70,7 @@ test('reader retains failed position saves, survives reload, and keeps empty sea
   let failures = 0;
   await page.route('**/reading-position', async route => { if (route.request().method() === 'PUT') { failures++; await route.abort('failed'); } else await route.continue(); });
   await goToPassage(page, 22);
-  await expect(page.locator('.reader-recovery')).toHaveText('Reading position remains in local recovery.');
+  await expect(page.locator('.reader-recovery')).toHaveText('Reading position stored in this browser.');
   await page.getByRole('button', {name: 'Translate', exact: true}).click();
   expect(failures).toBeLessThan(8);
   await page.getByRole('button', {name: 'Read', exact: true}).click();
