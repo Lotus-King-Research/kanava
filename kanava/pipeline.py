@@ -5,8 +5,9 @@ import fcntl
 import json
 import threading
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 
+from .batch_processing import BatchProcessing, processing_groups
 from .cli import Cli
 from .contracts import (
     Diagnostic,
@@ -15,6 +16,7 @@ from .contracts import (
     ModelRequest,
     PairRevision,
     PipelineRun,
+    ProcessingSettings,
     Proposal,
     ReviewResponse,
     RunStep,
@@ -28,6 +30,7 @@ from .integrity import digest, json_bytes
 from .phonetics import Phonetics
 from .segmentation import IndexedSegmentationResponse, indexed_source, proposals_from_indices
 from .storage import identity, now
+from .translation import TRANSLATION_INSTRUCTIONS
 
 SEGMENT_PROMPT = """Propose a complete, exact segmentation of the supplied Tibetan source. Return only the required JSON.
 source_atoms gives one-based [id, exact text] addresses, not proposed passage boundaries. Choose inclusive first_atom and last_atom for each passage.
@@ -231,7 +234,8 @@ class Pipeline:
                 profile = ExecutionProfile.from_retained(settings)
                 run = PipelineRun(pipeline_run_id=row['run_id'], job_id=row['id'], project_id=row['project_id'],
                     source_edition_id=source.source_edition_id, text_version_id=payload.get('text_version_id', source.active_text_version_id),
-                    edition_ids=payload['edition_ids'], max_parallel_segments=payload.get('max_parallel_segments', 1), execution_profile_ref=payload.get('execution_profile_ref') or self.r.artifact(db, profile), state='running',
+                    edition_ids=payload['edition_ids'], processing=ProcessingSettings.model_validate(payload['processing']) if payload.get('processing') else None,
+                    max_parallel_segments=payload.get('max_parallel_segments', 1), execution_profile_ref=payload.get('execution_profile_ref') or self.r.artifact(db, profile), state='running',
                     current_stage='preflight', current_segment=0, total_segments=0, completed_segments=0, failed_segments=0,
                     error=None, created_at=now(), updated_at=now())
                 version = 0
@@ -526,38 +530,45 @@ class Pipeline:
         run = self._update(run, total_segments=len(manifest.segments), completed_segments=0, failed_segments=0)
         completed, failed = 0, 0
         width = run.max_parallel_segments
+        groups = processing_groups(manifest.segments, run.processing)
+
+        def process_group(group):
+            if len(group) == 1:
+                return self._process_segment(run, source, group[0], profile, preflight)
+            return self._process_batch(run, source, group, profile, preflight)
+
         interactive_sql = "SELECT 1 FROM jobs WHERE state='queued' AND (kind IN ('research','review','annotation') OR kind='alignment' AND json_extract(payload,'$.available_at')<=?) LIMIT 1"
         if width == 1:
-            for offset, segment in enumerate(manifest.segments):
+            for offset, group in enumerate(groups):
                 if JobCancellation(self, run.job_id).is_set():
                     raise Interrupted()
-                accepted = self._process_segment(run, source, segment, profile, preflight)
-                completed += int(accepted)
-                failed += int(not accepted)
+                accepted = process_group(group)
+                completed += len(group) * int(accepted)
+                failed += len(group) * int(not accepted)
                 run = self._update(run, completed_segments=completed, failed_segments=failed)
                 with self.r.connection() as db:
                     interactive = db.execute(interactive_sql, (now(),)).fetchone()
-                if interactive and offset + 1 < len(manifest.segments):
+                if interactive and offset + 1 < len(groups):
                     self._update(run, state='queued')
                     raise Interrupted()
         else:
             cursor, yielding = 0, False
             with ThreadPoolExecutor(max_workers=width, thread_name_prefix='kanava-segment') as pool:
                 futures = {}
-                while futures or cursor < len(manifest.segments):
+                while futures or cursor < len(groups):
                     if JobCancellation(self, run.job_id).is_set():
                         raise Interrupted()
                     with self.r.connection() as db:
                         yielding = yielding or bool(db.execute(interactive_sql, (now(),)).fetchone())
                     # Refill only free slots. Interactive work stops dispatch, then waits
                     # for this run's bounded set of owned segments to drain before yielding.
-                    while not yielding and len(futures) < width and cursor < len(manifest.segments):
-                        segment = manifest.segments[cursor]
-                        futures[pool.submit(self._process_segment, run, source, segment, profile, preflight)] = segment.segment_id
+                    while not yielding and len(futures) < width and cursor < len(groups):
+                        group = groups[cursor]
+                        futures[pool.submit(process_group, group)] = group
                         cursor += 1
                     if not futures:
                         break
-                    run = self._update(run, current_stage='translation', current_segment=min(futures.values()))
+                    run = self._update(run, current_stage='translation', current_segment=min(group[0].segment_id for group in futures.values()))
                     done, _ = wait(futures, return_when=FIRST_COMPLETED)
                     for future in done:
                         try:
@@ -572,16 +583,50 @@ class Pipeline:
                             self._update(run, state='blocked' if blocking else 'failed',
                                          error=Diagnostic(code=code, path='run', message=str(exc)))
                             raise
-                        completed += int(accepted)
-                        failed += int(not accepted)
-                        segment_id = futures.pop(future)
-                        earliest = min(futures.values()) if futures else (manifest.segments[cursor].segment_id if cursor < len(manifest.segments) else segment_id)
+                        group = futures.pop(future)
+                        completed += len(group) * int(accepted)
+                        failed += len(group) * int(not accepted)
+                        segment_id = group[-1].segment_id
+                        earliest = min(group[0].segment_id for group in futures.values()) if futures else (groups[cursor][0].segment_id if cursor < len(groups) else segment_id)
                         run = self._update(run, completed_segments=completed, failed_segments=failed, current_segment=earliest)
-            if yielding and cursor < len(manifest.segments):
+            if yielding and cursor < len(groups):
                 self._update(run, state='queued')
                 raise Interrupted()
         self._update(run, state='completed' if failed == 0 else 'failed', current_stage='awaiting_human_review' if failed == 0 else 'stage_failures',
                      error=None if failed == 0 else Diagnostic(code='STAGE_FAILURES', path='segments', message=f'{failed} passages failed. Retry resumes from saved progress.'))
+
+    def _process_batch(self, run, source, segments, profile, preflight):
+        first, last = segments[0].segment_id, segments[-1].segment_id
+        key = f'{first}-{last}'
+        batch = BatchProcessing(self, run, profile, preflight)
+        try:
+            if run.max_parallel_segments == 1:
+                self._update(run, current_stage='tokenization', current_segment=first)
+            batch.tokenize(source, segments, key, TOKEN_PROMPT)
+            if run.max_parallel_segments == 1:
+                self._update(run, current_stage='translation', current_segment=first)
+            batch.translate(segments, key, TRANSLATION_INSTRUCTIONS)
+            for segment in segments:
+                self.phonetics.generate(run.source_edition_id, segment.segment_id, guard=self.guard(run.job_id))
+            if run.max_parallel_segments == 1:
+                self._update(run, current_stage='ai_review', current_segment=first)
+            for edition_id in run.edition_ids:
+                batch.review(segments, edition_id, key, REVIEW_PROMPT)
+            return True
+        except KanavaError as exc:
+            if exc.code in BLOCKING:
+                raise
+            with self.r.transaction() as db:
+                self.w.audit(db, run.job_id, 'pipeline.batch_failed',
+                             {'segment_ids': [segment.segment_id for segment in segments], 'error': exc.payload()})
+            return False
+
+    def _policy_check(self, db, pair, segment, policy, policy_ref):
+        key = 'policy_check_' + pair.pair_revision_id
+        if not db.execute('SELECT 1 FROM records WHERE id=?', (key,)).fetchone():
+            self.r.record(db, key, 'policy_check', {'schema_version': 1, 'pair_revision_id': pair.pair_revision_id,
+                          'policy_ref': policy_ref, 'findings': self.s.policies.checks(policy, segment.source_text, pair.target_text),
+                          'created_at': now()})
 
     def _process_segment(self, run, source, segment, profile, preflight):
         def stage(name):
@@ -622,10 +667,7 @@ class Pipeline:
                     self.guard(run.job_id)(db)
                     policy = self.s.policies.effective(db, edition)
                     policy_ref = self.r.artifact(db, policy)
-                    key = 'policy_check_' + pair.pair_revision_id
-                    if not db.execute('SELECT 1 FROM records WHERE id=?', (key,)).fetchone():
-                        self.r.record(db, key, 'policy_check', {'schema_version': 1, 'pair_revision_id': pair.pair_revision_id,
-                            'policy_ref': policy_ref, 'findings': self.s.policies.checks(policy, segment.source_text, pair.target_text), 'created_at': now()})
+                    self._policy_check(db, pair, segment, policy, policy_ref)
                 with self.r.connection() as db:
                     editorial_notes = self.s.annotations.review_notes(db, pair)
                     if self._existing_review(db, pair, policy_ref, editorial_notes):
@@ -651,8 +693,8 @@ class Pipeline:
         with self.r.connection() as db:
             return self.r.reference(db, execution.attempt_id)
 
-    def review_proposals(self, pair, response, execution):
-        with self.r.connection() as db:
+    def review_proposals(self, pair, response, execution, *, db=None):
+        with (nullcontext(db) if db is not None else self.r.connection()) as db:
             request = self.r.load(db, execution.request_id, ModelRequest, 'model_request')
             context = self.r.document(db, request.context_ref)
             # Old retained requests lacking a draft binding are conservatively tied to the accepted head.

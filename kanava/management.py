@@ -40,6 +40,8 @@ class Management:
                 fail('REVISION_CONFLICT', 'The project changed in another window.', 409)
             for name in ('title', 'author', 'description', 'archived'):
                 setattr(project, name, getattr(request, name))
+            if request.processing is not None:
+                project.processing = request.processing
             project.updated_at = now()
             saved = self.r.put_entity(db, project_id, 'project', project, version, project_id)
             result = {**project.model_dump(), 'entity_version': saved}

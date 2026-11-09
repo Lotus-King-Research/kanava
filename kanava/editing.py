@@ -1,6 +1,8 @@
 """Durable inline drafts, exact suggestion application, history, review and readiness."""
 from __future__ import annotations
 
+from contextlib import nullcontext
+
 from urllib.parse import urlsplit
 
 from .contracts import (
@@ -461,9 +463,9 @@ class Editor:
             self.r.finish_operation(db, request.operation_id, payload, result)
             return result
 
-    def review(self, pair_id: str, response: ReviewResponse, reviewer_kind: str, execution_ref: str | None = None, operation_id: str | None = None, guard=None, proposals: list[Proposal] | None = None):
+    def review(self, pair_id: str, response: ReviewResponse, reviewer_kind: str, execution_ref: str | None = None, operation_id: str | None = None, guard=None, proposals: list[Proposal] | None = None, *, db=None):
         payload = {"pair_id": pair_id, "response": response.model_dump(), "reviewer_kind": reviewer_kind, "execution_ref": execution_ref, "proposals": [p.model_dump() for p in proposals or []]}
-        with self.r.transaction() as db:
+        with (nullcontext(db) if db is not None else self.r.transaction()) as db:
             if guard:
                 guard(db)
             if operation_id:

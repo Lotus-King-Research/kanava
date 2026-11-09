@@ -65,3 +65,36 @@ test('clipboard import preserves BOM, CRLF, combining marks and trailing blank l
   const projects=await(await page.request.get('/api/projects')).json();const project=projects.find((p:{title:string})=>p.title==='Exact clipboard bytes');const detail=await(await page.request.get(`/api/projects/${project.project_id}`)).json();
   const stored=await(await page.request.get(`/api/sources/${detail.source_editions[0].active_text_version_id}`)).json();expect(stored.version.source_text).toBe(text);
 });
+
+
+test('processing mode is selectable at import and editable in project settings', async ({page}) => {
+  await page.goto('/');
+  await page.getByRole('button', {name: 'New translation', exact: false}).click();
+  const modal = page.getByRole('dialog', {name: 'New translation', exact: true});
+  const mode = modal.getByLabel('Processing mode', {exact: true});
+  const size = modal.getByRole('slider', {name: 'Batch size', exact: true});
+  await expect(mode).toHaveValue('segment');
+  await expect(size).toBeHidden();
+  await mode.selectOption('batch');
+  await expect(size).toHaveValue('30');
+  await expect(size).toHaveAttribute('min', '1');
+  await expect(size).toHaveAttribute('max', '100');
+  await expect(size).toHaveAttribute('step', '1');
+  await size.press('ArrowRight');
+  await expect(size).toHaveValue('31');
+  await modal.getByLabel('Title', {exact: true}).fill('Batch settings fixture');
+  await modal.getByRole('textbox', {name: 'Tibetan source', exact: true}).fill('བོད།');
+  const created = page.waitForResponse(r => r.url().endsWith('/api/projects') && r.request().method() === 'POST');
+  await modal.getByRole('button', {name: 'Create translation', exact: true}).click();
+  const {project} = await (await created).json();
+  expect(project.processing).toEqual({mode: 'batch', batch_size: 31});
+  await expect(modal).toBeHidden();
+  await expect(page.locator('.bar-title-text')).toHaveText('Batch settings fixture');
+
+  await menuCommand(page, 'Projects and editions');
+  const card = page.locator(`[data-project="${project.project_id}"]`);
+  const saved = page.waitForResponse(r => r.url().endsWith(`/projects/${project.project_id}/management`) && r.request().method() === 'PATCH');
+  await card.getByLabel('Processing mode', {exact: true}).selectOption('whole');
+  expect((await (await saved).json()).processing).toEqual({mode: 'whole', batch_size: 31});
+  await expect(card.getByRole('slider', {name: 'Batch size', exact: true})).toBeHidden();
+});

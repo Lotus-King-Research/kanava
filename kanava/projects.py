@@ -1,6 +1,8 @@
 """Project, source-edition and translation-edition lifecycle."""
 from __future__ import annotations
 
+from contextlib import nullcontext
+
 from .contracts import (
     EditionCreate,
     ImportRecord,
@@ -78,6 +80,9 @@ class Projects:
         state = "queued" if auto_process else "paused"
         source, _ = self.r.entity(db, source_edition_id, SourceEdition, "source_edition")
         payload = {"schema_version": 1, "source_edition_id": source_edition_id, "text_version_id": source.active_text_version_id, "edition_ids": edition_ids}
+        project, _ = self.r.entity(db, project_id, Project, "project")
+        if project.processing is not None:
+            payload["processing"] = project.processing.model_dump()
         if max_parallel_segments != 1:
             payload["max_parallel_segments"] = max_parallel_segments
         db.execute("INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?,?,?)",
@@ -105,6 +110,7 @@ class Projects:
                                    active_text_version_id=version.text_version_id, is_original=True, created_at=now())
             project = Project(project_id=project_id, title=request.title.strip() or imported.title or "Untitled text",
                               author=request.author or imported.author, original_import_id=import_record.import_id,
+                              processing=request.processing,
                               selected_source_edition_id=source_id, created_at=now(), updated_at=now())
             self.r.put_entity(db, project_id, "project", project, 0, project_id)
             self.r.put_entity(db, source_id, "source_edition", source, 0, project_id)
@@ -194,10 +200,10 @@ class Projects:
             return result
 
     def tokenize(self, version_id: str, segment_id: int, chunks: list[str], provenance_ref: str,
-                 provider: str = "ai", profile_ref: str | None = None, operation_id: str | None = None, guard=None) -> TokenSnapshot:
+                 provider: str = "ai", profile_ref: str | None = None, operation_id: str | None = None, guard=None, *, db=None) -> TokenSnapshot:
         payload = {"version_id": version_id, "segment_id": segment_id, "chunks": chunks, "provenance_ref": provenance_ref,
                    "provider": provider, "profile_ref": profile_ref}
-        with self.r.transaction() as db:
+        with (nullcontext(db) if db is not None else self.r.transaction()) as db:
             if guard:
                 guard(db)
             if operation_id:

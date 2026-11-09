@@ -7,6 +7,19 @@
       "title": "Schema Version",
       "type": "integer"
     },
+    "batch_execution_ref": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Batch Execution Ref"
+    },
     "attempt_id": {
       "maxLength": 160,
       "minLength": 1,

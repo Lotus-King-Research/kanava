@@ -93,3 +93,68 @@ def test_import_retry_cannot_change_processing_choice(client):
     )
     assert response.status_code == 409
     assert response.json()["code"] == "IDEMPOTENCY_CONFLICT"
+
+
+@pytest.mark.parametrize(('mode', 'expected_groups'), [('batch', 2), ('whole', 1)])
+def test_project_processing_groups_model_calls_and_retains_per_passage_evidence(client, mode, expected_groups):
+    http, services = client
+    fixture = FixtureCli(services)
+    fixture.review_outcome = 'pass'
+    services.pipeline.cli = fixture
+    project = create(http, text='\n\n'.join(['བོད་ ཡིག།'] * 4), processing={'mode': mode, 'batch_size': 2})
+    project_id, job_id = project['project']['project_id'], project['job_id']
+    assert project['project']['processing'] == {'mode': mode, 'batch_size': 2}
+    # A project edit changes later runs without rebinding a queued run.
+    patch = http.patch(f'/api/projects/{project_id}/management', json={
+        'operation_id': 'change-mode', 'expected_version': 1, 'title': 'Policy setup',
+        'processing': {'mode': 'segment', 'batch_size': 2},
+    })
+    assert patch.status_code == 200, patch.text
+    assert patch.json()['processing']['mode'] == 'segment'
+    assert services.pipeline.run_next()
+    detail = http.get(f'/api/jobs/{job_id}').json()
+    assert detail['run']['state'] == 'completed', detail
+    assert detail['run']['processing']['mode'] == mode
+    assert detail['run']['completed_segments'] == 4
+    assert [operation for operation, _ in fixture.calls].count('segmentation') == 1
+    assert [operation for operation, _ in fixture.calls].count('tokenization') == expected_groups
+    assert [operation for operation, _ in fixture.calls].count('translation') == expected_groups
+    assert [operation for operation, _ in fixture.calls].count('review') == 2 * expected_groups
+    assert all('policy_documents' in prompt['context']['shared']
+               for operation, prompt in fixture.calls if operation == 'translation')
+    for edition in project['editions']:
+        eid = edition['translation_edition_id']
+        for sid in range(1, 5):
+            state = http.get(f'/api/editions/{eid}/segments/{sid}').json()
+            assert state['head']['target_text'] == 'Tibetan text.'
+            assert state['reviews'][0]['outcome'] == 'pass'
+            ref = state['reviews'][0]['execution_ref']
+            execution = http.get(f'/api/artifacts/{ref}').json()
+            assert execution['batch_execution_ref']
+            assert state['ready'] is False
+
+
+def test_invalid_batch_member_rolls_back_and_retry_reuses_tokenization(client):
+    http, services = client
+    fixture = FixtureCli(services)
+    services.pipeline.cli = fixture
+    project = create(http, text='བོད་ ཡིག།\n\nབོད་ ཡིག།', processing={'mode': 'whole'})
+    job_id = project['job_id']
+
+    def break_alignment(operation, value):
+        if operation == 'translation':
+            value.items[-1].outputs[-1].alignment[0].target_spans[0].end = 1
+        return value
+
+    fixture.transform_result = break_alignment
+    assert services.pipeline.run_next()
+    assert http.get(f'/api/jobs/{job_id}').json()['run']['state'] == 'failed'
+    for edition in project['editions']:
+        for sid in (1, 2):
+            assert http.get(f"/api/editions/{edition['translation_edition_id']}/segments/{sid}").json()['head'] is None
+    fixture.transform_result = None
+    assert http.post(f'/api/jobs/{job_id}/control', json={'action': 'retry'}).status_code == 200
+    assert services.pipeline.run_next()
+    detail = http.get(f'/api/jobs/{job_id}').json()
+    assert detail['run']['state'] == 'completed', detail
+    assert [operation for operation, _ in fixture.calls].count('tokenization') == 1

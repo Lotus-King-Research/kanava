@@ -1,6 +1,8 @@
 """Pinned generation requests and one transactional acceptance boundary for all editions."""
 from __future__ import annotations
 
+from contextlib import nullcontext
+
 from .contracts import (
     ChangeRecord,
     Diagnostic,
@@ -141,10 +143,11 @@ class Translations:
             self.r.content(db, ref)
         return refs, attempt
 
-    def commit(self, request_id: str, attempt_id: str, response: TranslationResponse, guard=None) -> dict:
+    def commit(self, request_id: str, attempt_id: str, response: TranslationResponse, guard=None, *, db=None) -> dict:
         payload = {"request_id": request_id, "attempt_id": attempt_id, "response": response.model_dump()}
+        external_transaction = db is not None
         try:
-            with self.r.transaction() as db:
+            with (nullcontext(db) if db is not None else self.r.transaction()) as db:
                 if guard:
                     guard(db)
                 request = self.r.load(db, request_id, TranslationRequest, "translation_request")
@@ -251,7 +254,8 @@ class Translations:
                 self.r.finish_operation(db, request.idempotency_key, payload, result)
                 return result
         except KanavaError as exc:
-            self.reject(request_id, response.model_dump(), exc)
+            if not external_transaction:
+                self.reject(request_id, response.model_dump(), exc)
             raise
 
     def append_pair(self, db, pair: PairRevision):
