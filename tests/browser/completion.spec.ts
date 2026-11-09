@@ -188,7 +188,7 @@ test('publication preview uses current settings without saving a publication sna
   await page.getByRole('button', {name: 'Publish', exact: true}).click();
   const modal = page.getByRole('dialog', {name: 'Publish', exact: true});
   await modal.getByRole('button', {name: 'Refresh preview', exact: true}).click();
-  await expect(modal.getByText(/^Unsaved .* preview · passages/)).toBeVisible({timeout: 25000});
+  await expect(modal.getByText(/^Unsaved · passages/)).toBeVisible({timeout: 25000});
   await expect(modal.frameLocator('iframe').locator('[data-segment]')).toHaveCount(4);
   expect(await (await page.request.get(`/api/projects/${p.project.project_id}/publications`)).json()).toHaveLength(0);
   await page.screenshot({path: 'test-results/completion-unsaved-preview.png'});

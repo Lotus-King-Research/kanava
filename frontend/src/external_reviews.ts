@@ -232,7 +232,7 @@ class ReviewCard {
     } catch (error) {this.historyLoaded = false; this.history.body.replaceChildren(el('p', 'finding', (error as Error).message));}
   }
   matches(record: ReviewRecord) {return this.signature === JSON.stringify(record);}
-  deferUpdate() {this.state.textContent = 'Review out of date'; this.state.dataset.current = 'unknown';}
+  deferUpdate() {this.state.textContent = 'Update pending'; this.state.dataset.current = 'unknown';}
 }
 
 /** One read-only view of the API records, shared by the existing Review and passage Notes surfaces. */

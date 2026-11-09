@@ -86,7 +86,7 @@ export class Publications {
         this.frame.removeAttribute('src'); this.frame.srcdoc = result.html; this.frame.hidden = false;
         this.result.replaceChildren(el('h3', '', `${request.mode === 'final' ? 'Final' : 'Draft'} preview · ${layouts[request.layout as Layout]}`));
         const details = el('div'); this.renderFindings(details, result.diagnostics); this.result.append(details);
-        this.previewLabel.textContent = `Unsaved ${request.mode} preview · passages ${start + 1}–${start + result.shown_units} of ${result.total_units}.`;
+        this.previewLabel.textContent = `Unsaved · passages ${start + 1}–${start + result.shown_units} of ${result.total_units}`;
         liveStatus.textContent = '';
         liveNavigation.replaceChildren();
         if (start) liveNavigation.append(button('Previous preview passages', () => preview(Math.max(0, start - 30)), 'quiet'));
