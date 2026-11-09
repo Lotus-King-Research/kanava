@@ -20,7 +20,7 @@ import {QuickOpen, score, type Entry, type Source} from './quick_open';
 import {FindBar, scopes, type Find} from './find_bar';
 import {SelectionBubble} from './selection_bubble';
 import {saveLabels, saveState, type SaveKind} from './save_state';
-import {describe, processingPanel, resumeProcessing, type TextStatus} from './processing_status';
+import {describe, processingPanel, resumeProcessing, segmentationStatus, type TextStatus} from './processing_status';
 import {OutlineRail} from './outline_rail';
 import {openSuggestions, reviewFindings, reviewPane} from './reviews';
 import {wordAdoption} from './word_adoption';
@@ -54,7 +54,7 @@ import {motion} from './motion';
 import {stamped} from './dates';
 import {DraftSession, pendingDrafts, forgetPending, undoPassage} from './drafts';
 import {capture, extractMarks, insertPlainText, readText, renderText, restoreSelection, type TextSelection} from './text';
-import type {Alignment, CorpusEntry, Draft, Edition, MemoryEntry, Pair, Phonetic, Project, ProjectDetail, Row, SegmentState, SourceVersion, Token} from './types';
+import type {Alignment, CorpusEntry, Draft, Edition, MemoryEntry, Pair, Phonetic, Project, ProjectDetail, Row, SegmentState, Token} from './types';
 
 /** The passage inspector shows only the selected passage, in four tabs. */
 type InspectorTab = 'review' | 'words' | 'notes' | 'history';
@@ -929,6 +929,7 @@ class Workbench {
     if (this.view === 'reader') this.scroll.dataset.review = String(this.reviewShown); else delete this.scroll.dataset.review;
     this.viewport = viewport; await viewport.mount(query,this.searchScope,this.passageFilter);
     if (sequence !== this.loadSequence) {viewport.dispose(); return;}
+    viewport.setSegmentationStatus(segmentationStatus(this.status?.source_status));
     this.scroll.dataset.mounted = 'true'; this.syncToolbar(); this.renderFind(); this.railControls(); await this.refreshRail();
     if (this.focusMode) this.holdFocus(); else if (remembered('kanava-focus')) await this.setFocus(true);
   }
@@ -1769,8 +1770,9 @@ class Workbench {
     if (this.polling || !this.project) return;
     this.polling = true; const projectId = this.project.project.project_id, eid = this.edition?.translation_edition_id, textVersionId = this.edition?.text_version_id;
     try {
-      const status = await api<TextStatus>(`/projects/${projectId}/status`);
-      if (this.project?.project.project_id !== projectId) return;
+      const query = textVersionId ? `?text_version_id=${encodeURIComponent(textVersionId)}` : '';
+      const status = await api<TextStatus>(`/projects/${projectId}/status${query}`);
+      if (this.project?.project.project_id !== projectId || this.edition?.text_version_id !== textVersionId) return;
       const processing = status.processing, active = processing.active;
       const signature = JSON.stringify([processing.counts, active?.job_id, active?.state, active?.stage, active?.completed, status.editions.map(item => [item.accepted, item.ready, item.last_edited_at])]);
       const changed = !!this.statusSignature && signature !== this.statusSignature; this.statusSignature = signature;
@@ -1779,9 +1781,9 @@ class Workbench {
       if (changed) document.querySelector('dialog[open] .processing-workbench')?.dispatchEvent(new CustomEvent('kanava:processing-updated'));
       if (this.viewport && this.edition?.translation_edition_id === eid && eid && textVersionId) {
         const reader = this.viewport;
-        if (!reader.total && changed) {
-          const source = await api<SourceVersion>(`/sources/${textVersionId}`);
-          if (source.segment_count && this.edition?.translation_edition_id === eid && this.viewport === reader) await this.loadRows();
+        if (!reader.total) {
+          if (status.source_status?.total) { await this.loadRows(); return; }
+          reader.setSegmentationStatus(segmentationStatus(status.source_status));
         }
         if (changed || processing.state === 'running' || reader.pendingRefresh) {
           if (this.view === 'reader') reader.preserveLayout();

@@ -30,15 +30,19 @@ def _error(text):
     return {'code': str(value.get('code') or 'UNKNOWN'), 'message': str(value.get('message') or '')}
 
 
-def processing(services, db, project_id):
+def processing(services, db, project_id, text_version_id=None):
     """Counts of unfinished work, the job that describes it best, and the jobs that need attention."""
     marks = ','.join('?' * len(ACTIVE))
+    where, params = 'project_id=?', (project_id,)
+    if text_version_id is not None:
+        where += " AND kind='pipeline' AND json_extract(payload,'$.text_version_id')=?"
+        params += (text_version_id,)
     counts = dict.fromkeys(ACTIVE, 0)
-    for state, count in db.execute(f'SELECT state,count(*) FROM jobs WHERE project_id=? AND state IN ({marks}) GROUP BY state',
-                                   (project_id, *ACTIVE)):
+    for state, count in db.execute(f'SELECT state,count(*) FROM jobs WHERE {where} AND state IN ({marks}) GROUP BY state',
+                                   (*params, *ACTIVE)):
         counts[state] = count
-    row = db.execute(f'SELECT id,run_id,kind,state,error,updated_at FROM jobs WHERE project_id=? AND state IN ({marks}) '
-                     f'ORDER BY {FIRST},rowid DESC LIMIT 1', (project_id, *ACTIVE)).fetchone()
+    row = db.execute(f'SELECT id,run_id,kind,state,error,updated_at FROM jobs WHERE {where} AND state IN ({marks}) '
+                     f'ORDER BY {FIRST},rowid DESC LIMIT 1', (*params, *ACTIVE)).fetchone()
     active = None
     if row:
         run = None
@@ -50,8 +54,8 @@ def processing(services, db, project_id):
                   'completed': (run.get('completed_segments') or 0) if run else 0, 'total': (run.get('total_segments') or 0) if run else 0,
                   'failed': (run.get('failed_segments') or 0) if run else 0, 'error': _error(row['error'])}
     attention = [{'job_id': item['id'], 'kind': item['kind'], 'state': item['state'], 'error': _error(item['error'])}
-                 for item in db.execute("SELECT id,kind,state,error FROM jobs WHERE project_id=? AND state IN ('blocked','failed') "
-                                        'ORDER BY rowid DESC LIMIT 5', (project_id,))]
+                 for item in db.execute(f"SELECT id,kind,state,error FROM jobs WHERE {where} AND state IN ('blocked','failed') "
+                                        'ORDER BY rowid DESC LIMIT 5', params)]
     state = next((name for name in ('running', 'blocked', 'failed', 'queued', 'paused') if counts[name]), 'idle')
     worker = services.pipeline.thread
     return {'state': state, 'counts': counts, 'active': active, 'attention': attention,
@@ -111,7 +115,7 @@ def _summary(services, db, project_id, project):
             'processing': processing(services, db, project_id)}
 
 
-def status(services, project_id):
+def status(services, project_id, text_version_id=None):
     """The bar's poll: processing, and each edition's progress and title."""
     r = services.workspace.repo
     with r.connection() as db:
@@ -119,7 +123,21 @@ def status(services, project_id):
         row = db.execute("SELECT data FROM entities WHERE id=? AND kind='project'", (project_id,)).fetchone()
         if not row:
             fail('NOT_FOUND', 'Project not found.', 404)
-        return _summary(services, db, project_id, json.loads(row['data']))
+        summary = _summary(services, db, project_id, json.loads(row['data']))
+        if text_version_id:
+            source = db.execute(
+                "SELECT m.segment_count FROM entities e LEFT JOIN manifests m "
+                "ON m.text_version_id=json_extract(e.data,'$.text_version_id') "
+                "WHERE e.project_id=? AND e.kind='translation_edition' "
+                "AND json_extract(e.data,'$.text_version_id')=? LIMIT 1",
+                (project_id, text_version_id)).fetchone()
+            if source is not None:
+                total = source['segment_count']
+                summary['source_status'] = {
+                    'total': total,
+                    'processing': processing(services, db, project_id, text_version_id) if total is None else None,
+                }
+        return summary
 
 
 def place(services, project_id):

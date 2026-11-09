@@ -13,7 +13,8 @@ export interface ProcessingSummary {
 /** A translation edition's size and progress, with its translated title and last change (kanava/desk.py). */
 export interface EditionProgress {translation_edition_id: string; name: string; target_language: string; purpose: string; total: number | null; accepted: number; ready: number; title: string | null; last_edited_at: string | null}
 /** A text at a glance: the bar's poll and each Library entry. */
-export interface TextStatus {project_id: string; title: string; author: string; english_title: string | null; last_edited_at: string | null; editions: EditionProgress[]; processing: ProcessingSummary}
+export interface SourceStatus {total: number | null; processing: ProcessingSummary | null}
+export interface TextStatus {project_id: string; title: string; author: string; english_title: string | null; last_edited_at: string | null; editions: EditionProgress[]; processing: ProcessingSummary; source_status?: SourceStatus}
 
 /** What each stage of a translation run is doing, in the translator's words. */
 const stages: Record<string, string> = {
@@ -46,6 +47,21 @@ export function describe(summary: ProcessingSummary | null): {text: string; tone
     return {text: active.segment ? `${verb} passage ${active.segment}` : verb, tone: 'busy'};
   }
   return {text: `Waiting · ${counts.queued}`, tone: 'busy'};
+}
+
+/** The source preview uses only jobs for that source version. */
+export function segmentationStatus(source?: SourceStatus): string {
+  if (source?.total === 0) return 'No passages.';
+  const summary = source?.processing;
+  if (!summary) return 'Checking passage status…';
+  switch (summary.state) {
+    case 'running': return 'Dividing into passages…';
+    case 'queued': return summary.worker_running ? 'Waiting to divide into passages.' : 'Processing is off.';
+    case 'paused': return 'Segmentation paused.';
+    case 'blocked':
+    case 'failed': return `Segmentation ${describe(summary).text.toLowerCase()}.`;
+    case 'idle': return 'Awaiting segmentation.';
+  }
 }
 
 /** Starts blocked and failed work again, and says what happened. */

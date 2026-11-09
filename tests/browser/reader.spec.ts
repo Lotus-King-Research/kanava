@@ -95,11 +95,23 @@ test('reader retains failed position saves, survives reload, and keeps empty sea
 });
 
 test('a reader opened before segmentation shows arriving passages automatically', async ({page}) => {
-  const response = await page.request.post('/api/projects', {headers: {'X-Kanava-Client': 'reader-fixture', 'X-Operation-Id': 'waiting-reader-fixture'}, data: {title: 'Waiting reader fixture', text: 'བོད།'}});
+  const response = await page.request.post('/api/projects', {headers: {'X-Kanava-Client': 'reader-fixture', 'X-Operation-Id': 'waiting-reader-fixture'}, data: {title: 'Waiting reader fixture', text: 'བོད།', auto_process: false}});
   expect(response.ok(), await response.text()).toBeTruthy(); const fixture = await response.json();
   await page.goto('/'); await chooseProject(page, /Waiting reader fixture/);
+  await expect(page.locator('.segmentation-status')).toHaveText('Segmentation paused.');
+  await expect(page.locator('.source-preview')).toHaveText('བོད།');
+  await expect(page.locator('.outline-rail .rail-nav')).toBeHidden();
+  await expect(page.locator('.outline-rail')).not.toContainText('1 / 0');
   await page.getByRole('button', {name: 'Read', exact: true}).click();
-  await expect(page.getByText('The text is being divided into passages.', {exact: true})).toBeVisible();
+  await expect(page.locator('.segmentation-status')).toHaveText('Segmentation paused.');
+  await page.request.post(`/__test/jobs/block/${fixture.project.project_id}`, {headers: {'X-Kanava-Client': 'reader-fixture'}});
+  await expect(page.locator('.segmentation-status')).toHaveText('Segmentation blocked · rate limited.');
+  const edition = fixture.editions.find((item: {purpose: string}) => item.purpose === 'readable');
+  const archive = await page.request.patch(`/api/editions/${edition.translation_edition_id}`, {
+    headers: {'X-Kanava-Client': 'reader-fixture'},
+    data: {operation_id: 'waiting-reader-archive', expected_version: 1, name: edition.name, archived: true},
+  });
+  expect(archive.ok(), await archive.text()).toBeTruthy();
   await page.request.post(`/__test/reader/segment/${fixture.project.project_id}/${fixture.source_edition.active_text_version_id}`, {headers: {'X-Kanava-Client': 'reader-fixture'}});
   await expect(page.locator('.reading-unit[data-segment="1"] .source-text')).toHaveText('བོད།');
 });
