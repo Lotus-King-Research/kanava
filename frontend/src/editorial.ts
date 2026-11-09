@@ -113,16 +113,16 @@ export class EditorialPane {
     for (const sid of note.additional_segments ?? []) actions.append(button(`Open passage ${sid}`, () => this.host.navigate({...note, segment_id:sid}), 'quiet'));
     actions.append(button('Reattach to current selection', async () => {
       const anchor = await this.host.anchor();
-      if (anchor.start === null || anchor.start === undefined) throw new Error('Select the exact replacement anchor first.');
+      if (anchor.start === null || anchor.start === undefined) throw new Error('Select the replacement text first.');
       const modal = dialog('Review annotation reattachment', true); const reason = input('', 'Reason for the new anchor');
-      modal.append(el('h3', '', 'Where it is now'), el('blockquote', '', note.anchor_text), el('h3', '', 'New exact selection'), el('blockquote', '', anchor.anchor_text ?? ''), field('Reattachment reason', reason),
-        button('Confirm exact reattachment', async () => {
+      modal.append(el('h3', '', 'Where it is now'), el('blockquote', '', note.anchor_text), el('h3', '', 'New selection'), el('blockquote', '', anchor.anchor_text ?? ''), field('Reattachment reason', reason),
+        button('Confirm reattachment', async () => {
           await api(`/projects/${this.host.projectId}/annotations/${note.annotation_id}/reattach`, 'POST', {
             operation_id: operation(), expected_revision: note.entity_version, anchor: {...noteInput(note), ...anchor}, reason: reason.value});
           modal.close(); await this.mount();
         }, 'primary'));
     }, 'quiet'));
-    card.append(actions, stamped(el('small', 'muted', `Version ${note.entity_version} · ${note.actor ?? 'you'} · `), note.updated_at));
+    card.append(actions, stamped(el('small', 'muted', `Version ${note.entity_version} · ${note.actor ?? 'Unknown author'} · `), note.updated_at));
     return card;
   }
   private save(id: string, version: number, value: NoteInput, op: string = operation()) {
@@ -194,7 +194,7 @@ export class EditorialPane {
       try {
         await commit();
         // Text typed while the note was being added stays here, and adding again saves it to the same note.
-        if (recoveryStorage.getItem(journalKey) !== null) { notify('Note added. Your newer changes are still here; add them again to save them too.'); return; }
+        if (recoveryStorage.getItem(journalKey) !== null) { notify('Note added. Post again to save newer edits.'); return; }
         modal.close(); if (this.root.isConnected) await this.mount();
       } finally { add!.disabled = false; }
     }, 'primary');
@@ -205,7 +205,7 @@ export class EditorialPane {
     modal.append(field('Note type', type), field('Attached to', scope), el('blockquote', '', draft.anchor_text || 'No text selected; the note is attached to the passage, or to the whole text.'),
       field('Note body', body), field('Tags, comma separated', tags), apparatus, references,
       button('Attach bibliography reference', () => this.pickResource('bibliography', item => { if (!draft.reference_ids.includes(item.reference_id!)) draft.reference_ids.push(item.reference_id!); renderReferences(); edited(); }), 'quiet'),
-      el('p', 'muted', note ? 'Changes save as you type; each save is kept in the note’s history.' : 'What you write is kept in this browser until you add it.'), ...(add ? [add] : []));
+      el('p', 'muted', note ? 'Changes autosave to note history.' : 'Draft stored in this browser until posted.'), ...(add ? [add] : []));
     modal.addEventListener('input', journal);
     try {
       const localRaw = recoveryStorage.getItem(journalKey), legacyRaw = localRaw === null ? recoveryStorage.getItem(legacyKey) : null;
@@ -214,7 +214,7 @@ export class EditorialPane {
         const compare = dialog('Recovered note draft', true); compare.append(el('p', 'muted', `Recovery base ${recovered.base}; current note ${version}. Review differences before saving.`), el('div', 'completion-prose', recovered.value.body),
           button('Use recovered note content', () => { recoveredLegacy = legacyRaw; if (recovered.pending && recovered.id && (!note || recovered.id === note.annotation_id)) {id = recovered.id; pending = recovered.pending;} draft = {...noteInput(recovered.value), ...Object.fromEntries(['anchor_side','draft_sequence','text_version_id','segment_id','translation_edition_id','revision','start','end','anchor_text'].map(key => [key, (note ?? anchor)[key as keyof typeof anchor]]).filter(([,v]) => v !== undefined))}; body.textContent = draft.body; tags.value = draft.tags.join(', '); lemma.value = draft.lemma; marker.value = draft.original_marker; raw.textContent = draft.raw_apparatus; type.value = draft.type; apparatus.hidden = draft.type !== 'pedurma'; renderVariants(); renderReferences(); journal(); compare.close(); }, 'primary'));
       }, 'recovery'));
-    } catch { notify('The note kept in this browser could not be read, so it was not used.', true); }
+    } catch { notify('Local note draft could not be read.', true); }
     body.focus();
   }
   private async history(note: Note) {
@@ -260,7 +260,7 @@ export class EditorialPane {
           : await api<Resource>(`/projects/${this.host.projectId}/witnesses/${wid}`, 'PUT', {...base, siglum: title.value, description: readText(passage), reference_id: referenceId});
         version = saved.entity_version;
       };
-      form.append(field(kind === 'bibliography' ? 'Exact supplied passage' : 'Description', passage));
+      form.append(field(kind === 'bibliography' ? 'Supplied passage' : 'Description', passage));
       // A new reference or witness is added on purpose; an existing one saves as you type (H2).
       if (!item) form.append(button(kind === 'bibliography' ? 'Add reference' : 'Add witness', async () => {await put(); form.close(); await load();}, 'primary'));
       else {
@@ -291,7 +291,7 @@ export class EditorialPane {
     const drafts = await api<SourceDraftState[]>(`/projects/${this.host.projectId}/source-drafts`);
     const existing = drafts.find(d => d.state === 'editing' && [d.parent_source_edition_id, d.working_source_edition_id].includes(this.host.sourceId));
     modal.append(el('h3', '', 'Original reading'), el('blockquote', 'tibetan', note.anchor_text), el('h3', '', variant.witness + ' · ' + variant.locator), el('blockquote', 'tibetan', variant.reading),
-      el('p', 'muted', existing ? 'This adds the exact variant to the existing source draft. Conflicting passage edits will be rejected.' : 'This creates a derived source draft. Original source and accepted translations remain unchanged.'),
+      el('p', 'muted', existing ? 'Add the variant to the source draft. Conflicting edits block the change.' : 'Create a source draft from this variant.'),
       button('Create reviewed variant draft', async () => {
         const draft = await api<SourceDraftState>(`/projects/${this.host.projectId}/annotations/${note.annotation_id}/variant-draft`, 'POST', {
           operation_id: operation(), client_id: clientId, expected_annotation_revision: note.entity_version,

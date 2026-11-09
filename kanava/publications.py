@@ -124,7 +124,7 @@ class Publications:
                                           message='This unit has no translation.'))
         if not ready:
             diagnostics.append(Diagnostic(code='NOT_READY', path=f'segments.{segment.segment_id}',
-                                          message='This exact translation has not been marked Ready under the selected policy.'))
+                                          message='Translation is not Ready under the current glossary and guidelines.'))
         self.s.editor._marks(text or '', [Mark.model_validate(mark) for mark in marks])
         return dict(target_text=text, target_marks=marks, pair_revision_ref=pair_ref, draft_ref=draft_ref,
                     policy_snapshot_ref=policy_ref, ready_event_ref=ready_ref, ready=ready, diagnostics=diagnostics)
@@ -258,11 +258,11 @@ class Publications:
             annotations = self.annotations(db, project_id, request, version_id, units)
             diagnostics = [d for unit in units for d in unit.diagnostics]
             diagnostics += [Diagnostic(code='ANNOTATION_ANCHOR_UNRESOLVED', path=f'annotations.{a.annotation_id}',
-                                       message='This included note no longer matches its exact anchor.') for a in annotations if a.anchor_status == 'unresolved']
+                                       message='Included note no longer matches the text it was attached to.') for a in annotations if a.anchor_status == 'unresolved']
             # Unsaved previews show the requested layout and return checks separately;
             # only a persisted final publication confers publication eligibility.
             if _preview is None and request.mode == 'final' and diagnostics:
-                raise KanavaError('PUBLICATION_NOT_READY', 'Final publication requires complete components, accepted translations, current human Ready marks and attached notes.',
+                raise KanavaError('PUBLICATION_NOT_READY', 'Final publication blocked. Resolve the listed checks for this layout.',
                      409, diagnostics)
             appearance = self.s.appearance.resolve(db, project_id, 'publication')
             font_manifest_ref, fonts = self.fonts(db)

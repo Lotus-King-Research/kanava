@@ -174,11 +174,11 @@ export class Appearance {
     const header = el('tr'); for (const title of ['Control', 'Saved', 'Local']) header.append(el('th', '', title)); table.append(header);
     for (const key of this.touched) { const p = this.parameters.find(p => p.key === key)!; const row = el('tr'); for (const text of [p.label, String(layer.data.values[key] ?? 'Inherited'), String(this.values[key] ?? 'Inherited')]) row.append(el('td', '', text)); table.append(row); }
     const actions = el('div', 'panel-actions');
-    actions.append(button('Use saved values', () => { recoveryStorage.removeItem(this.cacheKey()); this.install(remote); this.apply(); if (this.panelNode) this.panel(this.panelNode); modal.close(); }, 'quiet'), button('Keep my changed controls', async () => {
+    actions.append(button('Use saved values', () => { recoveryStorage.removeItem(this.cacheKey()); this.install(remote); this.apply(); if (this.panelNode) this.panel(this.panelNode); modal.close(); }, 'quiet'), button('Keep local changes', async () => {
       const changed = new Set(this.touched); const local = {...this.values}; const merged = {...layer.data.values}; for (const key of changed) { if (Object.hasOwn(local, key)) merged[key] = local[key]; else delete merged[key]; }
       recoveryStorage.removeItem(this.cacheKey()); this.install(remote); this.replace(merged, {...layer.data.retired_values, ...this.saved.retired_values}); this.touched = changed; this.conflict = false; await this.save(); this.apply(); if (this.panelNode) this.panel(this.panelNode); modal.close();
     }, 'primary'));
-    modal.append(el('p', 'muted', 'Keeping your changes preserves saved controls you did not edit.'), table, actions);
+    modal.append(el('p', 'muted', 'Local edits replace only the controls shown.'), table, actions);
   }
   private previewApply() { if (!this.preview) return; const values = this.resolved(this.editing).values; this.css(this.preview, values); this.preview.dataset.theme = resolveTheme(String(values.theme ?? 'dark')); }
   private presetDialog(mode: 'create' | 'rename' | 'duplicate' | 'update', preset?: Preset) {

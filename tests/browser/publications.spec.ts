@@ -87,11 +87,11 @@ test('publication GUI saves current text, keeps old previews, gates final, and e
   await modal.getByLabel('Publication status').selectOption('final');
   await expect(modal.locator('.publication-result h3')).toHaveText('Final preview · Translation + Tibetan');
   await expect(preview.locator('.draft-status,.unit-state')).toHaveCount(0);
-  await expect(modal.locator('.publication-result').getByText(/checks need attention/)).toBeVisible();
+  await expect(modal.locator('.publication-result').getByText(/unresolved checks/)).toBeVisible();
   await expect(modal.getByRole('link', {name: 'Text', exact: true})).toHaveCount(0);
   await modal.getByRole('button', {name: 'Create publication', exact: true}).click();
   await expect(modal.getByRole('status')).toContainText('Final');
-  await expect(modal.getByRole('alert').getByText(/checks need attention/)).toBeVisible();
+  await expect(modal.getByRole('alert').getByText(/unresolved checks/)).toBeVisible();
   await modal.locator('.publication-history-item').filter({hasText: 'Draft'}).first().click();
   await expect(modal.getByRole('link', {name: 'Text', exact: true})).toHaveAttribute('href', firstURL!);
   await expect(preview.locator('.draft-status')).toBeVisible();

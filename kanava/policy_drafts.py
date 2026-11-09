@@ -24,7 +24,7 @@ class PolicyDrafts:
 
     def _guard(self, draft, request, *, owner=True):
         if draft.sequence != request.expected_sequence or draft.state != 'active':
-            fail('REVISION_CONFLICT', 'These changes were edited elsewhere since you opened them.', 409)
+            fail('REVISION_CONFLICT', 'Draft changed elsewhere.', 409)
         if owner and draft.client_id != request.client_id:
             fail('REVISION_CONFLICT', 'Continue these changes in this window before editing them.', 409)
 
@@ -194,7 +194,7 @@ class PolicyDrafts:
             current = db.execute("SELECT record_id FROM entities WHERE id=? AND kind='policy'", (draft.policy.policy_id,)).fetchone()
             current_ref = self.r.reference(db, current[0]) if current else None
             if current_ref != preview['current_policy_ref']:
-                fail('REVISION_CONFLICT', 'The saved version changed after you compared it. Compare again.', 409)
+                fail('REVISION_CONFLICT', 'Saved version changed. Compare again.', 409)
             if set(request.choices) != {c['conflict_id'] for c in preview['conflicts']}:
                 fail('POLICY_MERGE_CHOICES', 'Choose the draft or saved value for every conflicting field.')
             candidate = deepcopy(preview['candidate'])

@@ -59,8 +59,8 @@ export class ThreadComposer {
     this.reviewer.removeAttribute('title');this.translator.removeAttribute('title');
     this.reviewer.dataset.tooltip=this.assigned==='reviewer'?'Unassign Reviewer':'Assign to Reviewer';
     this.translator.dataset.tooltip=this.assigned==='translator'?'Unassign Translator · AI':'Assign to Translator · AI';
-    this.hint.hidden=!!this.parent||!!this.edit||this.assigned==='reviewer';
-    this.hint.textContent=this.assigned==='unassigned'?'Unassigned · the AI does not act on it.':'The AI translator responds on its own. What it changes arrives as a draft, never marked Ready.';
+    this.hint.hidden=!!this.parent||!!this.edit||this.assigned==='reviewer'||(this.assigned==='translator'&&this.host.segmentId===null);
+    this.hint.textContent=this.assigned==='unassigned'?'Unassigned':'Translation changes are saved as drafts.';
   }
   setAvailable(value:boolean){this.available=value;this.text.disabled=!value;this.sync();}
   focus(){this.text.focus({preventScroll:true});}
@@ -86,7 +86,7 @@ export class ThreadComposer {
       if(!this.text.value&&!this.edit&&this.root.isConnected)this.focus();
     }catch(error){
       this.conflict.hidden=!(this.edit&&error instanceof ApiError&&error.status===409);
-      const message=error instanceof ApiError&&error.status===409?'This post changed elsewhere. Your draft is kept; reopen the post to compare.':error instanceof ApiError?error.message:'Post unconfirmed · send again to reconcile; your draft is kept';
+      const message=error instanceof ApiError&&error.status===409?'Post changed elsewhere. Reopen to compare with the local draft.':error instanceof ApiError?error.message:'Post unconfirmed · local draft retained. Send again to retry.';
       if(error instanceof ApiError&&error.status>=400&&error.status<500&&![408,429].includes(error.status))settleFormRecovery<Journal>(this.key,j=>j.attempt?.op===sent.op,j=>{const next=structuredClone(j);delete next.attempt;return next;},message);
       this.status.textContent=message;
     }finally{this.busy=false;this.sync();}
@@ -96,9 +96,9 @@ export class ThreadComposer {
     const current=await api<Note>(`/projects/${this.host.projectId}/editorial/notes/${this.edit.annotation_id}`);
     if(!this.root.isConnected)return;
     const modal=dialog('Compare post changes',true);
-    modal.append(el('h3','','Saved post'),el('p','thread-prose',current.body),el('h3','','Your recovered draft'),el('p','thread-prose',this.text.value),
+    modal.append(el('h3','','Saved post'),el('p','thread-prose',current.body),el('h3','','Recovered draft'),el('p','thread-prose',this.text.value),
       button('Use saved post',()=>{this.edit=current;this.editBase=current.entity_version;this.editOriginal=current.body;this.text.value=current.body;this.attempt=undefined;recoveryStorage.removeItem(this.key);this.conflict.hidden=true;modal.close();this.root.dispatchEvent(new CustomEvent('thread:edited',{detail:current}));},'quiet'),
-      button('Keep my version',async()=>{this.edit=current;this.editBase=current.entity_version;this.editOriginal=current.body;this.attempt=undefined;this.retain();modal.close();await this.submit();},'primary'));
+      button('Keep recovered draft',async()=>{this.edit=current;this.editBase=current.entity_version;this.editOriginal=current.body;this.attempt=undefined;this.retain();modal.close();await this.submit();},'primary'));
   }
 
 }

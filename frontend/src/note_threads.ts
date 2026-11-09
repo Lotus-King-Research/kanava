@@ -78,7 +78,7 @@ class ThreadCard {
   }
   private async closeReason(){
     const expectedRevision=this.note.entity_version;const modal=dialog('Close without completion'),reason=el('textarea','thread-input');reason.rows=3;reason.setAttribute('aria-label','Reason for closing');
-    modal.append(el('p','muted','Closed means the request was not completed. Keep the reason with the thread.'),reason,
+    modal.append(reason,
       button('Close annotation',async()=>{if(!reason.value.trim()){reason.focus();return;}await this.change({state:'closed',reason:reason.value},expectedRevision);if(stateOf(this.note)==='closed')modal.close();},'primary'));reason.focus();
   }
   private async editPost(){
@@ -89,7 +89,7 @@ class ThreadCard {
   }
   private task(){
     const task=this.note.task;if(!task||this.note.assigned_to!=='translator'||stateOf(this.note)!=='open'){void this.jobMotion.set(false).then(()=>{if(!this.jobMotion.open)this.job.replaceChildren();});return;}this.job.replaceChildren();void this.jobMotion.set(true);
-    const label=task.state==='completed'?'Translator replied · needs your review':`Translator · ${task.state}`;
+    const label=task.state==='completed'?'Translator replied · review pending':`Translator · ${task.state}`;
     this.job.append(el('span','thread-job-status',label));this.job.setAttribute('role','status');
     if(task.error)this.job.append(el('p','thread-job-error',task.error.message));
     if(['queued','running'].includes(task.state))this.job.append(iconButton('pause','Pause translator',async()=>{await api(`/jobs/${task.id}/control`,'POST',{action:'pause'});await this.changed();}));
@@ -164,9 +164,9 @@ export class ThreadPane {
     actions.append(filter,info);top.append(context,actions);
     this.search.type='search';this.search.setAttribute('aria-label','Search annotations');this.status.setAttribute('aria-label','Annotation status filter');this.scope.setAttribute('aria-label','Show notes for');
     this.filters.content.append(this.search,this.status);if(this.host.segmentId===null)this.filters.content.append(this.scope);
-    this.help.content.append(el('p','','Pair annotations are the same notes you see under project Notes, filtered to one passage and translation edition.'),
-      el('p','','Translator is selected by default for new annotations. Click either active assignment again to leave the thread Unassigned. Reviewer leaves the work for a person; Unassigned queues no AI work. Translator automatically reads the thread and may save changes to this pair as an AI draft. It never marks a passage Ready.'),
-      el('p','','Open means action remains. Completed means the request was addressed. Closed means it was not completed; the reason is kept. Comments can reply to any post. Reopen a thread to request further translator work.'));
+    this.help.content.append(el('p','','Project Notes lists annotations across passages.'),
+      el('p','','Translator queues AI work. Reviewer assigns human review. Select the active assignment again to unassign.'),
+      el('p','','Complete addressed requests. Close with a reason if incomplete. Reopen to request more translator work.'));
     this.summary.role='status';this.root.replaceChildren(top,this.help.node,this.filters.node,this.composer.root,this.summary,this.list,this.paging);
     if(this.host.segmentId!==null){this.externalReviews=new ExternalReviewPane(this.host.editionId,this.host.segmentId,this.host.currentPassage);this.root.append(this.externalReviews.root);}
     const advancedToggle=button('References & advanced',async()=>{const open=!this.advanced.open;advancedToggle.setAttribute('aria-expanded',String(open));const moving=this.advanced.set(open);if(open&&!this.legacyLoaded){this.legacyLoaded=true;try{await this.host.advanced(this.advanced.content);}catch(error){this.legacyLoaded=false;throw error;}}await moving;},'quiet thread-advanced-toggle disclosure-toggle');

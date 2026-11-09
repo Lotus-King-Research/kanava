@@ -16,6 +16,7 @@ async function unassigned(root:Locator){const {ai,human}=roles(root);await expec
 test('new composer defaults to Translator and either assignment can toggle off',async({page})=>{
   const {pid,eid}=await open(page);const {ai,human}=roles(composer(page));
   await expect(ai).toHaveAttribute('aria-pressed','true');await expect(human).toHaveAttribute('aria-pressed','false');
+  await expect(composer(page).getByText('Translation changes are saved as drafts.',{exact:true})).toBeVisible();
   await expect(ai).toHaveAttribute('data-tooltip','Unassign Translator · AI');await ai.hover();await expect(page.getByRole('tooltip')).toHaveText('Unassign Translator · AI');
   await ai.click();await unassigned(composer(page));await expect(composer(page)).toContainText('Unassigned');
   await human.click();await expect(human).toHaveAttribute('aria-pressed','true');await expect(ai).toHaveAttribute('aria-pressed','false');

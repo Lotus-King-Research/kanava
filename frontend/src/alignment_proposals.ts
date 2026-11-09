@@ -7,7 +7,7 @@ type Proposal = {request_id:string;job_id:string;state:string;error:{message:str
 
 export function alignmentProposals(editionId:string,segmentId:number,actions:{prepare:()=>Promise<void>;decide:(id:string,decision:'accept'|'decline')=>Promise<void>}){
   const root=el('section','mapping-proposals'),status=el('p','muted'),list=el('div');let signature='';
-  root.append(el('h3','','Mapping suggestions'),el('p','muted','Text and word changes queue a proposed mapping. Your saved words remain unchanged.'),
+  root.append(el('h3','','Mapping suggestions'),el('p','muted','Text or word grouping changes queue a mapping suggestion.'),
     button('Propose mapping',async()=>{await actions.prepare();await refresh();},'quiet'),status,list);
   const mapping=(groups:Alignment[]|null,proposal:Proposal)=>{
     const block=el('div','proposed-mapping');
@@ -32,7 +32,7 @@ export function alignmentProposals(editionId:string,segmentId:number,actions:{pr
         const comparison=el('details');comparison.open=['pending','conflicted'].includes(proposal.state);comparison.append(el('summary','',result.response.reason),
           el('h4','','Before mapping'),mapping(proposal.previous_alignment,proposal),el('h4','','Suggested mapping'),mapping(result.response.alignment,proposal));card.append(comparison);
         for(const message of [...result.response.uncertainty,...result.diagnostics.map(d=>d.message)])card.append(el('p','finding',message));
-        if(proposal.state==='conflicted')card.append(el('p','finding','These links were suggested for an earlier text, word grouping or glossary. Ask for new suggestions to continue.'));
+        if(proposal.state==='conflicted')card.append(el('p','finding','Text, word grouping, or glossary changed. Request a new mapping.'));
         if(proposal.state==='pending')card.append(button('Accept mapping',async()=>{await actions.decide(proposal.request_id,'accept');await refresh();},'primary'));
         if(['pending','conflicted'].includes(proposal.state))card.append(button('Decline mapping',async()=>{await actions.decide(proposal.request_id,'decline');await refresh();},'quiet'));
       }else if(['queued','running','paused','blocked','failed','cancelled'].includes(proposal.state)){

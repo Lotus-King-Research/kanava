@@ -126,7 +126,7 @@ class SourceEditing:
 
     def _editable(self, db, draft, revision, expected):
         if draft.state != 'editing' or revision != expected:
-            fail('DRAFT_CONFLICT', 'This Tibetan draft changed in another window. Its saved history is kept.', 409)
+            fail('DRAFT_CONFLICT', 'This Tibetan draft changed in another window.', 409)
         source_id = draft.working_source_edition_id or draft.parent_source_edition_id
         source, _ = self.r.entity(db, source_id, SourceEdition, 'source_edition')
         if source.active_text_version_id != draft.base_text_version_id:

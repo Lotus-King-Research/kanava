@@ -33,8 +33,8 @@ export function completedImport(host: LibraryHost) {
       const title = (data as {manifest: {title: string}}).manifest.title;
       summary.replaceChildren(el('h3', '', title), el('p', '', `${result.pairs.length} pairs · ${result.notes} notes · One English edition`),
         el('p', '', result.fine_alignment === 'absent' ? 'Fine alignment: missing.' : `Fine alignment: ${result.fine_alignment}.`),
-        el('p', '', result.native_state === 'unaccepted_draft' ? 'Imported draft; not accepted or marked Ready. External review is retained evidence, not native review.' : `Import state: ${result.native_state}.`),
-        el('p', '', `${result.jobs_created} translation jobs. No translation or review will run.`));
+        el('p', '', result.native_state === 'unaccepted_draft' ? 'Imports as a draft. External reviews are kept as evidence.' : `Import state: ${result.native_state}.`),
+        el('p', '', 'No translation or review queued.'));
       packageData = data; inspected = true;
       status.textContent = 'Inspection passed. Choose Import to add this work.';
     } catch (error) {if (current(ticket)) {status.textContent = 'Inspection failed. Correct the file or retry.'; explain(error);}}
@@ -52,7 +52,7 @@ export function completedImport(host: LibraryHost) {
       file.disabled = true;
       await host.open(receipt.project_id, true);
       if (current(ticket)) {modal.addEventListener('close', () => host.focusOpened?.(), {once: true}); modal.close();}
-    } catch (error) {if (current(ticket)) {status.textContent = receipt ? 'Imported. Retry opening the work.' : 'Import could not be confirmed. Retry Import safely with this file.'; explain(error);}}
+    } catch (error) {if (current(ticket)) {status.textContent = receipt ? 'Imported. Retry opening the work.' : 'Import unconfirmed. Retry with the same file.'; explain(error);}}
     finally {if (current(ticket)) {file.disabled = false; busy = false; sync();}}
   }, 'primary');
   file.onchange = () => {
@@ -60,7 +60,7 @@ export function completedImport(host: LibraryHost) {
     summary.replaceChildren(); errors.replaceChildren(); status.textContent = file.files?.length ? 'Choose Inspect file before importing.' : ''; sync();
   };
   modal.addEventListener('close', () => {generation++;});
-  modal.append(el('p', 'muted', 'Choose a prepared JSON CompletedPackage. Inspection checks the package before anything is imported.'),
+  modal.append(el('p', 'muted', 'Select a completed-work JSON file.'),
     field('Completed package JSON', file), inspect, summary, status, errors, submit);
   sync(); return modal;
 }

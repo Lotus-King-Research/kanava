@@ -11,7 +11,7 @@ const kinds: Record<string, string> = {pipeline: 'Translation run', review: 'Rev
 const states: Record<string, string> = {running: 'Running', queued: 'Waiting', paused: 'Paused', blocked: 'Blocked', failed: 'Failed', cancelled: 'Cancelled', completed: 'Done'};
 const stages: Record<string, string> = {
   preflight: 'starting', segmentation: 'dividing into passages', tokenization: 'preparing words', translation: 'translating', phonetics: 'adding phonetics',
-  policy_checks: 'checking terms', ai_review: 'reviewing', awaiting_human_review: 'ready for your review', ai_review_retained: 'review kept',
+  policy_checks: 'checking terms', ai_review: 'reviewing', awaiting_human_review: 'ready for review', ai_review_retained: 'review kept',
   stage_failures: 'some passages failed', alignment: 'aligning', alignment_proposed: 'alignment suggested', alignment_superseded: 'alignment replaced',
   research: 'researching', research_complete: 'research ready', annotation: 'answering', annotation_complete: 'answered',
 };
@@ -21,7 +21,7 @@ const stepStates: Record<string, string> = {running: 'running', completed: 'done
 const label = (value: string | undefined, map: Record<string, string>) => value ? map[value] ?? value.replaceAll('_', ' ') : '';
 
 export async function processingHistory(root: HTMLElement, projectId: string, sourceId: string, editionIds: string[], refresh: () => Promise<void>) {
-  root.append(el('p', 'muted', 'The AI works through the text step by step. You can keep editing meanwhile.'));
+  root.append(el('p', 'muted', 'Editing remains available during processing.'));
   const rows = new Map<string, {updated: string; render: (detail: RunDetail) => void}>();
   const list = el('section', 'processing-history'), footer = el('div', 'panel-actions'); list.setAttribute('aria-label', 'Runs');
   root.append(list, footer);
@@ -80,7 +80,7 @@ export async function processingHistory(root: HTMLElement, projectId: string, so
           const stage = run && job.state !== 'completed' ? label(run.current_stage, stages) : run?.current_stage === 'awaiting_human_review' ? stages.awaiting_human_review : '';
           const state = `${label(job.state, states)}${error ? ` · ${reason(error.code)}` : stage ? ` · ${stage}` : ''}`;
           line.replaceChildren(el('span', 'run-kind', label(job.kind, kinds)), el('span', 'run-state', state));
-          if (run && job.kind === 'pipeline' && run.total_segments) line.append(el('span', 'run-progress muted', `${run.completed_segments} / ${run.total_segments}${run.failed_segments ? ` · ${run.failed_segments} need attention` : ''}`));
+          if (run && job.kind === 'pipeline' && run.total_segments) line.append(el('span', 'run-progress muted', `${run.completed_segments} / ${run.total_segments}${run.failed_segments ? ` · ${run.failed_segments} failed` : ''}`));
           line.append(timestamp(job.updated_at, 'run-when muted'));
           const actions = el('span', 'run-actions');
           for (const action of (['running', 'queued'].includes(job.state) ? ['pause', 'cancel'] : ['paused', 'failed', 'blocked'].includes(job.state) ? ['resume', 'cancel'] : job.state === 'cancelled' ? ['resume'] : [])) {

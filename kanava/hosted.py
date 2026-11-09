@@ -99,7 +99,7 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
         authorization = request.headers.get('authorization')
         kind = 'agent' if authorization is not None else 'session'
         if session_only and kind != 'session':
-            fail('AUTHENTICATION_REQUIRED', 'Sign in with your account.', 401)
+            fail('AUTHENTICATION_REQUIRED', 'Sign in to Kanava.', 401)
         if kind == 'agent':
             parts = authorization.split(' ', 1)
             if len(parts) != 2 or parts[0].lower() != 'bearer' or not parts[1] or any(c.isspace() for c in parts[1]):

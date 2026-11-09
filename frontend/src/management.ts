@@ -16,7 +16,7 @@ export class ManagementDialog {
   constructor(private project: ProjectDetail | null, private host: Host) {}
   async open() {
     const modal = dialog('Projects and editions', true), list = el('div');
-    modal.append(el('p', 'muted', 'Changes save as you type. Archiving hides a text or an edition from the Library; nothing is deleted, and its source, drafts and history are kept.'), list);
+    modal.append(el('p', 'muted', 'Names autosave. Archived items are hidden from the Library and can be restored.'), list);
     const current = this.project?.project.project_id ?? null;
     // The open text first, then the others, then the archived.
     const projects = (await api<Project[]>('/projects')).sort((a, b) => Number(b.project_id === current) - Number(a.project_id === current) || Number(a.archived) - Number(b.archived));
@@ -51,7 +51,7 @@ export class ManagementDialog {
       card.append(heading, field('Edition name', name), el('p', 'muted', `${edition.target_language} · ${purposes[edition.purpose] ?? edition.purpose}${edition.archived ? ' · archived' : ''}`),
         button(edition.archived ? 'Restore edition' : 'Archive edition', async () => {
           const confirm = dialog(edition.archived ? 'Restore this edition?' : 'Archive this edition?');
-          confirm.append(el('p', '', edition.name), el('p', 'muted', 'Its history, and any work under way, stay with this edition.'), button(edition.archived ? 'Restore edition' : 'Archive edition', async () => {
+          confirm.append(el('p', '', edition.name), button(edition.archived ? 'Restore edition' : 'Archive edition', async () => {
             await api(`/editions/${edition.translation_edition_id}`, 'PATCH', {operation_id: operation(), expected_version: edition.entity_version, name: edition.name, archived: !edition.archived});
             confirm.close(); modal.close(); await this.host.refresh(project.project.project_id);
           }, 'primary'));
@@ -63,17 +63,17 @@ export class ManagementDialog {
   private async duplicate(edition: ManagedEdition, parent: HTMLDialogElement) {
     const summary = await api<Summary>(`/editions/${edition.translation_edition_id}/summary`), modal = dialog('Duplicate translation edition');
     const name = input(edition.name + ' copy'), mode = select([{value: 'drafts', label: 'Copy current text into independent drafts'}, {value: 'blank', label: 'Create a blank edition'}], 'drafts');
-    modal.append(field('New edition name', name), field('Initial content', mode), el('p', 'muted', `${summary.accepted} accepted passages; ${summary.drafts} current drafts. Ready marks and accepted revisions are never copied. Draft copies require fresh alignment and human review.`),
+    modal.append(field('New edition name', name), field('Initial content', mode), el('p', 'muted', `${summary.accepted} accepted passages; ${summary.drafts} current drafts. Copied text starts as drafts and requires alignment and review.`),
       button('Create independent edition', async () => {
         const result = await api<{copied_drafts: number}>(`/editions/${edition.translation_edition_id}/duplicate`, 'POST', {operation_id: operation(), client_id: clientId, expected_version: summary.edition.entity_version, expected_content_hash: summary.content_hash, name: name.value, mode: mode.value});
-        notify(`${result.copied_drafts} independent drafts created. No Ready marks copied.`); modal.close(); parent.close(); await this.host.refresh(edition.project_id);
+        notify(`${result.copied_drafts} drafts created.`); modal.close(); parent.close(); await this.host.refresh(edition.project_id);
       }, 'primary'));
   }
   private language(parent: HTMLDialogElement) {
     if (!this.project) return;
     const project = this.project, sources = project.source_editions.filter(s => !s.archived), modal = dialog('Add target language');
     const language = input('', 'fr, de, zh…'), source = select(sources.map(s => ({value: s.source_edition_id, label: s.name})), project.project.selected_source_edition_id);
-    modal.append(field('Language tag', language), field('Source edition', source), el('p', 'muted', 'Creates independent Word and Readable editions, then queues generation against this exact source.'),
+    modal.append(field('Language tag', language), field('Source edition', source), el('p', 'muted', 'Creates Word and Readable editions and queues translation for the selected source.'),
       button('Create language editions', async () => {
         const selected = sources.find(s => s.source_edition_id === source.value)!;
         await api(`/projects/${project.project.project_id}/languages`, 'POST', {operation_id: operation(), language: language.value, source_edition_id: source.value, expected_text_version_id: selected.active_text_version_id});
@@ -88,8 +88,8 @@ export async function compareSource(projectId: string, versionId: string) {
   const load = async (after = 0) => {
     const result = await api<{parent_text_version_id: string | null; entries: Entry[]; next_after: number | null}>(`/projects/${projectId}/sources/${versionId}/comparison?after=${after}`);
     content.replaceChildren(); nav.replaceChildren();
-    if (!result.parent_text_version_id) {content.append(el('p', 'muted', 'This is the original Tibetan text; nothing came before it.')); return;}
-    content.append(el('p', 'muted', 'Left: the earlier version. Right: the selected version. Passages are paired by where they came from, not by meaning.'));
+    if (!result.parent_text_version_id) {content.append(el('p', 'muted', 'Original Tibetan text.')); return;}
+    content.append(el('p', 'muted', 'Earlier version on the left. Selected version on the right. Passages are paired by source lineage.'));
     for (const entry of result.entries) {
       const card = el('article', 'completion-card'), pair = el('div', 'completion-comparison');
       pair.append(el('div', 'tibetan completion-prose', entry.parent_text ?? entry.parent?.map(s => `${s.segment_id}. ${s.source_text}`).join(String.fromCharCode(10)) ?? ''), el('div', 'tibetan completion-prose', entry.child_text ?? entry.child?.map(s => `${s.segment_id}. ${s.source_text}`).join(String.fromCharCode(10)) ?? ''));

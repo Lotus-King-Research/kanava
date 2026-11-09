@@ -50,7 +50,7 @@ test('Review and Notes show the same retained decision and bounded evidence with
     await expect(section.locator('p')).toHaveText(body);
   }
   await card.locator('.external-review-verifications > summary').click();
-  await expect(card.locator('.external-verification')).toContainText('Independent verification · verified');
+  await expect(card.locator('.external-verification')).toContainText('Separate verification · verified');
   await card.getByText('Verification attribution and evidence', {exact: true}).click();
   const checkerEvidence = card.locator('.external-verification .external-review-evidence');
   await checkerEvidence.locator(':scope > summary').click();
@@ -61,9 +61,9 @@ test('Review and Notes show the same retained decision and bounded evidence with
   await card.getByText('Earlier correction · draft 2 · external-lead', {exact: true}).click();
   await expect(card.getByRole('link', {name: 'Applied output binding', exact: true})).toHaveAttribute('href', '/api/artifacts/output-binding');
   const leadEvidence = card.locator(':scope > .external-review-evidence'), summary = leadEvidence.locator(':scope > summary'); await summary.click();
-  await expect(leadEvidence).toContainText('20 of 21 retained evidence parts loaded');
+  await expect(leadEvidence).toContainText('20 of 21 evidence parts loaded');
   await card.getByRole('button', {name: 'More evidence', exact: true}).click();
-  await expect(leadEvidence).toContainText('21 of 21 retained evidence parts loaded');
+  await expect(leadEvidence).toContainText('21 of 21 evidence parts loaded');
   await expect(card.locator('[data-reference-id="reference-1"]')).toHaveCount(2);
   expect(evidenceReads).toEqual([0, 20]);
   await summary.focus();
@@ -79,7 +79,7 @@ test('Review and Notes show the same retained decision and bounded evidence with
   await expect(target).toBeFocused();
   expect(await target.evaluate(node => ({text: node.textContent, offset: getSelection()?.anchorOffset}))).toEqual(caret);
   await expect(leadEvidence).toHaveAttribute('open', '');
-  await expect(leadEvidence).toContainText('21 of 21 retained evidence parts loaded');
+  await expect(leadEvidence).toContainText('21 of 21 evidence parts loaded');
   await page.getByRole('tab', {name: /^Notes/}).click();
   await expect(page.locator('.thread-pane .external-review-card')).toContainText(record.question);
   await expect(page.locator('.thread-pane .external-review-card')).toContainText(record.decision);

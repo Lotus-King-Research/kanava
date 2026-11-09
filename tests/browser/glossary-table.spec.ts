@@ -48,7 +48,7 @@ test('cell conflicts retain local work and require explicit comparison before re
   const {id}=await open(page);await paste(page,'ཀ་\tOriginal');await saved(page);const state=await(await page.request.get(`/api/policies/${id}/table`)).json();
   const row=state.rows[0],other=[...row.cells];other[1]='Other window';const response=await page.request.patch(`/api/policies/${id}/table`,{headers,data:{operation_id:crypto.randomUUID(),client_id:'other-window',patches:[{entry_id:row.entry_id,before:row.cells,after:other}]}});expect(response.ok()).toBeTruthy();
   await cell(page,1,1).fill('My reviewed choice');await expect(page.locator('.glossary-table-status')).toContainText('Changed elsewhere');await expect(cell(page,1,1)).toHaveValue('My reviewed choice');
-  await page.getByRole('button',{name:'Review conflicting changes',exact:true}).click();await expect(page.getByRole('dialog',{name:'Compare glossary changes'})).toContainText('Other window');await page.getByRole('button',{name:'Apply my reviewed changes',exact:true}).click();await saved(page);
+  await page.getByRole('button',{name:'Review conflicting changes',exact:true}).click();await expect(page.getByRole('dialog',{name:'Compare glossary changes'})).toContainText('Other window');await page.getByRole('button',{name:'Apply reviewed changes',exact:true}).click();await saved(page);
   expect((await(await page.request.get(`/api/policies/${id}/table`)).json()).rows[0].cells[1]).toBe('My reviewed choice');
 });
 

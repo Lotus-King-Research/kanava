@@ -578,7 +578,7 @@ class Pipeline:
                 self._update(run, state='queued')
                 raise Interrupted()
         self._update(run, state='completed' if failed == 0 else 'failed', current_stage='awaiting_human_review' if failed == 0 else 'stage_failures',
-                     error=None if failed == 0 else Diagnostic(code='STAGE_FAILURES', path='segments', message=f'{failed} segments have failed machine stages. Retry resumes retained prerequisites.'))
+                     error=None if failed == 0 else Diagnostic(code='STAGE_FAILURES', path='segments', message=f'{failed} passages failed. Retry resumes from saved progress.'))
 
     def _process_segment(self, run, source, segment, profile, preflight):
         def stage(name):

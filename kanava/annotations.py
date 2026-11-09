@@ -61,7 +61,7 @@ class Annotations:
         if old and old['type'] != a.type and db.execute(
                 "SELECT 1 FROM entities WHERE kind='annotation' AND json_extract(data,'$.parent_annotation_id')=? LIMIT 1",
                 (annotation_id,)).fetchone():
-            fail('ANNOTATION_TYPE_CONFLICT', 'A note with replies cannot change type. Keep the reply thread intact.', 409)
+            fail('ANNOTATION_TYPE_CONFLICT', 'Notes with replies cannot change type.', 409)
         if not (a.body.strip() or a.raw_apparatus.strip() or a.variants or a.reference or a.reference_ids):
             fail('SCHEMA_INVALID', 'A note needs content, a reference, or a variant reading.')
         if a.type != 'pedurma' and (a.variants or a.lemma or a.original_marker or a.raw_apparatus):

@@ -33,7 +33,7 @@ const disclosure = (label: string, className = '') => {
   const node = el('details', 'external-review-disclosure ' + className), body = el('div', 'external-review-detail-body');
   node.append(el('summary', '', label), body); return {node, body};
 };
-const currentness = (value?: Currentness) => !value ? 'Currentness not reported' : value.output_stale ? 'Review is stale for the current output' : value.input_stale ? 'Reviewed input is historical · corrected output is current' : 'Reviewed input and output are current';
+const currentness = (value?: Currentness) => !value ? 'Review status unknown' : value.output_stale ? 'Review out of date' : value.input_stale ? 'Earlier input · correction is current' : 'Review current';
 const reasons = (value?: Currentness) => (value?.reasons ?? []).map(humanize).join(' · ');
 const outcome = (value: string) => ({keep: 'Keep current wording', correct: 'Correction supported', supported_ambiguity: 'Supported ambiguity', needs_investigation: 'Needs investigation', source_limited: 'Source limitation'} as Record<string, string>)[value] ?? humanize(value);
 
@@ -69,7 +69,7 @@ class EvidencePanel {
   private seen = new Set<string>();
   constructor(private contextId: string, private citations: string[]) {
     const pane = disclosure('Retained evidence', 'external-review-evidence'); this.node = pane.node; this.body = pane.body;
-    this.body.append(el('p', 'muted', 'These are the pinned references. Recorded deliveries and the reviewer’s citations are retained separately.'), this.status, this.list, this.paging);
+    this.body.append(this.status, this.list, this.paging);
     this.node.addEventListener('toggle', () => {if (this.node.open && !this.loaded && !this.pending) void this.load(0);});
   }
   setCitations(citations: string[]) {
@@ -88,22 +88,22 @@ class EvidencePanel {
         row.dataset.referenceId = item.reference_id; row.dataset.reviewAnchor = key; row.dataset.kind = item.kind;
         row.dataset.part = String(item.part); row.dataset.parts = String(item.parts);
         row.append(el('h5', '', humanize(item.kind) + (this.citations.includes(item.reference_id) ? ' · cited' : '') + (item.parts > 1 ? ` · part ${item.part} of ${item.parts}` : '')));
-        if (item.content_fragment !== undefined) row.append(el('p', 'muted', 'This exact JSON reference continues across numbered parts.'), el('pre', 'external-review-exact', item.content_fragment));
+        if (item.content_fragment !== undefined) row.append(el('pre', 'external-review-exact', item.content_fragment));
         for (const key of ['title', 'source_text', 'target_text', 'body', 'anchor_text', 'headword', 'preferred', 'definition', 'context', 'passage', 'reading', 'alt']) {
           const value = text(content[key]); if (!value) continue;
           const line = el('div', 'external-evidence-excerpt'); line.append(el('small', 'muted', humanize(key)), el('p', 'external-review-prose', value)); row.append(line);
         }
         if (content.state || content.anchor_status) row.append(el('p', 'muted', [text(content.state), content.anchor_status ? 'Anchor: ' + text(content.anchor_status) : ''].filter(Boolean).join(' · ')));
         if (Array.isArray(content.anchor_stale_reasons) && content.anchor_stale_reasons.length) row.append(el('p', 'finding', 'Stale anchor: ' + content.anchor_stale_reasons.join(' · ')));
-        if (Array.isArray(content.unavailable) && content.unavailable.length) row.append(el('p', 'finding', `${content.unavailable.length} unavailable references or assets · see exact reference for reasons.`));
+        if (Array.isArray(content.unavailable) && content.unavailable.length) row.append(el('p', 'finding', `${content.unavailable.length} unavailable references or assets · see reference details.`));
         if (Array.isArray(content.attachment_passages_outside_window) && content.attachment_passages_outside_window.length) {
-          row.append(el('p', 'finding', `${content.attachment_passages_outside_window.length} additional attachment passages are outside the supplied neighbor window.`));
+          row.append(el('p', 'finding', `${content.attachment_passages_outside_window.length} attachment passages outside the review context.`));
           for (const entry of content.attachment_passages_outside_window) {
             const attachment = object(entry);
             if (typeof attachment.artifact_url === 'string') {
               const url = new URL(attachment.artifact_url, location.origin);
               if (url.origin === location.origin && ['http:', 'https:'].includes(url.protocol)) {
-                const link = el('a', 'external-evidence-link', `Retained source for passage ${attachment.segment_id} · not delivered in this context`);
+                const link = el('a', 'external-evidence-link', `Passage ${attachment.segment_id} · source retained, not delivered`);
                 link.href = url.href; link.target = '_blank'; link.rel = 'noopener'; row.append(link);
               }
             }
@@ -116,10 +116,10 @@ class EvidencePanel {
           }
         }
         if (content.image_available === false) row.append(el('p', 'finding', 'Source image unavailable.'));
-        const retained = disclosure('Exact reference · ' + item.reference_id + (item.parts > 1 ? ` · part ${item.part}` : '')); retained.body.append(exact(item)); row.append(retained.node); this.list.append(row);
+        const retained = disclosure('Reference details · ' + item.reference_id + (item.parts > 1 ? ` · part ${item.part}` : '')); retained.body.append(exact(item)); row.append(retained.node); this.list.append(row);
       }
       this.loaded = this.seen.size;
-      this.status.textContent = `${this.loaded} of ${page.total} retained evidence parts loaded · page ${page.page_bytes} of ${page.byte_limit} bytes`;
+      this.status.textContent = `${this.loaded} of ${page.total} evidence parts loaded`;
       this.paging.replaceChildren();
       if (page.next_offset !== null) this.paging.append(button('More evidence', () => this.load(page.next_offset!), 'quiet'));
     } catch (error) {
@@ -155,9 +155,9 @@ class ReviewCard {
     this.heading.textContent = outcome(record.outcome);
     const session = record.reviewer;
     this.meta.replaceChildren(el('span', '', `${record.reviewer_id} · external session${session?.tool ? ' · ' + text(session.tool) : ''}${session?.model ? ' / ' + text(session.model) : ''} · confidence ${record.confidence} · severity ${humanize(record.severity)} · `), timestamp(record.updated_at));
-    this.state.textContent = currentness(record.currentness) + (record.independently_verified ? ' · independently verified by a distinct declared identity' : '');
+    this.state.textContent = currentness(record.currentness) + (record.independently_verified ? ' · verified by a separate declared identity' : '');
     this.state.dataset.current = record.currentness ? String(!record.currentness.output_stale) : 'unknown';
-    this.dependencies.textContent = [reasons(record.currentness), record.verification_uncertain ? 'A current checker remains uncertain.' : '', record.verification_source_limited ? 'A current checker reports a source limitation.' : ''].filter(Boolean).join(' · ');
+    this.dependencies.textContent = [reasons(record.currentness), record.verification_uncertain ? 'Verification uncertain' : '', record.verification_source_limited ? 'Verification limited by source' : ''].filter(Boolean).join(' · ');
     this.dependencies.hidden = !this.dependencies.textContent;
     labels.forEach((key, index) => {
       const node = this.prose.children[index].querySelector('p')!;
@@ -180,14 +180,14 @@ class ReviewCard {
     const readingSignature = JSON.stringify(record.reading ?? null);
     if (readingSignature !== this.readingSignature) {
       this.readingSignature = readingSignature; this.reading.body.replaceChildren();
-      if (record.reading) this.reading.body.append(el('p', 'external-review-prose', text(record.reading.initial_analysis)), el('p', 'muted', 'Prior exposure: ' + humanize(text(record.reading.prior_exposure))), el('p', 'muted', text(record.reading.blindness)));
+      if (record.reading) this.reading.body.append(el('p', 'external-review-prose', text(record.reading.initial_analysis)), el('p', 'muted', 'Prior exposure: ' + humanize(text(record.reading.prior_exposure))));
       else this.reading.body.append(el('p', 'muted', 'Initial reading unavailable.'));
     }
     const correctionSignature = JSON.stringify([record.exact_edit, record.correction, record.correction_history]);
     if (correctionSignature !== this.correctionSignature) {
       this.correctionSignature = correctionSignature; this.correction.body.replaceChildren();
       const change = record.exact_edit, applied = record.correction;
-      this.correction.body.append(el('p', 'muted', applied ? 'Correction recorded through the native draft workflow.' : change ? 'Supported correction · application not recorded.' : 'No correction in this decision.'));
+      this.correction.body.append(el('p', 'muted', applied ? 'Correction applied to draft.' : change ? 'Proposed correction · application unrecorded.' : 'No correction.'));
       if (change) this.correction.body.append(el('small', 'muted', 'Before'), el('p', 'external-review-prose before', text(change.old_text)), el('small', 'muted', 'After'), el('p', 'external-review-prose after', text(change.new_text)));
       if (applied) this.correction.body.append(exact(applied));
       for (const earlier of record.correction_history ?? []) {
@@ -205,15 +205,15 @@ class ReviewCard {
       this.verificationSignature = verificationSignature; this.verification.body.replaceChildren();
       for (const value of record.verifications ?? []) {
         const row = el('article', 'external-verification'); row.dataset.reviewAnchor = value.verification_id;
-        const independence = value.independence === 'independent_declared_identity' ? 'Independent verification' : 'Self-check';
-        const status = value.stale ? 'Historical verification · output, decision or evidence changed' : value.resolved ? 'Resolved by recorded adjudication' : value.effective ? 'Current verification' : 'Superseded verification retained with its evidence';
+        const independence = value.independence === 'independent_declared_identity' ? 'Separate verification' : 'Self-check';
+        const status = value.stale ? 'Outdated verification · output, decision or evidence changed' : value.resolved ? 'Resolved by adjudication' : value.effective ? 'Current verification' : 'Superseded verification';
         row.append(el('h5', '', `${independence} · ${humanize(value.outcome)}`), el('p', 'muted', `${value.reviewer_id}${value.independence === 'independent_declared_identity' ? ' · distinct declared identity' : ''} · confidence ${value.confidence} · severity ${humanize(value.severity)}`), el('p', 'muted', status), parts(value));
-        if (record.unresolved_verification_ids?.includes(value.verification_id)) row.append(el('p', 'finding', 'This disagreement remains unresolved.'));
+        if (record.unresolved_verification_ids?.includes(value.verification_id)) row.append(el('p', 'finding', 'Disagreement unresolved'));
         const detail = disclosure('Verification attribution and evidence');
         const evidence = new EvidencePanel(value.context_id, value.cited_reference_ids);
         detail.body.append(exact(value), evidence.node); row.append(detail.node); this.verification.body.append(row);
       }
-      if (!record.verifications?.length) this.verification.body.append(el('p', 'muted', 'No verification retained for this review.'));
+      if (!record.verifications?.length) this.verification.body.append(el('p', 'muted', 'No verification recorded.'));
     }
     this.historyLoaded = false;
     if (this.history.node.open) void this.loadHistory();
@@ -232,7 +232,7 @@ class ReviewCard {
     } catch (error) {this.historyLoaded = false; this.history.body.replaceChildren(el('p', 'finding', (error as Error).message));}
   }
   matches(record: ReviewRecord) {return this.signature === JSON.stringify(record);}
-  deferUpdate() {this.state.textContent = 'Update available · displayed decision may no longer be current'; this.state.dataset.current = 'unknown';}
+  deferUpdate() {this.state.textContent = 'Update pending'; this.state.dataset.current = 'unknown';}
 }
 
 /** One read-only view of the API records, shared by the existing Review and passage Notes surfaces. */
@@ -245,7 +245,7 @@ export class ExternalReviewPane {
   constructor(private editionId: string, private segmentId: number, private navigate?: () => void | Promise<void>) {
     const header = el('div', 'pane-section-header'); header.append(el('h3', 'pane-section-label', 'External review'));
     this.update.hidden = true;
-    this.root.append(header, el('p', 'muted', 'Review decisions and current-output verification are separate from human Ready.'), this.status, this.update, this.list, this.paging);
+    this.root.append(header, this.status, this.update, this.list, this.paging);
     this.status.setAttribute('role', 'status'); this.timer = window.setTimeout(() => void this.poll(), 0);
   }
   private async poll() {
@@ -264,7 +264,7 @@ export class ExternalReviewPane {
         const changed = page.items.filter(record => !this.cards.get(record.record_id)?.matches(record));
         if (changed.length || this.cards.size !== page.items.length) {
           this.update.hidden = false;
-          this.status.textContent = 'New review data is available. Focus and selected text are preserved until you show the update or leave the review.';
+          this.status.textContent = 'Review update available.';
           for (const record of changed) this.cards.get(record.record_id)?.deferUpdate();
         }
         return;
