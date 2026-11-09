@@ -119,3 +119,24 @@ def test_desk_routes(tmp_path):
         assert client.post(f'/api/projects/{pid}/processing/resume', headers={**headers, 'X-Operation-Id': 'desk-resume'}).json() == {'resumed': 0}
         assert client.get('/api/projects/project_missing/status', headers=headers).status_code == 404
         assert client.get(f'/api/projects/{pid}/place', headers=headers).json()['place']['view'] == 'editor'
+
+
+def test_unsegmented_status_tracks_the_requested_source(tmp_path):
+    app = create_app(tmp_path / 'library', enable_workers=False)
+    with TestClient(app, base_url='http://127.0.0.1') as client:
+        headers = {'X-Kanava-Client': 'desk-test', 'X-Operation-Id': 'desk-paused-import'}
+        created = client.post('/api/projects', headers=headers, json={'text': 'བོད།', 'auto_process': False}).json()
+        pid = created['project']['project_id']
+        version = created['source_edition']['active_text_version_id']
+        # Another source in the same project can be running while this source remains paused.
+        with app.state.services.workspace.repo.transaction() as db:
+            db.execute("""INSERT INTO jobs
+                SELECT 'other-job', project_id, NULL, kind, json_set(payload,'$.text_version_id','other-version'),
+                       'running', NULL, NULL, created_at, updated_at FROM jobs WHERE id=?""", (created['job_id'],))
+        status_url = f'/api/projects/{pid}/status'
+        summary = client.get(status_url, headers=headers, params={'text_version_id': version}).json()
+        assert summary['processing']['state'] == 'running'
+        assert summary['source_processing']['state'] == 'paused'
+        assert summary['source_processing']['active']['job_id'] == created['job_id']
+        assert edition(summary, 'readable')['total'] is None
+        assert 'source_processing' not in client.get(status_url, headers=headers).json()

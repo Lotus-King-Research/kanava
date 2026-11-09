@@ -227,8 +227,8 @@ def register_completion_routes(app, services):
     from . import desk
 
     @app.get('/api/projects/{project_id}/status')
-    def project_status(project_id: str):
-        return desk.status(services, project_id)
+    def project_status(project_id: str, text_version_id: str | None = None):
+        return desk.status(services, project_id, text_version_id)
 
     @app.post('/api/projects/{project_id}/processing/resume')
     def resume_processing(project_id: str):

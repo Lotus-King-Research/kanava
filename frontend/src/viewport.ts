@@ -50,6 +50,7 @@ export interface EditorAdapter {
 
 export class TextViewport {
   private canvas = el('div', 'reading-canvas'); private toolbar = el('div', 'reading-toolbar'); private status = el('span', 'reader-position'); private notice = el('span', 'reader-recovery');
+  private readonly segmentation = el('p', 'muted segmentation-status', 'Checking passage status…');
   private index: Index = {text_version_id: '', total: 0, items: []}; private indices = new Map<number, number>(); private heights = new Heights([]); private joins: Join[] = [];
   private mounted = new Map<number, HTMLElement>(); private cache = new Map<number, ViewUnit>(); private notes = new Map<number, Note[]>(); private loading = new Set<number>(); private failed = new Set<number>();
   private deferred = new Set<number>();
@@ -94,6 +95,9 @@ export class TextViewport {
   get counts() { return this.index.counts ?? {}; }
   get count() { return this.index.items.length; }
   get total() { return this.index.total; }
+  setSegmentationStatus(text: string) {
+    if (this.segmentation.textContent !== text) this.segmentation.textContent = text;
+  }
   private get mode() { return this.editor ? 'editing' : 'reading'; }
   private get key() { return `kanava-${this.mode}:${this.libraryId}:${this.editor?.dataPath ?? this.edition.translation_edition_id}`; }
   private endpoint(part: 'index' | 'window' | 'position') { return this.editor?.dataPath ? `${this.editor.dataPath}/${part}` : `/editions/${this.edition.translation_edition_id}/${part === 'index' ? 'reading' : this.mode}-${part}`; }
@@ -124,7 +128,8 @@ export class TextViewport {
     this.status.setAttribute('role', 'status'); this.notice.setAttribute('role', 'status'); this.toolbar.append(this.editor ? el('span', 'eyebrow', this.editor?.label ?? 'Tibetan · ' + this.edition.name) : field('Reading layout', layout), outline, jump, this.status);if(!this.controls&&!this.bare)this.toolbar.append(this.notice);
     this.canvas.setAttribute('role', 'document'); this.canvas.setAttribute('aria-label', `${this.edition.name} · working text`);
     if (!index.items.length) {
-      this.canvas.append(index.total ? this.emptyState?.(index.total, index.counts ?? {}) ?? el('p', 'muted', 'No matching passages.') : el('p', 'muted', 'The text is being divided into passages.'));
+      this.segmentation.setAttribute('role', 'status');
+      this.canvas.append(index.total ? this.emptyState?.(index.total, index.counts ?? {}) ?? el('p', 'muted', 'No matching passages.') : this.segmentation);
       if (this.editor && !index.total) { const source = await api<{version: {source_text: string}}>(`/sources/${index.text_version_id}`); if (!this.alive) return; const preview = el('div', 'source-preview'); preview.append(el('div', 'tibetan', source.version.source_text)); this.canvas.append(preview); }
       return;
     }

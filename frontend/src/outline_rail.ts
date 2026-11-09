@@ -28,6 +28,7 @@ export class OutlineRail {
   readonly node = el('aside', 'outline-rail');
   private readonly headings = el('nav', 'rail-headings');
   private readonly map = el('canvas', 'rail-map');
+  private readonly nav = el('div', 'rail-nav');
   private readonly where = el('p', 'rail-position');
   private readonly findings = el('button', 'quiet rail-findings');
   private readonly ready = el('p', 'rail-ready');
@@ -50,8 +51,8 @@ export class OutlineRail {
     steps.append(this.previous, this.next);
     const legend = el('div', 'rail-legend'); legend.append(this.where, this.findings, this.ready, steps);
     // The map and its legend side by side, under the headings.
-    const nav = el('div', 'rail-nav'); nav.append(this.map, legend);
-    const body = el('div', 'rail-body'); body.append(this.headings, nav, this.reader);
+    this.nav.hidden = true; this.nav.append(this.map, legend);
+    const body = el('div', 'rail-body'); body.append(this.headings, this.nav, this.reader);
     this.node.append(head, body);
     this.node.addEventListener('keydown', event => { if (event.key === 'Escape' && this.node.dataset.open === 'true') { event.preventDefault(); event.stopPropagation(); this.open(false); this.toggle.focus(); } });
     new ResizeObserver(() => this.draw()).observe(this.map);
@@ -67,6 +68,7 @@ export class OutlineRail {
   /** Every passage of the text, whatever the find shows, with its statuses. */
   set(items: readonly Item[], total: number) {
     this.items = [...items]; this.total = total; this.indices = new Map(this.items.map((item, index) => [item.segment_id, index]));
+    this.nav.hidden = !total;
     this.map.setAttribute('aria-valuemax', String(Math.max(1, total)));
     const findings = this.items.filter(item => has(item, 'ai_findings')).length, ready = this.items.filter(item => has(item, 'ready')).length;
     this.findings.replaceChildren(el('span', 'rail-mark', '◆'), `${findings} ${findings === 1 ? 'finding' : 'findings'}`); this.findings.hidden = !findings;
@@ -105,6 +107,7 @@ export class OutlineRail {
   /** Follows the view: called after each render of the text, at most once a frame. */
   update() { if (!this.frame) this.frame = requestAnimationFrame(() => { this.frame = 0; this.place(); this.draw(); }); }
   private place() {
+    if (!this.total) return;
     const {current} = this.host.place(), id = this.target ?? current;
     this.where.textContent = id ? `${id} / ${this.total}` : `${this.total} passages`; this.where.setAttribute('aria-label', id ? `Passage ${id} of ${this.total}` : `${this.total} passages`);
     this.map.setAttribute('aria-valuenow', String(id ?? 1)); this.map.setAttribute('aria-valuetext', id ? `Passage ${id} of ${this.total}` : 'Start of the text');
