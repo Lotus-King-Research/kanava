@@ -124,9 +124,19 @@ def status(services, project_id, text_version_id=None):
         if not row:
             fail('NOT_FOUND', 'Project not found.', 404)
         summary = _summary(services, db, project_id, json.loads(row['data']))
-        if text_version_id and any(item['text_version_id'] == text_version_id and item['total'] is None
-                                   for item in summary['editions']):
-            summary['source_processing'] = processing(services, db, project_id, text_version_id)
+        if text_version_id:
+            source = db.execute(
+                "SELECT m.segment_count FROM entities e LEFT JOIN manifests m "
+                "ON m.text_version_id=json_extract(e.data,'$.text_version_id') "
+                "WHERE e.project_id=? AND e.kind='translation_edition' "
+                "AND json_extract(e.data,'$.text_version_id')=? LIMIT 1",
+                (project_id, text_version_id)).fetchone()
+            if source is not None:
+                total = source['segment_count']
+                summary['source_status'] = {
+                    'total': total,
+                    'processing': processing(services, db, project_id, text_version_id) if total is None else None,
+                }
         return summary
 
 

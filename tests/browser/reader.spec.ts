@@ -106,6 +106,12 @@ test('a reader opened before segmentation shows arriving passages automatically'
   await expect(page.locator('.segmentation-status')).toHaveText('Segmentation paused.');
   await page.request.post(`/__test/jobs/block/${fixture.project.project_id}`, {headers: {'X-Kanava-Client': 'reader-fixture'}});
   await expect(page.locator('.segmentation-status')).toHaveText('Segmentation blocked · rate limited.');
+  const edition = fixture.editions.find((item: {purpose: string}) => item.purpose === 'readable');
+  const archive = await page.request.patch(`/api/editions/${edition.translation_edition_id}`, {
+    headers: {'X-Kanava-Client': 'reader-fixture'},
+    data: {operation_id: 'waiting-reader-archive', expected_version: 1, name: edition.name, archived: true},
+  });
+  expect(archive.ok(), await archive.text()).toBeTruthy();
   await page.request.post(`/__test/reader/segment/${fixture.project.project_id}/${fixture.source_edition.active_text_version_id}`, {headers: {'X-Kanava-Client': 'reader-fixture'}});
   await expect(page.locator('.reading-unit[data-segment="1"] .source-text')).toHaveText('བོད།');
 });

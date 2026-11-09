@@ -929,7 +929,7 @@ class Workbench {
     if (this.view === 'reader') this.scroll.dataset.review = String(this.reviewShown); else delete this.scroll.dataset.review;
     this.viewport = viewport; await viewport.mount(query,this.searchScope,this.passageFilter);
     if (sequence !== this.loadSequence) {viewport.dispose(); return;}
-    viewport.setSegmentationStatus(segmentationStatus(this.status?.source_processing));
+    viewport.setSegmentationStatus(segmentationStatus(this.status?.source_status?.processing));
     this.scroll.dataset.mounted = 'true'; this.syncToolbar(); this.renderFind(); this.railControls(); await this.refreshRail();
     if (this.focusMode) this.holdFocus(); else if (remembered('kanava-focus')) await this.setFocus(true);
   }
@@ -1782,9 +1782,8 @@ class Workbench {
       if (this.viewport && this.edition?.translation_edition_id === eid && eid && textVersionId) {
         const reader = this.viewport;
         if (!reader.total) {
-          const progress = status.editions.find(item => item.translation_edition_id === eid);
-          if (progress?.total) { await this.loadRows(); return; }
-          reader.setSegmentationStatus(segmentationStatus(status.source_processing));
+          if (status.source_status?.total) { await this.loadRows(); return; }
+          reader.setSegmentationStatus(segmentationStatus(status.source_status?.processing));
         }
         if (changed || processing.state === 'running' || reader.pendingRefresh) {
           if (this.view === 'reader') reader.preserveLayout();

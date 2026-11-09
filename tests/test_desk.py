@@ -136,7 +136,8 @@ def test_unsegmented_status_tracks_the_requested_source(tmp_path):
         status_url = f'/api/projects/{pid}/status'
         summary = client.get(status_url, headers=headers, params={'text_version_id': version}).json()
         assert summary['processing']['state'] == 'running'
-        assert summary['source_processing']['state'] == 'paused'
-        assert summary['source_processing']['active']['job_id'] == created['job_id']
+        assert summary['source_status']['processing']['state'] == 'paused'
+        assert summary['source_status']['processing']['active']['job_id'] == created['job_id']
+        assert summary['source_status']['total'] is None
         assert edition(summary, 'readable')['total'] is None
-        assert 'source_processing' not in client.get(status_url, headers=headers).json()
+        assert 'source_status' not in client.get(status_url, headers=headers).json()

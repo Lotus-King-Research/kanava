@@ -13,7 +13,7 @@ export interface ProcessingSummary {
 /** A translation edition's size and progress, with its translated title and last change (kanava/desk.py). */
 export interface EditionProgress {translation_edition_id: string; name: string; target_language: string; purpose: string; total: number | null; accepted: number; ready: number; title: string | null; last_edited_at: string | null}
 /** A text at a glance: the bar's poll and each Library entry. */
-export interface TextStatus {project_id: string; title: string; author: string; english_title: string | null; last_edited_at: string | null; editions: EditionProgress[]; processing: ProcessingSummary; source_processing?: ProcessingSummary}
+export interface TextStatus {project_id: string; title: string; author: string; english_title: string | null; last_edited_at: string | null; editions: EditionProgress[]; processing: ProcessingSummary; source_status?: {total: number | null; processing: ProcessingSummary | null}}
 
 /** What each stage of a translation run is doing, in the translator's words. */
 const stages: Record<string, string> = {
@@ -49,7 +49,7 @@ export function describe(summary: ProcessingSummary | null): {text: string; tone
 }
 
 /** The source preview uses only jobs for that source version. */
-export function segmentationStatus(summary?: ProcessingSummary): string {
+export function segmentationStatus(summary?: ProcessingSummary | null): string {
   if (!summary) return 'Checking passage status…';
   switch (summary.state) {
     case 'running': return 'Dividing into passages…';
