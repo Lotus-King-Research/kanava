@@ -30,6 +30,9 @@ from .storage import identity, now
 TRANSLATION_INSTRUCTIONS = """Translate only the identified source segment, using the full source exclusively as context.
 Produce exactly one output for each requested translation edition. Preserve all source meaning, qualifiers, negation,
 and uncertainty. Do not add commentary or propositions from neighbouring segments. Readable editions may rephrase naturally.
+When a sentence spans several verse lines, plan it across those lines, then return only the part belonging to the target line.
+Use capitalization and punctuation appropriate to its place in the sentence. Do not repeat a subject or object supplied by
+an adjoining line just to make the target line stand alone. Keep each line's meaning with its own source passage.
 Follow the retained glossary and guidelines; report conflicts when applying them would distort the source.
 Each edition's context.policies entry references its complete applicable rules in context.policy_documents.
 Each glossary row uses the named columns together with common_fields; all glossary entries are supplied.
