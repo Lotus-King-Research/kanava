@@ -62,7 +62,7 @@ test('an uncertain quick addition replays once and keeps the next word being typ
     const response=await route.fetch();if(first){first=false;return route.abort('failed');}await route.fulfill({response});
   });
   await pane(page).getByLabel('Tibetan',{exact:true}).fill('ཆོས་');await pane(page).getByLabel('English',{exact:true}).fill('Dharma');
-  await pane(page).getByRole('button',{name:'Add word',exact:true}).click();await expect(pane(page).locator('.glossary-quick-status')).toContainText('Not confirmed');
+  await pane(page).getByRole('button',{name:'Add word',exact:true}).click();await expect(pane(page).locator('.glossary-quick-status')).toContainText('Addition unconfirmed.');
   await pane(page).getByLabel('English',{exact:true}).fill('A later rendering');await pane(page).getByRole('button',{name:'Add word',exact:true}).click();
   await expect(pane(page).locator('.glossary-quick-status')).toHaveText('Word added · saved');expect(operations[0]).toBe(operations[1]);
   const data=await(await page.request.get(`/api/policies/${id}/table`)).json();expect(data.rows).toHaveLength(1);expect(data.rows[0].cells[1]).toBe('Dharma');
