@@ -1,5 +1,6 @@
 import {api, button, clientId, dialog, el, field, input, notify, operation, select} from './client';
 import {autosave} from './autosave';
+import {processingControls} from './processing_controls';
 import type {Edition, Project, ProjectDetail} from './types';
 /** An edition's purpose, as the translator says it. */
 const purposes: Record<string, string> = {readable: 'readable translation', close: 'word-for-word translation', custom: 'own purpose'};
@@ -23,12 +24,13 @@ export class ManagementDialog {
     for (const project of projects) {
       const card = el('section', 'completion-card'); const title = input(project.title), author = input(project.author), description = input(project.description);
       card.dataset.project = project.project_id; if (project.project_id === current) card.setAttribute('aria-current', 'true');
-      autosave([title, author, description], async () => {
-        const saved = await api<Project>(`/projects/${project.project_id}/management`, 'PATCH', {operation_id: operation(), expected_version: project.entity_version, title: title.value, author: author.value, description: description.value, archived: project.archived});
-        Object.assign(project, {title: saved.title, author: saved.author, description: saved.description, entity_version: saved.entity_version});
+      const processing = processingControls(project.processing, 'Applies to new processing runs.');
+      autosave([title, author, description, ...processing.fields], async () => {
+        const saved = await api<Project>(`/projects/${project.project_id}/management`, 'PATCH', {operation_id: operation(), expected_version: project.entity_version, title: title.value, author: author.value, description: description.value, archived: project.archived, processing: processing.value()});
+        Object.assign(project, {title: saved.title, author: saved.author, description: saved.description, processing: saved.processing, entity_version: saved.entity_version});
         await this.host.renamed(project.project_id);
       }, {valid: () => !!title.value.trim(), invalid: 'a text needs a title.', within: modal});
-      card.append(field('Title', title), field('Author', author), field('Description', description),
+      card.append(field('Title', title), field('Author', author), field('Description', description), processing.container,
         button(project.archived ? 'Restore text' : 'Archive text', async () => {
           const confirmation = dialog(project.archived ? 'Restore this text?' : 'Archive this text?');
           confirmation.append(el('p', '', project.title), button(project.archived ? 'Restore text' : 'Archive text', async () => {

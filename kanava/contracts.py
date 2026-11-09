@@ -540,7 +540,13 @@ class PolicyRestore(Model):
     expected_revision: Positive
 
 
+class ProcessingSettings(Model):
+    mode: Literal["segment", "batch", "whole"] = "segment"
+    batch_size: Annotated[int, Field(strict=True, ge=1, le=100)] = 30
+
+
 class ProjectCreate(Model):
+    processing: ProcessingSettings | None = Field(default=None, exclude_if=lambda value: value is None)
     title: str = ""
     text: str | None = None
     url: str | None = None
@@ -579,6 +585,7 @@ class ExecutionProfile(ArtifactModel):
 
 
 class Project(ArtifactModel):
+    processing: ProcessingSettings | None = Field(default=None, exclude_if=lambda value: value is None)
     project_id: Identity
     title: str
     author: str = ""
@@ -677,6 +684,7 @@ class ChangeRecord(ArtifactModel):
 
 
 class ExecutionRecord(ArtifactModel):
+    batch_execution_ref: Hash | None = Field(default=None, exclude_if=lambda value: value is None)
     attempt_id: Identity
     request_id: Identity
     operation: str
@@ -806,6 +814,7 @@ RunState = Literal["queued", "running", "paused", "cancelled", "blocked", "faile
 
 
 class PipelineRun(ArtifactModel):
+    processing: ProcessingSettings | None = Field(default=None, exclude_if=lambda value: value is None)
     max_parallel_segments: int = Field(default=1, ge=1, le=16, exclude_if=lambda value: value == 1)
     pipeline_run_id: Identity
     job_id: Identity

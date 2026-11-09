@@ -15,6 +15,7 @@ from .contracts import (
     Offset,
     PhoneticException,
     Positive,
+    ProcessingSettings,
     PublicationRender,
     Reference,
 )
@@ -44,6 +45,7 @@ class LanguageCreate(Model):
 
 
 class ProjectManage(Model):
+    processing: ProcessingSettings | None = Field(default=None, exclude_if=lambda value: value is None)
     operation_id: Identity
     expected_version: Positive
     title: Annotated[str, Field(min_length=1, max_length=1000)]

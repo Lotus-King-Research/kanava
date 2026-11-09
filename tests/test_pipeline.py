@@ -37,10 +37,34 @@ class FixtureCli:
 
     def execute(self, request_id, operation, prompt, model, profile, cancel=None, preflight=None):
         self.calls.append((operation, prompt))
-        context = prompt['context']
         if self.during_call:
             self.during_call(operation)
         error = None
+        result = self.value(request_id, operation, prompt, model)
+        if self.transform_result:
+            result = self.transform_result(operation, result)
+        if operation == self.fail_operation or self.fail_request(operation, prompt):
+            error = {'code': getattr(self, 'fail_code', 'RATE_LIMITED'), 'message': 'Fixture recoverable failure'}
+        with self.s.workspace.repo.transaction() as db:
+            r = self.s.workspace.repo
+            response_ref = r.artifact(db, result)
+            execution = ExecutionRecord(attempt_id=identity('attempt_'), request_id=request_id, operation=operation, transport='fixture',
+                execution_profile_ref=r.artifact(db, profile), prompt_ref=r.artifact(db, prompt), response_schema_ref=r.artifact(db, model.model_json_schema()),
+                stdout_ref=response_ref, stderr_ref=r.artifact(db, b''), response_ref=response_ref, command=[], requested_model='fixture', requested_reasoning='fixture',
+                effective_model=None, effective_reasoning=None, context_verified=not error, context_evidence='Deterministic fixture; not live execution.',
+                exit_code=1 if error else 0, status='failed' if error else 'completed', started_at=now(), completed_at=now())
+            r.record(db, execution.attempt_id, 'execution', execution)
+        return Result(execution, None if error else result, error)
+
+    def value(self, request_id, operation, prompt, model):
+        context = prompt['context']
+        if 'items' in context:
+            items = []
+            for item in context['items']:
+                member_prompt = {'request': item, 'context': {**context['shared'], **item['context']}}
+                member = self.value(item['request_id'], operation, member_prompt, model)
+                items.append({**member.model_dump(), 'request_id': item['request_id']})
+            return model.model_validate({'items': items})
         if operation == 'segmentation':
             proposals, cursor = [], 1
             for part in context['whole_source']['source_text'].split('\n\n'):
@@ -65,20 +89,7 @@ class FixtureCli:
                 'note': 'Consider an alternative rendering.', 'source_token_ids': [1], 'target_spans': [{'start': 0, 'end': 7}], 'suggestion': 'Written Tibetan'}]})
         else:
             raise AssertionError(operation)
-        if self.transform_result:
-            result = self.transform_result(operation, result)
-        if operation == self.fail_operation or self.fail_request(operation, prompt):
-            error = {'code': getattr(self, 'fail_code', 'RATE_LIMITED'), 'message': 'Fixture recoverable failure'}
-        with self.s.workspace.repo.transaction() as db:
-            r = self.s.workspace.repo
-            response_ref = r.artifact(db, result)
-            execution = ExecutionRecord(attempt_id=identity('attempt_'), request_id=request_id, operation=operation, transport='fixture',
-                execution_profile_ref=r.artifact(db, profile), prompt_ref=r.artifact(db, prompt), response_schema_ref=r.artifact(db, model.model_json_schema()),
-                stdout_ref=response_ref, stderr_ref=r.artifact(db, b''), response_ref=response_ref, command=[], requested_model='fixture', requested_reasoning='fixture',
-                effective_model=None, effective_reasoning=None, context_verified=not error, context_evidence='Deterministic fixture; not live execution.',
-                exit_code=1 if error else 0, status='failed' if error else 'completed', started_at=now(), completed_at=now())
-            r.record(db, execution.attempt_id, 'execution', execution)
-        return Result(execution, None if error else result, error)
+        return result
 
 
 @pytest.fixture
