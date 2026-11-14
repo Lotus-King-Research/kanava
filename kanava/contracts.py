@@ -684,8 +684,27 @@ class ChangeRecord(ArtifactModel):
     created_at: str
 
 
+class TokenUsage(Model):
+    input_tokens: Offset
+    output_tokens: Offset
+    cached_input_tokens: Offset | None = None
+    cache_write_input_tokens: Offset | None = None
+    reasoning_output_tokens: Offset | None = None
+
+    @model_validator(mode="after")
+    def counts_within_totals(self):
+        if any(value is not None and value > self.input_tokens
+               for value in (self.cached_input_tokens, self.cache_write_input_tokens)):
+            raise ValueError("Cache counts cannot exceed total input tokens.")
+        if self.reasoning_output_tokens is not None and self.reasoning_output_tokens > self.output_tokens:
+            raise ValueError("Reasoning tokens cannot exceed total output tokens.")
+        return self
+
+
 class ExecutionRecord(ArtifactModel):
     batch_execution_ref: Hash | None = Field(default=None, exclude_if=lambda value: value is None)
+    token_usage: TokenUsage | None = Field(default=None, exclude_if=lambda value: value is None)
+    process_started: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     attempt_id: Identity
     request_id: Identity
     operation: str

@@ -10,6 +10,16 @@ Select the exact project, existing translation edition and fixed text version us
 
 Use `kanava agent schema` to list native request models and `kanava agent schema ReviewRunStart` (or `ReviewCorrectionApply`, `SegmentReviewSubmit`, etc.) to retrieve the server’s complete input contract.
 
+Use a dedicated external execution session for each review or verification assignment and register its actual external session ID. Report cumulative provider counts against the returned Kanava session ID. For Codex, the CLI can extract just the session ID and cumulative token counts from an explicitly selected local JSONL file.
+
+```sh
+kanava agent review-usage RUN_ID SESSION_ID --codex-log SESSION.jsonl \
+  --operation-id USAGE_OPERATION_ID --complete
+kanava agent usage PROJECT_ID
+```
+
+Use `--complete` after the dedicated session ends. For an interim update omit it, then submit a new operation with `--expected-version` set to the previous receipt’s version. With another provider, send its actual counts in `--input` using the `ReviewUsageReport` schema. The report replaces the previous cumulative total for that session. The ledger shows unknown counts when a provider has not supplied them and flags interim reports as partial.
+
 Save `run.json` with the native IDs and actual reviewer identities:
 
 ```json

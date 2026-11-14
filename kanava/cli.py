@@ -21,6 +21,7 @@ from .domain import Workspace
 from .errors import KanavaError, fail
 from .integrity import digest, json_bytes
 from .storage import identity, now
+from .token_usage import completed_turn_usage
 
 HARNESS_RESERVE_TOKENS = 16384
 _ALLOWED_EVENTS = {"thread.started", "turn.started", "turn.completed", "turn.failed", "error", "item.started", "item.updated", "item.completed"}
@@ -252,6 +253,7 @@ class Cli:
         stdout, stderr, raw_response = b"", b"", None
         value, error, response_ref, command = None, None, None, []
         status, exit_code, verified, evidence = "failed", None, False, "Whole-context execution was not verified."
+        process_started = False
         try:
             preflight = preflight or self.preflight(profile)
             budget = self.budget(prompt_bytes, schema_bytes, preflight, profile)
@@ -279,6 +281,7 @@ class Cli:
                     host_specification.write_text(json.dumps({"command": command, "parent_pid": os.getpid()}))
                     process = subprocess.Popen([sys.executable, str(Path(__file__).with_name("cli_host.py")), str(host_specification)],
                                                stdin=stdin, stdout=out, stderr=err, env=self.environment(), start_new_session=True)
+                    process_started = True
                     deadline = time.monotonic() + profile.timeout_seconds
                     try:
                         while process.poll() is None:
@@ -341,6 +344,7 @@ class Cli:
             elif raw_response is not None:
                 response_ref = self.r.artifact(db, raw_response)
             record = ExecutionRecord(attempt_id=attempt_id, request_id=request_id, operation=operation, transport="cli",
+                                     token_usage=completed_turn_usage(stdout), process_started=process_started,
                                      execution_profile_ref=profile_ref, prompt_ref=prompt_ref, response_schema_ref=schema_ref,
                                      stdout_ref=self.r.artifact(db, stdout, "application/x-ndjson"), stderr_ref=self.r.artifact(db, stderr, "text/plain"),
                                      response_ref=response_ref, command=command, requested_model=profile.model, requested_reasoning=profile.reasoning,
@@ -378,11 +382,14 @@ class Cli:
                 def retained(name, media_type, attempt_root=root, empty_ref=empty):
                     path = attempt_root / name
                     return self.r.artifact(db, path.read_bytes(), media_type) if path.is_file() else empty_ref
+                stdout_ref = retained("stdout.jsonl", "application/x-ndjson")
+                retained_stdout = self.r.content(db, stdout_ref)
                 row = db.execute("SELECT entity_id FROM events WHERE kind='execution.started' AND artifact_ref=?",
                                  (digest(json_bytes(event)),)).fetchone()
                 record = ExecutionRecord(attempt_id=attempt_id, request_id=row[0], operation=event.get("operation", "interrupted"),
+                    token_usage=completed_turn_usage(retained_stdout), process_started=True if retained_stdout else None,
                     transport="cli", execution_profile_ref=event["profile_ref"], prompt_ref=event["prompt_ref"],
-                    response_schema_ref=event.get("response_schema_ref", empty), stdout_ref=retained("stdout.jsonl", "application/x-ndjson"),
+                    response_schema_ref=event.get("response_schema_ref", empty), stdout_ref=stdout_ref,
                     stderr_ref=retained("stderr.txt", "text/plain"), response_ref=retained("response.json", "application/json") if (root / "response.json").is_file() else None,
                     command=json.loads((root / "command.json").read_text())["command"] if (root / "command.json").is_file() else [],
                     requested_model=profile["model"], requested_reasoning=profile["reasoning"], effective_model=None, effective_reasoning=None,

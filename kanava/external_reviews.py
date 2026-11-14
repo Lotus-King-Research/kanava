@@ -189,6 +189,40 @@ class ExternalReviews:
             fail("REVIEW_IDENTITY", "This external session belongs to another run.", 403)
         return session
 
+    def report_usage(self, run_id, session_id, request):
+        payload = {"run_id": run_id, "session_id": session_id, "request": request.model_dump(),
+                   "operation": "review.usage"}
+        with self._transaction() as db:
+            previous = self.r.operation(db, request.operation_id, payload)
+            if previous is not None:
+                return previous
+            run = self._run(db, run_id)
+            session = self._session(db, run, session_id)
+            if session["external_session_id"] != request.external_session_id:
+                fail("REVIEW_IDENTITY", "The usage report belongs to a different external execution.", 409)
+            if request.source == "codex_session_log" and "codex" not in session["tool"].casefold():
+                fail("REVIEW_IDENTITY", "The session is not registered as a Codex execution.", 409)
+            owner, _ = self.r.setting(db, "external_token_usage", request.external_session_id, {})
+            if owner and owner["session_id"] != session_id:
+                fail("REVIEW_IDENTITY", "This external execution already reports usage under another review session.", 409)
+            if not owner:
+                self.r.save_setting(db, "external_token_usage", request.external_session_id, {"session_id": session_id}, 0)
+            retained, _ = self.r.setting(db, session_id, "token_usage", {})
+            if retained.get("complete") and not request.complete:
+                fail("REVISION_CONFLICT", "A complete usage report cannot be replaced by a partial report.", 409)
+            if not request.complete:
+                previous_usage = retained.get("usage", {})
+                for field, count in request.usage.model_dump().items():
+                    previous_count = previous_usage.get(field)
+                    if previous_count is not None and (count is None or count < previous_count):
+                        fail("REVISION_CONFLICT", "Cumulative token counts cannot decrease in an interim report.", 409)
+            report = {**request.model_dump(exclude={"operation_id", "expected_version"}),
+                      "session_ref": self.r.reference(db, session_id), "reported_at": now()}
+            version = self.r.save_setting(db, session_id, "token_usage", report, request.expected_version)
+            result = {"session_id": session_id, "version": version, **report}
+            self.r.finish_operation(db, request.operation_id, payload, result)
+            return result
+
     def _existing(self, db, run_id, segment_id):
         rid = self._record_id(run_id, segment_id)
         if not db.execute("SELECT 1 FROM entities WHERE id=?", (rid,)).fetchone():

@@ -18,6 +18,8 @@ COMMANDS = {
                     "List retained external review runs for a project."),
     "review-session": ("POST", "/api/review-runs/{run_id}/sessions", ("run_id",),
                        "Retain the actual external reviewer identity and execution session."),
+    "review-usage": ("PUT", "/api/review-runs/{run_id}/sessions/{session_id}/usage", ("run_id", "session_id"),
+                     "Record cumulative provider usage for the external review session."),
     "review-status": ("GET", "/api/review-runs/{run_id}/status", ("run_id",),
                       "Read run coverage and one bounded page of the frozen inventory."),
     "review-terminology": ("GET", "/api/review-runs/{run_id}/terminology", ("run_id",),
@@ -48,8 +50,13 @@ def register(commands):
         for argument in arguments:
             parser.add_argument(argument, type=int if argument == "segment_id" else str)
         if method != "GET":
-            parser.add_argument("--input", type=Path, required=True,
+            parser.add_argument("--input", type=Path, required=name != "review-usage",
                                 help="Native operation JSON, including its stable operation_id and exact revision guards.")
+            if name == "review-usage":
+                parser.add_argument("--codex-log", type=Path, help="Read only session identity and token counts from this Codex JSONL log.")
+                parser.add_argument("--operation-id", help="Stable ID for a Codex log import.")
+                parser.add_argument("--expected-version", type=int, default=0)
+                parser.add_argument("--complete", action="store_true", help="The dedicated review session has ended.")
         elif name in {"review-status", "review-runs", "review-terminology"}:
             parser.add_argument("--offset", type=int, default=0)
             parser.add_argument("--limit", type=int, default=20 if name == "review-runs" else 50)
@@ -118,6 +125,19 @@ def execute(client, args, request, error):
         if args.command in {"review-status", "review-runs", "review-terminology"}:
             path += f"?offset={args.offset}&limit={args.limit}"
         return request(client, method, path)
+    if args.command == "review-usage" and args.codex_log:
+        from .token_usage import codex_session_usage
+        if args.input or not args.operation_id:
+            raise error("ARGUMENT_ERROR", "Use --codex-log with --operation-id and without --input.")
+        with args.codex_log.open("rb") as source:
+            session_id, usage = codex_session_usage(source)
+        if not session_id or usage is None:
+            raise error("USAGE_UNAVAILABLE", "No usable cumulative token count and session ID were found in the Codex log.")
+        return request(client, method, path, operation_id=args.operation_id, json={
+            "operation_id": args.operation_id, "expected_version": args.expected_version, "external_session_id": session_id,
+            "usage": usage.model_dump(), "complete": args.complete, "source": "codex_session_log"})
+    if args.input is None:
+        raise error("ARGUMENT_ERROR", "Supply --input or --codex-log for the external usage report.")
     try:
         body = json.loads(args.input.read_text(encoding="utf-8"))
     except ValueError as exc:

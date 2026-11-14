@@ -87,6 +87,11 @@ def _parser():
                              help="Maximum passages per model batch (1–100).")
     status = commands.add_parser("status", help="Read translation coverage and review readiness.")
     status.add_argument("project_id")
+    usage = commands.add_parser("usage", help="Report model token usage and coverage for a project or library.")
+    usage.add_argument("project_id", nargs="?")
+    usage.add_argument("--offset", type=int, default=0)
+    usage.add_argument("--limit", type=int, default=50)
+    usage.add_argument("--base-url", default=argparse.SUPPRESS)
     control = commands.add_parser("control", help="Control an existing processing job.")
     control.add_argument("job_id")
     control.add_argument("action", choices=("pause", "cancel", "resume", "retry"))
@@ -506,6 +511,9 @@ def _execute(client, args):
         return _start(client, args)
     if args.command == "status":
         return _status(client, args.project_id)
+    if args.command == "usage":
+        scope = f"projects/{_id(args.project_id)}" if args.project_id else "library"
+        return _request(client, "GET", f"/api/{scope}/token-usage?offset={args.offset}&limit={args.limit}")
     if args.command == "control":
         body = {"action": args.action}
         if args.expected_state is not None:
