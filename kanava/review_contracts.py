@@ -9,7 +9,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
 
-from .contracts import ArtifactModel, Hash, Identity, Model, Offset, Positive
+from .contracts import ArtifactModel, Hash, Identity, Model, Offset, Positive, TokenUsage
 
 Prose = Annotated[str, Field(min_length=1, max_length=24000)]
 Confidence = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
@@ -59,6 +59,15 @@ class ReviewSessionOpen(Model):
     tool: Annotated[str, Field(min_length=1, max_length=160)]
     model: Annotated[str, Field(min_length=1, max_length=160)] | None = None
     execution_evidence: Prose
+
+
+class ReviewUsageReport(Model):
+    operation_id: Identity
+    expected_version: Offset
+    external_session_id: Identity
+    usage: TokenUsage
+    complete: bool
+    source: Literal["provider_report", "codex_session_log"] = "provider_report"
 
 
 class ReviewContextOpen(Model):

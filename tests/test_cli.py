@@ -27,7 +27,7 @@ print(json.dumps({'type':'turn.started'}))
 for event in prompt.get('events',[]): print(json.dumps(event))
 if prompt.get('tool'): print(json.dumps({'type':'item.completed','item':{'type':'command_execution','command':'unwanted'}}))
 print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':text}}))
-print(json.dumps({'type':'turn.completed','usage':{'input_tokens':100,'output_tokens':20}}))
+print(json.dumps({'type':'turn.completed','usage':{'input_tokens':100,'cached_input_tokens':25,'output_tokens':20,'reasoning_output_tokens':10}}))
 ''')
     script.chmod(0o755)
     return {'schema_version': 1, 'executable': str(script), 'cli_version': 'fixture', 'authentication': 'ChatGPT',
@@ -41,6 +41,8 @@ def test_cli_schema_and_logs_retained_in_one_shot(work, cli_process):
                             ExecutionProfile(), preflight=cli_process)
     assert result.value.tokens == ['བོད་', 'ཡིག', '།']
     assert result.execution.context_verified and result.execution.status == 'completed'
+    assert result.execution.token_usage.cached_input_tokens == 25
+    assert result.execution.token_usage.reasoning_output_tokens == 10
     assert result.execution.effective_model is None  # Never claim effective settings absent from CLI output.
     with w.repo.connection() as db:
         assert w.repo.document(db, result.execution.response_ref)['tokens'][0] == 'བོད་'
@@ -64,6 +66,7 @@ def test_cli_never_accepts_malformed_or_tool_using_result(work, cli_process, pro
     w, *_ = work
     result = Cli(w).execute('req', 'tokenization', prompt, TokenizationResponse, ExecutionProfile(), preflight=cli_process)
     assert result.value is None and result.error['code'] == code and not result.execution.context_verified
+    assert result.execution.token_usage.input_tokens == 100
     with w.repo.connection() as db:
         assert w.repo.content(db, result.execution.stdout_ref)
         assert w.repo.content(db, result.execution.response_ref)
@@ -76,6 +79,7 @@ def test_cli_cancellation_retains_attributed_attempt(work, cli_process):
                                  ExecutionProfile(), cancel=cancel, preflight=cli_process)
     assert result.execution.status == 'cancelled'
     assert result.error['code'] == 'EXECUTION_CANCELLED'
+    assert result.execution.token_usage is None
 
 
 def test_oversized_context_fails_before_model_invocation():

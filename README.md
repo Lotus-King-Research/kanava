@@ -86,6 +86,8 @@ Agent commands process four passages concurrently by default; `--parallel 1` thr
 
 Use `--batch-size PASSAGES` with `prepare`, `translate` or `start` to set the maximum group size. Projects set to batch processing also group compatible queued reviews. Compatible batches share identical source and policy content. The worker can split a batch when the complete request exceeds the context limit or times out, and retains valid passages before retrying invalid members.
 
+`kanava agent usage [PROJECT_ID]` reports input, cached and uncached input, and output tokens by operation. Each model attempt counts once, including retries and batches. Totals show which counts the provider did not report. External review usage is attached to each [review or verification session](docs/EXTERNAL-REVIEW.md).
+
 Commands return JSON and nonzero exit status for errors, an expired wait or `revision_required`. `status` reports accepted coverage, current AI reviews, phonetics, remaining work and findings. AI reviews retain the applicable editorial notes; changing a relevant note requires a fresh review through the existing process operation. A current attributed AI review with `changes_requested` blocks readiness and requires revision; `uncertain` readings or provisional-use flags may remain explicit for human review. `ready_for_review` means machine stages are complete without material defects requiring revision; it never grants human **Ready**. The [development mandate](AGENTS.md) applies to future changes; the [API catalogue](docs/API-FIRST-CATALOGUE.md) identifies remaining agent workflows.
 
 ### Run mechanical work directly

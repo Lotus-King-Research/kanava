@@ -118,6 +118,8 @@ class BatchProcessing:
                     "attempt_id": "attempt_batch_" + digest(parent_ref + ":" + member_id)[:32],
                     "request_id": member_id,
                     "batch_execution_ref": parent_ref,
+                    "token_usage": None,
+                    "process_started": None,
                     "response_ref": self.r.artifact(db, result),
                     "response_schema_ref": self.r.artifact(db, type(result).model_json_schema()),
                 })

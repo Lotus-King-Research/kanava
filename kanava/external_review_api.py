@@ -6,6 +6,7 @@ from .review_contracts import (
     ReviewInitialReading,
     ReviewRunStart,
     ReviewSessionOpen,
+    ReviewUsageReport,
     ReviewVerificationSubmit,
     SegmentReviewSubmit,
 )
@@ -25,6 +26,10 @@ def routes(app, services):
     @app.post("/api/review-runs/{run_id}/sessions")
     def session(run_id: str, request: ReviewSessionOpen):
         return review.session(run_id, request)
+
+    @app.put("/api/review-runs/{run_id}/sessions/{session_id}/usage")
+    def report_usage(run_id: str, session_id: str, request: ReviewUsageReport):
+        return review.report_usage(run_id, session_id, request)
 
     @app.get("/api/review-runs/{run_id}/status")
     def status(run_id: str, offset: int = 0, limit: int = 50):

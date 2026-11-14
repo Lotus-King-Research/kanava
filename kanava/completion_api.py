@@ -224,6 +224,18 @@ def register_completion_routes(app, services):
     def job_history_page(project_id: str, before: int = 0, limit: int = 30, kind: str | None = None):
         return histories.jobs(project_id, before, limit, kind)
 
+    @app.get('/api/projects/{project_id}/token-usage')
+    def token_usage(project_id: str, offset: int = 0, limit: int = 50):
+        from .token_usage import ledger
+        histories.bounds(offset, limit)
+        return ledger(services.workspace.repo, project_id, offset, limit)
+
+    @app.get('/api/library/token-usage')
+    def library_token_usage(offset: int = 0, limit: int = 50):
+        from .token_usage import ledger
+        histories.bounds(offset, limit)
+        return ledger(services.workspace.repo, None, offset, limit)
+
     from . import desk
 
     @app.get('/api/projects/{project_id}/status')
