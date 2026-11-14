@@ -124,7 +124,8 @@
     "transport": {
       "enum": [
         "cli",
-        "fixture"
+        "fixture",
+        "gemini"
       ],
       "title": "Transport",
       "type": "string"

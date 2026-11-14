@@ -481,10 +481,12 @@ class Editor:
     def _review(self, db, pair_id: str, response: ReviewResponse, reviewer_kind: str, execution_ref: str | None):
         pair = self.r.load(db, pair_id, PairRevision, "pair_revision")
         policy_ref = None
+        reviewer_id = "local-user"
         if reviewer_kind == "ai":
             if not execution_ref:
                 fail("ARTIFACT_MISSING", "AI review requires its retained execution.")
             execution = self.r.document(db, execution_ref)
+            reviewer_id = execution["requested_model"] if execution.get("transport") == "gemini" else "codex-cli"
             if execution.get("status") != "completed" or not execution.get("context_verified"):
                 fail("EXECUTION_INCOMPLETE", "Review execution did not verify its full context.")
             if execution.get("response_ref") != digest(json_bytes(response)):
@@ -504,7 +506,7 @@ class Editor:
                 fail("ALIGNMENT_REFERENCE_INVALID", "A review finding points outside this revision's text.")
         event = ReviewEvent(review_event_id=identity("review_"), pair_revision_id=pair_id,
                             revision_sha256=self.r.reference(db, pair_id), review_sequence=1, reviewer_kind=reviewer_kind,
-                            reviewer_id="local-user" if reviewer_kind == "human" else "codex-cli",
+                            reviewer_id=reviewer_id,
                             rubric_profile_ref=self.r.artifact(db, REVIEW_RUBRIC), policy_snapshot_ref=policy_ref, outcome=response.outcome,
                             findings=response.findings, execution_ref=execution_ref, created_at=now())
         return self.record_review(db, event)

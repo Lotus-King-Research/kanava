@@ -110,19 +110,19 @@ def ledger(repo, project_id, offset, limit):
                   AND q.kind IN ('model_request','translation_request')
                 LEFT JOIN artifacts qa ON qa.hash=q.artifact_ref
                 WHERE e.kind='execution'
-                  AND json_extract(a.content,'$.transport')='cli'
+                  AND json_extract(a.content,'$.transport') IN ('cli','gemini')
                   AND json_extract(a.content,'$.batch_execution_ref') IS NULL
                   AND (? IS NULL OR json_extract(qa.content,'$.project_id')=?)""", scope):
             attempt = repo.document(db, row["artifact_ref"])
             usage = reported_usage(attempt.get("token_usage"))
             source = "execution_record"
-            if usage is None and "process_started" not in attempt:
+            if usage is None and attempt["transport"] == "cli" and "process_started" not in attempt:
                 usage = completed_turn_usage(repo.content(db, attempt["stdout_ref"]))
                 source = "retained_cli_log"
             usage_status = "reported" if usage else "not_started" if attempt.get("process_started") is False else "unknown"
             items.append({"id": attempt["attempt_id"], "request_id": attempt["request_id"], "operation": attempt["operation"],
                           "project_id": row["project_id"], "execution_ref": row["artifact_ref"],
-                          "transport": "cli", "model": attempt["requested_model"], "reasoning": attempt["requested_reasoning"],
+                          "transport": attempt["transport"], "model": attempt["requested_model"], "reasoning": attempt["requested_reasoning"],
                           "status": attempt["status"], "at": attempt["started_at"], "usage_status": usage_status,
                           "usage_source": source if usage else None, "tokens": usage_counts(usage)})
 
@@ -138,7 +138,7 @@ def ledger(repo, project_id, offset, limit):
             profile = repo.document(db, attempt["profile_ref"])
             items.append({"id": attempt["attempt_id"], "request_id": row["request_id"], "operation": attempt.get("operation", "unknown"),
                           "project_id": row["project_id"],
-                          "transport": "cli", "model": profile["model"], "reasoning": profile["reasoning"],
+                          "transport": profile.get("transport", "cli"), "model": profile["model"], "reasoning": profile["reasoning"],
                           "status": "pending", "at": attempt.get("started_at", row["created_at"]),
                           "usage_status": "unknown", "usage_source": None, "tokens": usage_counts(None)})
 

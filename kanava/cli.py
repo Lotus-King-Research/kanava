@@ -16,7 +16,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ValidationError
 
-from .contracts import ExecutionProfile, ExecutionRecord
+from .contracts import ExecutionProfile, ExecutionRecord, GeminiReviewProfile
 from .domain import Workspace
 from .errors import KanavaError, fail
 from .integrity import digest, json_bytes
@@ -237,8 +237,13 @@ class Cli:
             process.wait(timeout=3)
 
     def execute(self, request_id: str, operation: str, prompt: dict, output_model: type[BaseModel],
-                profile: ExecutionProfile, cancel: threading.Event | None = None,
+                profile: ExecutionProfile | GeminiReviewProfile, cancel: threading.Event | None = None,
                 preflight: dict | None = None) -> Result:
+        if isinstance(profile, GeminiReviewProfile):
+            from .gemini_review import GeminiReview
+            # Use the host's shared AI capacity limit for both transports.
+            with self.execution_slot(cancel):
+                return GeminiReview(self.w).execute(request_id, prompt, output_model, profile, cancel)
         started = now()
         attempt_id = identity("attempt_")
         prompt_bytes = json_bytes(prompt)
@@ -377,7 +382,11 @@ class Cli:
             with self.r.transaction() as db:
                 profile = self.r.document(db, event["profile_ref"])
                 # Validate the retained shape, but report the original requested model during recovery.
-                ExecutionProfile.from_retained(profile)
+                transport = profile.get("transport", "cli")
+                if transport == "gemini":
+                    GeminiReviewProfile.model_validate(profile)
+                else:
+                    ExecutionProfile.from_retained(profile)
                 empty = self.r.artifact(db, b"")
                 def retained(name, media_type, attempt_root=root, empty_ref=empty):
                     path = attempt_root / name
@@ -388,7 +397,7 @@ class Cli:
                                  (digest(json_bytes(event)),)).fetchone()
                 record = ExecutionRecord(attempt_id=attempt_id, request_id=row[0], operation=event.get("operation", "interrupted"),
                     token_usage=completed_turn_usage(retained_stdout), process_started=True if retained_stdout else None,
-                    transport="cli", execution_profile_ref=event["profile_ref"], prompt_ref=event["prompt_ref"],
+                    transport=transport, execution_profile_ref=event["profile_ref"], prompt_ref=event["prompt_ref"],
                     response_schema_ref=event.get("response_schema_ref", empty), stdout_ref=stdout_ref,
                     stderr_ref=retained("stderr.txt", "text/plain"), response_ref=retained("response.json", "application/json") if (root / "response.json").is_file() else None,
                     command=json.loads((root / "command.json").read_text())["command"] if (root / "command.json").is_file() else [],

@@ -37,6 +37,7 @@ from .contracts import (
     EditionCreate,
     ExecutionProfile,
     FormattingInput,
+    GeminiKeyInput,
     JobControl,
     MemoryReuse,
     Model,
@@ -79,6 +80,7 @@ from .dictionaries import MAX_DOWNLOAD, Dictionaries
 from .domain import Workspace
 from .editing import Editor
 from .errors import KanavaError, fail
+from .gemini_review import GeminiReview
 from .memory import Memory
 from .pipeline import Pipeline
 from .policies import Policies
@@ -580,6 +582,14 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     @app.post('/api/appearance/presets/{preset_id}/apply')
     def appearance_apply_preset(preset_id: str, body: AppearancePresetApply):
         return services.appearance.apply_preset(preset_id, body)
+
+    @app.get("/api/settings/ai-review")
+    def ai_review_settings():
+        return GeminiReview(w).settings()
+
+    @app.put("/api/settings/ai-review")
+    def save_ai_review_settings(body: GeminiKeyInput):
+        return GeminiReview(w).save_key(body.api_key.get_secret_value())
 
     @app.get("/api/settings/{scope}/{key}")
     def setting(scope: str, key: str):

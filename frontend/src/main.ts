@@ -297,6 +297,7 @@ class Workbench {
       {id: 'text.narrower', title: 'Narrower translation measure', group: 'Text', aliases: ['Line length', 'Column width'], when: () => !!this.appearance.parameters.length, run: () => this.measureStep(-1)},
       {id: 'text.measure', title: 'Default translation measure', group: 'Text', aliases: ['Line length', 'Column width'], when: () => !!this.appearance.parameters.length, run: () => this.measureStep(0)},
       {id: 'appearance', title: 'Appearance', group: 'Text', chords: [{key: 'Comma', mod: true, alt: true}], anywhere: true, aliases: ['Settings', 'Typography', 'Colours', 'Fonts'], run: () => this.openPanel('appearance')},
+      {id: 'ai-review.settings', title: 'AI review settings', group: 'Library', aliases: ['Gemini API key', 'Hydrogen'], run: () => this.aiReviewSettings()},
       {id: 'glossary', title: 'Glossary', group: 'Project', aliases: ['Terms', 'Glossary collections'], when: open, run: () => this.openPanel('glossary')},
       {id: 'guidelines', title: 'Guidelines', group: 'Project', aliases: ['Translation guidelines', 'Style and voice'], when: open, run: () => this.openPanel('guidelines')},
       {id: 'processing', title: 'Processing status', group: 'Project', aliases: ['What the AI is doing', 'Retry', 'Blocked'], when: () => !!this.chipPanel, run: () => {this.renderChipPanel(); return this.chipPanel?.set(true, true);}},
@@ -605,6 +606,24 @@ class Workbench {
     }, {once: true});
     await opening;
   }
+  private async aiReviewSettings() {
+    const settings = await api<{configured: boolean}>('/settings/ai-review');
+    const modal = dialog('AI review settings');
+    const key = input('', settings.configured ? 'Enter a new key to replace the saved key' : 'Enter a Gemini API key');
+    key.type = 'password'; key.autocomplete = 'off'; key.spellcheck = false;
+    const save = button('Save API key', async () => {
+      save.disabled = true;
+      try {
+        await api('/settings/ai-review', 'PUT', {api_key: key.value.trim()});
+        key.value = ''; modal.close(); notify('Gemini API key saved.');
+      } finally {save.disabled = !key.value.trim();}
+    }, 'primary');
+    save.disabled = true; key.oninput = () => {save.disabled = !key.value.trim();};
+    key.onkeydown = event => {if (event.key === 'Enter' && !save.disabled) save.click();};
+    modal.addEventListener('close', () => {key.value = '';});
+    modal.append(el('p', '', settings.configured ? 'Gemini 4 Hydrogen · API key configured' : 'Gemini 4 Hydrogen · API key required'),
+      field('Gemini API key', key), save);
+  }
   private workspace() {this.appearance.retainCaret(); workspaceDialog(this.appearance, () => {this.appearance.restoreCaret();});}
   private async flush(includeAppearance = false) { await flushThreadInput(); await this.glossaryTable?.flush(); await flushPhonetics(); await flushWorkspace(); await flushPolicies(); await this.sourceEditor?.flush(); await this.viewport?.flush(); await Promise.all([...this.sessions.values()].map(s => s.flush()).concat(includeAppearance ? [this.appearance.save()] : [])); if ([...this.sessions.values()].some(s => s.conflicted)) throw new Error('Passage changed elsewhere. Draft stored in this browser.'); }
   private async reloadLibrary() {this.projects=await api<Project[]>('/projects');}
@@ -744,7 +763,7 @@ class Workbench {
     const sections: [string, string, (() => boolean)?, (() => unknown)?][][] = [
       [['Library', 'library'], ['New translation', 'new']],
       project ? [['Glossary', 'glossary'], ['Guidelines', 'guidelines'], ['Notes', 'notes'], ['Projects and editions', 'manage']] : [['Projects and editions', 'manage']],
-      [...(project ? [['Focus mode', 'focus', () => this.focusMode]] as [string, string, () => boolean][] : []), ['Daylight', 'theme.daylight', daylight, () => this.appearance.choose('theme', daylight() ? 'dark' : 'daylight')], ['Appearance', 'appearance'], ['Workspace', 'workspace'], ['Keyboard shortcuts', 'shortcuts']],
+      [...(project ? [['Focus mode', 'focus', () => this.focusMode]] as [string, string, () => boolean][] : []), ['Daylight', 'theme.daylight', daylight, () => this.appearance.choose('theme', daylight() ? 'dark' : 'daylight')], ['Appearance', 'appearance'], ['Workspace', 'workspace'], ['AI review settings', 'ai-review.settings'], ['Keyboard shortcuts', 'shortcuts']],
       [['Processing history', 'processing.history'], ['Backups', 'backups'], ['Dictionaries', 'dictionaries']],
       ...(hostedAccount ? [[['Sign out', 'account.signout', undefined, async () => {await this.flush(true); await signOut();}]] as [string, string, (() => boolean)?, (() => unknown)?][]] : []),
     ];
