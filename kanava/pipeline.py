@@ -423,17 +423,26 @@ class Pipeline:
             self._update(run, state='completed', current_stage='ai_review_retained', current_segment=pair.segment_id, total_segments=1, completed_segments=1)
             return
         run = self._update(run, current_stage='ai_review', current_segment=pair.segment_id, total_segments=1)
-        key = self._review_key(pair, payload.get('policy_snapshot_ref'), editorial_notes)
+        key = self._review_key(run, pair, payload.get('policy_snapshot_ref'), editorial_notes)
         self._step(run, key, lambda: self._review_request(run, pair, payload['draft_sequence'], payload.get('policy_snapshot_ref'), editorial_notes),
             ReviewResponse, profile, preflight, lambda value, execution: self.s.editor.review(pair.pair_revision_id, value,
                 'ai', self._execution_ref(execution), operation_id=execution.request_id, guard=self.guard(run.job_id),
                 proposals=self.review_proposals(pair, value, execution)))
         self._update(run, state='completed', current_stage='awaiting_human_review', completed_segments=1)
 
-    @staticmethod
-    def _review_key(pair, policy_ref, editorial_notes):
-        inputs = {'policy': policy_ref or pair.policy_snapshot_ref, 'notes': editorial_notes}
-        return 'review:' + pair.pair_revision_id + ':' + digest(json_bytes(inputs))
+    def _review_key(self, run, pair, policy_ref, editorial_notes):
+        policy_ref = policy_ref or pair.policy_snapshot_ref
+        base = 'review:' + pair.pair_revision_id
+        previous_key = base + (':' + digest(json_bytes(editorial_notes)) if editorial_notes else '')
+        previous_id = 'step_' + digest(run.pipeline_run_id + ':' + previous_key)[:32]
+        with self.r.connection() as db:
+            if db.execute('SELECT 1 FROM entities WHERE id=?', (previous_id,)).fetchone():
+                previous, _ = self.r.entity(db, previous_id, RunStep, 'run_step')
+                request = self.r.load(db, previous.request_id, ModelRequest, 'model_request')
+                context = self.r.document(db, request.context_ref)
+                if digest(json_bytes(context.get('policy'))) == policy_ref:
+                    return previous_key
+        return base + ':' + digest(json_bytes({'policy': policy_ref, 'notes': editorial_notes}))
 
     def _request(self, run, operation, segment_id, instructions, context, model):
         with self.r.transaction() as db:
@@ -735,7 +744,7 @@ class Pipeline:
                     result = self.s.editor.review(target_pair.pair_revision_id, value, 'ai', self._execution_ref(execution),
                         operation_id=execution.request_id, guard=self.guard(run.job_id), proposals=self.review_proposals(target_pair, value, execution))
                     return result
-                key = self._review_key(pair, policy_ref, editorial_notes)
+                key = self._review_key(run, pair, policy_ref, editorial_notes)
                 self._step(run, key, lambda target_pair=pair, run=run, policy_ref=policy_ref, notes=editorial_notes: self._review_request(run, target_pair, policy_ref=policy_ref, editorial_notes=notes),
                     ReviewResponse, profile, preflight, apply_review)
             return True

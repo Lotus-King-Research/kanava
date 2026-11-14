@@ -252,6 +252,34 @@ def test_batch_recovers_verified_execution_before_step_checkpoint(tmp_path, monk
     assert step['attempt_ids'] == [interrupted_attempt]
 
 
+def test_retained_review_request_recovers_under_legacy_key(queued, monkeypatch):
+    _, pipeline, fixture, project = queued
+    job_id = project['job_id']
+    review_key = pipeline._review_key
+    monkeypatch.setattr(pipeline, '_review_key', lambda run, pair, policy, notes: 'review:' + pair.pair_revision_id)
+    execute = fixture.execute
+    interrupted_attempt = None
+
+    def interrupt_after_review(request_id, operation, prompt, *args, **kwargs):
+        nonlocal interrupted_attempt
+        result = execute(request_id, operation, prompt, *args, **kwargs)
+        if operation == 'review' and interrupted_attempt is None:
+            interrupted_attempt = result.execution.attempt_id
+            raise RuntimeError('Simulated service death before the pipeline records the review attempt')
+        return result
+
+    monkeypatch.setattr(fixture, 'execute', interrupt_after_review)
+    assert pipeline.run_next()
+    assert pipeline.detail(job_id)['run']['state'] == 'failed'
+    monkeypatch.setattr(pipeline, '_review_key', review_key)
+    pipeline.control(job_id, 'retry')
+    assert pipeline.run_next()
+    detail = pipeline.detail(job_id)
+    assert detail['run']['state'] == 'completed'
+    assert [op for op, _ in fixture.calls].count('review') == 4
+    assert any(step['attempt_ids'] == [interrupted_attempt] and step['state'] == 'completed' for step in detail['steps'])
+
+
 def test_worker_library_lock_is_exclusive(queued):
     _, first, fixture, _ = queued
     second = Pipeline(first.s, fixture)
