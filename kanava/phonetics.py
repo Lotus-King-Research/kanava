@@ -2,15 +2,14 @@
 from __future__ import annotations
 
 import json
-from functools import lru_cache
 from pathlib import Path
 
 from .contracts import PhoneticEdit, PhoneticRevision, PhoneticUnit, SourceEdition
 from .domain import Workspace
 from .errors import fail
 from .integrity import digest, json_bytes, strict_text
+from .lkt import word as word
 from .storage import identity, now
-from .vendor.bophono import UnicodeToApi
 
 ROOT = Path(__file__).with_name('vendor') / 'bophono'
 
@@ -18,7 +17,7 @@ ROOT = Path(__file__).with_name('vendor') / 'bophono'
 SCHEME = 'LKT'
 
 
-def retain_profiles(repository, db) -> tuple[str, str]:
+def retain_profiles(repository, db) -> tuple[str, str, str]:
     provenance = json.loads((ROOT / 'PROVENANCE.json').read_text())
     files = []
     for record in provenance['files']:
@@ -33,18 +32,17 @@ def retain_profiles(repository, db) -> tuple[str, str]:
               'unknowns': 'Source-linked unresolved marker; never silently omitted.'}
     legacy = repository.artifact(db, {**common, 'profile_id': 'kvp-bophono-0c7872d', 'schema': 'KVP',
         'guide_differences': 'Maintained engine retains selected ü/é; user exceptions are separate revisions.'})
-    current = repository.artifact(db, {**common, 'profile_id': 'lkt-bophono-0c7872d', 'schema': SCHEME})
-    return legacy, current
+    upstream_lkt = repository.artifact(db, {**common, 'profile_id': 'lkt-bophono-0c7872d', 'schema': SCHEME})
+    rules = Path(__file__).with_name('lkt.py').read_bytes()
+    current = repository.artifact(db, {**common, 'profile_id': 'lkt-bophono-0c7872d-kanava-1', 'schema': SCHEME,
+        'resources': [*files, {'path': 'kanava/lkt.py', 'artifact_ref': repository.artifact(db, rules)}],
+        'sanskrit': 'Standard Sanskrit spellings where established, with diacritics removed.',
+        'tibetan_vowels': 'Remove acute accents in generated LKT and retain umlauts.'})
+    return legacy, upstream_lkt, current
 
 
 def input_fingerprint(snapshot_ref, profile_ref, exceptions_ref):
     return digest(json_bytes({'snapshot_ref': snapshot_ref, 'profile_ref': profile_ref, 'exceptions_ref': exceptions_ref}))
-
-
-@lru_cache(maxsize=10000)
-def word(text: str) -> str:
-    # Fresh trie state avoids the upstream converter's context-sensitive exception mutations.
-    return UnicodeToApi(schema=SCHEME, options={'unknownSyllableMarker': True}).get_api(text)
 
 
 class Phonetics:
@@ -136,7 +134,7 @@ class Phonetics:
                     elif token.kind == 'punctuation':
                         table = {'་': ' ', '༌': ' ', '།': '.', '༎': '.', '༏': '.', '༐': '.', '༑': '.', '༔': ':', '༄': '', '༅': ''}
                         replacement, kind = ''.join(table.get(c, c) for c in token.text), 'punctuation'
-                    elif any('\u0f40' <= c <= '\u0fbc' for c in token.text):
+                    elif token.text == 'ༀ' or any('\u0f40' <= c <= '\u0fbc' for c in token.text):
                         replacement = word(token.text)
                     else:
                         replacement, kind = ''.join(str(ord(c) - 0x0f20) if '\u0f20' <= c <= '\u0f29' else c for c in token.text), 'verbatim'

@@ -5,7 +5,7 @@ from kanava.errors import KanavaError
 from kanava.phonetics import Phonetics, word
 
 
-@pytest.mark.parametrize('source,expected', [('ཡུལ','yul'), ('བྱེད','jé'), ('རྡོ་རྗེ','dorjé'), ('པདྨ','padma'), ('སེང་གེ','senkgé')])
+@pytest.mark.parametrize('source,expected', [('ཡུལ','yul'), ('བྱེད','je'), ('རྡོ་རྗེ','dorje'), ('པདྨ','padma'), ('སེང་གེ','senkge'), ('བོད','bö')])
 def test_pinned_lkt_conventions(source, expected):
     assert word(source) == expected
 
@@ -23,6 +23,7 @@ def test_all_source_tokens_have_phonetic_spans_and_exact_replay(work, segmented)
         profile = w.repo.document(db, result.profile_ref)
         assert profile['schema'] == 'LKT' and result.actor == 'lkt-engine'
         assert any(resource['path'] == 'data/exceptions-lkt.csv' for resource in profile['resources'])
+        assert any(resource['path'] == 'kanava/lkt.py' for resource in profile['resources'])
         assert all(w.repo.content(db, resource['artifact_ref']) is not None for resource in profile['resources'])
 
 
@@ -54,16 +55,36 @@ def test_equal_priority_phonetic_conflict_is_explicit(work, segmented):
     assert exc.value.code == 'POLICY_CONFLICT'
 
 
-def test_unknown_sanskrit_is_source_linked_and_never_disappears(work):
+def test_unmapped_tibetan_sign_is_source_linked_and_never_disappears(work):
     from kanava.contracts import ProjectCreate, SegmentProposal
     w, projects, *_ = work
-    result = projects.create(ProjectCreate(text='ཀྵ།'), 'unknown-import')
+    result = projects.create(ProjectCreate(text='ྈ།'), 'unknown-import')
     version = result['source_edition']['active_text_version_id']
     with w.repo.transaction() as db:
         provenance = w.repo.artifact(db, {'schema_version': 1, 'actor': 'fixture'})
-    projects.segment(version, [SegmentProposal(text='ཀྵ།', type='prose', formatting='body', list_item_id=None, boundary_uncertain=False, boundary_reason=None)], provenance)
-    projects.tokenize(version, 1, ['ཀྵ', '།'], provenance)
+    projects.segment(version, [SegmentProposal(text='ྈ།', type='prose', formatting='body', list_item_id=None, boundary_uncertain=False, boundary_reason=None)], provenance)
+    projects.tokenize(version, 1, ['ྈ', '།'], provenance)
     phonetic = Phonetics(w).generate(result['source_edition']['source_edition_id'], 1)
     assert phonetic.unresolved_token_ids == [1]
-    assert 'ཀྵ' in phonetic.output_text and 'unresolved' in phonetic.output_text
+    assert 'ྈ' in phonetic.output_text and 'unresolved' in phonetic.output_text
     assert phonetic.units[0].unresolved
+
+
+@pytest.mark.parametrize(('source', 'expected'), [
+    ('བཛྲ་སཏྭ', 'vajra sattva'),
+    ('སརྦ་', 'sarva'),
+    ('ཨོཾ་ཨཱཿཧཱུྃ', 'om ah hum'),
+    ('ཧཱུྂ', 'hum'),
+    ('བྷྱོ', 'bhyo'),
+    ('རཀྟའི', 'rakte'),
+    ('བཻ་ཌཱུ་རྱ', 'vaidurya'),
+    ('རྒྱས་འདེབས', 'gyendeb'),
+    ('ཀྵ', 'ksa'),
+    ('ཙཀ', 'cak'),
+    ('རཀ', 'rak'),
+    ('ཏདྱ་ཐཱ', 'tadyatha'),
+    ('ཤཱཀྱ', 'sakya'),
+    ('རིག་འཛིན', 'rindzin'),
+])
+def test_corpus_readings(source, expected):
+    assert word(source) == expected
