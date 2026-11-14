@@ -16,6 +16,7 @@ dependencies = [
   "regex>=2025.7,<2027",
   "python-docx==1.2.0",
   "fonttools>=4.58,<5",
+  "botok==1.1.6",
 ]
 
 [project.optional-dependencies]

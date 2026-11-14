@@ -344,7 +344,7 @@ def test_parallel_window_bounds_requests_and_covers_every_passage(tmp_path):
                 self.active += 1
                 self.maximum = max(self.maximum, self.active)
             try:
-                if operation == 'tokenization':
+                if operation == 'translation':
                     self.barrier.wait(timeout=5)
                 return super().execute(request_id, operation, prompt, *args, **kwargs)
             finally:
@@ -411,8 +411,8 @@ def test_parallel_block_cancels_sibling_before_join_and_retry_keeps_completed_pa
         sibling_cancelled = threading.Event()
 
         def execute(self, request_id, operation, prompt, *args, **kwargs):
-            segment = prompt['context'].get('target_segment', {}).get('segment_id')
-            if self.blocked and operation == 'tokenization' and segment in {3, 4}:
+            segment = prompt['request'].get('target_segment_id')
+            if self.blocked and operation == 'translation' and segment in {3, 4}:
                 self.barrier.wait(timeout=5)
                 if segment == 4:
                     assert self._await_cancel(kwargs['cancel'])
@@ -427,7 +427,7 @@ def test_parallel_block_cancels_sibling_before_join_and_retry_keeps_completed_pa
             return False
 
     fixture = BlockingCli(services)
-    fixture.fail_request = lambda operation, prompt: fixture.blocked and operation == 'tokenization' and prompt['context']['target_segment']['segment_id'] == 3
+    fixture.fail_request = lambda operation, prompt: fixture.blocked and operation == 'translation' and prompt['request']['target_segment_id'] == 3
     pipeline = Pipeline(services, fixture)
     assert pipeline.run_next()
     detail = pipeline.detail(project['job_id'])
@@ -437,14 +437,15 @@ def test_parallel_block_cancels_sibling_before_join_and_retry_keeps_completed_pa
     assert fixture.sibling_cancelled.is_set()
     with services.workspace.repo.connection() as db:
         assert db.execute('SELECT count(*) FROM revisions').fetchone()[0] == 4
-        assert db.execute("SELECT count(*) FROM token_index WHERE side='source'").fetchone()[0] == 2
+        assert db.execute("SELECT count(*) FROM token_index WHERE side='source'").fetchone()[0] == 4
     fixture.blocked = False
     pipeline.control(project['job_id'], 'retry')
     assert pipeline.run_next()
     detail = pipeline.detail(project['job_id'])
     assert detail['run']['state'] == 'completed', detail
     assert detail['run']['completed_segments'] == 4
-    assert [op for op, _ in fixture.calls].count('translation') == 4
+    assert sorted(prompt['request']['target_segment_id'] for op, prompt in fixture.calls
+                  if op == 'translation') == [1, 2, 3, 3, 4]
     assert [op for op, _ in fixture.calls].count('review') == 8
     with services.workspace.repo.connection() as db:
         assert db.execute('SELECT count(*) FROM revisions').fetchone()[0] == 8
@@ -495,7 +496,7 @@ def test_rolling_window_uses_free_slot_while_earliest_passage_remains_busy(tmp_p
         def execute(self, request_id, operation, prompt, *args, **kwargs):
             if operation == 'translation' and prompt['request']['target_segment_id'] == 1:
                 assert self.release.wait(timeout=5)
-            if operation == 'tokenization' and prompt['context']['target_segment']['segment_id'] == 3:
+            if operation == 'translation' and prompt['request']['target_segment_id'] == 3:
                 self.advanced.set()
             return super().execute(request_id, operation, prompt, *args, **kwargs)
 
@@ -551,7 +552,7 @@ def test_rolling_window_stops_dispatch_for_interactive_work_and_drains_before_yi
         assert future.result(timeout=5)
     detail = pipeline.detail(project['job_id'])
     assert detail['job']['state'] == 'queued' and detail['run']['completed_segments'] == 2
-    assert {prompt['context']['target_segment']['segment_id'] for op, prompt in fixture.calls if op == 'tokenization'} == {1, 2}
+    assert {prompt['request']['target_segment_id'] for op, prompt in fixture.calls if op == 'translation'} == {1, 2}
     pipeline.cli = ResearchCli(services)
     assert pipeline.run_next()
     assert pipeline.detail(fixture.research_job['job_id'])['job']['state'] == 'completed'

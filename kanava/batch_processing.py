@@ -1,26 +1,17 @@
 """Batch model calls with per-passage requests, validation and provenance."""
 from __future__ import annotations
 
-from typing import Generic, TypeVar
-
-from .contracts import Model, ModelRequest, PairRevision, ReviewResponse, TokenizationResponse, TranslationResponse
+from .contracts import Model, ModelRequest, PairRevision, ReviewResponse, TranslationResponse
 from .errors import KanavaError, fail
 from .integrity import digest, json_bytes
 from .storage import identity
-
-
-class TokenizationItem(TokenizationResponse):
-    request_id: str
 
 
 class ReviewItem(ReviewResponse):
     request_id: str
 
 
-Item = TypeVar("Item", bound=Model)
-
-
-class BatchResponse(Model, Generic[Item]):
+class BatchResponse[Item: Model](Model):
     items: list[Item]
 
 
@@ -94,9 +85,7 @@ class BatchProcessing:
             attempts = []
             for member_id in expected:
                 item = outputs[member_id]
-                if operation == "tokenization":
-                    result = TokenizationResponse(tokens=item.tokens)
-                elif operation == "review":
+                if operation == "review":
                     result = ReviewResponse(outcome=item.outcome, findings=item.findings)
                 else:
                     result = item
@@ -115,14 +104,10 @@ class BatchProcessing:
                         self.s.translations.commit(member_id, child.attempt_id, result, db=db)
                     else:
                         request = self.r.load(db, member_id, ModelRequest, "model_request")
-                        if operation == "tokenization":
-                            self.s.projects.tokenize(request.text_version_id, request.segment_id, result.tokens,
-                                                     ref, operation_id=member_id, db=db)
-                        else:
-                            context = self.r.document(db, request.context_ref)
-                            pair = PairRevision.model_validate(context["pair"])
-                            self.s.editor.review(pair.pair_revision_id, result, "ai", ref, operation_id=member_id,
-                                                 proposals=self.p.review_proposals(pair, result, child, db=db), db=db)
+                        context = self.r.document(db, request.context_ref)
+                        pair = PairRevision.model_validate(context["pair"])
+                        self.s.editor.review(pair.pair_revision_id, result, "ai", ref, operation_id=member_id,
+                                             proposals=self.p.review_proposals(pair, result, child, db=db), db=db)
                 except KanavaError as exc:
                     raise KanavaError(exc.code, f"Batch member {member_id}: {exc.message}",
                                       exc.status, exc.diagnostics) from exc
@@ -146,7 +131,7 @@ class BatchProcessing:
             results, timeout = [], None
             for part, subset in enumerate((items[:midpoint], items[midpoint:]), 1):
                 try:
-                    results.append(step(f"{key}:part:{part}", lambda: self.p._request(
+                    results.append(step(f"{key}:part:{part}", lambda subset=subset: self.p._request(
                         self.run, operation, None, instructions, {**context, "items": subset}, schema)))
                 except KanavaError as exc:
                     if exc.code != "EXECUTION_TIMEOUT":
@@ -157,15 +142,6 @@ class BatchProcessing:
             return {"recovered_parts": results}
 
         step(f"{operation}:batch:{key}", lambda: self._prepare(operation, instructions, prepare(), schema))
-
-    def tokenize(self, source, segments, key, instructions):
-        with self.r.connection() as db:
-            missing = [seg for seg in segments if self.w.latest_source_snapshot(db, self.run.text_version_id, seg.segment_id) is None]
-        if missing:
-            self._stage("tokenization", key, instructions, BatchResponse[TokenizationItem],
-                        lambda: [self.p._request(self.run, "tokenization", seg.segment_id, instructions,
-                                                 {"whole_source": source.model_dump(), "target_segment": seg.model_dump()},
-                                                 TokenizationResponse) for seg in missing])
 
     def translate(self, segments, key, instructions):
         with self.r.connection() as db:
@@ -191,7 +167,7 @@ class BatchProcessing:
                 self.p._policy_check(db, pair, seg, policy, policy_ref)
                 notes = self.s.annotations.review_notes(db, pair)
                 candidates.append((pair, notes))
-                if not self.p._existing_review(db, pair, policy_ref, notes):
+                if not self.p._retain_review(db, pair, policy_ref, notes):
                     missing.append((pair, notes))
         if missing:
             version = digest(json_bytes({"pairs": [p.pair_revision_id for p, _ in candidates], "policy": policy_ref,

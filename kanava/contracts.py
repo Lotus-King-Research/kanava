@@ -316,6 +316,7 @@ class ReviewResponse(Model):
 
 
 class ReviewEvent(ArtifactModel):
+    reused_from_review_id: Identity | None = Field(default=None, exclude_if=lambda value: value is None)
     review_event_id: Identity
     pair_revision_id: Identity
     revision_sha256: Hash
