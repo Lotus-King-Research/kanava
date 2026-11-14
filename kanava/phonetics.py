@@ -2,20 +2,21 @@
 from __future__ import annotations
 
 import json
+from functools import lru_cache
 from pathlib import Path
 
 from .contracts import PhoneticEdit, PhoneticRevision, PhoneticUnit, SourceEdition
 from .domain import Workspace
 from .errors import fail
 from .integrity import digest, json_bytes, strict_text
-from .lkt import SILENT_LAYOUT_MARKER
-from .lkt import word as word
 from .storage import identity, now
+from .vendor.bophono import UnicodeToApi
 
 ROOT = Path(__file__).with_name('vendor') / 'bophono'
 
 
 SCHEME = 'LKT'
+SILENT_LAYOUT_MARKER = 'ྈ'
 PUNCTUATION = {'་': ' ', '༌': ' ', '།': '.', '༎': '.', '༏': '.', '༐': '.', '༑': '.', '༔': ':', '༄': '', '༅': '',
                SILENT_LAYOUT_MARKER: ''}
 
@@ -33,20 +34,34 @@ def retain_profiles(repository, db) -> tuple[str, str, str]:
               'word_matching': 'Exact retained lexical groups; exception matching permits trailing tsheg/space removal only.',
               'punctuation': 'tsheg→space; shad→period; decorative head marks→empty; explicit source spans retained',
               'unknowns': 'Source-linked unresolved marker; never silently omitted.'}
-    legacy = repository.artifact(db, {**common, 'profile_id': 'kvp-bophono-0c7872d', 'schema': 'KVP',
-        'guide_differences': 'Maintained engine retains selected ü/é; user exceptions are separate revisions.'})
-    upstream_lkt = repository.artifact(db, {**common, 'profile_id': 'lkt-bophono-0c7872d', 'schema': SCHEME})
-    rules = Path(__file__).with_name('lkt.py').read_bytes()
-    current = repository.artifact(db, {**common, 'profile_id': 'lkt-bophono-0c7872d-kanava-1', 'schema': SCHEME,
-        'resources': [*files, {'path': 'kanava/lkt.py', 'artifact_ref': repository.artifact(db, rules)}],
+    legacy = provenance['legacy']
+    legacy_resources = [
+        {**file, 'artifact_ref': legacy['changed_files'].get(file['path'], file['artifact_ref'])}
+        for file in files if file['path'] not in legacy['added_files']
+    ]
+    legacy_common = {**common, 'commit': legacy['commit'], 'resources': legacy_resources}
+    kvp_ref = digest(json_bytes({**legacy_common, 'profile_id': 'kvp-bophono-0c7872d', 'schema': 'KVP',
+        'guide_differences': 'Maintained engine retains selected ü/é; user exceptions are separate revisions.'}))
+    lkt_ref = digest(json_bytes({**legacy_common, 'profile_id': 'lkt-bophono-0c7872d', 'schema': SCHEME}))
+    current = repository.artifact(db, {**common, 'profile_id': 'lkt-bophono-e04afca', 'schema': SCHEME,
         'sanskrit': 'Standard Sanskrit spellings where established, with diacritics removed.',
         'tibetan_vowels': 'Remove acute accents in generated LKT and retain umlauts.',
         'silent_standalone_layout_markers': [SILENT_LAYOUT_MARKER]})
-    return legacy, upstream_lkt, current
+    return kvp_ref, lkt_ref, current
 
 
 def input_fingerprint(snapshot_ref, profile_ref, exceptions_ref):
     return digest(json_bytes({'snapshot_ref': snapshot_ref, 'profile_ref': profile_ref, 'exceptions_ref': exceptions_ref}))
+
+
+@lru_cache(maxsize=1)
+def _lkt_converter() -> UnicodeToApi:
+    return UnicodeToApi(schema=SCHEME, options={'unknownSyllableMarker': True})
+
+
+@lru_cache(maxsize=10000)
+def word(text: str) -> str:
+    return _lkt_converter().get_api(text)
 
 
 class Phonetics:

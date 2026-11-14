@@ -23,8 +23,18 @@ def test_all_source_tokens_have_phonetic_spans_and_exact_replay(work, segmented)
         profile = w.repo.document(db, result.profile_ref)
         assert profile['schema'] == 'LKT' and result.actor == 'lkt-engine'
         assert any(resource['path'] == 'data/exceptions-lkt.csv' for resource in profile['resources'])
-        assert any(resource['path'] == 'kanava/lkt.py' for resource in profile['resources'])
+        assert profile['commit'] == 'e04afca70f20a5ccfa1959f5de2f4b6fe452add9'
+        assert any(resource['path'] == 'lkt.py' for resource in profile['resources'])
         assert all(w.repo.content(db, resource['artifact_ref']) is not None for resource in profile['resources'])
+
+
+
+def test_legacy_phonetic_profile_references_remain_accepted(work):
+    workspace, *_ = work
+    assert {
+        '9ddc33e78cdabfc6b2b24c4f39e0d94596e97bb6f95a2764ad9e6c98b6d5b43b',
+        '51393357c8fa9b7129c2ce2283fad637be383e567e0069835cdfa8968f9351e8',
+    } <= workspace.phonetic_profiles
 
 
 def test_multiword_exception_wins_and_human_correction_is_never_overwritten(work, segmented):

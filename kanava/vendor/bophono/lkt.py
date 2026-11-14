@@ -1,12 +1,11 @@
-"""Kanava's corpus-backed additions to the pinned BoPhono LKT rules."""
+"""Corpus-backed Sanskrit readings and fallback for LKT."""
 from __future__ import annotations
 
 import re
 import unicodedata
 from functools import lru_cache
 
-from .vendor.bophono import UnicodeToApi
-from .vendor.bophono.tibskritconv import CHAR_TOKENS, Cats, normalize_unicode, tibskrit_to_iast
+from .tibskritconv import CHAR_TOKENS, Cats, normalize_unicode, tibskrit_to_iast
 
 # Restore established Sanskrit spellings for these attested Tibetan variants.
 SANSKRIT_READINGS = {
@@ -61,7 +60,6 @@ SANSKRIT_READINGS = {
 }
 # These spellings are already explicit in upstream LKT's exception table.
 LKT_EXCEPTIONS = {
-    'རྒྱས་འདེབས': 'gyendeb',
     'ཌཱཀྐི': 'daki',
     'ཎཱི': 'ni',
     'པཱུ་ཛཱ': 'puja',
@@ -75,12 +73,6 @@ SANSKRIT_STACKS = re.compile(r'ཀྐ|ངྒ|གྒ|ཉྗ|[དནརསཧ]ྱ|
 SANSKRIT_SYMBOLS = re.compile(r"[a-z]+(?:'[a-z]*)?\Z")
 INVALID_SANSKRIT_MARKS = re.compile(r'[ཾཿྂྃ]{2}|(?<![རལྲླ])ྀ')
 GENITIVE = {'a': 'e', 'e': 'e', 'i': 'i', 'o': 'ö', 'u': 'y'}
-SILENT_LAYOUT_MARKER = 'ྈ'
-
-
-@lru_cache(maxsize=1)
-def _converter() -> UnicodeToApi:
-    return UnicodeToApi(schema='LKT', options={'unknownSyllableMarker': True})
 
 
 @lru_cache(maxsize=10000)
@@ -107,7 +99,7 @@ def _sanskrit_reading(source: str) -> str | None:
     return sanskrit_syllable(source)
 
 
-def _word(text: str) -> str:
+def _convert(text, render, mark_unknown):
     source = text.rstrip('་༌ ')
     explicit = READINGS.get(source)
     if explicit is not None:
@@ -117,12 +109,13 @@ def _word(text: str) -> str:
         if reading is not None:
             return reading
 
-    converter = _converter()
-    result = converter.get_api(text)
+    result = render(text, True)
     missing = not result or '(?)' in result
     parts = SYLLABLE_BOUNDARY.split(source)
     if len(parts) == 1:
-        return (_sanskrit_reading(source) or result) if missing else result
+        if missing:
+            return _sanskrit_reading(source) or (result if mark_unknown else render(text, False))
+        return result
     phonetics, tibetan = [], []
     index = 0
     while index < len(parts):
@@ -134,23 +127,27 @@ def _word(text: str) -> str:
                 break
         else:
             end = index + 1
-            if missing and '(?)' in converter.get_api(part):
+            if missing and '(?)' in render(part, True):
                 reading = _sanskrit_reading(part)
         index = end
         if reading is None:
             tibetan.append(part)
             continue
         if tibetan:
-            phonetics.append(converter.get_api('་'.join(tibetan)))
+            chunk = '་'.join(tibetan)
+            converted = render(chunk, True)
+            if not mark_unknown and '(?)' in converted:
+                phonetics.append(render(chunk, False))
+                return ' '.join(part for part in phonetics if part)
+            phonetics.append(converted)
             tibetan.clear()
         phonetics.append(reading)
     if not phonetics:
-        return result
+        return render(text, False) if missing and not mark_unknown else result
     if tibetan:
-        phonetics.append(converter.get_api('་'.join(tibetan)))
-    return ' '.join(phonetics)
+        phonetics.append(render('་'.join(tibetan), mark_unknown))
+    return ' '.join(part for part in phonetics if part)
 
 
-@lru_cache(maxsize=10000)
-def word(text: str) -> str:
-    return _word(text).replace('é', 'e')
+def convert_lkt(text, render, mark_unknown=False):
+    return _convert(text, render, mark_unknown).replace('é', 'e')
