@@ -24,7 +24,7 @@ def test_oversized_context_stays_exact_blocked_and_editable_across_restart(tmp_p
         assert source.source_text.startswith('\ufeff\r\n') and source.source_text.endswith('\r\n')
         execution = r.load(db, project['attempt_id'], kind='execution')
         assert execution['status'] == 'failed' and execution['command'] == []
-        assert r.document(db, execution['prompt_ref'])['context']['whole_source']['source_text'] == source.source_text
+        assert r.document(db, execution['prompt_ref'])['context']['source']['source_text'] == source.source_text
         assert reopened.workspace.draft(db, eid, 1)['text'] == draft['text']
         assert db.execute('SELECT count(*) FROM heads').fetchone()[0] == 0
         assert db.execute('SELECT count(*) FROM ready WHERE ready=1').fetchone()[0] == 0
