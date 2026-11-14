@@ -481,15 +481,17 @@ class Pipeline:
                     return result
             return None
 
-        if step.error and step.error.code in {'EXECUTION_TIMEOUT', 'CONTEXT_TOO_LARGE'}:
-            if (result := resume_smaller_requests()) is not None:
-                return result
         # Interrupted libraries may retain the earlier literal-text segmentation
         # contract. Resume its exact request, without changing its schema or input.
         if step.operation == 'segmentation' and request['response_schema_ref'] == digest(json_bytes(SegmentationResponse.model_json_schema())):
             model = SegmentationResponse
         repair = None
         with self.r.connection() as db:
+            # The CLI can finish durably before the pipeline records its attempt.
+            finished = db.execute("SELECT artifact_ref FROM events WHERE entity_id=? AND kind='execution.finished' ORDER BY sequence",
+                                  (step.request_id,))
+            finished_ids = [self.r.document(db, row[0])['attempt_id'] for row in finished]
+            step.attempt_ids = list(dict.fromkeys(step.attempt_ids + finished_ids))
             prior_execution = None
             for attempt_id in reversed(step.attempt_ids):
                 previous = self.r.load(db, attempt_id, ExecutionRecord, 'execution')
@@ -508,6 +510,9 @@ class Pipeline:
                 if exc.code not in RETRYABLE:
                     raise
                 repair = _repair_diagnostics(exc, candidate)
+        if step.error and step.error.code in {'EXECUTION_TIMEOUT', 'CONTEXT_TOO_LARGE'}:
+            if (result := resume_smaller_requests()) is not None:
+                return result
         if callable(preflight):
             preflight = preflight()
         for retry in range(profile.retry_limit + 1):
