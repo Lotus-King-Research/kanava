@@ -7,9 +7,10 @@ import threading
 import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import contextmanager, nullcontext
+from datetime import UTC, datetime
 
 from .batch_processing import BatchProcessing, processing_groups
-from .cli import Cli
+from .cli import CODEX_SESSION_EXPIRED, CODEX_SESSION_REJECTED, CODEX_SIGN_IN_REQUIRED, Cli
 from .contracts import (
     Diagnostic,
     ExecutionProfile,
@@ -155,8 +156,12 @@ class Pipeline:
             if self.stopping.is_set():
                 return
             self.recover_jobs()
+            next_recovery_check = 0.0
             while not self.stopping.is_set():
                 try:
+                    if time.monotonic() >= next_recovery_check:
+                        self.recover_codex_sign_in()
+                        next_recovery_check = time.monotonic() + 5
                     if not self.run_next():
                         self.wake.wait(.5)
                         self.wake.clear()
@@ -174,6 +179,33 @@ class Pipeline:
                     run, version = self.r.entity(db, row[1], PipelineRun, 'pipeline_run')
                     run.state, run.updated_at = 'queued', now()
                     self.r.put_entity(db, run.pipeline_run_id, 'pipeline_run', run, version, run.project_id)
+
+    def recover_codex_sign_in(self):
+        """The native worker retries after the managed Codex file is refreshed."""
+        try:
+            modified = datetime.fromtimestamp(Cli.credential_file().stat().st_mtime, UTC)
+        except OSError:
+            return
+        cutoff = modified.isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+        with self.r.connection() as db:
+            candidates = db.execute("""SELECT id,run_id,updated_at FROM jobs
+                WHERE state='blocked' AND updated_at<?
+                AND json_extract(error,'$.code')='AUTHENTICATION_REQUIRED'
+                AND json_extract(error,'$.message') IN (?,?,?)""",
+                (cutoff, CODEX_SESSION_EXPIRED, CODEX_SESSION_REJECTED, CODEX_SIGN_IN_REQUIRED)).fetchall()
+        if not candidates:
+            return
+        with self.r.transaction() as db:
+            for job_id, run_id, updated_at in candidates:
+                changed = db.execute("""UPDATE jobs SET state='queued',error=NULL,updated_at=?
+                    WHERE id=? AND state='blocked' AND updated_at=?""", (now(), job_id, updated_at))
+                if not changed.rowcount:
+                    continue
+                if db.execute('SELECT 1 FROM entities WHERE id=?', (run_id,)).fetchone():
+                    run, version = self.r.entity(db, run_id, PipelineRun, 'pipeline_run')
+                    run.state, run.error, run.updated_at = 'queued', None, now()
+                    self.r.put_entity(db, run_id, 'pipeline_run', run, version, run.project_id)
+                self.w.audit(db, job_id, 'pipeline.recovered', {'state': 'queued', 'reason': 'Codex signed in again.'})
 
     def control(self, job_id: str, action: str, expected_state: str | None = None):
         if action not in {'pause', 'cancel', 'resume', 'retry'}:
