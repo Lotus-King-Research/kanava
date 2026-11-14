@@ -85,3 +85,11 @@ def test_external_usage_import_is_bound_versioned_and_counted_once(review_work, 
         report = client.get('/api/library/token-usage').json()['by_operation']['external_verification']
         assert report['tokens']['input_tokens'] == {'reported_tokens': 500, 'unknown_items': 1}
         assert report['coverage']['reported'] == 1
+
+    from kanava.file_backups import export_library, restore_library
+
+    export_library(services.workspace.repo.directory, tmp_path / 'checkpoint')
+    restore_library(tmp_path / 'checkpoint', tmp_path / 'restored')
+    restored = create_app(tmp_path / 'restored', enable_workers=False, allowed_hosts=['testserver'])
+    with TestClient(restored, headers={'X-Kanava-Client': 'test'}) as client:
+        assert client.get('/api/library/token-usage').json()['by_operation']['external_verification'] == report
