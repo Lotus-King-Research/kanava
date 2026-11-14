@@ -83,6 +83,9 @@ def test_unmapped_tibetan_sign_is_source_linked_and_never_disappears(work):
     ('ཙཀ', 'cak'),
     ('རཀ', 'rak'),
     ('ཏདྱ་ཐཱ', 'tadyatha'),
+    ('ཅིཏ་ཏའི', 'citte'),
+    ('ཕཏ', 'phat'),
+    ('སཏྱ', 'satya'),
     ('ཤཱཀྱ', 'sakya'),
     ('རིག་འཛིན', 'rindzin'),
 ])

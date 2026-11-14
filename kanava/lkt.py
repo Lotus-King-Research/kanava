@@ -19,6 +19,9 @@ SANSKRIT_READINGS = {
     'ཨོྃ': 'om',
     'ཀརྐོ་ཊ': 'karkota',
     'ཀརྐོཊ': 'karkota',
+    'ཅིཏ་ཏ': 'citta',
+    'ཙིཏ་ཏ': 'citta',
+    'ཛཉ་ན': 'jnana',
     'ཏདྱ་ཐཱ': 'tadyatha',
     'ཏདྱཐཱ': 'tadyatha',
     'བ་ཛྲ': 'vajra',
@@ -38,10 +41,13 @@ SANSKRIT_READINGS = {
     'ཙཀ': 'cak',
     'ཛྙཱ་ན': 'jnana',
     'རཀ': 'rak',
+    'རཏ་ན': 'ratna',
+    'ཕཏ': 'phat',
     'ཕཊ': 'phat',
     'ཕཊ྄': 'phat',
     'ཕཊཿ': 'phat',
     'ཕཊ྄ཿ': 'phat',
+    'སཏྱ': 'satya',
     'སཏྭ': 'sattva',
     'སཏྭཾ': 'sattvam',
     'སརྦ': 'sarva',
@@ -106,6 +112,10 @@ def _word(text: str) -> str:
     explicit = READINGS.get(source)
     if explicit is not None:
         return explicit
+    if source.endswith('འི') and source[:-2] in SANSKRIT_READINGS:
+        reading = _sanskrit_reading(source)
+        if reading is not None:
+            return reading
 
     converter = _converter()
     result = converter.get_api(text)
