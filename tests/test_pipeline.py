@@ -54,6 +54,8 @@ class FixtureCli:
                 effective_model=None, effective_reasoning=None, context_verified=not error, context_evidence='Deterministic fixture; not live execution.',
                 exit_code=1 if error else 0, status='failed' if error else 'completed', started_at=now(), completed_at=now())
             r.record(db, execution.attempt_id, 'execution', execution)
+            self.s.workspace.audit(db, request_id, 'execution.finished',
+                                   {'attempt_id': execution.attempt_id, 'status': execution.status, 'error': error})
         return Result(execution, None if error else result, error)
 
     def value(self, request_id, operation, prompt, model):
@@ -216,6 +218,66 @@ def test_crash_after_atomic_translation_commit_reconciles_without_regeneration(q
     assert all(step['state'] == 'completed' for step in pipeline.detail(project['job_id'])['steps'])
     with s.workspace.repo.connection() as db:
         assert db.execute('SELECT count(*) FROM revisions').fetchone()[0] == 4
+
+
+def test_batch_recovers_verified_execution_before_step_checkpoint(tmp_path, monkeypatch):
+    services = Services(tmp_path)
+    fixture = FixtureCli(services)
+    pipeline = Pipeline(services, fixture)
+    project = services.projects.create(ProjectCreate(title='Batch recovery', text='བོད་ ཡིག།\n\nབོད་ ཡིག།',
+        processing={'mode': 'batch', 'batch_size': 2}), 'batch-import')
+    job_id = project['job_id']
+    execute = fixture.execute
+    interrupted_attempt = None
+
+    def interrupt_after_execution(request_id, operation, prompt, *args, **kwargs):
+        nonlocal interrupted_attempt
+        result = execute(request_id, operation, prompt, *args, **kwargs)
+        if operation == 'translation' and interrupted_attempt is None:
+            interrupted_attempt = result.execution.attempt_id
+            raise RuntimeError('Simulated service death before the pipeline records the attempt')
+        return result
+
+    monkeypatch.setattr(fixture, 'execute', interrupt_after_execution)
+    assert pipeline.run_next()
+    detail = pipeline.detail(job_id)
+    assert detail['run']['state'] == 'failed'
+    assert next(step for step in detail['steps'] if step['operation'] == 'translation')['attempt_ids'] == []
+    pipeline.control(job_id, 'retry')
+    assert pipeline.run_next()
+    detail = pipeline.detail(job_id)
+    assert detail['run']['state'] == 'completed'
+    assert [op for op, _ in fixture.calls].count('translation') == 1
+    step = next(step for step in detail['steps'] if step['operation'] == 'translation')
+    assert step['attempt_ids'] == [interrupted_attempt]
+
+
+def test_retained_review_request_recovers_under_legacy_key(queued, monkeypatch):
+    _, pipeline, fixture, project = queued
+    job_id = project['job_id']
+    review_key = pipeline._review_key
+    monkeypatch.setattr(pipeline, '_review_key', lambda run, pair, policy, notes: 'review:' + pair.pair_revision_id)
+    execute = fixture.execute
+    interrupted_attempt = None
+
+    def interrupt_after_review(request_id, operation, prompt, *args, **kwargs):
+        nonlocal interrupted_attempt
+        result = execute(request_id, operation, prompt, *args, **kwargs)
+        if operation == 'review' and interrupted_attempt is None:
+            interrupted_attempt = result.execution.attempt_id
+            raise RuntimeError('Simulated service death before the pipeline records the review attempt')
+        return result
+
+    monkeypatch.setattr(fixture, 'execute', interrupt_after_review)
+    assert pipeline.run_next()
+    assert pipeline.detail(job_id)['run']['state'] == 'failed'
+    monkeypatch.setattr(pipeline, '_review_key', review_key)
+    pipeline.control(job_id, 'retry')
+    assert pipeline.run_next()
+    detail = pipeline.detail(job_id)
+    assert detail['run']['state'] == 'completed'
+    assert [op for op, _ in fixture.calls].count('review') == 4
+    assert any(step['attempt_ids'] == [interrupted_attempt] and step['state'] == 'completed' for step in detail['steps'])
 
 
 def test_worker_library_lock_is_exclusive(queued):

@@ -662,7 +662,9 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
                 if (edition.project_id, edition.source_edition_id, edition.text_version_id) != (project_id, source.source_edition_id, source.active_text_version_id):
                     fail("TARGET_MISMATCH", "Requested editions do not share this exact source edition/version.")
             result = {"job_id": services.projects._enqueue(db, project_id, body.source_edition_id, body.edition_ids,
-                max_parallel_segments=body.max_parallel_segments)}
+                max_parallel_segments=body.max_parallel_segments, processing=body.processing)}
+            if body.processing is not None and body.processing.mode == "batch":
+                result["requested_batch_size"] = body.processing.batch_size
             r.finish_operation(db, x_operation_id, payload, result)
         services.pipeline.wake.set()
         return result

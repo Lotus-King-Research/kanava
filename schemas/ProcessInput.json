@@ -1,6 +1,43 @@
 {
+  "$defs": {
+    "ProcessingSettings": {
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "default": "segment",
+          "enum": [
+            "segment",
+            "batch",
+            "whole"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "batch_size": {
+          "default": 30,
+          "maximum": 100,
+          "minimum": 1,
+          "title": "Batch Size",
+          "type": "integer"
+        }
+      },
+      "title": "ProcessingSettings",
+      "type": "object"
+    }
+  },
   "additionalProperties": false,
   "properties": {
+    "processing": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ProcessingSettings"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
     "max_parallel_segments": {
       "default": 1,
       "maximum": 16,

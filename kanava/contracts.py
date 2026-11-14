@@ -862,6 +862,7 @@ class PhoneticException(Model):
 
 
 class ProcessInput(Model):
+    processing: ProcessingSettings | None = Field(default=None, exclude_if=lambda value: value is None)
     max_parallel_segments: int = Field(default=1, ge=1, le=16, exclude_if=lambda value: value == 1)
     source_edition_id: Identity
     edition_ids: Annotated[list[Identity], Field(min_length=1)]

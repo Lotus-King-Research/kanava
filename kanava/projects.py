@@ -76,14 +76,16 @@ class Projects:
         self.r.put_entity(db, edition.translation_edition_id, "translation_edition", edition, 0, project_id)
         return edition
 
-    def _enqueue(self, db, project_id: str, source_edition_id: str, edition_ids: list[str], *, auto_process: bool = True, max_parallel_segments: int = 1):
+    def _enqueue(self, db, project_id: str, source_edition_id: str, edition_ids: list[str], *,
+                 auto_process: bool = True, max_parallel_segments: int = 1, processing=None):
         job_id, timestamp = identity("job_"), now()
         state = "queued" if auto_process else "paused"
         source, _ = self.r.entity(db, source_edition_id, SourceEdition, "source_edition")
         payload = {"schema_version": 1, "source_edition_id": source_edition_id, "text_version_id": source.active_text_version_id, "edition_ids": edition_ids}
         project, _ = self.r.entity(db, project_id, Project, "project")
-        if project.processing is not None:
-            payload["processing"] = project.processing.model_dump()
+        processing = processing or project.processing
+        if processing is not None:
+            payload["processing"] = processing.model_dump()
         if max_parallel_segments != 1:
             payload["max_parallel_segments"] = max_parallel_segments
         db.execute("INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?,?,?)",
