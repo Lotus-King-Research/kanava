@@ -143,7 +143,7 @@ Each token contains `token_id`, segment-relative `start`, `end`, exact `text`, a
 
 Tokens partition the complete segment without gaps or overlaps, including whitespace. Token text must equal its referenced slice. A pinned character-classification profile validates `whitespace` and `punctuation`; a token containing anything outside those permitted classes is lexical. Alphabetic material cannot be excluded merely because the model labels it punctuation. The profile and its Unicode data are retained artifacts.
 
-The default source tokenizer is AI, with an explicitly selected Botok override allowed. Project defaults are execution policy, not historical facts stored as `is_default_for_project` on revisions. Explicit human token-boundary corrections are also supported: they create a new attributed snapshot and trigger alignment validation; they never rewrite a retained snapshot.
+Botok supplies new Tibetan word boundaries inside frozen passages using the pinned general dialect pack. Existing snapshots remain bound to their original provider and retain their precedence. Explicit human token-boundary corrections are also supported: they create a new attributed snapshot and trigger alignment validation; they never rewrite a retained snapshot.
 
 Tokenization changes create new snapshots. A translation request pins one snapshot; its response cannot replace that snapshot. A later translation revision may explicitly use another snapshot of the same frozen segment. Old revisions remain bound to their original tokens.
 

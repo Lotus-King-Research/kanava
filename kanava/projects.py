@@ -21,6 +21,7 @@ from .domain import Workspace
 from .errors import fail
 from .imports import EXTRACTOR_PROFILE, Imported, fetch_lotsawa, pasted
 from .integrity import digest, json_bytes, materialize_segments, tokens_from_chunks
+from .source_tokenization import retain_profile, word_chunks
 from .storage import AUDIT_ACTOR, identity, now
 
 
@@ -198,6 +199,21 @@ class Projects:
             if operation_id:
                 self.r.finish_operation(db, operation_id, payload, {"manifest_ref": result})
             return result
+
+    def ensure_words(self, version_id: str, segment_id: int, *, guard=None) -> TokenSnapshot:
+        with self.r.connection() as db:
+            if existing := self.w.latest_source_snapshot(db, version_id, segment_id):
+                return existing
+            segment = self.w.segment(db, version_id, segment_id)
+        chunks, dictionary = word_chunks(segment.source_text)
+        with self.r.transaction() as db:
+            if guard:
+                guard(db)
+            if existing := self.w.latest_source_snapshot(db, version_id, segment_id):
+                return existing
+            profile_ref = retain_profile(self.r, db, dictionary)
+            return self.tokenize(version_id, segment_id, chunks, profile_ref,
+                                 provider="botok", profile_ref=profile_ref, db=db)
 
     def tokenize(self, version_id: str, segment_id: int, chunks: list[str], provenance_ref: str,
                  provider: str = "ai", profile_ref: str | None = None, operation_id: str | None = None, guard=None, *, db=None) -> TokenSnapshot:

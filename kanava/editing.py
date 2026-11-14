@@ -502,12 +502,17 @@ class Editor:
         for finding in response.findings:
             if not set(finding.source_token_ids) <= source_ids or any(not 0 <= s.start <= s.end <= len(pair.target_text) for s in finding.target_spans):
                 fail("ALIGNMENT_REFERENCE_INVALID", "A review finding points outside this revision's text.")
-        sequence = db.execute("SELECT count(*) FROM events WHERE entity_id=? AND kind='review.created'", (pair_id,)).fetchone()[0] + 1
         event = ReviewEvent(review_event_id=identity("review_"), pair_revision_id=pair_id,
-                            revision_sha256=self.r.reference(db, pair_id), review_sequence=sequence, reviewer_kind=reviewer_kind,
+                            revision_sha256=self.r.reference(db, pair_id), review_sequence=1, reviewer_kind=reviewer_kind,
                             reviewer_id="local-user" if reviewer_kind == "human" else "codex-cli",
                             rubric_profile_ref=self.r.artifact(db, REVIEW_RUBRIC), policy_snapshot_ref=policy_ref, outcome=response.outcome,
                             findings=response.findings, execution_ref=execution_ref, created_at=now())
+        return self.record_review(db, event)
+
+    def record_review(self, db, event):
+        pair_id = event.pair_revision_id
+        sequence = db.execute("SELECT count(*) FROM events WHERE entity_id=? AND kind='review.created'", (pair_id,)).fetchone()[0] + 1
+        event.review_sequence = sequence
         self.r.record(db, event.review_event_id, "review", event)
         self.w.audit(db, pair_id, "review.created", {"review_event_id": event.review_event_id, "review_sequence": sequence})
         return event

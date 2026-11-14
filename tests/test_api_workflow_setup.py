@@ -117,7 +117,7 @@ def test_project_processing_groups_model_calls_and_retains_per_passage_evidence(
     assert detail['run']['processing']['mode'] == mode
     assert detail['run']['completed_segments'] == 4
     assert [operation for operation, _ in fixture.calls].count('segmentation') == 1
-    assert [operation for operation, _ in fixture.calls].count('tokenization') == expected_groups
+    assert [operation for operation, _ in fixture.calls].count('tokenization') == 0
     assert [operation for operation, _ in fixture.calls].count('translation') == expected_groups
     assert [operation for operation, _ in fixture.calls].count('review') == 2 * expected_groups
     assert all('policy_documents' in prompt['context']['shared']
@@ -157,10 +157,10 @@ def test_invalid_batch_member_rolls_back_and_retry_reuses_tokenization(client):
     assert services.pipeline.run_next()
     detail = http.get(f'/api/jobs/{job_id}').json()
     assert detail['run']['state'] == 'completed', detail
-    assert [operation for operation, _ in fixture.calls].count('tokenization') == 1
+    assert [operation for operation, _ in fixture.calls].count('tokenization') == 0
 
 
-@pytest.mark.parametrize('stage', ['tokenization', 'translation', 'review'])
+@pytest.mark.parametrize('stage', ['translation', 'review'])
 def test_batch_timeout_splits_and_retry_reuses_accepted_parts(client, stage):
     http, services = client
     fixture = FixtureCli(services)
@@ -222,3 +222,27 @@ def test_batch_timeout_splits_and_retry_reuses_accepted_parts(client, stage):
     assert [ids for ids, _ in resumed] == [(3,)]
     assert resumed[0][1]['context']['items'] == [root_items[2]]
     assert all(len(state(sid)['reviews']) == 1 for sid in range(1, 5))
+
+
+def test_native_botok_tokenization_preserves_exact_source_and_reuses_snapshot(client):
+    http, services = client
+    text = '༄༅། བཀྲ་ཤིས་\r\nབདེ་ལེགས།'
+    project = create(http, text=text, auto_process=False)
+    version = project['source_edition']['active_text_version_id']
+    repo = services.workspace.repo
+    with repo.transaction() as db:
+        provenance = repo.artifact(db, {'actor': 'test source boundaries'})
+    from kanava.contracts import SegmentProposal
+
+    services.projects.segment(version, [SegmentProposal(text=text, type='prose', formatting='body',
+        list_item_id=None, boundary_uncertain=False, boundary_reason=None)], provenance)
+    path = f'/api/sources/{version}/segments/1/tokenize'
+    response = http.post(path)
+    assert response.status_code == 200, response.text
+    snapshot = response.json()
+    assert snapshot['provider'] == 'botok'
+    assert ''.join(token['text'] for token in snapshot['tokens']) == text
+    assert any(token['text'] == '\r\n' and token['kind'] == 'whitespace' for token in snapshot['tokens'])
+    assert http.post(path).json() == snapshot
+    with repo.connection() as db:
+        assert db.execute("SELECT count(*) FROM records WHERE kind='execution'").fetchone()[0] == 0

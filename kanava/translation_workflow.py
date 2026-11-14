@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from collections import Counter
 
-from .contracts import Project, SourceEdition, TranslationEdition, ValidationRecord
+from .contracts import PairRevision, Project, SourceEdition, TranslationEdition, ValidationRecord
 from .errors import KanavaError
 from .integrity import digest, json_bytes, validate_manifest
 from .phonetics import input_fingerprint
@@ -122,35 +122,11 @@ def status(services, project_id: str) -> dict:
                 if conflicts:
                     pending_segment('POLICY_CONFLICT', 'Resolve conflicting applicable glossary instructions.', sid)
 
-                fingerprint = policies.fingerprint(policy, segment.source_text)
                 editorial_notes = services.annotations.review_notes(db, head, cache=editorial_notes_cache)
-                review_rows = db.execute("""SELECT ar.content FROM events ev
-                    JOIN artifacts ea ON ea.hash=ev.artifact_ref
-                    JOIN records rr ON rr.id=json_extract(ea.content,'$.review_event_id')
-                    JOIN artifacts ar ON ar.hash=rr.artifact_ref
-                    WHERE ev.entity_id=? AND ev.kind='review.created'
-                      AND json_extract(ar.content,'$.reviewer_kind')='ai'
-                    ORDER BY ev.sequence DESC""", (head['pair_revision_id'],)).fetchall()
-                reviewed, latest = False, None
-                for row in review_rows:
-                    review = json.loads(row[0])
-                    latest = latest or review
-                    if (review['pair_revision_id'] != head['pair_revision_id']
-                            or review['revision_sha256'] != r.reference(db, head['pair_revision_id'])
-                            or not review['execution_ref']):
-                        continue
-                    execution = r.document(db, review['execution_ref'])
-                    if execution.get('status') != 'completed' or not execution.get('context_verified'):
-                        continue
-                    request = r.load(db, execution['request_id'], kind='model_request')
-                    context = r.document(db, request['context_ref'])
-                    if (context.get('pair', {}).get('pair_revision_id') != head['pair_revision_id']
-                            or context.get('editorial_notes', []) != editorial_notes):
-                        continue
-                    retained = document(review['policy_snapshot_ref']) if review.get('policy_snapshot_ref') else context.get('policy')
-                    if retained and policies.fingerprint(retained, segment.source_text) == fingerprint:
-                        reviewed, latest = True, review
-                        break
+                retained, latest = services.pipeline._existing_review(db, PairRevision.model_validate(head),
+                                                                     policy, editorial_notes)
+                reviewed = retained is not None
+                latest = retained or latest
                 if latest:
                     outcomes[latest['outcome']] += 1
                     counts['review_findings'] += len(latest['findings'])

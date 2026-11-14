@@ -152,3 +152,24 @@ def test_processing_same_pair_again_retains_existing_review(library):
     assert worker.detail(job['id'])['run']['current_stage'] == 'ai_review_retained'
     assert len(s.editor.state(eid, 1)['reviews']) == 1
     assert s.editor.state(eid, 1)['head'] == accepted['revision']
+
+
+def test_identical_checkpoint_reuses_attributed_review_without_preflight(library, monkeypatch):
+    s, _, eid, _ = library
+    first = checkpoint(s, eid)
+    fixture = FixtureCli(s)
+    worker = Pipeline(s, fixture)
+    assert worker.run_next()
+    original = s.editor.state(eid, 1)['reviews'][0]
+
+    second = checkpoint(s, eid)
+    monkeypatch.setattr(fixture, 'preflight', lambda *_: pytest.fail('Identical review should reuse retained evidence'))
+    assert worker.run_next()
+    assert len(fixture.calls) == 1
+    state = s.editor.state(eid, 1)
+    assert state['head'] == second['revision'] and not state['ready']
+    retained = state['reviews'][0]
+    assert retained['pair_revision_id'] != first['revision']['pair_revision_id']
+    assert retained['reused_from_review_id'] == original['review_event_id']
+    assert retained['execution_ref'] == original['execution_ref']
+    assert retained['findings'] == original['findings']
