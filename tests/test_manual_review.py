@@ -1,27 +1,67 @@
 import json
 
 import pytest
+from conftest import response_for, retain_execution
 from test_pipeline import FixtureCli
 from test_realignment import candidate, complete, decide
 from test_research_memory import library as library
 
+from kanava.completion_contracts import ProjectManage
 from kanava.contracts import DraftCommit, DraftSave
 from kanava.pipeline import Pipeline
 from kanava.storage import identity
 
 
-def checkpoint(s, eid, text='Edited words.'):
-    state = s.editor.state(eid, 1)
-    draft = s.editor.save(eid, 1, DraftSave(client_id='test', operation_id=identity(), text=text,
+def checkpoint(s, eid, text='Edited words.', segment_id=1):
+    state = s.editor.state(eid, segment_id)
+    draft = s.editor.save(eid, segment_id, DraftSave(client_id='test', operation_id=identity(), text=text,
         expected_sequence=state['draft']['sequence'] if state['draft'] else 0, expected_parent_revision=state['head']['revision'],
         alignment=state['head']['alignment']))
-    return s.editor.commit(eid, 1, DraftCommit(operation_id=identity(), expected_sequence=draft['sequence'],
+    return s.editor.commit(eid, segment_id, DraftCommit(operation_id=identity(), expected_sequence=draft['sequence'],
         expected_parent_revision=state['head']['revision'], reason='Human checkpoint'))
 
 
 def review_jobs(s):
     with s.workspace.repo.connection() as db:
         return [dict(row) for row in db.execute("SELECT * FROM jobs WHERE kind='review' ORDER BY rowid")]
+
+
+@pytest.mark.parametrize('pause_second', [False, True])
+def test_queued_compatible_reviews_share_source_without_changing_job_controls(library, pause_second):
+    s, project, eid, _ = library
+    s.management.update_project(project['project']['project_id'], ProjectManage(operation_id=identity(), expected_version=1,
+        title='Batch review', processing={'mode': 'batch', 'batch_size': 2}))
+    s.projects.ensure_words(project['source_edition']['active_text_version_id'], 2)
+    request = s.translations.prepare([eid], 2, identity())
+    response = response_for(request)
+    response.outputs[0].alignment[0].source_token_ids = [1]
+    response.outputs[0].alignment[1].source_token_ids = [2]
+    s.translations.commit(request.request_id, retain_execution(s.workspace, request, response), response)
+    first, second = checkpoint(s, eid), checkpoint(s, eid, 'Second words.', segment_id=2)
+    first_job, second_job = [job['id'] for job in review_jobs(s)]
+    fixture = FixtureCli(s)
+    worker = Pipeline(s, fixture)
+    if pause_second:
+        fixture.during_call = lambda _: worker.control(second_job, 'pause')
+    assert worker.run_next()
+    assert worker.detail(first_job)['job']['state'] == 'completed'
+    assert len(fixture.calls) == 1
+    context = fixture.calls[0][1]['context']
+    assert {'whole_source', 'policy'} <= context['shared'].keys()
+    assert [item['context']['pair'] for item in context['items']] == [first['revision'], second['revision']]
+    assert [({**context['shared'], **item['context']})['target_base']['draft_sequence'] for item in context['items']] == [
+                first['draft']['sequence'], second['draft']['sequence']]
+    assert len(s.editor.state(eid, 1)['reviews']) == 1
+    if pause_second:
+        assert worker.detail(second_job)['job']['state'] == 'paused'
+        assert not s.editor.state(eid, 2)['reviews']
+        fixture.during_call = None
+        worker.control(second_job, 'resume')
+    assert worker.run_next()
+    assert worker.detail(second_job)['job']['state'] == 'completed'
+    assert len(fixture.calls) == 1 + int(pause_second)
+    assert len(s.editor.state(eid, 2)['reviews']) == 1
+    assert not s.editor.state(eid, 2)['ready']
 
 
 def test_manual_checkpoint_automatically_reviews_exact_revision_without_changing_text(library):

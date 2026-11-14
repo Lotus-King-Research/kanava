@@ -423,18 +423,21 @@ class Pipeline:
             self._update(run, state='completed', current_stage='ai_review_retained', current_segment=pair.segment_id, total_segments=1, completed_segments=1)
             return
         run = self._update(run, current_stage='ai_review', current_segment=pair.segment_id, total_segments=1)
-        key = self._review_key(run, pair, payload.get('policy_snapshot_ref'), editorial_notes)
-        self._step(run, key, lambda: self._review_request(run, pair, payload['draft_sequence'], payload.get('policy_snapshot_ref'), editorial_notes),
-            ReviewResponse, profile, preflight, lambda value, execution: self.s.editor.review(pair.pair_revision_id, value,
-                'ai', self._execution_ref(execution), operation_id=execution.request_id, guard=self.guard(run.job_id),
-                proposals=self.review_proposals(pair, value, execution)))
+        policy_ref = payload.get('policy_snapshot_ref') or pair.policy_snapshot_ref
+        key = self._review_key(run, pair, policy_ref, editorial_notes)
+        batch = BatchProcessing(self, run, profile, preflight)
+        if not batch.review_queued(pair, policy_ref, editorial_notes, payload['draft_sequence'], key, REVIEW_PROMPT):
+            self._step(run, key, lambda: self._review_request(run, pair, payload['draft_sequence'], policy_ref, editorial_notes),
+                ReviewResponse, profile, preflight, lambda value, execution: self.s.editor.review(pair.pair_revision_id, value,
+                    'ai', self._execution_ref(execution), operation_id=execution.request_id, guard=self.guard(run.job_id),
+                    proposals=self.review_proposals(pair, value, execution)))
         self._update(run, state='completed', current_stage='awaiting_human_review', completed_segments=1)
 
     def _review_key(self, run, pair, policy_ref, editorial_notes):
         policy_ref = policy_ref or pair.policy_snapshot_ref
         base = 'review:' + pair.pair_revision_id
         previous_key = base + (':' + digest(json_bytes(editorial_notes)) if editorial_notes else '')
-        previous_id = 'step_' + digest(run.pipeline_run_id + ':' + previous_key)[:32]
+        previous_id = self._step_id(run, previous_key)
         with self.r.connection() as db:
             if db.execute('SELECT 1 FROM entities WHERE id=?', (previous_id,)).fetchone():
                 previous, _ = self.r.entity(db, previous_id, RunStep, 'run_step')
@@ -453,8 +456,12 @@ class Pipeline:
             self.r.record(db, request.request_id, 'model_request', request)
             return request
 
+    @staticmethod
+    def _step_id(run, key):
+        return 'step_' + digest(run.pipeline_run_id + ':' + key)[:32]
+
     def _step(self, run, key, request_factory, model, profile, preflight, apply, *, recover_batch=None):
-        step_id = 'step_' + digest(run.pipeline_run_id + ':' + key)[:32]
+        step_id = self._step_id(run, key)
         with self.r.connection() as db:
             exists = db.execute('SELECT 1 FROM entities WHERE id=?', (step_id,)).fetchone()
             if exists:

@@ -1,9 +1,11 @@
 """Batch model calls with per-passage requests, validation and provenance."""
 from __future__ import annotations
 
+import json
+
 from pydantic import ValidationError
 
-from .contracts import Model, ModelRequest, PairRevision, ReviewResponse, TranslationResponse
+from .contracts import Model, ModelRequest, PairRevision, Project, ReviewResponse, TranslationResponse
 from .errors import KanavaError, fail
 from .integrity import digest, json_bytes
 from .storage import identity
@@ -59,7 +61,7 @@ class BatchProcessing:
         self.p, self.run, self.profile, self.preflight = pipeline, run, profile, preflight
         self.r, self.s, self.w = pipeline.r, pipeline.s, pipeline.w
 
-    def _prepare(self, operation, instructions, requests, schema):
+    def _prepare(self, operation, instructions, requests, schema, queued_jobs=None):
         contexts = []
         with self.r.connection() as db:
             for request in requests:
@@ -76,6 +78,8 @@ class BatchProcessing:
                     identity_fields = {}
                 if operation == "review":
                     context["policy"] = self.s.policies.model_context(context["policy"])
+                    if queued_jobs and request.request_id in queued_jobs:
+                        identity_fields["queued_job_id"] = queued_jobs[request.request_id]
                 contexts.append({"request_id": request.request_id, "context": context, **identity_fields})
         instructions += ("\nProcess every item independently within its surrounding text. "
                          "For each item, use shared context together with its own context. "
@@ -87,9 +91,9 @@ class BatchProcessing:
         with self.r.transaction() as db:
             self.p.guard(self.run.job_id)(db)
             parent = self.r.load(db, execution.request_id, ModelRequest, "model_request")
-            expected = [item["request_id"] for item in self.r.document(db, parent.context_ref)["items"]]
+            expected = {item["request_id"]: item for item in self.r.document(db, parent.context_ref)["items"]}
             outputs = {item.request_id: item for item in value.items}
-            if len(outputs) != len(value.items) or set(outputs) != set(expected):
+            if len(outputs) != len(value.items) or outputs.keys() != expected.keys():
                 fail("RESPONSE_ENVELOPE_INVALID", "Return each requested batch item exactly once.")
             if (parent.operation != operation or execution.operation != operation or execution.status != "completed"
                     or execution.exit_code != 0 or not execution.context_verified
@@ -97,8 +101,13 @@ class BatchProcessing:
                     or execution.response_ref != digest(json_bytes(value))):
                 fail("RESPONSE_ENVELOPE_INVALID", "The batch differs from its verified execution.")
             parent_ref = self.r.reference(db, execution.attempt_id)
-            attempts, failures = [], {}
-            for member_id in expected:
+            attempts, failures, skipped = [], {}, []
+            for member_id, binding in expected.items():
+                if job_id := binding.get("queued_job_id"):
+                    job = db.execute("SELECT state FROM jobs WHERE id=?", (job_id,)).fetchone()
+                    if job is None or job[0] != "queued":
+                        skipped.append(member_id)
+                        continue
                 item = outputs[member_id]
                 if operation == "review":
                     result = ReviewResponse(outcome=item.outcome, findings=item.findings)
@@ -133,15 +142,17 @@ class BatchProcessing:
                 else:
                     attempts.append(child.attempt_id)
                 db.execute("RELEASE batch_member")
-            if failures and not attempts:
+            if failures and not attempts and not skipped:
                 raise next(iter(failures.values()))
             result = {"execution_ref": parent_ref, "member_attempt_ids": attempts}
             if failures:
                 result["failed_members"] = {member_id: exc.payload() for member_id, exc in failures.items()}
+            if skipped:
+                result["skipped_members"] = skipped
             self.r.finish_operation(db, parent.request_id, {"attempt_id": execution.attempt_id}, result)
             return result
 
-    def _stage(self, operation, key, instructions, schema, prepare):
+    def _stage(self, operation, key, schema, request_factory):
         def step(key, request):
             result = self.p._step(self.run, key, request, schema, self.profile, self.preflight,
                                   lambda value, execution: self._apply(operation, value, execution),
@@ -179,16 +190,21 @@ class BatchProcessing:
                 raise failure
             return {"recovered_parts": results}
 
-        step(f"{operation}:batch:{key}", lambda: self._prepare(operation, instructions, prepare(), schema))
+        step(f"{operation}:batch:{key}", request_factory)
 
     def translate(self, segments, key, instructions):
         with self.r.connection() as db:
             missing = [(seg.segment_id, [eid for eid in self.run.edition_ids if self.w.head(db, eid, seg.segment_id) is None])
                        for seg in segments]
         if any(eids for _, eids in missing):
-            self._stage("translation", key, instructions, BatchResponse[TranslationResponse],
-                        lambda: [self.s.translations.prepare(eids, sid, identity("request_"), self.profile)
-                                 for sid, eids in missing if eids])
+            schema = BatchResponse[TranslationResponse]
+
+            def request():
+                members = [self.s.translations.prepare(eids, sid, identity("request_"), self.profile)
+                           for sid, eids in missing if eids]
+                return self._prepare("translation", instructions, members, schema)
+
+            self._stage("translation", key, schema, request)
 
     def review(self, segments, edition_id, key, instructions):
         candidates, missing = [], []
@@ -210,6 +226,66 @@ class BatchProcessing:
         if missing:
             version = digest(json_bytes({"pairs": [p.pair_revision_id for p, _ in candidates], "policy": policy_ref,
                                          "notes": [notes for _, notes in candidates]}))
-            self._stage("review", f"{key}:{edition_id}:{version}", instructions, BatchResponse[ReviewItem],
-                        lambda: [self.p._review_request(self.run, pair, policy_ref=policy_ref, editorial_notes=notes)
-                                 for pair, notes in missing])
+            schema = BatchResponse[ReviewItem]
+
+            def request():
+                members = [self.p._review_request(self.run, pair, policy_ref=policy_ref, editorial_notes=notes)
+                           for pair, notes in missing]
+                return self._prepare("review", instructions, members, schema)
+
+            self._stage("review", f"{key}:{edition_id}:{version}", schema, request)
+
+    def review_queued(self, pair, policy_ref, notes, draft_sequence, key, instructions):
+        batch_key = "queued:" + key.removeprefix("review:")
+        members = []
+        with self.r.connection() as db:
+            resumed = db.execute("SELECT 1 FROM entities WHERE id=?",
+                                 (self.p._step_id(self.run, f"review:batch:{batch_key}"),)).fetchone()
+            if not resumed:
+                if db.execute("SELECT 1 FROM entities WHERE id=?", (self.p._step_id(self.run, key),)).fetchone():
+                    return False
+                project, _ = self.r.entity(db, pair.project_id, Project, "project")
+                settings = project.processing
+                if settings is None or settings.mode == "segment" or settings.batch_size == 1:
+                    return False
+                # Different revisions of one passage may need different reviews. Process
+                # them in queue order so an equivalent earlier result can be reused.
+                seen = {pair.segment_id}
+                rows = db.execute("""SELECT j.id, j.run_id, j.payload, v.id AS pair_id, v.segment_id, v.policy_ref FROM jobs j
+                    JOIN revisions v ON v.id=json_extract(j.payload,'$.pair_revision_id')
+                    WHERE j.project_id=? AND j.kind='review' AND j.state='queued'
+                      AND v.edition_id=? AND v.text_version_id=?
+                    ORDER BY j.created_at,j.id""", (pair.project_id, pair.translation_edition_id, pair.text_version_id))
+                for row in rows:
+                    if row["segment_id"] in seen:
+                        continue
+                    seen.add(row["segment_id"])
+                    payload = json.loads(row["payload"])
+                    if (payload.get("policy_snapshot_ref", row["policy_ref"]) != policy_ref
+                            or payload.get("execution_profile_ref") != self.run.execution_profile_ref
+                            or db.execute("SELECT 1 FROM entities WHERE id=?", (row["run_id"],)).fetchone()):
+                        continue
+                    candidate = self.r.load(db, row["pair_id"], PairRevision, "pair_revision")
+                    candidate_notes = self.s.annotations.review_notes(db, candidate)
+                    existing, _ = self.p._existing_review(db, candidate, policy_ref, candidate_notes)
+                    if existing:
+                        continue
+                    members.append((row["id"], candidate, candidate_notes, payload["draft_sequence"]))
+                    if len(members) + 1 == settings.batch_size:
+                        break
+        if not resumed and not members:
+            return False
+
+        schema = BatchResponse[ReviewItem]
+
+        def request():
+            anchor = self.p._review_request(self.run, pair, draft_sequence, policy_ref, notes)
+            requests, jobs = [anchor], {}
+            for job_id, candidate, candidate_notes, sequence in members:
+                member = self.p._review_request(self.run, candidate, sequence, policy_ref, candidate_notes)
+                requests.append(member)
+                jobs[member.request_id] = job_id
+            return self._prepare("review", instructions, requests, schema, jobs)
+
+        self._stage("review", batch_key, schema, request)
+        return True
