@@ -24,6 +24,9 @@ from .storage import identity, now
 from .token_usage import completed_turn_usage
 
 HARNESS_RESERVE_TOKENS = 16384
+CODEX_SIGN_IN_REQUIRED = "Sign in to Codex CLI with ChatGPT before running translations. Kanava does not use API keys."
+CODEX_SESSION_REJECTED = "Codex sign-in required. Sign in through Codex CLI, then resume."
+CODEX_SESSION_EXPIRED = "Codex sign-in expired. Kanava will retry after you sign in again."
 _ALLOWED_EVENTS = {"thread.started", "turn.started", "turn.completed", "turn.failed", "error", "item.started", "item.updated", "item.completed"}
 # Codex emits these transport notifications as errors even when the same turn eventually succeeds.
 # Keep the allowlist narrow: an arbitrary error or warning is not proof of successful recovery.
@@ -72,6 +75,10 @@ class Cli:
         environment.pop("CODEX_API_KEY", None)
         return environment
 
+    @staticmethod
+    def credential_file() -> Path:
+        return Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex"))) / "auth.json"
+
     def preflight(self, profile: ExecutionProfile) -> dict:
         if getattr(self.r, "hosted_root", None) and profile.executable != "codex":
             fail("EXECUTION_FORBIDDEN", "Hosted execution uses the installed Codex CLI.", 403)
@@ -88,8 +95,8 @@ class Cli:
         if not version.stdout.startswith("codex-cli "):
             fail("EXECUTION_FAILED", "The configured executable did not identify itself as Codex CLI.", 409)
         if login.returncode or "Logged in using ChatGPT" not in login.stdout + login.stderr:
-            fail("AUTHENTICATION_REQUIRED", "Sign in to Codex CLI with ChatGPT before running translations. Kanava does not use API keys.", 409)
-        codex_directory = Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex")))
+            fail("AUTHENTICATION_REQUIRED", CODEX_SIGN_IN_REQUIRED, 409)
+        codex_directory = self.credential_file().parent
         try:
             metadata = json.loads((codex_directory / "models_cache.json").read_text())
             models = metadata.get("models", []) if isinstance(metadata, dict) else metadata
@@ -201,7 +208,7 @@ class Cli:
         detail = ("\n".join(messages) + "\n" + stderr.decode("utf-8", "replace")).lower()
         cases = [
             (("usage_limit_reached", "rate_limit_exceeded", "usage limit", "rate limit"), "RATE_LIMITED", "Codex usage or rate limit reached. Resume when the limit resets."),
-            (("authentication", "unauthorized", "not logged in", "token expired"), "AUTHENTICATION_REQUIRED", "Codex sign-in required. Sign in through Codex CLI, then resume."),
+            (("authentication", "unauthorized", "not logged in", "token expired"), "AUTHENTICATION_REQUIRED", CODEX_SESSION_EXPIRED),
             (("model_not_found", "model is not supported", "model is unavailable"), "MODEL_UNAVAILABLE", "Sol 6.1 is unavailable to this Codex account."),
             (("context_length_exceeded", "maximum context length", "context window exceeded"), "CONTEXT_TOO_LARGE", "Codex rejected the request because it exceeded the context limit."),
             (("failed to lookup address information", "waiting for network", "stream disconnected", "error sending request"), "NETWORK_UNAVAILABLE", "Codex connection failed. Resume when the connection is available."),

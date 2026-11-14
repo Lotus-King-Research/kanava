@@ -1,20 +1,25 @@
 
 import json
+import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 
 import pytest
 
 from kanava.api import Services
-from kanava.cli import Result
+from kanava.cli import CODEX_SESSION_REJECTED, Result
 from kanava.contracts import (
+    Diagnostic,
     ExecutionRecord,
+    PipelineRun,
     ProjectCreate,
     ReviewResponse,
     SegmentationResponse,
     TokenizationResponse,
     TranslationResponse,
 )
+from kanava.errors import fail
 from kanava.pipeline import Pipeline
 from kanava.segmentation import IndexedSegmentationResponse, indexed_source
 from kanava.storage import identity, now
@@ -179,6 +184,47 @@ def test_blocked_run_retries_with_valid_prerequisites_and_no_duplicate_revisions
     assert len([c for c in fixture.calls if c[0] == 'segmentation']) == 1
     with s.workspace.repo.connection() as db:
         assert db.execute('SELECT count(*) FROM revisions').fetchone()[0] == 4
+
+
+def test_worker_requeues_legacy_codex_block_only_after_new_sign_in(queued, monkeypatch, tmp_path):
+    _, pipeline, fixture, project = queued
+    monkeypatch.setenv('CODEX_HOME', str(tmp_path))
+    auth = tmp_path / 'auth.json'
+    auth.touch()
+
+    original = fixture.preflight
+
+    def expired(_):
+        fail('AUTHENTICATION_REQUIRED', CODEX_SESSION_REJECTED)
+
+    monkeypatch.setattr(fixture, 'preflight', expired)
+    jid = project['job_id']
+    assert pipeline.run_next()
+    blocked = pipeline.detail(jid)
+    request_id = blocked['steps'][0]['request_id']
+    at = datetime.fromisoformat(blocked['job']['updated_at']).timestamp()
+    os.utime(auth, (at - 60, at - 60))
+    pipeline.recover_codex_sign_in()
+    assert pipeline.detail(jid)['job']['state'] == 'blocked'
+
+    # The existing job is requeued automatically and resumes its retained request.
+    os.utime(auth, (at + 1, at + 1))
+    # The outer job repeats the same blocker after parallel requests exit.
+    after_credential_refresh = datetime.fromtimestamp(at + 2, UTC).isoformat().replace('+00:00', 'Z')
+    with monkeypatch.context() as clock:
+        clock.setattr('kanava.pipeline.now', lambda: after_credential_refresh)
+        pipeline._update(PipelineRun.model_validate(blocked['run']), state='blocked',
+                         error=Diagnostic.model_validate(blocked['run']['error']))
+    assert pipeline.detail(jid)['job']['updated_at'] == blocked['job']['updated_at']
+    monkeypatch.setattr(fixture, 'preflight', original)
+    pipeline.recover_codex_sign_in()
+    resumed = pipeline.detail(jid)
+    assert resumed['job']['state'] == resumed['run']['state'] == 'queued'
+    assert resumed['job']['error'] is None and resumed['run']['error'] is None
+    assert pipeline.run_next()
+    finished = pipeline.detail(jid)
+    assert finished['job']['state'] == 'completed'
+    assert next(step for step in finished['steps'] if step['operation'] == 'segmentation')['request_id'] == request_id
 
 
 def test_pause_during_model_response_prevents_acceptance_and_resume_keeps_source(queued):
