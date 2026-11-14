@@ -13,7 +13,7 @@ from test_research_memory import library as library
 
 from kanava.api import create_app
 from kanava.completion_contracts import ProjectManage
-from kanava.contracts import GlossaryEntry, Guidelines, PolicyInput
+from kanava.contracts import GlossaryEntry, Guidelines, PolicyInput, ProjectCreate, SegmentProposal
 from kanava.gemini_review import MODEL, GeminiReview, check_status
 from kanava.pipeline import JobCancellation
 from kanava.review_prompt import _glossary, _surrounding
@@ -49,8 +49,22 @@ def test_key_can_be_replaced_without_returning_or_backing_it_up(tmp_path, monkey
         assert not db.execute("SELECT 1 FROM artifacts WHERE instr(content, ?) > 0", (KEY.encode(),)).fetchone()
 
 
-def test_native_review_executes_hydrogen_without_codex_preflight(library, monkeypatch):
+@pytest.mark.parametrize('language', ['en', 'fr'])
+def test_native_review_executes_hydrogen_without_codex_preflight(library, monkeypatch, language):
     services, _, edition, _ = library
+    if language != 'en':
+        project = services.projects.create(ProjectCreate(title='French edition', text='བོད་ ཡིག།\n\nཆོས།',
+            target_language=language, auto_process=False), identity())
+        edition = project['editions'][0]['translation_edition_id']
+        version = project['source_edition']['active_text_version_id']
+        with services.workspace.repo.transaction() as db:
+            provenance = services.workspace.repo.artifact(db, {'actor': 'test fixture'})
+        services.projects.segment(version, [SegmentProposal(text=text, type='prose', formatting='body',
+            list_item_id=None, boundary_uncertain=False, boundary_reason=None) for text in ('བོད་ ཡིག།', 'ཆོས།')], provenance)
+        services.projects.tokenize(version, 1, ['བོད་', 'ཡིག', '།'], provenance)
+        request = services.translations.prepare([edition], 1, identity())
+        response = response_for(request)
+        services.translations.commit(request.request_id, retain_execution(services.workspace, request, response), response)
     accepted = checkpoint(services, edition, "Tibetan text.")
     worker = services.pipeline
     monkeypatch.setattr(GeminiReview, "key", lambda self: KEY)
@@ -66,6 +80,7 @@ def test_native_review_executes_hydrogen_without_codex_preflight(library, monkey
         context = prompt["context"]
         assert context["item"]["source"] == "བོད་ ཡིག།"
         assert context["item"]["target"] == "Tibetan text."
+        assert context["item"]["target_language"] == language
         assert context["item"]["target_tokens"] == [[1, 0, 7], [3, 8, 12], [4, 12, 13]]
         assert context["surrounding_tibetan"] == [[2, "ཆོས།"]]
         assert "whole_source" not in context
@@ -124,6 +139,7 @@ def test_native_review_projects_batch_with_exact_bindings_and_custom_policy(libr
         assert context['surrounding_tibetan'] == []
         assert [(i['passage'], i['source'], i['target']) for i in context['items']] == [
             (1, 'བོད་ ཡིག།', 'Tibetan text.'), (2, 'ཆོས།', 'The Dharma.')]
+        assert all(item['target_language'] == 'en' for item in context['items'])
         assert context['policies'][1]['guidelines'] == [{'precedence': 1, 'sections': {'context': guidance}}]
         assert context['policies'][1]['glossary']['details'][0]['headword'] == 'ཆོས་'
         assert schema['title'] == 'BatchResponse[ReviewItem]'

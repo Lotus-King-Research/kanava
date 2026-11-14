@@ -163,6 +163,7 @@ def compact_review_prompt(workspace, prompt):
             tokens = workspace.load_snapshot(db, pair['target_token_snapshot_id'], version, passage, 'target').tokens
             row = {'passage': passage, 'type': segment['type'], 'edition_purpose': edition_purposes[edition],
                    'policy': policy_index, 'source': segment['source_text'], 'target': pair['target_text'],
+                   'target_language': pair['target_language'],
                    'source_tokens': [[token['token_id'], token['text']] for token in member['source_snapshot']['tokens']],
                    'target_tokens': [[token.token_id, token.start, token.end] for token in tokens if token.kind != 'whitespace'],
                    'alignment': [[group[field] for field in ALIGNMENT_FIELDS] for group in pair['alignment']]}
