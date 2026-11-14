@@ -444,7 +444,7 @@ class Pipeline:
             self.r.record(db, request.request_id, 'model_request', request)
             return request
 
-    def _step(self, run, key, request_factory, model, profile, preflight, apply, *, recover_timeout=None):
+    def _step(self, run, key, request_factory, model, profile, preflight, apply, *, recover_batch=None):
         step_id = 'step_' + digest(run.pipeline_run_id + ':' + key)[:32]
         with self.r.connection() as db:
             exists = db.execute('SELECT 1 FROM entities WHERE id=?', (step_id,)).fetchone()
@@ -474,14 +474,14 @@ class Pipeline:
                 instructions = self.r.document(db, request['instructions_ref'])['instructions']
 
         def resume_smaller_requests():
-            if recover_timeout is not None:
-                result = recover_timeout(key, context, instructions)
+            if recover_batch is not None:
+                result = recover_batch(key, context, instructions)
                 if result is not None:
                     self._step_finish(step, result)
                     return result
             return None
 
-        if step.error and step.error.code == 'EXECUTION_TIMEOUT':
+        if step.error and step.error.code in {'EXECUTION_TIMEOUT', 'CONTEXT_TOO_LARGE'}:
             if (result := resume_smaller_requests()) is not None:
                 return result
         # Interrupted libraries may retain the earlier literal-text segmentation
@@ -489,26 +489,25 @@ class Pipeline:
         if step.operation == 'segmentation' and request['response_schema_ref'] == digest(json_bytes(SegmentationResponse.model_json_schema())):
             model = SegmentationResponse
         repair = None
-        if step.attempt_ids:
-            candidate = prior_execution = None
-            with self.r.connection() as db:
-                # A failed preflight may follow a valuable completed response. Reuse
-                # the latest verified candidate without altering its retained artifact.
-                for attempt_id in reversed(step.attempt_ids):
-                    previous = self.r.load(db, attempt_id, ExecutionRecord, 'execution')
-                    if previous.status == 'completed' and previous.context_verified and previous.response_ref and previous.request_id == step.request_id:
-                        prior_execution = previous
-                        candidate = model.model_validate_json(self.r.content(db, previous.response_ref))
-                        break
-            if candidate is not None and not JobCancellation(self, run.job_id).is_set():
-                try:
-                    result = apply(candidate, prior_execution)
-                    self._step_finish(step, result)
-                    return result
-                except KanavaError as exc:
-                    if exc.code not in RETRYABLE:
-                        raise
-                    repair = _repair_diagnostics(exc, candidate)
+        with self.r.connection() as db:
+            prior_execution = None
+            for attempt_id in reversed(step.attempt_ids):
+                previous = self.r.load(db, attempt_id, ExecutionRecord, 'execution')
+                if (previous.status == 'completed' and previous.context_verified
+                        and previous.response_ref and previous.request_id == step.request_id):
+                    prior_execution = previous
+                    break
+            candidate = (model.model_validate_json(self.r.content(db, prior_execution.response_ref))
+                         if prior_execution else None)
+        if candidate is not None and not JobCancellation(self, run.job_id).is_set():
+            try:
+                result = apply(candidate, prior_execution)
+                self._step_finish(step, result)
+                return result
+            except KanavaError as exc:
+                if exc.code not in RETRYABLE:
+                    raise
+                repair = _repair_diagnostics(exc, candidate)
         if callable(preflight):
             preflight = preflight()
         for retry in range(profile.retry_limit + 1):
@@ -528,14 +527,17 @@ class Pipeline:
                 _, version = self.r.entity(db, step.step_id, RunStep, 'run_step')
                 step.state, step.error, step.updated_at = 'running', None, now()
                 self.r.put_entity(db, step.step_id, 'run_step', step, version, run.pipeline_run_id)
-            execution = self.cli.execute(step.request_id, step.operation, prompt, model, profile,
-                                         cancel=JobCancellation(self, run.job_id), preflight=preflight)
-            step.attempt_ids.append(execution.execution.attempt_id)
-            with self.r.transaction() as db:
-                _, version = self.r.entity(db, step.step_id, RunStep, 'run_step')
-                step.updated_at = now()
-                self.r.put_entity(db, step.step_id, 'run_step', step, version, run.pipeline_run_id)
+            execution = None
             try:
+                if recover_batch and "effective_context_window" in preflight:
+                    Cli.budget(json_bytes(prompt), json_bytes(model.model_json_schema()), preflight, profile)
+                execution = self.cli.execute(step.request_id, step.operation, prompt, model, profile,
+                                             cancel=JobCancellation(self, run.job_id), preflight=preflight)
+                step.attempt_ids.append(execution.execution.attempt_id)
+                with self.r.transaction() as db:
+                    _, version = self.r.entity(db, step.step_id, RunStep, 'run_step')
+                    step.updated_at = now()
+                    self.r.put_entity(db, step.step_id, 'run_step', step, version, run.pipeline_run_id)
                 if JobCancellation(self, run.job_id).is_set():
                     raise Interrupted()
                 if execution.error:
@@ -548,13 +550,13 @@ class Pipeline:
                     _, version = self.r.entity(db, step.step_id, RunStep, 'run_step')
                     step.state, step.error, step.updated_at = 'failed', Diagnostic(code=exc.code, path=key, message=str(exc)), now()
                     self.r.put_entity(db, step.step_id, 'run_step', step, version, run.pipeline_run_id)
-                if exc.code == 'EXECUTION_TIMEOUT':
+                if exc.code in {'EXECUTION_TIMEOUT', 'CONTEXT_TOO_LARGE'}:
                     if (result := resume_smaller_requests()) is not None:
                         return result
                 if exc.code not in RETRYABLE or retry >= profile.retry_limit:
                     raise
-                if execution.value is not None or repair is None:
-                    repair = _repair_diagnostics(exc, execution.value)
+                if execution is None or execution.value is not None or repair is None:
+                    repair = _repair_diagnostics(exc, execution.value if execution else None)
         raise AssertionError('Bounded retry loop must return or raise.')
 
     def _step_finish(self, step, result):

@@ -1,5 +1,8 @@
 """An API client can install policy before any machine stage, using the existing job controls."""
 
+
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 from test_pipeline import FixtureCli
@@ -134,7 +137,7 @@ def test_project_processing_groups_model_calls_and_retains_per_passage_evidence(
             assert state['ready'] is False
 
 
-def test_invalid_batch_member_rolls_back_and_retry_reuses_tokenization(client):
+def test_invalid_batch_member_preserves_valid_passages_and_retries_only_failure(client):
     http, services = client
     fixture = FixtureCli(services)
     services.pipeline.cli = fixture
@@ -150,14 +153,17 @@ def test_invalid_batch_member_rolls_back_and_retry_reuses_tokenization(client):
     assert services.pipeline.run_next()
     assert http.get(f'/api/jobs/{job_id}').json()['run']['state'] == 'failed'
     for edition in project['editions']:
-        for sid in (1, 2):
-            assert http.get(f"/api/editions/{edition['translation_edition_id']}/segments/{sid}").json()['head'] is None
+        eid = edition['translation_edition_id']
+        assert http.get(f"/api/editions/{eid}/segments/1").json()['head']
+        assert http.get(f"/api/editions/{eid}/segments/2").json()['head'] is None
     fixture.transform_result = None
     assert http.post(f'/api/jobs/{job_id}/control', json={'action': 'retry'}).status_code == 200
     assert services.pipeline.run_next()
     detail = http.get(f'/api/jobs/{job_id}').json()
     assert detail['run']['state'] == 'completed', detail
-    assert [operation for operation, _ in fixture.calls].count('tokenization') == 0
+    calls = [tuple(item['target_segment_id'] for item in prompt['context']['items'])
+             for operation, prompt in fixture.calls if operation == 'translation']
+    assert calls[0] == (1, 2) and all(call == (2,) for call in calls[1:])
 
 
 @pytest.mark.parametrize('stage', ['translation', 'review'])
@@ -196,10 +202,13 @@ def test_batch_timeout_splits_and_retry_reuses_accepted_parts(client, stage):
     assert [ids for ids, _ in calls[:3]] == [(1, 2, 3, 4), (1, 2), (3, 4)]
     assert all(ids == (3,) for ids, _ in calls[3:-1])
     assert calls[-1][0] == (4,)
-    root_items = calls[0][1]['context']['items']
+    def expand(prompt):
+        context = prompt['context']
+        return [{**item, 'context': {**context['shared'], **item['context']}} for item in context['items']]
+
+    root_items = expand(calls[0][1])
     for ids, prompt in calls[1:]:
-        assert prompt['context']['items'] == [root_items[sid - 1] for sid in ids]
-        assert prompt['context']['shared'] == calls[0][1]['context']['shared']
+        assert expand(prompt) == [root_items[sid - 1] for sid in ids]
 
     def state(sid):
         return http.get(f'/api/editions/{eid}/segments/{sid}').json()
@@ -220,7 +229,7 @@ def test_batch_timeout_splits_and_retry_reuses_accepted_parts(client, stage):
     assert detail['run']['completed_segments'] == 4
     resumed = [(ids, prompt) for operation, prompt in fixture.calls if (ids := members(operation, prompt))]
     assert [ids for ids, _ in resumed] == [(3,)]
-    assert resumed[0][1]['context']['items'] == [root_items[2]]
+    assert expand(resumed[0][1]) == [root_items[2]]
     assert all(len(state(sid)['reviews']) == 1 for sid in range(1, 5))
 
 
@@ -246,3 +255,31 @@ def test_native_botok_tokenization_preserves_exact_source_and_reuses_snapshot(cl
     assert http.post(path).json() == snapshot
     with repo.connection() as db:
         assert db.execute("SELECT count(*) FROM records WHERE kind='execution'").fetchone()[0] == 0
+
+
+def test_batch_that_cannot_fit_splits_before_model_execution(client, monkeypatch):
+    from kanava.cli import Cli
+    from kanava.errors import fail
+
+    http, services = client
+    fixture = FixtureCli(services)
+    fixture.preflight = lambda profile: {'effective_context_window': 475000}
+    fixture.review_outcome = 'pass'
+    services.pipeline.cli = fixture
+    project = create(http, text='\n\n'.join(['བོད་ ཡིག།'] * 4), processing={'mode': 'whole'})
+    checked = []
+
+    def check(prompt, schema, preflight, profile):
+        data = json.loads(prompt)['context']
+        ids = [item['target_segment_id'] for item in data.get('items', []) if 'target_segment_id' in item]
+        checked.append(ids)
+        if len(ids) > 2:
+            fail('CONTEXT_TOO_LARGE', 'Complete request exceeds the configured context window.')
+
+    monkeypatch.setattr(Cli, 'budget', staticmethod(check))
+    assert services.pipeline.run_next()
+    assert services.pipeline.detail(project['job_id'])['job']['state'] == 'completed'
+    assert [ids for ids in checked if ids] == [[1, 2, 3, 4], [1, 2], [3, 4]]
+    calls = [prompt['context'] for op, prompt in fixture.calls if op == 'translation']
+    assert [len(context['items']) for context in calls] == [2, 2]
+    assert all('source' in context['shared'] and 'policy_documents' in context['shared'] for context in calls)

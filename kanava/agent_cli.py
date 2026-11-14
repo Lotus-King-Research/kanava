@@ -82,6 +82,9 @@ def _parser():
     start.add_argument("--policy", type=Path, required=True)
     start.add_argument("--operation-id", required=True)
     start.add_argument("--parallel", type=int, choices=range(1, 17), help="Concurrent passages (default: 4; retries retain the recorded value).")
+    for command in (prepare, translate, start):
+        command.add_argument("--batch-size", type=int, metavar="PASSAGES", choices=range(1, 101),
+                             help="Maximum passages per model batch (1–100).")
     status = commands.add_parser("status", help="Read translation coverage and review readiness.")
     status.add_argument("project_id")
     control = commands.add_parser("control", help="Control an existing processing job.")
@@ -233,7 +236,8 @@ def _prepare(client, args):
     previous_job = _request(client, "GET", f"/api/jobs/{_id(prior['result']['job_id'])}/summary")["job"] if prior["found"] else None
     source = {"url": args.url} if args.url is not None else {"text": args.text.read_bytes().decode("utf-8")}
     project = _request(client, "POST", "/api/projects", operation_id=_key(args.operation_id, "import"),
-                       json={**source, "auto_process": False, "max_parallel_segments": _parallel(args, previous_job)})
+                       json={**source, "auto_process": False, "max_parallel_segments": _parallel(args, previous_job),
+                             **_processing(args, prior)})
     project_id, job_id = project["project"]["project_id"], project["job_id"]
     installed = _install_policy(client, args, project_id, original, policy)
     policy_id = installed["policy_id"]
@@ -264,6 +268,17 @@ def _prepare(client, args):
 
 def _receipt(client, operation_id, step):
     return _request(client, "GET", f"/api/operations/{_key(operation_id, step)}")
+
+
+def _processing(args, prior):
+    size = args.batch_size
+    if size is None and prior["found"]:
+        result = prior["result"]
+        project = result.get("project", {})
+        size = result.get("requested_batch_size")
+        if project.get("processing", {}).get("mode") == "batch":
+            size = project["processing"]["batch_size"]
+    return {"processing": {"mode": "batch", "batch_size": size}} if size is not None else {}
 
 
 def _select_existing(client, args, policy_id):
@@ -354,7 +369,8 @@ def _start(client, args):
         _guard_active_source_jobs(client, args.project_id, source_id)
     result = _request(client, "POST", f"/api/projects/{_id(args.project_id)}/process",
                       operation_id=_key(args.operation_id, "process"),
-                      json={"source_edition_id": source_id, "edition_ids": edition_ids, "max_parallel_segments": _parallel(args, job)})
+                      json={"source_edition_id": source_id, "edition_ids": edition_ids,
+                            "max_parallel_segments": _parallel(args, job), **_processing(args, prior)})
     job_id = result["job_id"]
     job = _request(client, "GET", f"/api/jobs/{_id(job_id)}")["job"]
     _cancel_superseded_jobs(client, args.project_id, job, source_id, source["active_text_version_id"], edition_ids)
