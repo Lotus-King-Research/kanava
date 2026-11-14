@@ -248,6 +248,8 @@ class Cli:
                 preflight: dict | None = None) -> Result:
         if isinstance(profile, GeminiReviewProfile):
             from .gemini_review import GeminiReview
+            from .review_prompt import compact_review_prompt
+            prompt = compact_review_prompt(self.w, prompt)
             # Use the host's shared AI capacity limit for both transports.
             with self.execution_slot(cancel):
                 return GeminiReview(self.w).execute(request_id, prompt, output_model, profile, cancel)
