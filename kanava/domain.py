@@ -26,10 +26,6 @@ TARGET_TOKENIZER = {"schema_version": 1, "profile_id": "unicode-script-1", "impl
                     "algorithm": "CJK graphemes; other Unicode words with internal apostrophe/hyphen; whitespace; graphemes",
                     "languages": "Explicit language binding per instance; Unicode script rules, no English stemming",
                     "regex_version": __import__('regex').__version__}
-KVP_PROFILE = {"schema_version": 1, "profile_id": "kvp-bophono-0c7872d",
-               "engine": "Esukhia/bophono", "commit": "0c7872d1f467f4306f4a9ee3416f2d0e85ad8e06",
-               "schema": "KVP", "unknownSyllableMarker": True,
-               "guide_differences": "Maintained engine retains selected ü/é; user exceptions are separate revisions."}
 
 
 class Workspace:
@@ -40,8 +36,9 @@ class Workspace:
             self.validator_ref = repository.artifact(db, VALIDATOR)
             self.segmentation_ref = repository.artifact(db, SEGMENTATION)
             self.source_tokenizer_ref = repository.artifact(db, SOURCE_TOKENIZER)
-            from .phonetics import retain_profile
-            self.kvp_ref = retain_profile(repository, db)
+            from .phonetics import retain_profiles
+            self.kvp_ref, self.phonetic_ref = retain_profiles(repository, db)
+            self.phonetic_profiles = {self.kvp_ref, self.phonetic_ref}
 
     def execution_profile_matches(self, db, requested_ref: str, actual_ref: str) -> bool:
         if requested_ref == actual_ref:

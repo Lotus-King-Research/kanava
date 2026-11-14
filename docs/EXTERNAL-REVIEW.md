@@ -44,13 +44,13 @@ For each segment, take `current_binding` from the status row and save a context 
 
 ```sh
 kanava agent review-context RUN_ID SEGMENT_ID --input context.json
-kanava agent review-page CONTEXT_ID --input source-page.json
+kanava agent review-collect CONTEXT_ID source --operation-id collect-source --output source.json
 kanava agent review-reading CONTEXT_ID --input reading.json
-kanava agent review-page CONTEXT_ID --input reveal-page.json
+kanava agent review-collect CONTEXT_ID reveal --operation-id collect-reveal --output reveal.json
 kanava agent review-submit RUN_ID SEGMENT_ID --input decision.json
 ```
 
-Page JSON is `{"operation_id":"UNIQUE_PAGE_ID","stage":"source","offset":0,"limit":20}`. Retrieve **every** source page. Each reply gives `next_offset`; create the next request with that offset and a new stable page-operation ID. Pages are bounded to 50 parts and 128 KiB. Oversized JSON evidence is split into ordered `content_fragment` parts; concatenate all parts for the same reference and decode JSON. No part may be discarded because its `reference_id` appeared on another page.
+The collector follows all pages, reassembles fragments, checks content hashes, and writes one evidence file. Reuse the operation ID to resume the same collection. Read the collected evidence before recording a reading or decision. For individual calls with `review-page`, page JSON is `{"operation_id":"UNIQUE_PAGE_ID","stage":"source","offset":0,"limit":20}`. Retrieve **every** source page. Each reply gives `next_offset`; create the next request with that offset and a new stable page-operation ID. Pages are bounded to 50 parts and 128 KiB. Oversized JSON evidence is split into ordered `content_fragment` parts; concatenate all parts for the same reference and decode JSON. No part may be discarded because its `reference_id` appeared on another page.
 
 Reading JSON contains `operation_id`, `initial_analysis` and truthful `prior_exposure`: `none_declared`, `current_translation`, `prior_conclusions` or `both`. The initial analysis is immutable. Source-stage delivery supplies fixed Tibetan, governing terminology, source readings and image metadata. It does not establish blindness; earlier exposure through another surface must be declared. A reading can only be retained after all source pages were delivered.
 

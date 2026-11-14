@@ -5,7 +5,9 @@ import argparse
 import hashlib
 import json
 import math
+import os
 import re
+import tempfile
 import time
 from pathlib import Path
 from urllib.parse import quote
@@ -14,7 +16,7 @@ import httpx
 from pydantic import ValidationError
 
 from . import agent_connections, agent_review
-from .contracts import DraftSave
+from .contracts import DraftSave, PublicationRequest
 
 
 class AgentError(Exception):
@@ -66,9 +68,15 @@ def _parser():
             command.add_argument('--operation-id', required=True)
     translate = commands.add_parser("translate", help="Import Tibetan, install policy, and start native processing.")
     translate.add_argument("--url", required=True)
-    translate.add_argument("--policy", type=Path, required=True)
-    translate.add_argument("--operation-id", required=True)
-    translate.add_argument("--parallel", type=int, choices=range(1, 17), help="Concurrent passages (default: 4; retries retain the recorded value).")
+    prepare = commands.add_parser("prepare", help="Import Tibetan and install policy with processing paused.")
+    source = prepare.add_mutually_exclusive_group(required=True)
+    source.add_argument("--url")
+    source.add_argument("--text", type=Path, help="UTF-8 Tibetan source file.")
+    for command in (translate, prepare):
+        command.add_argument("--policy", type=Path, required=True)
+        command.add_argument("--operation-id", required=True)
+        command.add_argument("--parallel", type=int, choices=range(1, 17),
+                             help="Concurrent passages (default: 4; retries retain the recorded value).")
     start = commands.add_parser("start", help="Translate the selected source of an existing project.")
     start.add_argument("project_id")
     start.add_argument("--policy", type=Path, required=True)
@@ -79,6 +87,7 @@ def _parser():
     control = commands.add_parser("control", help="Control an existing processing job.")
     control.add_argument("job_id")
     control.add_argument("action", choices=("pause", "cancel", "resume", "retry"))
+    control.add_argument("--expected-state", help="Apply only if the job still has this state.")
     wait = commands.add_parser("wait", help="Wait a bounded time for a project to be ready for human review.")
     wait.add_argument("project_id")
     wait.add_argument("--timeout", type=_timeout, default=60)
@@ -99,7 +108,18 @@ def _parser():
     commit.add_argument("--expected-sequence", type=int, required=True, help="Exact draft sequence inspected by the caller.")
     commit.add_argument("--expected-parent-revision", type=int, required=True, help="Exact accepted revision inspected by the caller (0 if absent).")
     commit.add_argument("--reason", default="Agent correction")
-    for command in (translate, start, status, control, wait, passage, alignments, proposals, alignment, commit, save_draft):
+    phonetics = commands.add_parser("phonetics-generate", help="Generate or compare deterministic LKT phonetics for a passage.")
+    phonetics.add_argument("source_id")
+    phonetics.add_argument("segment_id", type=int)
+    export = commands.add_parser("export", help="Render and download a publication through the native task queue.")
+    export.add_argument("project_id")
+    export.add_argument("--input", type=Path, required=True, help="Native PublicationRequest JSON.")
+    export.add_argument("--format", choices=("html", "text", "markdown", "docx", "pdf"), required=True)
+    export.add_argument("--operation-id", required=True)
+    export.add_argument("--output", type=Path, required=True)
+    export.add_argument("--timeout", type=_timeout, default=120)
+    for command in (translate, prepare, start, status, control, wait, passage, alignments, proposals, alignment,
+                    commit, save_draft, phonetics, export):
         command.add_argument("--base-url", default=argparse.SUPPRESS)
     return parser
 
@@ -125,7 +145,7 @@ def _redact(value, token):
     return value
 
 
-def _request(client, method, path, *, operation_id=None, timeout=None, **kwargs):
+def _request(client, method, path, *, operation_id=None, timeout=None, raw=False, **kwargs):
     headers = {"X-Kanava-Client": "agent-cli"}
     if operation_id:
         headers["X-Operation-Id"] = operation_id
@@ -138,6 +158,8 @@ def _request(client, method, path, *, operation_id=None, timeout=None, **kwargs)
     if response.status_code == 401:
         raise AgentError("AUTHENTICATION_REQUIRED", "Kanava requires a valid credential. The selected grant may be revoked, expired or disabled; check connection-status or reconfigure it explicitly.",
                          http_status=401)
+    if raw and response.is_success:
+        return response
     authorization = client.headers.get("Authorization", "")
     token = authorization.removeprefix("Bearer ") if authorization.startswith("Bearer ") else ""
     try:
@@ -205,12 +227,13 @@ def _parallel(args, job=None):
     return payload.get("max_parallel_segments", 1)
 
 
-def _translate(client, args):
+def _prepare(client, args):
     original, policy = _load_policy(args)
     prior = _receipt(client, args.operation_id, "import")
-    previous_job = _request(client, "GET", f"/api/jobs/{_id(prior['result']['job_id'])}")["job"] if prior["found"] else None
+    previous_job = _request(client, "GET", f"/api/jobs/{_id(prior['result']['job_id'])}/summary")["job"] if prior["found"] else None
+    source = {"url": args.url} if args.url is not None else {"text": args.text.read_bytes().decode("utf-8")}
     project = _request(client, "POST", "/api/projects", operation_id=_key(args.operation_id, "import"),
-                       json={"url": args.url, "auto_process": False, "max_parallel_segments": _parallel(args, previous_job)})
+                       json={**source, "auto_process": False, "max_parallel_segments": _parallel(args, previous_job)})
     project_id, job_id = project["project"]["project_id"], project["job_id"]
     installed = _install_policy(client, args, project_id, original, policy)
     policy_id = installed["policy_id"]
@@ -220,16 +243,17 @@ def _translate(client, args):
     _request(client, "PUT", f"/api/projects/{_id(project_id)}/shared-policies",
              operation_id=_key(args.operation_id, "shared-policies"),
              json={"collection_ids": [], "expected_version": 0})
-    job = _request(client, "GET", f"/api/jobs/{_id(job_id)}")["job"]
-    if job["state"] in {"paused", "interrupted"}:
+    job_path = f"/api/jobs/{_id(job_id)}"
+    job = _request(client, "GET", job_path + "/summary")["job"]
+    if args.command == "translate" and job["state"] in {"paused", "interrupted"}:
         try:
-            job = _request(client, "POST", f"/api/jobs/{_id(job_id)}/control",
+            job = _request(client, "POST", job_path + "/control",
                            json={"action": "resume", "expected_state": job["state"]})
         except AgentError as exc:
             # Concurrent retries can both read paused; the later one must not restart active/completed work.
             if exc.payload.get("http_status") != 409:
                 raise
-            job = _request(client, "GET", f"/api/jobs/{_id(job_id)}")["job"]
+            job = _request(client, "GET", job_path + "/summary")["job"]
             if job["state"] not in {"queued", "running", "completed"}:
                 raise
     return {"project_id": project_id, "source_edition_id": project["source_edition"]["source_edition_id"],
@@ -391,7 +415,58 @@ def _wait(client, args):
             "message": "The project is not ready for review within the requested wait."}}
 
 
+def _export(client, args):
+    request = PublicationRequest.model_validate_json(args.input.read_bytes())
+    project_path = f"/api/projects/{_id(args.project_id)}"
+    document = _request(client, "POST", project_path + "/publication-documents",
+                        operation_id=_key(args.operation_id, "document"), json=request.model_dump(mode="json"))
+    task = _request(client, "POST", project_path + "/publication-tasks",
+                    json={"operation_id": _key(args.operation_id, "render"),
+                          "render": {"document_id": document["document_id"], "formats": [args.format]}})
+    deadline = time.monotonic() + args.timeout
+    while task["state"] in {"queued", "running"}:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return {"timed_out": True, "task_id": task["task_id"], "state": task["state"]}
+        time.sleep(min(1, remaining))
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            continue
+        try:
+            task = _request(client, "GET", f"/api/publication-tasks/{_id(task['task_id'])}",
+                            timeout=min(30, remaining))
+        except httpx.TimeoutException:
+            if time.monotonic() < deadline:
+                raise
+    if task["state"] != "completed":
+        raise AgentError("PUBLICATION_TASK_INCOMPLETE", "Publication rendering did not complete.",
+                         task_id=task["task_id"], state=task["state"], error=task.get("error"))
+    publication_id = task["publication_id"]
+    response = _request(client, "GET", f"/api/publications/{_id(publication_id)}/outputs/{args.format}", raw=True)
+    expected = response.headers.get("ETag")
+    content = response.content
+    checksum = hashlib.sha256(content).hexdigest()
+    if not content or expected != f'"{checksum}"':
+        raise AgentError("HASH_MISMATCH", "The downloaded publication differs from its retained output.")
+    _write_output(args.output, content)
+    return {"publication_id": publication_id, "task_id": task["task_id"],
+            "output": str(args.output), "sha256": checksum}
+
+
+def _write_output(path, content):
+    with tempfile.NamedTemporaryFile(dir=path.parent) as temporary:
+        temporary.write(content)
+        temporary.flush()
+        try:
+            os.link(temporary.name, path)
+        except FileExistsError:
+            if path.read_bytes() != content:
+                raise AgentError("OUTPUT_EXISTS", "Choose a different output path. The existing file differs.") from None
+
+
 def _execute(client, args):
+    if args.command == agent_review.EVIDENCE_COMMAND:
+        return agent_review.collect(client, args, _request, AgentError, _key, _write_output)
     if args.command in agent_review.COMMANDS:
         return agent_review.execute(client, args, _request, AgentError)
     if args.command == "api-get":
@@ -409,14 +484,21 @@ def _execute(client, args):
         if action == 'import':
             body = {'operation_id': args.operation_id, 'package': body}
         return _request(client, 'POST', '/api/completed-packages/' + action, json=body, timeout=120)
-    if args.command == "translate":
-        return _translate(client, args)
+    if args.command in {"prepare", "translate"}:
+        return _prepare(client, args)
     if args.command == "start":
         return _start(client, args)
     if args.command == "status":
         return _status(client, args.project_id)
     if args.command == "control":
-        return _request(client, "POST", f"/api/jobs/{_id(args.job_id)}/control", json={"action": args.action})
+        body = {"action": args.action}
+        if args.expected_state is not None:
+            body["expected_state"] = args.expected_state
+        return _request(client, "POST", f"/api/jobs/{_id(args.job_id)}/control", json=body)
+    if args.command == "phonetics-generate":
+        return _request(client, "POST", f"/api/source-editions/{_id(args.source_id)}/phonetics/{args.segment_id}/generate")
+    if args.command == "export":
+        return _export(client, args)
     if args.command == "passage":
         return _passage(client, args)
     if args.command == "alignments":

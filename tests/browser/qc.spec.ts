@@ -9,7 +9,7 @@ async function phonetics(page: Page) {
   await page.goto('/'); await chooseProject(page, new RegExp(p.project.title));
   await page.getByRole('button', {name: 'Inspect passage 1', exact: true}).click();
   await page.locator('.segment-row[data-segment="1"]').hover();await page.locator('.segment-row[data-segment="1"]').getByRole('button', {name: 'Alignment', exact: true}).click();
-  await page.getByRole('button', {name: 'Edit KVP phonetics', exact: true}).click();
+  await page.getByRole('button', {name: 'Edit phonetics', exact: true}).click();
   const text = page.getByRole('textbox', {name: 'Phonetic text', exact: true});
   await expect(text).toBeVisible(); return {p, path, text};
 }
@@ -34,7 +34,7 @@ test('QC typing while phonetic acceptance responds is retained as a new draft', 
   expect(current.revision.output_text).toBe('First accepted rendering.');
   await page.reload(); await page.getByRole('button', {name: 'Inspect passage 1', exact: true}).click();
   await page.locator('.segment-row[data-segment="1"]').hover();await page.locator('.segment-row[data-segment="1"]').getByRole('button', {name: 'Alignment', exact: true}).click();
-  await page.getByRole('button', {name: 'Edit KVP phonetics', exact: true}).click();
+  await page.getByRole('button', {name: 'Edit phonetics', exact: true}).click();
   await expect(text).toHaveText('Later typing must survive.');
 });
 
@@ -44,7 +44,7 @@ test('QC accepting an engine candidate refreshes a clean phonetic session', asyn
   await text.fill('Human corrected text.');
   await page.getByRole('textbox', {name: 'Reason for phonetic correction', exact: true}).fill('QC correction');
   await saved(page); await page.getByRole('button', {name: 'Accept phonetic correction', exact: true}).click();
-  await expect(page.locator('.inspector-body')).toContainText('KVP revision 2');
+  await expect(page.locator('.inspector-body')).toContainText('Phonetic revision 2');
   await page.getByRole('button', {name: 'Compare phonetic candidate', exact: true}).first().click();
   await page.getByRole('button', {name: 'Accept reviewed phonetic candidate', exact: true}).click();
   await expect.poll(async () => (await (await page.request.get(path)).json()).revision.revision).toBe(3);
@@ -98,7 +98,7 @@ for (const reload of [false, true]) test(`QC lost phonetic acceptance acknowledg
   if (reload) {
     await page.reload(); await page.getByRole('button', {name: 'Inspect passage 1', exact: true}).click();
     await page.locator('.segment-row[data-segment="1"]').hover();await page.locator('.segment-row[data-segment="1"]').getByRole('button', {name: 'Alignment', exact: true}).click();
-    await page.getByRole('button', {name: 'Edit KVP phonetics', exact: true}).click();
+    await page.getByRole('button', {name: 'Edit phonetics', exact: true}).click();
   } else await page.getByRole('button', {name: 'Retry phonetic draft save', exact: true}).click();
   await saved(page);
   // Reload also flushes beforeunload; that aborted request must replay the same identity.
@@ -267,7 +267,7 @@ test('QC replay after a pre-commit connection loss displays the newly accepted p
   await page.reload(); allow = true;
   await page.getByRole('button', {name: 'Inspect passage 1', exact: true}).click();
   await page.locator('.segment-row[data-segment="1"]').hover();await page.locator('.segment-row[data-segment="1"]').getByRole('button', {name: 'Alignment', exact: true}).click();
-  await page.getByRole('button', {name: 'Edit KVP phonetics', exact: true}).click();
-  await expect(page.locator('.phonetic-workbench')).toContainText('KVP revision 2');
+  await page.getByRole('button', {name: 'Edit phonetics', exact: true}).click();
+  await expect(page.locator('.phonetic-workbench')).toContainText('Phonetic revision 2');
   expect((await (await page.request.get(path)).json()).revision.revision).toBe(2);
 });

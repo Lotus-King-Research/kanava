@@ -19,7 +19,7 @@ source_implicit requires nonempty source_token_ids and empty target_token_ids: s
 target_grammar requires empty source_token_ids and nonempty target_token_ids: target-language grammatical material without a source token.
 Both one-sided kinds require a specific nonempty reason; never reverse their directions.
 Punctuation-only groups use punctuation. Whitespace belongs to neither side. Many-to-many lexical relationships are allowed.
-For transliteration use an explicit name/mantra/unknown/untranslatable tag and the supplied KVP profile reference.
+For transliteration use an explicit name/mantra/unknown/untranslatable tag and the supplied phonetic profile reference.
 Explain unresolved meaning or questionable relationships in uncertainty; structural coverage is not proof of fidelity.
 Never accept a proposal, mark Ready, edit text, or use tools.'''
 
@@ -151,7 +151,7 @@ class Realignment:
                 'source_tokens': self.r.document(db, item['source_snapshot_ref']),
                 'target_tokens': [t.model_dump() for t in target_tokens(text, edition.target_language, self.w.character(db))],
                 'target_text': text, 'previous_alignment': saved.get('alignment'),
-                'policy': self.r.document(db, item['policy_ref']), 'kvp_profile_ref': self.w.kvp_ref,
+                'policy': self.r.document(db, item['policy_ref']), 'phonetic_profile_ref': self.w.phonetic_ref,
                 'target_profile_ref': self.w.target_profile(db, edition.target_language), 'character_profile_ref': self.w.character_ref}
             request = ModelRequest(request_id=request_id, operation='alignment', project_id=item['project_id'],
                 text_version_id=item['text_version_id'], segment_id=item['segment_id'], context_ref=self.r.artifact(db, context),
@@ -182,7 +182,7 @@ class Realignment:
                 fail('RESPONSE_ENVELOPE_INVALID', 'The mapping belongs to a different text or word grouping.')
             from .contracts import Token
             diagnostics = validate_alignment([Token.model_validate(t) for t in context['source_tokens']['tokens']],
-                [Token.model_validate(t) for t in context['target_tokens']], response.alignment, {context['kvp_profile_ref']})
+                [Token.model_validate(t) for t in context['target_tokens']], response.alignment, {context.get('phonetic_profile_ref', context.get('kvp_profile_ref'))})
             result = {'schema_version': 1, 'request_id': request_id, 'context_ref': request.context_ref,
                 'execution_ref': self.r.reference(db, execution.attempt_id), 'response': response.model_dump(),
                 'diagnostics': [d.model_dump() for d in diagnostics], 'created_at': now()}

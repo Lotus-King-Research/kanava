@@ -7,6 +7,7 @@ from collections import Counter
 from .contracts import Project, SourceEdition, TranslationEdition, ValidationRecord
 from .errors import KanavaError
 from .integrity import digest, json_bytes, validate_manifest
+from .phonetics import input_fingerprint
 
 _JOB_KINDS = {'pipeline', 'review', 'alignment', 'research', 'annotation'}
 
@@ -54,9 +55,10 @@ def status(services, project_id: str) -> dict:
         for segment in segments:
             snapshot = w.latest_source_snapshot(db, version_id, segment.segment_id)
             current = services.phonetics.current(db, version_id, segment.segment_id)
-            fingerprint = digest(json_bytes({'snapshot_ref': r.reference(db, snapshot.token_snapshot_id),
-                'profile_ref': w.kvp_ref, 'exceptions_ref': exceptions_ref})) if snapshot else None
-            if current and current.input_fingerprint == fingerprint and current.source_sha256 == segment.source_sha256:
+            fingerprint = input_fingerprint(r.reference(db, snapshot.token_snapshot_id), current.profile_ref,
+                                            exceptions_ref) if snapshot and current else None
+            if (current and current.profile_ref in w.phonetic_profiles and current.input_fingerprint == fingerprint
+                    and current.source_sha256 == segment.source_sha256):
                 phonetics += 1
                 unresolved += len(current.unresolved_token_ids)
             else:

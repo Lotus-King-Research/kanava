@@ -1,4 +1,4 @@
-"""Portable KVP drafts, explicit engine-candidate adoption and exception editing."""
+"""Portable phonetic drafts, explicit engine-candidate adoption and exception editing."""
 from __future__ import annotations
 
 from .contracts import PhoneticRevision, PhoneticUnit, SourceEdition

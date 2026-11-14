@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
-
 from urllib.parse import urlsplit
 
 from .contracts import (
@@ -87,7 +86,7 @@ class Editor:
             validate_tokens(segment.source_text, source.tokens, self.w.character(db, source.character_profile_ref))
             tokens = target_tokens(text, edition.target_language, self.w.character(db))
             try:
-                diagnostics = validate_alignment(source.tokens, tokens, request.alignment, {self.w.kvp_ref})
+                diagnostics = validate_alignment(source.tokens, tokens, request.alignment, self.w.phonetic_profiles)
                 valid = True
             except KanavaError as exc:
                 diagnostics = exc.diagnostics or [Diagnostic(code=exc.code, path="alignment", message=str(exc))]
@@ -258,7 +257,7 @@ class Editor:
         source = self.w.load_snapshot(db, draft.source_token_snapshot_id, edition.text_version_id, segment_id, "source")
         validate_tokens(segment.source_text, source.tokens, self.w.character(db, source.character_profile_ref))
         tokens = target_tokens(draft.text, edition.target_language, self.w.character(db))
-        notices = validate_alignment(source.tokens, tokens, draft.alignment, {self.w.kvp_ref})
+        notices = validate_alignment(source.tokens, tokens, draft.alignment, self.w.phonetic_profiles)
         _, manifest_ref = self.w.manifest(db, edition.text_version_id)
         candidate = {"schema_version": 1, "draft": draft.model_dump(), "operation": request.model_dump()}
         candidate_ref = self.r.artifact(db, candidate)
@@ -608,7 +607,7 @@ class Editor:
                     "source_token_preference_version": preference_version,
                     "preferred_source_snapshot_id": preferred.token_snapshot_id if preferred else None,
                     "preferred_source_tokens": preferred.model_dump() if preferred and (not source or preferred.token_snapshot_id != source.token_snapshot_id) else None,
-                    "transliteration_profile_ref": self.w.kvp_ref,
+                    "transliteration_profile_ref": self.w.phonetic_ref,
                     "head": head, "draft": draft, "source_tokens": source.model_dump() if source else None,
                     "target_tokens": [t.model_dump() for t in target_tokens(target_text, edition.target_language, self.w.character(db))],
                     "policy": policy, "ready": ready and not ready_outdated, "needs_policy_review": ready_outdated,

@@ -59,7 +59,7 @@ import type {Alignment, CorpusEntry, Draft, Edition, MemoryEntry, Pair, Phonetic
 
 /** The passage inspector shows only the selected passage, in four tabs. */
 type InspectorTab = 'review' | 'words' | 'notes' | 'history';
-/** The part of Words a command opened: the AI commands, the alignment editor or KVP phonetics. */
+/** The part of Words a command opened: the AI commands, the alignment editor or Phonetics. */
 type WordsFocus = '' | 'research' | 'alignment' | 'phonetics';
 const inspectorTabs: [InspectorTab, string][] = [['review', 'Review'], ['words', 'Words'], ['notes', 'Notes'], ['history', 'History']];
 /** An edition in the bar: the two default editions need only their first word beside the title, Readable · en and Word · en. */
@@ -1325,7 +1325,7 @@ class Workbench {
       addTerm: (tibetan, english) => this.addTerm(tibetan, english), catalogue: () => this.dictionariesDialog(), open: entry => this.openOrigin(entry)});
     this.answersKey = selection ? `${selection.side}:${selection.start}:${selection.end}:${selection.text}` : ''; return answers;
   }
-  /** Words answers the selection first; the AI commands, the alignment editor and KVP phonetics follow. */
+  /** Words answers the selection first; the AI commands, the alignment editor and Phonetics follow. */
   private wordsTab() {
     const state = this.activeState!, answers = this.words(state); this.answers = answers;
     const groups = state.draft ? state.draft.alignment ?? [] : state.head?.alignment ?? [];
@@ -1346,10 +1346,10 @@ class Workbench {
   }
   private phoneticsSection() {
     const edition = this.edition!, segment = this.active!, section = el('section', 'pane-section words-phonetics'), heading = el('div', 'pane-section-header'), root = el('div', 'phonetic-workbench');
-    heading.append(el('h3', 'pane-section-label', 'KVP phonetics')); section.append(heading, root); section.setAttribute('aria-label', 'KVP phonetics');
+    heading.append(el('h3', 'pane-section-label', 'Phonetics')); section.append(heading, root); section.setAttribute('aria-label', 'Phonetics');
     const mount = async () => {edit.hidden = true; root.replaceChildren(); await phoneticEditor(root, this.appearance.libraryId, edition.source_edition_id, edition.text_version_id, segment, async () => {
       if (this.edition?.translation_edition_id !== edition.translation_edition_id || this.active !== segment) return; await this.viewport?.refresh();});};
-    const edit = button('Edit KVP phonetics', async () => {this.wordsFocus = 'phonetics'; await mount();}, 'quiet'); heading.append(edit);
+    const edit = button('Edit phonetics', async () => {this.wordsFocus = 'phonetics'; await mount();}, 'quiet'); heading.append(edit);
     root.append(el('p', 'muted', 'Generated phonetics and saved corrections for this passage.'));
     if (this.wordsFocus === 'phonetics') void mount().catch(report);
     return section;

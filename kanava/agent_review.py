@@ -6,6 +6,10 @@ import json
 from pathlib import Path
 from urllib.parse import quote
 
+from .integrity import digest, json_bytes
+
+EVIDENCE_COMMAND = "review-collect"
+
 # command: method, API route, path arguments, short help
 COMMANDS = {
     "review-start": ("POST", "/api/projects/{project_id}/review-runs", ("project_id",),
@@ -49,6 +53,62 @@ def register(commands):
         elif name in {"review-status", "review-runs", "review-terminology"}:
             parser.add_argument("--offset", type=int, default=0)
             parser.add_argument("--limit", type=int, default=20 if name == "review-runs" else 50)
+    collect = commands.add_parser(EVIDENCE_COMMAND, help="Collect and verify all pages of one review evidence stage.")
+    collect.add_argument("--base-url", default=argparse.SUPPRESS)
+    collect.add_argument("context_id")
+    collect.add_argument("stage", choices=("source", "reveal"))
+    collect.add_argument("--operation-id", required=True)
+    collect.add_argument("--output", type=Path, required=True)
+
+
+def collect(client, args, request, error, key, write_output):
+    path = f"/api/review-contexts/{quote(args.context_id, safe='')}/pages"
+    offset, context_ref, total = 0, None, None
+    items, seen = [], set()
+    fragments, metadata = [], None
+    while offset is not None:
+        operation_id = key(args.operation_id, f"review:{args.context_id}:{args.stage}:{offset}")
+        page = request(client, "POST", path, operation_id=operation_id,
+                       json={"operation_id": operation_id, "stage": args.stage, "offset": offset, "limit": 50})
+        if context_ref is None:
+            context_ref, total = page["context_ref"], page["total"]
+        parts = page["items"]
+        end = offset + len(parts)
+        next_offset = end if end < total else None
+        if (page["context_id"] != args.context_id or page["stage"] != args.stage or page["offset"] != offset
+                or page["context_ref"] != context_ref or page["total"] != total or end > total
+                or page["next_offset"] != next_offset or (not parts and next_offset is not None)):
+            raise error("REVIEW_CONTEXT_INCOMPLETE", "Evidence pagination did not match the retained context.")
+        for item in parts:
+            fields = {name: value for name, value in item.items()
+                      if name not in {"content", "content_fragment", "part", "parts", "encoding"}}
+            reference_id = fields["reference_id"]
+            if item.get("encoding") == "json-fragment":
+                if not fragments:
+                    metadata = (fields, item["parts"])
+                if metadata != (fields, item["parts"]) or item["part"] != len(fragments) + 1:
+                    raise error("REVIEW_CONTEXT_INCOMPLETE", "Evidence fragments are missing or out of order.")
+                fragments.append(item["content_fragment"])
+                if len(fragments) < item["parts"]:
+                    continue
+                content = json.loads("".join(fragments))
+                fragments.clear()
+            elif not fragments and item["part"] == item["parts"] == 1:
+                content = item["content"]
+            else:
+                raise error("REVIEW_CONTEXT_INCOMPLETE", "Evidence fragments are missing or out of order.")
+            if reference_id in seen or digest(json_bytes(content)) != fields["record_ref"]:
+                raise error("HASH_MISMATCH", "Evidence does not match its unique retained reference.")
+            seen.add(reference_id)
+            items.append({**fields, "content": content})
+        offset = next_offset
+    if fragments:
+        raise error("REVIEW_CONTEXT_INCOMPLETE", "Evidence ended with an incomplete fragment.")
+    output = {"context_id": args.context_id, "context_ref": context_ref, "stage": args.stage,
+              "items": items, "supplied_not_consulted": True}
+    write_output(args.output, json_bytes(output) + b"\n")
+    return {"context_id": args.context_id, "context_ref": context_ref, "stage": args.stage,
+            "output": str(args.output), "items": len(items), "parts": total}
 
 
 def execute(client, args, request, error):

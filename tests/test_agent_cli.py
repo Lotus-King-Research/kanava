@@ -1,4 +1,5 @@
 import json
+from hashlib import sha256
 from pathlib import Path
 
 import httpx
@@ -8,6 +9,7 @@ from test_pipeline import FixtureCli
 
 from kanava import agent_cli
 from kanava.api import create_app
+from kanava.contracts import SegmentProposal
 from kanava.imports import pasted
 
 
@@ -28,6 +30,58 @@ def native_cli(tmp_path, monkeypatch):
 def translate(policy):
     return ["translate", "--url", "https://www.lotsawahouse.org/bo/example", "--policy", str(policy),
             "--operation-id", "demonstration"]
+
+
+def test_prepare_and_export_run_without_model(native_cli, capsys, tmp_path, monkeypatch):
+    services, policy = native_cli
+    source = tmp_path / "source.txt"
+    source.write_bytes("ཡུལ།\r\n".encode())
+    args = ["--no-profile", "prepare", "--text", str(source), "--policy", str(policy),
+            "--operation-id", "offline-book"]
+    monkeypatch.setattr(services.pipeline.cli, "preflight", lambda *_: pytest.fail("Unexpected model preflight"))
+    assert agent_cli.main(args) == 0
+    project = json.loads(capsys.readouterr().out)
+    assert project["job_state"] == "paused" and not services.pipeline.run_next()
+    assert agent_cli.main(args) == 0
+    assert json.loads(capsys.readouterr().out) == project
+    source_id, project_id = project["source_edition_id"], project["project_id"]
+    repo = services.workspace.repo
+    with repo.transaction() as db:
+        edition, _ = repo.entity(db, source_id, kind="source_edition")
+        version = services.workspace.version(db, edition["active_text_version_id"])
+        assert version.source_text.encode() == source.read_bytes()
+        provenance = repo.artifact(db, {"actor": "provided source boundaries"})
+    services.projects.segment(version.text_version_id, [SegmentProposal(text="ཡུལ།", type="prose", formatting="body",
+        list_item_id=None, boundary_uncertain=False, boundary_reason=None)], provenance)
+    services.projects.tokenize(version.text_version_id, 1, ["ཡུལ", "།"], provenance)
+    assert agent_cli.main(["--no-profile", "phonetics-generate", source_id, "1"]) == 0
+    assert json.loads(capsys.readouterr().out)["output_text"] == "yul."
+    assert agent_cli.main(["--no-profile", "status", project_id]) == 1  # The translation job is paused.
+    coverage = json.loads(capsys.readouterr().out)
+    assert coverage["manifest_ref"] and coverage["total_segments"] == 1
+    assert agent_cli.main(["--no-profile", "api-get", "/api/corpus?q=%E0%BD%A1%E0%BD%B4%E0%BD%A3"]) == 0
+    assert json.loads(capsys.readouterr().out)["matched"] == 1
+
+    request = tmp_path / "publication.json"
+    request.write_text(json.dumps({"source_edition_id": source_id, "layout": "source", "mode": "draft"}))
+    output = tmp_path / "publication.txt"
+    export = ["--no-profile", "export", project_id, "--input", str(request), "--format", "text",
+              "--operation-id", "offline-export", "--output", str(output)]
+    assert agent_cli.main([*export, "--timeout", "0"]) == 1
+    queued = json.loads(capsys.readouterr().out)
+    assert queued["timed_out"] and not output.exists()
+    assert services.publication_tasks.run_next()
+    assert agent_cli.main(export) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["task_id"] == queued["task_id"]
+    assert result["sha256"] == sha256(output.read_bytes()).hexdigest()
+    assert "ཡུལ།" in output.read_text()
+    assert agent_cli.main(export) == 0
+    assert json.loads(capsys.readouterr().out) == result
+    output.write_text("existing")
+    assert agent_cli.main(export) == 1
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "OUTPUT_EXISTS"
+    assert output.read_text() == "existing"
 
 
 def test_translate_installs_exact_policy_before_processing_and_retry_does_not_restart(native_cli, capsys):
