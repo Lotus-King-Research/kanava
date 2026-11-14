@@ -249,6 +249,20 @@ def test_control_and_custom_base_url_are_forwarded(monkeypatch, capsys):
     assert json.loads(capsys.readouterr().out)["state"] == "paused"
 
 
+def test_fix_passage_custom_base_url_and_exact_binding_are_forwarded(monkeypatch, capsys):
+    def handler(request):
+        assert str(request.url) == "http://localhost:9999/api/editions/edition1/segments/4/fix"
+        assert json.loads(request.content) == {"operation_id": "fix1", "review_event_id": "review1",
+                                               "expected_revision": 2, "expected_draft_sequence": 8}
+        return httpx.Response(200, json={"job_id": "job1", "state": "queued"})
+
+    mock_api(monkeypatch, handler)
+    assert agent_cli.main(["fix-passage", "edition1", "4", "--review-event-id", "review1",
+                           "--expected-revision", "2", "--expected-draft-sequence", "8",
+                           "--operation-id", "fix1", "--base-url", "http://localhost:9999"]) == 0
+    assert json.loads(capsys.readouterr().out)["state"] == "queued"
+
+
 @pytest.mark.parametrize("argv", [[], ["wait", "p", "--timeout", "nan"], ["wait", "p", "--timeout", "-1"]])
 def test_argument_errors_are_json(argv, capsys):
     assert agent_cli.main(argv) == 1

@@ -14,7 +14,7 @@ export function reviewPane(editionId: string, segmentId: number, initial: Segmen
   root.append(new ExternalReviewPane(editionId, segmentId, navigate).root);
   let signature = '', busy = false;
   const render = (state: SegmentState) => {
-    const next = JSON.stringify([state.head?.revision, state.head?.translation_issues, state.validation_findings, state.reviews, state.proposals, state.terminology_findings, state.fix]);
+    const next = JSON.stringify([state.head?.revision, state.draft?.sequence, state.head?.translation_issues, state.validation_findings, state.reviews, state.proposals, state.terminology_findings, state.fix]);
     if (next === signature || busy || content.contains(document.activeElement)) return;
     if (signature) changed?.(state); signature = next; content.replaceChildren();
     if (state.head) content.append(el('p', 'eyebrow', `Accepted revision ${state.head.revision}`));

@@ -51,7 +51,20 @@ test('Fix with AI queues one correction for the displayed accepted review', asyn
   const {eid} = await open(page);
   await review(page, eid);
   await page.getByRole('tab', {name: /^Review/}).click();
-  await page.getByRole('button', {name: 'Fix with AI', exact: true}).click();
+  const fix = page.getByRole('button', {name: 'Fix with AI', exact: true});
+  await fix.focus();
+  // An undo in another client returns to the same accepted text but advances the draft sequence.
+  const path = `/api/editions/${eid}/segments/1`, before = await (await page.request.get(path)).json();
+  const save = await page.request.put(path + '/draft', {headers, data: {
+    action: 'undo', client_id: 'other-client', operation_id: 'same-content-undo-' + eid,
+    expected_sequence: before.draft?.sequence ?? 0, expected_parent_revision: before.head.revision,
+    text: before.head.target_text, source_token_snapshot_id: before.head.source_token_snapshot_id,
+    alignment: before.head.alignment, marks: before.marks,
+  }});
+  expect(save.ok()).toBe(true);
+  const queued = page.waitForRequest(request => request.url().endsWith(path + '/fix') && request.method() === 'POST');
+  await fix.press('Enter');
+  expect((await queued).postDataJSON().expected_draft_sequence).toBe((await save.json()).sequence);
   await expect(page.getByText('Correction queued', {exact: true})).toBeVisible();
   await expect(page.getByRole('button', {name: 'Fix with AI', exact: true})).toHaveCount(0);
   const state = await (await page.request.get(`/api/editions/${eid}/segments/1`)).json();

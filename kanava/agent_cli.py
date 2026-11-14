@@ -136,7 +136,7 @@ def _parser():
     export.add_argument("--output", type=Path, required=True)
     export.add_argument("--timeout", type=_timeout, default=120)
     for command in (translate, prepare, start, status, control, wait, passage, alignments, proposals, alignment,
-                    commit, save_draft, phonetics, export):
+                    commit, save_draft, fix, phonetics, export):
         command.add_argument("--base-url", default=argparse.SUPPRESS)
     return parser
 

@@ -1336,8 +1336,13 @@ class Workbench {
       if (session?.conflicted || this.edition?.translation_edition_id !== eid || !current.head || !current.fix?.review_event_id) {
         throw new Error('Open the current, accepted revision before requesting a fix.');
       }
-      await api(`/editions/${eid}/segments/${id}/fix`, 'POST', {operation_id: operation(),
-        expected_revision: current.head.revision, expected_draft_sequence: current.draft?.sequence ?? 0,
+      const path = `/editions/${eid}/segments/${id}`, latest = await api<SegmentState>(path);
+      if (this.edition?.translation_edition_id !== eid || this.active !== id ||
+          latest.head?.revision !== current.head.revision || latest.fix?.review_event_id !== current.fix.review_event_id) {
+        throw new Error('The passage or review changed. Open the current review before requesting a fix.');
+      }
+      await api(path + '/fix', 'POST', {operation_id: operation(),
+        expected_revision: current.head.revision, expected_draft_sequence: latest.draft?.sequence ?? 0,
         review_event_id: current.fix.review_event_id});
       if (this.project) void this.pollProcessing().catch(report);
     }));
