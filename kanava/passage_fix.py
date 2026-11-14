@@ -1,0 +1,249 @@
+"""Bounded correction cycles on the native worker, pinned to an attributed review."""
+import json
+from difflib import SequenceMatcher
+
+from .contracts import Draft, PairRevision, PipelineRun, Project, ReviewResponse, TranslationResponse
+from .errors import fail
+from .integrity import digest, json_bytes
+from .storage import identity, now
+
+
+class PassageFixes:
+    def __init__(self, pipeline):
+        self.p = pipeline
+        self.s, self.w, self.r = pipeline.s, pipeline.w, pipeline.r
+
+    def _latest_job(self, db, edition_id, segment_id, *, active=False):
+        states = "AND state IN ('queued','running','paused','blocked','failed')" if active else ""
+        return db.execute(f"""SELECT id, state, error, payload, run_id FROM jobs
+            WHERE project_id=(SELECT project_id FROM entities WHERE id=?)
+            AND kind='passage_fix' AND json_extract(payload,'$.edition_ids[0]')=?
+            AND json_extract(payload,'$.segment_id')=? {states} ORDER BY rowid DESC LIMIT 1""",
+            (edition_id, edition_id, segment_id)).fetchone()
+
+    def _base(self, db, edition, segment_id, head, draft, current_policy):
+        if not head or edition.archived:
+            return None, None
+        current, _ = self.p._existing_review(db, PairRevision.model_validate(head), current_policy)
+        if not current or current['outcome'] != 'changes_requested':
+            return None, None
+        project, _ = self.r.entity(db, edition.project_id, Project, 'project')
+        source, _ = self.r.entity(db, edition.source_edition_id, kind='source_edition')
+        if project.archived or source.get('archived'):
+            return None, 'This text or Tibetan source is archived.'
+        if self.s.editor.ready_status_in(db, edition, self.w.segment(db, edition.text_version_id, segment_id), head)[0]:
+            return None, 'This passage has already been marked Ready.'
+        if draft and (draft['base_revision'] != head['revision'] or draft['text'] != head['target_text']
+                      or draft['alignment'] != head['alignment'] or not draft['alignment_valid']
+                      or draft['source_token_snapshot_id'] != head['source_token_snapshot_id']
+                      or draft['marks'] != self.s.editor._retained_marks(db, head)):
+            return None, 'Accept or discard the open draft before asking AI to fix this passage.'
+        return current, None
+
+    def status(self, db, edition, segment_id, head, draft, current_policy):
+        job = self._latest_job(db, edition.translation_edition_id, segment_id)
+        if job and head:
+            payload = json.loads(job['payload'])
+            if payload.get('latest_pair_id', payload['initial_pair_id']) != head['pair_revision_id']:
+                job = None
+        review, reason = self._base(db, edition, segment_id, head, draft, current_policy) if head else (None, None)
+        error, stage = None, None
+        if job:
+            if job['error']:
+                error = json.loads(job['error']).get('message')
+            run = db.execute('SELECT data FROM entities WHERE id=?', (job['run_id'],)).fetchone()
+            if run:
+                stage = json.loads(run[0])['current_stage']
+        return {'review_event_id': review['review_event_id'] if review else None,
+                'unavailable_reason': reason,
+                'job_id': job['id'] if job else None, 'state': job['state'] if job else None,
+                'stage': stage, 'error': error}
+
+    def _queue(self, db, pair, review, sequence, rounds, automatic):
+        active = self._latest_job(db, pair.translation_edition_id, pair.segment_id, active=True)
+        if active:
+            bound = json.loads(active['payload'])
+            if bound.get('latest_pair_id', bound['initial_pair_id']) == pair.pair_revision_id:
+                return {'job_id': active['id'], 'state': active['state']}
+            db.execute("UPDATE jobs SET state='cancelled',updated_at=? WHERE id=?", (now(), active['id']))
+            if db.execute('SELECT 1 FROM entities WHERE id=?', (active['run_id'],)).fetchone():
+                old, version = self.r.entity(db, active['run_id'], PipelineRun, 'pipeline_run')
+                old.state, old.current_stage, old.updated_at = 'cancelled', 'fix_stopped', now()
+                self.r.put_entity(db, old.pipeline_run_id, 'pipeline_run', old, version, old.project_id)
+            self.w.audit(db, active['id'], 'passage_fix.superseded', {'pair_revision_id': pair.pair_revision_id})
+        job_id = identity('fix_job_')
+        payload = {'source_edition_id': pair.source_edition_id, 'text_version_id': pair.text_version_id,
+                   'edition_ids': [pair.translation_edition_id], 'segment_id': pair.segment_id,
+                   'initial_pair_id': pair.pair_revision_id, 'review_event_id': review['review_event_id'],
+                   'draft_sequence': sequence, 'rounds': rounds, 'automatic': automatic}
+        db.execute('INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?,?,?)',
+                   (job_id, pair.project_id, identity('run_'), 'passage_fix', json_bytes(payload).decode(), 'queued', None, None, now(), now()))
+        self.w.audit(db, job_id, 'passage_fix.queued', payload)
+        return {'job_id': job_id, 'state': 'queued'}
+
+    def request(self, edition_id, segment_id, request):
+        payload = {'edition_id': edition_id, 'segment_id': segment_id, **request.model_dump()}
+        with self.r.transaction() as db:
+            if (previous := self.r.operation(db, request.operation_id, payload)) is not None:
+                return previous
+            edition = self.w.edition(db, edition_id)
+            head, draft = self.w.head(db, edition_id, segment_id), self.w.draft(db, edition_id, segment_id)
+            if (head['revision'] if head else 0, draft['sequence'] if draft else 0) != (request.expected_revision, request.expected_draft_sequence):
+                fail('FIX_SUPERSEDED', 'The passage changed. Open its current review to request a fix.', 409)
+            review, reason = self._base(db, edition, segment_id, head, draft, self.s.policies.effective(db, edition))
+            if not review or review['review_event_id'] != request.review_event_id:
+                fail('FIX_SUPERSEDED', reason or 'This finding is no longer from the current AI review.', 409)
+            result = self._queue(db, PairRevision.model_validate(head), review, request.expected_draft_sequence, 1, False)
+            self.r.finish_operation(db, request.operation_id, payload, result)
+        self.p.wake.set()
+        return result
+
+    def review_created(self, db, review):
+        if review['reviewer_kind'] != 'ai' or review['outcome'] != 'changes_requested' or review.get('reused_from_review_id'):
+            return
+        pair = self.r.load(db, review['pair_revision_id'], PairRevision, 'pair_revision')
+        project, _ = self.r.entity(db, pair.project_id, Project, 'project')
+        if not project.auto_fix or not project.auto_fix.enabled:
+            return
+        source, _ = self.r.entity(db, pair.source_edition_id, kind='source_edition')
+        if source['active_text_version_id'] != pair.text_version_id:
+            return
+        edition = self.w.edition(db, pair.translation_edition_id)
+        head, draft = self.w.head(db, edition.translation_edition_id, pair.segment_id), self.w.draft(db, edition.translation_edition_id, pair.segment_id)
+        if not head or head['pair_revision_id'] != pair.pair_revision_id:
+            return
+        current, _ = self._base(db, edition, pair.segment_id, head, draft, self.s.policies.effective(db, edition))
+        if current and current['review_event_id'] == review['review_event_id']:
+            self._queue(db, pair, review, draft['sequence'] if draft else 0, project.auto_fix.rounds, True)
+
+    def enabled(self, db, project):
+        # Start unresolved current passages, while preserving a previously exhausted cap.
+        for row in db.execute("""SELECT h.record_id FROM heads h
+                JOIN entities e ON e.id=h.edition_id
+                JOIN entities source ON source.id=json_extract(e.data,'$.source_edition_id')
+                WHERE e.project_id=? AND json_extract(e.data,'$.archived')=0
+                AND json_extract(source.data,'$.active_text_version_id')=json_extract(e.data,'$.text_version_id')
+                AND EXISTS(SELECT 1 FROM events WHERE entity_id=h.record_id AND kind='review.created')""",
+                (project.project_id,)).fetchall():
+            pair = self.r.load(db, row['record_id'], PairRevision, 'pair_revision')
+            edition = self.w.edition(db, pair.translation_edition_id)
+            head, draft = pair.model_dump(), self.w.draft(db, pair.translation_edition_id, pair.segment_id)
+            current, _ = self._base(db, edition, pair.segment_id, head, draft, self.s.policies.effective(db, edition))
+            if not current:
+                continue
+            last = self._latest_job(db, pair.translation_edition_id, pair.segment_id)
+            bound = json.loads(last['payload']) if last else {}
+            if (bound.get('automatic') and bound.get('latest_pair_id', bound.get('initial_pair_id')) == pair.pair_revision_id):
+                if last['state'] != 'completed':
+                    continue
+                run, _ = self.r.entity(db, last['run_id'], PipelineRun, 'pipeline_run')
+                if run.current_stage != 'fix_stopped':
+                    continue
+            self._queue(db, pair, current, draft['sequence'] if draft else 0, project.auto_fix.rounds, True)
+
+    def _check(self, db, run, pair, review, sequence, *, policy_ref=None, automatic=False):
+        self.p.guard(run.job_id)(db)
+        eid, sid = pair.translation_edition_id, pair.segment_id
+        edition = self.w.edition(db, eid)
+        if automatic:
+            project, _ = self.r.entity(db, pair.project_id, Project, 'project')
+            source, _ = self.r.entity(db, pair.source_edition_id, kind='source_edition')
+            if not project.auto_fix or not project.auto_fix.enabled:
+                fail('FIX_SUPERSEDED', 'Auto-fix was switched off before this correction was applied.', 409)
+            if source['active_text_version_id'] != pair.text_version_id:
+                fail('FIX_SUPERSEDED', 'A newer Tibetan source version replaced this one.', 409)
+        head, draft = self.w.head(db, eid, sid), self.w.draft(db, eid, sid)
+        policy = self.s.policies.effective(db, edition)
+        if not head or (head['pair_revision_id'], draft['sequence'] if draft else 0) != (pair.pair_revision_id, sequence):
+            fail('FIX_SUPERSEDED', 'This passage was edited while the correction was pending.', 409)
+        if review:
+            current, reason = self._base(db, edition, sid, head, draft, policy)
+            if not current or current['review_event_id'] != review['review_event_id']:
+                fail('FIX_SUPERSEDED', reason or 'The review or its instructions changed during correction.', 409)
+        if policy_ref and digest(json_bytes(policy)) != policy_ref:
+            fail('FIX_SUPERSEDED', 'The glossary or guidelines changed during correction.', 409)
+        return eid, sid, draft, head
+
+    def _apply(self, run, pair, review, sequence, value, execution, automatic):
+        with self.r.transaction() as db:
+            request = self.r.load(db, execution.request_id, kind='translation_request')
+            target = request['edition_targets'][0]
+            eid, sid, draft, head = self._check(db, run, pair, review, sequence, policy_ref=target['edition_policy_ref'], automatic=automatic)
+            result = self.s.translations.commit(execution.request_id, execution.attempt_id, value,
+                                                guard=self.p.guard(run.job_id), db=db, accept_repair=True)
+            if result['kind'] != 'accepted':
+                return result
+            revised = result['revisions'][0]
+            marks = self.s.editor._retained_marks(db, head)
+            # Carry only unambiguously unchanged marked spans. Never drop formatting on an automatic edit.
+            if marks:
+                blocks = SequenceMatcher(None, head['target_text'], revised['target_text'], autojunk=False).get_matching_blocks()
+                for mark in marks:
+                    match = next((b for b in blocks if b.a <= mark['start'] < mark['end'] <= b.a + b.size), None)
+                    if match is None:
+                        fail('FIX_FORMATTING', 'The correction overlaps marked text. Resolve it in the editor.', 409)
+                    mark['start'] += match.b - match.a
+                    mark['end'] += match.b - match.a
+                self.r.record(db, revised['pair_revision_id'] + '_marks', 'target_marks',
+                              {'schema_version': 1, 'pair_revision_id': revised['pair_revision_id'], 'marks': marks})
+            db.execute("UPDATE jobs SET payload=json_set(payload,'$.latest_pair_id',?) WHERE id=?",
+                       (revised['pair_revision_id'], run.job_id))
+            if draft:
+                validation = self.r.load(db, revised['validation_record_id'], kind='validation')
+                updated = Draft.model_validate({**draft, 'sequence': sequence + 1, 'base_revision': revised['revision'],
+                    'text': revised['target_text'], 'text_sha256': digest(revised['target_text']),
+                    'alignment': revised['alignment'], 'marks': marks, 'origin': 'agent',
+                    'diagnostics': validation['diagnostics'],
+                    'client_id': 'translation-agent', 'policy_snapshot_ref': target['edition_policy_ref'],
+                    'provenance_ref': self.r.reference(db, execution.attempt_id), 'updated_at': now()})
+                self.s.editor._write_draft(db, updated)
+            self.p._policy_check(db, PairRevision.model_validate(revised), self.w.segment(db, pair.text_version_id, sid),
+                                 self.r.document(db, target['edition_policy_ref']), target['edition_policy_ref'])
+            return result
+
+    def process(self, run, profile, preflight, payload):
+        with self.r.connection() as db:
+            pair = self.r.load(db, payload['initial_pair_id'], PairRevision, 'pair_revision')
+            review = self.r.load(db, payload['review_event_id'], kind='review')
+        sequence = payload['draft_sequence']
+        automatic = payload['automatic']
+        stage = 'fix_limit' if automatic else 'fix_changes_requested'
+        completed = 0
+        for index in range(1, payload['rounds'] + 1):
+            run = self.p._update(run, current_stage='fix_translation', current_segment=pair.segment_id,
+                                 total_segments=payload['rounds'], completed_segments=completed)
+            def prepare(run=run, pair=pair, review=review, sequence=sequence):
+                with self.r.connection() as db:
+                    self._check(db, run, pair, review, sequence, automatic=automatic)
+                repair = {'pair_revision_id': pair.pair_revision_id, 'review_event_id': review['review_event_id'],
+                          'findings': review['findings']}
+                return self.s.translations.prepare([pair.translation_edition_id], pair.segment_id, identity('request_'),
+                                                   profile, repair=repair)
+            result = self.p._step(run, f'translation:fix:{index}', prepare, TranslationResponse, profile, preflight,
+                                  lambda value, execution, run=run, pair=pair, review=review, sequence=sequence:
+                                  self._apply(run, pair, review, sequence, value, execution, automatic))
+            if result['kind'] == 'unchanged':
+                stage = 'fix_unchanged'
+                break
+            pair = PairRevision.model_validate(result['revisions'][0])
+            sequence += bool(sequence)
+            run = self.p._update(run, current_stage='fix_review')
+            with self.r.connection() as db:
+                notes = self.s.annotations.review_notes(db, pair)
+
+            def apply_review(value, execution, run=run, pair=pair, sequence=sequence):
+                def guard(db):
+                    self._check(db, run, pair, None, sequence, policy_ref=pair.policy_snapshot_ref)
+                    request = self.r.load(db, execution.request_id, kind='model_request')
+                    bound = self.r.document(db, request['context_ref']).get('editorial_notes', [])
+                    if bound != self.s.annotations.review_notes(db, pair):
+                        fail('FIX_SUPERSEDED', 'Editorial notes changed during the review.', 409)
+                return self.s.editor.review(pair.pair_revision_id, value, 'ai', self.p._execution_ref(execution),
+                    operation_id=execution.request_id, guard=guard, proposals=self.p.review_proposals(pair, value, execution))
+            review = self.p._step(run, f'review:fix:{index}', lambda run=run, pair=pair, sequence=sequence, notes=notes:
+                self.p._review_request(run, pair, sequence, pair.policy_snapshot_ref, notes), ReviewResponse, profile, preflight, apply_review)
+            completed = index
+            if review['outcome'] != 'changes_requested':
+                stage = 'fix_passed' if review['outcome'] == 'pass' else 'fix_uncertain'
+                break
+        self.p._update(run, state='completed', current_stage=stage, completed_segments=completed)

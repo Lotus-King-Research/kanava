@@ -1,0 +1,19 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "enabled": {
+      "default": false,
+      "title": "Enabled",
+      "type": "boolean"
+    },
+    "rounds": {
+      "default": 3,
+      "maximum": 5,
+      "minimum": 1,
+      "title": "Rounds",
+      "type": "integer"
+    }
+  },
+  "title": "AutoFixSettings",
+  "type": "object"
+}

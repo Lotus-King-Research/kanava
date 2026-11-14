@@ -22,7 +22,7 @@ const stages: Record<string, string> = {
   phonetics: 'Adding phonetics', policy_checks: 'Checking terms', ai_review: 'Reviewing',
 };
 /** Work that isn't a run over the whole text, by kind. */
-const kinds: Record<string, string> = {review: 'Reviewing', alignment: 'Aligning', research: 'Researching', annotation: 'Answering a note', pipeline: 'Translating'};
+const kinds: Record<string, string> = {review: 'Reviewing', alignment: 'Aligning', research: 'Researching', annotation: 'Answering a note', pipeline: 'Translating', passage_fix: 'Fixing passage'};
 /** Why work stopped, for the chip; the full message is in the popover. */
 const reasons: Record<string, string> = {
   RATE_LIMITED: 'rate limited', NETWORK_UNAVAILABLE: 'no network', AUTHENTICATION_REQUIRED: 'sign-in needed', MODEL_UNAVAILABLE: 'model unavailable',

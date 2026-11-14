@@ -29,6 +29,7 @@ from .contracts import (
 )
 from .errors import KanavaError, fail
 from .integrity import digest, json_bytes
+from .passage_fix import PassageFixes
 from .phonetics import Phonetics
 from .segmentation import IndexedSegmentationResponse, indexed_source, proposals_from_indices
 from .storage import identity, now
@@ -107,6 +108,7 @@ class Pipeline:
         self.r = self.w.repo
         self.cli = cli or Cli(self.w)
         self.phonetics = Phonetics(self.w)
+        self.fixes = PassageFixes(self)
         self.stopping = threading.Event()
         self.wake = threading.Event()
         self.thread = None
@@ -217,7 +219,7 @@ class Pipeline:
 
     def run_next(self):
         with self.r.transaction() as db:
-            row = db.execute("SELECT * FROM jobs WHERE state='queued' AND kind IN ('pipeline','research','alignment','review','annotation') AND (kind!='alignment' OR json_extract(payload,'$.available_at')<=?) ORDER BY CASE kind WHEN 'annotation' THEN 0 WHEN 'research' THEN 0 WHEN 'alignment' THEN 1 WHEN 'review' THEN 2 ELSE 3 END,created_at,id LIMIT 1", (now(),)).fetchone()
+            row = db.execute("SELECT * FROM jobs WHERE state='queued' AND kind IN ('pipeline','research','alignment','review','annotation','passage_fix') AND (kind!='alignment' OR json_extract(payload,'$.available_at')<=?) ORDER BY CASE kind WHEN 'annotation' THEN 0 WHEN 'research' THEN 0 WHEN 'alignment' THEN 1 WHEN 'review' THEN 2 WHEN 'passage_fix' THEN 2 ELSE 3 END,created_at,id LIMIT 1", (now(),)).fetchone()
             if not row:
                 return False
             payload = json.loads(row['payload'])
@@ -256,6 +258,8 @@ class Pipeline:
                 self.s.research.process(self, run, profile, preflight, payload)
             elif row['kind'] == 'alignment':
                 self.s.realignment.process(self, run, profile, preflight, payload)
+            elif row['kind'] == 'passage_fix':
+                self.fixes.process(run, profile, preflight, payload)
             elif row['kind'] == 'review':
                 self.process_review(run, profile, preflight, payload)
             else:
@@ -266,8 +270,11 @@ class Pipeline:
             if self.stopping.is_set():
                 return True
             try:
-                self._update(run, state='blocked' if exc.code in BLOCKING else 'failed',
-                             error=Diagnostic(code=exc.code, path='run', message=str(exc)))
+                diagnostic = Diagnostic(code=exc.code, path='run', message=str(exc))
+                if row['kind'] == 'passage_fix' and exc.code in {'FIX_SUPERSEDED', 'FIX_FORMATTING'}:
+                    self._update(run, state='completed', current_stage='fix_stopped', error=diagnostic)
+                else:
+                    self._update(run, state='blocked' if exc.code in BLOCKING else 'failed', error=diagnostic)
             except Interrupted:
                 pass
         except Exception as exc:
@@ -638,7 +645,7 @@ class Pipeline:
                 return self._process_segment(run, group[0], profile, preflight)
             return self._process_batch(run, group, profile, preflight)
 
-        interactive_sql = "SELECT 1 FROM jobs WHERE state='queued' AND (kind IN ('research','review','annotation') OR kind='alignment' AND json_extract(payload,'$.available_at')<=?) LIMIT 1"
+        interactive_sql = "SELECT 1 FROM jobs WHERE state='queued' AND (kind IN ('research','review','annotation','passage_fix') OR kind='alignment' AND json_extract(payload,'$.available_at')<=?) LIMIT 1"
         if width == 1:
             for offset, group in enumerate(groups):
                 if JobCancellation(self, run.job_id).is_set():

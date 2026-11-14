@@ -9,7 +9,7 @@ from .errors import KanavaError
 from .integrity import digest, json_bytes, validate_manifest
 from .phonetics import input_fingerprint
 
-_JOB_KINDS = {'pipeline', 'review', 'alignment', 'research', 'annotation'}
+_JOB_KINDS = {'pipeline', 'review', 'alignment', 'research', 'annotation', 'passage_fix'}
 
 
 def status(services, project_id: str) -> dict:
@@ -151,6 +151,8 @@ def status(services, project_id: str) -> dict:
             if (row['kind'] not in _JOB_KINDS or payload.get('source_edition_id') != source.source_edition_id
                     or payload.get('text_version_id') != version_id
                     or not edition_ids.intersection(payload.get('edition_ids', []))):
+                continue
+            if row['kind'] == 'passage_fix' and payload.get('latest_pair_id', payload['initial_pair_id']) not in current_head_ids:
                 continue
             if payload.get('pair_revision_id') and payload['pair_revision_id'] not in current_head_ids:
                 continue  # A review of a superseded revision does not block this edition.

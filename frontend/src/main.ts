@@ -7,7 +7,7 @@ import {ThreadPane} from './note_threads';
 import {TranslationVersionsPane} from './translation_versions';
 import {flushThreadInput,threadComposing} from './thread_composer';
 import {ManagementDialog, compareSource} from './management';
-import {processingControls} from './processing_controls';
+import {autoFixControls, processingControls} from './processing_controls';
 import {projectSearch, type ProjectMatch} from './project_search';
 import {phoneticEditor, flushPhonetics, pendingPhonetics, phoneticComposing} from './phonetic_editing';
 import {loadWorkspace, updateWorkspace, flushWorkspace, workspacePending, workspaceDialog} from './workspace_preferences';
@@ -672,10 +672,10 @@ class Workbench {
     text.addEventListener('paste', e => { e.preventDefault(); insertPlainText(text, e.clipboardData?.getData('text/plain') ?? ''); });
     const url = input('', 'https://www.lotsawahouse.org/bo/…'); url.type = 'url'; url.hidden = true; mode.onchange = () => { text.hidden = mode.value !== 'paste'; url.hidden = mode.value !== 'url'; };
     const metadata = el('div', 'form-columns'); metadata.append(field('Title', title), field('Author', author));
-    const processing = processingControls();
-    const submit = button('Create translation', async () => { submit.disabled = true; try { const result = await api<{project: Project}>('/projects', 'POST', {title: title.value, author: author.value, text: mode.value === 'paste' ? readText(text) : null, url: mode.value === 'url' ? url.value : null, target_language: 'en', processing: processing.value()}); modal.close(); await this.reloadLibrary(); await this.openProject(result.project.project_id); } finally { submit.disabled = false; } }, 'primary');
+    const processing = processingControls(), autoFix = autoFixControls();
+    const submit = button('Create translation', async () => { submit.disabled = true; try { const result = await api<{project: Project}>('/projects', 'POST', {title: title.value, author: author.value, text: mode.value === 'paste' ? readText(text) : null, url: mode.value === 'url' ? url.value : null, target_language: 'en', processing: processing.value(), auto_fix: autoFix.value()}); modal.close(); await this.reloadLibrary(); await this.openProject(result.project.project_id); } finally { submit.disabled = false; } }, 'primary');
     // The Tibetan is what a new translation starts from, so it takes focus rather than the title.
-    text.autofocus = true; modal.append(metadata, field('Source', mode), text, url, processing.container, submit);
+    text.autofocus = true; modal.append(metadata, field('Source', mode), text, url, processing.container, autoFix.container, submit);
   }
   private async openProject(id: string, link?: ProjectLink, recoverSurface = false) {
     await this.closeGlossaryTable(false);
@@ -1330,7 +1330,22 @@ class Workbench {
       // A review that arrives while the tab is open updates the counts and the footer.
       const current = this.activeState;
       if (this.active === id && current?.segment.segment_id === id && (fresh.head?.revision ?? 0) >= (current.head?.revision ?? 0) && (fresh.draft?.sequence ?? 0) >= (current.draft?.sequence ?? 0)) {this.activeState = fresh; this.syncInspector();}
-    }, async () => {if (this.edition?.translation_edition_id === eid) await this.viewport?.reveal(id, 'target', false);}));
+    }, async () => {if (this.edition?.translation_edition_id === eid) await this.viewport?.reveal(id, 'target', false);}, async current => {
+      const session = this.sessions.get(id);
+      if (session) await session.flush();
+      if (session?.conflicted || this.edition?.translation_edition_id !== eid || !current.head || !current.fix?.review_event_id) {
+        throw new Error('Open the current, accepted revision before requesting a fix.');
+      }
+      const path = `/editions/${eid}/segments/${id}`, latest = await api<SegmentState>(path);
+      if (this.edition?.translation_edition_id !== eid || this.active !== id ||
+          latest.head?.revision !== current.head.revision || latest.fix?.review_event_id !== current.fix.review_event_id) {
+        throw new Error('The passage or review changed. Open the current review before requesting a fix.');
+      }
+      await api(path + '/fix', 'POST', {operation_id: operation(),
+        expected_revision: current.head.revision, expected_draft_sequence: latest.draft?.sequence ?? 0,
+        review_event_id: current.fix.review_event_id});
+      if (this.project) void this.pollProcessing().catch(report);
+    }));
   }
   /** The selection in the active passage. A selection made before the passage's text changed has no counterpart. */
   private wordsSelection(state: SegmentState): WordsSelection | null {

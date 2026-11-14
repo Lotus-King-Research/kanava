@@ -8,16 +8,36 @@ export const openSuggestions = (state: SegmentState) => state.proposals.filter(p
 
 export function reviewPane(editionId: string, segmentId: number, initial: SegmentState,
   decide: (id: string, decision: 'accept' | 'decline') => Promise<void>, changed?: (state: SegmentState) => void,
-  navigate?: () => void | Promise<void>) {
+  navigate?: () => void | Promise<void>, fix?: (state: SegmentState) => Promise<void>) {
   const root = el('section', 'pane-section review-findings'), status = el('p', 'muted'), content = el('div'), heading = el('div', 'pane-section-header');
   heading.append(el('h3', 'pane-section-label', 'Review & suggestions')); root.append(heading, status, content);
   root.append(new ExternalReviewPane(editionId, segmentId, navigate).root);
   let signature = '', busy = false;
   const render = (state: SegmentState) => {
-    const next = JSON.stringify([state.head?.revision, state.head?.translation_issues, state.validation_findings, state.reviews, state.proposals, state.terminology_findings]);
+    const next = JSON.stringify([state.head?.revision, state.draft?.sequence, state.head?.translation_issues, state.validation_findings, state.reviews, state.proposals, state.terminology_findings, state.fix]);
     if (next === signature || busy || content.contains(document.activeElement)) return;
     if (signature) changed?.(state); signature = next; content.replaceChildren();
     if (state.head) content.append(el('p', 'eyebrow', `Accepted revision ${state.head.revision}`));
+    if (state.fix) {
+      const action = state.fix;
+      const active = ['queued', 'running', 'paused', 'blocked', 'failed'].includes(action.state ?? '');
+      const stages: Record<string, string> = {fix_passed: 'Correction passed AI review.', fix_uncertain: 'AI review is uncertain. Check the findings.',
+        fix_limit: 'Auto-fix reached its round limit. Check the remaining findings.',
+        fix_changes_requested: 'AI review still requests changes.',
+        fix_unchanged: 'The translation agent did not find a justified correction.'};
+      const labels: Record<string, string> = {queued: 'Correction queued', running: action.stage === 'fix_review' ? 'Reviewing the correction' : 'Applying the correction',
+        paused: 'Correction paused', blocked: 'Correction blocked', failed: 'Correction failed'};
+      const message = action.error || (active ? labels[action.state ?? ''] : stages[action.stage ?? ''] ?? action.unavailable_reason);
+      if (message) content.append(el('p', 'muted', message));
+      if (action.review_event_id && !active && fix) {
+        const control = button('Fix with AI', async () => {
+          control.disabled = true;
+          try { await fix(state); control.blur(); await refresh(); }
+          finally { control.disabled = false; }
+        }, 'quiet');
+        content.append(control);
+      }
+    }
     if (!state.reviews.length) content.append(el('p', 'muted', 'No review recorded for this revision yet.'));
     for(const issue of state.head?.translation_issues??[]){
       const item=el('article','translation-uncertainty');item.append(el('h4','','Translation uncertainty'),el('p','finding',issue.note));content.append(item);

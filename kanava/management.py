@@ -42,8 +42,14 @@ class Management:
                 setattr(project, name, getattr(request, name))
             if request.processing is not None:
                 project.processing = request.processing
+            enable_fixes = (request.auto_fix is not None and request.auto_fix.enabled
+                            and (not project.auto_fix or not project.auto_fix.enabled))
+            if request.auto_fix is not None:
+                project.auto_fix = request.auto_fix
             project.updated_at = now()
             saved = self.r.put_entity(db, project_id, 'project', project, version, project_id)
+            if enable_fixes and not project.archived:
+                self.s.pipeline.fixes.enabled(db, project)
             result = {**project.model_dump(), 'entity_version': saved}
             self.r.finish_operation(db, request.operation_id, payload, result)
             return result

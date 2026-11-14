@@ -546,7 +546,20 @@ class ProcessingSettings(Model):
     batch_size: Annotated[int, Field(strict=True, ge=1, le=100)] = 30
 
 
+class AutoFixSettings(Model):
+    enabled: bool = False
+    rounds: Annotated[int, Field(ge=1, le=5)] = 3
+
+
+class PassageFixInput(Model):
+    operation_id: Identity
+    expected_revision: Positive
+    expected_draft_sequence: Offset
+    review_event_id: Identity
+
+
 class ProjectCreate(Model):
+    auto_fix: AutoFixSettings | None = Field(default=None, exclude_if=lambda value: value is None)
     processing: ProcessingSettings | None = Field(default=None, exclude_if=lambda value: value is None)
     title: str = ""
     text: str | None = None
@@ -603,6 +616,7 @@ class GeminiKeyInput(Model):
 
 
 class Project(ArtifactModel):
+    auto_fix: AutoFixSettings | None = Field(default=None, exclude_if=lambda value: value is None)
     processing: ProcessingSettings | None = Field(default=None, exclude_if=lambda value: value is None)
     project_id: Identity
     title: str

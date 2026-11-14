@@ -113,7 +113,7 @@ class Projects:
                                    active_text_version_id=version.text_version_id, is_original=True, created_at=now())
             project = Project(project_id=project_id, title=request.title.strip() or imported.title or "Untitled text",
                               author=request.author or imported.author, original_import_id=import_record.import_id,
-                              processing=request.processing,
+                              processing=request.processing, auto_fix=request.auto_fix,
                               selected_source_edition_id=source_id, created_at=now(), updated_at=now())
             self.r.put_entity(db, project_id, "project", project, 0, project_id)
             self.r.put_entity(db, source_id, "source_edition", source, 0, project_id)

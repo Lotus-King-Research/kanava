@@ -1,5 +1,5 @@
 import {el, field, select} from './client';
-import type {ProcessingSettings} from './types';
+import type {AutoFixSettings, ProcessingSettings} from './types';
 
 export function processingControls(settings?: ProcessingSettings, hint?: string) {
   const mode = select([
@@ -30,4 +30,17 @@ export function processingControls(settings?: ProcessingSettings, hint?: string)
     fields: [mode, size],
     value: (): ProcessingSettings => ({mode: mode.value as ProcessingSettings['mode'], batch_size: size.valueAsNumber}),
   };
+}
+
+
+export function autoFixControls(settings?: AutoFixSettings) {
+  const enabled = el('input'); enabled.type = 'checkbox'; enabled.checked = settings?.enabled ?? false;
+  const rounds = select([1, 2, 3, 4, 5].map(n => ({value: String(n), label: String(n)})), String(settings?.rounds ?? 3));
+  const limit = field('Maximum rounds per passage and edition', rounds);
+  const sync = () => {limit.hidden = !enabled.checked;};
+  enabled.addEventListener('change', sync); sync();
+  const container = el('div', 'form-columns');
+  container.append(field('Auto-fix AI review findings', enabled, 'Each round applies a correction and asks AI to review it again.'), limit);
+  return {container, fields: [enabled, rounds],
+    value: (): AutoFixSettings => ({enabled: enabled.checked, rounds: Number(rounds.value)})};
 }
