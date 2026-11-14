@@ -6,6 +6,8 @@ import json
 import os
 import re
 import stat
+import time
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -101,6 +103,8 @@ class GeminiReview:
             status = "completed"
         except KanavaError as exc:
             error = exc.payload()
+            if isinstance(exc, GeminiUnavailable):
+                error["retry_at"] = exc.retry_at
             if exc.code == "EXECUTION_CANCELLED":
                 status = "cancelled"
         except (TimeoutError, httpx.TimeoutException):
@@ -200,10 +204,27 @@ class GeminiReview:
         return "".join(part for index in sorted(outputs) for part in outputs[index]), evidence
 
 
+class GeminiUnavailable(KanavaError):
+    def __init__(self, retry_after):
+        super().__init__("EXECUTION_FAILED", "Gemini is temporarily unavailable.", 503)
+        self.retry_at = time.time() + 2
+        if not retry_after:
+            return
+        try:
+            if retry_after.isascii() and retry_after.isdecimal():
+                self.retry_at = time.time() + int(retry_after)
+            else:
+                self.retry_at = parsedate_to_datetime(retry_after).timestamp()
+        except (ValueError, TypeError, OSError, OverflowError):
+            pass
+
+
 def check_status(response):
     if response.status_code < 400:
         return
     status = response.status_code
+    if status == 503:
+        raise GeminiUnavailable(response.headers.get("retry-after"))
     code, message = {
         401: ("AUTHENTICATION_REQUIRED", "Google rejected the Gemini API key."),
         402: ("BILLING_REQUIRED", "Check Gemini billing or available credits in Google AI Studio."),

@@ -4,6 +4,7 @@ from __future__ import annotations
 import fcntl
 import json
 import threading
+import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import contextmanager, nullcontext
 
@@ -516,7 +517,10 @@ class Pipeline:
             # The CLI can finish durably before the pipeline records its attempt.
             finished = db.execute("SELECT artifact_ref FROM events WHERE entity_id=? AND kind='execution.finished' ORDER BY sequence",
                                   (step.request_id,))
-            finished_ids = [self.r.document(db, row[0])['attempt_id'] for row in finished]
+            finished_events = [self.r.document(db, row[0]) for row in finished]
+            finished_ids = [event['attempt_id'] for event in finished_events]
+            retry_at = ((finished_events[-1].get('error') or {}).get('retry_at', 0)
+                        if finished_events else 0)
             step.attempt_ids = list(dict.fromkeys(step.attempt_ids + finished_ids))
             prior_execution = None
             for attempt_id in reversed(step.attempt_ids):
@@ -541,8 +545,12 @@ class Pipeline:
                 return result
         if callable(preflight):
             preflight = preflight()
+        cancel = JobCancellation(self, run.job_id)
         for retry in range(profile.retry_limit + 1):
-            if JobCancellation(self, run.job_id).is_set():
+            while (delay := retry_at - time.time()) > 0:
+                if cancel.wait(min(delay, .5)):
+                    raise Interrupted()
+            if cancel.is_set():
                 raise Interrupted()
             model_context = context
             if step.operation in {'review', 'alignment'} and context.get('policy'):
@@ -561,7 +569,7 @@ class Pipeline:
             execution = None
             try:
                 execution = self.cli.execute(step.request_id, step.operation, prompt, model, profile,
-                                             cancel=JobCancellation(self, run.job_id), preflight=preflight)
+                                             cancel=cancel, preflight=preflight)
                 step.attempt_ids.append(execution.execution.attempt_id)
                 with self.r.transaction() as db:
                     _, version = self.r.entity(db, step.step_id, RunStep, 'run_step')
@@ -570,6 +578,7 @@ class Pipeline:
                 if JobCancellation(self, run.job_id).is_set():
                     raise Interrupted()
                 if execution.error:
+                    retry_at = execution.error.get('retry_at', 0)
                     fail(execution.error['code'], execution.error['message'])
                 result = apply(execution.value, execution.execution)
                 self._step_finish(step, result)
