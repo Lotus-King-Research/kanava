@@ -534,8 +534,6 @@ class Pipeline:
                 self.r.put_entity(db, step.step_id, 'run_step', step, version, run.pipeline_run_id)
             execution = None
             try:
-                if recover_batch and "effective_context_window" in preflight:
-                    Cli.budget(json_bytes(prompt), json_bytes(model.model_json_schema()), preflight, profile)
                 execution = self.cli.execute(step.request_id, step.operation, prompt, model, profile,
                                              cancel=JobCancellation(self, run.job_id), preflight=preflight)
                 step.attempt_ids.append(execution.execution.attempt_id)

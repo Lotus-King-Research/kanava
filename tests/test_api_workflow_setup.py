@@ -1,8 +1,6 @@
 """An API client can install policy before any machine stage, using the existing job controls."""
 
 
-import json
-
 import pytest
 from fastapi.testclient import TestClient
 from test_pipeline import FixtureCli
@@ -258,25 +256,24 @@ def test_native_botok_tokenization_preserves_exact_source_and_reuses_snapshot(cl
 
 
 def test_batch_that_cannot_fit_splits_before_model_execution(client, monkeypatch):
-    from kanava.cli import Cli
     from kanava.errors import fail
 
     http, services = client
     fixture = FixtureCli(services)
-    fixture.preflight = lambda profile: {'effective_context_window': 475000}
     fixture.review_outcome = 'pass'
     services.pipeline.cli = fixture
     project = create(http, text='\n\n'.join(['བོད་ ཡིག།'] * 4), processing={'mode': 'whole'})
     checked = []
+    execute = fixture.execute
 
-    def check(prompt, schema, preflight, profile):
-        data = json.loads(prompt)['context']
-        ids = [item['target_segment_id'] for item in data.get('items', []) if 'target_segment_id' in item]
+    def check(request_id, operation, prompt, *args, **kwargs):
+        ids = [item['target_segment_id'] for item in prompt['context'].get('items', []) if 'target_segment_id' in item]
         checked.append(ids)
         if len(ids) > 2:
             fail('CONTEXT_TOO_LARGE', 'Complete request exceeds the configured context window.')
+        return execute(request_id, operation, prompt, *args, **kwargs)
 
-    monkeypatch.setattr(Cli, 'budget', staticmethod(check))
+    monkeypatch.setattr(fixture, 'execute', check)
     assert services.pipeline.run_next()
     assert services.pipeline.detail(project['job_id'])['job']['state'] == 'completed'
     assert [ids for ids in checked if ids] == [[1, 2, 3, 4], [1, 2], [3, 4]]
