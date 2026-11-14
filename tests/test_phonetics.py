@@ -5,8 +5,8 @@ from kanava.errors import KanavaError
 from kanava.phonetics import Phonetics, word
 
 
-@pytest.mark.parametrize('source,expected', [('ཡུལ','yül'), ('བྱེད','jé'), ('རྡོ་རྗེ','dorjé'), ('པདྨ','pema'), ('སེང་གེ','sengé')])
-def test_pinned_kvp_conventions_are_not_accent_stripped(source, expected):
+@pytest.mark.parametrize('source,expected', [('ཡུལ','yul'), ('བྱེད','jé'), ('རྡོ་རྗེ','dorjé'), ('པདྨ','padma'), ('སེང་གེ','senkgé')])
+def test_pinned_lkt_conventions(source, expected):
     assert word(source) == expected
 
 
@@ -21,7 +21,8 @@ def test_all_source_tokens_have_phonetic_spans_and_exact_replay(work, segmented)
     assert phonetics.generate(source_id, 1) == result
     with w.repo.connection() as db:
         profile = w.repo.document(db, result.profile_ref)
-        assert any(resource['path'] == 'data/exceptions-kvp.csv' for resource in profile['resources'])
+        assert profile['schema'] == 'LKT' and result.actor == 'lkt-engine'
+        assert any(resource['path'] == 'data/exceptions-lkt.csv' for resource in profile['resources'])
         assert all(w.repo.content(db, resource['artifact_ref']) is not None for resource in profile['resources'])
 
 

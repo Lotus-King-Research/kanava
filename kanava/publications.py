@@ -23,6 +23,7 @@ from .contracts import (
 )
 from .errors import KanavaError, fail
 from .integrity import digest, json_bytes, validate_alignment, validate_manifest, validate_tokens
+from .phonetics import input_fingerprint
 from .storage import identity, now
 
 
@@ -82,7 +83,7 @@ class Publications:
             validate_tokens(segment.source_text, source.tokens, self.w.character(db, source.character_profile_ref))
             validate_tokens(text, target.tokens, self.w.character(db, target.character_profile_ref))
             from .contracts import AlignmentGroup
-            validate_alignment(source.tokens, target.tokens, [AlignmentGroup.model_validate(g) for g in head['alignment']], {self.w.kvp_ref})
+            validate_alignment(source.tokens, target.tokens, [AlignmentGroup.model_validate(g) for g in head['alignment']], self.w.phonetic_profiles)
             validation = self.r.load(db, head['validation_record_id'], ValidationRecord, 'validation')
             if validation.result != 'pass':
                 fail('PUBLICATION_INVALID', 'A selected accepted translation lacks structural validation.')
@@ -132,7 +133,7 @@ class Publications:
     def phonetic(self, db, source_edition, segment):
         phonetic = self.s.phonetics.current(db, segment.text_version_id, segment.segment_id)
         if phonetic is None:
-            return None, None, [Diagnostic(code='PHONETICS_MISSING', path=f'segments.{segment.segment_id}', message='KVP phonetics are not available for this unit.')]
+            return None, None, [Diagnostic(code='PHONETICS_MISSING', path=f'segments.{segment.segment_id}', message='Phonetics are not available for this unit.')]
         if phonetic.source_sha256 != segment.source_sha256:
             fail('PUBLICATION_INVALID', 'The phonetic revision belongs to different source text.')
         # Complete source and output spans must cover every scalar, including explicit unresolved units.
@@ -149,9 +150,9 @@ class Publications:
         diagnostics = []
         snapshot = self.w.latest_source_snapshot(db, segment.text_version_id, segment.segment_id)
         exceptions = self.s.phonetics.exceptions(db, source_edition.project_id, source_edition.source_edition_id)
-        current_fingerprint = digest(json_bytes({'snapshot_ref': self.r.reference(db, snapshot.token_snapshot_id) if snapshot else None,
-                                                'profile_ref': self.w.kvp_ref, 'exceptions_ref': digest(json_bytes(exceptions))}))
-        if phonetic.input_fingerprint != current_fingerprint:
+        current_fingerprint = input_fingerprint(self.r.reference(db, snapshot.token_snapshot_id),
+                                                phonetic.profile_ref, digest(json_bytes(exceptions))) if snapshot else None
+        if phonetic.profile_ref not in self.w.phonetic_profiles or phonetic.input_fingerprint != current_fingerprint:
             diagnostics.append(Diagnostic(code='PHONETICS_OUTDATED', path=f'segments.{segment.segment_id}',
                                           message='Phonetics were produced with different word grouping, conventions or exceptions.'))
         if phonetic.unresolved_token_ids or any(u.unresolved for u in phonetic.units):

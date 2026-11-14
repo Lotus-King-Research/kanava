@@ -112,7 +112,7 @@ def test_automatic_queue_coalesces_saved_edits_and_captures_full_exact_context(l
         assert context['target_text'] == second['text']
         assert context['binding']['base']['sequence'] == 2
         assert context['source_tokens']['token_snapshot_id'] == first['source_token_snapshot_id']
-        assert context['kvp_profile_ref'] == s.workspace.kvp_ref
+        assert context['phonetic_profile_ref'] == s.workspace.phonetic_ref
 
 
 def test_pipeline_proposes_without_mutation_acceptance_preserves_text_marks_and_lineage(library):

@@ -28,7 +28,7 @@ def components(document, unit):
         values.append(
             (
                 "phonetic",
-                unit.phonetic_text if unit.phonetic_text is not None else "[KVP phonetics unavailable]",
+                unit.phonetic_text if unit.phonetic_text is not None else "[Phonetics unavailable]",
             )
         )
     if document.layout in {"source", "target_source", "target_phonetics_source"}:

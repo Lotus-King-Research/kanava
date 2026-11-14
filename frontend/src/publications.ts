@@ -9,7 +9,7 @@ type Layout = 'target' | 'target_phonetics' | 'target_phonetics_source' | 'sourc
 type Finding = {code: string; path: string; message: string};
 type Snapshot = {publication_id: string; created_at: string; outputs: {format: Format; byte_count: number; content_ref: string}[]};
 type History = {snapshot: Snapshot; document: {document_id: string; title: string; source_name: string; edition_name: string | null; layout: Layout; mode: 'draft' | 'final'; created_at: string}; unit_count: number; ready_count: number; annotation_count: number; diagnostics: Finding[]};
-const layouts: Record<Layout, string> = {target: 'Translation', target_phonetics: 'Translation + KVP transliteration', target_phonetics_source: 'Translation + KVP transliteration + Tibetan', source: 'Tibetan', target_source: 'Translation + Tibetan'};
+const layouts: Record<Layout, string> = {target: 'Translation', target_phonetics: 'Translation + phonetics', target_phonetics_source: 'Translation + phonetics + Tibetan', source: 'Tibetan', target_source: 'Translation + Tibetan'};
 const formats: Record<Format, string> = {pdf: 'PDF', docx: 'Word', html: 'HTML', text: 'Text', markdown: 'Markdown'};
 
 export class Publications {

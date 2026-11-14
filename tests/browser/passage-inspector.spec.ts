@@ -119,8 +119,8 @@ const homes: [string, (page: Page) => Promise<void>, (page: Page) => Promise<voi
     async page => {await expect(tab(page, 'History')).toHaveAttribute('aria-selected', 'true'); await expect(page.getByRole('region', {name: 'Translation versions'}).locator('.version-entry')).toHaveCount(1); await expect(page.locator('.translation-history')).toContainText('Revision 1');}],
   ['the findings mark opens Review', async page => {await jump(page, 9); await row(page, 9).locator('.passage-mark[data-mark=finding]').click();},
     async page => {await expect(tab(page, 'Review')).toHaveAttribute('aria-selected', 'true'); await expect(page.locator('.translation-uncertainty')).toContainText('gnosis');}],
-  ['Edit KVP phonetics opens its editor in Words', async page => {await tool(page, 4, 'Alignment'); await page.getByRole('button', {name: 'Edit KVP phonetics', exact: true}).click();},
-    async page => {await expect(page.locator('.words-phonetics .phonetic-workbench')).toContainText(/KVP/); await expect(tab(page, 'Words')).toHaveAttribute('aria-selected', 'true');}],
+  ['Edit phonetics opens its editor in Words', async page => {await tool(page, 4, 'Alignment'); await page.getByRole('button', {name: 'Edit phonetics', exact: true}).click();},
+    async page => {await expect(page.locator('.words-phonetics .phonetic-workbench')).toContainText(/phonetics/i); await expect(tab(page, 'Words')).toHaveAttribute('aria-selected', 'true');}],
 ];
 for (const [name, act, check] of homes) test(name, async ({page}) => {
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));

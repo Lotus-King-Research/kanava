@@ -163,13 +163,13 @@ test('phonetic editing autosaves exact drafts, retains undo after reload, and ac
   const target = page.getByRole('textbox', {name: 'Translation passage 1', exact: true});
   await page.getByRole('button', {name: 'Inspect passage 1', exact: true}).click();
   await page.locator('.segment-row[data-segment="1"]').hover();await page.locator('.segment-row[data-segment="1"]').getByRole('button', {name: 'Alignment', exact: true}).click();
-  await page.getByRole('button', {name: 'Edit KVP phonetics', exact: true}).click();
-  await page.getByRole('button', {name: 'Generate KVP phonetics', exact: true}).click();
+  await page.getByRole('button', {name: 'Edit phonetics', exact: true}).click();
+  await page.getByRole('button', {name: 'Generate LKT phonetics', exact: true}).click();
   const text = page.getByRole('textbox', {name: 'Phonetic text', exact: true});
   await expect(text).toBeVisible(); const original = await text.innerText();
   await text.fill('Exact é KVP correction.');
   await expect(page.locator('.phonetic-save-status')).toHaveText('Phonetic draft saved');
-  await page.reload(); await page.getByRole('button', {name: 'Inspect passage 1', exact: true}).click(); await page.locator('.segment-row[data-segment="1"]').hover();await page.locator('.segment-row[data-segment="1"]').getByRole('button', {name: 'Alignment', exact: true}).click(); await page.getByRole('button', {name: 'Edit KVP phonetics', exact: true}).click();
+  await page.reload(); await page.getByRole('button', {name: 'Inspect passage 1', exact: true}).click(); await page.locator('.segment-row[data-segment="1"]').hover();await page.locator('.segment-row[data-segment="1"]').getByRole('button', {name: 'Alignment', exact: true}).click(); await page.getByRole('button', {name: 'Edit phonetics', exact: true}).click();
   await expect(text).toHaveText('Exact é KVP correction.');
   await page.getByRole('button', {name: 'Undo phonetic edit', exact: true}).click();
   await expect(text).toHaveText(original);
@@ -177,7 +177,7 @@ test('phonetic editing autosaves exact drafts, retains undo after reload, and ac
   await expect(text).toHaveText('Exact é KVP correction.');
   await page.getByRole('textbox', {name: 'Reason for phonetic correction', exact: true}).fill('Reviewed pronunciation in this isolated fixture.');
   await page.getByRole('button', {name: 'Accept phonetic correction', exact: true}).click();
-  await expect(page.locator('.inspector-body')).toContainText('KVP revision 2');
+  await expect(page.locator('.inspector-body')).toContainText('Phonetic revision 2');
   const row = await (await page.request.get(`/api/editions/${p.editions[0].translation_edition_id}/segments/1`)).json();
   expect(row.ready).toBeFalsy(); expect(row.head.revision).toBe(1);
   await page.screenshot({path: 'test-results/completion-phonetic-editor.png'});

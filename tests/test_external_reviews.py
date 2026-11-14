@@ -3,12 +3,14 @@ import pytest
 from fastapi.testclient import TestClient
 from test_research_memory import library
 
+from kanava import agent_cli
 from kanava.api import Services, create_app
 from kanava.contracts import (
     AnnotationInput,
     AnnotationSave,
     DraftCommit,
     DraftSave,
+    GlossaryEntry,
     PolicyInput,
     ProjectCreate,
     ReadyInput,
@@ -78,6 +80,42 @@ def pages(work, opened, stage, limit=3):
         seen.extend(page["items"])
         offset = page["next_offset"]
     return seen
+
+
+def test_cli_collects_complete_source_and_reveal_with_exact_fragments(review_work, tmp_path, monkeypatch, capsys):
+    import json
+
+    services, project, *_ = review_work
+    project_id = project["project"]["project_id"]
+    entry = GlossaryEntry(entry_id="wide-row", headword="ཡིག", preferred="text", definition="ཡིག " * 8000)
+    services.policies.save("wide-policy", PolicyInput(name="Long row", scope="project", scope_id=project_id,
+        entries=[entry]), key())
+    opened = open_only(review_work)
+    context_id = opened["context_id"]
+    app = create_app(services.workspace.repo.directory, enable_workers=False)
+    monkeypatch.setattr(agent_cli.httpx, "Client", lambda **kwargs: TestClient(app, base_url=kwargs["base_url"]))
+    source_path, reveal_path = tmp_path / "source.json", tmp_path / "reveal.json"
+
+    def collect(stage, path):
+        return agent_cli.main(["--no-profile", "review-collect", context_id, stage, "--operation-id",
+                               "collect-evidence", "--output", str(path)])
+
+    assert collect("reveal", reveal_path) == 1
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "REVIEW_SOURCE_FIRST"
+    assert not reveal_path.exists()
+    assert collect("source", source_path) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["parts"] == opened["source_total"] and result["parts"] > result["items"]
+    delivered = json.loads(source_path.read_bytes())
+    assert delivered["supplied_not_consulted"] and all(item["source_first"] for item in delivered["items"])
+    assert next(item["content"] for item in delivered["items"] if item["kind"] == "governing_glossary")["definition"] == entry.definition
+    assert collect("source", source_path) == 0
+    assert json.loads(capsys.readouterr().out) == result
+    services.external_reviews.initial_reading(context_id, ReviewInitialReading(operation_id=key(),
+        initial_analysis="Software test records the initial reading gate.", prior_exposure="both"))
+    assert collect("reveal", reveal_path) == 0
+    assert json.loads(capsys.readouterr().out)["parts"] == opened["reveal_total"]
+    assert any(item["kind"] == "current_target" for item in json.loads(reveal_path.read_bytes())["items"])
 
 
 def context(work, sid=1, who="lead", purpose="review", radius=0):

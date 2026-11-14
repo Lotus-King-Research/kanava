@@ -117,7 +117,7 @@ class Translations:
                                          source_token_snapshot_id=snapshot.token_snapshot_id, edition_targets=targets,
                                          context_snapshot_ref=context_ref, prompt_snapshot_ref=instruction_ref,
                                          execution_profile_ref=self.r.artifact(db, execution_profile or ExecutionProfile()),
-                                         target_tokenizer_profile_refs=profile_map, transliteration_profile_ref=self.w.kvp_ref,
+                                         target_tokenizer_profile_refs=profile_map, transliteration_profile_ref=self.w.phonetic_ref,
                                          validator_profile_ref=self.w.validator_ref,
                                          policy_snapshot_ref=self.r.artifact(db, {"schema_version": 1, "editions": policy_map}))
             self.r.record(db, operation_id, "translation_request", request)

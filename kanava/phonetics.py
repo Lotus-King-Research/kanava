@@ -1,4 +1,4 @@
-"""Shared source phonetics using a pinned, retained KVP engine and explicit exceptions."""
+"""Shared source phonetics using a pinned, retained BoPhono engine and explicit exceptions."""
 from __future__ import annotations
 
 import json
@@ -6,7 +6,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from .contracts import PhoneticEdit, PhoneticRevision, PhoneticUnit, SourceEdition
-from .domain import KVP_PROFILE, Workspace
+from .domain import Workspace
 from .errors import fail
 from .integrity import digest, json_bytes, strict_text
 from .storage import identity, now
@@ -15,25 +15,36 @@ from .vendor.bophono import UnicodeToApi
 ROOT = Path(__file__).with_name('vendor') / 'bophono'
 
 
-def retain_profile(repository, db) -> str:
+SCHEME = 'LKT'
+
+
+def retain_profiles(repository, db) -> tuple[str, str]:
     provenance = json.loads((ROOT / 'PROVENANCE.json').read_text())
     files = []
     for record in provenance['files']:
         content = (ROOT / record['path']).read_bytes()
         if digest(content) != record['sha256']:
-            fail('HASH_MISMATCH', 'The installed KVP engine or rules differ from their pinned manifest.', 500)
+            fail('HASH_MISMATCH', 'The installed BoPhono engine or rules differ from their pinned manifest.', 500)
         files.append({'path': record['path'], 'artifact_ref': repository.artifact(db, content)})
-    profile = {**KVP_PROFILE, 'resources': files,
-               'word_matching': 'Exact retained lexical groups; exception matching permits trailing tsheg/space removal only.',
-               'punctuation': 'tsheg→space; shad→period; decorative head marks→empty; explicit source spans retained',
-               'unknowns': 'Source-linked unresolved marker; never silently omitted.'}
-    return repository.artifact(db, profile)
+    common = {'schema_version': 1, 'engine': 'Esukhia/bophono', 'commit': provenance['commit'],
+              'unknownSyllableMarker': True, 'resources': files,
+              'word_matching': 'Exact retained lexical groups; exception matching permits trailing tsheg/space removal only.',
+              'punctuation': 'tsheg→space; shad→period; decorative head marks→empty; explicit source spans retained',
+              'unknowns': 'Source-linked unresolved marker; never silently omitted.'}
+    legacy = repository.artifact(db, {**common, 'profile_id': 'kvp-bophono-0c7872d', 'schema': 'KVP',
+        'guide_differences': 'Maintained engine retains selected ü/é; user exceptions are separate revisions.'})
+    current = repository.artifact(db, {**common, 'profile_id': 'lkt-bophono-0c7872d', 'schema': SCHEME})
+    return legacy, current
+
+
+def input_fingerprint(snapshot_ref, profile_ref, exceptions_ref):
+    return digest(json_bytes({'snapshot_ref': snapshot_ref, 'profile_ref': profile_ref, 'exceptions_ref': exceptions_ref}))
 
 
 @lru_cache(maxsize=10000)
 def word(text: str) -> str:
     # Fresh trie state avoids the upstream converter's context-sensitive exception mutations.
-    return UnicodeToApi(schema='KVP', options={'unknownSyllableMarker': True}).get_api(text)
+    return UnicodeToApi(schema=SCHEME, options={'unknownSyllableMarker': True}).get_api(text)
 
 
 class Phonetics:
@@ -87,13 +98,13 @@ class Phonetics:
             segment = self.w.segment(db, source.active_text_version_id, segment_id)
             snapshot = self.w.latest_source_snapshot(db, segment.text_version_id, segment_id)
             if snapshot is None:
-                fail('TOKEN_SNAPSHOT_INVALID', 'KVP phonetics need the Tibetan word boundaries first.')
+                fail('TOKEN_SNAPSHOT_INVALID', 'Phonetics need the Tibetan word boundaries first.')
             exceptions = self.exceptions(db, source.project_id, source_id)
             if any(conflict['source'] in segment.source_text for conflict in exceptions['conflicts']):
                 fail('POLICY_CONFLICT', 'Resolve conflicting phonetic exceptions for this source passage.')
             exceptions_ref = self.r.artifact(db, exceptions)
-            fingerprint = digest(json_bytes({'snapshot_ref': self.r.reference(db, snapshot.token_snapshot_id),
-                                             'profile_ref': self.w.kvp_ref, 'exceptions_ref': exceptions_ref}))
+            snapshot_ref = self.r.reference(db, snapshot.token_snapshot_id)
+            fingerprint = input_fingerprint(snapshot_ref, self.w.phonetic_ref, exceptions_ref)
             current = self.current(db, segment.text_version_id, segment_id)
             if current and current.input_fingerprint == fingerprint:
                 return current
@@ -144,8 +155,8 @@ class Phonetics:
             revision = PhoneticRevision(phonetic_revision_id=identity('phonetic_'), text_version_id=segment.text_version_id,
                 segment_id=segment_id, revision=current.revision + 1 if current else 1, parent_revision=current.revision if current else 0,
                 source_token_snapshot_id=snapshot.token_snapshot_id, source_sha256=segment.source_sha256,
-                profile_ref=self.w.kvp_ref, exceptions_ref=exceptions_ref, input_fingerprint=fingerprint, output_text=output,
-                units=units, unresolved_token_ids=unresolved, origin='engine', actor='kvp-engine', change_reason='Generate from pinned word grouping, engine and exceptions', created_at=now())
+                profile_ref=self.w.phonetic_ref, exceptions_ref=exceptions_ref, input_fingerprint=fingerprint, output_text=output,
+                units=units, unresolved_token_ids=unresolved, origin='engine', actor='lkt-engine', change_reason='Generate from pinned word grouping, engine and exceptions', created_at=now())
             self._store(db, revision, promote=not current or current.origin != 'human')
             self.r.put_entity(db, candidate_id, "phonetic_candidate", {"schema_version": 1, "record_id": revision.phonetic_revision_id}, 0, source.project_id)
             return revision

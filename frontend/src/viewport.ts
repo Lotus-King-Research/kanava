@@ -27,7 +27,7 @@ export type ViewUnit = {row?: Row; segment_id: number; source_text: string; sour
 type Note = {segment_id: number | null; anchor_status: string; data?: {additional_segments?: number[]}};
 export type ReadingPosition = {text_version_id: string; segment_id: number; side: Side; offset: number; inset: number; layout: Layout};
 type Index = {text_version_id: string; total: number; items: Item[]; counts?: Record<string, number>};
-export const layouts: Record<Layout, string> = {target_source: 'Translation + Tibetan', target: 'Translation', target_phonetics: 'Translation + KVP', target_phonetics_source: 'Translation + KVP + Tibetan', source: 'Tibetan'};
+export const layouts: Record<Layout, string> = {target_source: 'Translation + Tibetan', target: 'Translation', target_phonetics: 'Translation + phonetics', target_phonetics_source: 'Translation + phonetics + Tibetan', source: 'Tibetan'};
 
 // Prefix sums retain measured heights without scanning 20,000 rows for every scroll event.
 class Heights {
@@ -268,7 +268,7 @@ export class TextViewport {
     if (this.layout === 'source' || this.layout.endsWith('_source')) parts.push(['source', data.source_text, 'source-text tibetan']);
     for (const [index, [side, text, className]] of parts.entries()) {
       const node = el('div', className); node.dataset.readerPart = side; node.lang = side === 'source' ? 'bo' : this.edition.target_language;
-      if (text === null) { node.classList.add('reader-missing'); node.textContent = side === 'target' ? 'Awaiting translation' : 'KVP phonetics unavailable'; }
+      if (text === null) { node.classList.add('reader-missing'); node.textContent = side === 'target' ? 'Awaiting translation' : 'Phonetics unavailable'; }
       else { if (side !== 'phonetic') node.dataset.side = side; renderText(node, text, side === 'target' ? data.target_marks : []); }
       if (side === 'phonetic') node.dataset.phoneticSegment = String(data.segment_id);
       if (data.formatting.startsWith('h') && index === 0) { node.setAttribute('role', 'heading'); node.setAttribute('aria-level', data.formatting[1]); }
@@ -278,7 +278,7 @@ export class TextViewport {
     const label = this.layout === 'source' ? 'Tibetan' : stageLabels[stageOf(data.ready, !!data.draft_ref, !!data.target_text)];
     footer.append(button(`${data.segment_id} · ${label}`, () => this.inspect(data.segment_id, 'history'), 'quiet reading-review'), el('span', 'spacer'), button('Edit passage', () => this.edit(this.capturePosition(data.segment_id) ?? this.start(data.segment_id)), 'quiet'));
     const notes = this.notes.get(data.segment_id) ?? []; if (notes.length) footer.append(button(`${notes.length} notes${notes.some(n => n.anchor_status === 'unresolved') ? ' · unresolved' : ''}`, () => this.inspect(data.segment_id, 'notes'), 'quiet'));
-    if (this.layout.includes('phonetics') && data.diagnostics.some(d => ['PHONETICS_UNRESOLVED', 'PHONETICS_OUTDATED'].includes(d.code))) footer.append(el('small', 'muted', 'KVP needs review'));
+    if (this.layout.includes('phonetics') && data.diagnostics.some(d => ['PHONETICS_UNRESOLVED', 'PHONETICS_OUTDATED'].includes(d.code))) footer.append(el('small', 'muted', 'Phonetics need review'));
     row.append(footer); return row;
   }
   private textRange(node: HTMLElement, offset: number) {

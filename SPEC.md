@@ -10,7 +10,7 @@ The user works with dozens of projects. A project represents one translated work
 
 All model work uses a locally invoked CLI. The requested configuration is Sol 6.1 with extra-high reasoning, recorded separately from any effective settings the CLI exposes. No direct model API integration or Gemini dependency is required. Importing a public source page or dictionary data is ordinary resource retrieval, not model execution. The GUI and its storage run locally; model execution and initial resource retrieval may require connectivity. Login, accounts, teams, billing, and hosted application infrastructure are excluded.
 
-The complete workflow is: import → preserve source → segment → tokenize → generate the requested language editions → align → generate KVP phonetics → check terminology and guidelines → AI review → human revision and Ready marking → publication. Machine stages run automatically, subject to explicit failures and resumable queues. Initial generation fills empty editions; proposed changes to existing translations require Accept or Decline. AI never marks a segment Ready or publishes externally on the user’s behalf.
+The complete workflow is: import → preserve source → segment → tokenize → generate the requested language editions → align → generate LKT phonetics → check terminology and guidelines → AI review → human revision and Ready marking → publication. Machine stages run automatically, subject to explicit failures and resumable queues. Initial generation fills empty editions; proposed changes to existing translations require Accept or Decline. AI never marks a segment Ready or publishes externally on the user’s behalf.
 
 The GUI includes project and edition management; an inline WYSIWYG paired editor; editable alignment; all five Pairs research operations; dictionary lookup; personal terminology and translation guidelines; translation memory; research references/notes, editorial comments, and Pedurma apparatus; reader and publication views; full appearance controls; durable drafts, history, backup, and restore. These are implementation work packages within the full scope, not optional future capabilities.
 
@@ -520,17 +520,15 @@ Pedurma entries preserve the lemma, original note/marker, witness or edition sig
 
 When text is edited or resegmented, an annotation either remains on its exact valid anchor or receives a proposed reattachment through explicit lineage. Ambiguous/orphaned annotations remain in an unresolved-anchor list with their original passage. No fuzzy search silently moves a note to an unrelated occurrence. Publication includes selected research or apparatus notes using stable references; private editorial comments are excluded by default.
 
-## 18. KVP phonetics
+## 18. Phonetics
 
-Khyentse Vision Project phonetics is the requested source-rendering scheme. The public UI may call it Transliteration (KVP), while provenance distinguishes phonetic rendering from reversible Wylie transliteration and Sanskrit IAST. Wylie support for dictionary search is not a publication-style substitution.
+Lotus King Translation (LKT) is the default source phonetic rendering. Provenance records the exact scheme and distinguishes phonetic rendering from Wylie and Sanskrit IAST.
 
 A `PhoneticRevision` belongs to an exact source version/segment and records source tokens/word grouping, phonetics profile, engine/version, exceptions snapshot, output text, source-to-phonetic spans, unresolved tokens, actor/origin, parent revision, and timestamp. Phonetics is shared by translations of that same source version rather than recomputed differently for each English edition. User corrections are inline, versioned, and may be promoted to a glossary phonetic exception.
 
-The initial engine candidate is `bophono` with schema `KVP`, pinned to a reviewed commit and retained rules/data. It requires meaningful word grouping; syllable-by-syllable conversion or passing a whole unsegmented paragraph can yield incorrect boundary behavior. Use the retained lexical token/word-grouping snapshot, with punctuation and line boundaries handled explicitly.
+Kanava runs the pinned `bophono` engine with schema `LKT` over retained Tibetan word snapshots. It preserves punctuation, exact source coverage and versioned project exceptions. Saved KVP phonetics and transliteration references keep their original provenance. Generating LKT stores a new revision or a comparison candidate where a human correction is current.
 
-The published KVP phonetics guide and current `bophono` KVP test expectations diverge in diacritics and some established spellings. Therefore the profile must name its exact authority and output conventions, rather than claim that every resource labeled KVP is interchangeable. The implementation starts from the maintained KVP engine and exposes documented exceptions; conformance fixtures and differences from the published guide are retained in the profile. User terminology/name exceptions take explicit precedence. Never globally strip accents or substitute a different scheme without a new profile revision.
-
-Unknown Sanskrit stacks or failed syllables are retained as unresolved source-linked items. They cannot disappear from a published phonetic line. The editor permits correction; a final publication layout requiring phonetics must have complete phonetic coverage. A draft preview may show an explicit unresolved marker. Phonetics profile/exception changes create fresh revisions and mark dependent publication snapshots out of date without rewriting prior exports.
+Unknown Sanskrit stacks or failed syllables are retained as unresolved source-linked items. They cannot disappear from a published phonetic line. The editor permits correction; a final publication layout requiring phonetics must have complete phonetic coverage. A draft preview may show an explicit unresolved marker. New generation pins the applicable profile and exceptions. A saved export retains its original phonetic inputs.
 
 ## 19. Reader and publication
 
@@ -541,8 +539,8 @@ Publication offers these five immediately selectable layouts:
 | Layout | Content within each logical unit |
 | --- | --- |
 | English only | Selected English translation edition |
-| English + transliteration | English, then KVP phonetics |
-| English + transliteration + Tibetan | English, then KVP phonetics, then the selected Tibetan source edition |
+| English + transliteration | English, then phonetics |
+| English + transliteration + Tibetan | English, then phonetics, then the selected Tibetan source edition |
 | Tibetan only | Selected Tibetan source edition |
 | English + Tibetan | English, then Tibetan |
 
@@ -629,7 +627,7 @@ All work packages below belong to the requested complete product. Their order pr
 1. Define versioned schemas and persistence boundaries for projects, source editions, language/translation editions, imports, immutable source/translation records, drafts, policies, suggestions, research, notes, Ready events, phonetics, runs, settings, and publications. Prove original source reconstruction, atomic commits, and crash recovery first.
 2. Implement the project/import/source-edition workflow and parametric workbench. Validate inline editing, source branching, edition switching, selection, keyboard/IME behavior, save conflicts, and long-document virtualization using fixtures.
 3. Implement terminology/guidelines, all five research tools, Padma lookup, memory/corpus retrieval, annotations/Pedurma, and before/after suggestion decisions with exact anchors and versioned inputs.
-4. Connect the verified CLI adapter to the resumable automatic pipeline. Validate source segmentation, tokenization, default multi-edition generation, alignment, KVP phonetics, policy checks, and AI review. Separate recorded model fixtures from live-run verification.
+4. Connect the verified CLI adapter to the resumable automatic pipeline. Validate source segmentation, tokenization, default multi-edition generation, alignment, LKT phonetics, policy checks, and AI review. Separate recorded model fixtures from live-run verification.
 5. Complete reader, all five publication layouts/formats, exposed appearance presets, local backup/restore, and the full end-to-end acceptance scenarios. A feature is complete only when its working state survives a restart and relevant errors are handled.
 
 Required end-to-end acceptance scenarios:
