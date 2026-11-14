@@ -243,6 +243,11 @@ class Pipeline:
             job = db.execute('SELECT state FROM jobs WHERE id=?', (run.job_id,)).fetchone()
             if job[0] in {'paused', 'cancelled', 'queued'} and current.state != 'running':
                 raise Interrupted()
+            # A parallel run publishes the blocker before draining its workers.
+            # Preserve that first observation when the outer job sees the same error.
+            if (current.state == 'blocked' and changes.keys() == {'state', 'error'}
+                    and changes['state'] == 'blocked' and changes['error'] == current.error):
+                return current
             updated = current.model_copy(update={**changes, 'updated_at': now()})
             self.r.put_entity(db, run.pipeline_run_id, 'pipeline_run', updated, version, run.project_id)
             db.execute('UPDATE jobs SET state=?,error=?,updated_at=? WHERE id=?',

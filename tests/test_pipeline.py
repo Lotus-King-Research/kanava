@@ -3,14 +3,16 @@ import json
 import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import UTC, datetime
 
 import pytest
 
 from kanava.api import Services
 from kanava.cli import CODEX_SESSION_REJECTED, Result
 from kanava.contracts import (
+    Diagnostic,
     ExecutionRecord,
+    PipelineRun,
     ProjectCreate,
     ReviewResponse,
     SegmentationResponse,
@@ -207,6 +209,13 @@ def test_worker_requeues_legacy_codex_block_only_after_new_sign_in(queued, monke
 
     # The existing job is requeued automatically and resumes its retained request.
     os.utime(auth, (at + 1, at + 1))
+    # The outer job repeats the same blocker after parallel requests exit.
+    after_credential_refresh = datetime.fromtimestamp(at + 2, UTC).isoformat().replace('+00:00', 'Z')
+    with monkeypatch.context() as clock:
+        clock.setattr('kanava.pipeline.now', lambda: after_credential_refresh)
+        pipeline._update(PipelineRun.model_validate(blocked['run']), state='blocked',
+                         error=Diagnostic.model_validate(blocked['run']['error']))
+    assert pipeline.detail(jid)['job']['updated_at'] == blocked['job']['updated_at']
     monkeypatch.setattr(fixture, 'preflight', original)
     pipeline.recover_codex_sign_in()
     resumed = pipeline.detail(jid)
