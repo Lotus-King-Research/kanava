@@ -16,9 +16,12 @@ ROOT = Path(__file__).with_name('vendor') / 'bophono'
 
 
 SCHEME = 'LKT'
+SILENT_LAYOUT_MARKER = 'ྈ'
+PUNCTUATION = {'་': ' ', '༌': ' ', '།': '.', '༎': '.', '༏': '.', '༐': '.', '༑': '.', '༔': ':', '༄': '', '༅': '',
+               SILENT_LAYOUT_MARKER: ''}
 
 
-def retain_profiles(repository, db) -> tuple[str, str]:
+def retain_profiles(repository, db) -> tuple[str, str, str]:
     provenance = json.loads((ROOT / 'PROVENANCE.json').read_text())
     files = []
     for record in provenance['files']:
@@ -31,20 +34,34 @@ def retain_profiles(repository, db) -> tuple[str, str]:
               'word_matching': 'Exact retained lexical groups; exception matching permits trailing tsheg/space removal only.',
               'punctuation': 'tsheg→space; shad→period; decorative head marks→empty; explicit source spans retained',
               'unknowns': 'Source-linked unresolved marker; never silently omitted.'}
-    legacy = repository.artifact(db, {**common, 'profile_id': 'kvp-bophono-0c7872d', 'schema': 'KVP',
-        'guide_differences': 'Maintained engine retains selected ü/é; user exceptions are separate revisions.'})
-    current = repository.artifact(db, {**common, 'profile_id': 'lkt-bophono-0c7872d', 'schema': SCHEME})
-    return legacy, current
+    legacy = provenance['legacy']
+    legacy_resources = [
+        {**file, 'artifact_ref': legacy['changed_files'].get(file['path'], file['artifact_ref'])}
+        for file in files if file['path'] not in legacy['added_files']
+    ]
+    legacy_common = {**common, 'commit': legacy['commit'], 'resources': legacy_resources}
+    kvp_ref = digest(json_bytes({**legacy_common, 'profile_id': 'kvp-bophono-0c7872d', 'schema': 'KVP',
+        'guide_differences': 'Maintained engine retains selected ü/é; user exceptions are separate revisions.'}))
+    lkt_ref = digest(json_bytes({**legacy_common, 'profile_id': 'lkt-bophono-0c7872d', 'schema': SCHEME}))
+    current = repository.artifact(db, {**common, 'profile_id': 'lkt-bophono-e04afca', 'schema': SCHEME,
+        'sanskrit': 'Standard Sanskrit spellings where established, with diacritics removed.',
+        'tibetan_vowels': 'Remove acute accents in generated LKT and retain umlauts.',
+        'silent_standalone_layout_markers': [SILENT_LAYOUT_MARKER]})
+    return kvp_ref, lkt_ref, current
 
 
 def input_fingerprint(snapshot_ref, profile_ref, exceptions_ref):
     return digest(json_bytes({'snapshot_ref': snapshot_ref, 'profile_ref': profile_ref, 'exceptions_ref': exceptions_ref}))
 
 
+@lru_cache(maxsize=1)
+def _lkt_converter() -> UnicodeToApi:
+    return UnicodeToApi(schema=SCHEME, options={'unknownSyllableMarker': True})
+
+
 @lru_cache(maxsize=10000)
 def word(text: str) -> str:
-    # Fresh trie state avoids the upstream converter's context-sensitive exception mutations.
-    return UnicodeToApi(schema=SCHEME, options={'unknownSyllableMarker': True}).get_api(text)
+    return _lkt_converter().get_api(text)
 
 
 class Phonetics:
@@ -133,10 +150,11 @@ class Phonetics:
                 if replacement is None:
                     if token.kind == 'whitespace':
                         replacement, kind = token.text, 'whitespace'
-                    elif token.kind == 'punctuation':
-                        table = {'་': ' ', '༌': ' ', '།': '.', '༎': '.', '༏': '.', '༐': '.', '༑': '.', '༔': ':', '༄': '', '༅': ''}
-                        replacement, kind = ''.join(table.get(c, c) for c in token.text), 'punctuation'
-                    elif any('\u0f40' <= c <= '\u0fbc' for c in token.text):
+                    elif token.kind == 'punctuation' or (SILENT_LAYOUT_MARKER in token.text
+                            and all(c in PUNCTUATION for c in token.text)):
+                        replacement = ''.join(PUNCTUATION.get(c, c) for c in token.text)
+                        kind = 'punctuation'
+                    elif token.text == 'ༀ' or any('\u0f40' <= c <= '\u0fbc' for c in token.text):
                         replacement = word(token.text)
                     else:
                         replacement, kind = ''.join(str(ord(c) - 0x0f20) if '\u0f20' <= c <= '\u0f29' else c for c in token.text), 'verbatim'

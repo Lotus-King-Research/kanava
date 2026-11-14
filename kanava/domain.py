@@ -37,8 +37,8 @@ class Workspace:
             self.segmentation_ref = repository.artifact(db, SEGMENTATION)
             self.source_tokenizer_ref = repository.artifact(db, SOURCE_TOKENIZER)
             from .phonetics import retain_profiles
-            self.kvp_ref, self.phonetic_ref = retain_profiles(repository, db)
-            self.phonetic_profiles = {self.kvp_ref, self.phonetic_ref}
+            self.kvp_ref, upstream_lkt, self.phonetic_ref = retain_profiles(repository, db)
+            self.phonetic_profiles = {self.kvp_ref, upstream_lkt, self.phonetic_ref}
 
     def execution_profile_matches(self, db, requested_ref: str, actual_ref: str) -> bool:
         if requested_ref == actual_ref:

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "repository": "https://github.com/Esukhia/bophono",
-  "commit": "0c7872d1f467f4306f4a9ee3416f2d0e85ad8e06",
+  "commit": "e04afca70f20a5ccfa1959f5de2f4b6fe452add9",
   "license": "MIT",
   "files": [
     {
@@ -34,7 +34,7 @@
     },
     {
       "path": "UnicodeToApi.py",
-      "sha256": "48d2d6d5089ecd036848f1876d71ec487dfc9154ab5ec9736e6646fc4da2428f"
+      "sha256": "54d225c3d75a9a44cee1f2bae08333e95fc2f9d3d74944991a026abfba107c4a"
     },
     {
       "path": "__init__.py",
@@ -70,7 +70,7 @@
     },
     {
       "path": "data/exceptions-lkt.csv",
-      "sha256": "5f7ce048280dc5836d17b908ca7289061187ff26da7fbce23de3759979b2dd9f"
+      "sha256": "3d0a925d6c292f09a1cb794a20f5bd65364eb66d82bf88696e455cb19c3596b7"
     },
     {
       "path": "data/exceptions.csv",
@@ -91,6 +91,20 @@
     {
       "path": "LICENSE",
       "sha256": "aa0c6da04722717de892a0ea3c30077fdd5e19f5cf3fd144b10f82b7dfe01bc1"
+    },
+    {
+      "path": "lkt.py",
+      "sha256": "fb5465c77363e40e732759dfd87b424f6534e03eeb9b851e598f32e6ea29bfc5"
     }
-  ]
+  ],
+  "legacy": {
+    "commit": "0c7872d1f467f4306f4a9ee3416f2d0e85ad8e06",
+    "changed_files": {
+      "UnicodeToApi.py": "48d2d6d5089ecd036848f1876d71ec487dfc9154ab5ec9736e6646fc4da2428f",
+      "data/exceptions-lkt.csv": "5f7ce048280dc5836d17b908ca7289061187ff26da7fbce23de3759979b2dd9f"
+    },
+    "added_files": [
+      "lkt.py"
+    ]
+  }
 }
