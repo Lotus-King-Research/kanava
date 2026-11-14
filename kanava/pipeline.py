@@ -416,14 +416,14 @@ class Pipeline:
             self.guard(run.job_id)(db)
             pair = self.r.load(db, payload['pair_revision_id'], PairRevision, 'pair_revision')
             editorial_notes = self.s.annotations.review_notes(db, pair)
-            existing = self._retain_review(db, pair, payload.get('policy_snapshot_ref'), editorial_notes)
+            policy_ref = payload.get('policy_snapshot_ref') or pair.policy_snapshot_ref
+            existing = self._retain_review(db, pair, policy_ref, editorial_notes)
         if existing:
             with self.r.transaction() as db:
                 self.w.audit(db, run.job_id, 'review.retained', {'review_event_id': existing['review_event_id']})
             self._update(run, state='completed', current_stage='ai_review_retained', current_segment=pair.segment_id, total_segments=1, completed_segments=1)
             return
         run = self._update(run, current_stage='ai_review', current_segment=pair.segment_id, total_segments=1)
-        policy_ref = payload.get('policy_snapshot_ref') or pair.policy_snapshot_ref
         key = self._review_key(run, pair, policy_ref, editorial_notes)
         batch = BatchProcessing(self, run, profile, preflight)
         if not batch.review_queued(pair, policy_ref, editorial_notes, payload['draft_sequence'], key, REVIEW_PROMPT):

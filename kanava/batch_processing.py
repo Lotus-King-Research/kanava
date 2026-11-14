@@ -101,12 +101,11 @@ class BatchProcessing:
                     or execution.response_ref != digest(json_bytes(value))):
                 fail("RESPONSE_ENVELOPE_INVALID", "The batch differs from its verified execution.")
             parent_ref = self.r.reference(db, execution.attempt_id)
-            attempts, failures, skipped = [], {}, []
+            attempts, failures, deferred = [], {}, {}
             for member_id, binding in expected.items():
                 if job_id := binding.get("queued_job_id"):
                     job = db.execute("SELECT state FROM jobs WHERE id=?", (job_id,)).fetchone()
                     if job is None or job[0] != "queued":
-                        skipped.append(member_id)
                         continue
                 item = outputs[member_id]
                 if operation == "review":
@@ -137,18 +136,23 @@ class BatchProcessing:
                     if isinstance(exc, KanavaError) and exc.code not in MEMBER_VALIDATION_ERRORS:
                         raise
                     db.execute("ROLLBACK TO batch_member")
-                    failures[member_id] = exc if isinstance(exc, KanavaError) else KanavaError(
+                    error = exc if isinstance(exc, KanavaError) else KanavaError(
                         "VALIDATION_FAILED", "The batch member failed its passage contract.")
+                    if binding.get("queued_job_id"):
+                        # The queued job owns its own retry and can use its normal path.
+                        deferred[member_id] = error.payload()
+                    else:
+                        failures[member_id] = error
                 else:
                     attempts.append(child.attempt_id)
                 db.execute("RELEASE batch_member")
-            if failures and not attempts and not skipped:
+            if failures and not attempts and not deferred:
                 raise next(iter(failures.values()))
             result = {"execution_ref": parent_ref, "member_attempt_ids": attempts}
             if failures:
                 result["failed_members"] = {member_id: exc.payload() for member_id, exc in failures.items()}
-            if skipped:
-                result["skipped_members"] = skipped
+            if deferred:
+                result["deferred_members"] = deferred
             self.r.finish_operation(db, parent.request_id, {"attempt_id": execution.attempt_id}, result)
             return result
 
@@ -171,7 +175,13 @@ class BatchProcessing:
             return {"recovered_parts": [result, recovered]}
 
         def split(key, context, instructions):
-            items = context["items"]
+            # Companion jobs are still queued. Let them retain their own retry and
+            # failure state when this shared call could not produce a response.
+            items = [item for item in context["items"] if not item.get("queued_job_id")]
+            if len(items) == 1 and len(context["items"]) > 1:
+                recovered = step(f"{key}:part:1", lambda: self.p._request(
+                    self.run, operation, None, instructions, subset_context(context, items), schema))
+                return {"recovered_parts": [recovered]}
             if len(items) < 2:
                 return None
             # Slice the retained request so members keep their original bindings.

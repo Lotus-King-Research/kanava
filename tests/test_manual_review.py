@@ -26,8 +26,8 @@ def review_jobs(s):
         return [dict(row) for row in db.execute("SELECT * FROM jobs WHERE kind='review' ORDER BY rowid")]
 
 
-@pytest.mark.parametrize('pause_second', [False, True])
-def test_queued_compatible_reviews_share_source_without_changing_job_controls(library, pause_second):
+@pytest.mark.parametrize('second_action', ['complete', 'pause', 'invalid'])
+def test_queued_compatible_reviews_share_source_without_changing_job_controls(library, second_action):
     s, project, eid, _ = library
     s.management.update_project(project['project']['project_id'], ProjectManage(operation_id=identity(), expected_version=1,
         title='Batch review', processing={'mode': 'batch', 'batch_size': 2}))
@@ -41,8 +41,15 @@ def test_queued_compatible_reviews_share_source_without_changing_job_controls(li
     first_job, second_job = [job['id'] for job in review_jobs(s)]
     fixture = FixtureCli(s)
     worker = Pipeline(s, fixture)
-    if pause_second:
+    if second_action == 'pause':
         fixture.during_call = lambda _: worker.control(second_job, 'pause')
+    if second_action == 'invalid':
+        def break_companion(operation, value):
+            if hasattr(value, 'items'):
+                value.items[1].findings[0].source_token_ids = [999]
+            return value
+
+        fixture.transform_result = break_companion
     assert worker.run_next()
     assert worker.detail(first_job)['job']['state'] == 'completed'
     assert len(fixture.calls) == 1
@@ -52,14 +59,18 @@ def test_queued_compatible_reviews_share_source_without_changing_job_controls(li
     assert [({**context['shared'], **item['context']})['target_base']['draft_sequence'] for item in context['items']] == [
                 first['draft']['sequence'], second['draft']['sequence']]
     assert len(s.editor.state(eid, 1)['reviews']) == 1
-    if pause_second:
+    if second_action == 'pause':
         assert worker.detail(second_job)['job']['state'] == 'paused'
         assert not s.editor.state(eid, 2)['reviews']
         fixture.during_call = None
         worker.control(second_job, 'resume')
+    if second_action == 'invalid':
+        assert worker.detail(second_job)['job']['state'] == 'queued'
+        assert not s.editor.state(eid, 2)['reviews']
+        fixture.transform_result = None
     assert worker.run_next()
     assert worker.detail(second_job)['job']['state'] == 'completed'
-    assert len(fixture.calls) == 1 + int(pause_second)
+    assert len(fixture.calls) == (1 if second_action == 'complete' else 2)
     assert len(s.editor.state(eid, 2)['reviews']) == 1
     assert not s.editor.state(eid, 2)['ready']
 
