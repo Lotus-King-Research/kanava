@@ -5,6 +5,7 @@ from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
+from unicodedata import category
 from warnings import catch_warnings, filterwarnings
 from zipfile import ZipFile
 
@@ -45,15 +46,26 @@ def word_chunks(text):
     chunks, cursor = [], 0
     for token in tokens:
         start, end = token.start, token.start + token.len
-        if not cursor <= start < end <= len(text) or any(c not in WHITESPACE for c in text[cursor:start]):
+        if not cursor <= start < end <= len(text):
             fail("TOKEN_SNAPSHOT_INVALID", "Botok word spans do not partition the exact Tibetan source.")
+        # The general pack can leave a standalone tsheg after closing punctuation.
+        # Retain every such separator without guessing an uncovered word.
+        chunks.extend(_punctuation_gap(text[cursor:start]))
         chunk = text[start:end].strip(STRIP_SPACES)
         if chunk:
             chunks.append(chunk)
         cursor = end
-    if any(c not in WHITESPACE for c in text[cursor:]):
-        fail("TOKEN_SNAPSHOT_INVALID", "Botok word spans omit the end of the Tibetan source.")
+    chunks.extend(_punctuation_gap(text[cursor:]))
     return chunks, dictionary
+
+
+def _punctuation_gap(text):
+    for char in text:
+        if char in WHITESPACE:
+            continue
+        if not category(char).startswith("P"):
+            fail("TOKEN_SNAPSHOT_INVALID", "Botok word spans omit a non-punctuation source character.")
+        yield char
 
 
 def retain_profile(repo, db, dictionary):
@@ -61,4 +73,4 @@ def retain_profile(repo, db, dictionary):
         "engine": "botok", "version": version("botok"), "options": OPTIONS,
         "dictionary_release": "https://github.com/Esukhia/botok-data/releases/tag/v0.0.1",
         "dictionary_ref": repo.artifact(db, dictionary, "application/zip"),
-        "projection": "Exact scalar spans with leading and trailing whitespace restored as separate tokens."})
+        "projection": "Exact scalar spans with outer whitespace and unclaimed punctuation retained separately."})
