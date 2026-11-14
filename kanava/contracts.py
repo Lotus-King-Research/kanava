@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
 Positive = Annotated[int, Field(ge=1)]
 Offset = Annotated[int, Field(ge=0)]
@@ -585,6 +585,23 @@ class ExecutionProfile(ArtifactModel):
         return cls.model_validate(data)
 
 
+class GeminiReviewProfile(ArtifactModel):
+    transport: Literal["gemini"] = "gemini"
+    model: Literal["gemini-4-hydrogen"] = "gemini-4-hydrogen"
+    reasoning: Literal["xhigh"] = "xhigh"
+    timeout_seconds: int
+    retry_limit: int
+    enabled: bool
+
+    @classmethod
+    def from_execution(cls, profile: ExecutionProfile) -> GeminiReviewProfile:
+        return cls(timeout_seconds=profile.timeout_seconds, retry_limit=profile.retry_limit, enabled=profile.enabled)
+
+
+class GeminiKeyInput(Model):
+    api_key: Annotated[SecretStr, Field(min_length=20, max_length=160)]
+
+
 class Project(ArtifactModel):
     processing: ProcessingSettings | None = Field(default=None, exclude_if=lambda value: value is None)
     project_id: Identity
@@ -708,7 +725,7 @@ class ExecutionRecord(ArtifactModel):
     attempt_id: Identity
     request_id: Identity
     operation: str
-    transport: Literal["cli", "fixture"]
+    transport: Literal["cli", "fixture", "gemini"]
     execution_profile_ref: Hash
     prompt_ref: Hash
     response_schema_ref: Hash

@@ -51,6 +51,8 @@ def _parser():
     api_get = commands.add_parser("api-get", help="GET one native /api/ path, with an optional query, using the selected connection.")
     api_get.add_argument("path")
     api_get.add_argument("--base-url", default=argparse.SUPPRESS)
+    gemini_key = commands.add_parser("review-key-set", help="Set the Gemini AI review key from a private file.")
+    gemini_key.add_argument("--key-file", type=Path, required=True)
     schema = commands.add_parser("schema", help="List native request schemas, or retrieve one complete JSON Schema by name.")
     schema.add_argument("name", nargs="?", help="Native request model, for example DraftSave or ReviewCorrectionApply.")
     schema.add_argument("--base-url", default=argparse.SUPPRESS)
@@ -492,6 +494,11 @@ def _execute(client, args):
         return agent_review.execute(client, args, _request, AgentError)
     if args.command == "api-get":
         return _request(client, "GET", args.path)
+    if args.command == "review-key-set":
+        if args.key_file.stat().st_mode & 0o077:
+            raise AgentError("FILE_ERROR", "The key file must be owner-only.")
+        return _request(client, "PUT", "/api/settings/ai-review",
+                        json={"api_key": args.key_file.read_text(encoding="ascii").strip()})
     if args.command == "schema":
         return _request(client, "GET", "/api/schemas" + ("/" + _id(args.name) if args.name else ""))
     if args.command.startswith('completed-'):

@@ -1,0 +1,18 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "api_key": {
+      "format": "password",
+      "maxLength": 160,
+      "minLength": 20,
+      "title": "Api Key",
+      "type": "string",
+      "writeOnly": true
+    }
+  },
+  "required": [
+    "api_key"
+  ],
+  "title": "GeminiKeyInput",
+  "type": "object"
+}

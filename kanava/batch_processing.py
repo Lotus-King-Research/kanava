@@ -5,7 +5,16 @@ import json
 
 from pydantic import ValidationError
 
-from .contracts import Model, ModelRequest, PairRevision, Project, ReviewResponse, TranslationResponse
+from .contracts import (
+    ExecutionProfile,
+    GeminiReviewProfile,
+    Model,
+    ModelRequest,
+    PairRevision,
+    Project,
+    ReviewResponse,
+    TranslationResponse,
+)
 from .errors import KanavaError, fail
 from .integrity import digest, json_bytes
 from .storage import identity
@@ -95,9 +104,15 @@ class BatchProcessing:
             outputs = {item.request_id: item for item in value.items}
             if len(outputs) != len(value.items) or outputs.keys() != expected.keys():
                 fail("RESPONSE_ENVELOPE_INVALID", "Return each requested batch item exactly once.")
+            profile_matches = self.w.execution_profile_matches(db, parent.execution_profile_ref, execution.execution_profile_ref)
+            if not profile_matches and operation == "review" and execution.transport in {"gemini", "fixture"}:
+                requested = self.r.document(db, parent.execution_profile_ref)
+                if requested.get("transport") == "cli":
+                    upgraded = GeminiReviewProfile.from_execution(ExecutionProfile.from_retained(requested))
+                    profile_matches = execution.execution_profile_ref == digest(json_bytes(upgraded))
             if (parent.operation != operation or execution.operation != operation or execution.status != "completed"
-                    or execution.exit_code != 0 or not execution.context_verified
-                    or not self.w.execution_profile_matches(db, parent.execution_profile_ref, execution.execution_profile_ref)
+                    or execution.exit_code != (None if execution.transport == "gemini" else 0)
+                    or not execution.context_verified or not profile_matches
                     or execution.response_ref != digest(json_bytes(value))):
                 fail("RESPONSE_ENVELOPE_INVALID", "The batch differs from its verified execution.")
             parent_ref = self.r.reference(db, execution.attempt_id)
