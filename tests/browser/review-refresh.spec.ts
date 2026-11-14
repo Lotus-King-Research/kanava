@@ -46,3 +46,30 @@ test('a late suggestion response cannot replace text in another edition', async 
   const origin = await (await page.request.get(`/api/editions/${eid}/segments/1`)).json();
   expect(origin.draft.text).toBe('Written Tibetan text.');
 });
+
+test('Fix with AI queues one correction for the displayed accepted review', async ({page}) => {
+  const {eid} = await open(page);
+  await review(page, eid);
+  await page.getByRole('tab', {name: /^Review/}).click();
+  await page.getByRole('button', {name: 'Fix with AI', exact: true}).click();
+  await expect(page.getByText('Correction queued', {exact: true})).toBeVisible();
+  await expect(page.getByRole('button', {name: 'Fix with AI', exact: true})).toHaveCount(0);
+  const state = await (await page.request.get(`/api/editions/${eid}/segments/1`)).json();
+  expect(state.fix.state).toBe('queued');
+  expect(state.ready).toBe(false);
+});
+
+test('A new project can opt into a bounded automatically repeated correction', async ({page}) => {
+  await page.goto('/');
+  await page.getByRole('button', {name: 'New translation', exact: true}).click();
+  const form = page.getByRole('dialog', {name: 'New translation', exact: true});
+  const limit = form.getByLabel('Maximum rounds per passage and edition', {exact: true});
+  await expect(limit).toBeHidden();
+  await form.getByRole('checkbox', {name: /Auto-fix AI review findings/}).check();
+  await expect(limit).toHaveValue('3');
+  await limit.selectOption('5');
+  await form.getByRole('textbox', {name: 'Tibetan source', exact: true}).fill('བོད་ཡིག།');
+  const created = page.waitForResponse(response => response.url().endsWith('/api/projects') && response.request().method() === 'POST');
+  await form.getByRole('button', {name: 'Create translation', exact: true}).click();
+  expect((await (await created).json()).project.auto_fix).toEqual({enabled: true, rounds: 5});
+});

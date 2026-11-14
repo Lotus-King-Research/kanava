@@ -7,6 +7,7 @@ from pydantic import Field
 
 from .contracts import (
     AnnotationInput,
+    AutoFixSettings,
     Guidelines,
     Hash,
     Identity,
@@ -45,6 +46,7 @@ class LanguageCreate(Model):
 
 
 class ProjectManage(Model):
+    auto_fix: AutoFixSettings | None = Field(default=None, exclude_if=lambda value: value is None)
     processing: ProcessingSettings | None = Field(default=None, exclude_if=lambda value: value is None)
     operation_id: Identity
     expected_version: Positive

@@ -41,6 +41,7 @@ from .contracts import (
     JobControl,
     MemoryReuse,
     Model,
+    PassageFixInput,
     PhoneticEdit,
     PhoneticException,
     PolicyDraftAction,
@@ -119,6 +120,8 @@ class Services:
         self.editor.on_saved = self.realignment.on_saved
         self.projects.on_tokenized = self.realignment.on_tokenized
         self.editor.on_committed = self.pipeline.queue_review
+        self.editor.on_reviewed = self.pipeline.fixes.review_created
+        self.editor.fix_status = self.pipeline.fixes.status
         self.policies.on_changed = self.pipeline.policy_changed
         self.phonetics = self.pipeline.phonetics
         from .phonetic_editing import PhoneticEditing
@@ -392,6 +395,10 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     @app.put('/api/editions/{edition_id}/reading-position')
     def save_reading_position(edition_id: str, body: ReadingPositionSave):
         return services.reading.save_position(edition_id, body)
+
+    @app.post("/api/editions/{edition_id}/segments/{segment_id}/fix")
+    def fix_passage(edition_id: str, segment_id: int, body: PassageFixInput):
+        return services.pipeline.fixes.request(edition_id, segment_id, body)
 
     @app.get("/api/editions/{edition_id}/segments/{segment_id}")
     def segment_state(edition_id: str, segment_id: int):

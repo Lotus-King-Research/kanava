@@ -79,6 +79,9 @@ def _parser():
         command.add_argument("--operation-id", required=True)
         command.add_argument("--parallel", type=int, choices=range(1, 17),
                              help="Concurrent passages (default: 4; retries retain the recorded value).")
+    for command in (translate, prepare):
+        command.add_argument("--auto-fix", nargs="?", const=3, type=int, choices=range(1, 6), metavar="ROUNDS",
+                             help="Automatically correct AI findings; default 3 rounds when enabled.")
     start = commands.add_parser("start", help="Translate the selected source of an existing project.")
     start.add_argument("project_id")
     start.add_argument("--policy", type=Path, required=True)
@@ -106,14 +109,18 @@ def _parser():
     commit = commands.add_parser("commit", help="Accept the current aligned draft and queue fresh AI review.")
     save_draft = commands.add_parser("save-draft", help="Save native DraftSave JSON with its exact supplied revision guards.")
     save_draft.add_argument("--input", type=Path, required=True)
-    for command in (passage, alignments, commit, save_draft):
+    fix = commands.add_parser("fix-passage", help="Queue one agent correction and a fresh AI review.")
+    fix.add_argument("--review-event-id", required=True)
+    fix.add_argument("--expected-revision", type=int, required=True)
+    fix.add_argument("--expected-draft-sequence", type=int, required=True)
+    for command in (passage, alignments, commit, save_draft, fix):
         command.add_argument("edition_id")
         command.add_argument("segment_id", type=int)
     proposals = commands.add_parser("accept-proposals", help="Apply explicitly selected suggestions to their draft.")
     proposals.add_argument("proposal_ids", nargs="+")
     alignment = commands.add_parser("accept-alignment", help="Apply an explicitly selected alignment to its draft.")
     alignment.add_argument("request_id")
-    for command in (proposals, alignment, commit):
+    for command in (proposals, alignment, commit, fix):
         command.add_argument("--operation-id", required=True)
     commit.add_argument("--expected-sequence", type=int, required=True, help="Exact draft sequence inspected by the caller.")
     commit.add_argument("--expected-parent-revision", type=int, required=True, help="Exact accepted revision inspected by the caller (0 if absent).")
@@ -242,9 +249,12 @@ def _prepare(client, args):
     prior = _receipt(client, args.operation_id, "import")
     previous_job = _request(client, "GET", f"/api/jobs/{_id(prior['result']['job_id'])}/summary")["job"] if prior["found"] else None
     source = {"url": args.url} if args.url is not None else {"text": args.text.read_bytes().decode("utf-8")}
+    rounds = args.auto_fix
+    retained = prior["result"]["project"].get("auto_fix") if prior["found"] else None
+    auto_fix = {"enabled": True, "rounds": rounds} if rounds is not None else retained
     project = _request(client, "POST", "/api/projects", operation_id=_key(args.operation_id, "import"),
                        json={**source, "auto_process": False, "max_parallel_segments": _parallel(args, previous_job),
-                             **_processing(args, prior)})
+                             **({"auto_fix": auto_fix} if auto_fix else {}), **_processing(args, prior)})
     project_id, job_id = project["project"]["project_id"], project["job_id"]
     installed = _install_policy(client, args, project_id, original, policy)
     policy_id = installed["policy_id"]
@@ -532,6 +542,11 @@ def _execute(client, args):
         return _export(client, args)
     if args.command == "passage":
         return _passage(client, args)
+    if args.command == "fix-passage":
+        return _request(client, "POST", f"/api/editions/{_id(args.edition_id)}/segments/{args.segment_id}/fix",
+                        json={"operation_id": args.operation_id, "review_event_id": args.review_event_id,
+                              "expected_revision": args.expected_revision,
+                              "expected_draft_sequence": args.expected_draft_sequence})
     if args.command == "alignments":
         return _request(client, "GET", f"/api/editions/{_id(args.edition_id)}/segments/{args.segment_id}/alignment-proposals")
     if args.command == "accept-proposals":

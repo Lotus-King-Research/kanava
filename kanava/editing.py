@@ -53,6 +53,8 @@ class Editor:
         self.w, self.r, self.p, self.t = workspace, workspace.repo, policies, translations
         self.on_saved = None
         self.on_committed = None
+        self.on_reviewed = None
+        self.fix_status = None
 
     @staticmethod
     def _marks(text: str, marks: list[Mark]):
@@ -517,6 +519,8 @@ class Editor:
         event.review_sequence = sequence
         self.r.record(db, event.review_event_id, "review", event)
         self.w.audit(db, pair_id, "review.created", {"review_event_id": event.review_event_id, "review_sequence": sequence})
+        if self.on_reviewed:
+            self.on_reviewed(db, event.model_dump())
         return event
 
     def _reviews(self, db, pair_id: str):
@@ -618,6 +622,7 @@ class Editor:
                     "head": head, "draft": draft, "source_tokens": source.model_dump() if source else None,
                     "target_tokens": [t.model_dump() for t in target_tokens(target_text, edition.target_language, self.w.character(db))],
                     "policy": policy, "ready": ready and not ready_outdated, "needs_policy_review": ready_outdated,
+                    "fix": self.fix_status(db, edition, segment_id, head, draft, current_policy) if self.fix_status else None,
                     "proposals": proposals, "reviews": self._reviews(db, head["pair_revision_id"]) if head else [],
                     "validation_findings": [d.model_dump() for d in self.r.load(db, head["validation_record_id"], ValidationRecord, "validation").diagnostics] if head else [],
                     "marks": draft["marks"] if draft else self._retained_marks(db, head),

@@ -7,12 +7,15 @@ interface StepPage extends RunDetail {next_before: number | null}
 
 /** Run history, one line per run (H1): what ran, how it ended, and when. A run's steps open on demand.
  * The bar's status shows what is happening now; this is the record. */
-const kinds: Record<string, string> = {pipeline: 'Translation run', review: 'Review', alignment: 'Alignment', research: 'Research', annotation: 'Note'};
+const kinds: Record<string, string> = {pipeline: 'Translation run', review: 'Review', alignment: 'Alignment', research: 'Research', annotation: 'Note', passage_fix: 'Passage correction'};
 const states: Record<string, string> = {running: 'Running', queued: 'Waiting', paused: 'Paused', blocked: 'Blocked', failed: 'Failed', cancelled: 'Cancelled', completed: 'Done'};
 const stages: Record<string, string> = {
   preflight: 'starting', segmentation: 'dividing into passages', tokenization: 'preparing words', translation: 'translating', phonetics: 'adding phonetics',
   policy_checks: 'checking terms', ai_review: 'reviewing', awaiting_human_review: 'ready for review', ai_review_retained: 'review kept',
   stage_failures: 'some passages failed', alignment: 'aligning', alignment_proposed: 'alignment suggested', alignment_superseded: 'alignment replaced',
+  fix_translation: 'applying correction', fix_review: 'reviewing correction', fix_passed: 'passed AI review',
+  fix_limit: 'round limit reached', fix_changes_requested: 'changes still requested', fix_uncertain: 'review uncertain',
+  fix_unchanged: 'no correction applied', fix_stopped: 'stopped before overwriting a change',
   research: 'researching', research_complete: 'research ready', annotation: 'answering', annotation_complete: 'answered',
 };
 const operations: Record<string, string> = {tokenization: 'Preparing words', translation: 'Translating', phonetics: 'Adding phonetics', policy_checks: 'Checking terms',

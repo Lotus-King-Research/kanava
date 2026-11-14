@@ -34,7 +34,7 @@ test('a style choice on an inactive pair never styles the active pair instead',a
 test('the menu holds each thing once, in sections, with keyboard navigation and reversible motion',async({page})=>{
   await open(page);const trigger=page.getByRole('button',{name:'Application menu',exact:true});await trigger.focus();await trigger.press('Enter');
   const menu=page.getByRole('menu',{name:'Application menu',exact:true});await expect(menu).toBeVisible();
-  await expect(menu.getByRole('menuitem')).toHaveText(['Library','New translation','Glossary','Guidelines','Notes','Projects and editions','Appearance','Workspace','Keyboard shortcuts','Processing history','Backups','Dictionaries'].map(name=>new RegExp('^'+name)));
+  await expect(menu.getByRole('menuitem')).toHaveText(['Library','New translation','Glossary','Guidelines','Notes','Projects and editions','Appearance','Workspace','AI review settings','Keyboard shortcuts','Processing history','Backups','Dictionaries'].map(name=>new RegExp('^'+name)));
   await expect(menu.getByRole('separator')).toHaveCount(3);
   await expect(menu.getByRole('menuitem',{name:'Library',exact:true})).toBeFocused();await page.keyboard.press('End');await expect(menu.getByRole('menuitem',{name:'Dictionaries',exact:true})).toBeFocused();
   await page.keyboard.press('Escape');await expect(menu).toBeHidden();await expect(trigger).toBeFocused();await expect(trigger).toHaveAttribute('aria-expanded','false');
