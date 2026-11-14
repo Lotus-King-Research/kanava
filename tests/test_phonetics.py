@@ -58,15 +58,15 @@ def test_equal_priority_phonetic_conflict_is_explicit(work, segmented):
 def test_unmapped_tibetan_sign_is_source_linked_and_never_disappears(work):
     from kanava.contracts import ProjectCreate, SegmentProposal
     w, projects, *_ = work
-    result = projects.create(ProjectCreate(text='ྈ།'), 'unknown-import')
+    result = projects.create(ProjectCreate(text='ྀཨཚ།'), 'unknown-import')
     version = result['source_edition']['active_text_version_id']
     with w.repo.transaction() as db:
         provenance = w.repo.artifact(db, {'schema_version': 1, 'actor': 'fixture'})
-    projects.segment(version, [SegmentProposal(text='ྈ།', type='prose', formatting='body', list_item_id=None, boundary_uncertain=False, boundary_reason=None)], provenance)
-    projects.tokenize(version, 1, ['ྈ', '།'], provenance)
+    projects.segment(version, [SegmentProposal(text='ྀཨཚ།', type='prose', formatting='body', list_item_id=None, boundary_uncertain=False, boundary_reason=None)], provenance)
+    projects.tokenize(version, 1, ['ྀཨཚ', '།'], provenance)
     phonetic = Phonetics(w).generate(result['source_edition']['source_edition_id'], 1)
     assert phonetic.unresolved_token_ids == [1]
-    assert 'ྈ' in phonetic.output_text and 'unresolved' in phonetic.output_text
+    assert 'ྀཨཚ' in phonetic.output_text and 'unresolved' in phonetic.output_text
     assert phonetic.units[0].unresolved
 
 
@@ -88,3 +88,25 @@ def test_unmapped_tibetan_sign_is_source_linked_and_never_disappears(work):
 ])
 def test_corpus_readings(source, expected):
     assert word(source) == expected
+
+
+def test_layout_marker_remains_source_linked_with_no_phonetic_output(work):
+    from kanava.contracts import ProjectCreate, SegmentProposal
+
+    workspace, projects, *_ = work
+    text = 'ྈྈ ྈ༔ བོད།'
+    imported = projects.create(ProjectCreate(text=text), 'layout-marker-import')
+    source = imported['source_edition']
+    version_id = source['active_text_version_id']
+    with workspace.repo.transaction() as db:
+        provenance = workspace.repo.artifact(db, {'schema_version': 1, 'actor': 'fixture'})
+    projects.segment(version_id, [SegmentProposal(text=text, type='prose', formatting='body', list_item_id=None,
+        boundary_uncertain=False, boundary_reason=None)], provenance)
+    projects.tokenize(version_id, 1, ['ྈྈ', 'ྈ༔', 'བོད', '།'], provenance)
+
+    phonetic = Phonetics(workspace).generate(source['source_edition_id'], 1)
+    mark = phonetic.units[0]
+    assert (mark.origin, mark.source_start, mark.source_end) == ('punctuation', 0, 2)
+    assert mark.output_start == mark.output_end == 0
+    assert phonetic.output_text == ' : bö.'
+    assert phonetic.unresolved_token_ids == []

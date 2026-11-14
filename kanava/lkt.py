@@ -69,6 +69,7 @@ SANSKRIT_STACKS = re.compile(r'ཀྐ|ངྒ|གྒ|ཉྗ|[དནརསཧ]ྱ|
 SANSKRIT_SYMBOLS = re.compile(r"[a-z]+(?:'[a-z]*)?\Z")
 INVALID_SANSKRIT_MARKS = re.compile(r'[ཾཿྂྃ]{2}|(?<![རལྲླ])ྀ')
 GENITIVE = {'a': 'e', 'e': 'e', 'i': 'i', 'o': 'ö', 'u': 'y'}
+SILENT_LAYOUT_MARKER = 'ྈ'
 
 
 @lru_cache(maxsize=1)

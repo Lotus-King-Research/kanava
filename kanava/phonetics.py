@@ -8,6 +8,7 @@ from .contracts import PhoneticEdit, PhoneticRevision, PhoneticUnit, SourceEditi
 from .domain import Workspace
 from .errors import fail
 from .integrity import digest, json_bytes, strict_text
+from .lkt import SILENT_LAYOUT_MARKER
 from .lkt import word as word
 from .storage import identity, now
 
@@ -15,6 +16,8 @@ ROOT = Path(__file__).with_name('vendor') / 'bophono'
 
 
 SCHEME = 'LKT'
+PUNCTUATION = {'་': ' ', '༌': ' ', '།': '.', '༎': '.', '༏': '.', '༐': '.', '༑': '.', '༔': ':', '༄': '', '༅': '',
+               SILENT_LAYOUT_MARKER: ''}
 
 
 def retain_profiles(repository, db) -> tuple[str, str, str]:
@@ -37,7 +40,8 @@ def retain_profiles(repository, db) -> tuple[str, str, str]:
     current = repository.artifact(db, {**common, 'profile_id': 'lkt-bophono-0c7872d-kanava-1', 'schema': SCHEME,
         'resources': [*files, {'path': 'kanava/lkt.py', 'artifact_ref': repository.artifact(db, rules)}],
         'sanskrit': 'Standard Sanskrit spellings where established, with diacritics removed.',
-        'tibetan_vowels': 'Remove acute accents in generated LKT and retain umlauts.'})
+        'tibetan_vowels': 'Remove acute accents in generated LKT and retain umlauts.',
+        'silent_standalone_layout_markers': [SILENT_LAYOUT_MARKER]})
     return legacy, upstream_lkt, current
 
 
@@ -131,9 +135,10 @@ class Phonetics:
                 if replacement is None:
                     if token.kind == 'whitespace':
                         replacement, kind = token.text, 'whitespace'
-                    elif token.kind == 'punctuation':
-                        table = {'་': ' ', '༌': ' ', '།': '.', '༎': '.', '༏': '.', '༐': '.', '༑': '.', '༔': ':', '༄': '', '༅': ''}
-                        replacement, kind = ''.join(table.get(c, c) for c in token.text), 'punctuation'
+                    elif token.kind == 'punctuation' or (SILENT_LAYOUT_MARKER in token.text
+                            and all(c in PUNCTUATION for c in token.text)):
+                        replacement = ''.join(PUNCTUATION.get(c, c) for c in token.text)
+                        kind = 'punctuation'
                     elif token.text == 'ༀ' or any('\u0f40' <= c <= '\u0fbc' for c in token.text):
                         replacement = word(token.text)
                     else:
