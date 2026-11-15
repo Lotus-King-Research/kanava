@@ -88,11 +88,12 @@ class Interrupted(Exception):
 
 
 class JobCancellation:
-    def __init__(self, worker, job_id):
+    def __init__(self, worker, job_id, halted=None):
         self.worker, self.job_id = worker, job_id
+        self.halted = halted
 
     def is_set(self):
-        if self.worker.stopping.is_set():
+        if self.worker.stopping.is_set() or (self.halted is not None and self.halted.is_set()):
             return True
         with self.worker.r.connection() as db:
             row = db.execute('SELECT state FROM jobs WHERE id=?', (self.job_id,)).fetchone()
@@ -240,10 +241,10 @@ class Pipeline:
         self.wake.set()
         return {'job_id': job_id, 'state': target}
 
-    def guard(self, job_id: str):
+    def guard(self, job_id: str, *, halted=None):
         def check(db):
             row = db.execute('SELECT state FROM jobs WHERE id=?', (job_id,)).fetchone()
-            if self.stopping.is_set() or row is None or row[0] != 'running':
+            if self.stopping.is_set() or (halted is not None and halted.is_set()) or row is None or row[0] != 'running':
                 fail('EXECUTION_CANCELLED', 'Processing was paused, cancelled or interrupted before acceptance.', 409)
         return check
 
@@ -527,7 +528,7 @@ class Pipeline:
     def _step_id(run, key):
         return 'step_' + digest(run.pipeline_run_id + ':' + key)[:32]
 
-    def _step(self, run, key, request_factory, model, profile, preflight, apply):
+    def _step(self, run, key, request_factory, model, profile, preflight, apply, *, halted=None):
         step_id = self._step_id(run, key)
         with self.r.connection() as db:
             exists = db.execute('SELECT 1 FROM entities WHERE id=?', (step_id,)).fetchone()
@@ -591,7 +592,8 @@ class Pipeline:
                     break
             candidate = (model.model_validate_json(self.r.content(db, prior_execution.response_ref))
                          if prior_execution else None)
-        if candidate is not None and not JobCancellation(self, run.job_id).is_set():
+        cancel = JobCancellation(self, run.job_id, halted)
+        if candidate is not None and not cancel.is_set():
             try:
                 result = apply(candidate, prior_execution)
                 self._step_finish(step, result)
@@ -603,7 +605,6 @@ class Pipeline:
                     repair = _repair_diagnostics(exc, candidate)
         if callable(preflight):
             preflight = preflight()
-        cancel = JobCancellation(self, run.job_id)
         for retry in range(profile.retry_limit + 1):
             while (delay := retry_at - time.time()) > 0:
                 if cancel.wait(min(delay, .5)):
@@ -633,7 +634,7 @@ class Pipeline:
                     _, version = self.r.entity(db, step.step_id, RunStep, 'run_step')
                     step.updated_at = now()
                     self.r.put_entity(db, step.step_id, 'run_step', step, version, run.pipeline_run_id)
-                if JobCancellation(self, run.job_id).is_set():
+                if cancel.is_set():
                     raise Interrupted()
                 if execution.error:
                     retry_at = execution.error.get('retry_at', 0)
@@ -692,7 +693,8 @@ class Pipeline:
         width = run.max_parallel_segments
         cancel = JobCancellation(self, run.job_id)
         yielding = False
-        review_error = None
+        translation_error = review_error = None
+        stop_translation = threading.Event()
         stop_reviews = threading.Event()
 
         def review_group(run, group):
@@ -716,9 +718,9 @@ class Pipeline:
                     raise Interrupted()
                 with self.r.connection() as db:
                     yielding = yielding or bool(db.execute(interactive_sql, (now(),)).fetchone())
-                while not yielding and len(translating) < width and cursor < len(groups):
+                while not yielding and not stop_translation.is_set() and len(translating) < width and cursor < len(groups):
                     group = groups[cursor]
-                    translating[translator.submit(self._translate_group, run, group, profile, preflight)] = group
+                    translating[translator.submit(self._translate_group, run, group, profile, preflight, stop_translation)] = group
                     cursor += 1
                 if not translating and not reviewing:
                     break
@@ -746,21 +748,25 @@ class Pipeline:
                         try:
                             accepted = future.result()
                         except Interrupted:
-                            raise
+                            if cancel.is_set() or not stop_translation.is_set():
+                                raise
+                            continue
                         except Exception as exc:
-                            # Publish the blocker before waiting for in-flight calls to cancel.
-                            diagnostic = self._run_error(exc)
-                            self._update(run, state='blocked' if diagnostic.code in BLOCKING else 'failed',
-                                         completed_segments=completed, failed_segments=failed, error=diagnostic)
-                            raise
+                            if translation_error is None:
+                                # Stop sibling translations while saved groups continue through review.
+                                stop_translation.set()
+                                translation_error = self._run_error(exc)
+                                self._update(run, error=translation_error)
+                                failed += len(group)
+                            continue
                         if not accepted:
                             failed += len(group)
                         elif not stop_reviews.is_set():
                             reviewing[reviewer.submit(review_group, run, group)] = group
                 run = self._update(run, completed_segments=completed, failed_segments=failed)
 
-        if review_error:
-            self._update(run, state='blocked' if review_error.code in BLOCKING else 'failed', error=review_error)
+        if error := translation_error or review_error:
+            self._update(run, state='blocked' if error.code in BLOCKING else 'failed', error=error)
         elif yielding and cursor < len(groups):
             self._update(run, state='queued')
             raise Interrupted()
@@ -787,15 +793,17 @@ class Pipeline:
             raise exc
         return False
 
-    def _translate_group(self, run, segments, profile, preflight):
-        if JobCancellation(self, run.job_id).is_set():
+    def _translate_group(self, run, segments, profile, preflight, halted):
+        if JobCancellation(self, run.job_id, halted).is_set():
             raise Interrupted()
         first, last = segments[0].segment_id, segments[-1].segment_id
+        guard = self.guard(run.job_id, halted=halted)
         try:
             for segment in segments:
-                self.s.projects.ensure_words(run.text_version_id, segment.segment_id, guard=self.guard(run.job_id))
+                self.s.projects.ensure_words(run.text_version_id, segment.segment_id, guard=guard)
             if len(segments) > 1:
-                BatchProcessing(self, run, profile, preflight).translate(segments, f'{first}-{last}', TRANSLATION_INSTRUCTIONS)
+                batch = BatchProcessing(self, run, profile, preflight, halted=halted)
+                batch.translate(segments, f'{first}-{last}', TRANSLATION_INSTRUCTIONS)
             else:
                 with self.r.connection() as db:
                     missing = [eid for eid in run.edition_ids if self.w.head(db, eid, first) is None]
@@ -803,11 +811,13 @@ class Pipeline:
                     self._step(run, f'translation:{first}', lambda: self.s.translations.prepare(
                         missing, first, identity('request_'), profile), TranslationResponse, profile, preflight,
                         lambda value, execution: self.s.translations.commit(execution.request_id, execution.attempt_id,
-                            value, guard=self.guard(run.job_id)))
+                            value, guard=guard), halted=halted)
             for segment in segments:
-                self.phonetics.generate(run.source_edition_id, segment.segment_id, guard=self.guard(run.job_id))
+                self.phonetics.generate(run.source_edition_id, segment.segment_id, guard=guard)
             return True
         except KanavaError as exc:
+            if halted.is_set():
+                raise Interrupted() from exc
             return self._group_failed(run, segments, exc)
 
     def _review_group(self, run, segments, profile, preflight):

@@ -101,7 +101,8 @@ def test_missing_review_and_differing_draft_are_incomplete(workflow):
     eid = project['editions'][0]['translation_edition_id']
     report = status(services, project['project']['project_id'])
     assert report['state'] == 'incomplete'
-    assert any(b['code'] == 'AI_REVIEW_MISSING_OR_STALE' and b['segment_ids'] == [1] for b in report['blockers'])
+    assert all(e['translated'] == 2 and e['reviewed'] == 0 for e in report['editions'])
+    assert any(b['code'] == 'AI_REVIEW_MISSING_OR_STALE' and b['segment_ids'] == [1, 2] for b in report['blockers'])
     services.editor.on_saved = None
     services.editor.save(eid, 1, DraftSave(client_id='test', operation_id='edit', expected_sequence=0,
         expected_parent_revision=1, text='Changed text.', alignment=None))
