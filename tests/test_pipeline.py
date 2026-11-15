@@ -495,11 +495,17 @@ def test_new_batches_keep_translating_while_review_and_repair_run(tmp_path):
         worker.stop()
 
 
-def test_failed_review_keeps_other_editions_and_batches_moving(tmp_path):
+@pytest.mark.parametrize(('batch_size', 'yield_to_research'), [(2, False), (1, False), (2, True)])
+def test_failed_review_keeps_other_editions_and_batches_moving(tmp_path, batch_size, yield_to_research):
+    from test_research_memory import ResearchCli
+
+    from kanava.contracts import ResearchInput
+    from kanava.integrity import digest
+
     services = Services(tmp_path)
     project = services.projects.create(ProjectCreate(title='Failure isolation',
-        text='\n\n'.join(['བོད་ ཡིག།'] * 4), processing={'mode': 'batch', 'batch_size': 2},
-        include_word_translation=True), 'review-failure')
+        text='\n\n'.join(['བོད་ ཡིག།'] * 4), processing={'mode': 'batch', 'batch_size': batch_size},
+        max_parallel_segments=1, include_word_translation=True), 'review-failure')
     failed_edition, other_edition = [e['translation_edition_id'] for e in project['editions']]
     fixture = FixtureCli(services)
     fixture.fail_code = 'EXECUTION_TIMEOUT'
@@ -509,23 +515,40 @@ def test_failed_review_keeps_other_editions_and_batches_moving(tmp_path):
         if operation != 'review':
             return False
         context = prompt['context']
-        pair = {**context['shared'], **context['items'][0]['context']}['pair']
+        pair = ({**context['shared'], **context['items'][0]['context']}['pair']
+                if 'items' in context else context['pair'])
         return (pair['translation_edition_id'], pair['segment_id']) == (failed_edition, 1)
 
-    fixture.fail_request = fails
+    def fail_and_queue(operation, prompt):
+        failed = fails(operation, prompt)
+        if yield_to_research and failed and sum(fails(op, p) for op, p in fixture.calls) == 3:
+            services.research.prepare(project['project']['project_id'], ResearchInput(
+                operation_id='research-after-exhaustion', action='lookup_word', translation_edition_id=failed_edition,
+                segment_id=1, side='source', start=0, end=4, selected_text='བོད་', base_text_sha256=digest('བོད་ ཡིག།'),
+                expected_revision=1, expected_draft_sequence=0))
+        return failed
+
+    fixture.fail_request = fail_and_queue
     worker = Pipeline(services, fixture)
     assert worker.run_next()
+    if yield_to_research:
+        assert worker.detail(project['job_id'])['job']['state'] == 'queued'
+        worker.cli = ResearchCli(services)
+        assert worker.run_next()
+        worker.cli = fixture
+        assert worker.run_next()
     detail = worker.detail(project['job_id'])
     assert detail['job']['state'] == 'failed' and detail['run']['error']['code'] == 'EXECUTION_TIMEOUT'
-    assert detail['run']['completed_segments'] == 2
+    assert detail['run']['completed_segments'] == 4 - batch_size
     for edition in (failed_edition, other_edition):
         for segment in range(1, 5):
             passage = services.editor.state(edition, segment)
             assert passage['head']
-            assert bool(passage['reviews']) == (edition != failed_edition or segment > 2)
+            assert bool(passage['reviews']) == (edition != failed_edition or segment > batch_size)
     reviews = [prompt for operation, prompt in fixture.calls if fails(operation, prompt)]
-    assert len(reviews) == 3 and all(prompt == reviews[0] for prompt in reviews)
-    assert len(reviews[0]['context']['items']) == 2
+    assert len(reviews) == 3
+    assert all((prompt['request'], prompt['context']) == (reviews[0]['request'], reviews[0]['context']) for prompt in reviews)
+    assert len(reviews[0]['context'].get('items', [None])) == batch_size
     fixture.fail_request = lambda *_: False
     fixture.calls.clear()
     worker.control(project['job_id'], 'retry')

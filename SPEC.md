@@ -610,7 +610,7 @@ Retryable translation batch failures return to the end of the existing run's wor
 
 Full automation concerns machine work, not an endless self-improvement loop. Initial structurally valid generation is followed by one AI review pass; findings become suggestions for human consideration. Structural failures receive bounded retries under the execution profile. Failed authentication, unavailable model, rate limits, context failures, and dictionary download failures have distinct recoverable states. A paused or failed model does not disable text editing, notes, terminology management, or existing exports.
 
-A review batch that exhausts its retryable attempts leaves its own review incomplete. The worker still reviews other editions and passages that can run and retains all completed work.
+A review request that exhausts its retryable attempts leaves its own review incomplete. The worker still reviews other editions and passages that can run and retains all completed work. A yield or restart preserves spent attempts. An explicit Retry starts a new budget for the missing review.
 
 An edit or policy update during execution cannot be overwritten by a late response. Results retain their original source, expected parent, edition, policy, and request identities. Valid results with stale applicability remain inspectable proposals. Switching projects or editions does not retarget a running operation.
 
