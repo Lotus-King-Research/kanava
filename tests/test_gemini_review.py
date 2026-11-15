@@ -255,7 +255,7 @@ def test_review_wire_restores_compact_fields_and_rejects_wrong_coverage():
             review_value(json.dumps({"items": bad}), wire_model, output_model, request_ids)
 
 
-def test_gemini_continues_stateless_stream_and_counts_each_hop_once(monkeypatch):
+def test_gemini_continues_stateless_stream_and_counts_each_hop_once(monkeypatch, library):
     requests = []
 
     def respond(request):
@@ -283,10 +283,47 @@ def test_gemini_continues_stateless_stream_and_counts_each_hop_once(monkeypatch)
     monkeypatch.setattr(httpx, "AsyncClient", lambda **_: client)
     profile = GeminiReviewProfile(timeout_seconds=30, retry_limit=0, enabled=True)
     evidence = {}
-    report = asyncio.run(GeminiReview._stream(KEY, "review input", {}, profile, evidence))
+    reviewer = GeminiReview(library[0].workspace)
+    report = asyncio.run(reviewer._stream(KEY, "review input", {}, profile, evidence))
     assert report == '{"outcome":"pass"}'
     assert requests[0]["generation_config"] == {"thinking_level": "xhigh", "max_output_tokens": 131072}
     assert requests[0]["stream"] and not requests[0]["store"]
     assert requests[1] == {**requests[0], "continuation_token": "checkpoint"}
     assert evidence["usage"] == {"total_input_tokens": 10000, "total_cached_tokens": 8192,
                                  "total_thought_tokens": 72736, "total_output_tokens": 7}
+
+
+def test_batch_setup_survives_a_new_reviewer_and_only_reuses_unchanged_policy(library):
+    workspace = library[0].workspace
+    requests, evidence = [], [{}, {}, {}]
+    steps = [{"type": "thought", "signature": "example-signature"},
+             {"type": "model_output", "content": [{"type": "text", "text": '{"items":[]}'}]}]
+
+    def respond(request):
+        body = json.loads(request.content)
+        requests.append(body)
+        assert not body['stream'] and not body['store']
+        return httpx.Response(200, json={"status": "completed", "model": MODEL, "steps": steps,
+                                        "usage": {"total_input_tokens": 4300, "total_cached_tokens": 0}})
+
+    async def review_inputs():
+        payload = {"model": MODEL, "stream": True, "store": False,
+                   "generation_config": {"thinking_level": "xhigh", "max_output_tokens": 131072},
+                   "response_format": {"schema": BatchResponse[GeminiItem].model_json_schema()}}
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            inputs = []
+            for index, policy in enumerate(("same", "same", "changed")):
+                body = {**payload, "input": json.dumps({"shared": {"policy": policy}, "context": {"passage": index}})}
+                inputs.append(await GeminiReview(workspace)._batch_input(client, body, {"x-goog-api-key": KEY},
+                                                                        evidence[index]))
+            return inputs
+
+    first, second, changed = asyncio.run(review_inputs())
+    assert len(requests) == 2
+    assert first[:-1] == second[:-1] == [*requests[0]["input"], *steps]
+    assert first[-1] != second[-1]
+    assert changed[0] != first[0]
+    assert first[-1]["content"][0]["text"] == '{"context":{"passage":0}}'
+    assert evidence[0]['setup_usage']['total_input_tokens'] == 4300
+    assert evidence[0]['setup_ref'] == evidence[1]['setup_ref'] != evidence[2]['setup_ref']
+    assert 'setup_usage' not in evidence[1]

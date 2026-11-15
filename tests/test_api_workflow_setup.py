@@ -135,7 +135,7 @@ def test_project_processing_groups_model_calls_and_retains_per_passage_evidence(
             assert state['ready'] is False
 
 
-def test_invalid_batch_member_preserves_valid_passages_and_retries_only_failure(client):
+def test_invalid_batch_member_rolls_back_and_retries_the_full_request(client):
     http, services = client
     fixture = FixtureCli(services)
     services.pipeline.cli = fixture
@@ -152,20 +152,20 @@ def test_invalid_batch_member_preserves_valid_passages_and_retries_only_failure(
     assert http.get(f'/api/jobs/{job_id}').json()['run']['state'] == 'failed'
     for edition in project['editions']:
         eid = edition['translation_edition_id']
-        assert http.get(f"/api/editions/{eid}/segments/1").json()['head']
+        assert http.get(f"/api/editions/{eid}/segments/1").json()['head'] is None
         assert http.get(f"/api/editions/{eid}/segments/2").json()['head'] is None
     fixture.transform_result = None
     assert http.post(f'/api/jobs/{job_id}/control', json={'action': 'retry'}).status_code == 200
     assert services.pipeline.run_next()
     detail = http.get(f'/api/jobs/{job_id}').json()
     assert detail['run']['state'] == 'completed', detail
-    calls = [tuple(item['target_segment_id'] for item in prompt['context']['items'])
-             for operation, prompt in fixture.calls if operation == 'translation']
-    assert calls[0] == (1, 2) and all(call == (2,) for call in calls[1:])
+    calls = [prompt for operation, prompt in fixture.calls if operation == 'translation']
+    assert all(prompt == calls[0] for prompt in calls)
+    assert [item['target_segment_id'] for item in calls[0]['context']['items']] == [1, 2]
 
 
 @pytest.mark.parametrize('stage', ['translation', 'review'])
-def test_batch_timeout_splits_and_retry_reuses_accepted_parts(client, stage):
+def test_batch_timeout_retries_the_exact_retained_request(client, stage):
     http, services = client
     fixture = FixtureCli(services)
     fixture.review_outcome = 'pass'
@@ -175,48 +175,32 @@ def test_batch_timeout_splits_and_retry_reuses_accepted_parts(client, stage):
     job_id = project['job_id']
     eid = project['editions'][0]['translation_edition_id']
 
-    def members(operation, prompt):
+    def belongs(operation, prompt):
         if operation != stage:
-            return ()
+            return False
         context = prompt['context']
         if stage == 'translation':
-            return tuple(item['target_segment_id'] for item in context['items'])
-        items = [{**context['shared'], **item['context']} for item in context['items']]
-        if stage == 'review':
-            if items[0]['pair']['translation_edition_id'] != eid:
-                return ()
-            return tuple(item['pair']['segment_id'] for item in items)
-        return tuple(item['target_segment']['segment_id'] for item in items)
+            return True
+        first = {**context['shared'], **context['items'][0]['context']}
+        return first['pair']['translation_edition_id'] == eid
 
-    def fail_request(operation, prompt):
-        ids = members(operation, prompt)
-        return ids == (1, 2, 3, 4) or 3 in ids
-
-    fixture.fail_request = fail_request
+    fixture.fail_request = belongs
     assert services.pipeline.run_next()
     detail = http.get(f'/api/jobs/{job_id}').json()
     assert detail['run']['state'] == 'failed', detail
-    calls = [(ids, prompt) for operation, prompt in fixture.calls if (ids := members(operation, prompt))]
-    assert [ids for ids, _ in calls[:3]] == [(1, 2, 3, 4), (1, 2), (3, 4)]
-    assert all(ids == (3,) for ids, _ in calls[3:-1])
-    assert calls[-1][0] == (4,)
-    def expand(prompt):
-        context = prompt['context']
-        return [{**item, 'context': {**context['shared'], **item['context']}} for item in context['items']]
-
-    root_items = expand(calls[0][1])
-    for ids, prompt in calls[1:]:
-        assert expand(prompt) == [root_items[sid - 1] for sid in ids]
+    assert detail['run']['error']['code'] == 'EXECUTION_TIMEOUT'
+    calls = [prompt for operation, prompt in fixture.calls if belongs(operation, prompt)]
+    assert len(calls) == 3 and all(prompt == calls[0] for prompt in calls)
+    assert len(calls[0]['context']['items']) == 4
+    assert all(':part:' not in step['key'] for step in detail['steps'])
 
     def state(sid):
         return http.get(f'/api/editions/{eid}/segments/{sid}').json()
 
     if stage == 'translation':
-        assert state(3)['head'] is None
-        assert all(state(sid)['head'] for sid in (1, 2, 4))
-    elif stage == 'review':
-        assert not state(3)['reviews']
-        assert all(state(sid)['reviews'] for sid in (1, 2, 4))
+        assert all(state(sid)['head'] is None for sid in range(1, 5))
+    else:
+        assert all(not state(sid)['reviews'] for sid in range(1, 5))
 
     fixture.calls.clear()
     fixture.fail_request = lambda operation, prompt: False
@@ -225,9 +209,7 @@ def test_batch_timeout_splits_and_retry_reuses_accepted_parts(client, stage):
     detail = http.get(f'/api/jobs/{job_id}').json()
     assert detail['run']['state'] == 'completed', detail
     assert detail['run']['completed_segments'] == 4
-    resumed = [(ids, prompt) for operation, prompt in fixture.calls if (ids := members(operation, prompt))]
-    assert [ids for ids, _ in resumed] == [(3,)]
-    assert expand(resumed[0][1]) == [root_items[2]]
+    assert [prompt for operation, prompt in fixture.calls if belongs(operation, prompt)] == [calls[0]]
     assert all(len(state(sid)['reviews']) == 1 for sid in range(1, 5))
 
 
@@ -255,7 +237,7 @@ def test_native_botok_tokenization_preserves_exact_source_and_reuses_snapshot(cl
         assert db.execute("SELECT count(*) FROM records WHERE kind='execution'").fetchone()[0] == 0
 
 
-def test_batch_that_cannot_fit_splits_before_model_execution(client, monkeypatch):
+def test_batch_that_cannot_fit_reports_context_error_without_splitting(client, monkeypatch):
     from kanava.errors import fail
 
     http, services = client
@@ -275,8 +257,8 @@ def test_batch_that_cannot_fit_splits_before_model_execution(client, monkeypatch
 
     monkeypatch.setattr(fixture, 'execute', check)
     assert services.pipeline.run_next()
-    assert services.pipeline.detail(project['job_id'])['job']['state'] == 'completed'
-    assert [ids for ids in checked if ids] == [[1, 2, 3, 4], [1, 2], [3, 4]]
-    calls = [prompt['context'] for op, prompt in fixture.calls if op == 'translation']
-    assert [len(context['items']) for context in calls] == [2, 2]
-    assert all('source' in context['shared'] and 'policy_documents' in context['shared'] for context in calls)
+    result = services.pipeline.detail(project['job_id'])
+    assert result['job']['state'] == 'blocked'
+    assert result['run']['error']['code'] == 'CONTEXT_TOO_LARGE'
+    assert [ids for ids in checked if ids] == [[1, 2, 3, 4]]
+    assert all(op != 'translation' for op, _ in fixture.calls)

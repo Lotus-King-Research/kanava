@@ -9,7 +9,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
 
-from .batch_processing import BatchProcessing, processing_groups
+from .batch_processing import REVIEW_JOB_AVAILABLE, BatchProcessing, processing_groups
 from .cli import CODEX_SESSION_EXPIRED, CODEX_SESSION_REJECTED, CODEX_SIGN_IN_REQUIRED, Cli
 from .contracts import (
     Diagnostic,
@@ -256,7 +256,13 @@ class Pipeline:
 
     def run_next(self):
         with self.r.transaction() as db:
-            row = db.execute("SELECT * FROM jobs WHERE state='queued' AND kind IN ('pipeline','research','alignment','review','annotation','passage_fix') AND (kind!='alignment' OR json_extract(payload,'$.available_at')<=?) ORDER BY CASE kind WHEN 'annotation' THEN 0 WHEN 'research' THEN 0 WHEN 'alignment' THEN 1 WHEN 'review' THEN 2 WHEN 'passage_fix' THEN 2 ELSE 3 END,created_at,id LIMIT 1", (now(),)).fetchone()
+            row = db.execute(f"""SELECT j.* FROM jobs j WHERE j.state='queued'
+                AND j.kind IN ('pipeline','research','alignment','review','annotation','passage_fix')
+                AND (j.kind!='alignment' OR json_extract(j.payload,'$.available_at')<=?)
+                AND (j.kind!='review' OR {REVIEW_JOB_AVAILABLE})
+                ORDER BY CASE j.kind WHEN 'annotation' THEN 0 WHEN 'research' THEN 0 WHEN 'alignment' THEN 1
+                                     WHEN 'review' THEN 2 WHEN 'passage_fix' THEN 2 ELSE 3 END,j.created_at,j.id LIMIT 1""",
+                (now(),)).fetchone()
             if not row:
                 return False
             payload = json.loads(row['payload'])
@@ -510,7 +516,7 @@ class Pipeline:
     def _step_id(run, key):
         return 'step_' + digest(run.pipeline_run_id + ':' + key)[:32]
 
-    def _step(self, run, key, request_factory, model, profile, preflight, apply, *, recover_batch=None):
+    def _step(self, run, key, request_factory, model, profile, preflight, apply):
         step_id = self._step_id(run, key)
         with self.r.connection() as db:
             exists = db.execute('SELECT 1 FROM entities WHERE id=?', (step_id,)).fetchone()
@@ -544,19 +550,18 @@ class Pipeline:
                 context = self.r.document(db, request['context_ref'])
                 instructions = self.r.document(db, request['instructions_ref'])['instructions']
 
-        def resume_smaller_requests():
-            if recover_batch is not None:
-                result = recover_batch(key, context, instructions)
-                if result is not None:
-                    self._step_finish(step, result)
-                    return result
-            return None
-
         # Interrupted libraries may retain the earlier literal-text segmentation
         # contract. Resume its exact request, without changing its schema or input.
         if step.operation == 'segmentation' and request['response_schema_ref'] == digest(json_bytes(SegmentationResponse.model_json_schema())):
             model = SegmentationResponse
         repair = None
+        is_batch = 'items' in context and 'shared' in context
+        if is_batch and step.operation == 'review':
+            companion_jobs = [(run.job_id, item['queued_job_id']) for item in context['items'] if item.get('queued_job_id')]
+            if companion_jobs:
+                with self.r.transaction() as db:
+                    db.executemany("UPDATE jobs SET payload=json_set(payload,'$.batch_owner_job_id',?) WHERE id=?",
+                                   companion_jobs)
         with self.r.connection() as db:
             # The CLI can finish durably before the pipeline records its attempt.
             finished = db.execute("SELECT artifact_ref FROM events WHERE entity_id=? AND kind='execution.finished' ORDER BY sequence",
@@ -583,10 +588,8 @@ class Pipeline:
             except KanavaError as exc:
                 if exc.code not in RETRYABLE:
                     raise
-                repair = _repair_diagnostics(exc, candidate)
-        if step.error and step.error.code in {'EXECUTION_TIMEOUT', 'CONTEXT_TOO_LARGE'}:
-            if (result := resume_smaller_requests()) is not None:
-                return result
+                if not is_batch:
+                    repair = _repair_diagnostics(exc, candidate)
         if callable(preflight):
             preflight = preflight()
         cancel = JobCancellation(self, run.job_id)
@@ -632,12 +635,12 @@ class Pipeline:
                     _, version = self.r.entity(db, step.step_id, RunStep, 'run_step')
                     step.state, step.error, step.updated_at = 'failed', Diagnostic(code=exc.code, path=key, message=str(exc)), now()
                     self.r.put_entity(db, step.step_id, 'run_step', step, version, run.pipeline_run_id)
-                if exc.code in {'EXECUTION_TIMEOUT', 'CONTEXT_TOO_LARGE'}:
-                    if (result := resume_smaller_requests()) is not None:
-                        return result
+                    if is_batch:
+                        self.w.audit(db, run.job_id, 'pipeline.batch_attempt_failed',
+                                     {'request_id': step.request_id, 'step_key': key, 'error': exc.payload()})
                 if exc.code not in RETRYABLE or retry >= profile.retry_limit:
                     raise
-                if execution is None or execution.value is not None or repair is None:
+                if not is_batch and (execution is None or execution.value is not None or repair is None):
                     repair = _repair_diagnostics(exc, execution.value if execution else None)
         raise AssertionError('Bounded retry loop must return or raise.')
 
@@ -682,7 +685,9 @@ class Pipeline:
                 return self._process_segment(run, group[0], profile, preflight)
             return self._process_batch(run, group, profile, preflight)
 
-        interactive_sql = "SELECT 1 FROM jobs WHERE state='queued' AND (kind IN ('research','review','annotation','passage_fix') OR kind='alignment' AND json_extract(payload,'$.available_at')<=?) LIMIT 1"
+        interactive_sql = f"""SELECT 1 FROM jobs j WHERE j.state='queued' AND
+            (j.kind IN ('research','annotation','passage_fix') OR j.kind='review' AND {REVIEW_JOB_AVAILABLE}
+             OR j.kind='alignment' AND json_extract(j.payload,'$.available_at')<=?) LIMIT 1"""
         if width == 1:
             for offset, group in enumerate(groups):
                 if JobCancellation(self, run.job_id).is_set():
@@ -760,12 +765,10 @@ class Pipeline:
                 batch.review(segments, edition_id, key, REVIEW_PROMPT)
             return True
         except KanavaError as exc:
-            if exc.code in BLOCKING:
-                raise
             with self.r.transaction() as db:
                 self.w.audit(db, run.job_id, 'pipeline.batch_failed',
                              {'segment_ids': [segment.segment_id for segment in segments], 'error': exc.payload()})
-            return False
+            raise
 
     def _policy_check(self, db, pair, segment, policy, policy_ref):
         key = 'policy_check_' + pair.pair_revision_id
