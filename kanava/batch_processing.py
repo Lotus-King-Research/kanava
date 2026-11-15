@@ -61,8 +61,9 @@ def processing_groups(segments, settings):
 
 
 class BatchProcessing:
-    def __init__(self, pipeline, run, profile, preflight):
+    def __init__(self, pipeline, run, profile, preflight, *, halted=None):
         self.p, self.run, self.profile, self.preflight = pipeline, run, profile, preflight
+        self.halted = halted
         self.r, self.s, self.w = pipeline.r, pipeline.s, pipeline.w
 
     def _prepare(self, operation, instructions, requests, schema, queued_jobs=None):
@@ -93,7 +94,7 @@ class BatchProcessing:
 
     def _apply(self, operation, value, execution):
         with self.r.transaction() as db:
-            self.p.guard(self.run.job_id)(db)
+            self.p.guard(self.run.job_id, halted=self.halted)(db)
             parent = self.r.load(db, execution.request_id, ModelRequest, "model_request")
             expected = {item["request_id"]: item for item in self.r.document(db, parent.context_ref)["items"]}
             outputs = {item.request_id: item for item in value.items}
@@ -159,7 +160,8 @@ class BatchProcessing:
         def apply(value, execution):
             return self._apply(operation, value, execution)
 
-        result = self.p._step(self.run, key, request_factory, schema, self.profile, self.preflight, apply)
+        result = self.p._step(self.run, key, request_factory, schema, self.profile, self.preflight, apply,
+                              halted=self.halted)
         unfinished = (result.get("failed_members", {}) | result.get("deferred_members", {})).keys()
         if unfinished:
             # Older versions could finish the parent step with only some members recorded.
@@ -173,7 +175,8 @@ class BatchProcessing:
                 context = self.r.document(db, parent.context_ref)
                 instructions = self.r.document(db, parent.instructions_ref)["instructions"]
             self.p._step(self.run, key + ":retry", lambda: self.p._request(
-                self.run, operation, None, instructions, context, schema), schema, self.profile, self.preflight, apply)
+                self.run, operation, None, instructions, context, schema), schema, self.profile, self.preflight, apply,
+                halted=self.halted)
 
     def translate(self, segments, key, instructions):
         with self.r.connection() as db:

@@ -61,6 +61,7 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
     stack = AsyncExitStack()
     lock = asyncio.Lock()
     slots = threading.BoundedSemaphore(max_executions)
+    review_slots = threading.BoundedSemaphore(max_executions)
 
     async def library(aid, name="library"):
         if not ACCOUNT_ID.fullmatch(aid):
@@ -78,6 +79,7 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
                 repo.hosted_root = account_root
                 repo.hosted_server_root = root
                 inner.state.services.pipeline.cli.slots = slots
+                inner.state.services.pipeline.cli.review_slots = review_slots
                 await stack.enter_async_context(inner.router.lifespan_context(inner))
                 apps[key] = inner
             return apps[key]
