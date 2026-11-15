@@ -51,13 +51,15 @@ class Cli:
     def __init__(self, workspace: Workspace):
         self.w, self.r = workspace, workspace.repo
         self.slots = None
+        self.review_slots = None
 
     @contextmanager
-    def execution_slot(self, cancel=None):
-        if self.slots is None:
+    def execution_slot(self, cancel=None, *, review=False):
+        slots = self.review_slots if review and self.review_slots is not None else self.slots
+        if slots is None:
             yield
             return
-        while not self.slots.acquire(timeout=.1):
+        while not slots.acquire(timeout=.1):
             if cancel and cancel.is_set():
                 fail("EXECUTION_CANCELLED", "The AI request was cancelled while waiting for capacity.")
         try:
@@ -65,7 +67,7 @@ class Cli:
                 fail("EXECUTION_CANCELLED", "The AI request was cancelled.")
             yield
         finally:
-            self.slots.release()
+            slots.release()
 
     @staticmethod
     def environment() -> dict:
@@ -250,8 +252,7 @@ class Cli:
             from .gemini_review import GeminiReview
             from .review_prompt import compact_review_prompt
             prompt = compact_review_prompt(self.w, prompt)
-            # Use the host's shared AI capacity limit for both transports.
-            with self.execution_slot(cancel):
+            with self.execution_slot(cancel, review=True):
                 return GeminiReview(self.w).execute(request_id, prompt, output_model, profile, cancel)
         started = now()
         attempt_id = identity("attempt_")

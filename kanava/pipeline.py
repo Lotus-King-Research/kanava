@@ -1,4 +1,4 @@
-"""One durable, bounded CLI queue per library; stages resume against their retained inputs."""
+"""Durable processing jobs with bounded translation, review, and repair workers."""
 from __future__ import annotations
 
 import fcntl
@@ -156,18 +156,28 @@ class Pipeline:
             if self.stopping.is_set():
                 return
             self.recover_jobs()
-            next_recovery_check = 0.0
-            while not self.stopping.is_set():
+            with ThreadPoolExecutor(max_workers=1, thread_name_prefix='kanava-repair') as pool:
+                repair = pool.submit(self._work, repairs=True)
                 try:
-                    if time.monotonic() >= next_recovery_check:
-                        self.recover_codex_sign_in()
-                        next_recovery_check = time.monotonic() + 5
-                    if not self.run_next():
-                        self.wake.wait(.5)
-                        self.wake.clear()
-                except Exception as exc:
-                    self.worker_error = f'{type(exc).__name__}: {exc}'
-                    self.stopping.wait(1)
+                    self._work(repairs=False)
+                finally:
+                    self.stopping.set()
+                    self.wake.set()
+                    repair.result()
+
+    def _work(self, *, repairs):
+        next_recovery_check = 0.0
+        while not self.stopping.is_set():
+            try:
+                if time.monotonic() >= next_recovery_check:
+                    self.recover_codex_sign_in()
+                    next_recovery_check = time.monotonic() + 5
+                if not self.run_next(repairs=repairs):
+                    self.wake.wait(.5)
+                    self.wake.clear()
+            except Exception as exc:
+                self.worker_error = f'{type(exc).__name__}: {exc}'
+                self.stopping.wait(1)
 
     def recover_jobs(self):
         with self.r.transaction() as db:
@@ -254,15 +264,16 @@ class Pipeline:
                        (updated.state, json_bytes(updated.error).decode() if updated.error else None, now(), run.job_id))
             return updated
 
-    def run_next(self):
+    def run_next(self, *, repairs=None):
         with self.r.transaction() as db:
             row = db.execute(f"""SELECT j.* FROM jobs j WHERE j.state='queued'
                 AND j.kind IN ('pipeline','research','alignment','review','annotation','passage_fix')
                 AND (j.kind!='alignment' OR json_extract(j.payload,'$.available_at')<=?)
                 AND (j.kind!='review' OR {REVIEW_JOB_AVAILABLE})
+                AND (? IS NULL OR (j.kind='passage_fix') = ?)
                 ORDER BY CASE j.kind WHEN 'annotation' THEN 0 WHEN 'research' THEN 0 WHEN 'alignment' THEN 1
                                      WHEN 'review' THEN 2 WHEN 'passage_fix' THEN 2 ELSE 3 END,j.created_at,j.id LIMIT 1""",
-                (now(),)).fetchone()
+                (now(), repairs, repairs)).fetchone()
             if not row:
                 return False
             payload = json.loads(row['payload'])
@@ -676,99 +687,143 @@ class Pipeline:
         with self.r.connection() as db:
             manifest, _ = self.w.manifest(db, run.text_version_id)
         run = self._update(run, total_segments=len(manifest.segments), completed_segments=0, failed_segments=0)
-        completed, failed = 0, 0
-        width = run.max_parallel_segments
+        completed, failed, cursor = 0, 0, 0
         groups = processing_groups(manifest.segments, run.processing)
+        width = run.max_parallel_segments
+        cancel = JobCancellation(self, run.job_id)
+        yielding = False
+        review_error = None
+        stop_reviews = threading.Event()
 
-        def process_group(group):
-            if len(group) == 1:
-                return self._process_segment(run, group[0], profile, preflight)
-            return self._process_batch(run, group, profile, preflight)
+        def review_group(run, group):
+            if stop_reviews.is_set():
+                return None
+            try:
+                return self._review_group(run, group, profile, preflight)
+            except Exception:
+                stop_reviews.set()
+                raise
 
         interactive_sql = f"""SELECT 1 FROM jobs j WHERE j.state='queued' AND
-            (j.kind IN ('research','annotation','passage_fix') OR j.kind='review' AND {REVIEW_JOB_AVAILABLE}
+            (j.kind IN ('research','annotation') OR j.kind='review' AND {REVIEW_JOB_AVAILABLE}
              OR j.kind='alignment' AND json_extract(j.payload,'$.available_at')<=?) LIMIT 1"""
-        if width == 1:
-            for offset, group in enumerate(groups):
-                if JobCancellation(self, run.job_id).is_set():
+
+        with (ThreadPoolExecutor(max_workers=width, thread_name_prefix='kanava-translate') as translator,
+              ThreadPoolExecutor(max_workers=1, thread_name_prefix='kanava-review') as reviewer):
+            translating, reviewing = {}, {}
+            while translating or reviewing or cursor < len(groups):
+                if cancel.is_set():
                     raise Interrupted()
-                accepted = process_group(group)
-                completed += len(group) * int(accepted)
-                failed += len(group) * int(not accepted)
-                run = self._update(run, completed_segments=completed, failed_segments=failed)
                 with self.r.connection() as db:
-                    interactive = db.execute(interactive_sql, (now(),)).fetchone()
-                if interactive and offset + 1 < len(groups):
-                    self._update(run, state='queued')
-                    raise Interrupted()
-        else:
-            cursor, yielding = 0, False
-            with ThreadPoolExecutor(max_workers=width, thread_name_prefix='kanava-segment') as pool:
-                futures = {}
-                while futures or cursor < len(groups):
-                    if JobCancellation(self, run.job_id).is_set():
-                        raise Interrupted()
-                    with self.r.connection() as db:
-                        yielding = yielding or bool(db.execute(interactive_sql, (now(),)).fetchone())
-                    # Refill only free slots. Interactive work stops dispatch, then waits
-                    # for this run's bounded set of owned segments to drain before yielding.
-                    while not yielding and len(futures) < width and cursor < len(groups):
-                        group = groups[cursor]
-                        futures[pool.submit(process_group, group)] = group
-                        cursor += 1
-                    if not futures:
-                        break
-                    run = self._update(run, current_stage='translation', current_segment=min(group[0].segment_id for group in futures.values()))
-                    done, _ = wait(futures, return_when=FIRST_COMPLETED)
-                    for future in done:
+                    yielding = yielding or bool(db.execute(interactive_sql, (now(),)).fetchone())
+                while not yielding and len(translating) < width and cursor < len(groups):
+                    group = groups[cursor]
+                    translating[translator.submit(self._translate_group, run, group, profile, preflight)] = group
+                    cursor += 1
+                if not translating and not reviewing:
+                    break
+                active = translating or reviewing
+                run = self._update(run, current_stage='translation' if translating else 'ai_review',
+                                   current_segment=min(group[0].segment_id for group in active.values()))
+                done, _ = wait(translating.keys() | reviewing.keys(), return_when=FIRST_COMPLETED)
+                for future in sorted(done, key=lambda future: future in translating):
+                    if future in reviewing:
+                        group = reviewing.pop(future)
                         try:
                             accepted = future.result()
                         except Interrupted:
                             raise
                         except Exception as exc:
-                            # Change durable state BEFORE executor shutdown waits. Every owned
-                            # CLI request and commit guard then observes cancellation immediately.
-                            blocking = isinstance(exc, KanavaError) and exc.code in BLOCKING
-                            code = exc.code if isinstance(exc, KanavaError) else 'INTERNAL_ERROR'
-                            self._update(run, state='blocked' if blocking else 'failed',
-                                         error=Diagnostic(code=code, path='run', message=str(exc)))
+                            review_error = self._run_error(exc)
+                            self._update(run, error=review_error)
+                            failed += len(group)
+                        else:
+                            if accepted is not None:
+                                completed += len(group) * int(accepted)
+                                failed += len(group) * int(not accepted)
+                    else:
+                        group = translating.pop(future)
+                        try:
+                            accepted = future.result()
+                        except Interrupted:
                             raise
-                        group = futures.pop(future)
-                        completed += len(group) * int(accepted)
-                        failed += len(group) * int(not accepted)
-                        segment_id = group[-1].segment_id
-                        earliest = min(group[0].segment_id for group in futures.values()) if futures else (groups[cursor][0].segment_id if cursor < len(groups) else segment_id)
-                        run = self._update(run, completed_segments=completed, failed_segments=failed, current_segment=earliest)
-            if yielding and cursor < len(groups):
-                self._update(run, state='queued')
-                raise Interrupted()
-        self._update(run, state='completed' if failed == 0 else 'failed', current_stage='awaiting_human_review' if failed == 0 else 'stage_failures',
-                     error=None if failed == 0 else Diagnostic(code='STAGE_FAILURES', path='segments', message=f'{failed} passages failed. Retry resumes from saved progress.'))
+                        except Exception as exc:
+                            # Publish the blocker before waiting for in-flight calls to cancel.
+                            diagnostic = self._run_error(exc)
+                            self._update(run, state='blocked' if diagnostic.code in BLOCKING else 'failed',
+                                         completed_segments=completed, failed_segments=failed, error=diagnostic)
+                            raise
+                        if not accepted:
+                            failed += len(group)
+                        elif not stop_reviews.is_set():
+                            reviewing[reviewer.submit(review_group, run, group)] = group
+                run = self._update(run, completed_segments=completed, failed_segments=failed)
 
-    def _process_batch(self, run, segments, profile, preflight):
-        first, last = segments[0].segment_id, segments[-1].segment_id
-        key = f'{first}-{last}'
-        batch = BatchProcessing(self, run, profile, preflight)
-        try:
-            if run.max_parallel_segments == 1:
-                self._update(run, current_stage='tokenization', current_segment=first)
-            for segment in segments:
-                self.s.projects.ensure_words(run.text_version_id, segment.segment_id, guard=self.guard(run.job_id))
-            if run.max_parallel_segments == 1:
-                self._update(run, current_stage='translation', current_segment=first)
-            batch.translate(segments, key, TRANSLATION_INSTRUCTIONS)
-            for segment in segments:
-                self.phonetics.generate(run.source_edition_id, segment.segment_id, guard=self.guard(run.job_id))
-            if run.max_parallel_segments == 1:
-                self._update(run, current_stage='ai_review', current_segment=first)
-            for edition_id in run.edition_ids:
-                batch.review(segments, edition_id, key, REVIEW_PROMPT)
-            return True
-        except KanavaError as exc:
-            with self.r.transaction() as db:
+        if review_error:
+            self._update(run, state='blocked' if review_error.code in BLOCKING else 'failed', error=review_error)
+        elif yielding and cursor < len(groups):
+            self._update(run, state='queued')
+            raise Interrupted()
+        else:
+            self._update(run, state='completed' if failed == 0 else 'failed',
+                         current_stage='awaiting_human_review' if failed == 0 else 'stage_failures',
+                         error=None if failed == 0 else Diagnostic(code='STAGE_FAILURES', path='segments',
+                             message=f'{failed} passages failed. Retry resumes from saved progress.'))
+
+    @staticmethod
+    def _run_error(exc):
+        return Diagnostic(code=exc.code if isinstance(exc, KanavaError) else 'INTERNAL_ERROR',
+                          path='run', message=str(exc))
+
+    def _group_failed(self, run, segments, exc):
+        with self.r.transaction() as db:
+            if len(segments) > 1:
                 self.w.audit(db, run.job_id, 'pipeline.batch_failed',
                              {'segment_ids': [segment.segment_id for segment in segments], 'error': exc.payload()})
-            raise
+            elif exc.code not in BLOCKING:
+                self.w.audit(db, run.job_id, 'pipeline.segment_failed',
+                             {'segment_id': segments[0].segment_id, 'error': exc.payload()})
+        if len(segments) > 1 or exc.code in BLOCKING:
+            raise exc
+        return False
+
+    def _translate_group(self, run, segments, profile, preflight):
+        if JobCancellation(self, run.job_id).is_set():
+            raise Interrupted()
+        first, last = segments[0].segment_id, segments[-1].segment_id
+        try:
+            for segment in segments:
+                self.s.projects.ensure_words(run.text_version_id, segment.segment_id, guard=self.guard(run.job_id))
+            if len(segments) > 1:
+                BatchProcessing(self, run, profile, preflight).translate(segments, f'{first}-{last}', TRANSLATION_INSTRUCTIONS)
+            else:
+                with self.r.connection() as db:
+                    missing = [eid for eid in run.edition_ids if self.w.head(db, eid, first) is None]
+                if missing:
+                    self._step(run, f'translation:{first}', lambda: self.s.translations.prepare(
+                        missing, first, identity('request_'), profile), TranslationResponse, profile, preflight,
+                        lambda value, execution: self.s.translations.commit(execution.request_id, execution.attempt_id,
+                            value, guard=self.guard(run.job_id)))
+            for segment in segments:
+                self.phonetics.generate(run.source_edition_id, segment.segment_id, guard=self.guard(run.job_id))
+            return True
+        except KanavaError as exc:
+            return self._group_failed(run, segments, exc)
+
+    def _review_group(self, run, segments, profile, preflight):
+        if JobCancellation(self, run.job_id).is_set():
+            raise Interrupted()
+        first, last = segments[0].segment_id, segments[-1].segment_id
+        try:
+            if len(segments) > 1:
+                batch = BatchProcessing(self, run, profile, preflight)
+                for edition_id in run.edition_ids:
+                    batch.review(segments, edition_id, f'{first}-{last}', REVIEW_PROMPT)
+            else:
+                self._review_segment(run, segments[0], profile, preflight)
+            return True
+        except KanavaError as exc:
+            return self._group_failed(run, segments, exc)
 
     def _policy_check(self, db, pair, segment, policy, policy_ref):
         key = 'policy_check_' + pair.pair_revision_id
@@ -777,56 +832,29 @@ class Pipeline:
                           'policy_ref': policy_ref, 'findings': self.s.policies.checks(policy, segment.source_text, pair.target_text),
                           'created_at': now()})
 
-    def _process_segment(self, run, segment, profile, preflight):
-        def stage(name):
-            if JobCancellation(self, run.job_id).is_set():
-                raise Interrupted()
-            if run.max_parallel_segments == 1:
-                self._update(run, current_stage=name, current_segment=segment.segment_id)
-
-        try:
-            stage('tokenization')
-            self.s.projects.ensure_words(run.text_version_id, segment.segment_id, guard=self.guard(run.job_id))
-            stage('translation')
+    def _review_segment(self, run, segment, profile, preflight):
+        for edition_id in run.edition_ids:
             with self.r.connection() as db:
-                missing = [eid for eid in run.edition_ids if self.w.head(db, eid, segment.segment_id) is None]
-            if missing:
-                self._step(run, f'translation:{segment.segment_id}', lambda missing=missing, segment=segment: self.s.translations.prepare(missing, segment.segment_id,
-                    identity('request_'), profile), TranslationResponse, profile, preflight,
-                    lambda value, execution, run=run: self.s.translations.commit(execution.request_id, execution.attempt_id, value, guard=self.guard(run.job_id)))
-            stage('phonetics')
-            self.phonetics.generate(run.source_edition_id, segment.segment_id, guard=self.guard(run.job_id))
-            for edition_id in run.edition_ids:
-                with self.r.connection() as db:
-                    head = self.w.head(db, edition_id, segment.segment_id)
-                    if not head:
-                        continue
-                    pair = PairRevision.model_validate(head)
-                    edition = self.w.edition(db, edition_id)
-                stage('policy_checks')
-                with self.r.transaction() as db:
-                    self.guard(run.job_id)(db)
-                    policy = self.s.policies.effective(db, edition)
-                    policy_ref = self.r.artifact(db, policy)
-                    self._policy_check(db, pair, segment, policy, policy_ref)
-                    editorial_notes = self.s.annotations.review_notes(db, pair)
-                    if self._retain_review(db, pair, policy_ref, editorial_notes):
-                        continue
-                stage('ai_review')
-                def apply_review(value, execution, target_pair=pair, run=run):
-                    result = self.s.editor.review(target_pair.pair_revision_id, value, 'ai', self._execution_ref(execution),
-                        operation_id=execution.request_id, guard=self.guard(run.job_id), proposals=self.review_proposals(target_pair, value, execution))
-                    return result
-                key = self._review_key(run, pair, policy_ref, editorial_notes)
-                self._step(run, key, lambda target_pair=pair, run=run, policy_ref=policy_ref, notes=editorial_notes: self._review_request(run, target_pair, policy_ref=policy_ref, editorial_notes=notes),
-                    ReviewResponse, profile, preflight, apply_review)
-            return True
-        except KanavaError as exc:
-            if exc.code in BLOCKING:
-                raise
+                head = self.w.head(db, edition_id, segment.segment_id)
+                if not head:
+                    continue
+                pair = PairRevision.model_validate(head)
+                edition = self.w.edition(db, edition_id)
             with self.r.transaction() as db:
-                self.w.audit(db, run.job_id, 'pipeline.segment_failed', {'segment_id': segment.segment_id, 'error': exc.payload()})
-            return False
+                self.guard(run.job_id)(db)
+                policy = self.s.policies.effective(db, edition)
+                policy_ref = self.r.artifact(db, policy)
+                self._policy_check(db, pair, segment, policy, policy_ref)
+                editorial_notes = self.s.annotations.review_notes(db, pair)
+                if self._retain_review(db, pair, policy_ref, editorial_notes):
+                    continue
+            def apply_review(value, execution, target_pair=pair, run=run):
+                result = self.s.editor.review(target_pair.pair_revision_id, value, 'ai', self._execution_ref(execution),
+                    operation_id=execution.request_id, guard=self.guard(run.job_id), proposals=self.review_proposals(target_pair, value, execution))
+                return result
+            key = self._review_key(run, pair, policy_ref, editorial_notes)
+            self._step(run, key, lambda target_pair=pair, run=run, policy_ref=policy_ref, notes=editorial_notes: self._review_request(run, target_pair, policy_ref=policy_ref, editorial_notes=notes),
+                ReviewResponse, profile, preflight, apply_review)
 
     def _execution_ref(self, execution):
         with self.r.connection() as db:

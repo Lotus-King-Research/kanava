@@ -342,21 +342,26 @@ def test_shutdown_queues_interrupted_run_for_restart(queued):
     assert pipeline.detail(project['job_id'])['job']['state'] == 'queued'
 
 
-def test_interactive_research_runs_between_completed_pipeline_segments(queued):
+def test_interactive_research_runs_between_completed_pipeline_segments(queued, monkeypatch):
     from test_research_memory import ResearchCli
 
     from kanava.contracts import ResearchInput
     from kanava.integrity import digest
     s,pipeline,fixture,project=queued
     research_job=None
-    def enqueue(operation):
+    generate = pipeline.phonetics.generate
+
+    def enqueue(source_id, segment_id, **kwargs):
         nonlocal research_job
-        if operation=='review' and research_job is None:
+        result = generate(source_id, segment_id, **kwargs)
+        if segment_id == 1 and research_job is None:
             eid=project['editions'][0]['translation_edition_id']
             research_job=s.research.prepare(project['project']['project_id'],ResearchInput(operation_id='interactive',action='lookup_word',
                 translation_edition_id=eid,segment_id=1,side='source',start=0,end=4,selected_text='བོད་',base_text_sha256=digest('བོད་ ཡིག།'),
                 expected_revision=1,expected_draft_sequence=0))
-    fixture.during_call=enqueue
+        return result
+
+    monkeypatch.setattr(pipeline.phonetics, 'generate', enqueue)
     pipeline.run_next()
     assert pipeline.detail(project['job_id'])['run']['state']=='queued'
     assert pipeline.detail(project['job_id'])['run']['completed_segments']==1
@@ -370,17 +375,21 @@ def test_interactive_research_runs_between_completed_pipeline_segments(queued):
     assert len([c for c in fixture.calls if c[0]=='translation'])==2
 
 
-def test_mapping_requests_run_between_translation_passages(queued):
+def test_mapping_requests_run_between_translation_passages(queued, monkeypatch):
     from test_realignment import MappingCli, request
     s, pipeline, fixture, project = queued
     item = None
 
-    def enqueue(operation):
-        nonlocal item
-        if operation == 'review' and item is None:
-            item = request(s, project['editions'][0]['translation_edition_id'])
+    generate = pipeline.phonetics.generate
 
-    fixture.during_call = enqueue
+    def enqueue(source_id, segment_id, **kwargs):
+        nonlocal item
+        result = generate(source_id, segment_id, **kwargs)
+        if segment_id == 1 and item is None:
+            item = request(s, project['editions'][0]['translation_edition_id'])
+        return result
+
+    monkeypatch.setattr(pipeline.phonetics, 'generate', enqueue)
     assert pipeline.run_next()
     assert pipeline.detail(project['job_id'])['run']['completed_segments'] == 1
     assert pipeline.detail(project['job_id'])['run']['state'] == 'queued'
@@ -438,6 +447,75 @@ def parallel_project(tmp_path, width, segments):
     return services, project
 
 
+def test_new_batches_keep_translating_while_review_and_repair_run(tmp_path):
+    services = Services(tmp_path)
+    project = services.projects.create(ProjectCreate(title='Overlapping stages',
+        text='\n\n'.join(['བོད་ ཡིག།'] * 6), processing={'mode': 'batch', 'batch_size': 2},
+        auto_fix={'enabled': True, 'rounds': 1}), 'overlapping-stages')
+    first_review, next_review = threading.Event(), threading.Event()
+    release_first, release_all = threading.Event(), threading.Event()
+    new_translation, repair_started = threading.Event(), threading.Event()
+
+    class OverlappingCli(FixtureCli):
+        def execute(self, request_id, operation, prompt, *args, **kwargs):
+            context = prompt['context']
+            if operation == 'translation' and context.get('repair'):
+                repair_started.set()
+                assert release_all.wait(10)
+            if operation == 'translation' and context.get('items', [{}])[0].get('target_segment_id') == 5:
+                new_translation.set()
+                assert release_all.wait(10)
+            if operation == 'review' and 'items' in context:
+                item = {**context['shared'], **context['items'][0]['context']}
+                if item['pair']['segment_id'] == 1 and not first_review.is_set():
+                    first_review.set()
+                    assert release_first.wait(10)
+                if item['pair']['segment_id'] == 3:
+                    next_review.set()
+                    assert release_all.wait(10)
+            return super().execute(request_id, operation, prompt, *args, **kwargs)
+
+    worker = services.pipeline
+    worker.cli = OverlappingCli(services)
+    worker.start()
+    try:
+        assert first_review.wait(10)
+        assert new_translation.wait(10), 'A later batch must start while the first review is still active.'
+        release_first.set()
+        assert next_review.wait(10)
+        assert repair_started.wait(10), 'A repair must start while a new batch and a review are active.'
+        assert worker.detail(project['job_id'])['job']['state'] == 'running'
+    finally:
+        release_first.set()
+        release_all.set()
+        worker.stop()
+
+
+def test_failed_review_keeps_later_translations_and_retries_the_exact_batch(tmp_path):
+    services = Services(tmp_path)
+    project = services.projects.create(ProjectCreate(title='Failure isolation',
+        text='\n\n'.join(['བོད་ ཡིག།'] * 4), processing={'mode': 'batch', 'batch_size': 2}), 'review-failure')
+    fixture = FixtureCli(services)
+    fixture.fail_operation = 'review'
+    fixture.fail_code = 'EXECUTION_TIMEOUT'
+    worker = Pipeline(services, fixture)
+    assert worker.run_next()
+    detail = worker.detail(project['job_id'])
+    assert detail['job']['state'] == 'failed' and detail['run']['error']['code'] == 'EXECUTION_TIMEOUT'
+    edition = project['editions'][0]['translation_edition_id']
+    assert services.editor.state(edition, 4)['head']
+    reviews = [prompt for operation, prompt in fixture.calls if operation == 'review']
+    assert len(reviews) == 3 and all(prompt == reviews[0] for prompt in reviews)
+    assert len(reviews[0]['context']['items']) == 2
+    fixture.fail_operation = None
+    fixture.calls.clear()
+    worker.control(project['job_id'], 'retry')
+    assert worker.run_next()
+    assert worker.detail(project['job_id'])['job']['state'] == 'completed'
+    assert fixture.calls[0] == ('review', reviews[0])
+    assert all(operation == 'review' for operation, _ in fixture.calls)
+
+
 def test_parallel_window_bounds_requests_and_covers_every_passage(tmp_path):
     services, project = parallel_project(tmp_path, 3, 6)
 
@@ -445,19 +523,22 @@ def test_parallel_window_bounds_requests_and_covers_every_passage(tmp_path):
         def __init__(self, services):
             super().__init__(services)
             self.barrier, self.lock = threading.Barrier(3), threading.Lock()
-            self.active = self.maximum = 0
+            self.active = {'translation': 0, 'review': 0}
+            self.maximum = self.active.copy()
 
         def execute(self, request_id, operation, prompt, *args, **kwargs):
+            if operation not in self.active:
+                return super().execute(request_id, operation, prompt, *args, **kwargs)
             with self.lock:
-                self.active += 1
-                self.maximum = max(self.maximum, self.active)
+                self.active[operation] += 1
+                self.maximum[operation] = max(self.maximum[operation], self.active[operation])
             try:
                 if operation == 'translation':
                     self.barrier.wait(timeout=5)
                 return super().execute(request_id, operation, prompt, *args, **kwargs)
             finally:
                 with self.lock:
-                    self.active -= 1
+                    self.active[operation] -= 1
 
     fixture = ConcurrentCli(services)
     pipeline = Pipeline(services, fixture)
@@ -466,7 +547,8 @@ def test_parallel_window_bounds_requests_and_covers_every_passage(tmp_path):
     assert detail['run']['state'] == 'completed', detail
     assert detail['run']['max_parallel_segments'] == 3
     assert detail['run']['completed_segments'] == 6
-    assert fixture.maximum == 3 and fixture.active == 0
+    assert fixture.maximum == {'translation': 3, 'review': 1}
+    assert not any(fixture.active.values())
     assert [op for op, _ in fixture.calls].count('translation') == 6
     with services.workspace.repo.connection() as db:
         assert db.execute('SELECT count(*) FROM revisions').fetchone()[0] == 12
@@ -541,7 +623,6 @@ def test_parallel_block_cancels_sibling_before_join_and_retry_keeps_completed_pa
     detail = pipeline.detail(project['job_id'])
     assert detail['run']['state'] == 'blocked', detail
     assert detail['run']['error']['code'] == 'RATE_LIMITED'
-    assert detail['run']['completed_segments'] == 2
     assert fixture.sibling_cancelled.is_set()
     with services.workspace.repo.connection() as db:
         assert db.execute('SELECT count(*) FROM revisions').fetchone()[0] == 4
@@ -554,9 +635,9 @@ def test_parallel_block_cancels_sibling_before_join_and_retry_keeps_completed_pa
     assert detail['run']['completed_segments'] == 4
     assert sorted(prompt['request']['target_segment_id'] for op, prompt in fixture.calls
                   if op == 'translation') == [1, 2, 3, 3, 4]
-    assert [op for op, _ in fixture.calls].count('review') == 8
     with services.workspace.repo.connection() as db:
         assert db.execute('SELECT count(*) FROM revisions').fetchone()[0] == 8
+        assert db.execute("SELECT count(*) FROM records WHERE kind='review'").fetchone()[0] == 8
 
 
 def test_parallel_default_keeps_existing_request_hashes_and_payloads(queued):
@@ -616,7 +697,7 @@ def test_rolling_window_uses_free_slot_while_earliest_passage_remains_busy(tmp_p
             assert fixture.advanced.wait(timeout=5), 'A free slot must process passage 3 while passage 1 is still busy.'
             detail = pipeline.detail(project['job_id'])
             assert detail['run']['current_segment'] == 1
-            assert detail['run']['completed_segments'] >= 1
+            assert services.editor.state(project['editions'][0]['translation_edition_id'], 2)['head']
         finally:
             fixture.release.set()
         assert future.result(timeout=5)
@@ -624,7 +705,7 @@ def test_rolling_window_uses_free_slot_while_earliest_passage_remains_busy(tmp_p
     assert [op for op, _ in fixture.calls].count('translation') == 4
 
 
-def test_rolling_window_stops_dispatch_for_interactive_work_and_drains_before_yield(tmp_path):
+def test_rolling_window_stops_dispatch_for_interactive_work_and_drains_before_yield(tmp_path, monkeypatch):
     from test_research_memory import ResearchCli
 
     from kanava.contracts import ResearchInput
@@ -639,16 +720,23 @@ def test_rolling_window_stops_dispatch_for_interactive_work_and_drains_before_yi
         def execute(self, request_id, operation, prompt, *args, **kwargs):
             if operation == 'translation' and prompt['request']['target_segment_id'] == 1:
                 assert self.release.wait(timeout=5)
-            if operation == 'review' and prompt['context']['target_segment']['segment_id'] == 2 and self.research_job is None:
-                self.research_job = services.research.prepare(project['project']['project_id'], ResearchInput(
-                    operation_id='interactive-window', action='lookup_word', translation_edition_id=project['editions'][0]['translation_edition_id'],
-                    segment_id=2, side='source', start=0, end=4, selected_text='བོད་', base_text_sha256=digest('བོད་ ཡིག།'),
-                    expected_revision=1, expected_draft_sequence=0))
-                self.queued.set()
             return super().execute(request_id, operation, prompt, *args, **kwargs)
 
     fixture = InteractiveCli(services)
     pipeline = Pipeline(services, fixture)
+    generate = pipeline.phonetics.generate
+
+    def enqueue(source_id, segment_id, **kwargs):
+        result = generate(source_id, segment_id, **kwargs)
+        if segment_id == 2 and fixture.research_job is None:
+            fixture.research_job = services.research.prepare(project['project']['project_id'], ResearchInput(
+                operation_id='interactive-window', action='lookup_word', translation_edition_id=project['editions'][0]['translation_edition_id'],
+                segment_id=2, side='source', start=0,end=4, selected_text='བོད་', base_text_sha256=digest('བོད་ ཡིག།'),
+                expected_revision=1, expected_draft_sequence=0))
+            fixture.queued.set()
+        return result
+
+    monkeypatch.setattr(pipeline.phonetics, 'generate', enqueue)
     with ThreadPoolExecutor(max_workers=1) as driver:
         future = driver.submit(pipeline.run_next)
         try:
