@@ -30,7 +30,7 @@ class HistoryPages:
             return {'items': [dict(row) for row in rows[:limit]], 'total': total,
                     'next_before': rows[limit - 1]['rowid'] if len(rows) > limit else None}
 
-    def job(self, job_id, before=0, limit=40, include_steps=True):
+    def job(self, job_id, before=0, limit=40, include_steps=True, include_attempts=False):
         self.bounds(before, limit)
         with self.r.connection() as db:
             job = db.execute('SELECT * FROM jobs WHERE id=?', (job_id,)).fetchone()
@@ -43,6 +43,23 @@ class HistoryPages:
                 'AND (?=0 OR rowid<?) ORDER BY rowid DESC LIMIT ?',
                 (job['run_id'], before, before, limit + 1)).fetchall() if include_steps else []
             steps = [self.r.entity(db, row['id'], kind='run_step')[0] for row in rows[:limit]]
+            if include_attempts:
+                for step in steps:
+                    if step['state'] not in {'failed', 'interrupted'}:
+                        continue
+                    attempts = []
+                    for (ref,) in db.execute(
+                        "SELECT artifact_ref FROM events WHERE entity_id=? "
+                        "AND kind IN ('execution.finished','execution.recovered') ORDER BY sequence DESC LIMIT 6",
+                        (step['request_id'],),
+                    ):
+                        event = self.r.document(db, ref)
+                        if diagnostics := event.get('cli_diagnostics'):
+                            attempts.append({'attempt_id': event['attempt_id'], 'status': event['status'],
+                                             'error_code': (event.get('error') or {}).get('code'),
+                                             **diagnostics})
+                    if attempts:
+                        step['cli_attempts'] = list(reversed(attempts))
             return {'job': dict(job), 'run': run, 'steps': steps,
                     'next_before': rows[limit - 1]['rowid'] if len(rows) > limit else None,
                     'worker_error': self.s.pipeline.worker_error}

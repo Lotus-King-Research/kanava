@@ -14,10 +14,19 @@ from kanava.errors import KanavaError
 def cli_process(tmp_path):
     script = tmp_path / 'fake-codex'
     script.write_text('''#!/usr/bin/env python3
-import json,sys,time
+import json,os,sys,time
 from pathlib import Path
 args=sys.argv
 prompt=json.load(sys.stdin)
+if prompt.get('recover'):
+    trace = Path(os.environ['CODEX_ROLLOUT_TRACE_ROOT']) / 'trace-test'
+    trace.mkdir(parents=True)
+    events = [{'type':'inference_started'},
+              {'type':'inference_failed','error':'idle timeout waiting for websocket'},
+              {'type':'inference_started'}]
+    (trace / 'trace.jsonl').write_text(''.join(json.dumps(
+        {'schema_version':1,'wall_time_unix_ms':i,'payload':e}) + '\\n' for i,e in enumerate(events)))
+    time.sleep(prompt['recover'])
 if prompt.get('sleep'): time.sleep(10)
 response={'tokens':['བོད་','ཡིག','།']}
 if prompt.get('invalid'): response={'tokens':['x'],'unexpected':True}
@@ -96,7 +105,82 @@ def test_cli_cancellation_retains_attributed_attempt(work, cli_process):
                                  ExecutionProfile(), cancel=cancel, preflight=cli_process)
     assert result.execution.status == 'cancelled'
     assert result.error['code'] == 'EXECUTION_CANCELLED'
+
+
+def test_cli_timeout_distinguishes_slot_wait_from_provider_execution(work, cli_process):
+    Path(cli_process["executable"]).write_text("""#!/usr/bin/env python3
+import json, os, sys, time
+from pathlib import Path
+trace = Path(os.environ['CODEX_ROLLOUT_TRACE_ROOT']) / 'trace-test'
+trace.mkdir(parents=True)
+event = {'schema_version': 1, 'thread_id': 'fixture-thread', 'wall_time_unix_ms': 123,
+         'payload': {'type': 'inference_started', 'request_payload': 'private trace payload'}}
+failed = {**event, 'wall_time_unix_ms': 234, 'payload': {'type': 'inference_failed',
+          'error': 'stream disconnected before completion: idle timeout waiting for websocket',
+          'upstream_request_id': 'req-provider', 'partial_response_payload': 'private trace payload'}}
+(trace / 'trace.jsonl').write_text(json.dumps(event) + '\\n' + json.dumps(failed) + '\\n{"unfinished":')
+line = 'timestamp DEBUG codex_core::stream_events_utils: Output item item_type="reasoning" item_id="rs_one"'
+print(line, line, sep='\\n', file=sys.stderr)
+time.sleep(30)
+""")
+    cli = Cli(work[0])
+    waiting = threading.Event()
+
+    class ObservableSlot:
+        slot = threading.BoundedSemaphore(1)
+
+        def acquire(self, timeout):
+            waiting.set()
+            return self.slot.acquire(timeout=timeout)
+
+        def release(self):
+            self.slot.release()
+
+    cli.slots = ObservableSlot()
+    cli.slots.slot.acquire()
+
+    def release():
+        if waiting.wait(5):
+            threading.Event().wait(.15)
+        cli.slots.release()
+
+    releaser = threading.Thread(target=release)
+    releaser.start()
+    try:
+        profile = ExecutionProfile().model_copy(update={"timeout_seconds": 1})
+        result = cli.execute('req', 'translation', {}, TokenizationResponse, profile, preflight=cli_process)
+    finally:
+        releaser.join()
+
+    assert result.error['code'] == 'EXECUTION_TIMEOUT'
+    with cli.r.connection() as db:
+        ref = db.execute("SELECT artifact_ref FROM events WHERE entity_id='req' AND kind='execution.finished'").fetchone()[0]
+        event = cli.r.document(db, ref)
+    diagnostics = event['cli_diagnostics']
+    assert diagnostics['capacity_wait_ms'] >= 120
+    assert diagnostics['process_ms'] >= 1000
+    assert diagnostics['trace_available'] and diagnostics['thread_id'] == 'fixture-thread'
+    assert diagnostics['inference_events'] == [
+        {'kind': 'inference_started', 'at_unix_ms': 123},
+        {'kind': 'inference_failed', 'at_unix_ms': 234, 'upstream_request_id': 'req-provider',
+         'partial_response': True, 'failure': 'websocket_idle_timeout'},
+    ]
+    assert diagnostics['completed_output_items'] == {'reasoning': 1}
+    assert 'private trace payload' not in json.dumps(event)
+    assert not (cli.r.directory / 'runtime' / result.execution.attempt_id).exists()
     assert result.execution.token_usage is None
+
+
+@pytest.mark.parametrize('delay,expected', [(1.25, 'completed'), (5, 'failed')])
+def test_cli_allows_one_bounded_transport_recovery(work, cli_process, delay, expected):
+    cli = Cli(work[0])
+    profile = ExecutionProfile().model_copy(update={'timeout_seconds': 1})
+    result = cli.execute('req', 'translation', {'recover': delay}, TokenizationResponse, profile, preflight=cli_process)
+    assert result.execution.status == expected
+    assert (result.error or {}).get('code') == ('EXECUTION_TIMEOUT' if expected == 'failed' else None)
+    with cli.r.connection() as db:
+        ref = db.execute("SELECT artifact_ref FROM events WHERE entity_id='req' AND kind='execution.finished'").fetchone()[0]
+        assert cli.r.document(db, ref)['cli_diagnostics']['recovery_seconds'] == 1
 
 
 def test_oversized_context_fails_before_model_invocation():

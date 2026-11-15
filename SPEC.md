@@ -250,6 +250,8 @@ Attempt state transitions are recorded as append-only events: `queued -> running
 
 Partial output, malformed JSON, timeouts, and interrupted invocations cannot create accepted revisions. Preserve the attempt record and diagnostic artifacts. Retrying starts a new attempt; it never mutates an earlier attempt.
 
+For CLI translation, the profile timeout is the normal process budget. If Codex has recorded a transport failure and begun a new inference in the same invocation, Kanava lets that recovery finish within one additional window, capped at the profile timeout or 15 minutes, whichever is shorter. The window is recorded in the execution audit; cancellation still stops the active process.
+
 Automatic retries are limited by the pinned execution profile and reuse the exact request. A corrective prompt, changed context, changed model settings, or changed token snapshot creates a new request. Do not silently clean up response content to make it pass.
 
 An idempotency key is bound to one exact request payload. Reusing the key with a different payload is an error. A request can commit at most one atomic result set, containing one revision per requested edition: retries or resumed workers return that existing set once committed. A deliberately new translation uses a new request and key.
