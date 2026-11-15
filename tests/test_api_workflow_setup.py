@@ -174,11 +174,16 @@ def test_project_processing_groups_model_calls_and_retains_per_passage_evidence(
             assert state['ready'] is False
 
 
-def test_invalid_batch_member_rolls_back_and_retries_the_full_request(client):
+@pytest.mark.parametrize('scenario', ['exhaustion', 'restart', 'rate_limit'])
+def test_batch_saves_translation_and_suggestions_before_retries_finish(client, monkeypatch, scenario):
+    from kanava.batch_processing import BatchProcessing
+    from kanava.errors import KanavaError
+
     http, services = client
     fixture = FixtureCli(services)
+    fixture.review_outcome = 'pass'
     services.pipeline.cli = fixture
-    project = create(http, text='བོད་ ཡིག།\n\nབོད་ ཡིག།', processing={'mode': 'whole'})
+    project = create(http, text='བོད་ ཡིག།\n\nབོད་ ཡིག།', processing={'mode': 'whole'}, include_word_translation=True)
     job_id = project['job_id']
 
     def break_alignment(operation, value):
@@ -187,12 +192,49 @@ def test_invalid_batch_member_rolls_back_and_retries_the_full_request(client):
         return value
 
     fixture.transform_result = break_alignment
+    if scenario == 'restart':
+        apply = BatchProcessing._apply
+
+        def stop_after_apply(batch, operation, value, execution):
+            try:
+                return apply(batch, operation, value, execution)
+            except KanavaError:
+                services.pipeline.stopping.set()
+                raise
+
+        with monkeypatch.context() as patch:
+            patch.setattr(BatchProcessing, '_apply', stop_after_apply)
+            assert services.pipeline.run_next()
+        assert http.get(f'/api/jobs/{job_id}').json()['run']['state'] == 'queued'
+        for edition in project['editions']:
+            eid = edition['translation_edition_id']
+            assert http.get(f'/api/editions/{eid}/segments/1').json()['head']
+            assert http.get(f'/api/editions/{eid}/segments/2').json()['proposals']
+        services.pipeline.stopping.clear()
+    elif scenario == 'rate_limit':
+        fixture.fail_request = lambda operation, _: operation == 'translation' and sum(
+            op == 'translation' for op, _ in fixture.calls) > 1
+
     assert services.pipeline.run_next()
-    assert http.get(f'/api/jobs/{job_id}').json()['run']['state'] == 'failed'
+    run = http.get(f'/api/jobs/{job_id}').json()['run']
+    assert run['state'] == ('blocked' if scenario == 'rate_limit' else 'failed')
+    assert (run['completed_segments'], run['failed_segments']) == (1, 1)
+    translated_revisions = {}
     for edition in project['editions']:
         eid = edition['translation_edition_id']
-        assert http.get(f"/api/editions/{eid}/segments/1").json()['head'] is None
-        assert http.get(f"/api/editions/{eid}/segments/2").json()['head'] is None
+        saved = http.get(f'/api/editions/{eid}/segments/1').json()
+        assert saved['head']['target_text'] == 'Tibetan text.' and saved['reviews'][0]['outcome'] == 'pass'
+        translated_revisions[eid] = saved['head']['pair_revision_id']
+        waiting = http.get(f'/api/editions/{eid}/segments/2').json()
+        assert waiting['head'] is None and not waiting['ready']
+        proposal, = waiting['proposals']
+        assert proposal['state'] == 'pending' and proposal['new_text'] == 'Tibetan text.'
+        assert proposal['request_id'] and proposal['attempt_id']
+        if edition['purpose'] == 'readable':
+            assert proposal['proposed_alignment'] is None
+
+    assert len([1 for operation, _ in fixture.calls if operation == 'translation']) == (2 if scenario == 'rate_limit' else 3)
+    fixture.fail_request = lambda *_: False
     fixture.transform_result = None
     assert http.post(f'/api/jobs/{job_id}/control', json={'action': 'retry'}).status_code == 200
     assert services.pipeline.run_next()
@@ -201,6 +243,35 @@ def test_invalid_batch_member_rolls_back_and_retries_the_full_request(client):
     calls = [prompt for operation, prompt in fixture.calls if operation == 'translation']
     assert all(prompt == calls[0] for prompt in calls)
     assert [item['target_segment_id'] for item in calls[0]['context']['items']] == [1, 2]
+    for eid, retained in translated_revisions.items():
+        assert http.get(f'/api/editions/{eid}/segments/1').json()['head']['pair_revision_id'] == retained
+        recovered = http.get(f'/api/editions/{eid}/segments/2').json()
+        assert recovered['head']['target_text'] == 'Tibetan text.'
+        assert recovered['proposals'][0]['state'] == 'conflicted'
+
+
+def test_single_unaligned_translation_can_be_taken_into_a_draft(client):
+    http, services = client
+    fixture = FixtureCli(services)
+    services.pipeline.cli = fixture
+    project = create(http, processing={'mode': 'segment'}, include_word_translation=False)
+    eid = project['editions'][0]['translation_edition_id']
+
+    def break_alignment(operation, value):
+        if operation == 'translation':
+            value.outputs[0].alignment[0].target_spans[0].end = 1
+        return value
+
+    fixture.transform_result = break_alignment
+    assert services.pipeline.run_next()
+    state = http.get(f'/api/editions/{eid}/segments/1').json()
+    proposal, = state['proposals']
+    assert state['head'] is None and not state['ready']
+    accepted = http.post('/api/proposals/decide', json={'decision': 'accept', 'client_id': 'operator',
+        'operation_id': 'take-generated-text', 'proposal_ids': [proposal['proposal_id']]})
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()['draft']['text'] == 'Tibetan text.'
+    assert not accepted.json()['draft']['alignment_valid']
 
 
 @pytest.mark.parametrize('stage', ['translation', 'review'])

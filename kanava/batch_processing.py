@@ -6,6 +6,7 @@ import json
 from pydantic import ValidationError
 
 from .contracts import (
+    Diagnostic,
     ExecutionProfile,
     GeminiReviewProfile,
     Model,
@@ -15,7 +16,7 @@ from .contracts import (
     ReviewResponse,
     TranslationResponse,
 )
-from .errors import fail
+from .errors import KanavaError, fail
 from .integrity import digest, json_bytes
 from .storage import identity
 
@@ -27,6 +28,11 @@ class ReviewItem(ReviewResponse):
 class BatchResponse[Item: Model](Model):
     items: list[Item]
 
+
+MEMBER_VALIDATION_ERRORS = {
+    "VALIDATION_FAILED", "RESPONSE_ENVELOPE_INVALID", "TARGET_MISMATCH",
+    "ALIGNMENT_REFERENCE_INVALID", "ALIGNMENT_KIND_INVALID", "ALIGNMENT_OWNERSHIP_INVALID",
+}
 
 REVIEW_JOB_AVAILABLE = """NOT EXISTS(SELECT 1 FROM jobs owner
     WHERE owner.id=json_extract(j.payload,'$.batch_owner_job_id')
@@ -93,8 +99,10 @@ class BatchProcessing:
         return self.p._request(self.run, operation, None, instructions, compact_context(contexts), schema)
 
     def _apply(self, operation, value, execution):
+        failure = None
         with self.r.transaction() as db:
-            self.p.guard(self.run.job_id, halted=self.halted)(db)
+            guard = self.p.guard(self.run.job_id, halted=self.halted)
+            guard(db)
             parent = self.r.load(db, execution.request_id, ModelRequest, "model_request")
             expected = {item["request_id"]: item for item in self.r.document(db, parent.context_ref)["items"]}
             outputs = {item.request_id: item for item in value.items}
@@ -137,22 +145,40 @@ class BatchProcessing:
                     "response_ref": self.r.artifact(db, result),
                     "response_schema_ref": self.r.artifact(db, type(result).model_json_schema()),
                 })
+                if operation == "translation":
+                    db.execute("SAVEPOINT batch_member")
                 try:
                     ref = self.r.record(db, child.attempt_id, "execution", child)
                     if operation == "translation":
-                        self.s.translations.commit(member_id, child.attempt_id, result, db=db)
+                        committed = self.s.translations.commit(
+                            member_id, child.attempt_id, result, db=db, retain_unaligned=True)
+                        if error := committed.get("alignment_error"):
+                            failure = failure or KanavaError(error["code"], error["message"], diagnostics=[
+                                Diagnostic.model_validate(item) for item in error["diagnostics"]])
                     else:
                         request = self.r.load(db, member_id, ModelRequest, "model_request")
                         context = self.r.document(db, request.context_ref)
                         pair = PairRevision.model_validate(context["pair"])
                         self.s.editor.review(pair.pair_revision_id, result, "ai", ref, operation_id=member_id,
                                              proposals=self.p.review_proposals(pair, result, child, db=db), db=db)
+                except KanavaError as exc:
+                    if operation != "translation" or exc.code not in MEMBER_VALIDATION_ERRORS:
+                        raise
+                    db.execute("ROLLBACK TO batch_member")
+                    failure = failure or exc
                 except ValidationError:
                     fail("VALIDATION_FAILED", "A batch member failed its passage contract.")
-                attempts.append(child.attempt_id)
+                else:
+                    attempts.append(child.attempt_id)
+                if operation == "translation":
+                    db.execute("RELEASE batch_member")
+            guard(db)
             result = {"execution_ref": parent_ref, "member_attempt_ids": attempts}
-            self.r.finish_operation(db, parent.request_id, {"attempt_id": execution.attempt_id}, result)
-            return result
+            if not failure:
+                self.r.finish_operation(db, parent.request_id, {"attempt_id": execution.attempt_id}, result)
+                return result
+        # Valid passages and suggestions are durable. The parent request remains retryable.
+        raise failure
 
     def _stage(self, operation, key, schema, request_factory):
         key = f"{operation}:batch:{key}"

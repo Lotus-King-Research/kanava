@@ -786,7 +786,7 @@ class Pipeline:
                     else:
                         group = translating.pop(future)
                         try:
-                            accepted = future.result()
+                            accepted, error = future.result()
                         except RetryTranslationGroup:
                             groups.append(group)
                             continue
@@ -795,22 +795,19 @@ class Pipeline:
                                 raise
                             continue
                         except Exception as exc:
-                            if isinstance(exc, KanavaError) and exc.code in RETRYABLE:
-                                group_error = group_error or self._run_error(exc)
-                                failed += len(group)
-                                continue
-                            if translation_error is None:
+                            accepted, error = (), exc
+                        failed += len(group) - len(accepted)
+                        if error:
+                            if isinstance(error, KanavaError) and error.code in RETRYABLE:
+                                group_error = group_error or self._run_error(error)
+                            elif translation_error is None:
                                 # Stop sibling translations while saved groups continue through review.
                                 stop_translation.set()
                                 translation_failed_at = now()
-                                translation_error = self._run_error(exc)
+                                translation_error = self._run_error(error)
                                 self._update(run, error=translation_error)
-                                failed += len(group)
-                            continue
-                        if not accepted:
-                            failed += len(group)
-                        elif not review_error:
-                            pending_reviews.append(group)
+                        if accepted and not review_error:
+                            pending_reviews.append(accepted)
                 run = self._update(run, completed_segments=completed, failed_segments=failed)
 
         if error := translation_error or review_error:
@@ -830,15 +827,16 @@ class Pipeline:
         return Diagnostic(code=exc.code if isinstance(exc, KanavaError) else 'INTERNAL_ERROR',
                           path='run', message=str(exc))
 
-    def _group_failed(self, run, segments, exc):
+    def _group_failed(self, run, segments, exc, *, remaining=None):
         with self.r.transaction() as db:
             if len(segments) > 1:
+                missing = segments if remaining is None else remaining
                 self.w.audit(db, run.job_id, 'pipeline.batch_failed',
-                             {'segment_ids': [segment.segment_id for segment in segments], 'error': exc.payload()})
+                             {'segment_ids': [segment.segment_id for segment in missing], 'error': exc.payload()})
             elif exc.code not in BLOCKING:
                 self.w.audit(db, run.job_id, 'pipeline.segment_failed',
                              {'segment_id': segments[0].segment_id, 'error': exc.payload()})
-        if len(segments) > 1 or exc.code in BLOCKING:
+        if remaining is None and (len(segments) > 1 or exc.code in BLOCKING):
             raise exc
         return False
 
@@ -847,12 +845,25 @@ class Pipeline:
             raise Interrupted()
         first, last = segments[0].segment_id, segments[-1].segment_id
         guard = self.guard(run.job_id, halted=halted)
+        accepted, failure = segments, None
         try:
             for segment in segments:
                 self.s.projects.ensure_words(run.text_version_id, segment.segment_id, guard=guard)
             if len(segments) > 1:
                 batch = BatchProcessing(self, run, profile, preflight, halted=halted)
-                batch.translate(segments, f'{first}-{last}', TRANSLATION_INSTRUCTIONS)
+                try:
+                    batch.translate(segments, f'{first}-{last}', TRANSLATION_INSTRUCTIONS)
+                except KanavaError as exc:
+                    reviewable = RETRYABLE | (BLOCKING - {'PROJECT_ARCHIVED', 'EDITION_ARCHIVED', 'EXECUTION_DISABLED'})
+                    if exc.code not in reviewable or halted.is_set():
+                        raise
+                    accepted, missing = [], []
+                    with self.r.connection() as db:
+                        for segment in segments:
+                            has_all_editions = all(self.w.head(db, eid, segment.segment_id) is not None for eid in run.edition_ids)
+                            (accepted if has_all_editions else missing).append(segment)
+                    self._group_failed(run, segments, exc, remaining=missing)
+                    failure = exc
             else:
                 with self.r.connection() as db:
                     missing = [eid for eid in run.edition_ids if self.w.head(db, eid, first) is None]
@@ -860,14 +871,15 @@ class Pipeline:
                     self._step(run, f'translation:{first}', lambda: self.s.translations.prepare(
                         missing, first, identity('request_'), profile), TranslationResponse, profile, preflight,
                         lambda value, execution: self.s.translations.commit(execution.request_id, execution.attempt_id,
-                            value, guard=guard), halted=halted)
-            for segment in segments:
+                            value, guard=guard, retain_unaligned=True), halted=halted)
+            for segment in accepted:
                 self.phonetics.generate(run.source_edition_id, segment.segment_id, guard=guard)
-            return True
+            return accepted, failure
         except KanavaError as exc:
             if halted.is_set():
                 raise Interrupted() from exc
-            return self._group_failed(run, segments, exc)
+            self._group_failed(run, segments, exc)
+            return (), None
 
     def _review_group(self, run, segments, profile, preflight):
         if JobCancellation(self, run.job_id).is_set():
