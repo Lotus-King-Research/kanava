@@ -184,7 +184,7 @@ Group rules:
 
 | Kind | Source side | Target side | Additional requirement |
 | --- | --- | --- | --- |
-| `lexical` | At least one lexical token | At least one lexical token | Many-to-many correspondence; punctuation may join the same group |
+| `lexical` | At least one lexical token | One or more lexical or punctuation tokens | Many-to-many correspondence; target punctuation may carry the correspondence on its own |
 | `transliteration` | At least one lexical token | At least one lexical token | Required tag and pinned transliteration profile |
 | `target_grammar` | Empty | One or more lexical tokens | Required reason explaining target-language grammatical support without added source meaning |
 | `source_implicit` | One or more lexical tokens | Empty | Required reason explaining why meaning/function has no separate overt target token |
@@ -202,7 +202,7 @@ Unknown or declared untranslatable lexical material must use transliteration und
 
 The model response identifies source tokens by their supplied IDs and target material by scalar-value spans into its returned `target_text`. Each draft group has `target_spans: [{start, end}]` instead of canonical `target_token_ids`; its other fields match `AlignmentGroup`.
 
-Local code creates the target snapshot and expands each span into complete non-whitespace token occurrences. Spans must be in bounds, start and end on complete non-whitespace token boundaries, and must not duplicate token ownership. Internal whitespace is permitted. Groups with an empty target side use an empty span array.
+Local code creates the target snapshot and expands each span into complete non-whitespace token occurrences. Spans must be in bounds, include at least one non-whitespace token, cover every token they touch in full, and must not duplicate token ownership. Whitespace at either edge or between tokens is ignored. Groups with an empty target side use an empty span array.
 
 This conversion changes only representation. It cannot rewrite any target output, invent alignment, or silently repair invalid spans. The accepted revision stores canonical token references and retains the original response artifact.
 

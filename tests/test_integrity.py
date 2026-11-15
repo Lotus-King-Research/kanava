@@ -1,9 +1,18 @@
 import pytest
 from pydantic import ValidationError
 
-from kanava.contracts import AlignmentGroup, Manifest, SegmentProposal, SourcePart, TextVersion
+from kanava.contracts import (
+    AlignmentGroup,
+    Manifest,
+    ProposedAlignment,
+    SegmentProposal,
+    SourcePart,
+    Span,
+    TextVersion,
+)
 from kanava.errors import KanavaError
 from kanava.integrity import (
+    canonical_alignment,
     character_profile,
     digest,
     materialize_segments,
@@ -120,6 +129,22 @@ def test_occurrence_ownership_cannot_be_satisfied_by_repeated_word():
     with pytest.raises(KanavaError) as e:
         validate_alignment(source, target, [group([1], [1]), group([3], [1])], set())
     assert any(d.code == "ALIGNMENT_OWNERSHIP_INVALID" for d in e.value.diagnostics)
+
+
+def test_alignment_accepts_surrounding_whitespace_and_punctuation_only_target():
+    source = target_tokens("a;b", "bo", character_profile())
+    target = target_tokens("; word ", "en", character_profile())
+    proposals = [
+        ProposedAlignment(**group([1, 2], []).model_dump(exclude={"target_token_ids"}), target_spans=[Span(start=0, end=2)]),
+        ProposedAlignment(**group([3], []).model_dump(exclude={"target_token_ids"}), target_spans=[Span(start=1, end=7)]),
+    ]
+    groups = canonical_alignment(proposals, target)
+    assert [item.target_token_ids for item in groups] == [[1], [3]]
+    assert validate_alignment(source, target, groups, set()) == []
+    for span in [Span(start=1, end=2), Span(start=1, end=4), Span(start=1, end=8)]:
+        proposals[1].target_spans = [span]
+        with pytest.raises(KanavaError, match="invalid or partial-token target span"):
+            canonical_alignment(proposals, target)
 
 
 def test_grammar_implicit_and_punctuation_require_explicit_reason():
