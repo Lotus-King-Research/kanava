@@ -45,7 +45,8 @@ def translate(services, project, version_id, segment_id, words, text, operation_
 def seed(services, title="Typography and editing fixture", operation_id="fixture-import", uncertainty=False):
     r = services.workspace.repo
     source = "བོད་ ཡིག།"
-    project = services.projects.create(ProjectCreate(title=title, author="Browser acceptance fixture", text='\n\n'.join([source] * 4)), operation_id)
+    project = services.projects.create(ProjectCreate(title=title, author="Browser acceptance fixture",
+        text='\n\n'.join([source] * 4), include_word_translation=True), operation_id)
     version_id = project["source_edition"]["active_text_version_id"]
     with r.transaction() as db:
         provenance = r.artifact(db, {"schema_version": 1, "actor": "browser-test fixture"})

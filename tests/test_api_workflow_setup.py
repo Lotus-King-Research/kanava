@@ -35,6 +35,43 @@ def test_default_import_still_queues_and_retries_reuse_the_original_job(client):
     assert len(jobs) == 1
 
 
+@pytest.mark.parametrize('include_word', [False, True])
+def test_word_edition_setup_choice_applies_to_later_editions_and_languages(client, include_word):
+    http, _ = client
+    project = create(http, auto_process=False, include_word_translation=include_word)
+    pid = project['project']['project_id']
+    source = project['source_edition']
+    path = f'/api/projects/{pid}'
+    expected = ['close', 'readable'] if include_word else ['readable']
+    assert [edition['purpose'] for edition in project['editions']] == expected
+
+    conflict = http.post('/api/projects', headers={'X-Operation-Id': 'import1'}, json={
+        'title': 'Policy setup', 'text': 'བོད་ ཡིག།', 'auto_process': False,
+        'include_word_translation': not include_word})
+    assert conflict.status_code == 409 and conflict.json()['code'] == 'IDEMPOTENCY_CONFLICT'
+    edit = http.patch(path + '/management', json={'operation_id': 'edit', 'expected_version': 1,
+        'title': 'Renamed project', 'include_word_translation': not include_word})
+    assert edit.status_code == 422
+    assert http.get(path).json()['project']['include_word_translation'] is include_word
+
+    language = http.post(path + '/languages', json={
+        'operation_id': 'add-french', 'language': 'fr', 'source_edition_id': source['source_edition_id'],
+        'expected_text_version_id': source['active_text_version_id']})
+    assert language.status_code == 200, language.text
+    assert [edition['purpose'] for edition in language.json()['editions']] == expected
+
+    body = {'name': 'Close rendering', 'purpose': 'close', 'source_edition_id': source['source_edition_id'],
+            'text_version_id': source['active_text_version_id']}
+    close = http.post(path + '/editions', headers={'X-Operation-Id': 'add-close'}, json=body)
+    if include_word:
+        assert close.status_code == 200, close.text
+    else:
+        assert close.status_code == 409 and close.json()['code'] == 'WORD_TRANSLATION_DISABLED'
+    custom = http.post(path + '/editions', headers={'X-Operation-Id': 'add-custom'},
+                       json={**body, 'purpose': 'custom'})
+    assert custom.status_code == 200, custom.text
+
+
 def test_deferred_import_pins_installed_policy_when_resumed(client):
     http, services = client
     fixture = FixtureCli(services)
@@ -97,12 +134,14 @@ def test_import_retry_cannot_change_processing_choice(client):
 
 
 @pytest.mark.parametrize(('mode', 'expected_groups'), [('batch', 2), ('whole', 1)])
-def test_project_processing_groups_model_calls_and_retains_per_passage_evidence(client, mode, expected_groups):
+@pytest.mark.parametrize('include_word', [False, True])
+def test_project_processing_groups_model_calls_and_retains_per_passage_evidence(client, mode, expected_groups, include_word):
     http, services = client
     fixture = FixtureCli(services)
     fixture.review_outcome = 'pass'
     services.pipeline.cli = fixture
-    project = create(http, text='\n\n'.join(['བོད་ ཡིག།'] * 4), processing={'mode': mode, 'batch_size': 2})
+    project = create(http, text='\n\n'.join(['བོད་ ཡིག།'] * 4), processing={'mode': mode, 'batch_size': 2},
+                     include_word_translation=include_word)
     project_id, job_id = project['project']['project_id'], project['job_id']
     assert project['project']['processing'] == {'mode': mode, 'batch_size': 2}
     # A project edit changes later runs without rebinding a queued run.
@@ -120,7 +159,7 @@ def test_project_processing_groups_model_calls_and_retains_per_passage_evidence(
     assert [operation for operation, _ in fixture.calls].count('segmentation') == 1
     assert [operation for operation, _ in fixture.calls].count('tokenization') == 0
     assert [operation for operation, _ in fixture.calls].count('translation') == expected_groups
-    assert [operation for operation, _ in fixture.calls].count('review') == 2 * expected_groups
+    assert [operation for operation, _ in fixture.calls].count('review') == (1 + include_word) * expected_groups
     assert all('policy_documents' in prompt['context']['shared']
                for operation, prompt in fixture.calls if operation == 'translation')
     for edition in project['editions']:

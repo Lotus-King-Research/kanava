@@ -84,11 +84,14 @@ def test_prepare_and_export_run_without_model(native_cli, capsys, tmp_path, monk
     assert output.read_text() == "existing"
 
 
-def test_translate_installs_exact_policy_before_processing_and_retry_does_not_restart(native_cli, capsys):
+@pytest.mark.parametrize('include_word', [False, True])
+def test_translate_installs_exact_policy_before_processing_and_retry_does_not_restart(native_cli, capsys, include_word):
     services, path = native_cli
-    assert agent_cli.main(translate(path)) == 0
+    args = translate(path)
+    assert agent_cli.main([*args, '--word-translation'] if include_word else args) == 0
     first = json.loads(capsys.readouterr().out)
     assert first["job_state"] == "queued"
+    assert len(first["edition_ids"]) == 1 + include_word
     assert json.loads(services.pipeline.detail(first["job_id"])["job"]["payload"])["max_parallel_segments"] == 4
     repo = services.workspace.repo
     with repo.connection() as db:
@@ -311,7 +314,7 @@ def test_start_existing_project_replays_one_job_and_preserves_completed_translat
     repo = services.workspace.repo
     with repo.connection() as db:
         heads = [tuple(row) for row in db.execute("SELECT * FROM heads ORDER BY edition_id")]
-        assert len(heads) == 2
+        assert len(heads) == 1
         assert db.execute("SELECT state FROM jobs WHERE id=?", (existing["job_id"],)).fetchone()[0] == "cancelled"
     from kanava.translation_workflow import status
     assert status(services, project_id)["ready_for_review"]

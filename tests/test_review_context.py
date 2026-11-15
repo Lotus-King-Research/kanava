@@ -25,7 +25,8 @@ from kanava.review_context import ReviewContext
 def context_work(tmp_path):
     services = Services(tmp_path)
     sources = ['བོད་ ཡིག།', 'ཆོས།', 'དགེ་བ།', 'བཀྲ་ཤིས།']
-    project = services.projects.create(ProjectCreate(title='External context fixture', text='\n\n'.join(sources)), 'source')
+    project = services.projects.create(ProjectCreate(title='External context fixture', text='\n\n'.join(sources),
+        include_word_translation=True), 'source')
     with services.workspace.repo.transaction() as db:
         provenance = services.workspace.repo.artifact(db, {'actor': 'deterministic software fixture'})
         db.execute("UPDATE jobs SET state='cancelled'")

@@ -119,7 +119,7 @@ def test_shared_selection_distinguishes_all_none_and_explicit_with_usage(work, s
     eid = segmented["editions"][0]["translation_edition_id"]
     other = projects.create(ProjectCreate(title="Another project", text="ཆོས།"), "another")
     assert policies.context(eid)["selection"] is None
-    assert len(policies.usage("policy-test")["editions"]) == 4
+    assert len(policies.usage("policy-test")["editions"]) == 3
     none = policies.select_shared(pid, [], 0, "none")
     assert policies.select_shared(pid, [], 0, "none") == none
     assert policies.context(eid)["effective"]["collections"] == []
@@ -179,7 +179,7 @@ def test_management_http_contracts_and_shared_policy_restore(tmp_path):
             ).json()["policy"]["revision"]
             == 3
         )
-        assert len(client.get("/api/policies/sample/usage").json()["editions"]) == 2
+        assert len(client.get("/api/policies/sample/usage").json()["editions"]) == 1
         for version, selection in enumerate([[], None]):
             assert (
                 client.put(

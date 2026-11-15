@@ -61,6 +61,10 @@ class Projects:
         return result
 
     def _edition(self, db, project_id: str, request: EditionCreate) -> TranslationEdition:
+        if request.purpose == "close":
+            project, _ = self.r.entity(db, project_id, Project, "project")
+            if project.include_word_translation is False:
+                fail("WORD_TRANSLATION_DISABLED", "Include Word translation when creating the project.", 409)
         source, _ = self.r.entity(db, request.source_edition_id, SourceEdition, "source_edition")
         if source.project_id != project_id or source.active_text_version_id != request.text_version_id:
             fail("TARGET_MISMATCH", "The translation edition must bind to its project's active source edition.")
@@ -75,6 +79,14 @@ class Projects:
                                      name=request.name, purpose=request.purpose, parent_edition_id=request.parent_edition_id, created_at=now())
         self.r.put_entity(db, edition.translation_edition_id, "translation_edition", edition, 0, project_id)
         return edition
+
+    def default_editions(self, db, project: Project, source: SourceEdition, language: str) -> list[TranslationEdition]:
+        defaults = [("Readable translation", "readable")]
+        if project.include_word_translation is not False:
+            defaults.insert(0, ("Word translation", "close"))
+        return [self._edition(db, project.project_id, EditionCreate(
+            name=name, purpose=purpose, language=language, source_edition_id=source.source_edition_id,
+            text_version_id=source.active_text_version_id)) for name, purpose in defaults]
 
     def _enqueue(self, db, project_id: str, source_edition_id: str, edition_ids: list[str], *,
                  auto_process: bool = True, max_parallel_segments: int = 1, processing=None):
@@ -114,12 +126,11 @@ class Projects:
             project = Project(project_id=project_id, title=request.title.strip() or imported.title or "Untitled text",
                               author=request.author or imported.author, original_import_id=import_record.import_id,
                               processing=request.processing, auto_fix=request.auto_fix,
+                              include_word_translation=request.include_word_translation,
                               selected_source_edition_id=source_id, created_at=now(), updated_at=now())
             self.r.put_entity(db, project_id, "project", project, 0, project_id)
             self.r.put_entity(db, source_id, "source_edition", source, 0, project_id)
-            editions = [self._edition(db, project_id, EditionCreate(name=name, purpose=purpose, language=request.target_language,
-                                                                  source_edition_id=source_id, text_version_id=version.text_version_id))
-                        for name, purpose in [("Word translation", "close"), ("Readable translation", "readable")]]
+            editions = self.default_editions(db, project, source, request.target_language)
             result = {"project": project.model_dump(), "source_edition": source.model_dump(),
                       "editions": [e.model_dump() for e in editions],
                       "job_id": self._enqueue(db, project_id, source_id, [e.translation_edition_id for e in editions],

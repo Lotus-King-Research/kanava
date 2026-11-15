@@ -566,6 +566,8 @@ class ProjectCreate(Model):
     url: str | None = None
     author: str = ""
     target_language: Language = "en"
+    # Omit the default so existing operation IDs can replay their original import.
+    include_word_translation: bool = Field(default=False, exclude_if=lambda value: value is False)
     # Omit the legacy default from retained payloads so pre-existing import retries remain valid.
     auto_process: bool = Field(default=True, exclude_if=lambda value: value is True)
     max_parallel_segments: int = Field(default=1, ge=1, le=16, exclude_if=lambda value: value == 1)
@@ -618,6 +620,8 @@ class GeminiKeyInput(Model):
 class Project(ArtifactModel):
     auto_fix: AutoFixSettings | None = Field(default=None, exclude_if=lambda value: value is None)
     processing: ProcessingSettings | None = Field(default=None, exclude_if=lambda value: value is None)
+    # Older projects have no recorded setup choice and retain their existing edition options.
+    include_word_translation: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     project_id: Identity
     title: str
     author: str = ""
