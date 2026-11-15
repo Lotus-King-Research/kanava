@@ -283,7 +283,7 @@ def test_source_tokens_adoption_and_history_restore_retain_request_actor(tmp_pat
     app = create_app(tmp_path, enable_workers=False)
     services, repo = app.state.services, app.state.services.workspace.repo
     with TestClient(app, base_url='http://127.0.0.1:8743', headers={'X-Kanava-Client': client_id}) as client:
-        created = client.post('/api/projects', json={'text': 'བོད་ ཡིག།'},
+        created = client.post('/api/projects', json={'text': 'བོད་ ཡིག།', 'include_word_translation': True},
                               headers={'X-Operation-Id': 'source-actor-import'}).json()
         services.pipeline.cli = FixtureCli(services)
         assert services.pipeline.run_next()

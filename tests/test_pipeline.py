@@ -104,7 +104,8 @@ def queued(tmp_path):
     s = Services(tmp_path)
     fixture = FixtureCli(s)
     p = Pipeline(s, fixture)
-    result = s.projects.create(ProjectCreate(title='Pipeline fixture', text='བོད་ ཡིག།\n\nབོད་ ཡིག།'), 'import1')
+    result = s.projects.create(ProjectCreate(title='Pipeline fixture', text='བོད་ ཡིག།\n\nབོད་ ཡིག།',
+        include_word_translation=True), 'import1')
     return s, p, fixture, result
 
 
@@ -271,7 +272,7 @@ def test_batch_recovers_verified_execution_before_step_checkpoint(tmp_path, monk
     fixture = FixtureCli(services)
     pipeline = Pipeline(services, fixture)
     project = services.projects.create(ProjectCreate(title='Batch recovery', text='བོད་ ཡིག།\n\nབོད་ ཡིག།',
-        processing={'mode': 'batch', 'batch_size': 2}), 'batch-import')
+        processing={'mode': 'batch', 'batch_size': 2}, include_word_translation=True), 'batch-import')
     job_id = project['job_id']
     execute = fixture.execute
     interrupted_attempt = None
@@ -443,7 +444,8 @@ def test_instructions_changed_during_first_translation_apply_to_its_review(queue
 def parallel_project(tmp_path, width, segments):
     services = Services(tmp_path)
     project = services.projects.create(ProjectCreate(title='Bounded parallel fixture',
-        text='\n\n'.join(['བོད་ ཡིག།'] * segments), max_parallel_segments=width), 'parallel-import')
+        text='\n\n'.join(['བོད་ ཡིག།'] * segments), max_parallel_segments=width,
+        include_word_translation=True), 'parallel-import')
     return services, project
 
 

@@ -2,7 +2,7 @@
 import pytest
 
 from kanava.api import Services
-from kanava.contracts import DraftSave, PolicyInput, ProjectCreate
+from kanava.contracts import DraftSave, EditionCreate, PolicyInput, ProjectCreate
 from kanava.pipeline import Pipeline
 from kanava.translation_workflow import status
 from tests.test_pipeline import FixtureCli
@@ -88,7 +88,7 @@ def test_policy_change_requires_current_review_and_recovers(workflow):
     assert changed['state'] == 'processing' and not changed['ready_for_review']
     assert all(e['reviewed'] == 0 for e in changed['editions'])
     assert any(b['code'] == 'AI_REVIEW_MISSING_OR_STALE' for b in changed['blockers'])
-    for _ in range(4):
+    for _ in range(2):
         assert pipeline.run_next()
     assert status(services, project_id)['ready_for_review']
 
@@ -127,8 +127,13 @@ def test_only_current_source_and_active_editions_count(workflow):
     from kanava.completion_contracts import EditionUpdate
 
     services, pipeline, _, project = workflow
+    readable = project['editions'][0]
+    extra = services.projects.add_edition(project['project']['project_id'], EditionCreate(
+        name='Another reading', source_edition_id=readable['source_edition_id'],
+        text_version_id=readable['text_version_id']), 'extra-edition')
     assert pipeline.run_next()
-    eid = project['editions'][0]['translation_edition_id']
+    assert pipeline.run_next()
+    eid = extra['edition']['translation_edition_id']
     services.management.update_edition(eid, EditionUpdate(name='Archived translation', archived=True,
         expected_version=1, operation_id='archive'))
     report = status(services, project['project']['project_id'])
@@ -155,7 +160,7 @@ def test_material_defects_require_revision_after_complete_machine_coverage(workf
         assert edition['total'] == edition['translated'] == edition['reviewed'] == 2
         assert edition['review_outcomes'] == {'changes_requested': 2}
         assert not edition['ready_for_review']
-    assert len(report['blockers']) == 2
+    assert len(report['blockers']) == 1
     assert all(item['code'] == 'AI_REVISION_REQUIRED' and item['segment_ids'] == [1, 2]
                for item in report['blockers'])
     # Work in progress and blocked execution remain distinct from a completed review requiring revision.
@@ -181,7 +186,7 @@ def test_only_the_current_attributed_review_requires_revision(workflow):
     assert any(item['code'] == 'AI_REVIEW_MISSING_OR_STALE' for item in stale['blockers'])
     assert not any(item['code'] == 'AI_REVISION_REQUIRED' for item in stale['blockers'])
     fixture.review_outcome = 'uncertain'
-    for _ in range(4):
+    for _ in range(2):
         assert pipeline.run_next()
     current = status(services, project_id)
     assert current['ready_for_review'] and current['state'] == 'ready_for_review'

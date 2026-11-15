@@ -80,6 +80,8 @@ def _parser():
         command.add_argument("--parallel", type=int, choices=range(1, 17),
                              help="Concurrent passages (default: 4; retries retain the recorded value).")
     for command in (translate, prepare):
+        command.add_argument("--word-translation", action="store_true", default=None,
+                             help="Include Word translation during project setup.")
         command.add_argument("--auto-fix", nargs="?", const=3, type=int, choices=range(1, 6), metavar="ROUNDS",
                              help="Automatically correct AI findings; default 3 rounds when enabled.")
     start = commands.add_parser("start", help="Translate the selected source of an existing project.")
@@ -252,9 +254,14 @@ def _prepare(client, args):
     rounds = args.auto_fix
     retained = prior["result"]["project"].get("auto_fix") if prior["found"] else None
     auto_fix = {"enabled": True, "rounds": rounds} if rounds is not None else retained
+    include_word = args.word_translation
+    if include_word is None and prior["found"]:
+        include_word = prior["result"]["project"].get("include_word_translation")
     project = _request(client, "POST", "/api/projects", operation_id=_key(args.operation_id, "import"),
                        json={**source, "auto_process": False, "max_parallel_segments": _parallel(args, previous_job),
-                             **({"auto_fix": auto_fix} if auto_fix else {}), **_processing(args, prior)})
+                             **({"auto_fix": auto_fix} if auto_fix else {}),
+                             **({"include_word_translation": include_word} if include_word is not None else {}),
+                             **_processing(args, prior)})
     project_id, job_id = project["project"]["project_id"], project["job_id"]
     installed = _install_policy(client, args, project_id, original, policy)
     policy_id = installed["policy_id"]

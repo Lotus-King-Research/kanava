@@ -238,7 +238,7 @@ def test_conflicts_respect_selected_collections_and_edition_precedence(library):
         mapping={"headword": "Tibetan", "preferred": "English"},
     )
     conflict = s.policy_imports.preview(config, "conflict")
-    assert conflict["conflicts_count"] == 2
+    assert conflict["conflicts_count"] == 1
     s.policies.select_shared(pid, [], 0, "none")
     assert s.policy_imports.preview(config, "unselected")["conflicts_count"] == 0
     s.policies.select_shared(pid, None, 1, "all")

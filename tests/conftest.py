@@ -29,7 +29,8 @@ def work(tmp_path):
 @pytest.fixture
 def segmented(work):
     w, projects, policies, translations = work
-    result = projects.create(ProjectCreate(title="Example", text="བོད་ ཡིག།\n\nཆོས།"), "import1")
+    result = projects.create(ProjectCreate(title="Example", text="བོད་ ཡིག།\n\nཆོས།",
+                                           include_word_translation=True), "import1")
     version = result["source_edition"]["active_text_version_id"]
     with w.repo.transaction() as db:
         provenance = w.repo.artifact(db, {"schema_version": 1, "actor": "test fixture"})

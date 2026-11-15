@@ -1,7 +1,7 @@
 """Independent edition lifecycle, source comparison and portable workspace choices."""
 from __future__ import annotations
 
-from .contracts import DraftSave, EditionCreate, Mark, Project, SourceEdition
+from .contracts import DraftSave, Mark, Project, SourceEdition
 from .errors import fail
 from .integrity import digest, json_bytes
 from .storage import identity, now
@@ -124,7 +124,7 @@ class Management:
             prior = self.r.operation(db, request.operation_id, payload)
             if prior is not None:
                 return prior
-            self.r.entity(db, project_id, Project, 'project')
+            project, _ = self.r.entity(db, project_id, Project, 'project')
             source, _ = self.r.entity(db, request.source_edition_id, SourceEdition, 'source_edition')
             if source.project_id != project_id or source.archived or source.active_text_version_id != request.expected_text_version_id:
                 fail('TARGET_MISMATCH', 'Select this project’s current source edition.', 409)
@@ -133,10 +133,7 @@ class Management:
                           "AND lower(json_extract(data,'$.language'))=?", (project_id, language)).fetchone():
                 fail('REVISION_CONFLICT', 'This language already exists. Add an edition within it instead.', 409)
             self.w.target_profile(db, language)
-            editions = [self.s.projects._edition(db, project_id, EditionCreate(
-                name=name, purpose=purpose, language=language, source_edition_id=source.source_edition_id,
-                text_version_id=source.active_text_version_id))
-                for name, purpose in [('Word translation', 'close'), ('Readable translation', 'readable')]]
+            editions = self.s.projects.default_editions(db, project, source, language)
             result = {'editions': [e.model_dump() for e in editions], 'job_id': self.s.projects._enqueue(
                 db, project_id, source.source_edition_id, [e.translation_edition_id for e in editions])}
             self.r.finish_operation(db, request.operation_id, payload, result)

@@ -9,11 +9,13 @@ def test_create_exact_retry_and_defaults(work):
     request = ProjectCreate(text="\ufeffབོད་\r\n")
     first = p.create(request, "same")
     assert p.create(request, "same") == first
+    assert first["project"]["include_word_translation"] is False
+    assert [e["purpose"] for e in first["editions"]] == ["readable"]
     with w.repo.connection() as db:
         version = w.version(db, first["source_edition"]["active_text_version_id"])
         assert version.source_text.encode() == request.text.encode()
         assert len(w.repo.entities(db, "project")) == 1
-        assert len(w.repo.entities(db, "translation_edition")) == 2
+        assert len(w.repo.entities(db, "translation_edition")) == 1
         assert db.execute("SELECT count(*) FROM jobs").fetchone()[0] == 1
 
 

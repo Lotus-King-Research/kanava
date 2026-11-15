@@ -673,9 +673,12 @@ class Workbench {
     const url = input('', 'https://www.lotsawahouse.org/bo/…'); url.type = 'url'; url.hidden = true; mode.onchange = () => { text.hidden = mode.value !== 'paste'; url.hidden = mode.value !== 'url'; };
     const metadata = el('div', 'form-columns'); metadata.append(field('Title', title), field('Author', author));
     const processing = processingControls(), autoFix = autoFixControls();
-    const submit = button('Create translation', async () => { submit.disabled = true; try { const result = await api<{project: Project}>('/projects', 'POST', {title: title.value, author: author.value, text: mode.value === 'paste' ? readText(text) : null, url: mode.value === 'url' ? url.value : null, target_language: 'en', processing: processing.value(), auto_fix: autoFix.value()}); modal.close(); await this.reloadLibrary(); await this.openProject(result.project.project_id); } finally { submit.disabled = false; } }, 'primary');
+    const includeWord = el('input'); includeWord.type = 'checkbox';
+    const submit = button('Create translation', async () => { submit.disabled = true; try { const result = await api<{project: Project}>('/projects', 'POST', {title: title.value, author: author.value, text: mode.value === 'paste' ? readText(text) : null, url: mode.value === 'url' ? url.value : null, target_language: 'en', include_word_translation: includeWord.checked, processing: processing.value(), auto_fix: autoFix.value()}); modal.close(); await this.reloadLibrary(); await this.openProject(result.project.project_id); } finally { submit.disabled = false; } }, 'primary');
     // The Tibetan is what a new translation starts from, so it takes focus rather than the title.
-    text.autofocus = true; modal.append(metadata, field('Source', mode), text, url, processing.container, autoFix.container, submit);
+    text.autofocus = true; modal.append(metadata, field('Source', mode), text, url,
+      field('Include Word translation', includeWord, 'This choice is available only during project setup.'),
+      processing.container, autoFix.container, submit);
   }
   private async openProject(id: string, link?: ProjectLink, recoverSurface = false) {
     await this.closeGlossaryTable(false);
@@ -889,7 +892,9 @@ class Workbench {
     }}).open();
   }
   private async editionDialog() {
-    if (!this.project || !this.edition) return; const project = this.project, parent = this.edition; const modal = dialog('Add translation edition'); const name = input('', 'Edition name'); const lang = input(parent.target_language); const purpose = select(['close', 'readable', 'custom'].map(x => ({label: x, value: x})), 'custom');
+    if (!this.project || !this.edition) return; const project = this.project, parent = this.edition; const modal = dialog('Add translation edition'); const name = input('', 'Edition name'); const lang = input(parent.target_language);
+    const purposes = project.project.include_word_translation === false ? ['readable', 'custom'] : ['close', 'readable', 'custom'];
+    const purpose = select(purposes.map(x => ({label: x, value: x})), 'custom');
     modal.append(field('Name', name), field('Language tag', lang, 'For example en, fr, de or zh.'), field('Editorial purpose', purpose), button('Create edition', async () => { await api(`/projects/${project.project.project_id}/editions`, 'POST', {name: name.value, language: lang.value, purpose: purpose.value, source_edition_id: parent.source_edition_id, text_version_id: parent.text_version_id, parent_edition_id: null}); modal.close(); await this.openProject(project.project.project_id); }, 'primary'));
   }
   private async sourceDialog() {

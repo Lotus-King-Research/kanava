@@ -16,7 +16,8 @@ def notes_workflow(tmp_path):
     services.pipeline.cli = fixture
     with TestClient(app, base_url='http://127.0.0.1:8743', headers={'X-Kanava-Client': 'agent-cli'}) as client:
         response = client.post('/api/projects', headers={'X-Operation-Id': 'import'}, json={
-            'text': 'བོད་ ཡིག།\n\nབོད་ ཡིག།', 'title': 'Editorial review fixture'})
+            'text': 'བོད་ ཡིག།\n\nབོད་ ཡིག།', 'title': 'Editorial review fixture',
+            'include_word_translation': True})
         assert response.status_code == 200
         yield services, fixture, client, response.json()
 
