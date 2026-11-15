@@ -220,8 +220,8 @@ def canonical_alignment(proposals: list[ProposedAlignment], tokens: list[Token])
     for i, group in enumerate(proposals):
         ids = []
         for span in group.target_spans:
-            inside = [t for t in tokens if t.kind != "whitespace" and t.start >= span.start and t.end <= span.end]
-            if not inside or inside[0].start != span.start or inside[-1].end != span.end:
+            inside = [t for t in tokens if t.kind != "whitespace" and t.start < span.end and span.start < t.end]
+            if not inside or not (0 <= span.start <= inside[0].start and inside[-1].end <= span.end <= tokens[-1].end):
                 fail("ALIGNMENT_REFERENCE_INVALID", f"Alignment {i + 1} has an invalid or partial-token target span.")
             ids.extend(t.token_id for t in inside)
         groups.append(AlignmentGroup(**group.model_dump(exclude={"target_spans"}), target_token_ids=ids))
@@ -244,7 +244,9 @@ def validate_alignment(source: list[Token], target: list[Token], groups: list[Al
         sk, tk = [source_map[n].kind for n in left], [target_map[n].kind for n in right]
         valid = bool(left or right) and "whitespace" not in sk + tk
         reason = bool(group.reason and group.reason.strip())
-        if group.kind in ("lexical", "transliteration"):
+        if group.kind == "lexical":
+            valid &= "lexical" in sk and bool(tk)
+        elif group.kind == "transliteration":
             valid &= "lexical" in sk and "lexical" in tk
         elif group.kind == "target_grammar":
             valid &= not left and bool(right) and all(k == "lexical" for k in tk) and reason
