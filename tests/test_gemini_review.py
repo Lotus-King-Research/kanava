@@ -1,3 +1,4 @@
+import asyncio
 import json
 import stat
 from datetime import UTC, datetime
@@ -12,9 +13,18 @@ from test_manual_review import checkpoint, review_jobs
 from test_research_memory import library as library
 
 from kanava.api import create_app
+from kanava.batch_processing import BatchResponse, ReviewItem
 from kanava.completion_contracts import ProjectManage
-from kanava.contracts import GlossaryEntry, Guidelines, PolicyInput, ProjectCreate, SegmentProposal
-from kanava.gemini_review import MODEL, GeminiReview, check_status
+from kanava.contracts import (
+    GeminiReviewProfile,
+    GlossaryEntry,
+    Guidelines,
+    PolicyInput,
+    ProjectCreate,
+    SegmentProposal,
+)
+from kanava.errors import KanavaError
+from kanava.gemini_review import MODEL, GeminiItem, GeminiReview, check_status, review_value, wire_prompt
 from kanava.pipeline import JobCancellation
 from kanava.review_prompt import _glossary, _surrounding
 from kanava.storage import identity
@@ -74,23 +84,24 @@ def test_native_review_executes_hydrogen_without_codex_preflight(library, monkey
 
     monkeypatch.setattr(worker.cli, "preflight", unexpected_preflight)
 
-    async def review(key, prompt, schema, profile):
+    async def review(key, prompt, schema, profile, evidence):
         assert key == KEY
         assert profile.model == MODEL and profile.reasoning == "xhigh"
-        context = prompt["context"]
+        context = json.loads(prompt)["context"]
         assert context["item"]["source"] == "བོད་ ཡིག།"
         assert context["item"]["target"] == "Tibetan text."
         assert context["item"]["target_language"] == language
         assert context["item"]["target_tokens"] == [[1, 0, 7], [3, 8, 12], [4, 12, 13]]
         assert context["surrounding_tibetan"] == [[2, "ཆོས།"]]
         assert "whole_source" not in context
-        assert schema["title"] == "ReviewResponse"
-        return json.dumps({"outcome": "pass", "findings": []}), {
+        assert schema["required"] == ["outcome"]
+        evidence.update({
             "model": MODEL, "status": "completed", "usage": {
                 "total_input_tokens": 170, "total_output_tokens": 24, "total_thought_tokens": 52,
                 "total_cached_tokens": 58,
             },
-        }
+        })
+        return '{"outcome":"pass"}'
 
     monkeypatch.setattr(GeminiReview, "_stream", staticmethod(review))
     assert worker.run_next()
@@ -133,18 +144,22 @@ def test_native_review_projects_batch_with_exact_bindings_and_custom_policy(libr
     monkeypatch.setattr(GeminiReview, 'key', lambda self: KEY)
     calls = []
 
-    async def review(_key, prompt, schema, _profile):
+    async def review(_key, prompt, schema, _profile, evidence):
+        prompt = json.loads(prompt)
         context = prompt['context']
         calls.append(context)
         assert context['surrounding_tibetan'] == []
         assert [(i['passage'], i['source'], i['target']) for i in context['items']] == [
             (1, 'བོད་ ཡིག།', 'Tibetan text.'), (2, 'ཆོས།', 'The Dharma.')]
         assert all(item['target_language'] == 'en' for item in context['items'])
-        assert context['policies'][1]['guidelines'] == [{'precedence': 1, 'sections': {'context': guidance}}]
-        assert context['policies'][1]['glossary']['details'][0]['headword'] == 'ཆོས་'
-        assert schema['title'] == 'BatchResponse[ReviewItem]'
-        return json.dumps({'items': [{'request_id': i['request_id'], 'outcome': 'pass', 'findings': []}
-                                     for i in reversed(context['items'])]}), {'model': MODEL, 'status': 'completed'}
+        assert prompt['shared']['policies']['1']['guidelines'] == [{'precedence': 1, 'sections': {'context': guidance}}]
+        assert context['glossary_details']['1'][0]['headword'] == 'ཆོས་'
+        assert schema['$defs']['GeminiItem']['required'] == ['outcome', 'item_id']
+        assert [item['item_id'] for item in context['items']] == [1, 2]
+        assert all('request_id' not in item for item in context['items'])
+        evidence.update(model=MODEL, status='completed')
+        return json.dumps({'items': [{'item_id': i['item_id'], 'outcome': 'pass'}
+                                     for i in reversed(context['items'])]})
 
     monkeypatch.setattr(GeminiReview, '_stream', staticmethod(review))
     while services.pipeline.run_next():
@@ -198,13 +213,80 @@ def test_gemini_retry_after_delays_native_review(library, monkeypatch, retry_aft
 
     monkeypatch.setattr(JobCancellation, "wait", wait)
 
-    async def review(*_):
+    async def review(_key, _prompt, _schema, _profile, evidence):
         attempts.append(clock[0])
         if len(attempts) == 1:
             check_status(httpx.Response(503, headers={"Retry-After": retry_after}))
-        return json.dumps({"outcome": "pass", "findings": []}), {"model": MODEL, "status": "completed"}
+        evidence.update(model=MODEL, status="completed")
+        return '{"outcome":"pass"}'
 
     monkeypatch.setattr(GeminiReview, "_stream", staticmethod(review))
     assert services.pipeline.run_next()
     assert review_jobs(services)[0]["state"] == "completed"
     assert attempts == [100, 103]
+
+
+def test_review_wire_prefix_excludes_passage_data_and_selected_terms():
+    def render(request_id, term):
+        return wire_prompt({"instructions": "Review the selected passages.", "context": {
+            "formats": {}, "policies": {1: {"glossary": {"index": ["ཆོས་"], "details": [term]}}},
+            "items": [{"request_id": request_id, "source": term}],
+        }})
+
+    first, first_ids = render("first", "ཆོས་")
+    second, second_ids = render("second", "བོད་")
+    assert first.split(b',"context":', 1)[0] == second.split(b',"context":', 1)[0]
+    assert json.loads(second)["context"]["glossary_details"] == {"1": ["བོད་"]}
+    assert first_ids == {1: "first"} and second_ids == {1: "second"}
+
+
+def test_review_wire_restores_compact_fields_and_rejects_wrong_coverage():
+    wire_model, output_model = BatchResponse[GeminiItem], BatchResponse[ReviewItem]
+    request_ids = {1: "first", 2: "second"}
+    finding = {"code": "meaning", "note": "The adjective is absent.", "source_token_ids": [2],
+               "target_spans": [{"start": 4, "end": 6}]}
+    items = [{"item_id": 2, "outcome": "uncertain", "findings": [finding]}, {"item_id": 1, "outcome": "pass"}]
+    assert review_value(json.dumps({"items": items}), wire_model, output_model, request_ids).model_dump() == {
+        "items": [{"request_id": "second", "outcome": "uncertain", "findings": [{**finding, "suggestion": None}]},
+                  {"request_id": "first", "outcome": "pass", "findings": []}],
+    }
+    for bad in ([items[0]], [items[0], items[0]], [items[0], {**items[1], "item_id": 3}]):
+        with pytest.raises(KanavaError, match="each requested batch item exactly once"):
+            review_value(json.dumps({"items": bad}), wire_model, output_model, request_ids)
+
+
+def test_gemini_continues_stateless_stream_and_counts_each_hop_once(monkeypatch):
+    requests = []
+
+    def respond(request):
+        body = json.loads(request.content)
+        requests.append(body)
+        first = len(requests) == 1
+        interaction = {"model": MODEL, "id": str(len(requests)), "status": "in_progress"}
+        usage = {"total_input_tokens": 5000, "total_cached_tokens": 4096,
+                 "total_thought_tokens": 65536 if first else 7200, "total_output_tokens": 0 if first else 7}
+        events = [{"event_type": "interaction.created", "interaction": interaction},
+                  {"event_type": "interaction.status_update", "usage": usage}]
+        completion = {"event_type": "interaction.completed", "interaction": {"usage": usage}}
+        if first:
+            completion["interaction"].update(status="requires_continuation", continuation_token="checkpoint")
+        else:
+            events.extend([
+                {"event_type": "step.start", "index": 0, "step": {"type": "model_output", "content": []}},
+                {"event_type": "step.delta", "index": 0, "delta": {"type": "text", "text": '{"outcome":"pass"}'}},
+            ])
+            completion["interaction"]["status"] = "completed"
+        events.append(completion)
+        return httpx.Response(200, text="".join(f"data: {json.dumps(event)}\n\n" for event in events))
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **_: client)
+    profile = GeminiReviewProfile(timeout_seconds=30, retry_limit=0, enabled=True)
+    evidence = {}
+    report = asyncio.run(GeminiReview._stream(KEY, "review input", {}, profile, evidence))
+    assert report == '{"outcome":"pass"}'
+    assert requests[0]["generation_config"] == {"thinking_level": "xhigh", "max_output_tokens": 131072}
+    assert requests[0]["stream"] and not requests[0]["store"]
+    assert requests[1] == {**requests[0], "continuation_token": "checkpoint"}
+    assert evidence["usage"] == {"total_input_tokens": 10000, "total_cached_tokens": 8192,
+                                 "total_thought_tokens": 72736, "total_output_tokens": 7}

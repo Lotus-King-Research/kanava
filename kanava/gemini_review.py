@@ -7,15 +7,17 @@ import os
 import re
 import stat
 import time
+from collections import Counter
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 import httpx
-from pydantic import ValidationError
+from pydantic import Field, ValidationError, model_validator
 
+from .batch_processing import BatchResponse
 from .cli import Result
-from .contracts import ExecutionRecord, GeminiReviewProfile
+from .contracts import ExecutionRecord, GeminiReviewProfile, Positive, ReviewFinding, ReviewResponse
 from .errors import KanavaError, fail
 from .integrity import json_bytes
 from .storage import identity, now
@@ -24,6 +26,59 @@ from .token_usage import reported_usage
 MODEL = GeminiReviewProfile.model_fields["model"].default
 API_ROOT = "https://generativelanguage.googleapis.com/v1beta"
 KEY_PATTERN = re.compile(r"[A-Za-z0-9_-]{20,160}")
+MAX_OUTPUT_TOKENS = 131_072
+MAX_HOPS = MAX_OUTPUT_TOKENS // 65_536  # Hydrogen's foreground streaming limit per hop.
+
+
+class GeminiFinding(ReviewFinding):
+    suggestion: str | None = None
+
+
+class GeminiResponse(ReviewResponse):
+    findings: list[GeminiFinding] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def require_findings_field(self):
+        if self.outcome != "pass" and "findings" not in self.model_fields_set:
+            raise ValueError("A non-pass verdict requires a findings field.")
+        return self
+
+
+class GeminiItem(GeminiResponse):
+    item_id: Positive
+
+
+def wire_prompt(prompt):
+    context = prompt["context"]
+    policies, details = {}, {}
+    for index, policy in context["policies"].items():
+        glossary = policy["glossary"]
+        policies[index] = {**policy, "glossary": {k: v for k, v in glossary.items() if k != "details"}}
+        details[index] = glossary["details"]
+    shared = {"instructions": prompt["instructions"], "formats": context["formats"], "policies": policies}
+    variable = {k: v for k, v in context.items() if k not in ("formats", "policies")}
+    variable["glossary_details"] = details
+    request_ids = {}
+    if "items" in variable:
+        request_ids = {index: row["request_id"] for index, row in enumerate(variable["items"], 1)}
+        variable["items"] = [dict(item_id=index, **{k: v for k, v in row.items() if k != "request_id"})
+                             for index, row in enumerate(variable["items"], 1)]
+    if "previous_attempt_diagnostics" in prompt:
+        variable["previous_attempt_diagnostics"] = prompt["previous_attempt_diagnostics"]
+    # Canonicalize the sections separately so all batch-specific fields follow the shared prefix.
+    text = b'{"shared":' + json_bytes(shared) + b',"context":' + json_bytes(variable) + b'}'
+    return text, request_ids
+
+
+def review_value(report, wire_model, output_model, request_ids):
+    value = wire_model.model_validate_json(report)
+    if not request_ids:
+        return output_model.model_validate(value.model_dump())
+    if Counter(item.item_id for item in value.items) != Counter(request_ids.keys()):
+        fail("RESPONSE_ENVELOPE_INVALID", "Return each requested batch item exactly once.")
+    return output_model.model_validate({"items": [
+        {**item.model_dump(exclude={"item_id"}), "request_id": request_ids[item.item_id]} for item in value.items
+    ]})
 
 
 class GeminiReview:
@@ -78,14 +133,17 @@ class GeminiReview:
 
     def execute(self, request_id, prompt, output_model, profile, cancel=None):
         started, attempt_id = now(), identity("attempt_")
-        schema = output_model.model_json_schema()
+        prompt_bytes, request_ids = wire_prompt(prompt)
+        wire_model = BatchResponse[GeminiItem] if request_ids else GeminiResponse
+        schema = wire_model.model_json_schema()
         with self.r.transaction() as db:
             profile_ref = self.r.artifact(db, profile)
-            prompt_ref = self.r.artifact(db, prompt)
+            prompt_ref = self.r.artifact(db, prompt_bytes, "application/json")
             schema_ref = self.r.artifact(db, schema)
             self.w.audit(db, request_id, "execution.started", {
                 "attempt_id": attempt_id, "prompt_ref": prompt_ref, "profile_ref": profile_ref,
                 "response_schema_ref": schema_ref, "operation": "review", "started_at": started,
+                "max_output_tokens": MAX_OUTPUT_TOKENS,
             })
         status, value, error, evidence = "failed", None, None, {}
         request_started = False
@@ -95,9 +153,9 @@ class GeminiReview:
             if not (key := self.key()):
                 fail("AUTHENTICATION_REQUIRED", "Add a Gemini API key in AI review settings.")
             request_started = True
-            report, evidence = asyncio.run(self._review(key, prompt, schema, profile, cancel))
+            report = asyncio.run(self._review(key, prompt_bytes.decode("utf-8"), schema, profile, evidence, cancel))
             try:
-                value = output_model.model_validate_json(report)
+                value = review_value(report, wire_model, output_model, request_ids)
             except ValidationError as exc:
                 fail("SCHEMA_INVALID", f"Gemini review failed the response contract ({len(exc.errors())} errors).")
             status = "completed"
@@ -113,7 +171,8 @@ class GeminiReview:
             error = KanavaError("EXECUTION_FAILED", "Gemini review lost its API connection.").payload()
         except (KeyError, TypeError, ValueError):
             error = KanavaError("EXECUTION_FAILED", "Gemini returned an invalid interaction response.").payload()
-        usage = evidence.get("usage", {})
+        # Retain the last checkpoint's usage for diagnosis when a later hop is interrupted.
+        usage = evidence.get("usage", {}) if evidence.get("status") != "requires_continuation" else {}
         output, thought = usage.get("total_output_tokens"), usage.get("total_thought_tokens")
         tokens = reported_usage({
             "input_tokens": usage.get("total_input_tokens"),
@@ -140,9 +199,9 @@ class GeminiReview:
             })
         return Result(record, value, error)
 
-    async def _review(self, key, prompt, schema, profile, cancel):
+    async def _review(self, key, prompt, schema, profile, evidence, cancel):
         async with asyncio.timeout(profile.timeout_seconds):
-            task = asyncio.create_task(self._stream(key, prompt, schema, profile))
+            task = asyncio.create_task(self._stream(key, prompt, schema, profile, evidence))
             try:
                 while not task.done():
                     if cancel and cancel.is_set():
@@ -155,19 +214,43 @@ class GeminiReview:
                     await asyncio.gather(task, return_exceptions=True)
 
     @staticmethod
-    async def _stream(key, prompt, schema, profile):
+    async def _stream(key, prompt, schema, profile, evidence):
         body = {
             "model": profile.model,
-            "input": json_bytes(prompt).decode("utf-8"),
-            "generation_config": {"thinking_level": profile.reasoning},
+            "input": prompt,
+            "generation_config": {"thinking_level": profile.reasoning, "max_output_tokens": MAX_OUTPUT_TOKENS},
             "response_format": {"type": "text", "mime_type": "application/json", "schema": schema},
             "stream": True,
             "store": False,
         }
         headers = {"x-goog-api-key": key, "Api-Revision": "2026-05-20"}
+        parts, usage = [], {}
+        async with httpx.AsyncClient(timeout=httpx.Timeout(20, read=None), trust_env=False) as client:
+            for hop in range(MAX_HOPS):
+                part, interaction = await GeminiReview._stream_hop(client, body, headers)
+                if interaction.get("model") != profile.model:
+                    fail("RESPONSE_ENVELOPE_INVALID", "The review has an unexpected Gemini model.")
+                parts.append(part)
+                hop_usage = {k: v for k, v in interaction.get("usage", {}).items() if type(v) is int}
+                # A field only represents the full count when every hop reported it.
+                usage = {k: v + hop_usage[k] for k, v in usage.items() if k in hop_usage} if hop else hop_usage
+                evidence.update({"id": interaction.get("id"), "model": profile.model,
+                                 "status": interaction.get("status"), "usage": usage})
+                if interaction.get("status") != "requires_continuation":
+                    break
+                token = interaction.get("continuation_token")
+                if not isinstance(token, str) or not token or token == body.get("continuation_token"):
+                    fail("RESPONSE_ENVELOPE_INVALID", "Gemini did not supply a new continuation token.")
+                body = {**body, "continuation_token": token}
+        if evidence["status"] != "completed" or not any(parts):
+            fail("EXECUTION_TIMEOUT", "Gemini ended the stream before returning a complete review.")
+        return "".join(parts)
+
+    @staticmethod
+    async def _stream_hop(client, body, headers):
         outputs, interaction, size = {}, {}, 0
-        async with (httpx.AsyncClient(timeout=httpx.Timeout(20, read=None), trust_env=False) as client,
-                    client.stream("POST", f"{API_ROOT}/interactions", json=body, headers=headers) as response):
+        ended = False
+        async with client.stream("POST", f"{API_ROOT}/interactions", json=body, headers=headers) as response:
             if response.status_code >= 400:
                 await response.aread()
                 check_status(response)
@@ -182,8 +265,10 @@ class GeminiReview:
                     fail("EXECUTION_FAILED", "The Gemini review exceeded the response size limit.")
                 event = json.loads(payload)
                 kind = event.get("event_type")
-                if kind in {"interaction.created", "interaction.completed"}:
+                if kind in {"interaction.created", "interaction.completed", "interaction.status_update"}:
                     interaction.update(event.get("interaction", {}))
+                    interaction.update({k: event[k] for k in ("status", "usage", "continuation_token") if k in event})
+                    ended |= kind == "interaction.completed"
                 elif kind == "step.start":
                     step = event["step"]
                     if step["type"] == "model_output":
@@ -196,12 +281,9 @@ class GeminiReview:
                         outputs[event["index"]].append(event["delta"]["text"])
                 elif kind in {"interaction.failed", "error"}:
                     fail("EXECUTION_FAILED", "Google reported that the Gemini review failed.")
-        if interaction.get("status") != "completed" or not outputs:
+        if not ended:
             fail("EXECUTION_TIMEOUT", "Gemini ended the stream before returning a complete review.")
-        if interaction.get("model") != profile.model:
-            fail("RESPONSE_ENVELOPE_INVALID", "The completed review has an unexpected Gemini model.")
-        evidence = {name: interaction[name] for name in ("id", "model", "status", "usage") if name in interaction}
-        return "".join(part for index in sorted(outputs) for part in outputs[index]), evidence
+        return "".join(part for index in sorted(outputs) for part in outputs[index]), interaction
 
 
 class GeminiUnavailable(KanavaError):
