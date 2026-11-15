@@ -13,10 +13,19 @@ from kanava.errors import KanavaError
 def cli_process(tmp_path):
     script = tmp_path / 'fake-codex'
     script.write_text('''#!/usr/bin/env python3
-import json,sys,time
+import json,os,sys,time
 from pathlib import Path
 args=sys.argv
 prompt=json.load(sys.stdin)
+if prompt.get('recover'):
+    trace = Path(os.environ['CODEX_ROLLOUT_TRACE_ROOT']) / 'trace-test'
+    trace.mkdir(parents=True)
+    events = [{'type':'inference_started'},
+              {'type':'inference_failed','error':'idle timeout waiting for websocket'},
+              {'type':'inference_started'}]
+    (trace / 'trace.jsonl').write_text(''.join(json.dumps(
+        {'schema_version':1,'wall_time_unix_ms':i,'payload':e}) + '\\n' for i,e in enumerate(events)))
+    time.sleep(prompt['recover'])
 if prompt.get('sleep'): time.sleep(10)
 response={'tokens':['བོད་','ཡིག','།']}
 if prompt.get('invalid'): response={'tokens':['x'],'unexpected':True}
@@ -122,7 +131,7 @@ time.sleep(30)
     releaser.start()
     try:
         profile = ExecutionProfile().model_copy(update={"timeout_seconds": 1})
-        result = cli.execute('req', 'tokenization', {}, TokenizationResponse, profile, preflight=cli_process)
+        result = cli.execute('req', 'translation', {}, TokenizationResponse, profile, preflight=cli_process)
     finally:
         releaser.join()
 
@@ -143,6 +152,18 @@ time.sleep(30)
     assert 'private trace payload' not in json.dumps(event)
     assert not (cli.r.directory / 'runtime' / result.execution.attempt_id).exists()
     assert result.execution.token_usage is None
+
+
+@pytest.mark.parametrize('delay,expected', [(1.25, 'completed'), (5, 'failed')])
+def test_cli_allows_one_bounded_transport_recovery(work, cli_process, delay, expected):
+    cli = Cli(work[0])
+    profile = ExecutionProfile().model_copy(update={'timeout_seconds': 1})
+    result = cli.execute('req', 'translation', {'recover': delay}, TokenizationResponse, profile, preflight=cli_process)
+    assert result.execution.status == expected
+    assert (result.error or {}).get('code') == ('EXECUTION_TIMEOUT' if expected == 'failed' else None)
+    with cli.r.connection() as db:
+        ref = db.execute("SELECT artifact_ref FROM events WHERE entity_id='req' AND kind='execution.finished'").fetchone()[0]
+        assert cli.r.document(db, ref)['cli_diagnostics']['recovery_seconds'] == 1
 
 
 def test_oversized_context_fails_before_model_invocation():

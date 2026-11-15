@@ -16,7 +16,12 @@ from pathlib import Path
 
 from pydantic import BaseModel, ValidationError
 
-from .cli_diagnostics import TRACE_DIRECTORY, completed_output_items, trace_metadata
+from .cli_diagnostics import (
+    TRACE_DIRECTORY,
+    completed_output_items,
+    trace_metadata,
+    transport_recovery_started,
+)
 from .contracts import ExecutionProfile, ExecutionRecord, GeminiReviewProfile
 from .domain import Workspace
 from .errors import KanavaError, fail
@@ -25,6 +30,7 @@ from .storage import identity, now
 from .token_usage import completed_turn_usage
 
 HARNESS_RESERVE_TOKENS = 16384
+MAX_TRANSPORT_RECOVERY_SECONDS = 15 * 60
 CODEX_SIGN_IN_REQUIRED = "Sign in to Codex CLI with ChatGPT before running translations. Kanava does not use API keys."
 CODEX_SESSION_REJECTED = "Codex sign-in required. Sign in through Codex CLI, then resume."
 CODEX_SESSION_EXPIRED = "Codex sign-in expired. Kanava will retry after you sign in again."
@@ -259,6 +265,7 @@ class Cli:
         attempt_id = identity("attempt_")
         root = self.r.directory / "runtime" / attempt_id
         waiting_since = capacity_ms = process_ms = None
+        recovery_seconds = 0
         prompt_bytes = json_bytes(prompt)
         schema_bytes = json_bytes(output_model.model_json_schema())
         # Execution artifacts survive every path, including timeout, malformed output and cancellation.
@@ -314,7 +321,14 @@ class Cli:
                                 status = "cancelled"
                                 break
                             if time.monotonic() > deadline:
-                                error = {"code": "EXECUTION_TIMEOUT", "message": "The CLI exceeded its configured time limit."}
+                                if operation == "translation" and not recovery_seconds and transport_recovery_started(root / TRACE_DIRECTORY):
+                                    # Preserve Codex's in-flight retry instead of paying for another fresh turn.
+                                    recovery_seconds = min(profile.timeout_seconds, MAX_TRANSPORT_RECOVERY_SECONDS)
+                                    deadline += recovery_seconds
+                                    continue
+                                message = ("Codex exceeded its time limit after one transport recovery window."
+                                           if recovery_seconds else "The CLI exceeded its configured time limit.")
+                                error = {"code": "EXECUTION_TIMEOUT", "message": message}
                                 break
                             if (root / "stdout.jsonl").stat().st_size + (root / "stderr.txt").stat().st_size > 64 * 1024 * 1024:
                                 error = {"code": "EXECUTION_FAILED", "message": "CLI logs exceeded the retained-output limit."}
@@ -364,7 +378,8 @@ class Cli:
         if waiting_since is not None and capacity_ms is None:
             capacity_ms = round((time.monotonic() - waiting_since) * 1000)
         diagnostics = {"capacity_wait_ms": capacity_ms, "process_ms": process_ms,
-                       "timeout_seconds": profile.timeout_seconds, "prompt_bytes": len(prompt_bytes),
+                       "timeout_seconds": profile.timeout_seconds, "recovery_seconds": recovery_seconds,
+                       "prompt_bytes": len(prompt_bytes),
                        "cli_version": preflight.get("cli_version") if preflight else None,
                        "completed_output_items": completed_output_items(stderr),
                        **trace_metadata(root / TRACE_DIRECTORY)}

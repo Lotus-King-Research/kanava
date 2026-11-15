@@ -79,3 +79,9 @@ def trace_metadata(trace_dir: Path) -> dict:
         events.append(event)
     return {"trace_available": True, "trace_truncated": truncated, "thread_id": thread_id,
             "inference_events": list(events)}
+
+
+def transport_recovery_started(trace_dir: Path) -> bool:
+    events = trace_metadata(trace_dir).get("inference_events", [])
+    return bool(events and events[-1]["kind"] in {"inference_started", "inference_completed"}
+                and any(event.get("failure") not in {None, "other"} for event in events[:-1]))

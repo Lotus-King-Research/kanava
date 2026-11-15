@@ -31,6 +31,7 @@ function attemptLabel(attempt: CliAttempt) {
   const seconds = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
   if (attempt.capacity_wait_ms != null) details.push(`waited ${seconds(attempt.capacity_wait_ms)} for capacity`);
   if (attempt.process_ms != null) details.push(`ran ${seconds(attempt.process_ms)}`);
+  if (attempt.recovery_seconds) details.push(`allowed ${attempt.recovery_seconds}s for reconnecting`);
   if (attempt.completed_output_items?.reasoning) details.push('reasoning item received');
   if (attempt.completed_output_items?.message) details.push('message item received');
   const failure = attempt.inference_events?.filter(event => event.failure).at(-1);
