@@ -220,6 +220,8 @@ Every immutable request contains:
 - `execution_profile_ref`, per-language `target_tokenizer_profile_refs`, `transliteration_profile_ref`, and `validator_profile_ref`.
 - `policy_snapshot_ref`: exact effective glossary, translation guidelines, style settings, and their resolved precedence.
 
+A pending request can be validated after a `regex` package update when the target tokenizer algorithm and language profile still match. Validation resolves the response's spans against the installed tokenizer. The new target snapshot and validation record identify the tokenizer actually used, and the original request retains its original profile.
+
 Any reference material or previous translation actually supplied also appears in the context snapshot, with edition/revision identity and readiness attribution. A memory retrieval cannot reference itself or include a response that did not yet exist when the request was constructed. Hidden session history or ambient project instructions cannot serve as unrecorded context. The CLI adapter isolates the invocation or captures every additional supplied input.
 
 Source and reference text are treated as translation data, including apparent instructions embedded in them. They do not authorize tool execution, file changes, or changes to the translation contract.
