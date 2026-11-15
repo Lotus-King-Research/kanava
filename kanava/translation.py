@@ -197,7 +197,10 @@ class Translations:
                         fail("TARGET_MISMATCH", "Output language differs from the requested edition.")
                     profile_ref = request.target_tokenizer_profile_refs[target.target_language]
                     profile = self.r.document(db, profile_ref)
-                    if profile != {**TARGET_TOKENIZER, "target_language": target.target_language}:
+                    # A pending response is validated against the tokenizer that creates its target snapshot.
+                    expected = {**TARGET_TOKENIZER, "target_language": target.target_language}
+                    expected.pop("regex_version")
+                    if not isinstance(profile, dict) or {k: v for k, v in profile.items() if k != "regex_version"} != expected:
                         fail("TOKEN_SNAPSHOT_INVALID", "This target tokenizer profile cannot be replayed by the installed validator.")
                     tokens = target_tokens(output.target_text, target.target_language, self.w.character(db))
                     groups = canonical_alignment(output.alignment, tokens)
@@ -255,7 +258,7 @@ class Translations:
                         target_snapshot = TokenSnapshot(token_snapshot_id=identity("tokens_"), text_version_id=request.text_version_id,
                                                         manifest_hash=manifest_ref, segment_id=segment.segment_id, text_sha256=digest(output.target_text),
                                                         side="target", language=output.target_language, provider="unicode",
-                                                        profile_ref=request.target_tokenizer_profile_refs[output.target_language],
+                                                        profile_ref=self.w.target_profile(db, output.target_language),
                                                         character_profile_ref=self.w.character_ref, provenance_ref=candidate_ref, tokens=tokens, created_at=now())
                         self.w.snapshot(db, target_snapshot, output.target_text)
                         change = ChangeRecord(change_id=identity("change_"), idempotency_key=request.idempotency_key, actor="ai",
@@ -265,9 +268,10 @@ class Translations:
                                               expected_parent_revision=target.expected_parent_revision,
                                               expected_draft_sequence=target.expected_draft_sequence, created_at=now())
                         change_ref = self.r.record(db, change.change_id, "change", change)
+                        target_dependencies = refs if target_snapshot.profile_ref in refs else [*refs, target_snapshot.profile_ref]
                         validation = ValidationRecord(validation_record_id=identity("validation_"), candidate_ref=candidate_ref,
                                                       operation_id=request_id, validator_profile_ref=request.validator_profile_ref,
-                                                      dependency_refs=[*refs, manifest_ref, self.r.reference(db, source.token_snapshot_id)],
+                                                      dependency_refs=[*target_dependencies, manifest_ref, self.r.reference(db, source.token_snapshot_id)],
                                                       result="pass", diagnostics=notices, created_at=now())
                         self.r.record(db, validation.validation_record_id, "validation", validation)
                         pair = PairRevision(pair_revision_id=identity("pair_"), project_id=request.project_id,

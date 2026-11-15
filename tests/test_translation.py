@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 from conftest import response_for, retain_execution
 
+from kanava.domain import TARGET_TOKENIZER
 from kanava.errors import KanavaError
 
 
@@ -41,6 +42,34 @@ def test_invalid_second_output_rolls_back_first_and_retains_failure(work, segmen
         records = db.execute("SELECT id FROM records WHERE kind='validation'").fetchall()
         assert len(records) == 1
         assert w.repo.load(db, records[0][0])["result"] == "fail"
+
+
+@pytest.mark.parametrize("same_algorithm", [True, False])
+def test_pending_request_survives_regex_update_and_records_actual_version(work, segmented, monkeypatch, same_algorithm):
+    w, _, _, t = work
+    installed = TARGET_TOKENIZER["regex_version"]
+    with monkeypatch.context() as old:
+        old.setitem(TARGET_TOKENIZER, "regex_version", "2026.1.1")
+        if not same_algorithm:
+            old.setitem(TARGET_TOKENIZER, "profile_id", "other-algorithm")
+        request = prepare(work, segmented)
+    response = response_for(request)
+    attempt = retain_execution(w, request, response)
+    if not same_algorithm:
+        with pytest.raises(KanavaError) as exc:
+            t.commit(request.request_id, attempt, response)
+        assert exc.value.code == "TOKEN_SNAPSHOT_INVALID"
+        return
+    result = t.commit(request.request_id, attempt, response)
+    assert result["kind"] == "accepted"
+    with w.repo.connection() as db:
+        for pair in result["revisions"]:
+            requested = request.target_tokenizer_profile_refs[pair["target_language"]]
+            snapshot = w.repo.load(db, pair["target_token_snapshot_id"])
+            validation = w.repo.load(db, pair["validation_record_id"])
+            assert w.repo.document(db, requested)["regex_version"] == "2026.1.1"
+            assert w.repo.document(db, snapshot["profile_ref"])["regex_version"] == installed
+            assert {requested, snapshot["profile_ref"]} <= set(validation["dependency_refs"])
 
 
 def test_two_generations_cannot_overwrite_first(work, segmented):
