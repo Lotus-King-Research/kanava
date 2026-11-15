@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from .errors import fail
+from .processing_alerts import latest_alert
 
 
 class HistoryPages:
@@ -61,6 +62,7 @@ class HistoryPages:
                     if attempts:
                         step['cli_attempts'] = list(reversed(attempts))
             return {'job': dict(job), 'run': run, 'steps': steps,
+                    'alert': latest_alert(self.r, db, job_id),
                     'next_before': rows[limit - 1]['rowid'] if len(rows) > limit else None,
                     'worker_error': self.s.pipeline.worker_error}
 

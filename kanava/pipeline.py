@@ -33,6 +33,7 @@ from .errors import KanavaError, fail
 from .integrity import digest, json_bytes
 from .passage_fix import PassageFixes
 from .phonetics import Phonetics
+from .processing_alerts import queue_exhaustion
 from .segmentation import IndexedSegmentationResponse, indexed_source, proposals_from_indices
 from .storage import identity, now
 from .translation import TRANSLATION_INSTRUCTIONS
@@ -636,13 +637,13 @@ class Pipeline:
                 if not is_batch:
                     repair = _repair_diagnostics(exc, candidate)
         if spent > profile.retry_limit:
-            if step.error:
-                fail(step.error.code, step.error.message)
-            if error := (finished_events[-1].get('error') if finished_events else None):
-                fail(error['code'], error['message'])
-            if retained_error:
-                raise retained_error
-            fail('EXECUTION_FAILED', 'Translation retry limit reached. Retry to start a new attempt budget.')
+            error = (step.error.model_dump() if step.error else (finished_events[-1].get('error')
+                     if finished_events else None)) or (retained_error.payload() if retained_error else None)
+            error = error or {'code': 'EXECUTION_FAILED', 'message': 'Translation retry limit reached.'}
+            with self.r.transaction() as db:
+                self.guard(run.job_id, halted=halted)(db)
+                queue_exhaustion(self.r, db, run, error['code'])
+            fail(error['code'], error['message'])
         if callable(preflight):
             preflight = preflight()
         for retry in range(spent, profile.retry_limit + 1):
@@ -690,6 +691,8 @@ class Pipeline:
                     if is_batch:
                         self.w.audit(db, run.job_id, 'pipeline.batch_attempt_failed',
                                      {'request_id': step.request_id, 'step_key': key, 'error': exc.payload()})
+                    if defer_retry and execution is not None and exc.code in RETRYABLE and retry == profile.retry_limit:
+                        queue_exhaustion(self.r, db, run, exc.code)
                 if exc.code not in RETRYABLE or retry >= profile.retry_limit:
                     raise
                 if defer_retry and execution is not None:
