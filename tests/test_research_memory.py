@@ -26,7 +26,8 @@ from kanava.storage import identity, now
 @pytest.fixture
 def library(tmp_path):
     s = Services(tmp_path)
-    p = s.projects.create(ProjectCreate(title='Research origin', text='བོད་ ཡིག།\n\nཆོས།'), 'import')
+    p = s.projects.create(ProjectCreate(title='Research origin', text='བོད་ ཡིག།\n\nཆོས།',
+        include_word_translation=True), 'import')
     version = p['source_edition']['active_text_version_id']
     with s.workspace.repo.transaction() as db:
         ref = s.workspace.repo.artifact(db, {'actor': 'test fixture'})
