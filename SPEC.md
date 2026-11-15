@@ -610,6 +610,8 @@ Retryable translation batch failures return to the end of the existing run's wor
 
 Full automation concerns machine work, not an endless self-improvement loop. Initial structurally valid generation is followed by one AI review pass; findings become suggestions for human consideration. Structural failures receive bounded retries under the execution profile. Failed authentication, unavailable model, rate limits, context failures, and dictionary download failures have distinct recoverable states. A paused or failed model does not disable text editing, notes, terminology management, or existing exports.
 
+A review batch that exhausts its retryable attempts leaves its own review incomplete. The worker still reviews other editions and passages that can run and retains all completed work.
+
 An edit or policy update during execution cannot be overwritten by a late response. Results retain their original source, expected parent, edition, policy, and request identities. Valid results with stale applicability remain inspectable proposals. Switching projects or editions does not retarget a running operation.
 
 Preserve the whole-source context requirement from section 7. Large-document GUI support does not establish that a particular CLI invocation can accept every hundreds-page source. If the complete source plus required policies cannot fit or the adapter cannot rule out silent truncation/compaction, that generation step fails explicitly with context diagnostics. No implicit summarization, omitted glossary, or hidden chunking is permitted. Support for a different context policy would require a separately specified and visible policy, not a quiet implementation workaround.

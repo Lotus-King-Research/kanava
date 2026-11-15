@@ -776,9 +776,12 @@ class Pipeline:
                         except Interrupted:
                             raise
                         except Exception as exc:
-                            review_failed_at = now()
-                            review_error = self._run_error(exc)
-                            self._update(run, error=review_error)
+                            if isinstance(exc, KanavaError) and exc.code in RETRYABLE:
+                                group_error = group_error or self._run_error(exc)
+                            else:
+                                review_failed_at = now()
+                                review_error = self._run_error(exc)
+                                self._update(run, error=review_error)
                             failed += len(group)
                         else:
                             completed += len(group) * int(accepted)
@@ -888,8 +891,16 @@ class Pipeline:
         try:
             if len(segments) > 1:
                 batch = BatchProcessing(self, run, profile, preflight)
+                failure = None
                 for edition_id in run.edition_ids:
-                    batch.review(segments, edition_id, f'{first}-{last}', REVIEW_PROMPT)
+                    try:
+                        batch.review(segments, edition_id, f'{first}-{last}', REVIEW_PROMPT)
+                    except KanavaError as exc:
+                        if exc.code not in RETRYABLE:
+                            raise
+                        failure = failure or exc
+                if failure:
+                    raise failure
             else:
                 self._review_segment(run, segments[0], profile, preflight)
             return True

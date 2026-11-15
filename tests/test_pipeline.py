@@ -495,29 +495,43 @@ def test_new_batches_keep_translating_while_review_and_repair_run(tmp_path):
         worker.stop()
 
 
-def test_failed_review_keeps_later_translations_and_retries_the_exact_batch(tmp_path):
+def test_failed_review_keeps_other_editions_and_batches_moving(tmp_path):
     services = Services(tmp_path)
     project = services.projects.create(ProjectCreate(title='Failure isolation',
-        text='\n\n'.join(['བོད་ ཡིག།'] * 4), processing={'mode': 'batch', 'batch_size': 2}), 'review-failure')
+        text='\n\n'.join(['བོད་ ཡིག།'] * 4), processing={'mode': 'batch', 'batch_size': 2},
+        include_word_translation=True), 'review-failure')
+    failed_edition, other_edition = [e['translation_edition_id'] for e in project['editions']]
     fixture = FixtureCli(services)
-    fixture.fail_operation = 'review'
     fixture.fail_code = 'EXECUTION_TIMEOUT'
+    fixture.review_outcome = 'pass'
+
+    def fails(operation, prompt):
+        if operation != 'review':
+            return False
+        context = prompt['context']
+        pair = {**context['shared'], **context['items'][0]['context']}['pair']
+        return (pair['translation_edition_id'], pair['segment_id']) == (failed_edition, 1)
+
+    fixture.fail_request = fails
     worker = Pipeline(services, fixture)
     assert worker.run_next()
     detail = worker.detail(project['job_id'])
     assert detail['job']['state'] == 'failed' and detail['run']['error']['code'] == 'EXECUTION_TIMEOUT'
-    edition = project['editions'][0]['translation_edition_id']
-    assert services.editor.state(edition, 4)['head']
-    reviews = [prompt for operation, prompt in fixture.calls if operation == 'review']
+    assert detail['run']['completed_segments'] == 2
+    for edition in (failed_edition, other_edition):
+        for segment in range(1, 5):
+            passage = services.editor.state(edition, segment)
+            assert passage['head']
+            assert bool(passage['reviews']) == (edition != failed_edition or segment > 2)
+    reviews = [prompt for operation, prompt in fixture.calls if fails(operation, prompt)]
     assert len(reviews) == 3 and all(prompt == reviews[0] for prompt in reviews)
     assert len(reviews[0]['context']['items']) == 2
-    fixture.fail_operation = None
+    fixture.fail_request = lambda *_: False
     fixture.calls.clear()
     worker.control(project['job_id'], 'retry')
     assert worker.run_next()
     assert worker.detail(project['job_id'])['job']['state'] == 'completed'
-    assert fixture.calls[0] == ('review', reviews[0])
-    assert all(operation == 'review' for operation, _ in fixture.calls)
+    assert fixture.calls == [('review', reviews[0])]
 
 
 @pytest.mark.parametrize('interrupt', [False, True])
