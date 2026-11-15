@@ -3,9 +3,23 @@ import json
 from types import SimpleNamespace
 
 import httpx
+import pytest
 
 from kanava import processing_alerts
 from kanava.storage import Repository
+
+
+def test_read_private_resend_bundle(tmp_path, monkeypatch):
+    bundle = tmp_path / 'resend-bundle.json'
+    data = {'key': 're_test', 'from': 'Kanava <kanava@alerts.example.com>',
+            'admin': 'admin@example.com', 'recipients': {'account_test': 'owner@example.com'}}
+    bundle.write_text(json.dumps(data))
+    bundle.chmod(0o600)
+    monkeypatch.setenv('KANAVA_RESEND_BUNDLE_FILE', str(bundle))
+    assert processing_alerts._settings(tmp_path) == (data['key'], data['from'], data['admin'], data['recipients'])
+    bundle.chmod(0o644)
+    with pytest.raises(ValueError, match='Invalid private alert configuration file'):
+        processing_alerts._settings(tmp_path)
 
 
 def test_exhaustion_alert_survives_retry_with_same_delivery_identity(tmp_path, monkeypatch):

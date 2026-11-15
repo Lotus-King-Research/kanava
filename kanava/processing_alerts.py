@@ -48,12 +48,17 @@ def _private_text(path):
 
 def _settings(root):
     # The credential lives outside native libraries and their backups.
-    data = json.loads(_private_text(root / 'resend-alerts.json'))
-    key_path = Path(os.environ.get('KANAVA_RESEND_KEY_FILE', '/run/secrets/resend_api_key'))
-    key = _private_text(key_path).strip()
+    bundle = os.environ.get('KANAVA_RESEND_BUNDLE_FILE')
+    if bundle:
+        data = json.loads(_private_text(Path(bundle)))
+        key = data['key']
+    else:
+        data = json.loads(_private_text(root / 'resend-alerts.json'))
+        key_path = Path(os.environ.get('KANAVA_RESEND_KEY_FILE', '/run/secrets/resend_api_key'))
+        key = _private_text(key_path).strip()
     sender, admin, recipients = data['from'], data['admin'], data['recipients']
     addresses = (sender, admin, *recipients.values())
-    if (not key.startswith('re_') or not all(isinstance(a, str) and '@' in a and '\r' not in a and '\n' not in a
+    if (not isinstance(key, str) or not key.startswith('re_') or not all(isinstance(a, str) and '@' in a and '\r' not in a and '\n' not in a
                                            for a in addresses)):
         raise ValueError('Invalid Resend alert configuration')
     return key, sender, admin, recipients
