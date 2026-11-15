@@ -19,7 +19,7 @@ from .batch_processing import BatchResponse
 from .cli import Result
 from .contracts import ExecutionRecord, GeminiReviewProfile, Positive, ReviewFinding, ReviewResponse
 from .errors import KanavaError, fail
-from .integrity import json_bytes
+from .integrity import digest, json_bytes
 from .storage import identity, now
 from .token_usage import reported_usage
 
@@ -29,6 +29,11 @@ KEY_PATTERN = re.compile(r"[A-Za-z0-9_-]{20,160}")
 MAX_OUTPUT_TOKENS = 131_072
 MAX_HOPS = MAX_OUTPUT_TOKENS // 65_536  # Hydrogen's foreground streaming limit per hop.
 HOP_USAGE_FIELDS = ("total_input_tokens", "total_cached_tokens", "total_output_tokens", "total_thought_tokens")
+SETUP_INSTRUCTIONS = (
+    'Keep this review policy and glossary as reference for subsequent turns. '
+    'There are no passages in this setup turn. Return exactly {"items":[]} immediately. '
+    'For each later review turn, apply the retained policy and review only the passages in that turn.\n'
+)
 
 
 class GeminiFinding(ReviewFinding):
@@ -80,6 +85,20 @@ def review_value(report, wire_model, output_model, request_ids):
     return output_model.model_validate({"items": [
         {**item.model_dump(exclude={"item_id"}), "request_id": request_ids[item.item_id]} for item in value.items
     ]})
+
+
+def user_turn(text):
+    return {"type": "user_input", "content": [{"type": "text", "text": text}]}
+
+
+def usage_counts(interaction):
+    reported = interaction.get("usage") or {}
+    return {field: reported[field] for field in HOP_USAGE_FIELDS if type(reported.get(field)) is int}
+
+
+def combined_usage(first, second):
+    # A total is available only if both calls reported the field.
+    return {field: count + second[field] for field, count in first.items() if field in second}
 
 
 class GeminiReview:
@@ -174,6 +193,9 @@ class GeminiReview:
             error = KanavaError("EXECUTION_FAILED", "Gemini returned an invalid interaction response.").payload()
         # Retain the last checkpoint's usage for diagnosis when a later hop is interrupted.
         usage = evidence.get("usage", {}) if evidence.get("status") != "requires_continuation" else {}
+        if "setup_usage" in evidence:
+            usage = (combined_usage(evidence["setup_usage"], usage) if evidence.get("review_started")
+                     else evidence["setup_usage"])
         output, thought = usage.get("total_output_tokens"), usage.get("total_thought_tokens")
         tokens = reported_usage({
             "input_tokens": usage.get("total_input_tokens"),
@@ -214,8 +236,41 @@ class GeminiReview:
                     task.cancel()
                     await asyncio.gather(task, return_exceptions=True)
 
-    @staticmethod
-    async def _stream(key, prompt, schema, profile, evidence):
+    async def _batch_input(self, client, body, headers, evidence):
+        prompt = json.loads(body["input"])
+        setup = {**body, "input": [user_turn(SETUP_INSTRUCTIONS + json_bytes(prompt.pop("shared")).decode("utf-8"))],
+                 "stream": False, "generation_config": {**body["generation_config"], "max_output_tokens": 2048}}
+        # Never reuse a setup from a different model, schema, policy, or Google API key.
+        setup_id = "gemini_setup_" + digest(json_bytes([setup, digest(headers["x-goog-api-key"])]))
+        with self.r.connection() as db:
+            row = db.execute("SELECT artifact_ref FROM records WHERE id=?", (setup_id,)).fetchone()
+            if row:
+                history = self.r.document(db, row[0])["history"]
+        if not row:
+            response = await client.post(f"{API_ROOT}/interactions", json=setup, headers=headers, timeout=60)
+            check_status(response)
+            interaction = response.json()
+            evidence["setup_usage"] = usage_counts(interaction)
+            if interaction.get("model") != setup["model"] or interaction.get("status") != "completed":
+                fail("EXECUTION_FAILED", "Gemini did not complete the batch policy setup.")
+            steps = interaction["steps"]
+            if any(step["type"] not in {"thought", "model_output"} for step in steps):
+                fail("RESPONSE_ENVELOPE_INVALID", "Gemini returned an unexpected batch setup step.")
+            reply = "".join(part["text"] for step in steps if step["type"] == "model_output"
+                            for part in step["content"] if part["type"] == "text")
+            if json.loads(reply) != {"items": []}:
+                fail("RESPONSE_ENVELOPE_INVALID", "Gemini returned an invalid batch policy setup.")
+            with self.r.transaction() as db:
+                row = db.execute("SELECT artifact_ref FROM records WHERE id=?", (setup_id,)).fetchone()
+                if row:
+                    history = self.r.document(db, row[0])["history"]
+                else:
+                    history = [*setup["input"], *steps]
+                    row = (self.r.record(db, setup_id, "gemini_review_setup", {"history": history}),)
+        evidence["setup_ref"] = row[0]
+        return [*history, user_turn(json_bytes(prompt).decode("utf-8"))]
+
+    async def _stream(self, key, prompt, schema, profile, evidence):
         body = {
             "model": profile.model,
             "input": prompt,
@@ -227,15 +282,16 @@ class GeminiReview:
         headers = {"x-goog-api-key": key, "Api-Revision": "2026-05-20"}
         parts, usage = [], {}
         async with httpx.AsyncClient(timeout=httpx.Timeout(20, read=None), trust_env=False) as client:
+            if schema.get("required") == ["items"]:
+                body["input"] = await self._batch_input(client, body, headers, evidence)
+            evidence["review_started"] = True
             for hop in range(MAX_HOPS):
                 part, interaction = await GeminiReview._stream_hop(client, body, headers)
                 if interaction.get("model") != profile.model:
                     fail("RESPONSE_ENVELOPE_INVALID", "The review has an unexpected Gemini model.")
                 parts.append(part)
-                reported = interaction.get("usage", {})
-                hop_usage = {field: reported[field] for field in HOP_USAGE_FIELDS if type(reported.get(field)) is int}
-                # A field only represents the full count when every hop reported it.
-                usage = {k: v + hop_usage[k] for k, v in usage.items() if k in hop_usage} if hop else hop_usage
+                hop_usage = usage_counts(interaction)
+                usage = combined_usage(usage, hop_usage) if hop else hop_usage
                 evidence.update({"id": interaction.get("id"), "model": profile.model,
                                  "status": interaction.get("status"), "usage": usage})
                 if interaction.get("status") != "requires_continuation":
@@ -244,6 +300,8 @@ class GeminiReview:
                 if not isinstance(token, str) or not token or token == body.get("continuation_token"):
                     fail("RESPONSE_ENVELOPE_INVALID", "Gemini did not supply a new continuation token.")
                 body = {**body, "continuation_token": token}
+        if evidence["status"] in {"incomplete", "requires_continuation"}:
+            fail("EXECUTION_FAILED", f"Gemini reached the {MAX_OUTPUT_TOKENS:,}-token review limit.")
         if evidence["status"] != "completed" or not any(parts):
             fail("EXECUTION_TIMEOUT", "Gemini ended the stream before returning a complete review.")
         return "".join(parts)

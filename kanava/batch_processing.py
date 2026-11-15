@@ -15,7 +15,7 @@ from .contracts import (
     ReviewResponse,
     TranslationResponse,
 )
-from .errors import KanavaError, fail
+from .errors import fail
 from .integrity import digest, json_bytes
 from .storage import identity
 
@@ -27,11 +27,10 @@ class ReviewItem(ReviewResponse):
 class BatchResponse[Item: Model](Model):
     items: list[Item]
 
-MEMBER_VALIDATION_ERRORS = {
-    "VALIDATION_FAILED", "RESPONSE_ENVELOPE_INVALID", "TARGET_MISMATCH",
-    "ALIGNMENT_REFERENCE_INVALID", "ALIGNMENT_KIND_INVALID", "ALIGNMENT_OWNERSHIP_INVALID",
-}
 
+REVIEW_JOB_AVAILABLE = """NOT EXISTS(SELECT 1 FROM jobs owner
+    WHERE owner.id=json_extract(j.payload,'$.batch_owner_job_id')
+      AND owner.state NOT IN ('completed','cancelled'))"""
 
 def compact_context(items):
     first = items[0]["context"]
@@ -40,10 +39,6 @@ def compact_context(items):
     return {"shared": shared, "items": [
         {**item, "context": {key: value for key, value in item["context"].items() if key not in shared}}
         for item in items]}
-
-
-def subset_context(context, items):
-    return compact_context([{**item, "context": {**context["shared"], **item["context"]}} for item in items])
 
 
 def processing_groups(segments, settings):
@@ -116,8 +111,11 @@ class BatchProcessing:
                     or execution.response_ref != digest(json_bytes(value))):
                 fail("RESPONSE_ENVELOPE_INVALID", "The batch differs from its verified execution.")
             parent_ref = self.r.reference(db, execution.attempt_id)
-            attempts, failures, deferred = [], {}, {}
+            attempts = []
             for member_id, binding in expected.items():
+                # An older split attempt may have already committed this exact member.
+                if db.execute("SELECT 1 FROM operations WHERE idempotency_key=?", (member_id,)).fetchone():
+                    continue
                 if job_id := binding.get("queued_job_id"):
                     job = db.execute("SELECT state FROM jobs WHERE id=?", (job_id,)).fetchone()
                     if job is None or job[0] != "queued":
@@ -138,7 +136,6 @@ class BatchProcessing:
                     "response_ref": self.r.artifact(db, result),
                     "response_schema_ref": self.r.artifact(db, type(result).model_json_schema()),
                 })
-                db.execute("SAVEPOINT batch_member")
                 try:
                     ref = self.r.record(db, child.attempt_id, "execution", child)
                     if operation == "translation":
@@ -149,75 +146,34 @@ class BatchProcessing:
                         pair = PairRevision.model_validate(context["pair"])
                         self.s.editor.review(pair.pair_revision_id, result, "ai", ref, operation_id=member_id,
                                              proposals=self.p.review_proposals(pair, result, child, db=db), db=db)
-                except (KanavaError, ValidationError) as exc:
-                    if isinstance(exc, KanavaError) and exc.code not in MEMBER_VALIDATION_ERRORS:
-                        raise
-                    db.execute("ROLLBACK TO batch_member")
-                    error = exc if isinstance(exc, KanavaError) else KanavaError(
-                        "VALIDATION_FAILED", "The batch member failed its passage contract.")
-                    if binding.get("queued_job_id"):
-                        # The queued job owns its own retry and can use its normal path.
-                        deferred[member_id] = error.payload()
-                    else:
-                        failures[member_id] = error
-                else:
-                    attempts.append(child.attempt_id)
-                db.execute("RELEASE batch_member")
-            if failures and not attempts and not deferred:
-                raise next(iter(failures.values()))
+                except ValidationError:
+                    fail("VALIDATION_FAILED", "A batch member failed its passage contract.")
+                attempts.append(child.attempt_id)
             result = {"execution_ref": parent_ref, "member_attempt_ids": attempts}
-            if failures:
-                result["failed_members"] = {member_id: exc.payload() for member_id, exc in failures.items()}
-            if deferred:
-                result["deferred_members"] = deferred
             self.r.finish_operation(db, parent.request_id, {"attempt_id": execution.attempt_id}, result)
             return result
 
     def _stage(self, operation, key, schema, request_factory):
-        def step(key, request):
-            result = self.p._step(self.run, key, request, schema, self.profile, self.preflight,
-                                  lambda value, execution: self._apply(operation, value, execution),
-                                  recover_batch=split)
-            if not (failures := result.get("failed_members")):
-                return result
+        key = f"{operation}:batch:{key}"
+
+        def apply(value, execution):
+            return self._apply(operation, value, execution)
+
+        result = self.p._step(self.run, key, request_factory, schema, self.profile, self.preflight, apply)
+        unfinished = (result.get("failed_members", {}) | result.get("deferred_members", {})).keys()
+        if unfinished:
+            # Older versions could finish the parent step with only some members recorded.
+            # Replay its entire input under a new parent while keeping the original members.
             with self.r.connection() as db:
+                if all(db.execute("SELECT 1 FROM operations WHERE idempotency_key=?", (member,)).fetchone()
+                       for member in unfinished):
+                    return
                 execution = self.r.document(db, result["execution_ref"])
                 parent = self.r.load(db, execution["request_id"], ModelRequest, "model_request")
                 context = self.r.document(db, parent.context_ref)
-                retained_instructions = self.r.document(db, parent.instructions_ref)["instructions"]
-            subset = [item for item in context["items"] if item["request_id"] in failures]
-            retry_context = subset_context(context, subset)
-            recovered = step(key + ":invalid", lambda: self.p._request(
-                self.run, operation, None, retained_instructions, retry_context, schema))
-            return {"recovered_parts": [result, recovered]}
-
-        def split(key, context, instructions):
-            # Companion jobs are still queued. Let them retain their own retry and
-            # failure state when this shared call could not produce a response.
-            items = [item for item in context["items"] if not item.get("queued_job_id")]
-            if len(items) == 1 and len(context["items"]) > 1:
-                recovered = step(f"{key}:part:1", lambda: self.p._request(
-                    self.run, operation, None, instructions, subset_context(context, items), schema))
-                return {"recovered_parts": [recovered]}
-            if len(items) < 2:
-                return None
-            # Slice the retained request so members keep their original bindings.
-            midpoint = len(items) // 2
-            results, failure = [], None
-            for part, subset in enumerate((items[:midpoint], items[midpoint:]), 1):
-                try:
-                    subcontext = subset_context(context, subset)
-                    results.append(step(f"{key}:part:{part}", lambda subcontext=subcontext: self.p._request(
-                        self.run, operation, None, instructions, subcontext, schema)))
-                except KanavaError as exc:
-                    if exc.code not in {"EXECUTION_TIMEOUT", "CONTEXT_TOO_LARGE"}:
-                        raise
-                    failure = exc
-            if failure is not None:
-                raise failure
-            return {"recovered_parts": results}
-
-        step(f"{operation}:batch:{key}", request_factory)
+                instructions = self.r.document(db, parent.instructions_ref)["instructions"]
+            self.p._step(self.run, key + ":retry", lambda: self.p._request(
+                self.run, operation, None, instructions, context, schema), schema, self.profile, self.preflight, apply)
 
     def translate(self, segments, key, instructions):
         with self.r.connection() as db:
@@ -278,9 +234,10 @@ class BatchProcessing:
                 # Different revisions of one passage may need different reviews. Process
                 # them in queue order so an equivalent earlier result can be reused.
                 seen = {pair.segment_id}
-                rows = db.execute("""SELECT j.id, j.run_id, j.payload, v.id AS pair_id, v.segment_id, v.policy_ref FROM jobs j
+                rows = db.execute(f"""SELECT j.id, j.run_id, j.payload, v.id AS pair_id, v.segment_id, v.policy_ref FROM jobs j
                     JOIN revisions v ON v.id=json_extract(j.payload,'$.pair_revision_id')
                     WHERE j.project_id=? AND j.kind='review' AND j.state='queued'
+                      AND {REVIEW_JOB_AVAILABLE}
                       AND v.edition_id=? AND v.text_version_id=?
                     ORDER BY j.created_at,j.id""", (pair.project_id, pair.translation_edition_id, pair.text_version_id))
                 for row in rows:

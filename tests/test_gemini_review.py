@@ -124,7 +124,8 @@ def test_native_review_executes_hydrogen_without_codex_preflight(library, monkey
     assert receipt["tokens"]["cached_input_tokens"] == 58
 
 
-def test_native_review_projects_batch_with_exact_bindings_and_custom_policy(library, monkeypatch):
+@pytest.mark.parametrize('fail_batch', [False, True])
+def test_native_review_projects_batch_with_exact_bindings_and_custom_policy(library, monkeypatch, fail_batch):
     services, project, edition, _ = library
     project_id = project['project']['project_id']
     services.management.update_project(project_id, ProjectManage(operation_id=identity(), expected_version=1,
@@ -143,6 +144,7 @@ def test_native_review_projects_batch_with_exact_bindings_and_custom_policy(libr
     second = checkpoint(services, edition, 'The Dharma.', segment_id=2)
     monkeypatch.setattr(GeminiReview, 'key', lambda self: KEY)
     calls = []
+    failing = fail_batch
 
     async def review(_key, prompt, schema, _profile, evidence):
         prompt = json.loads(prompt)
@@ -157,14 +159,29 @@ def test_native_review_projects_batch_with_exact_bindings_and_custom_policy(libr
         assert schema['$defs']['GeminiItem']['required'] == ['outcome', 'item_id']
         assert [item['item_id'] for item in context['items']] == [1, 2]
         assert all('request_id' not in item for item in context['items'])
+        if failing:
+            raise KanavaError('EXECUTION_TIMEOUT', 'Timed out on the whole batch.')
         evidence.update(model=MODEL, status='completed')
         return json.dumps({'items': [{'item_id': i['item_id'], 'outcome': 'pass'}
                                      for i in reversed(context['items'])]})
 
     monkeypatch.setattr(GeminiReview, '_stream', staticmethod(review))
+    if fail_batch:
+        assert services.pipeline.run_next()
+        jobs = review_jobs(services)
+        assert {job['state'] for job in jobs} == {'failed', 'queued'}
+        assert not services.pipeline.run_next()  # The queued member belongs to the failed batch.
+        assert len(calls) == 3 and all(context == calls[0] for context in calls)
+        first_request = calls[0]
+        failed = next(job for job in jobs if job['state'] == 'failed')
+        services.pipeline.control(failed['id'], 'retry')
+        calls.clear()
+        failing = False
     while services.pipeline.run_next():
         pass
     assert len(calls) == 1
+    if fail_batch:
+        assert calls[0] == first_request
     assert all(job['state'] == 'completed' for job in review_jobs(services))
     for segment_id, accepted in enumerate((first, second), 1):
         state = services.editor.state(edition, segment_id)
@@ -255,7 +272,7 @@ def test_review_wire_restores_compact_fields_and_rejects_wrong_coverage():
             review_value(json.dumps({"items": bad}), wire_model, output_model, request_ids)
 
 
-def test_gemini_continues_stateless_stream_and_counts_each_hop_once(monkeypatch):
+def test_gemini_continues_stateless_stream_and_counts_each_hop_once(monkeypatch, library):
     requests = []
 
     def respond(request):
@@ -283,10 +300,47 @@ def test_gemini_continues_stateless_stream_and_counts_each_hop_once(monkeypatch)
     monkeypatch.setattr(httpx, "AsyncClient", lambda **_: client)
     profile = GeminiReviewProfile(timeout_seconds=30, retry_limit=0, enabled=True)
     evidence = {}
-    report = asyncio.run(GeminiReview._stream(KEY, "review input", {}, profile, evidence))
+    reviewer = GeminiReview(library[0].workspace)
+    report = asyncio.run(reviewer._stream(KEY, "review input", {}, profile, evidence))
     assert report == '{"outcome":"pass"}'
     assert requests[0]["generation_config"] == {"thinking_level": "xhigh", "max_output_tokens": 131072}
     assert requests[0]["stream"] and not requests[0]["store"]
     assert requests[1] == {**requests[0], "continuation_token": "checkpoint"}
     assert evidence["usage"] == {"total_input_tokens": 10000, "total_cached_tokens": 8192,
                                  "total_thought_tokens": 72736, "total_output_tokens": 7}
+
+
+def test_batch_setup_survives_a_new_reviewer_and_only_reuses_unchanged_policy(library):
+    workspace = library[0].workspace
+    requests, evidence = [], [{}, {}, {}]
+    steps = [{"type": "thought", "signature": "example-signature"},
+             {"type": "model_output", "content": [{"type": "text", "text": '{"items":[]}'}]}]
+
+    def respond(request):
+        body = json.loads(request.content)
+        requests.append(body)
+        assert not body['stream'] and not body['store']
+        return httpx.Response(200, json={"status": "completed", "model": MODEL, "steps": steps,
+                                        "usage": {"total_input_tokens": 4300, "total_cached_tokens": 0}})
+
+    async def review_inputs():
+        payload = {"model": MODEL, "stream": True, "store": False,
+                   "generation_config": {"thinking_level": "xhigh", "max_output_tokens": 131072},
+                   "response_format": {"schema": BatchResponse[GeminiItem].model_json_schema()}}
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            inputs = []
+            for index, policy in enumerate(("same", "same", "changed")):
+                body = {**payload, "input": json.dumps({"shared": {"policy": policy}, "context": {"passage": index}})}
+                inputs.append(await GeminiReview(workspace)._batch_input(client, body, {"x-goog-api-key": KEY},
+                                                                        evidence[index]))
+            return inputs
+
+    first, second, changed = asyncio.run(review_inputs())
+    assert len(requests) == 2
+    assert first[:-1] == second[:-1] == [*requests[0]["input"], *steps]
+    assert first[-1] != second[-1]
+    assert changed[0] != first[0]
+    assert first[-1]["content"][0]["text"] == '{"context":{"passage":0}}'
+    assert evidence[0]['setup_usage']['total_input_tokens'] == 4300
+    assert evidence[0]['setup_ref'] == evidence[1]['setup_ref'] != evidence[2]['setup_ref']
+    assert 'setup_usage' not in evidence[1]

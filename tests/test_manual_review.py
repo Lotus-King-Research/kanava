@@ -51,14 +51,14 @@ def test_queued_compatible_reviews_share_source_without_changing_job_controls(li
 
         fixture.transform_result = break_companion
     assert worker.run_next()
-    assert worker.detail(first_job)['job']['state'] == 'completed'
-    assert len(fixture.calls) == 1
+    assert worker.detail(first_job)['job']['state'] == ('failed' if second_action == 'invalid' else 'completed')
+    assert len(fixture.calls) == (3 if second_action == 'invalid' else 1)
     context = fixture.calls[0][1]['context']
     assert {'whole_source', 'policy'} <= context['shared'].keys()
     assert [item['context']['pair'] for item in context['items']] == [first['revision'], second['revision']]
     assert [({**context['shared'], **item['context']})['target_base']['draft_sequence'] for item in context['items']] == [
                 first['draft']['sequence'], second['draft']['sequence']]
-    assert len(s.editor.state(eid, 1)['reviews']) == 1
+    assert len(s.editor.state(eid, 1)['reviews']) == (0 if second_action == 'invalid' else 1)
     if second_action == 'pause':
         assert worker.detail(second_job)['job']['state'] == 'paused'
         assert not s.editor.state(eid, 2)['reviews']
@@ -67,10 +67,15 @@ def test_queued_compatible_reviews_share_source_without_changing_job_controls(li
     if second_action == 'invalid':
         assert worker.detail(second_job)['job']['state'] == 'queued'
         assert not s.editor.state(eid, 2)['reviews']
+        assert not worker.run_next()
         fixture.transform_result = None
+        worker.control(first_job, 'retry')
+        assert worker.run_next()
+        assert all(prompt == fixture.calls[0][1] for _, prompt in fixture.calls)
+        assert len(s.editor.state(eid, 1)['reviews']) == 1
     assert worker.run_next()
     assert worker.detail(second_job)['job']['state'] == 'completed'
-    assert len(fixture.calls) == (1 if second_action == 'complete' else 2)
+    assert len(fixture.calls) == {'complete': 1, 'pause': 2, 'invalid': 4}[second_action]
     assert len(s.editor.state(eid, 2)['reviews']) == 1
     assert not s.editor.state(eid, 2)['ready']
 
