@@ -14,6 +14,7 @@ concurrency:
 
 jobs:
   deploy:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -23,14 +24,42 @@ jobs:
           KNOWN_HOSTS: ${{ secrets.KANAVA_DEPLOY_KNOWN_HOSTS }}
           HOST: ${{ secrets.KANAVA_DEPLOY_HOST }}
           REVISION: ${{ github.sha }}
+          RESEND_KEY: ${{ secrets.KANAVA_RESEND_API_KEY }}
+          RESEND_SETTINGS: ${{ secrets.KANAVA_RESEND_ALERTS_JSON }}
         run: |
           set -euo pipefail
           install -d -m 700 ~/.ssh
           printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/kanava_deploy
           chmod 600 ~/.ssh/kanava_deploy
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
-          printf '%s\n' "$REVISION" | ssh -T -i ~/.ssh/kanava_deploy \
-            -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o BatchMode=yes "root@$HOST"
+          payload=''
+          if [ -n "$RESEND_KEY" ] && [ -n "$RESEND_SETTINGS" ]; then
+            payload=$(python3 - <<'PYTHON'
+          import json
+          import os
+
+          settings = json.loads(os.environ["RESEND_SETTINGS"])
+          settings["key"] = os.environ["RESEND_KEY"]
+          print(json.dumps(settings, separators=(",", ":")))
+          PYTHON
+            )
+          elif [ -n "$RESEND_KEY" ] || [ -n "$RESEND_SETTINGS" ]; then
+            echo 'Both Kanava Resend secrets are required to provision alert delivery.' >&2
+            exit 1
+          fi
+          unset RESEND_KEY RESEND_SETTINGS
+          release_log=$(mktemp)
+          trap 'rm -f "$release_log"' EXIT
+          {
+            printf '%s\n' "$REVISION"
+            if [ -n "$payload" ]; then printf '%s\n' "$payload"; fi
+          } | ssh -T -i ~/.ssh/kanava_deploy \
+            -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o BatchMode=yes "root@$HOST" | tee "$release_log"
+          if [ -n "$payload" ] && ! grep -Fxq 'Verified Kanava Resend configuration.' "$release_log" \
+            && ! grep -Eq '^Skipped superseded Kanava release [a-f0-9]{40}; main is [a-f0-9]{40}\.$' "$release_log"; then
+            echo 'The production release did not verify Kanava Resend configuration.' >&2
+            exit 1
+          fi
       - name: Verify the revision served by translate.padma.io
         env:
           GH_TOKEN: ${{ github.token }}
@@ -45,7 +74,7 @@ jobs:
           headers_file=$(mktemp)
           trap 'rm -f "$headers_file"' EXIT
           # The startup Codex refresh can run for up to 125 seconds.
-          for attempt in $(seq 1 36); do
+          for _ in $(seq 1 36); do
             if code=$(curl --silent --show-error --fail --max-time 10 \
                 --header 'Cache-Control: no-cache' --dump-header "$headers_file" \
                 --output /dev/null --write-out '%{http_code}' https://translate.padma.io/login); then
