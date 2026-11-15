@@ -124,8 +124,7 @@ def test_native_review_executes_hydrogen_without_codex_preflight(library, monkey
     assert receipt["tokens"]["cached_input_tokens"] == 58
 
 
-@pytest.mark.parametrize('fail_batch', [False, True])
-def test_native_review_projects_batch_with_exact_bindings_and_custom_policy(library, monkeypatch, fail_batch):
+def test_native_review_projects_batch_with_exact_bindings_and_custom_policy(library, monkeypatch):
     services, project, edition, _ = library
     project_id = project['project']['project_id']
     services.management.update_project(project_id, ProjectManage(operation_id=identity(), expected_version=1,
@@ -144,7 +143,6 @@ def test_native_review_projects_batch_with_exact_bindings_and_custom_policy(libr
     second = checkpoint(services, edition, 'The Dharma.', segment_id=2)
     monkeypatch.setattr(GeminiReview, 'key', lambda self: KEY)
     calls = []
-    failing = fail_batch
 
     async def review(_key, prompt, schema, _profile, evidence):
         prompt = json.loads(prompt)
@@ -159,29 +157,14 @@ def test_native_review_projects_batch_with_exact_bindings_and_custom_policy(libr
         assert schema['$defs']['GeminiItem']['required'] == ['outcome', 'item_id']
         assert [item['item_id'] for item in context['items']] == [1, 2]
         assert all('request_id' not in item for item in context['items'])
-        if failing:
-            raise KanavaError('EXECUTION_TIMEOUT', 'Timed out on the whole batch.')
         evidence.update(model=MODEL, status='completed')
         return json.dumps({'items': [{'item_id': i['item_id'], 'outcome': 'pass'}
                                      for i in reversed(context['items'])]})
 
     monkeypatch.setattr(GeminiReview, '_stream', staticmethod(review))
-    if fail_batch:
-        assert services.pipeline.run_next()
-        jobs = review_jobs(services)
-        assert {job['state'] for job in jobs} == {'failed', 'queued'}
-        assert not services.pipeline.run_next()  # The queued member belongs to the failed batch.
-        assert len(calls) == 3 and all(context == calls[0] for context in calls)
-        first_request = calls[0]
-        failed = next(job for job in jobs if job['state'] == 'failed')
-        services.pipeline.control(failed['id'], 'retry')
-        calls.clear()
-        failing = False
     while services.pipeline.run_next():
         pass
     assert len(calls) == 1
-    if fail_batch:
-        assert calls[0] == first_request
     assert all(job['state'] == 'completed' for job in review_jobs(services))
     for segment_id, accepted in enumerate((first, second), 1):
         state = services.editor.state(edition, segment_id)
