@@ -51,15 +51,16 @@ def _settings(root):
     data = json.loads(_private_text(root / 'resend-alerts.json'))
     key_path = Path(os.environ.get('KANAVA_RESEND_KEY_FILE', '/run/secrets/resend_api_key'))
     key = _private_text(key_path).strip()
-    sender, recipients = data['from'], data['recipients']
-    addresses = (sender, *recipients.values())
+    sender, admin, recipients = data['from'], data['admin'], data['recipients']
+    addresses = (sender, admin, *recipients.values())
     if (not key.startswith('re_') or not all(isinstance(a, str) and '@' in a and '\r' not in a and '\n' not in a
                                            for a in addresses)):
         raise ValueError('Invalid Resend alert configuration')
-    return key, sender, recipients
+    return key, sender, admin, recipients
 
 
-def _claim(repo, origin, sender, recipient, at):
+def _claim(repo, origin, sender, admin, recipient, at):
+    recipients = list(dict.fromkeys(a for a in (recipient, admin) if a))
     with repo.connection() as db:
         rows = db.execute("""SELECT id FROM entities WHERE project_id IS NULL AND kind=?
             AND json_extract(data,'$.account_id')=? AND json_extract(data,'$.library')=?
@@ -72,18 +73,17 @@ def _claim(repo, origin, sender, recipient, at):
             alert, version = repo.entity(db, alert_id, kind=KIND)
             if alert['state'] != 'queued' or alert['available_at'] > at:
                 continue
-            message = alert.get('message')
+            link = origin + '/?' + urlencode({'project': alert['project_id']})
+            message = [{'from': sender, 'to': [address], 'subject': 'Kanava translation needs attention',
+                        'text': f"Translation exhausted its retries ({alert['code']}). Open Processing history: {link}"}
+                       for address in recipients]
             if at - alert['created'] >= MAX_AGE or alert['attempts'] >= MAX_ATTEMPTS:
                 alert.update(state='failed', error='DELIVERY_BUDGET_EXHAUSTED')
-            elif message and (message['from'] != sender or message['to'] != [recipient]):
+            elif alert.get('message') and alert['message'] != message:
                 alert.update(state='failed', error='DELIVERY_ADDRESS_CHANGED')
-            elif not recipient:
-                alert.update(state='failed', error='DELIVERY_RECIPIENT_UNCONFIGURED')
             else:
-                link = origin + '/?' + urlencode({'project': alert['project_id']})
-                message = message or {'from': sender, 'to': [recipient], 'subject': 'Kanava translation needs attention',
-                    'text': f"Translation exhausted its retries ({alert['code']}). Open Processing history: {link}"}
-                alert.update(message=message, attempts=alert['attempts'] + 1, available_at=at + 60)
+                alert.update(message=message, missing_account_address=not recipient,
+                             attempts=alert['attempts'] + 1, available_at=at + 60)
                 repo.put_entity(db, alert_id, KIND, alert, version)
                 return alert
             repo.put_entity(db, alert_id, KIND, alert, version)
@@ -95,14 +95,17 @@ def latest_alert(repo, db, job_id):
         ORDER BY json_extract(data,'$.created') DESC LIMIT 1""", (KIND, job_id)).fetchone()
     if row:
         alert = repo.document(db, row[0])
-        return {key: alert.get(key) for key in ('state', 'attempts', 'error')}
+        summary = {key: alert.get(key) for key in ('state', 'attempts', 'error')}
+        if alert.get('missing_account_address'):
+            summary['missing_account_address'] = True
+        return summary
 
 
-def _finish(repo, alert_id, provider_id, error, retryable):
+def _finish(repo, alert_id, provider_ids, error, retryable):
     with repo.transaction() as db:
         alert, version = repo.entity(db, alert_id, kind=KIND)
-        if provider_id:
-            alert.update(state='sent', provider_id=provider_id, error=None)
+        if provider_ids:
+            alert.update(state='sent', provider_ids=provider_ids, error=None)
         else:
             retry = retryable and alert['attempts'] < MAX_ATTEMPTS
             alert.update(state='queued' if retry else 'failed', error=error)
@@ -112,20 +115,20 @@ def _finish(repo, alert_id, provider_id, error, retryable):
 
 
 async def deliver_one(client, repo, origin, settings):
-    key, sender, recipients = settings
-    alert = await asyncio.to_thread(_claim, repo, origin, sender, recipients.get(repo.account_id), time.time())
+    key, sender, admin, recipients = settings
+    alert = await asyncio.to_thread(_claim, repo, origin, sender, admin, recipients.get(repo.account_id), time.time())
     if not alert:
         return
-    provider_id, retryable = None, True
+    provider_ids, retryable = None, True
     try:
         async with asyncio.timeout(10):
-            response = await client.post('https://api.resend.com/emails', json=alert['message'],
+            response = await client.post('https://api.resend.com/emails/batch', json=alert['message'],
                 headers={'Authorization': f'Bearer {key}', 'Idempotency-Key': alert['alert_id']})
         if response.is_success:
-            receipt = response.json()['id']
-            if not isinstance(receipt, str) or not receipt:
+            receipts = [item['id'] for item in response.json()['data']]
+            if len(receipts) != len(alert['message']) or not all(isinstance(receipt, str) and receipt for receipt in receipts):
                 raise ValueError('Missing delivery receipt')
-            provider_id, error = receipt, None
+            provider_ids, error = receipts, None
         else:
             error = f'RESEND_HTTP_{response.status_code}'
             retryable = response.status_code in (408, 429) or response.status_code >= 500
@@ -133,7 +136,7 @@ async def deliver_one(client, repo, origin, settings):
         error = 'RESEND_CONNECTION_FAILED'
     except (ValueError, KeyError, TypeError):
         error = 'RESEND_RECEIPT_UNVERIFIED'
-    await asyncio.to_thread(_finish, repo, alert['alert_id'], provider_id, error, retryable)
+    await asyncio.to_thread(_finish, repo, alert['alert_id'], provider_ids, error, retryable)
 
 
 async def _deliver(root, origin, accounts, apps):

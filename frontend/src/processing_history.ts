@@ -129,6 +129,9 @@ export async function processingHistory(root: HTMLElement, projectId: string, so
               : state === 'failed' ? `Failure email could not be sent.${deliveryError ? ` (${deliveryError})` : ''}`
               : 'Failure email pending.';
             note.append(el('p', state === 'failed' ? 'finding' : 'muted', message));
+            if (detail.alert.missing_account_address) {
+              note.append(el('p', 'finding', 'This account has no configured alert address. Only the superadmin was included.'));
+            }
           }
           note.hidden = !note.childElementCount;
         };
