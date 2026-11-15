@@ -157,9 +157,15 @@ class Translations:
             self.r.content(db, ref)
         return refs, attempt
 
-    def commit(self, request_id: str, attempt_id: str, response: TranslationResponse, guard=None, *, db=None, accept_repair=False) -> dict:
+    @staticmethod
+    def _unaligned_proposal_id(request_id, edition_id):
+        return "proposal_alignment_" + digest(request_id + ":" + edition_id)[:32]
+
+    def commit(self, request_id: str, attempt_id: str, response: TranslationResponse, guard=None, *, db=None,
+               accept_repair=False, retain_unaligned=False) -> dict:
         payload = {"request_id": request_id, "attempt_id": attempt_id, "response": response.model_dump()}
         external_transaction = db is not None
+        alignment_error = None
         try:
             with (nullcontext(db) if db is not None else self.r.transaction()) as db:
                 if guard:
@@ -203,8 +209,14 @@ class Translations:
                     if not isinstance(profile, dict) or {k: v for k, v in profile.items() if k != "regex_version"} != expected:
                         fail("TOKEN_SNAPSHOT_INVALID", "This target tokenizer profile cannot be replayed by the installed validator.")
                     tokens = target_tokens(output.target_text, target.target_language, self.w.character(db))
-                    groups = canonical_alignment(output.alignment, tokens)
-                    notices = validate_alignment(source.tokens, tokens, groups, {request.transliteration_profile_ref})
+                    try:
+                        groups = canonical_alignment(output.alignment, tokens)
+                        notices = validate_alignment(source.tokens, tokens, groups, {request.transliteration_profile_ref})
+                    except KanavaError as exc:
+                        if not retain_unaligned or accept_repair:
+                            raise
+                        alignment_error = alignment_error or exc
+                        groups, notices = None, []
                     source_ids = {t.token_id for t in source.tokens if t.kind != "whitespace"}
                     if any(not set(i.source_token_ids) <= source_ids for i in output.translation_issues):
                         fail("ALIGNMENT_REFERENCE_INVALID", "A translation issue references an unavailable source token.")
@@ -231,18 +243,28 @@ class Translations:
                                    (d["sequence"] if d else 0) != t.expected_draft_sequence or h or d
                                    for t, _, _, _, _, h, d in candidates)
                 candidate_ref = self.r.artifact(db, response)
-                if as_proposals:
+                if as_proposals or alignment_error:
                     proposals = []
                     for target, output, _tokens, groups, _notices, head, draft in candidates:
+                        if alignment_error:
+                            if not output.target_text.strip():
+                                continue
+                            proposal_id = self._unaligned_proposal_id(request_id, target.translation_edition_id)
+                            if db.execute("SELECT 1 FROM proposal_state WHERE proposal_id=?", (proposal_id,)).fetchone():
+                                continue
+                        else:
+                            proposal_id = identity("proposal_")
                         # Anchor to the request's original text, not whatever the user has edited since.
                         context = self.r.document(db, request.context_snapshot_ref)
                         original = context["edition_bases"][target.translation_edition_id]["text"]
-                        proposal = Proposal(proposal_id=identity("proposal_"), request_id=request_id, attempt_id=attempt_id,
+                        reason = ("Generated translation with alignment to complete" if groups is None
+                                  else "Generated translation for this edition")
+                        proposal = Proposal(proposal_id=proposal_id, request_id=request_id, attempt_id=attempt_id,
                                             project_id=request.project_id, translation_edition_id=target.translation_edition_id,
                                             text_version_id=request.text_version_id, segment_id=segment.segment_id,
                                             base_revision=target.expected_parent_revision, base_draft_sequence=target.expected_draft_sequence,
                                             base_text_sha256=digest(original), start=0, end=len(original), old_text=original,
-                                            new_text=output.target_text, reason="Generated translation for this edition",
+                                            new_text=output.target_text, reason=reason,
                                             policy_snapshot_ref=target.edition_policy_ref, source_token_snapshot_id=source.token_snapshot_id,
                                             proposed_alignment=groups, created_at=now())
                         self.r.record(db, proposal.proposal_id, "proposal", proposal)
@@ -285,10 +307,18 @@ class Translations:
                                             alignment=groups, translation_issues=output.translation_issues,
                                             policy_snapshot_ref=target.edition_policy_ref, validation_record_id=validation.validation_record_id, created_at=now())
                         self.append_pair(db, pair)
+                        if retain_unaligned:
+                            db.execute("UPDATE proposal_state SET state='conflicted',updated_at=? "
+                                       "WHERE proposal_id=? AND state='pending'",
+                                       (now(), self._unaligned_proposal_id(request_id, target.translation_edition_id)))
                         revisions.append(pair.model_dump())
                     result = {"kind": "accepted", "revisions": revisions}
-                self.r.finish_operation(db, request.idempotency_key, payload, result)
-                return result
+                if not alignment_error:
+                    self.r.finish_operation(db, request.idempotency_key, payload, result)
+                    return result
+            if external_transaction:
+                return {**result, "alignment_error": alignment_error.payload()}
+            raise alignment_error
         except KanavaError as exc:
             if not external_transaction:
                 self.reject(request_id, response.model_dump(), exc)
