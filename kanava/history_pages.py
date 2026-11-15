@@ -54,12 +54,17 @@ class HistoryPages:
                         (step['request_id'],),
                     ):
                         event = self.r.document(db, ref)
-                        if diagnostics := event.get('cli_diagnostics'):
-                            attempts.append({'attempt_id': event['attempt_id'], 'status': event['status'],
-                                             'error_code': (event.get('error') or {}).get('code'),
-                                             **diagnostics})
+                        attempt_id = event['attempt_id']
+                        row = db.execute("SELECT artifact_ref FROM records WHERE id=? AND kind='execution'",
+                                         (attempt_id,)).fetchone()
+                        record = self.r.document(db, row[0]) if row else {}
+                        diagnostics = event.get('cli_diagnostics', {})
+                        attempts.append({'attempt_id': attempt_id, 'status': event['status'],
+                                         'error_code': (event.get('error') or {}).get('code'),
+                                         **{key: record[key] for key in ('transport', 'stdout_ref', 'stderr_ref', 'response_ref') if key in record},
+                                         **diagnostics})
                     if attempts:
-                        step['cli_attempts'] = list(reversed(attempts))
+                        step['attempts'] = list(reversed(attempts))
             return {'job': dict(job), 'run': run, 'steps': steps,
                     'next_before': rows[limit - 1]['rowid'] if len(rows) > limit else None,
                     'worker_error': self.s.pipeline.worker_error}
