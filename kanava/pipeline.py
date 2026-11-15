@@ -605,7 +605,9 @@ class Pipeline:
             observed = [(sequence, self.r.document(db, ref)) for sequence, ref in finished]
             finished_events = [event for _, event in observed]
             spent = 0
-            if defer_retry:
+            pipeline_review = step.operation == 'review' and db.execute(
+                "SELECT 1 FROM jobs WHERE id=? AND kind='pipeline'", (run.job_id,)).fetchone()
+            if defer_retry or pipeline_review:
                 reset = db.execute("SELECT COALESCE(MAX(sequence),0) FROM events WHERE entity_id=? AND kind='pipeline.retry_budget_reset'",
                                    (run.job_id,)).fetchone()[0]
                 spent = sum(seq > reset and (event['status'] == 'completed' or
@@ -639,10 +641,13 @@ class Pipeline:
         if spent > profile.retry_limit:
             error = (step.error.model_dump() if step.error else (finished_events[-1].get('error')
                      if finished_events else None)) or (retained_error.payload() if retained_error else None)
-            error = error or {'code': 'EXECUTION_FAILED', 'message': 'Translation retry limit reached.'}
-            with self.r.transaction() as db:
-                self.guard(run.job_id, halted=halted)(db)
-                queue_exhaustion(self.r, db, run, error['code'])
+            error = error or {'code': 'EXECUTION_FAILED', 'message': f'{step.operation.capitalize()} retry limit reached.'}
+            if cancel.is_set():
+                raise Interrupted()
+            if defer_retry:
+                with self.r.transaction() as db:
+                    self.guard(run.job_id, halted=halted)(db)
+                    queue_exhaustion(self.r, db, run, error['code'])
             fail(error['code'], error['message'])
         if callable(preflight):
             preflight = preflight()
@@ -776,9 +781,12 @@ class Pipeline:
                         except Interrupted:
                             raise
                         except Exception as exc:
-                            review_failed_at = now()
-                            review_error = self._run_error(exc)
-                            self._update(run, error=review_error)
+                            if isinstance(exc, KanavaError) and exc.code in RETRYABLE:
+                                group_error = group_error or self._run_error(exc)
+                            else:
+                                review_failed_at = now()
+                                review_error = self._run_error(exc)
+                                self._update(run, error=review_error)
                             failed += len(group)
                         else:
                             completed += len(group) * int(accepted)
@@ -886,15 +894,26 @@ class Pipeline:
             raise Interrupted()
         first, last = segments[0].segment_id, segments[-1].segment_id
         try:
-            if len(segments) > 1:
-                batch = BatchProcessing(self, run, profile, preflight)
-                for edition_id in run.edition_ids:
-                    batch.review(segments, edition_id, f'{first}-{last}', REVIEW_PROMPT)
-            else:
-                self._review_segment(run, segments[0], profile, preflight)
+            batch = BatchProcessing(self, run, profile, preflight) if len(segments) > 1 else None
+            failure = None
+            for edition_id in run.edition_ids:
+                try:
+                    if batch:
+                        batch.review(segments, edition_id, f'{first}-{last}', REVIEW_PROMPT)
+                    else:
+                        self._review_segment(run, segments[0], edition_id, profile, preflight)
+                except KanavaError as exc:
+                    if exc.code not in RETRYABLE:
+                        raise
+                    failure = failure or exc
+            if failure:
+                raise failure
             return True
         except KanavaError as exc:
-            return self._group_failed(run, segments, exc)
+            self._group_failed(run, segments, exc)
+            if exc.code in RETRYABLE:
+                raise
+            return False
 
     def _policy_check(self, db, pair, segment, policy, policy_ref):
         key = 'policy_check_' + pair.pair_revision_id
@@ -903,29 +922,29 @@ class Pipeline:
                           'policy_ref': policy_ref, 'findings': self.s.policies.checks(policy, segment.source_text, pair.target_text),
                           'created_at': now()})
 
-    def _review_segment(self, run, segment, profile, preflight):
-        for edition_id in run.edition_ids:
-            with self.r.connection() as db:
-                head = self.w.head(db, edition_id, segment.segment_id)
-                if not head:
-                    continue
-                pair = PairRevision.model_validate(head)
-                edition = self.w.edition(db, edition_id)
-            with self.r.transaction() as db:
-                self.guard(run.job_id)(db)
-                policy = self.s.policies.effective(db, edition)
-                policy_ref = self.r.artifact(db, policy)
-                self._policy_check(db, pair, segment, policy, policy_ref)
-                editorial_notes = self.s.annotations.review_notes(db, pair)
-                if self._retain_review(db, pair, policy_ref, editorial_notes):
-                    continue
-            def apply_review(value, execution, target_pair=pair, run=run):
-                result = self.s.editor.review(target_pair.pair_revision_id, value, 'ai', self._execution_ref(execution),
-                    operation_id=execution.request_id, guard=self.guard(run.job_id), proposals=self.review_proposals(target_pair, value, execution))
-                return result
-            key = self._review_key(run, pair, policy_ref, editorial_notes)
-            self._step(run, key, lambda target_pair=pair, run=run, policy_ref=policy_ref, notes=editorial_notes: self._review_request(run, target_pair, policy_ref=policy_ref, editorial_notes=notes),
-                ReviewResponse, profile, preflight, apply_review)
+    def _review_segment(self, run, segment, edition_id, profile, preflight):
+        with self.r.connection() as db:
+            head = self.w.head(db, edition_id, segment.segment_id)
+            if not head:
+                return
+            pair = PairRevision.model_validate(head)
+            edition = self.w.edition(db, edition_id)
+        with self.r.transaction() as db:
+            self.guard(run.job_id)(db)
+            policy = self.s.policies.effective(db, edition)
+            policy_ref = self.r.artifact(db, policy)
+            self._policy_check(db, pair, segment, policy, policy_ref)
+            editorial_notes = self.s.annotations.review_notes(db, pair)
+            if self._retain_review(db, pair, policy_ref, editorial_notes):
+                return
+
+        def apply_review(value, execution):
+            return self.s.editor.review(pair.pair_revision_id, value, 'ai', self._execution_ref(execution),
+                operation_id=execution.request_id, guard=self.guard(run.job_id), proposals=self.review_proposals(pair, value, execution))
+
+        key = self._review_key(run, pair, policy_ref, editorial_notes)
+        self._step(run, key, lambda: self._review_request(run, pair, policy_ref=policy_ref, editorial_notes=editorial_notes),
+            ReviewResponse, profile, preflight, apply_review)
 
     def _execution_ref(self, execution):
         with self.r.connection() as db:
