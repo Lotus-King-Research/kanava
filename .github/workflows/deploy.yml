@@ -44,7 +44,8 @@ jobs:
           fi
           headers_file=$(mktemp)
           trap 'rm -f "$headers_file"' EXIT
-          for attempt in $(seq 1 12); do
+          # The startup Codex refresh can run for up to 125 seconds.
+          for attempt in $(seq 1 36); do
             if code=$(curl --silent --show-error --fail --max-time 10 \
                 --header 'Cache-Control: no-cache' --dump-header "$headers_file" \
                 --output /dev/null --write-out '%{http_code}' https://translate.padma.io/login); then

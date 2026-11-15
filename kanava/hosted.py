@@ -19,6 +19,7 @@ from starlette.requests import Request as ASGIRequest
 
 from .accounts import Accounts
 from .api import create_app
+from .codex_updates import codex_updates
 from .errors import KanavaError, fail
 from .integrity import digest, json_bytes
 
@@ -86,7 +87,7 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
 
     @asynccontextmanager
     async def lifespan(_app):
-        async with stack:
+        async with codex_updates(), stack:
             for account in accounts.list():
                 if account['enabled']:
                     await library(account['id'], account.get('library', 'library'))

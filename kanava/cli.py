@@ -81,10 +81,18 @@ class Cli:
     def credential_file() -> Path:
         return Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex"))) / "auth.json"
 
+    @staticmethod
+    def executable(profile: ExecutionProfile) -> str | None:
+        executable = shutil.which(profile.executable)
+        if executable and os.environ.get("KANAVA_CODEX_UPDATER"):
+            # Bind preflight and execution to the same release across an atomic update.
+            return os.path.realpath(executable)
+        return executable
+
     def preflight(self, profile: ExecutionProfile) -> dict:
         if getattr(self.r, "hosted_root", None) and profile.executable != "codex":
             fail("EXECUTION_FORBIDDEN", "Hosted execution uses the installed Codex CLI.", 403)
-        executable = shutil.which(profile.executable)
+        executable = self.executable(profile)
         if not executable:
             fail("EXECUTION_FAILED", "Codex CLI is not installed or its executable is unavailable.", 409)
         if not profile.enabled:
@@ -270,7 +278,9 @@ class Cli:
         status, exit_code, verified, evidence = "failed", None, False, "Whole-context execution was not verified."
         process_started = False
         try:
-            preflight = preflight or self.preflight(profile)
+            if not preflight or (os.environ.get("KANAVA_CODEX_UPDATER")
+                                 and preflight["executable"] != self.executable(profile)):
+                preflight = self.preflight(profile)
             budget = self.budget(prompt_bytes, schema_bytes, preflight, profile)
             with self.r.transaction() as db:
                 self.r.artifact(db, preflight["model_metadata"])
