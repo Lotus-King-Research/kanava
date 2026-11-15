@@ -86,7 +86,7 @@ def rhythm(services):
     r = services.workspace.repo
     operation_id = identity('rhythm-fixture_')
     project = services.projects.create(ProjectCreate(title=identity('Rhythm fixture '), author='Synthetic pair-row rhythm fixture',
-                                                     text='\n\n'.join(bo for bo, *_ in RHYTHM)), operation_id)
+        text='\n\n'.join(bo for bo, *_ in RHYTHM), include_word_translation=True), operation_id)
     version_id = project["source_edition"]["active_text_version_id"]
     with r.transaction() as db:
         provenance = r.artifact(db, {"schema_version": 1, "actor": "browser-test fixture; synthetic translations"})
@@ -163,7 +163,8 @@ if __name__ == '__main__':
         def create_source_fixture():
             s = app.state.services
             source = ['བོད་ ཡིག།', 'ཆོས་ཀྱི་དབྱིངས།']
-            p = s.projects.create(ProjectCreate(title=identity('Source fixture '), text='\n\n'.join(source)), identity('source-fixture_'))
+            p = s.projects.create(ProjectCreate(title=identity('Source fixture '), text='\n\n'.join(source),
+                include_word_translation=True), identity('source-fixture_'))
             with s.workspace.repo.transaction() as db:
                 ref = s.workspace.repo.artifact(db, {'schema_version': 1, 'actor': 'source browser fixture; no model output'})
             s.projects.segment(p['source_edition']['active_text_version_id'], [SegmentProposal(text=text, type='prose', formatting='body', list_item_id=None, boundary_uncertain=False, boundary_reason=None) for text in source], ref)
