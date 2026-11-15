@@ -89,6 +89,10 @@ class Interrupted(Exception):
     pass
 
 
+class RetryTranslationGroup(Exception):
+    """Return a translation group to the end of the current run's work."""
+
+
 class JobCancellation:
     def __init__(self, worker, job_id, halted=None):
         self.worker, self.job_id = worker, job_id
@@ -246,6 +250,8 @@ class Pipeline:
                 run.state, run.error, run.updated_at = target, None, now()
                 self.r.put_entity(db, run.pipeline_run_id, 'pipeline_run', run, version, run.project_id)
             self.w.audit(db, job_id, 'pipeline.controlled', {'action': action, 'state': target})
+            if action == 'retry' or (action == 'resume' and row[0] in {'failed', 'blocked', 'cancelled'}):
+                self.w.audit(db, job_id, 'pipeline.retry_budget_reset', {})
         self.wake.set()
         return {'job_id': job_id, 'state': target}
 
@@ -584,6 +590,7 @@ class Pipeline:
             model = SegmentationResponse
         repair = None
         is_batch = 'items' in context and 'shared' in context
+        defer_retry = is_batch and step.operation == 'translation'
         if is_batch and step.operation == 'review':
             companion_jobs = [(run.job_id, item['queued_job_id']) for item in context['items'] if item.get('queued_job_id')]
             if companion_jobs:
@@ -592,9 +599,16 @@ class Pipeline:
                                    companion_jobs)
         with self.r.connection() as db:
             # The CLI can finish durably before the pipeline records its attempt.
-            finished = db.execute("SELECT artifact_ref FROM events WHERE entity_id=? AND kind='execution.finished' ORDER BY sequence",
+            finished = db.execute("SELECT sequence,artifact_ref FROM events WHERE entity_id=? AND kind='execution.finished' ORDER BY sequence",
                                   (step.request_id,))
-            finished_events = [self.r.document(db, row[0]) for row in finished]
+            observed = [(sequence, self.r.document(db, ref)) for sequence, ref in finished]
+            finished_events = [event for _, event in observed]
+            spent = 0
+            if defer_retry:
+                reset = db.execute("SELECT COALESCE(MAX(sequence),0) FROM events WHERE entity_id=? AND kind='pipeline.retry_budget_reset'",
+                                   (run.job_id,)).fetchone()[0]
+                spent = sum(seq > reset and (event['status'] == 'completed' or
+                    (event.get('error') or {}).get('code') in RETRYABLE) for seq, event in observed)
             finished_ids = [event['attempt_id'] for event in finished_events]
             retry_at = ((finished_events[-1].get('error') or {}).get('retry_at', 0)
                         if finished_events else 0)
@@ -609,6 +623,7 @@ class Pipeline:
             candidate = (model.model_validate_json(self.r.content(db, prior_execution.response_ref))
                          if prior_execution else None)
         cancel = JobCancellation(self, run.job_id, halted)
+        retained_error = None
         if candidate is not None and not cancel.is_set():
             try:
                 result = apply(candidate, prior_execution)
@@ -617,11 +632,20 @@ class Pipeline:
             except KanavaError as exc:
                 if exc.code not in RETRYABLE:
                     raise
+                retained_error = exc
                 if not is_batch:
                     repair = _repair_diagnostics(exc, candidate)
+        if spent > profile.retry_limit:
+            if step.error:
+                fail(step.error.code, step.error.message)
+            if error := (finished_events[-1].get('error') if finished_events else None):
+                fail(error['code'], error['message'])
+            if retained_error:
+                raise retained_error
+            fail('EXECUTION_FAILED', 'Translation retry limit reached. Retry to start a new attempt budget.')
         if callable(preflight):
             preflight = preflight()
-        for retry in range(profile.retry_limit + 1):
+        for retry in range(spent, profile.retry_limit + 1):
             while (delay := retry_at - time.time()) > 0:
                 if cancel.wait(min(delay, .5)):
                     raise Interrupted()
@@ -668,6 +692,8 @@ class Pipeline:
                                      {'request_id': step.request_id, 'step_key': key, 'error': exc.payload()})
                 if exc.code not in RETRYABLE or retry >= profile.retry_limit:
                     raise
+                if defer_retry and execution is not None:
+                    raise RetryTranslationGroup() from exc
                 if not is_batch and (execution is None or execution.value is not None or repair is None):
                     repair = _repair_diagnostics(exc, execution.value if execution else None)
         raise AssertionError('Bounded retry loop must return or raise.')
@@ -704,12 +730,13 @@ class Pipeline:
         with self.r.connection() as db:
             manifest, _ = self.w.manifest(db, run.text_version_id)
         run = self._update(run, total_segments=len(manifest.segments), completed_segments=0, failed_segments=0)
-        completed, failed, cursor = 0, 0, 0
-        groups = processing_groups(manifest.segments, run.processing)
+        completed, failed = 0, 0
+        groups = deque(processing_groups(manifest.segments, run.processing))
         width = run.max_parallel_segments
         cancel = JobCancellation(self, run.job_id)
         yielding = False
         translation_error = review_error = None
+        group_error = None
         translation_failed_at = review_failed_at = None
         stop_translation = threading.Event()
         pending_reviews = deque()
@@ -721,15 +748,14 @@ class Pipeline:
         with (ThreadPoolExecutor(max_workers=width, thread_name_prefix='kanava-translate') as translator,
               ThreadPoolExecutor(max_workers=1, thread_name_prefix='kanava-review') as reviewer):
             translating, reviewing = {}, {}
-            while translating or reviewing or pending_reviews or cursor < len(groups):
+            while translating or reviewing or pending_reviews or groups:
                 if cancel.is_set():
                     raise Interrupted()
                 with self.r.connection() as db:
                     yielding = yielding or bool(db.execute(interactive_sql, (now(),)).fetchone())
-                while not yielding and not stop_translation.is_set() and len(translating) < width and cursor < len(groups):
-                    group = groups[cursor]
+                while not yielding and not stop_translation.is_set() and len(translating) < width and groups:
+                    group = groups.popleft()
                     translating[translator.submit(self._translate_group, run, group, profile, preflight, stop_translation)] = group
-                    cursor += 1
                 if not yielding and not review_error and not reviewing and pending_reviews:
                     group = pending_reviews.popleft()
                     reviewing[reviewer.submit(self._review_group, run, group, profile, preflight)] = group
@@ -758,11 +784,18 @@ class Pipeline:
                         group = translating.pop(future)
                         try:
                             accepted = future.result()
+                        except RetryTranslationGroup:
+                            groups.append(group)
+                            continue
                         except Interrupted:
                             if cancel.is_set() or not stop_translation.is_set():
                                 raise
                             continue
                         except Exception as exc:
+                            if isinstance(exc, KanavaError) and exc.code in RETRYABLE:
+                                group_error = group_error or self._run_error(exc)
+                                failed += len(group)
+                                continue
                             if translation_error is None:
                                 # Stop sibling translations while saved groups continue through review.
                                 stop_translation.set()
@@ -780,13 +813,13 @@ class Pipeline:
         if error := translation_error or review_error:
             self._update(run, state='blocked' if error.code in BLOCKING else 'failed', error=error,
                          error_observed_at=translation_failed_at if translation_error else review_failed_at)
-        elif yielding and (cursor < len(groups) or pending_reviews):
+        elif yielding and (groups or pending_reviews):
             self._update(run, state='queued')
             raise Interrupted()
         else:
             self._update(run, state='completed' if failed == 0 else 'failed',
                          current_stage='awaiting_human_review' if failed == 0 else 'stage_failures',
-                         error=None if failed == 0 else Diagnostic(code='STAGE_FAILURES', path='segments',
+                         error=None if failed == 0 else group_error or Diagnostic(code='STAGE_FAILURES', path='segments',
                              message=f'{failed} passages failed. Retry resumes from saved progress.'))
 
     @staticmethod

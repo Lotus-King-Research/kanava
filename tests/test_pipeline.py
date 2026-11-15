@@ -520,6 +520,49 @@ def test_failed_review_keeps_later_translations_and_retries_the_exact_batch(tmp_
     assert all(operation == 'review' for operation, _ in fixture.calls)
 
 
+@pytest.mark.parametrize('interrupt', [False, True])
+def test_failed_translation_batch_yields_to_other_groups_and_keeps_retry_budget(tmp_path, interrupt):
+    services = Services(tmp_path)
+    project = services.projects.create(ProjectCreate(title='Failure isolation',
+        text='\n\n'.join(['བོད་ ཡིག།'] * 4), processing={'mode': 'batch', 'batch_size': 2}), 'translation-failure')
+    fixture = FixtureCli(services)
+    fixture.fail_code = 'EXECUTION_TIMEOUT'
+    worker = Pipeline(services, fixture)
+    interrupted = False
+
+    def fails(operation, prompt):
+        nonlocal interrupted
+        if operation != 'translation' or prompt['context']['items'][0]['target_segment_id'] != 1:
+            return False
+        if interrupt and not interrupted:
+            interrupted = True
+            worker.stopping.set()  # Stop after the executor retained its evidence, before the step handles the result.
+        return True
+
+    fixture.fail_request = fails
+    assert worker.run_next()
+    if interrupt:
+        worker = Pipeline(services, fixture)
+        worker.recover_jobs()
+        assert worker.run_next()
+    detail = worker.detail(project['job_id'])
+    assert detail['run']['state'] == 'failed' and detail['run']['error']['code'] == 'EXECUTION_TIMEOUT'
+    edition = project['editions'][0]['translation_edition_id']
+    assert services.editor.state(edition, 1)['head'] is None
+    assert services.editor.state(edition, 4)['head']
+    translations = [p for op, p in fixture.calls if op == 'translation']
+    starts = [p['context']['items'][0]['target_segment_id'] for p in translations]
+    assert starts == ([1, 1, 3, 1] if interrupt else [1, 3, 1, 1])
+    assert all(p == translations[0] for p, first in zip(translations, starts, strict=True) if first == 1)
+
+    fixture.fail_request = lambda *_: False
+    fixture.calls.clear()
+    worker.control(project['job_id'], 'resume')
+    assert worker.run_next()
+    assert worker.detail(project['job_id'])['job']['state'] == 'completed'
+    assert [p for op, p in fixture.calls if op == 'translation'] == [translations[0]]
+
+
 def test_sign_in_during_saved_review_requeues_failed_translation(tmp_path, monkeypatch):
     services, project = parallel_project(tmp_path, 1, 2)
     review_started, finish_review, auth_failed = (threading.Event() for _ in range(3))
