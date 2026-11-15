@@ -28,6 +28,7 @@ API_ROOT = "https://generativelanguage.googleapis.com/v1beta"
 KEY_PATTERN = re.compile(r"[A-Za-z0-9_-]{20,160}")
 MAX_OUTPUT_TOKENS = 131_072
 MAX_HOPS = MAX_OUTPUT_TOKENS // 65_536  # Hydrogen's foreground streaming limit per hop.
+HOP_USAGE_FIELDS = ("total_input_tokens", "total_cached_tokens", "total_output_tokens", "total_thought_tokens")
 
 
 class GeminiFinding(ReviewFinding):
@@ -231,7 +232,8 @@ class GeminiReview:
                 if interaction.get("model") != profile.model:
                     fail("RESPONSE_ENVELOPE_INVALID", "The review has an unexpected Gemini model.")
                 parts.append(part)
-                hop_usage = {k: v for k, v in interaction.get("usage", {}).items() if type(v) is int}
+                reported = interaction.get("usage", {})
+                hop_usage = {field: reported[field] for field in HOP_USAGE_FIELDS if type(reported.get(field)) is int}
                 # A field only represents the full count when every hop reported it.
                 usage = {k: v + hop_usage[k] for k, v in usage.items() if k in hop_usage} if hop else hop_usage
                 evidence.update({"id": interaction.get("id"), "model": profile.model,

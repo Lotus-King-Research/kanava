@@ -263,7 +263,7 @@ def test_gemini_continues_stateless_stream_and_counts_each_hop_once(monkeypatch)
         requests.append(body)
         first = len(requests) == 1
         interaction = {"model": MODEL, "id": str(len(requests)), "status": "in_progress"}
-        usage = {"total_input_tokens": 5000, "total_cached_tokens": 4096,
+        usage = {"total_input_tokens": 5000, "initial_input_tokens": 5000, "total_cached_tokens": 4096,
                  "total_thought_tokens": 65536 if first else 7200, "total_output_tokens": 0 if first else 7}
         events = [{"event_type": "interaction.created", "interaction": interaction},
                   {"event_type": "interaction.status_update", "usage": usage}]
