@@ -74,6 +74,18 @@
       ],
       "default": null
     },
+    "include_word_translation": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Include Word Translation"
+    },
     "project_id": {
       "maxLength": 160,
       "minLength": 1,

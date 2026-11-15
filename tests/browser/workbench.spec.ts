@@ -47,7 +47,10 @@ test('raw paste imports exact Unicode and blank style stays blank', async ({page
   await page.goto('/'); await page.getByRole('button', {name: 'New translation', exact: false}).click();
   await page.getByLabel('Title', {exact: true}).fill('Exact Unicode import');
   const text = 'བོད་ e\u0301 😃\nཆོས།'; await page.getByRole('textbox', {name: 'Tibetan source', exact: true}).fill(text);
+  await expect(page.getByRole('checkbox', {name: 'Include Word translation'})).not.toBeChecked();
+  const created = page.waitForResponse(r => r.url().endsWith('/api/projects') && r.request().method() === 'POST');
   await page.getByRole('button', {name: 'Create translation', exact: true}).click();
+  expect((await (await created).json()).editions.map((e: {purpose: string}) => e.purpose)).toEqual(['readable']);
   await expect(page.locator('.source-preview .tibetan')).toHaveText(text);
   await menuCommand(page, 'Guidelines');
   const style = page.getByRole('textbox', {name: 'Style and voice', exact: true}); await expect(style).toBeEmpty();
@@ -73,6 +76,7 @@ test('processing mode is selectable at import and editable in project settings',
   const modal = page.getByRole('dialog', {name: 'New translation', exact: true});
   const mode = modal.getByLabel('Processing mode', {exact: true});
   const size = modal.getByRole('slider', {name: 'Batch size', exact: true});
+  await modal.getByRole('checkbox', {name: 'Include Word translation'}).check();
   await expect(mode).toHaveValue('segment');
   await expect(size).toBeHidden();
   await mode.selectOption('batch');
@@ -86,7 +90,8 @@ test('processing mode is selectable at import and editable in project settings',
   await modal.getByRole('textbox', {name: 'Tibetan source', exact: true}).fill('བོད།');
   const created = page.waitForResponse(r => r.url().endsWith('/api/projects') && r.request().method() === 'POST');
   await modal.getByRole('button', {name: 'Create translation', exact: true}).click();
-  const {project} = await (await created).json();
+  const {project, editions} = await (await created).json();
+  expect(editions.map((e: {purpose: string}) => e.purpose)).toEqual(['close', 'readable']);
   expect(project.processing).toEqual({mode: 'batch', batch_size: 31});
   await expect(modal).toBeHidden();
   await expect(page.locator('.bar-title-text')).toHaveText('Batch settings fixture');

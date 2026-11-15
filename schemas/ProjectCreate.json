@@ -109,6 +109,11 @@
       "title": "Target Language",
       "type": "string"
     },
+    "include_word_translation": {
+      "default": false,
+      "title": "Include Word Translation",
+      "type": "boolean"
+    },
     "auto_process": {
       "default": true,
       "title": "Auto Process",
