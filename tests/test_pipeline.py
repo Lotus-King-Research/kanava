@@ -343,7 +343,7 @@ def test_shutdown_queues_interrupted_run_for_restart(queued):
     assert pipeline.detail(project['job_id'])['job']['state'] == 'queued'
 
 
-def test_interactive_research_runs_between_completed_pipeline_segments(queued, monkeypatch):
+def test_interactive_research_runs_between_translations_before_review(queued, monkeypatch):
     from test_research_memory import ResearchCli
 
     from kanava.contracts import ResearchInput
@@ -365,7 +365,8 @@ def test_interactive_research_runs_between_completed_pipeline_segments(queued, m
     monkeypatch.setattr(pipeline.phonetics, 'generate', enqueue)
     pipeline.run_next()
     assert pipeline.detail(project['job_id'])['run']['state']=='queued'
-    assert pipeline.detail(project['job_id'])['run']['completed_segments']==1
+    assert pipeline.detail(project['job_id'])['run']['completed_segments']==0
+    assert s.editor.state(project['editions'][0]['translation_edition_id'], 1)['head']
     research_cli=ResearchCli(s)
     pipeline.cli=research_cli
     pipeline.run_next()
@@ -392,7 +393,8 @@ def test_mapping_requests_run_between_translation_passages(queued, monkeypatch):
 
     monkeypatch.setattr(pipeline.phonetics, 'generate', enqueue)
     assert pipeline.run_next()
-    assert pipeline.detail(project['job_id'])['run']['completed_segments'] == 1
+    assert pipeline.detail(project['job_id'])['run']['completed_segments'] == 0
+    assert s.editor.state(project['editions'][0]['translation_edition_id'], 1)['head']
     assert pipeline.detail(project['job_id'])['run']['state'] == 'queued'
     mapping_cli = MappingCli(s)
     pipeline.cli = mapping_cli
@@ -516,6 +518,64 @@ def test_failed_review_keeps_later_translations_and_retries_the_exact_batch(tmp_
     assert worker.detail(project['job_id'])['job']['state'] == 'completed'
     assert fixture.calls[0] == ('review', reviews[0])
     assert all(operation == 'review' for operation, _ in fixture.calls)
+
+
+def test_sign_in_during_saved_review_requeues_failed_translation(tmp_path, monkeypatch):
+    services, project = parallel_project(tmp_path, 1, 2)
+    review_started, finish_review, auth_failed = (threading.Event() for _ in range(3))
+    auth = tmp_path / 'auth.json'
+    auth.touch()
+    monkeypatch.setenv('CODEX_HOME', str(tmp_path))
+    failed_at = datetime(2026, 1, 1, tzinfo=UTC).timestamp()
+    clock = failed_at
+    monkeypatch.setattr('kanava.pipeline.now', lambda: datetime.fromtimestamp(
+        clock, UTC).isoformat(timespec='milliseconds').replace('+00:00', 'Z'))
+    os.utime(auth, (failed_at - 1, failed_at - 1))
+
+    class RefreshingCli(FixtureCli):
+        signed_in = False
+
+        def execute(self, request_id, operation, prompt, *args, **kwargs):
+            if operation == 'review':
+                review_started.set()
+                assert finish_review.wait(15)
+            if operation == 'translation' and prompt['request']['target_segment_id'] == 2 and not self.signed_in:
+                assert review_started.wait(15)
+                fail('AUTHENTICATION_REQUIRED', CODEX_SESSION_REJECTED)
+            return super().execute(request_id, operation, prompt, *args, **kwargs)
+
+    fixture = RefreshingCli(services)
+    worker = Pipeline(services, fixture)
+    update = worker._update
+
+    def observe(run, **changes):
+        result = update(run, **changes)
+        if changes.keys() == {'error'} and changes['error'].message == CODEX_SESSION_REJECTED:
+            auth_failed.set()
+        return result
+
+    monkeypatch.setattr(worker, '_update', observe)
+    jid = project['job_id']
+    with ThreadPoolExecutor(max_workers=1) as driver:
+        future = driver.submit(worker.run_next)
+        try:
+            assert auth_failed.wait(15), worker.detail(jid)
+            assert worker.detail(jid)['job']['state'] == 'running'
+            os.utime(auth, (failed_at + 1, failed_at + 1))
+            clock = failed_at + 2
+            fixture.signed_in = True
+        finally:
+            finish_review.set()
+        assert future.result(15)
+    queued = worker.detail(jid)
+    assert queued['job']['state'] == queued['run']['state'] == 'queued'
+    assert queued['run']['completed_segments'] == 1 and queued['run']['error'] is None
+    failed_step = next(step for step in queued['steps'] if step['key'] == 'translation:2')
+    assert worker.run_next()
+    finished = worker.detail(jid)
+    assert finished['job']['state'] == 'completed'
+    resumed_step = next(step for step in finished['steps'] if step['key'] == 'translation:2')
+    assert resumed_step['request_id'] == failed_step['request_id']
 
 
 def test_parallel_window_bounds_requests_and_covers_every_passage(tmp_path):
@@ -749,7 +809,9 @@ def test_rolling_window_stops_dispatch_for_interactive_work_and_drains_before_yi
             fixture.release.set()
         assert future.result(timeout=5)
     detail = pipeline.detail(project['job_id'])
-    assert detail['job']['state'] == 'queued' and detail['run']['completed_segments'] == 2
+    assert detail['job']['state'] == 'queued'
+    assert services.editor.state(project['editions'][0]['translation_edition_id'], 1)['head']
+    assert services.editor.state(project['editions'][0]['translation_edition_id'], 2)['head']
     assert {prompt['request']['target_segment_id'] for op, prompt in fixture.calls if op == 'translation'} == {1, 2}
     pipeline.cli = ResearchCli(services)
     assert pipeline.run_next()
@@ -758,6 +820,57 @@ def test_rolling_window_stops_dispatch_for_interactive_work_and_drains_before_yi
     assert pipeline.run_next()
     assert pipeline.detail(project['job_id'])['job']['state'] == 'completed'
     assert [op for op, _ in fixture.calls].count('translation') == 4
+
+
+def test_interactive_job_runs_before_saved_review_backlog(tmp_path, monkeypatch):
+    from test_research_memory import ResearchCli
+
+    from kanava.contracts import ResearchInput
+    from kanava.integrity import digest
+
+    services, project = parallel_project(tmp_path, 1, 4)
+    edition_id = project['editions'][0]['translation_edition_id']
+    last_translation, reviewing, release = (threading.Event() for _ in range(3))
+
+    class SlowReviewCli(FixtureCli):
+        def execute(self, request_id, operation, prompt, *args, **kwargs):
+            if operation == 'review' and not reviewing.is_set():
+                reviewing.set()
+                assert release.wait(15)
+            return super().execute(request_id, operation, prompt, *args, **kwargs)
+
+    fixture = SlowReviewCli(services)
+    worker = Pipeline(services, fixture)
+    generate = worker.phonetics.generate
+
+    def track(source_id, segment_id, **kwargs):
+        result = generate(source_id, segment_id, **kwargs)
+        if segment_id == 4:
+            last_translation.set()
+        return result
+
+    monkeypatch.setattr(worker.phonetics, 'generate', track)
+    with ThreadPoolExecutor(max_workers=1) as driver:
+        future = driver.submit(worker.run_next)
+        try:
+            assert reviewing.wait(15) and last_translation.wait(15)
+            research_job = services.research.prepare(project['project']['project_id'], ResearchInput(
+                operation_id='interactive-review-backlog', action='lookup_word', translation_edition_id=edition_id,
+                segment_id=4, side='source', start=0, end=4, selected_text='བོད་', base_text_sha256=digest('བོད་ ཡིག།'),
+                expected_revision=1, expected_draft_sequence=0))
+        finally:
+            release.set()
+        assert future.result(15)
+    detail = worker.detail(project['job_id'])
+    assert detail['job']['state'] == 'queued' and detail['run']['completed_segments'] == 1
+    worker.cli = ResearchCli(services)
+    assert worker.run_next()
+    assert worker.detail(research_job['job_id'])['job']['state'] == 'completed'
+    worker.cli = fixture
+    assert worker.run_next()
+    assert worker.detail(project['job_id'])['job']['state'] == 'completed'
+    assert [op for op, _ in fixture.calls].count('translation') == 4
+    assert [op for op, _ in fixture.calls].count('review') == 8
 
 
 def test_repair_projection_preserves_every_nonnull_value_without_mutation():
