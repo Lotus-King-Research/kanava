@@ -1,0 +1,4 @@
+#!/bin/sh
+# Install into the container user's standalone package directory, away from hosted credentials.
+exec env -u CODEX_HOME CODEX_NON_INTERACTIVE=1 timeout --kill-after=5s 120s \
+    sh /usr/local/share/codex-install.sh --release latest

@@ -1,4 +1,5 @@
 import json
+import os
 import threading
 from pathlib import Path
 
@@ -59,6 +60,22 @@ def test_cli_schema_and_logs_retained_in_one_shot(work, cli_process):
     assert '--sandbox' in result.execution.command
     assert 'read-only' in result.execution.command
     assert not any('dangerously' in arg for arg in result.execution.command)
+
+
+def test_cli_refreshes_cached_preflight_after_managed_update(work, cli_process, tmp_path, monkeypatch):
+    current = tmp_path / 'codex'
+    release = Path(cli_process['executable']).resolve()
+    current.symlink_to(release)
+    monkeypatch.setenv('KANAVA_CODEX_UPDATER', '/path/to/updater')
+    monkeypatch.setenv('PATH', str(tmp_path), prepend=os.pathsep)
+    cli = Cli(work[0])
+    monkeypatch.setattr(cli, 'preflight', lambda profile: {**cli_process, 'executable': cli.executable(profile)})
+    stale = {**cli_process, 'executable': str(tmp_path / 'old-release')}
+
+    result = cli.execute('req', 'tokenization', {}, TokenizationResponse, ExecutionProfile(), preflight=stale)
+
+    assert result.execution.status == 'completed'
+    assert result.execution.command[0] == str(release)
 
 
 @pytest.mark.parametrize('prompt,code', [({'invalid': True}, 'SCHEMA_INVALID'), ({'tool': True}, 'CONTEXT_UNVERIFIED')])
