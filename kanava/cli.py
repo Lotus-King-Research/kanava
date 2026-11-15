@@ -16,6 +16,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ValidationError
 
+from .cli_diagnostics import TRACE_DIRECTORY, completed_output_items, trace_metadata
 from .contracts import ExecutionProfile, ExecutionRecord, GeminiReviewProfile
 from .domain import Workspace
 from .errors import KanavaError, fail
@@ -256,6 +257,8 @@ class Cli:
                 return GeminiReview(self.w).execute(request_id, prompt, output_model, profile, cancel)
         started = now()
         attempt_id = identity("attempt_")
+        root = self.r.directory / "runtime" / attempt_id
+        waiting_since = capacity_ms = process_ms = None
         prompt_bytes = json_bytes(prompt)
         schema_bytes = json_bytes(output_model.model_json_schema())
         # Execution artifacts survive every path, including timeout, malformed output and cancellation.
@@ -276,7 +279,6 @@ class Cli:
                 self.r.artifact(db, preflight["model_metadata"])
                 self.w.audit(db, request_id, "execution.context_checked", {"attempt_id": attempt_id,
                     "preflight_ref": self.r.artifact(db, preflight), "budget_ref": self.r.artifact(db, budget)})
-            root = self.r.directory / "runtime" / attempt_id
             root.mkdir(parents=True, mode=0o700)
             directory = str(root)
             if root.is_dir():
@@ -291,25 +293,30 @@ class Cli:
                            "-c", 'web_search="disabled"', "--disable", "shell_tool", "--disable", "multi_agent", "--disable", "multi_agent_v2",
                            "--disable", "memories", "--disable", "skill_search", "--disable", "enable_mcp_apps",
                            "--output-schema", str(schema_path), "--output-last-message", str(response_path), "--json", "--color", "never", "-"]
+                waiting_since = time.monotonic()
                 with self.execution_slot(cancel), prompt_path.open("rb") as stdin, (root / "stdout.jsonl").open("wb") as out, (root / "stderr.txt").open("wb") as err:
+                    capacity_ms = round((time.monotonic() - waiting_since) * 1000)
                     host_specification = root / "command.json"
                     host_specification.write_text(json.dumps({"command": command, "parent_pid": os.getpid()}))
+                    environment = self.environment()
+                    environment["CODEX_ROLLOUT_TRACE_ROOT"] = str(root / TRACE_DIRECTORY)
+                    # This targeted Codex logger reports item types and IDs, without their text.
+                    log_filter = environment.get("RUST_LOG") or "error,opentelemetry_sdk=off,opentelemetry_otlp=off"
+                    environment["RUST_LOG"] = log_filter + ",codex_core::stream_events_utils=debug"
                     process = subprocess.Popen([sys.executable, str(Path(__file__).with_name("cli_host.py")), str(host_specification)],
-                                               stdin=stdin, stdout=out, stderr=err, env=self.environment(), start_new_session=True)
+                                               stdin=stdin, stdout=out, stderr=err, env=environment, start_new_session=True)
                     process_started = True
-                    deadline = time.monotonic() + profile.timeout_seconds
+                    process_since = time.monotonic()
+                    deadline = process_since + profile.timeout_seconds
                     try:
                         while process.poll() is None:
                             if cancel and cancel.is_set():
                                 status = "cancelled"
-                                self.stop(process)
                                 break
                             if time.monotonic() > deadline:
-                                self.stop(process)
                                 error = {"code": "EXECUTION_TIMEOUT", "message": "The CLI exceeded its configured time limit."}
                                 break
                             if (root / "stdout.jsonl").stat().st_size + (root / "stderr.txt").stat().st_size > 64 * 1024 * 1024:
-                                self.stop(process)
                                 error = {"code": "EXECUTION_FAILED", "message": "CLI logs exceeded the retained-output limit."}
                                 break
                             if cancel:
@@ -317,6 +324,7 @@ class Cli:
                             else:
                                 time.sleep(.1)
                     finally:
+                        process_ms = round((time.monotonic() - process_since) * 1000)
                         self.stop(process)
                         exit_code = process.returncode
                 stdout, stderr = (root / "stdout.jsonl").read_bytes(), (root / "stderr.txt").read_bytes()
@@ -353,6 +361,13 @@ class Cli:
         except (OSError, subprocess.SubprocessError) as exc:
             error = {"code": "EXECUTION_FAILED", "message": f"CLI process failed: {type(exc).__name__}."}
             value = None
+        if waiting_since is not None and capacity_ms is None:
+            capacity_ms = round((time.monotonic() - waiting_since) * 1000)
+        diagnostics = {"capacity_wait_ms": capacity_ms, "process_ms": process_ms,
+                       "timeout_seconds": profile.timeout_seconds, "prompt_bytes": len(prompt_bytes),
+                       "cli_version": preflight.get("cli_version") if preflight else None,
+                       "completed_output_items": completed_output_items(stderr),
+                       **trace_metadata(root / TRACE_DIRECTORY)}
         with self.r.transaction() as db:
             if value is not None:
                 response_ref = self.r.artifact(db, value)
@@ -366,8 +381,8 @@ class Cli:
                                      effective_model=None, effective_reasoning=None, context_verified=verified, context_evidence=evidence,
                                      exit_code=exit_code, status=status, started_at=started, completed_at=now())
             self.r.record(db, attempt_id, "execution", record)
-            self.w.audit(db, request_id, "execution.finished", {"attempt_id": attempt_id, "status": status, "error": error})
-        root = self.r.directory / "runtime" / attempt_id
+            self.w.audit(db, request_id, "execution.finished", {"attempt_id": attempt_id, "status": status,
+                                                               "error": error, "cli_diagnostics": diagnostics})
         if root.is_dir():
             shutil.rmtree(root)
         return Result(record, value, error)
@@ -415,7 +430,13 @@ class Cli:
                     context_verified=False, context_evidence="Service interrupted before the execution outcome was committed; original inputs and available logs recovered.",
                     exit_code=None, status="interrupted", started_at=event.get("started_at", now()), completed_at=now())
                 self.r.record(db, attempt_id, "execution", record)
-                self.w.audit(db, row[0], "execution.recovered", {"attempt_id": attempt_id, "status": "interrupted"})
+                recovery = {"attempt_id": attempt_id, "status": "interrupted"}
+                if transport == "cli":
+                    recovery["cli_diagnostics"] = {
+                        "completed_output_items": completed_output_items(self.r.content(db, record.stderr_ref)),
+                        **trace_metadata(root / TRACE_DIRECTORY),
+                    }
+                self.w.audit(db, row[0], "execution.recovered", recovery)
             if root.is_dir():
                 shutil.rmtree(root)
         return True

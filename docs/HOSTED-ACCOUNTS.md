@@ -10,6 +10,8 @@ Browser recovery is scoped to the account, including the glossary worker. Pendin
 
 `s0-control-plane/kanava/compose.yml` starts one non-root Python process with the existing native workers, a shared limit of two Codex processes, 2 CPUs and 2 GiB RAM. Node and headless Chromium preserve PDF publication; the frontend is built once. Codex is pinned to 0.160.0 and retains the existing ChatGPT-only authentication/model policy. Its writable credentials directory is `/var/lib/kanava/codex`, excluded from work backups. Install or refresh that login through the CLI before running AI work.
 
+Processing history shows recent Codex attempts under failed steps, with the capacity wait, process time, and any observed stream failures. The authenticated `GET /api/jobs/{job_id}/steps-page` response also includes the CLI version, inference events and provider request IDs when Codex supplies them. Kanava retains those facts in the execution audit; the temporary Codex trace and its payloads are not added to the library history or backups. Attempts from before this change have no such timings.
+
 Native AI review requires a Gemini API key. Set or replace it under **AI review settings**, or pass an owner-only key file to `kanava agent review-key-set --key-file FILE`. Each library stores its key separately from translation records and backups. A restored library needs its own key. New AI reviews use Gemini 4 Hydrogen at `xhigh`. Retained reviews keep their original attribution.
 
 

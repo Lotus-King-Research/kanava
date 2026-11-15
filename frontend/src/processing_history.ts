@@ -1,7 +1,7 @@
 import {api, button, el, report} from './client';
 import {timestamp} from './dates';
 import {reason} from './processing_status';
-import type {Job, RunDetail} from './types';
+import type {CliAttempt, Job, RunDetail} from './types';
 interface JobPage {items: Job[]; total: number; next_before: number | null}
 interface StepPage extends RunDetail {next_before: number | null}
 
@@ -22,6 +22,24 @@ const operations: Record<string, string> = {tokenization: 'Preparing words', tra
   review: 'Reviewing', ai_review: 'Reviewing', alignment: 'Aligning', research: 'Researching', annotation: 'Answering', segmentation: 'Dividing into passages', preflight: 'Starting'};
 const stepStates: Record<string, string> = {running: 'running', completed: 'done', failed: 'failed', interrupted: 'stopped'};
 const label = (value: string | undefined, map: Record<string, string>) => value ? map[value] ?? value.replaceAll('_', ' ') : '';
+const transportFailures: Record<string, string> = {websocket_idle_timeout: 'WebSocket stopped sending events',
+  websocket_send_timeout: 'WebSocket send timed out', http_stream_idle_timeout: 'HTTP stream stopped sending events',
+  stream_disconnected: 'provider stream disconnected'};
+
+function attemptLabel(attempt: CliAttempt) {
+  const details = [`Codex attempt ${attempt.status}`];
+  const seconds = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
+  if (attempt.capacity_wait_ms != null) details.push(`waited ${seconds(attempt.capacity_wait_ms)} for capacity`);
+  if (attempt.process_ms != null) details.push(`ran ${seconds(attempt.process_ms)}`);
+  if (attempt.completed_output_items?.reasoning) details.push('reasoning item received');
+  if (attempt.completed_output_items?.message) details.push('message item received');
+  const failure = attempt.inference_events?.filter(event => event.failure).at(-1);
+  if (failure?.failure && transportFailures[failure.failure]) details.push(transportFailures[failure.failure]);
+  const last = attempt.inference_events?.at(-1);
+  if (last) details.push(last.kind === 'inference_started' ? 'no inference outcome recorded' : last.kind.replaceAll('_', ' '));
+  if (last?.upstream_request_id) details.push(`provider request ${last.upstream_request_id}`);
+  return details.join(' · ');
+}
 
 export async function processingHistory(root: HTMLElement, projectId: string, sourceId: string, editionIds: string[], refresh: () => Promise<void>) {
   root.append(el('p', 'muted', 'Editing remains available during processing.'));
@@ -57,9 +75,12 @@ export async function processingHistory(root: HTMLElement, projectId: string, so
         if (!root.isConnected) return;
         loaded = true;
         for (const step of page.steps) {
-          const [operation, target] = step.key.split(':'), passage = /^\d+$/.test(target ?? '') ? `Passage ${target} · ` : '';
+          const [operation, target, range] = step.key.split(':');
+          const passage = /^\d+$/.test(target ?? '') ? `Passage ${target} · `
+            : target === 'batch' && /^\d+-\d+$/.test(range ?? '') ? `Passages ${range.replace('-', '–')} · ` : '';
           const item = el('div', 'step-status'); item.append(el('span', '', passage + label(operation || step.operation, operations)), el('span', 'muted', label(step.state, stepStates)));
           if (step.error) item.append(el('small', 'finding', step.error.message));
+          for (const attempt of step.cli_attempts ?? []) item.append(el('small', 'muted', attemptLabel(attempt)));
           body.append(item);
         }
         cursor = page.next_before ?? 0; next.remove(); if (page.next_before !== null) body.append(next);
