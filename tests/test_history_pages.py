@@ -77,6 +77,8 @@ def test_failed_step_exposes_retained_codex_attempt_metadata(fixture):
         s.workspace.repo.put_entity(db, job['run_id'], 'pipeline_run', {'state': 'failed'}, 0, pid)
         s.workspace.repo.put_entity(db, 'test-step', 'run_step', {'key': 'translation:batch:75-92',
             'state': 'failed', 'request_id': 'test-request', 'attempt_ids': ['old', 'new']}, 0, job['run_id'])
+        stderr = s.workspace.repo.artifact(db, 'original CLI output', 'text/plain')
+        s.workspace.repo.record(db, 'old', 'execution', {'transport': 'cli', 'stderr_ref': stderr})
         s.workspace.audit(db, 'test-request', 'execution.finished', {'attempt_id': 'old', 'status': 'failed'})
         evidence = {'capacity_wait_ms': 640, 'inference_events': [{'kind': 'inference_started', 'at_unix_ms': 123}]}
         s.workspace.audit(db, 'test-request', 'execution.finished', {'attempt_id': 'new', 'status': 'failed',
@@ -84,5 +86,7 @@ def test_failed_step_exposes_retained_codex_attempt_metadata(fixture):
     with TestClient(app, base_url='http://127.0.0.1:8743') as client:
         result = client.get(f"/api/jobs/{job['id']}/steps-page")
         assert result.status_code == 200
-        assert result.json()['steps'][0]['cli_attempts'] == [
+        assert result.json()['steps'][0]['attempts'] == [
+            {'attempt_id': 'old', 'status': 'failed', 'error_code': None, 'transport': 'cli', 'stderr_ref': stderr},
             {'attempt_id': 'new', 'status': 'failed', 'error_code': 'EXECUTION_TIMEOUT', **evidence}]
+        assert client.get(f'/api/artifacts/{stderr}').text == 'original CLI output'
