@@ -67,3 +67,22 @@ def test_revision_pages_retain_original_and_explicit_restoration(fixture):
     assert second['next_before'] is None
     assert second['items'][-1]['target_text'] == 'Tibetan text.'
     assert not s.editor.state(eid, 1)['ready']
+
+
+def test_failed_step_exposes_retained_codex_attempt_metadata(fixture):
+    app, p, _ = fixture
+    s, pid = app.state.services, p['project']['project_id']
+    with s.workspace.repo.transaction() as db:
+        job = db.execute("SELECT id,run_id FROM jobs WHERE project_id=? AND kind='pipeline'", (pid,)).fetchone()
+        s.workspace.repo.put_entity(db, job['run_id'], 'pipeline_run', {'state': 'failed'}, 0, pid)
+        s.workspace.repo.put_entity(db, 'test-step', 'run_step', {'key': 'translation:batch:75-92',
+            'state': 'failed', 'request_id': 'test-request', 'attempt_ids': ['old', 'new']}, 0, job['run_id'])
+        s.workspace.audit(db, 'test-request', 'execution.finished', {'attempt_id': 'old', 'status': 'failed'})
+        evidence = {'capacity_wait_ms': 640, 'inference_events': [{'kind': 'inference_started', 'at_unix_ms': 123}]}
+        s.workspace.audit(db, 'test-request', 'execution.finished', {'attempt_id': 'new', 'status': 'failed',
+            'error': {'code': 'EXECUTION_TIMEOUT'}, 'cli_diagnostics': evidence})
+    with TestClient(app, base_url='http://127.0.0.1:8743') as client:
+        result = client.get(f"/api/jobs/{job['id']}/steps-page")
+        assert result.status_code == 200
+        assert result.json()['steps'][0]['cli_attempts'] == [
+            {'attempt_id': 'new', 'status': 'failed', 'error_code': 'EXECUTION_TIMEOUT', **evidence}]
