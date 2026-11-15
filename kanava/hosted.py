@@ -22,6 +22,7 @@ from .api import create_app
 from .codex_updates import codex_updates
 from .errors import KanavaError, fail
 from .integrity import digest, json_bytes
+from .processing_alerts import hosted_alerts
 
 COOKIE = '__Host-kanava-session'
 DIST = Path(__file__).resolve().parent.parent / 'frontend' / 'dist'
@@ -87,7 +88,7 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
 
     @asynccontextmanager
     async def lifespan(_app):
-        async with codex_updates(), stack:
+        async with codex_updates(), stack, hosted_alerts(root, origin, accounts, apps, enable_workers):
             for account in accounts.list():
                 if account['enabled']:
                     await library(account['id'], account.get('library', 'library'))

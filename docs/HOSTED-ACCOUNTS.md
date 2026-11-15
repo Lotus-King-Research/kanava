@@ -19,6 +19,12 @@ Native AI review requires a Gemini API key. Set or replace it under **AI review 
 
 Deployment runs appear in the **Kanava application repository's** Actions, not as new s0-control-plane runs. After the restricted release command succeeds, the workflow requests the public HTTPS `/login` page and requires HTTP 200 plus an `X-Kanava-Revision` header matching the merged revision. A stale revision, missing header, redirect or unreachable route fails deployment. Superseded workflow runs defer to the newer queued main deployment. The public check needs no account credentials; application data endpoints remain authenticated. Existing saved publication files retain their original rendering across deployments; use an unsaved preview or create a new publication to see rendering changes.
 
+## Processing failure email
+
+After a translation batch exhausts its pinned attempts, the hosted worker queues one Resend alert for the run's retry cycle. Healthy work continues independently. An alert includes the failure code and a project link; the original processing evidence stays in the account. Processing history and the authenticated job summary report delivery state.
+
+Mount a domain-scoped sending key at `/run/secrets/resend_api_key` (or set `KANAVA_RESEND_KEY_FILE`), and provision `/var/lib/kanava/resend-alerts.json` with `from` set to the verified Resend sender, `admin` to the approved superadmin address, and `recipients` mapping each native account ID to its approved address. The account and superadmin get separate messages unless they are the same address. Both files must be readable only by the service user (UID 10001 in the hosted image). They are server configuration outside native library backups. The email loop makes at most three delivery attempts within twelve hours, preserving the same request and Resend idempotency key across restarts.
+
 ## Empty-server recovery
 
 1. Clone the private backup repo, then run `python -m kanava.server_cli restore --checkout /backup --destination /var/lib/kanava-rebuilt`.

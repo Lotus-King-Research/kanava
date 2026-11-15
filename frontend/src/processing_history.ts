@@ -123,6 +123,16 @@ export async function processingHistory(root: HTMLElement, projectId: string, so
           }
           line.append(actions, toggle);
           note.replaceChildren(); if (error) note.append(el('p', 'finding', error.message)); if (detail.worker_error) note.append(el('p', 'muted', detail.worker_error));
+          if (detail.alert) {
+            const {state, error: deliveryError} = detail.alert;
+            const message = state === 'sent' ? 'Failure email accepted by Resend.'
+              : state === 'failed' ? `Failure email could not be sent.${deliveryError ? ` (${deliveryError})` : ''}`
+              : 'Failure email pending.';
+            note.append(el('p', state === 'failed' ? 'finding' : 'muted', message));
+            if (detail.alert.missing_account_address) {
+              note.append(el('p', 'finding', 'This account has no configured alert address. Only the superadmin was included.'));
+            }
+          }
           note.hidden = !note.childElementCount;
         };
         render(detail); rows.set(job.id, {updated: job.updated_at, render});

@@ -523,6 +523,7 @@ def test_failed_review_keeps_later_translations_and_retries_the_exact_batch(tmp_
 @pytest.mark.parametrize('interrupt', [False, True])
 def test_failed_translation_batch_yields_to_other_groups_and_keeps_retry_budget(tmp_path, interrupt):
     services = Services(tmp_path)
+    services.workspace.repo.account_id = 'account_test'
     project = services.projects.create(ProjectCreate(title='Failure isolation',
         text='\n\n'.join(['བོད་ ཡིག།'] * 4), processing={'mode': 'batch', 'batch_size': 2}), 'translation-failure')
     fixture = FixtureCli(services)
@@ -554,6 +555,9 @@ def test_failed_translation_batch_yields_to_other_groups_and_keeps_retry_budget(
     starts = [p['context']['items'][0]['target_segment_id'] for p in translations]
     assert starts == ([1, 1, 3, 1] if interrupt else [1, 3, 1, 1])
     assert all(p == translations[0] for p, first in zip(translations, starts, strict=True) if first == 1)
+    from kanava.history_pages import HistoryPages
+    assert HistoryPages(services).job(project['job_id'], include_steps=False)['alert'] == {
+        'state': 'queued', 'attempts': 0, 'error': None}
 
     fixture.fail_request = lambda *_: False
     fixture.calls.clear()
