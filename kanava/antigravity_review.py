@@ -6,7 +6,9 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
+from collections import defaultdict
 from pathlib import Path
 
 from .cli import Cli, Result
@@ -18,6 +20,8 @@ from .token_usage import reported_usage
 
 MODEL = "gemini-4-hydrogen-xhigh"
 SETTINGS = {"toolPermission": "strict", "agentMode": "", "allowNonWorkspaceAccess": False, "useG1Credits": False}
+SOFT_COMMAND_DENIAL = ('jetski: no output produced — a tool required the "command" permission '
+                       'that headless mode cannot prompt for, so it was auto-denied.')
 
 
 def uses_antigravity(repo):
@@ -51,6 +55,47 @@ def _failure(raw):
     fail("EXECUTION_FAILED", "Antigravity did not return a successful review.")
 
 
+def _command_was_denied(updates, soft_denial):
+    last = updates[-1]
+    info = last.get("tool_info") or {}
+    command = (info.get("parameters") or {}).get("CommandLine")
+    if not isinstance(command, str) or not command:
+        return False
+    for step in updates:
+        details = step.get("tool_info") or {}
+        if (details.get("name") != "run_command" or "output" in details
+                or (details.get("parameters") or {}).get("CommandLine") != command):
+            return False
+    if any(step.get("state") != "ACTIVE" for step in updates[:-1]):
+        return False
+    error = last.get("error") or info.get("error") or {}
+    if soft_denial and last.get("state") == "DONE" and not error:
+        return True
+    message = error.get("message")
+    prefix = f"permission check failed for command {json.dumps(command, ensure_ascii=False)}: user denied permission to run command:"
+    return (last.get("state") == "ERROR" and error.get("type") == "TOOL_ERROR"
+            and isinstance(message, str) and message.startswith(prefix))
+
+
+def _denied_tools(events, soft_denial):
+    steps = defaultdict(list)
+    forbidden = "Antigravity attempted tools outside the text-only review."
+    for event in events:
+        step = event.get("step_update") or {}
+        if step.get("subagent_info"):
+            fail("CONTEXT_UNVERIFIED", forbidden)
+        if step.get("step_type") == "tool":
+            index = step.get("step_index")
+            if type(index) is not int or index < 0:
+                fail("CONTEXT_UNVERIFIED", forbidden)
+            steps[step.get("conversation_id"), index].append(step)
+    # The headless stderr notice is only attributable when there was a single
+    # tool request and the runner returned no verdict. It cannot vouch for output.
+    if any(not _command_was_denied(updates, soft_denial and len(steps) == 1) for updates in steps.values()):
+        fail("CONTEXT_UNVERIFIED", forbidden)
+    return len(steps)
+
+
 class AntigravityReview:
     def __init__(self, workspace):
         self.w, self.r = workspace, workspace.repo
@@ -59,7 +104,13 @@ class AntigravityReview:
         started, attempt_id = now(), identity("attempt_")
         directory = self.r.directory / "runtime" / attempt_id
         # Preserve the compact review and the native schema used by the downstream writer.
-        prompt_bytes, schema = json_bytes(prompt), output_model.model_json_schema()
+        prompt_bytes = json_bytes({
+            **prompt,
+            "available_files": [],
+            "available_inputs": "There are no files to open. The source, translation and policies are in this request. "
+                                "The runner supplies the response schema.",
+        })
+        schema = output_model.model_json_schema()
         with self.r.transaction() as db:
             profile_ref = self.r.artifact(db, profile)
             prompt_ref = self.r.artifact(db, prompt_bytes, "application/json")
@@ -71,6 +122,7 @@ class AntigravityReview:
         command, stdout = [], b""
         status, exit_code, process_started = "failed", None, False
         value = error = result = None
+        denied_tools = 0
         try:
             if not profile.enabled:
                 fail("EXECUTION_DISABLED", "AI execution is disabled in settings.")
@@ -89,8 +141,9 @@ class AntigravityReview:
                        "--json-schema", str(schema_file)]
             specification.write_bytes(json_bytes({"command": command, "parent_pid": os.getpid()}))
             guardian = str(Path(__file__).with_name("cli_host.py"))
-            with request_file.open("rb") as stdin, output.open("wb") as out, diagnostics.open("wb") as err:
-                child = subprocess.Popen([sys.executable, guardian, str(specification)], cwd=directory,
+            with (tempfile.TemporaryDirectory(prefix="kanava-review-") as workspace,
+                  request_file.open("rb") as stdin, output.open("wb") as out, diagnostics.open("wb") as err):
+                child = subprocess.Popen([sys.executable, guardian, str(specification)], cwd=workspace,
                                          stdin=stdin, stdout=out, stderr=err, env=env, start_new_session=True)
                 process_started = True
                 deadline = time.monotonic() + profile.timeout_seconds
@@ -119,8 +172,15 @@ class AntigravityReview:
             if (len(inits) != 1 or inits[0].get("model") != MODEL or inits[0].get("json_schema") != schema
                     or inits[0].get("permission_mode") != "strict"):
                 fail("CONTEXT_UNVERIFIED", "Antigravity did not confirm the review model, schema, and strict permissions.")
-            if any(e.get("step_update", {}).get("step_type") == "tool" or e.get("step_update", {}).get("subagent_info") for e in events):
-                fail("CONTEXT_UNVERIFIED", "Antigravity attempted tools outside the text-only review.")
+            soft_denial = (result.get("structured_output") is None and any(
+                line.startswith(SOFT_COMMAND_DENIAL) for line in diagnostics.read_text(errors="replace").splitlines()
+            ))
+            denied_tools = _denied_tools(events, soft_denial)
+            if denied_tools:
+                if result.get("structured_output") is None:
+                    fail("EXECUTION_FAILED", "Antigravity returned no review after denying a tool request.")
+                stdout = b"".join(json_bytes(e) + b"\n" for e in events
+                                   if (e.get("step_update") or {}).get("step_type") != "tool")
             value = output_model.model_validate(result["structured_output"])
             status = "completed"
         except KanavaError as exc:
@@ -149,9 +209,13 @@ class AntigravityReview:
                 exit_code=exit_code, status=status, started_at=started, completed_at=now(),
             )
             self.r.record(db, attempt_id, "execution", record)
-            self.w.audit(db, request_id, "execution.finished", {
+            finished = {
                 "attempt_id": attempt_id, "status": status, "error": error,
-            })
+            }
+            if denied_tools:
+                finished["warnings"] = [{"code": "TOOL_PERMISSION_DENIED", "count": denied_tools,
+                                         "message": "Antigravity denied a tool request before execution."}]
+            self.w.audit(db, request_id, "execution.finished", finished)
         if directory.is_dir():
             shutil.rmtree(directory)
         return Result(record, value, error)
