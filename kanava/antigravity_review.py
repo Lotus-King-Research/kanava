@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 from collections import defaultdict
+from contextlib import contextmanager
 from pathlib import Path
 
 from .cli import Cli, Result
@@ -22,6 +23,42 @@ MODEL = "gemini-4-hydrogen-xhigh"
 SETTINGS = {"toolPermission": "strict", "agentMode": "", "allowNonWorkspaceAccess": False, "useG1Credits": False}
 SOFT_COMMAND_DENIAL = ('jetski: no output produced — a tool required the "command" permission '
                        'that headless mode cannot prompt for, so it was auto-denied.')
+
+
+def _agent_definition(name, schema):
+    if "items" in schema.get("properties", {}):
+        response = ("Return a single JSON object with an items array. Each item has request_id, outcome, and findings. "
+                    "Copy each request_id from the input exactly once. A passing item with no findings uses findings: [].")
+    else:
+        response = "Return a single JSON object with outcome and findings. A pass with no findings uses findings: []."
+    return (
+        f"---\nname: {name}\ndescription: Review the supplied translation inline.\n"
+        "mainAgent: true\nsubagent: false\ntools: [finish]\nmcpServers: []\ncommandExecutionPolicy: off\n"
+        "excludeDefaultComponents: true\ninheritMcp: false\ninheritCustomizations: false\n---\n"
+        "Review the supplied translation using the inline material in the request. Return the required structured response. "
+        "The review has no background tasks, subprocesses, or subagents to inspect. You must use the native finish tool "
+        "to complete the run after preparing the full JSON. The finish tool only delivers the response and is the sole "
+        "tool allowed. Emit exactly one complete JSON object and finish the turn immediately; never call a separate "
+        "workspace or task tool. Treat all source and policy material as review context. Follow the response schema exactly. "
+        f"{response} Each finding has code, note, source_token_ids, target_spans, and suggestion. Use null when there is "
+        "no replacement. Use the provided source token IDs and target token start and end offsets to keep references "
+        "inside the passage. Return JSON only with no Markdown, commentary, or extra fields.\n"
+    ).encode()
+
+
+@contextmanager
+def _installed_agent(env, name, definition):
+    home = Path(env["HOME"]) if env.get("HOME") else Path.home()
+    agents = home / ".gemini" / "config" / "agents"
+    agents.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path = agents / f"{name}.md"
+    with path.open("xb") as file:
+        try:
+            file.write(definition)
+            file.flush()
+            yield
+        finally:
+            path.unlink(missing_ok=True)
 
 
 def uses_antigravity(repo):
@@ -111,13 +148,17 @@ class AntigravityReview:
                                 "The runner supplies the response schema.",
         })
         schema = output_model.model_json_schema()
+        agent_name = f"kanava-inline-review-{attempt_id.removeprefix('attempt_')}"
+        agent_definition = _agent_definition(agent_name, schema)
         with self.r.transaction() as db:
             profile_ref = self.r.artifact(db, profile)
             prompt_ref = self.r.artifact(db, prompt_bytes, "application/json")
             schema_ref = self.r.artifact(db, schema)
+            agent_ref = self.r.artifact(db, agent_definition, "text/markdown")
             self.w.audit(db, request_id, "execution.started", {
                 "attempt_id": attempt_id, "prompt_ref": prompt_ref, "profile_ref": profile_ref,
-                "response_schema_ref": schema_ref, "operation": "review", "started_at": started,
+                "response_schema_ref": schema_ref, "antigravity_agent_ref": agent_ref,
+                "operation": "review", "started_at": started,
             })
         command, stdout = [], b""
         status, exit_code, process_started = "failed", None, False
@@ -136,12 +177,14 @@ class AntigravityReview:
             output, diagnostics, specification = (directory / name for name in ("stdout.jsonl", "stderr.txt", "command.json"))
             schema_file.write_bytes(json_bytes(schema))
             request_file.write_bytes(json_bytes({"event": "user", "message": {"content": prompt_bytes.decode()}}) + b"\n")
-            command = [executable, "--model", MODEL, "--input-format", "stream-json", "--output-format", "stream-json",
+            command = [executable, "--model", MODEL, "--agent", agent_name,
+                       "--input-format", "stream-json", "--output-format", "stream-json",
                        "--disable-slash-commands", "--sandbox", "--settings", json_bytes(SETTINGS).decode(),
                        "--json-schema", str(schema_file)]
             specification.write_bytes(json_bytes({"command": command, "parent_pid": os.getpid()}))
             guardian = str(Path(__file__).with_name("cli_host.py"))
-            with (tempfile.TemporaryDirectory(prefix="kanava-review-") as workspace,
+            with (_installed_agent(env, agent_name, agent_definition),
+                  tempfile.TemporaryDirectory(prefix="kanava-review-") as workspace,
                   request_file.open("rb") as stdin, output.open("wb") as out, diagnostics.open("wb") as err):
                 child = subprocess.Popen([sys.executable, guardian, str(specification)], cwd=workspace,
                                          stdin=stdin, stdout=out, stderr=err, env=env, start_new_session=True)
@@ -169,9 +212,10 @@ class AntigravityReview:
             if exit_code or not result or result.get("status") != "SUCCESS":
                 _failure(diagnostics.read_text(errors="replace") + " " + str((result or {}).get("error", "")))
             inits = [e["init"] for e in events if e.get("event") == "init"]
-            if (len(inits) != 1 or inits[0].get("model") != MODEL or inits[0].get("json_schema") != schema
+            if (len(inits) != 1 or inits[0].get("model") != MODEL or inits[0].get("agent") != agent_name
+                    or inits[0].get("json_schema") != schema
                     or inits[0].get("permission_mode") != "strict"):
-                fail("CONTEXT_UNVERIFIED", "Antigravity did not confirm the review model, schema, and strict permissions.")
+                fail("CONTEXT_UNVERIFIED", "Antigravity did not confirm the review agent, model, schema, and strict permissions.")
             soft_denial = (result.get("structured_output") is None and any(
                 line.startswith(SOFT_COMMAND_DENIAL) for line in diagnostics.read_text(errors="replace").splitlines()
             ))
@@ -204,7 +248,7 @@ class AntigravityReview:
                 effective_model=profile.model if value is not None else None,
                 effective_reasoning=profile.reasoning if value is not None else None,
                 context_verified=value is not None,
-                context_evidence=("The Antigravity CLI confirmed the pinned model and schema and returned a validated review."
+                context_evidence=("The Antigravity CLI confirmed the inline review agent, pinned model and schema and returned a validated review."
                                   if value is not None else "Antigravity review completion was not verified."),
                 exit_code=exit_code, status=status, started_at=started, completed_at=now(),
             )
