@@ -538,8 +538,7 @@ class Pipeline:
         with self.r.transaction() as db:
             profile_ref = run.execution_profile_ref
             if operation == 'review':
-                profile = ExecutionProfile.from_retained(self.r.document(db, profile_ref))
-                profile_ref = self.r.artifact(db, GeminiReviewProfile.from_execution(profile))
+                profile_ref = self.r.artifact(db, self._review_profile(self.r.document(db, profile_ref)))
             request = ModelRequest(request_id=identity('request_'), operation=operation, project_id=run.project_id,
                 text_version_id=run.text_version_id, segment_id=segment_id, context_ref=self.r.artifact(db, context),
                 instructions_ref=self.r.artifact(db, {'schema_version': 1, 'instructions': instructions}),
@@ -550,6 +549,14 @@ class Pipeline:
     @staticmethod
     def _step_id(run, key):
         return 'step_' + digest(run.pipeline_run_id + ':' + key)[:32]
+
+    def _review_profile(self, retained):
+        from .antigravity_review import uses_antigravity
+
+        profile = (GeminiReviewProfile.model_validate(retained) if retained.get('transport') in {'gemini', 'antigravity'}
+                   else GeminiReviewProfile.from_execution(ExecutionProfile.from_retained(retained)))
+        # A managed switch applies to unfinished reviews without rewriting their request or sending them to the API.
+        return profile.model_copy(update={'transport': 'antigravity'}) if uses_antigravity(self.r) else profile
 
     def _step(self, run, key, request_factory, model, profile, preflight, apply, *, halted=None):
         step_id = self._step_id(run, key)
@@ -574,9 +581,7 @@ class Pipeline:
                 return result
             request = self.r.load(db, step.request_id)
             if step.operation == 'review':
-                retained = self.r.document(db, request['execution_profile_ref'])
-                profile = (GeminiReviewProfile.model_validate(retained) if retained.get('transport') == 'gemini'
-                           else GeminiReviewProfile.from_execution(ExecutionProfile.from_retained(retained)))
+                profile = self._review_profile(self.r.document(db, request['execution_profile_ref']))
                 preflight = None
             if 'context_snapshot_ref' in request:
                 context = self.r.document(db, request['context_snapshot_ref'])

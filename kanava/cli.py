@@ -268,6 +268,9 @@ class Cli:
             from .review_prompt import compact_review_prompt
             prompt = compact_review_prompt(self.w, prompt)
             with self.execution_slot(cancel, review=True):
+                if profile.transport == "antigravity":
+                    from .antigravity_review import AntigravityReview
+                    return AntigravityReview(self.w).execute(request_id, prompt, output_model, profile, cancel)
                 return GeminiReview(self.w).execute(request_id, prompt, output_model, profile, cancel)
         started = now()
         attempt_id = identity("attempt_")
@@ -433,7 +436,7 @@ class Cli:
                 profile = self.r.document(db, event["profile_ref"])
                 # Validate the retained shape, but report the original requested model during recovery.
                 transport = profile.get("transport", "cli")
-                if transport == "gemini":
+                if transport in {"gemini", "antigravity"}:
                     GeminiReviewProfile.model_validate(profile)
                 else:
                     ExecutionProfile.from_retained(profile)

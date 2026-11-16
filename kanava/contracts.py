@@ -601,7 +601,7 @@ class ExecutionProfile(ArtifactModel):
 
 
 class GeminiReviewProfile(ArtifactModel):
-    transport: Literal["gemini"] = "gemini"
+    transport: Literal["gemini", "antigravity"] = "gemini"
     model: Literal["gemini-4-hydrogen"] = "gemini-4-hydrogen"
     reasoning: Literal["xhigh"] = "xhigh"
     timeout_seconds: int
@@ -609,8 +609,9 @@ class GeminiReviewProfile(ArtifactModel):
     enabled: bool
 
     @classmethod
-    def from_execution(cls, profile: ExecutionProfile) -> GeminiReviewProfile:
-        return cls(timeout_seconds=profile.timeout_seconds, retry_limit=profile.retry_limit, enabled=profile.enabled)
+    def from_execution(cls, profile: ExecutionProfile, transport="gemini") -> GeminiReviewProfile:
+        return cls(transport=transport, timeout_seconds=profile.timeout_seconds,
+                   retry_limit=profile.retry_limit, enabled=profile.enabled)
 
 
 class GeminiKeyInput(Model):
@@ -743,7 +744,7 @@ class ExecutionRecord(ArtifactModel):
     attempt_id: Identity
     request_id: Identity
     operation: str
-    transport: Literal["cli", "fixture", "gemini"]
+    transport: Literal["cli", "fixture", "gemini", "antigravity"]
     execution_profile_ref: Hash
     prompt_ref: Hash
     response_schema_ref: Hash

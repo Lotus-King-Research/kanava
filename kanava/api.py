@@ -592,10 +592,18 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
 
     @app.get("/api/settings/ai-review")
     def ai_review_settings():
+        from .antigravity_review import uses_antigravity
+
+        if uses_antigravity(r):
+            return {"model": "gemini-4-hydrogen", "configured": True, "transport": "antigravity"}
         return GeminiReview(w).settings()
 
     @app.put("/api/settings/ai-review")
     def save_ai_review_settings(body: GeminiKeyInput):
+        from .antigravity_review import uses_antigravity
+
+        if uses_antigravity(r):
+            fail("EXECUTION_FORBIDDEN", "AI review uses the managed Antigravity Google sign-in.", 409)
         return GeminiReview(w).save_key(body.api_key.get_secret_value())
 
     @app.get("/api/settings/{scope}/{key}")
