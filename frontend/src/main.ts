@@ -607,8 +607,13 @@ class Workbench {
     await opening;
   }
   private async aiReviewSettings() {
-    const settings = await api<{configured: boolean}>('/settings/ai-review');
+    const settings = await api<{configured: boolean; transport?: 'antigravity'}>('/settings/ai-review');
     const modal = dialog('AI review settings');
+    if (settings.transport === 'antigravity') {
+      modal.append(el('p', '', 'Gemini 4 Hydrogen · XHigh'),
+        el('p', '', 'Kanava uses the managed Google sign-in through Antigravity.'));
+      return;
+    }
     const key = input('', settings.configured ? 'Enter a new key to replace the saved key' : 'Enter a Gemini API key');
     key.type = 'password'; key.autocomplete = 'off'; key.spellcheck = false;
     const save = button('Save API key', async () => {

@@ -488,7 +488,7 @@ class Editor:
             if not execution_ref:
                 fail("ARTIFACT_MISSING", "AI review requires its retained execution.")
             execution = self.r.document(db, execution_ref)
-            reviewer_id = execution["requested_model"] if execution.get("transport") == "gemini" else "codex-cli"
+            reviewer_id = execution["requested_model"] if execution.get("transport") in {"gemini", "antigravity"} else "codex-cli"
             if execution.get("status") != "completed" or not execution.get("context_verified"):
                 fail("EXECUTION_INCOMPLETE", "Review execution did not verify its full context.")
             if execution.get("response_ref") != digest(json_bytes(response)):

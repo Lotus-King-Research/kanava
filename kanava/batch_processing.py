@@ -109,11 +109,13 @@ class BatchProcessing:
             if len(outputs) != len(value.items) or outputs.keys() != expected.keys():
                 fail("RESPONSE_ENVELOPE_INVALID", "Return each requested batch item exactly once.")
             profile_matches = self.w.execution_profile_matches(db, parent.execution_profile_ref, execution.execution_profile_ref)
-            if not profile_matches and operation == "review" and execution.transport in {"gemini", "fixture"}:
+            if not profile_matches and operation == "review" and execution.transport in {"gemini", "antigravity", "fixture"}:
                 requested = self.r.document(db, parent.execution_profile_ref)
-                if requested.get("transport") == "cli":
-                    upgraded = GeminiReviewProfile.from_execution(ExecutionProfile.from_retained(requested))
-                    profile_matches = execution.execution_profile_ref == digest(json_bytes(upgraded))
+                if requested.get("transport") in {"cli", "gemini"}:
+                    current = self.p._review_profile(requested)
+                    original = (GeminiReviewProfile.from_execution(ExecutionProfile.from_retained(requested))
+                                if requested.get("transport") == "cli" else GeminiReviewProfile.model_validate(requested))
+                    profile_matches = execution.execution_profile_ref in {digest(json_bytes(p)) for p in (current, original)}
             if (parent.operation != operation or execution.operation != operation or execution.status != "completed"
                     or execution.exit_code != (None if execution.transport == "gemini" else 0)
                     or not execution.context_verified or not profile_matches
