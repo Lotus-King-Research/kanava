@@ -18,6 +18,7 @@ from kanava.token_usage import ledger
     ("exhausted", "failed", 3, 3),
     ("executed", "blocked", 1, 0),
     ("unverified", "blocked", 1, 0),
+    ("wrong_agent", "blocked", 1, 0),
 ])
 def test_retained_review_batch_switches_to_signed_in_cli(tmp_path, monkeypatch, scenario, state, attempts, warnings):
     services = Services(tmp_path / "library")
@@ -60,6 +61,11 @@ def test_retained_review_batch_switches_to_signed_in_cli(tmp_path, monkeypatch, 
         args = sys.argv
         schema = json.loads(Path(args[args.index("--json-schema") + 1]).read_bytes())
         assert args[args.index("--model") + 1] == "gemini-4-hydrogen-xhigh"
+        agent = args[args.index("--agent") + 1]
+        definition = (Path.home() / ".gemini" / "config" / "agents" / f"{agent}.md").read_text()
+        assert f"name: {agent}\\n" in definition
+        assert "excludeDefaultComponents: true" in definition and "tools: [finish]" in definition
+        assert "Copy each request_id" in definition
         assert not {"GEMINI_API_KEY", "GOOGLE_API_KEY", "AGY_ADC_AUTH"} & os.environ.keys()
         assert json.loads(args[args.index("--settings") + 1])["toolPermission"] == "strict"
         assert not list(Path.cwd().iterdir())
@@ -70,11 +76,13 @@ def test_retained_review_batch_switches_to_signed_in_cli(tmp_path, monkeypatch, 
         assert prompt["available_files"] == [] and "no files to open" in prompt["available_inputs"]
         items = prompt["context"]["items"]
         assert len(items) == 2 and all(item["source"] == "བོད་ ཡིག།" for item in items)
-        events = [{"event": "init", "init": {"model": "gemini-4-hydrogen-xhigh", "json_schema": schema, "permission_mode": "strict"}}]
-        review = {"items": [{"request_id": i["request_id"], "outcome": "pass", "findings": []} for i in items]}
         scenario = os.environ["KANAVA_TEST_AGY_SCENARIO"]
+        events = [{"event": "init", "init": {"model": "gemini-4-hydrogen-xhigh", "json_schema": schema,
+            "permission_mode": "strict", "agent": "default" if scenario == "wrong_agent" else agent}}]
+        review = {"items": [{"request_id": i["request_id"], "outcome": "pass", "findings": []} for i in items]}
         seen = Path(sys.argv[0]).with_name("first-review-attempt")
-        if items[0]["passage"] == 1 and scenario != "clean" and (scenario not in {"retry", "soft_retry"} or not seen.exists()):
+        if (items[0]["passage"] == 1 and scenario not in {"clean", "wrong_agent"}
+                and (scenario not in {"retry", "soft_retry"} or not seen.exists())):
             seen.touch()
             info = {"name": "run_command", "parameters": {"CommandLine": "ls -la"}}
             step = {"step_index": 2, "step_type": "tool", "tool_name": "run_command", "tool_info": info}
@@ -92,6 +100,8 @@ def test_retained_review_batch_switches_to_signed_in_cli(tmp_path, monkeypatch, 
             if scenario in {"retry", "soft_retry", "exhausted"}:
                 review = None
             events.append({"event": "step_update", "step_update": terminal})
+        if review is not None:
+            events.append({"event": "step_update", "step_update": {"step_type": "finish", "state": "DONE"}})
         events.append({"event": "result", "result": {
             "status": "SUCCESS", "structured_output": review,
             "usage": {"input_tokens": 100, "output_tokens": 40, "thinking_tokens": 20, "cache_read_tokens": 10},
@@ -100,6 +110,8 @@ def test_retained_review_batch_switches_to_signed_in_cli(tmp_path, monkeypatch, 
             print(json.dumps(event))
         '''))
     agy.chmod(0o700)
+    agy_home = tmp_path / "agy-home"
+    monkeypatch.setenv("HOME", str(agy_home))
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("KANAVA_AI_REVIEW_TRANSPORT", "antigravity")
     monkeypatch.setenv("KANAVA_TEST_AGY_SCENARIO", scenario)
@@ -109,6 +121,7 @@ def test_retained_review_batch_switches_to_signed_in_cli(tmp_path, monkeypatch, 
     worker.recover_review_transport()
     assert worker.detail(job_id)["job"]["state"] == "queued"
     assert worker.run_next()
+    assert not list((agy_home / ".gemini" / "config" / "agents").iterdir())
     done = worker.detail(job_id)
     assert done["job"]["state"] == state, done
     step = next(step for step in done["steps"] if step["step_id"] == failed["step_id"])
@@ -121,6 +134,11 @@ def test_retained_review_batch_switches_to_signed_in_cli(tmp_path, monkeypatch, 
         assert execution.effective_reasoning == ("xhigh" if state == "completed" else None)
         assert execution.token_usage.reasoning_output_tokens == 20
         assert len(step["attempt_ids"]) == attempts + 1  # The original Gemini API attempt is still retained.
+        started = repo.document(db, db.execute("SELECT artifact_ref FROM events WHERE entity_id=? "
+            "AND kind='execution.started' ORDER BY sequence DESC LIMIT 1", (request_id,)).fetchone()[0])
+        definition = repo.content(db, started["antigravity_agent_ref"])
+        agent = execution.command[execution.command.index("--agent") + 1]
+        assert f"name: {agent}\n".encode() in definition
         finished = [repo.document(db, row[0]) for row in db.execute(
             "SELECT artifact_ref FROM events WHERE entity_id=? AND kind='execution.finished' ORDER BY sequence", (request_id,))]
         assert sum(bool(event.get("warnings")) for event in finished) == warnings
