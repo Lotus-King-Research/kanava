@@ -16,7 +16,16 @@ def test_retained_review_batch_switches_to_signed_in_cli(tmp_path, monkeypatch):
     project = services.projects.create(ProjectCreate(
         text="བོད་ ཡིག།\n\nབོད་ ཡིག།", processing={"mode": "batch", "batch_size": 2}), "agy-fixture")
     fixture = FixtureCli(services)
-    fixture.fail_operation, fixture.fail_code = "review", "AUTHENTICATION_REQUIRED"
+    fixture.fail_operation = "review"
+    default = fixture.execute
+
+    def api_quota(request_id, operation, prompt, model, profile, **kwargs):
+        result = default(request_id, operation, prompt, model, profile, **kwargs)
+        if operation == "review":
+            result.error["message"] = "Gemini API review quota is exhausted."
+        return result
+
+    fixture.execute = api_quota
     native_execute = worker.cli.execute
     worker.cli = fixture
     assert worker.run_next()
@@ -60,7 +69,8 @@ def test_retained_review_batch_switches_to_signed_in_cli(tmp_path, monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "must-not-reach-agy")
     monkeypatch.setenv("AGY_ADC_AUTH", "true")
     fixture.execute = native_execute
-    worker.control(job_id, "retry")
+    worker.recover_review_transport()
+    assert worker.detail(job_id)["job"]["state"] == "queued"
     assert worker.run_next()
     done = worker.detail(job_id)
     assert done["job"]["state"] == "completed", done
