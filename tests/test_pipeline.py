@@ -6,8 +6,9 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 
 import pytest
+from fastapi.testclient import TestClient
 
-from kanava.api import Services
+from kanava.api import Services, create_app
 from kanava.cli import CODEX_SESSION_REJECTED, Result
 from kanava.contracts import (
     Diagnostic,
@@ -21,7 +22,7 @@ from kanava.contracts import (
 )
 from kanava.errors import fail
 from kanava.pipeline import Pipeline
-from kanava.segmentation import IndexedSegmentationResponse, indexed_source
+from kanava.segmentation import IndexedSegmentationResponse, SourceLineStyles, indexed_source
 from kanava.storage import identity, now
 
 
@@ -154,6 +155,47 @@ def test_retained_literal_segmentation_request_resumes_without_migration(queued,
     pipeline.run_next()
     assert pipeline.detail(project['job_id'])['run']['state'] == 'completed'
     assert [prompt for operation, prompt in fixture.calls if operation == 'segmentation'] == [first, first]
+
+
+def test_pasted_sources_can_keep_fixed_lines_with_model_assigned_styles(tmp_path):
+    app = create_app(tmp_path, enable_workers=False)
+    client = TestClient(app, base_url='http://127.0.0.1:8743', headers={'X-Kanava-Client': 'agent-cli'})
+    line = 'བོད་ ཡིག།'
+    text = f'\ufeff {line}\r\n\r\n{line}\r\n{line} \n'
+    response = client.post('/api/projects', json={'text': text, 'preserve_source_lines': True},
+                           headers={'X-Operation-ID': 'fixed-lines'})
+    assert response.status_code == 200, response.text
+    project = response.json()
+
+    class StylingCli(FixtureCli):
+        def value(self, request_id, operation, prompt, model):
+            if model is not SourceLineStyles:
+                return super().value(request_id, operation, prompt, model)
+            assert prompt['context']['source_lines'] == [[1, line], [3, line], [4, line]]
+            styles = [{'line': number, 'formatting': formatting, 'type': kind, 'list_item_id': None}
+                      for number, formatting, kind in [(1, 'h1', 'prose'), (3, 'h2', 'prose'), (4, 'body', 'verse')]]
+            if sum(op == 'segmentation' for op, _ in self.calls) == 1:
+                styles.reverse()
+            return model.model_validate({'lines': styles})
+
+    services = app.state.services
+    fixture = StylingCli(services)
+    pipeline = Pipeline(services, fixture)
+    assert pipeline.run_next()
+    detail = pipeline.detail(project['job_id'])
+    assert detail['job']['state'] == 'completed', detail
+    assert len([call for call in fixture.calls if call[0] == 'segmentation']) == 2
+
+    version_id = project['source_edition']['active_text_version_id']
+    source = client.get(f'/api/sources/{version_id}').json()
+    assert source['version']['source_text'] == text and source['segment_count'] == 3
+    with services.workspace.repo.connection() as db:
+        manifest, _ = services.workspace.manifest(db, version_id)
+        assert [(s.source_text, s.initial_formatting, s.type) for s in manifest.segments] == [
+            (line, 'h1', 'prose'), (line, 'h2', 'prose'), (line, 'body', 'verse')]
+        assert ''.join(text[p.source_start:p.source_end] for p in manifest.source_parts) == text
+        assert all(services.workspace.latest_source_snapshot(db, version_id, s.segment_id).provider == 'botok'
+                   for s in manifest.segments)
 
 
 def test_job_control_rejects_a_changed_observed_state(queued):
