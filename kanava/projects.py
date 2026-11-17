@@ -31,14 +31,15 @@ class Projects:
         self.r = workspace.repo
         self.on_tokenized = None
 
-    def _source(self, db, imported: Imported, parent: str | None, reason: str):
+    def _source(self, db, imported: Imported, parent: str | None, reason: str, *, preserve_source_lines: bool = False):
         original_ref = self.r.artifact(db, imported.text.encode(), "text/plain; charset=utf-8")
         source = SourceArtifact(source_artifact_id=identity("src_"), original_bytes_ref=original_ref,
                                 original_sha256=digest(imported.text), created_at=now())
         self.r.record(db, source.source_artifact_id, "source_artifact", source)
         version = TextVersion(text_version_id=identity("text_"), parent_text_version_id=parent, version_reason=reason,
                               source_artifact_id=source.source_artifact_id, source_text=imported.text,
-                              source_sha256=source.original_sha256, created_at=now())
+                              source_sha256=source.original_sha256, created_at=now(),
+                              preserve_source_lines=preserve_source_lines)
         self.r.record(db, version.text_version_id, "text_version", version)
         record = ImportRecord(import_id=identity("import_"), kind=imported.kind, supplied_url=imported.supplied_url,
                               final_url=imported.final_url, retrieved_at=now(), content_type=imported.content_type,
@@ -108,6 +109,8 @@ class Projects:
     def create(self, request: ProjectCreate, operation_id: str, imported: Imported | None = None) -> dict:
         if (request.text is None) == (request.url is None):
             fail("SCHEMA_INVALID", "Provide either pasted source text or one Lotsawa House URL.")
+        if request.preserve_source_lines and request.text is None:
+            fail("SCHEMA_INVALID", "Keeping source line breaks requires pasted text.")
         # Exact retries return the original result before making another network request.
         with self.r.connection() as db:
             previous = self.r.operation(db, operation_id, request)
@@ -118,7 +121,8 @@ class Projects:
             previous = self.r.operation(db, operation_id, request)
             if previous is not None:
                 return previous
-            version, import_record = self._source(db, imported, None, "Initial source import")
+            version, import_record = self._source(db, imported, None, "Initial source import",
+                                                  preserve_source_lines=request.preserve_source_lines)
             project_id, source_id = identity("project_"), identity("source_edition_")
             source = SourceEdition(source_edition_id=source_id, project_id=project_id, name="Original source",
                                    parent_source_edition_id=None, base_text_version_id=version.text_version_id,

@@ -58,6 +58,7 @@ class TextVersion(ArtifactModel):
     source_text: str
     source_sha256: Hash
     created_at: str
+    preserve_source_lines: bool = Field(default=False, exclude_if=lambda value: value is False)
 
 
 class SourceAsset(Model):
@@ -566,6 +567,7 @@ class ProjectCreate(Model):
     url: str | None = None
     author: str = ""
     target_language: Language = "en"
+    preserve_source_lines: bool = Field(default=False, exclude_if=lambda value: value is False)
     # Omit the default so existing operation IDs can replay their original import.
     include_word_translation: bool = Field(default=False, exclude_if=lambda value: value is False)
     # Omit the legacy default from retained payloads so pre-existing import retries remain valid.

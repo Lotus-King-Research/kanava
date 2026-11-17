@@ -1,6 +1,7 @@
-"""Compact AI-selected boundaries over exact source atoms; never infer segments."""
+"""Preserve exact source slices for AI-selected boundaries and supplied lines."""
 from __future__ import annotations
 
+import re
 import unicodedata
 from typing import Annotated, Literal
 
@@ -23,6 +24,31 @@ class IndexedSegmentProposal(Model):
 
 class IndexedSegmentationResponse(Model):
     segments: Annotated[list[IndexedSegmentProposal], Field(min_length=1)]
+
+
+class SourceLineStyle(Model):
+    line: Positive
+    type: Literal['verse', 'prose']
+    formatting: Formatting
+    list_item_id: str | None
+
+
+class SourceLineStyles(Model):
+    lines: Annotated[list[SourceLineStyle], Field(min_length=1)]
+
+
+def indexed_lines(text: str) -> list[tuple[int, str]]:
+    """Keep blank lines and edge whitespace in the source, outside passages."""
+    whitespace = ''.join(WHITESPACE)
+    lines = re.split(r'\r\n|[\r\n\v\f\x85\u2028\u2029]', text.removeprefix('\ufeff'))
+    return [(number, content) for number, line in enumerate(lines, 1) if (content := line.strip(whitespace))]
+
+
+def proposals_from_line_styles(lines: list[tuple[int, str]], response: SourceLineStyles) -> list[SegmentProposal]:
+    if [style.line for style in response.lines] != [number for number, _ in lines]:
+        fail('PARTITION_INVALID', 'Return one style for each supplied source line in order.')
+    return [SegmentProposal(text=text, **style.model_dump(exclude={'line'}), boundary_uncertain=False,
+                            boundary_reason=None) for (_, text), style in zip(lines, response.lines, strict=True)]
 
 
 def _atom_spans(text: str) -> list[tuple[int, int]]:

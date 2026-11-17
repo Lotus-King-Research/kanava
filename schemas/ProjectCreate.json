@@ -109,6 +109,11 @@
       "title": "Target Language",
       "type": "string"
     },
+    "preserve_source_lines": {
+      "default": false,
+      "title": "Preserve Source Lines",
+      "type": "boolean"
+    },
     "include_word_translation": {
       "default": false,
       "title": "Include Word Translation",

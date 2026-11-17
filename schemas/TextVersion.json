@@ -55,6 +55,11 @@
     "created_at": {
       "title": "Created At",
       "type": "string"
+    },
+    "preserve_source_lines": {
+      "default": false,
+      "title": "Preserve Source Lines",
+      "type": "boolean"
     }
   },
   "required": [
