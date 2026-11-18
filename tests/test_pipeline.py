@@ -27,6 +27,7 @@ from kanava.segmentation import (
     IndexedSegmentationWindow,
     SourceLineStyles,
     indexed_source,
+    validate_ranges,
 )
 from kanava.storage import identity, now
 
@@ -187,12 +188,18 @@ def test_automatic_segmentation_carries_unfinished_passages_across_resumed_windo
                 assert context['previous_passage']['text'] == line
                 assert context['whole_source']['source_text'].startswith(line)
             defer_from = {1: 4, 4: 7, 7: None}[first]
-            if first == 7 and 'previous_attempt_diagnostics' not in prompt:
-                defer_from = 9
+            uncertain = False
+            if first == 7:
+                repair = prompt.get('previous_attempt_diagnostics')
+                if not repair:
+                    defer_from = 9
+                else:
+                    assert repair['candidate'] is None
+                    uncertain = repair['error']['code'] == 'PARTITION_INVALID'
             return model.model_validate({
                 'segments': [{'first_atom': first, 'last_atom': defer_from - 1 if defer_from else last,
                               'type': 'prose', 'formatting': 'h1' if first == 1 else 'body',
-                              'list_item_id': None, 'boundary_uncertain': False, 'boundary_reason': None}],
+                              'list_item_id': None, 'boundary_uncertain': uncertain, 'boundary_reason': None}],
                 'defer_from': defer_from,
             })
 
@@ -210,17 +217,59 @@ def test_automatic_segmentation_carries_unfinished_passages_across_resumed_windo
     pipeline.control(job, 'retry', expected_state='blocked')
     assert pipeline.run_next()
     assert pipeline.detail(job)['job']['state'] == 'completed'
-    assert [(first, last) for _, first, last in requests] == [(1, 5), (4, 8), (4, 8), (7, 9), (7, 9)]
-    assert requests[1] == requests[2] and requests[3] == requests[4]
+    assert [(first, last) for _, first, last in requests] == [(1, 5), (4, 8), (4, 8), (7, 9), (7, 9), (7, 9)]
+    assert requests[1] == requests[2] and requests[3] == requests[4] == requests[5]
 
     with services.workspace.repo.connection() as db:
         manifest, _ = services.workspace.manifest(db, version)
         evidence = services.workspace.repo.document(db, manifest.provenance_ref)
         assert [services.workspace.repo.document(db, ref)['request_id'] for ref in evidence['execution_refs']] == [
-            requests[index][0] for index in (0, 2, 4)]
+            requests[index][0] for index in (0, 2, 5)]
     assert ''.join(text[part.source_start:part.source_end] for part in manifest.source_parts) == text
     assert [segment.source_text for segment in manifest.segments] == [line] * 3
     assert manifest.segments[0].initial_formatting == 'h1'
+
+
+def test_retry_replaces_legacy_invalid_window_and_its_dependents(tmp_path, monkeypatch):
+    monkeypatch.setattr('kanava.pipeline.SEGMENTATION_WINDOW_ATOMS', 5)
+    services = Services(tmp_path)
+    line = 'བོད་ ཡིག།'
+    project = services.projects.create(ProjectCreate(text='\n'.join([line] * 3)), 'legacy-window-import')
+    job, version = project['job_id'], project['source_edition']['active_text_version_id']
+
+    class WindowCli(FixtureCli):
+        legacy = True
+
+        def value(self, request_id, operation, prompt, model):
+            if model is not IndexedSegmentationWindow:
+                return super().value(request_id, operation, prompt, model)
+            first = prompt['context']['source_atoms'][0][0]
+            last = first + 2
+            return model.model_validate({
+                'segments': [{'first_atom': first, 'last_atom': last, 'type': 'prose', 'formatting': 'body',
+                              'list_item_id': None, 'boundary_uncertain': self.legacy and first == 4, 'boundary_reason': None}],
+                'defer_from': None if prompt['context']['window']['final'] else last + 1,
+            })
+
+    fixture = WindowCli(services)
+    pipeline = Pipeline(services, fixture)
+    with monkeypatch.context() as old_release:
+        old_release.setattr('kanava.pipeline.validate_window', lambda value, first, last, final:
+                            validate_ranges(value.segments, first, value.defer_from - 1 if value.defer_from else last))
+        assert pipeline.run_next()
+    assert pipeline.detail(job)['run']['error']['code'] == 'VALIDATION_FAILED'
+    fixture.legacy = False
+    pipeline.control(job, 'retry')
+    assert pipeline.run_next()
+    detail = pipeline.detail(job)
+    assert detail['job']['state'] == 'completed'
+    windows = {s['key']: s['request_id'] for s in detail['steps'] if s['operation'] == 'segmentation'}
+    with services.workspace.repo.connection() as db:
+        manifest, _ = services.workspace.manifest(db, version)
+        evidence = services.workspace.repo.document(db, manifest.provenance_ref)
+        assert [services.workspace.repo.document(db, ref)['request_id'] for ref in evidence['execution_refs']] == [
+            windows[key] for key in ('segmentation:window:1', 'segmentation:window:4:recovery', 'segmentation:window:7:recovery')]
+    assert [segment.source_text for segment in manifest.segments] == [line] * 3
 
 
 def test_pasted_sources_can_keep_fixed_lines_with_model_assigned_styles(tmp_path):

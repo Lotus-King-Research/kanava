@@ -9,7 +9,7 @@ from pydantic import Field
 
 from .contracts import Formatting, Model, Positive, SegmentProposal
 from .errors import fail
-from .integrity import WHITESPACE, strict_text
+from .integrity import WHITESPACE, strict_text, valid_boundary_reason
 
 
 class IndexedSegmentProposal(Model):
@@ -111,6 +111,10 @@ def validate_window(response: IndexedSegmentationWindow, first: int, last: int, 
             fail('PARTITION_INVALID', 'Only a non-final window can defer a suffix after at least one complete passage.')
         last = response.defer_from - 1
     validate_ranges(response.segments, first, last)
+    for segment in response.segments:
+        if not valid_boundary_reason(segment.boundary_uncertain, segment.boundary_reason):
+            fail('SCHEMA_INVALID', f'Passage starting at atom {segment.first_atom}: '
+                 'provide a nonempty boundary_reason for uncertainty, and null otherwise.')
 
 
 def proposals_from_indices(text: str, response: IndexedSegmentationResponse) -> list[SegmentProposal]:

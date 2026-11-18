@@ -36,7 +36,7 @@ from .contracts import (
     TranslationResponse,
 )
 from .errors import KanavaError, fail
-from .integrity import digest, json_bytes
+from .integrity import digest, json_bytes, valid_boundary_reason
 from .passage_fix import PassageFixes
 from .phonetics import Phonetics
 from .processing_alerts import queue_exhaustion
@@ -118,6 +118,8 @@ def _repair_diagnostics(error, candidate):
             return [omit_null_fields(item) for item in value]
         return value
 
+    if isinstance(candidate, IndexedSegmentationWindow):
+        candidate = None  # Window errors already identify the offending range or field.
     return {'error': error.payload(), 'candidate': omit_null_fields(candidate.model_dump()) if candidate is not None else None,
             'instruction': 'Omitted object fields in the diagnostic candidate mean null. Correct the structural errors; '
                            'return a complete replacement JSON response matching the full response schema, including required null fields, '
@@ -852,8 +854,16 @@ class Pipeline:
         model = IndexedSegmentationWindow
         first, previous_end, previous = 1, 0, None
         segments, executions = [], []
+        suffix = ''
         while first <= len(spans):
-            key = f'segmentation:window:{first}'
+            key = f'segmentation:window:{first}{suffix}'
+            if not suffix and key in steps and steps[key]['state'] == 'completed':
+                with self.r.connection() as db:
+                    accepted = self.r.document(db, steps[key]['result_ref'])
+                if any(not valid_boundary_reason(s['boundary_uncertain'], s['boundary_reason']) for s in accepted['segments']):
+                    # Later windows depend on this prefix. Preserve the original requests as history.
+                    suffix = ':recovery'
+                    key += suffix
             if key in steps:
                 with self.r.connection() as db:
                     request = self.r.load(db, steps[key]['request_id'], ModelRequest, 'model_request')
