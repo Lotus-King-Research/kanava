@@ -189,6 +189,26 @@ def test_oversized_context_fails_before_model_invocation():
     assert exc.value.code == 'CONTEXT_TOO_LARGE'
 
 
+def test_whole_source_uses_the_advertised_larger_window_when_needed(work, cli_process):
+    cli = Cli(work[0])
+    preflight = {**cli_process, 'context_window': 500000, 'effective_context_window': 475000,
+                 'model_metadata': {**cli_process['model_metadata'], 'max_context_window': 872000,
+                                    'effective_context_window_percent': 95}}
+    profile = ExecutionProfile()
+    assert Cli.budget(b'{}', b'{}', preflight, profile)['context_window'] == 500000
+    source = 'བོད་' * 52000
+    result = cli.execute('req', 'translation', {'source': source}, TokenizationResponse, profile, preflight=preflight)
+    assert result.execution.context_verified
+    assert 'model_context_window=872000' in result.execution.command
+    assert 'model_auto_compact_token_limit=784800' in result.execution.command
+    with cli.r.connection() as db:
+        assert cli.r.document(db, result.execution.prompt_ref) == {'source': source}
+
+    with pytest.raises(KanavaError) as exc:
+        Cli.budget(b'a' * 750000, b'{}', preflight, profile)
+    assert exc.value.code == 'CONTEXT_TOO_LARGE'
+
+
 def test_compaction_and_missing_usage_are_never_verified():
     events = [{'type': 'thread.started'}, {'type': 'turn.completed', 'usage': {'input_tokens': 10, 'output_tokens': 2}},
               {'type': 'item.completed', 'item': {'type': 'compaction'}}]

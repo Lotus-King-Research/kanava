@@ -126,24 +126,34 @@ class Cli:
         percentage = model.get("effective_context_window_percent")
         if not isinstance(window, int) or not isinstance(percentage, (float, int)) or not 1 <= percentage <= 100:
             fail("CONTEXT_UNVERIFIED", "The model catalog does not declare a usable context window.", 409)
+        metadata = {k: model[k] for k in ("slug", "context_window", "max_context_window",
+                                          "effective_context_window_percent", "supported_reasoning_levels") if k in model}
         return {"schema_version": 1, "executable": executable, "cli_version": version.stdout.strip(),
                 "authentication": "ChatGPT", "requested_model": profile.model, "requested_reasoning": profile.reasoning,
                 "context_window": window, "effective_context_window": int(window * percentage / 100),
-                "model_metadata_ref": digest(json_bytes({k: model.get(k) for k in ["slug", "context_window", "effective_context_window_percent", "supported_reasoning_levels"]})),
-                "model_metadata": {k: model.get(k) for k in ["slug", "context_window", "effective_context_window_percent", "supported_reasoning_levels"]}, "checked_at": now()}
+                "model_metadata_ref": digest(json_bytes(metadata)), "model_metadata": metadata, "checked_at": now()}
 
     @staticmethod
     def budget(prompt: bytes, schema: bytes, preflight: dict, profile: ExecutionProfile) -> dict:
         # UTF-8 byte count upper-bounds byte-level tokenizer tokens. A separate reserve covers CLI system
         # instructions/schema framing; actual completed usage is checked before accepting the result.
         input_upper_bound = len(prompt) + len(schema) + HARNESS_RESERVE_TOKENS
+        required = input_upper_bound + profile.output_reserve_tokens
+        window = preflight.get("context_window")
         effective = preflight["effective_context_window"]
-        if input_upper_bound + profile.output_reserve_tokens > effective:
+        if required > effective and window:
+            metadata = preflight.get("model_metadata", {})
+            maximum = metadata.get("max_context_window")
+            if type(maximum) is int and maximum > window:
+                window = maximum
+                # Codex clamps the configured auto-compaction threshold to 90% of the selected window.
+                effective = min(int(window * metadata["effective_context_window_percent"] / 100), window * 9 // 10)
+        if required > effective:
             fail("CONTEXT_TOO_LARGE", "The passage, glossary, and guidelines exceed the model’s context limit.", 409)
         return {"schema_version": 1, "method": "UTF-8 byte upper bound plus retained harness reserve",
                 "prompt_bytes": len(prompt), "schema_bytes": len(schema), "harness_reserve_tokens": HARNESS_RESERVE_TOKENS,
                 "input_upper_bound": input_upper_bound, "output_reserve_tokens": profile.output_reserve_tokens,
-                "effective_context_window": effective}
+                "context_window": window, "effective_context_window": effective}
 
     @staticmethod
     def inspect_events(raw: bytes, budget: dict) -> dict:
@@ -308,8 +318,8 @@ class Cli:
                 command = [preflight["executable"], "exec", "--ignore-user-config", "--ephemeral", "--skip-git-repo-check",
                            "--sandbox", "read-only", "--cd", directory, "--model", profile.model,
                            "-c", f'model_reasoning_effort="{profile.reasoning}"',
-                           "-c", f'model_context_window={preflight["context_window"]}',
-                           "-c", f'model_auto_compact_token_limit={preflight["effective_context_window"]}',
+                           "-c", f'model_context_window={budget["context_window"]}',
+                           "-c", f'model_auto_compact_token_limit={budget["effective_context_window"]}',
                            "-c", 'web_search="disabled"', "--disable", "shell_tool", "--disable", "multi_agent", "--disable", "multi_agent_v2",
                            "--disable", "memories", "--disable", "skill_search", "--disable", "enable_mcp_apps",
                            "--output-schema", str(schema_path), "--output-last-message", str(response_path), "--json", "--color", "never", "-"]
