@@ -793,8 +793,6 @@ class Pipeline:
                 if len(spans) > self._segmentation_atom_limit(profile):
                     return self._segment_windows(run, text, spans, steps, profile, preflight)
                 context = {'whole_source': source.model_dump(), 'source_atoms': indexed_source(text, spans)}
-                if not self._segmentation_fits(context, instructions, model, profile, preflight()):
-                    return self._segment_windows(run, text, spans, steps, profile, preflight)
 
         def freeze(value, execution):
             if source.preserve_source_lines:
