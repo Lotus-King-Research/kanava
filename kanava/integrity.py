@@ -72,6 +72,10 @@ def is_separator(text: str, start: int = 0) -> bool:
     return all(c in WHITESPACE or (c == "\ufeff" and start + i == 0) for i, c in enumerate(text))
 
 
+def valid_boundary_reason(uncertain: bool, reason: str | None) -> bool:
+    return bool(reason and reason.strip()) if uncertain else reason is None
+
+
 def validate_manifest(version: TextVersion, manifest: Manifest) -> list[Diagnostic]:
     ds: list[Diagnostic] = []
 
@@ -106,8 +110,7 @@ def validate_manifest(version: TextVersion, manifest: Manifest) -> list[Diagnost
             error("SEGMENT_MISMATCH", path, "Empty objects can only retain separator whitespace.")
         if content and content.kind == "image" and not content.assets:
             error("SCHEMA_INVALID", path, "An image source needs a retained asset.")
-        if ((segment.boundary_uncertain and not (segment.boundary_reason and segment.boundary_reason.strip()))
-                or (not segment.boundary_uncertain and segment.boundary_reason is not None)):
+        if not valid_boundary_reason(segment.boundary_uncertain, segment.boundary_reason):
             error("SCHEMA_INVALID", path + ".boundary_reason", "Only uncertain boundaries require a nonempty reason.")
         elif segment.boundary_uncertain:
             ds.append(Diagnostic(code="BOUNDARY_UNCERTAIN", path=path, message=segment.boundary_reason or "", severity="notice"))
