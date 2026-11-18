@@ -26,6 +26,10 @@ class IndexedSegmentationResponse(Model):
     segments: Annotated[list[IndexedSegmentProposal], Field(min_length=1)]
 
 
+class IndexedSegmentationWindow(IndexedSegmentationResponse):
+    defer_from: Positive | None
+
+
 class SourceLineStyle(Model):
     line: Positive
     type: Literal['verse', 'prose']
@@ -51,7 +55,7 @@ def proposals_from_line_styles(lines: list[tuple[int, str]], response: SourceLin
                             boundary_reason=None) for (_, text), style in zip(lines, response.lines, strict=True)]
 
 
-def _atom_spans(text: str) -> list[tuple[int, int]]:
+def source_atom_spans(text: str) -> list[tuple[int, int]]:
     """Syllable/word and punctuation addresses, not passage or word boundaries."""
     strict_text(text)
     spans, start = [], None
@@ -78,13 +82,35 @@ def _atom_spans(text: str) -> list[tuple[int, int]]:
     return spans
 
 
-def indexed_source(text: str) -> list[list[int | str]]:
+def indexed_source(text: str, spans: list[tuple[int, int]] | None = None, *,
+                   first: int = 1, last: int | None = None) -> list[list[int | str]]:
     """Return one-based [id, literal text] pairs for the segmentation prompt.
 
     Whitespace is not an atom. The retained original source remains authoritative
     for whitespace, line breaks and the exact scalar slices selected by the AI.
     """
-    return [[i, text[start:end]] for i, (start, end) in enumerate(_atom_spans(text), 1)]
+    if spans is None:
+        spans = source_atom_spans(text)
+    return [[i, text[start:end]] for i, (start, end) in enumerate(spans[first - 1:last], first)]
+
+
+def validate_ranges(segments: list[IndexedSegmentProposal], first: int, last: int) -> None:
+    expected = first
+    for segment in segments:
+        if segment.first_atom != expected or segment.last_atom < expected or segment.last_atom > last:
+            fail('PARTITION_INVALID', f'Segment atom range {segment.first_atom}–{segment.last_atom} must start at {expected} '
+                 f'and end between {expected} and {last}.')
+        expected = segment.last_atom + 1
+    if expected != last + 1:
+        fail('PARTITION_INVALID', f'Segment ranges omitted source atoms {expected}–{last}.')
+
+
+def validate_window(response: IndexedSegmentationWindow, first: int, last: int, final: bool) -> None:
+    if response.defer_from is not None:
+        if final or not first < response.defer_from <= last:
+            fail('PARTITION_INVALID', 'Only a non-final window can defer a suffix after at least one complete passage.')
+        last = response.defer_from - 1
+    validate_ranges(response.segments, first, last)
 
 
 def proposals_from_indices(text: str, response: IndexedSegmentationResponse) -> list[SegmentProposal]:
@@ -93,19 +119,14 @@ def proposals_from_indices(text: str, response: IndexedSegmentationResponse) -> 
     Whitespace inside a range is retained verbatim. Inter-range whitespace and a
     leading BOM remain source separators in the existing manifest materializer.
     """
-    spans = _atom_spans(text)
+    spans = source_atom_spans(text)
     if not spans:
         fail('SOURCE_EMPTY', 'The source contains no segmentable content.')
-    expected, proposals = 1, []
+    validate_ranges(response.segments, 1, len(spans))
+    proposals = []
     for segment in response.segments:
         first, last = segment.first_atom, segment.last_atom
-        if first != expected or last < first or last > len(spans):
-            fail('PARTITION_INVALID', f'Segment atom range {first}–{last} must start at {expected} '
-                 f'and end between {expected} and {len(spans)}.')
         start, end = spans[first - 1][0], spans[last - 1][1]
         proposals.append(SegmentProposal(text=text[start:end],
             **segment.model_dump(exclude={'first_atom', 'last_atom'})))
-        expected = last + 1
-    if expected != len(spans) + 1:
-        fail('PARTITION_INVALID', f'Segment ranges omitted source atoms {expected}–{len(spans)}.')
     return proposals

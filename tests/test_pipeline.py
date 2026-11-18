@@ -22,7 +22,12 @@ from kanava.contracts import (
 )
 from kanava.errors import fail
 from kanava.pipeline import Pipeline
-from kanava.segmentation import IndexedSegmentationResponse, SourceLineStyles, indexed_source
+from kanava.segmentation import (
+    IndexedSegmentationResponse,
+    IndexedSegmentationWindow,
+    SourceLineStyles,
+    indexed_source,
+)
 from kanava.storage import identity, now
 
 
@@ -155,6 +160,67 @@ def test_retained_literal_segmentation_request_resumes_without_migration(queued,
     pipeline.run_next()
     assert pipeline.detail(project['job_id'])['run']['state'] == 'completed'
     assert [prompt for operation, prompt in fixture.calls if operation == 'segmentation'] == [first, first]
+
+
+def test_automatic_segmentation_carries_unfinished_passages_across_resumed_windows(tmp_path, monkeypatch):
+    monkeypatch.setattr('kanava.pipeline.SEGMENTATION_WINDOW_ATOMS', 5)
+    services = Services(tmp_path)
+    line = 'བོད་ ཡིག།'
+    text = f'\ufeff{line}\r\n\r\n{line}\n{line} \r\n'
+    project = services.projects.create(ProjectCreate(text=text), 'windowed-import')
+    job, version = project['job_id'], project['source_edition']['active_text_version_id']
+    requests = []
+
+    class WindowCli(FixtureCli):
+        def value(self, request_id, operation, prompt, model):
+            if model is not IndexedSegmentationWindow:
+                return super().value(request_id, operation, prompt, model)
+            context = prompt['context']
+            first, last = context['source_atoms'][0][0], context['source_atoms'][-1][0]
+            requests.append((request_id, first, last))
+            assert context['window'] == {
+                1: {'final': False, 'carried_through': None},
+                4: {'final': False, 'carried_through': 5},
+                7: {'final': True, 'carried_through': 8},
+            }[first]
+            if first > 1:
+                assert context['previous_passage']['text'] == line
+                assert context['whole_source']['source_text'].startswith(line)
+            defer_from = {1: 4, 4: 7, 7: None}[first]
+            if first == 7 and 'previous_attempt_diagnostics' not in prompt:
+                defer_from = 9
+            return model.model_validate({
+                'segments': [{'first_atom': first, 'last_atom': defer_from - 1 if defer_from else last,
+                              'type': 'prose', 'formatting': 'h1' if first == 1 else 'body',
+                              'list_item_id': None, 'boundary_uncertain': False, 'boundary_reason': None}],
+                'defer_from': defer_from,
+            })
+
+    fixture = WindowCli(services)
+    fixture.fail_request = lambda op, prompt: op == 'segmentation' and prompt['context']['source_atoms'][0][0] == 4
+    pipeline = Pipeline(services, fixture)
+    assert pipeline.run_next()
+    assert pipeline.detail(job)['job']['state'] == 'blocked'
+    with services.workspace.repo.connection() as db:
+        assert not db.execute('SELECT 1 FROM manifests WHERE text_version_id=?', (version,)).fetchone()
+
+    monkeypatch.setattr('kanava.pipeline.SEGMENTATION_WINDOW_ATOMS', 7)
+    fixture.fail_request = lambda op, prompt: False
+    pipeline = Pipeline(services, fixture)
+    pipeline.control(job, 'retry', expected_state='blocked')
+    assert pipeline.run_next()
+    assert pipeline.detail(job)['job']['state'] == 'completed'
+    assert [(first, last) for _, first, last in requests] == [(1, 5), (4, 8), (4, 8), (7, 9), (7, 9)]
+    assert requests[1] == requests[2] and requests[3] == requests[4]
+
+    with services.workspace.repo.connection() as db:
+        manifest, _ = services.workspace.manifest(db, version)
+        evidence = services.workspace.repo.document(db, manifest.provenance_ref)
+        assert [services.workspace.repo.document(db, ref)['request_id'] for ref in evidence['execution_refs']] == [
+            requests[index][0] for index in (0, 2, 4)]
+    assert ''.join(text[part.source_start:part.source_end] for part in manifest.source_parts) == text
+    assert [segment.source_text for segment in manifest.segments] == [line] * 3
+    assert manifest.segments[0].initial_formatting == 'h1'
 
 
 def test_pasted_sources_can_keep_fixed_lines_with_model_assigned_styles(tmp_path):
