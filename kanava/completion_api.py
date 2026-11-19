@@ -20,6 +20,7 @@ from .completion_contracts import (
     ProjectManage,
     PublicationTaskControl,
     PublicationTaskCreate,
+    TranslationIssueResolution,
     VariantDraft,
     WitnessSave,
     WorkspaceSave,
@@ -36,6 +37,10 @@ def register_completion_routes(app, services):
     from .glossary_browser import register_routes
     register_routes(app, services)
     management, editorial = services.management, services.editorial
+
+    @app.post('/api/editions/{edition_id}/segments/{segment_id}/translation-issues/resolve')
+    def resolve_translation_issues(edition_id: str, segment_id: int, body: TranslationIssueResolution):
+        return services.pipeline.fixes.resolve_issues(edition_id, segment_id, body)
 
     @app.get("/api/policies/{policy_id}/table")
     def glossary_table(policy_id: str):

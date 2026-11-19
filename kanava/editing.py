@@ -22,6 +22,7 @@ from .contracts import (
     SourceTokenCorrection,
     Token,
     TokenSnapshot,
+    TranslationIssue,
     ValidationRecord,
 )
 from .domain import Workspace
@@ -248,7 +249,8 @@ class Editor:
             self.r.finish_operation(db, request.operation_id, payload, value)
             return value
 
-    def _commit(self, db, edition_id: str, segment_id: int, request: DraftCommit) -> PairRevision:
+    def _commit(self, db, edition_id: str, segment_id: int, request: DraftCommit, *,
+                translation_issues: list[TranslationIssue] | None = None) -> PairRevision:
         edition = self.w.edition(db, edition_id)
         segment = self.w.segment(db, edition.text_version_id, segment_id)
         draft_data, head = self.w.draft(db, edition_id, segment_id), self.w.head(db, edition_id, segment_id)
@@ -263,6 +265,11 @@ class Editor:
         notices = validate_alignment(source.tokens, tokens, draft.alignment, self.w.phonetic_profiles)
         _, manifest_ref = self.w.manifest(db, edition.text_version_id)
         candidate = {"schema_version": 1, "draft": draft.model_dump(), "operation": request.model_dump()}
+        if translation_issues is not None:
+            source_ids = {token.token_id for token in source.tokens if token.kind != 'whitespace'}
+            if any(not set(issue.source_token_ids) <= source_ids for issue in translation_issues):
+                fail('ALIGNMENT_REFERENCE_INVALID', 'A translation issue references an unavailable source token.')
+            candidate['translation_issues'] = [issue.model_dump() for issue in translation_issues]
         candidate_ref = self.r.artifact(db, candidate)
         target = TokenSnapshot(token_snapshot_id=identity("tokens_"), text_version_id=edition.text_version_id,
                                manifest_hash=manifest_ref, segment_id=segment_id, text_sha256=digest(draft.text),
@@ -314,7 +321,9 @@ class Editor:
                             parent_revision=request.expected_parent_revision, origin=draft.origin, change_record_ref=change_ref,
                             request_id=request_id, attempt_id=attempt_id, source_token_snapshot_id=source.token_snapshot_id,
                             target_token_snapshot_id=target.token_snapshot_id, target_text=draft.text, alignment=draft.alignment,
-                            translation_issues=head["translation_issues"] if head and head["source_token_snapshot_id"] == source.token_snapshot_id else [], policy_snapshot_ref=policy_ref, validation_record_id=validation.validation_record_id, created_at=now())
+                            translation_issues=(translation_issues if translation_issues is not None else
+                                head["translation_issues"] if head and head["source_token_snapshot_id"] == source.token_snapshot_id else []),
+                            policy_snapshot_ref=policy_ref, validation_record_id=validation.validation_record_id, created_at=now())
         self.t.append_pair(db, pair)
         # Retain rich-text marks as their own exact revision-bound artifact, without changing pair semantics.
         self.r.record(db, pair.pair_revision_id + "_marks", "target_marks",

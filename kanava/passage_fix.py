@@ -2,10 +2,23 @@
 import json
 from difflib import SequenceMatcher
 
-from .contracts import Draft, PairRevision, PipelineRun, Project, ReviewResponse, TranslationResponse
+from .contracts import (
+    AnnotationInput,
+    AnnotationSave,
+    Draft,
+    DraftCommit,
+    DraftSave,
+    ModelRequest,
+    PairRevision,
+    PipelineRun,
+    Project,
+    Reference,
+    ReviewResponse,
+    TranslationResponse,
+)
 from .errors import fail
-from .integrity import digest, json_bytes
-from .storage import identity, now
+from .integrity import digest, json_bytes, strict_text
+from .storage import AUDIT_ACTOR, identity, now
 
 
 class PassageFixes:
@@ -94,6 +107,89 @@ class PassageFixes:
             if not review or review['review_event_id'] != request.review_event_id:
                 fail('FIX_SUPERSEDED', reason or 'This finding is no longer from the current AI review.', 409)
             result = self._queue(db, PairRevision.model_validate(head), review, request.expected_draft_sequence, 1, False)
+            self.r.finish_operation(db, request.operation_id, payload, result)
+        self.p.wake.set()
+        return result
+
+    def resolve_issues(self, edition_id, segment_id, request):
+        payload = {'edition_id': edition_id, 'segment_id': segment_id, 'request': request.model_dump()}
+        with self.r.transaction() as db:
+            if (prior := self.r.operation(db, request.operation_id, payload)) is not None:
+                return prior
+            edition = self.w.edition(db, edition_id)
+            project, _ = self.r.entity(db, edition.project_id, Project, 'project')
+            source, _ = self.r.entity(db, edition.source_edition_id, kind='source_edition')
+            if project.archived or edition.archived or source.get('archived'):
+                fail('PROJECT_ARCHIVED', 'Restore this text and edition before resolving its questions.', 409)
+            head, draft = self.w.head(db, edition_id, segment_id), self.w.draft(db, edition_id, segment_id)
+            if (not head or head['revision'] != request.expected_revision
+                    or (draft['sequence'] if draft else 0) != request.expected_draft_sequence):
+                fail('ISSUE_RESOLUTION_SUPERSEDED', 'The passage changed. Read its current questions again.', 409)
+            if draft and (draft['base_revision'] != head['revision'] or draft['text'] != head['target_text']
+                    or draft['source_token_snapshot_id'] != head['source_token_snapshot_id']
+                    or draft['alignment'] != head['alignment'] or not draft['alignment_valid']
+                    or draft['marks'] != self.s.editor._retained_marks(db, head)):
+                fail('DRAFT_CONFLICT', 'Accept or discard the open draft before resolving its questions.', 409)
+            segment = self.w.segment(db, edition.text_version_id, segment_id)
+            if self.s.editor.ready_status_in(db, edition, segment, head)[0]:
+                fail('ISSUE_RESOLUTION_SUPERSEDED', 'This passage is already Ready.', 409)
+            pair = PairRevision.model_validate(head)
+            notes = self.s.annotations.review_notes(db, pair)
+            review, _ = self.p._existing_review(db, pair, self.s.policies.effective(db, edition), notes)
+            if (not review or review['review_event_id'] != request.review_event_id
+                    or review['outcome'] != 'pass' or review['findings']):
+                fail('ISSUE_RESOLUTION_REVIEW_REQUIRED', 'A current passing AI review is required.', 409)
+            indexes = request.issue_indexes
+            if len(set(indexes)) != len(indexes) or any(index >= len(pair.translation_issues) for index in indexes):
+                fail('ISSUE_RESOLUTION_INVALID', 'Select distinct current translator questions.')
+            strict_text(request.reason)
+            if not request.reason.strip():
+                fail('ISSUE_RESOLUTION_INVALID', 'Record the supported reading or decision.')
+            evidence = {note['annotation_id']: note for note in notes}
+            evidence_refs = []
+            for note_id in request.evidence_annotation_ids:
+                note = evidence.get(note_id)
+                if (not note or note['anchor_status'] not in {'attached', 'project'}
+                        or note['disposition']['thread_state'] not in {'completed', 'resolved', 'closed'}
+                        or note.get('actor') != 'translator-ai' or not note.get('execution_ref')):
+                    fail('ISSUE_RESOLUTION_EVIDENCE_REQUIRED', 'Use completed, attributed investigation in this passage.')
+                execution = self.r.document(db, note['execution_ref'])
+                if (execution.get('status') != 'completed' or not execution.get('context_verified')
+                        or execution.get('operation') != 'annotation' or not execution.get('response_ref')):
+                    fail('ISSUE_RESOLUTION_EVIDENCE_REQUIRED', 'The investigation execution is not verified.')
+                response = self.r.document(db, execution['response_ref'])
+                if response.get('outcome') != 'completed' or response.get('body') != note['body']:
+                    fail('ISSUE_RESOLUTION_EVIDENCE_REQUIRED', 'The investigation execution is not verified.')
+                model_request = self.r.load(db, execution['request_id'], ModelRequest, 'model_request')
+                if (model_request.project_id, model_request.text_version_id) != (pair.project_id, pair.text_version_id):
+                    fail('ISSUE_RESOLUTION_EVIDENCE_REQUIRED', 'The investigation belongs to another source.')
+                evidence_refs.append(note['annotation_ref'])
+            remaining = [issue for index, issue in enumerate(pair.translation_issues) if index not in indexes]
+            old_ref = self.r.reference(db, pair.pair_revision_id)
+            annotation_id = 'annotation_issue_resolution_' + digest(request.operation_id)[:32]
+            actor = 'agent' if AUDIT_ACTOR.get() == 'agent' else 'local-user'
+            self.s.annotations.save_in(db, pair.project_id, annotation_id, AnnotationSave(
+                operation_id=annotation_id, expected_revision=0, annotation=AnnotationInput(
+                    type='editorial', body=request.reason, anchor_side='source', text_version_id=pair.text_version_id,
+                    translation_edition_id=edition_id, segment_id=segment_id, assigned_to='unassigned', state='completed',
+                    reference=Reference(title='Translator questions before resolution',
+                        locator=f'Passage {segment_id}, accepted revision {pair.revision}',
+                        passage='\n\n'.join(f'[{index}] {pair.translation_issues[index].note}' for index in indexes)))),
+                actor=actor, notify=False, extra={'issue_resolution': {
+                    'pair_revision_ref': old_ref, 'issue_indexes': indexes, 'evidence_annotation_refs': evidence_refs,
+                    'review_event_id': review['review_event_id']}})
+            provenance = self.r.artifact(db, {'kind': 'translation_issue_resolution', 'request': request.model_dump(),
+                'pair_revision_ref': old_ref, 'evidence_annotation_refs': evidence_refs,
+                'resolution_annotation_id': annotation_id})
+            saved = self.s.editor._save(db, edition_id, segment_id, DraftSave(operation_id=request.operation_id,
+                client_id='translation-issue-resolution', expected_sequence=request.expected_draft_sequence,
+                expected_parent_revision=pair.revision, text=pair.target_text, alignment=pair.alignment,
+                source_token_snapshot_id=pair.source_token_snapshot_id, marks=self.s.editor._retained_marks(db, head),
+                origin='agent' if actor == 'agent' else 'human', provenance_ref=provenance))
+            revised = self.s.editor._commit(db, edition_id, segment_id, DraftCommit(operation_id=request.operation_id,
+                expected_sequence=saved.sequence, expected_parent_revision=pair.revision, reason=request.reason),
+                translation_issues=remaining)
+            result = {'revision': revised.model_dump(), 'resolution_annotation_id': annotation_id}
             self.r.finish_operation(db, request.operation_id, payload, result)
         self.p.wake.set()
         return result

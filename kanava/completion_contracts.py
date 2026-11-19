@@ -63,6 +63,16 @@ class BibliographySave(Model):
     active: bool = True
 
 
+class TranslationIssueResolution(Model):
+    operation_id: Identity
+    expected_revision: Positive
+    expected_draft_sequence: Offset
+    review_event_id: Identity
+    issue_indexes: Annotated[list[Offset], Field(min_length=1)]
+    evidence_annotation_ids: Annotated[list[Identity], Field(min_length=1, max_length=20)]
+    reason: Annotated[str, Field(min_length=1)]
+
+
 class WitnessSave(Model):
     operation_id: Identity
     expected_version: Offset
