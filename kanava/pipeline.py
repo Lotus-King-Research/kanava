@@ -826,8 +826,12 @@ class Pipeline:
                 if exc.code not in RETRYABLE:
                     raise
                 retained_error = exc
-                if not is_batch or defer_retry:
-                    repair = _repair_diagnostics(exc, candidate)
+                repair = _repair_diagnostics(exc, candidate)
+        elif step.operation == 'review' and finished_events:
+            previous_error = finished_events[-1].get('error') or {}
+            if previous_error.get('code') in RETRYABLE:
+                repair = _repair_diagnostics(KanavaError(previous_error['code'], previous_error['message'],
+                    diagnostics=[Diagnostic.model_validate(d) for d in previous_error.get('diagnostics', [])]), None)
         if quota_wait is not None:
             if cancel.is_set():
                 raise Interrupted()
@@ -910,7 +914,7 @@ class Pipeline:
                     raise
                 if defer_retry and execution is not None:
                     raise RetryTranslationGroup() from exc
-                if not is_batch and (execution is None or execution.value is not None or repair is None):
+                if execution is None or execution.value is not None or repair is None:
                     repair = _repair_diagnostics(exc, execution.value if execution else None)
         raise AssertionError('Bounded retry loop must return or raise.')
 
