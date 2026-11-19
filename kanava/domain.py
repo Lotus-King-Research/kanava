@@ -44,11 +44,12 @@ class Workspace:
         if requested_ref == actual_ref:
             return True
         requested = self.repo.document(db, requested_ref)
-        # Only the explicit legacy-model upgrade may differ; all other settings stay pinned.
+        # Only the legacy model and reasoning may upgrade; all other settings stay pinned.
         if requested.get("transport") in {"gemini", "antigravity"}:
             return False
         current = ExecutionProfile.from_retained(requested)
-        return requested.get("model") != current.model and actual_ref == digest(json_bytes(current))
+        return ((requested.get("model"), requested.get("reasoning")) != (current.model, current.reasoning)
+                and actual_ref == digest(json_bytes(current)))
 
     def character(self, db, ref=None) -> CharacterProfile:
         return CharacterProfile.model_validate_json(self.repo.content(db, ref or self.character_ref))

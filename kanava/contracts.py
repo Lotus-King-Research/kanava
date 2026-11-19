@@ -587,8 +587,8 @@ class EditionCreate(Model):
 class ExecutionProfile(ArtifactModel):
     transport: Literal["cli"] = "cli"
     executable: str = "codex"
-    model: Literal["gpt-6.1-sol"] = "gpt-6.1-sol"
-    reasoning: Literal["xhigh"] = "xhigh"
+    model: Literal["gpt-6.2-sol"] = "gpt-6.2-sol"
+    reasoning: Literal["max"] = "max"
     timeout_seconds: Annotated[int, Field(ge=30, le=7200)] = 900
     retry_limit: Annotated[int, Field(ge=0, le=5)] = 2
     output_reserve_tokens: Annotated[int, Field(ge=4096, le=131072)] = 32768
@@ -597,8 +597,10 @@ class ExecutionProfile(ArtifactModel):
     @classmethod
     def from_retained(cls, data: dict) -> ExecutionProfile:
         """Upgrade execution policy without rewriting immutable request/history artifacts."""
-        if data.get("model") == "gpt-6-astra":
+        if data.get("model") in ("gpt-6-astra", "gpt-6.1-sol"):
             data = {**data, "model": cls.model_fields["model"].default}
+        if data.get("reasoning") == "xhigh":
+            data = {**data, "reasoning": cls.model_fields["reasoning"].default}
         return cls.model_validate(data)
 
 

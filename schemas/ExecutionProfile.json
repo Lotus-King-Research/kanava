@@ -19,14 +19,14 @@
       "type": "string"
     },
     "model": {
-      "const": "gpt-6.1-sol",
-      "default": "gpt-6.1-sol",
+      "const": "gpt-6.2-sol",
+      "default": "gpt-6.2-sol",
       "title": "Model",
       "type": "string"
     },
     "reasoning": {
-      "const": "xhigh",
-      "default": "xhigh",
+      "const": "max",
+      "default": "max",
       "title": "Reasoning",
       "type": "string"
     },
