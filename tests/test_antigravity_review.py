@@ -51,6 +51,8 @@ def quota_cli(tmp_path, monkeypatch):
                 transcript.parent.mkdir(parents=True, exist_ok=True)
                 transcript.write_text(json.dumps({"status": "INVALID", "error": state["native_error"],
                                                  "thinking": "Private reasoning must not be retained."}) + "\\n")
+            if state.get("large_stream"):
+                print(json.dumps({"event": "step_update", "step_update": {"thinking": "x" * (1024 * 1024)}}))
             print(json.dumps({"event": "result", "result": result}))
             raise SystemExit(1)
         schema = json.loads(Path(args[args.index("--json-schema") + 1]).read_bytes())
@@ -158,10 +160,12 @@ def test_malformed_usage_keeps_the_original_review_failure(tmp_path, quota_cli):
         assert finished["error"]["code"] == "EXECUTION_FAILED"
 
 
-def test_native_review_errors_are_retained_when_the_stream_omits_the_reason(tmp_path, quota_cli):
+@pytest.mark.parametrize("large_stream", [False, True])
+def test_native_review_errors_are_retained_when_the_stream_omits_the_reason(tmp_path, quota_cli, large_stream):
     marker, _ = quota_cli
     data = json.loads(marker.read_text())
-    data.update(error="", native_error="invalid arguments:\n- at '/findings/0/target_spans/0': got array, want object")
+    data.update(error="", native_error="invalid arguments:\n- at '/findings/0/target_spans/0': got array, want object",
+                large_stream=large_stream)
     data["buckets"][0]["remaining_fraction"] = .5
     marker.write_text(json.dumps(data))
     services = Services(tmp_path / "library")

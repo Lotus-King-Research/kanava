@@ -105,6 +105,7 @@ def failure_evidence(directory, env, exit_code):
     path = directory / "stdout.jsonl"
     if path.is_file():
         with path.open("rb") as stream:
+            stream.seek(max(0, path.stat().st_size - 1024 * 1024))
             lines = stream.read(1024 * 1024).splitlines()
         for line in lines:
             try:
