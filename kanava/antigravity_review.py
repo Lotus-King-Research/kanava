@@ -146,9 +146,11 @@ def usage_status(workspace, executable, env, cancel=None):
 def quota_error(usage):
     if usage and usage.get("exhausted"):
         retry_at = usage["retry_at"]
+        if retry_at <= time.time():
+            retry_at = time.time() + 30  # Recheck a provider snapshot whose reset is still propagating.
         return {"code": "RATE_LIMITED", "message": "Antigravity review usage is exhausted. "
                 "Reviews resume automatically after the reported reset.",
-                "retry_at": max(retry_at, time.time() + 30) if retry_at <= time.time() else retry_at}
+                "retry_at": retry_at}
 
 
 def _command_was_denied(updates, soft_denial):
