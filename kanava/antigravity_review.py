@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -10,6 +11,7 @@ import tempfile
 import time
 from collections import defaultdict
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 
 from .cli import Cli, Result
@@ -92,6 +94,63 @@ def _failure(raw):
     fail("EXECUTION_FAILED", "Antigravity did not return a successful review.")
 
 
+def usage_status(workspace, executable, env, cancel=None):
+    """Read the CLI's native quota command without making an inference."""
+    observed = {"checked_at": now(), "available": False}
+    try:
+        with tempfile.TemporaryDirectory(prefix="kanava-usage-") as folder:
+            output = Path(folder) / "usage.json"
+            with output.open("wb") as stdout:
+                process = subprocess.Popen([executable, "-p", "/usage", "--output-format", "json", "--model", MODEL],
+                    cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=stdout, stderr=subprocess.DEVNULL,
+                    start_new_session=True)
+                deadline = time.monotonic() + 30
+                try:
+                    while process.poll() is None:
+                        if cancel is not None and cancel.wait(.1):
+                            return None
+                        if time.monotonic() >= deadline or output.stat().st_size > 1024 * 1024:
+                            return None
+                        if cancel is None:
+                            time.sleep(.1)
+                finally:
+                    Cli.stop(process)
+            data = json.loads(output.read_bytes())
+            if process.returncode or data["status"] != "SUCCESS" or data["num_turns"] != 0 or data["command"]["name"] != "usage":
+                return None
+            group = next(g for g in data["command"]["data"]["groups"] if g["name"] == "Gemini Models")
+            buckets = []
+            for bucket in group["buckets"]:
+                remaining = bucket["remaining_fraction"]
+                reset = datetime.fromisoformat(bucket["reset_time"].replace("Z", "+00:00"))
+                if (type(remaining) not in (int, float) or not math.isfinite(remaining)
+                        or not 0 <= remaining <= 1 or reset.tzinfo is None):
+                    return None
+                buckets.append({"window": bucket["window"], "remaining_fraction": remaining,
+                                "reset_time": bucket["reset_time"]})
+            if not buckets:
+                return None
+            exhausted = [datetime.fromisoformat(b["reset_time"].replace("Z", "+00:00")).timestamp()
+                         for b in buckets if b["remaining_fraction"] == 0]
+            observed.update(available=True, group=group["name"], buckets=buckets,
+                            exhausted=bool(exhausted), retry_at=max(exhausted) if exhausted else None)
+    except (OSError, ValueError, KeyError, TypeError, StopIteration):
+        return None
+    finally:
+        with workspace.repo.transaction() as db:
+            _, version = workspace.repo.setting(db, "global", "antigravity_usage", {})
+            workspace.repo.save_setting(db, "global", "antigravity_usage", observed, version)
+    return observed
+
+
+def quota_error(usage):
+    if usage and usage.get("exhausted"):
+        retry_at = usage["retry_at"]
+        return {"code": "RATE_LIMITED", "message": "Antigravity review usage is exhausted. "
+                "Reviews resume automatically after the reported reset.",
+                **({"retry_at": retry_at} if retry_at > time.time() else {})}
+
+
 def _command_was_denied(updates, soft_denial):
     last = updates[-1]
     info = last.get("tool_info") or {}
@@ -164,6 +223,8 @@ class AntigravityReview:
         status, exit_code, process_started = "failed", None, False
         value = error = result = None
         denied_tools = 0
+        executable = env = None
+        quota = None
         try:
             if not profile.enabled:
                 fail("EXECUTION_DISABLED", "AI execution is disabled in settings.")
@@ -172,6 +233,12 @@ class AntigravityReview:
             executable, env = connection(self.r)
             if executable is None:
                 fail("EXECUTION_DISABLED", "The Antigravity CLI is not installed for AI reviews.")
+            with self.r.connection() as db:
+                quota, _ = self.r.setting(db, "global", "antigravity_usage", {})
+            if quota.get("exhausted") and quota.get("retry_at", 0) <= time.time():
+                quota = usage_status(self.w, executable, env, cancel)
+            if wait := quota_error(quota):
+                fail(wait["code"], wait["message"])
             directory.mkdir(parents=True, mode=0o700)
             schema_file, request_file = directory / "response.schema.json", directory / "input.jsonl"
             output, diagnostics, specification = (directory / name for name in ("stdout.jsonl", "stderr.txt", "command.json"))
@@ -234,6 +301,11 @@ class AntigravityReview:
             error = KanavaError("SCHEMA_INVALID", "Antigravity returned an invalid review response.").payload()
         except (OSError, subprocess.SubprocessError):
             error = KanavaError("EXECUTION_FAILED", "The Antigravity review process could not run.").payload()
+        if error and executable and error["code"] not in {"EXECUTION_CANCELLED", "EXECUTION_DISABLED"}:
+            if not quota_error(quota):
+                quota = usage_status(self.w, executable, env, cancel)
+            if wait := quota_error(quota):
+                error = wait
         usage = (result or {}).get("usage") or {}
         tokens = reported_usage({**usage, "cached_input_tokens": usage.get("cache_read_tokens"),
                                  "reasoning_output_tokens": usage.get("thinking_tokens")})

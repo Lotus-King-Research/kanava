@@ -595,7 +595,10 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
         from .antigravity_review import uses_antigravity
 
         if uses_antigravity(r):
-            return {"model": "gemini-4-hydrogen", "configured": True, "transport": "antigravity"}
+            with r.connection() as db:
+                usage, _ = r.setting(db, "global", "antigravity_usage", {})
+            return {"model": "gemini-4-hydrogen", "configured": True, "transport": "antigravity",
+                    **({"usage": usage} if usage else {})}
         return GeminiReview(w).settings()
 
     @app.put("/api/settings/ai-review")
