@@ -21,7 +21,7 @@ async function open(page: Page) {
   await page.getByRole('tab', {name: /^Review/}).click();
 }
 
-test('Review and Notes show the same retained decision and bounded evidence without disturbing focus', async ({page}) => {
+test('Review shows the retained decision and bounded evidence without disturbing focus', async ({page}) => {
   let record = structuredClone(retained), reads = 0;
   const evidence = Array.from({length: 21}, (_, index) => index === 0 || index === 20
     ? {reference_id: 'reference-1', kind: 'project_note', record_ref: 'hash-long', part: index === 0 ? 1 : 2, parts: 2, content_fragment: index === 0 ? '{"body":"Bounded ' : 'editorial evidence"}'}
@@ -80,10 +80,10 @@ test('Review and Notes show the same retained decision and bounded evidence with
   expect(await target.evaluate(node => ({text: node.textContent, offset: getSelection()?.anchorOffset}))).toEqual(caret);
   await expect(leadEvidence).toHaveAttribute('open', '');
   await expect(leadEvidence).toContainText('21 of 21 evidence parts loaded');
-  await page.getByRole('tab', {name: /^Notes/}).click();
-  await expect(page.locator('.thread-pane .external-review-card')).toContainText(record.question);
-  await expect(page.locator('.thread-pane .external-review-card')).toContainText(record.decision);
-  await expect(page.locator('.thread-composer')).toBeVisible();
+  // The passage conversation carries the decision once, under its threads, with the new-thread field above.
+  await expect(page.locator('#passage-inspector .conversation .external-review-card')).toContainText(record.question);
+  await expect(page.locator('#passage-inspector .conversation .external-review-card')).toContainText(record.decision);
+  await expect(page.getByRole('textbox', {name: 'Start a new thread', exact: true})).toBeVisible();
 });
 
 test('review record pagination is explicit and complete', async ({page}) => {

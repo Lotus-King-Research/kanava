@@ -78,7 +78,7 @@ test('a delayed policy save cannot replace another panel or edition', async ({pa
   await page.getByRole('button', {name: 'Close guidelines', exact: true}).click();release();
   await expect(page.getByText('Changes applied.', {exact: true})).toBeVisible();await expect(page.locator('.fullscreen-view')).toHaveCount(0);
   await page.getByLabel('Translation edition', {exact: true}).selectOption(other);const row = page.locator('[data-segment="1"]');await row.hover();await row.getByRole('button', {name: 'Annotations', exact: true}).click();
-  await expect(page.getByRole('tab', {name: /^Notes/})).toHaveAttribute('aria-selected', 'true');await expect(page.locator('.policy-pane')).toHaveCount(0);
+  await expect(page.getByRole('tab', {name: /^Review/})).toHaveAttribute('aria-selected', 'true');await expect(page.locator('.policy-pane')).toHaveCount(0);
 });
 
 
@@ -89,7 +89,7 @@ test('a delayed policy load stays out of the panel opened afterwards', async ({p
   // Leave the Glossary view while it is still loading, for a passage's notes.
   await menuCommand(page, 'Glossary');await sent;await page.keyboard.press('Escape');await expect(page.locator('.fullscreen-view')).toHaveCount(0);
   const row = page.locator('[data-segment="1"]');await row.hover();await row.getByRole('button', {name: 'Annotations', exact: true}).click();
-  const delivered = page.waitForResponse(r => r.url().includes('/glossary?edition_id='));release();await delivered;await expect(page.locator('.policy-pane')).toHaveCount(0);await expect(page.getByRole('tab', {name: /^Notes/})).toHaveAttribute('aria-selected', 'true');
+  const delivered = page.waitForResponse(r => r.url().includes('/glossary?edition_id='));release();await delivered;await expect(page.locator('.policy-pane')).toHaveCount(0);await expect(page.getByRole('tab', {name: /^Review/})).toHaveAttribute('aria-selected', 'true');
 });
 
 test('a stale policy save retains the local draft for comparison and recovery', async ({page}) => {

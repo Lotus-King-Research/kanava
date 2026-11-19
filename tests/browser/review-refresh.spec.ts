@@ -20,11 +20,13 @@ test('review completion refreshes suggestions without disturbing mapping control
   await expect(page.getByLabel('Explanation', {exact: true})).toHaveValue('My relationship explanation');
   await expect(page.locator('.token-bank .token').first()).toHaveAttribute('aria-pressed', 'true'); await expect(target).toBeFocused();
   expect(await target.evaluate(node => ({text: node.textContent, offset: getSelection()?.anchorOffset}))).toEqual(before);
-  // The Review tab shows it, and its count follows.
-  await page.getByRole('tab', {name: /^Review/}).click(); await expect(page.locator('.review-result')).toContainText('AI review · changes requested');
-  await expect(page.locator('.suggestion')).toContainText('Written Tibetan'); await expect(page.getByRole('tab', {name: /^Review/})).toContainText(/\d/);
-  await page.locator('.review-findings').scrollIntoViewIfNeeded(); await page.screenshot({path: 'test-results/review-refresh.png'});
-  await page.locator('.suggestion').getByRole('button', {name: 'Accept', exact: true}).click();
+  // The Review tab shows it as a thread from the reviewer, and its count follows.
+  await page.getByRole('tab', {name: /^Review/}).click();
+  const finding = page.locator('#passage-inspector .conv-thread').filter({hasText: 'Review the proposed wording in this retained fixture.'});
+  await expect(finding.locator('.conv-message-head')).toContainText('Reviewer'); await expect(finding.locator('.conv-message-head')).toContainText('asks for a change');
+  await expect(finding.locator('.conv-proposal')).toContainText('Written Tibetan'); await expect(page.getByRole('tab', {name: /^Review/})).toContainText(/\d/);
+  await page.screenshot({path: 'test-results/review-refresh.png'});
+  await finding.getByRole('button', {name: 'Use this wording', exact: true}).click();
   await expect(target).toHaveText('Written Tibetan text.');
   const state = await (await page.request.get(`/api/editions/${eid}/segments/1`)).json();
   expect(state.head.revision).toBe(1); expect(state.ready).toBe(false); expect(state.draft.origin).toBe('accepted_suggestion');
@@ -32,13 +34,13 @@ test('review completion refreshes suggestions without disturbing mapping control
 
 test('a late suggestion response cannot replace text in another edition', async ({page}) => {
   const {eid, other} = await open(page); await review(page, eid); await page.getByRole('tab', {name: /^Review/}).click();
-  await expect(page.locator('.suggestion')).toBeVisible();
+  await expect(page.locator('#passage-inspector .conv-proposal')).toBeVisible();
   let release!: () => void; const held = new Promise<void>(resolve => {release = resolve;});
   let received!: () => void; const sent = new Promise<void>(resolve => {received = resolve;});
   await page.route('**/proposals/decide', async route => {const response = await route.fetch(); received(); await held; await route.fulfill({response});});
-  await page.locator('.suggestion').getByRole('button', {name: 'Accept', exact: true}).click(); await sent;
+  await page.locator('#passage-inspector .conv-proposal').getByRole('button', {name: 'Use this wording', exact: true}).click(); await sent;
   await page.getByLabel('Translation edition', {exact: true}).selectOption(other);
-  await expect(page.locator('.suggestion')).toHaveCount(0);
+  await expect(page.locator('#passage-inspector .conv-proposal')).toHaveCount(0);
   const target = page.getByRole('textbox', {name: 'Translation passage 1', exact: true}); await target.fill('Independent edition text.');
   await expect(page.locator('[data-segment="1"] .save-status')).toHaveAttribute('data-activity','saved'); release();
   await menuCommand(page, 'Processing history'); await expect(page.getByRole('dialog', {name: 'Processing'})).toBeVisible();
@@ -47,11 +49,11 @@ test('a late suggestion response cannot replace text in another edition', async 
   expect(origin.draft.text).toBe('Written Tibetan text.');
 });
 
-test('Fix with AI queues one correction for the displayed accepted review', async ({page}) => {
+test('asking the translator to revise queues one correction for the displayed accepted review', async ({page}) => {
   const {eid} = await open(page);
   await review(page, eid);
   await page.getByRole('tab', {name: /^Review/}).click();
-  const fix = page.getByRole('button', {name: 'Fix with AI', exact: true});
+  const fix = page.locator('#passage-inspector .inspector-footer').getByRole('button', {name: 'Ask the translator to revise', exact: true});
   await fix.focus();
   // An undo in another client returns to the same accepted text but advances the draft sequence.
   const path = `/api/editions/${eid}/segments/1`, before = await (await page.request.get(path)).json();
@@ -65,8 +67,8 @@ test('Fix with AI queues one correction for the displayed accepted review', asyn
   const queued = page.waitForRequest(request => request.url().endsWith(path + '/fix') && request.method() === 'POST');
   await fix.press('Enter');
   expect((await queued).postDataJSON().expected_draft_sequence).toBe((await save.json()).sequence);
-  await expect(page.getByText('Correction queued', {exact: true})).toBeVisible();
-  await expect(page.getByRole('button', {name: 'Fix with AI', exact: true})).toHaveCount(0);
+  await expect(page.locator('#passage-inspector .inspector-standing')).toHaveText('The translator is revising');
+  await expect(page.getByRole('button', {name: 'Ask the translator to revise', exact: true})).toHaveCount(0);
   const state = await (await page.request.get(`/api/editions/${eid}/segments/1`)).json();
   expect(state.fix.state).toBe('queued');
   expect(state.ready).toBe(false);

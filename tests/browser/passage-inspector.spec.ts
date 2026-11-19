@@ -44,13 +44,15 @@ test('the inspector shows only the selected passage: header, tabs with counts, a
   await expect(title(page)).toHaveText('Passage 09'); await expect(inspector(page).locator('.inspector-context')).toHaveText('Primordial wisdom is present.');
   await expect(tab(page, 'Review')).toHaveAttribute('aria-selected', 'true'); await expect(tab(page, 'Review')).toHaveText('Review1');
   await expect(tab(page, 'Words')).toHaveText('Words'); await expect(tab(page, 'History')).toHaveText('History1');
-  await expect(inspector(page).locator('.inspector-footer')).toContainText('Mark Ready · acknowledge 1 finding');
+  // The foot says where the passage stands and what Ready acknowledges.
+  await expect(inspector(page).locator('.inspector-standing')).toHaveText('Waiting for you');
+  await expect(inspector(page).locator('.inspector-sentence')).toHaveText('One thread is yours to settle. Ready acknowledges it.');
   // The footer shows Ready's chord as the platform writes it, from the command registry.
   await expect(inspector(page).locator('.inspector-footer .shortcut')).toHaveText(/^(⌘⌥↵|Ctrl\+Alt\+↵)$/);
   // The arrows move the inspector, and the active passage, to the next passage.
   await inspector(page).getByRole('button', {name: 'Next passage', exact: true}).click();
   await expect(title(page)).toHaveText('Passage 10'); await expect(row(page, 10)).toHaveClass(/active/); await expect(tab(page, 'Review')).toHaveText('Review');
-  await expect(inspector(page).locator('.inspector-footer')).toContainText(/^Mark Ready/);
+  await expect(inspector(page).getByRole('button', {name: 'Mark Ready', exact: true})).toBeVisible();
   await inspector(page).getByRole('button', {name: 'Previous passage', exact: true}).click(); await expect(title(page)).toHaveText('Passage 09');
   // Tabs are one tab stop; the arrow keys move between them.
   await tab(page, 'Review').focus(); await page.keyboard.press('ArrowRight');
@@ -58,14 +60,14 @@ test('the inspector shows only the selected passage: header, tabs with counts, a
   await expect(inspector(page).locator('[role=tabpanel]')).toHaveAttribute('aria-labelledby', 'inspector-tab-words');
   // Never a second side surface: every passage tool opens a tab of the same inspector.
   await tool(page, 9, 'Versions'); await expect(tab(page, 'History')).toHaveAttribute('aria-selected', 'true');
-  await tool(page, 9, 'Annotations'); await expect(tab(page, 'Notes')).toHaveAttribute('aria-selected', 'true');
+  await tool(page, 9, 'Annotations'); await expect(tab(page, 'Review')).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('.inspector-shell')).toHaveCount(1); await expect(page.locator('.versions-shell, .versions-panel')).toHaveCount(0);
   await expect(row(page, 9).getByRole('button', {name: 'Versions', exact: true})).toHaveAttribute('aria-pressed', 'false');
 });
 
 test('Ready in the footer acknowledges the findings its label names', async ({page}) => {
   await open(page); await jump(page, 9); await row(page, 9).locator('.passage-mark[data-mark=finding]').click();
-  await inspector(page).getByRole('button', {name: 'Mark Ready · acknowledge 1 finding', exact: true}).click();
+  await inspector(page).getByRole('button', {name: 'Mark Ready', exact: true}).click();
   await expect(page.getByRole('dialog', {name: 'Review remaining findings'})).toHaveCount(0);
   await expect(row(page, 9)).toHaveAttribute('data-ready', 'true'); await expect(inspector(page).locator('.inspector-footer')).toContainText('Reopen review');
   await inspector(page).getByRole('button', {name: 'Reopen review', exact: true}).click(); await expect(row(page, 9)).toHaveAttribute('data-ready', 'false');
@@ -113,12 +115,12 @@ const homes: [string, (page: Page) => Promise<void>, (page: Page) => Promise<voi
     async page => {await expect(tab(page, 'Words')).toHaveAttribute('aria-selected', 'true'); await expect(page.locator('.words-alignment')).toHaveAttribute('open', ''); await expect(page.locator('.relationship')).toHaveCount(1);}],
   ['Ctrl/⌘ + Alt + M opens Words at the alignment', async page => {await row(page, 4).getByRole('textbox').click(); await page.keyboard.press('ControlOrMeta+Alt+m');},
     async page => {await expect(page.locator('.words-alignment')).toHaveAttribute('open', ''); await expect(page.locator('.token-bank')).toHaveCount(2);}],
-  ['the Annotations tool opens Notes', page => tool(page, 4, 'Annotations'),
-    async page => {await expect(tab(page, 'Notes')).toHaveAttribute('aria-selected', 'true'); await expect(inspector(page).locator('.thread-context')).toHaveText('Passage 04');}],
+  ['the Annotations tool opens the conversation', page => tool(page, 4, 'Annotations'),
+    async page => {await expect(tab(page, 'Review')).toHaveAttribute('aria-selected', 'true'); await expect(title(page)).toHaveText('Passage 04'); await expect(inspector(page).locator('.conversation')).toBeVisible();}],
   ['the Versions tool opens History', page => tool(page, 4, 'Versions'),
     async page => {await expect(tab(page, 'History')).toHaveAttribute('aria-selected', 'true'); await expect(page.getByRole('region', {name: 'Translation versions'}).locator('.version-entry')).toHaveCount(1); await expect(page.locator('.translation-history')).toContainText('Revision 1');}],
   ['the findings mark opens Review', async page => {await jump(page, 9); await row(page, 9).locator('.passage-mark[data-mark=finding]').click();},
-    async page => {await expect(tab(page, 'Review')).toHaveAttribute('aria-selected', 'true'); await expect(page.locator('.translation-uncertainty')).toContainText('gnosis');}],
+    async page => {await expect(tab(page, 'Review')).toHaveAttribute('aria-selected', 'true'); await expect(inspector(page).locator('.conversation')).toContainText('gnosis');}],
   ['Edit phonetics opens its editor in Words', async page => {await tool(page, 4, 'Alignment'); await page.getByRole('button', {name: 'Edit phonetics', exact: true}).click();},
     async page => {await expect(page.locator('.words-phonetics .phonetic-workbench')).toContainText(/phonetics/i); await expect(tab(page, 'Words')).toHaveAttribute('aria-selected', 'true');}],
 ];
@@ -131,7 +133,7 @@ for (const width of [1280, 1440, 1920]) test(`opening, closing and switching the
   await open(page, width); await jump(page, 6); await settle(page);
   const closed = await lines(page), block = await page.locator('.reading-canvas').evaluate(node => node.getBoundingClientRect().width);
   await tool(page, 6, 'Alignment'); await settle(page); same(closed, await lines(page), 'Words');
-  for (const name of ['Review', 'Notes', 'History']) { await tab(page, name).click(); await settle(page); same(closed, await lines(page), name); }
+  for (const name of ['Review', 'History']) { await tab(page, name).click(); await settle(page); same(closed, await lines(page), name); }
   expect(await page.locator('.reading-canvas').evaluate(node => node.getBoundingClientRect().width)).toBe(block);
   await page.keyboard.press('Escape'); await settle(page); same(closed, await lines(page), 'closed again');
   const mode = await page.locator('.workbench-body').getAttribute('data-pane'); expect(mode).toBe(width === 1920 ? 'beside' : 'over');
@@ -172,7 +174,7 @@ test('the inspector’s motion animates only transform and opacity', async ({pag
 
 test('the Review tab shows findings on open, without scrolling', async ({page}) => {
   await open(page, 1440, 900); await jump(page, 9); await row(page, 9).locator('.passage-mark[data-mark=finding]').click();
-  const finding = inspector(page).locator('.translation-uncertainty .finding'); await expect(finding).toContainText('gnosis');
+  const finding = inspector(page).locator('.conv-thread').filter({hasText: 'gnosis'}).locator('.conv-body').first(); await expect(finding).toContainText('gnosis');
   const body = (await inspector(page).locator('.inspector-body').boundingBox())!, box = (await finding.boundingBox())!;
   expect(box.y).toBeGreaterThanOrEqual(body.y); expect(box.y + box.height).toBeLessThanOrEqual(body.y + body.height);
   expect(await inspector(page).locator('.inspector-body').evaluate(node => node.scrollTop)).toBe(0);
@@ -280,10 +282,10 @@ test('the inspector and the full-screen views are built from the pane kit', asyn
   await open(page); await tool(page, 4, 'Versions'); await settle(page);
   for (const part of ['.pane-header .pane-title', '.pane-header .pane-context', '.pane-header .pane-actions', '.pane-body', '.pane-footer']) await expect(inspector(page).locator(part)).toBeVisible();
   await expect(inspector(page).locator('.pane-header')).toHaveCSS('height', '48px');
-  for (const name of ['Review', 'Words', 'Notes', 'History']) {
+  for (const name of ['Review', 'Words', 'History']) {
     await tab(page, name).click(); await expect(inspector(page).locator('.inspector-body > *').first()).toBeVisible();
-    await expect(inspector(page).locator('.inspector-body .pane-section-label, .inspector-body .thread-context').first()).toBeVisible();
-    if (name !== 'Notes') await expect(inspector(page).locator('.inspector-body .pane-section-label').first()).toHaveCSS('text-transform', 'uppercase');
+    await expect(inspector(page).locator('.inspector-body .pane-section-label').first()).toBeVisible();
+    await expect(inspector(page).locator('.inspector-body .pane-section-label').first()).toHaveCSS('text-transform', 'uppercase');
   }
   for (const [name, view] of [['Glossary', 'glossary'], ['Guidelines', 'guidelines']]) {
     await menuCommand(page, name); const full = page.locator(`.fullscreen-view[data-view=${view}]`);
