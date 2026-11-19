@@ -1,6 +1,7 @@
 import {api, button, details, clientId, el, field, input, notify, operation, report, select} from './client';
 import {when} from './dates';
 import type {DictionaryEntry, DictionaryOverview} from './types';
+import {mountDictionaryAccess} from './dictionary_access';
 
 const bytes = (value: number) => value >= 1024 * 1024 ? `${(value / 1024 / 1024).toFixed(1)} MiB` : `${Math.round(value / 1024)} KiB`;
 
@@ -47,6 +48,7 @@ export class DictionaryPane {
     const sourceSummary = el('h3', 'pane-section-label dictionary-sources-summary'); const resourceBody = el('div'); const taskDetails = el('details', 'resource-tasks'); const taskSummary = el('summary'); const tasks = el('section'); taskDetails.append(taskSummary, tasks);
     resourceArea.append(sourceSummary, resourceBody);
     container.append(el('p', 'muted', 'The Words tab searches installed Padma sources.'), resourceArea, taskDetails);
+    await mountDictionaryAccess(container);
     const savePreferences = () => {
       saves = saves.catch(() => {}).then(async () => {
         const result = await api<{version: number}>('/settings/global/dictionary_preferences', 'PUT', {expected_version: preferenceVersion,

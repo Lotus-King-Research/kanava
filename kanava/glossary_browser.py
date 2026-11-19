@@ -105,7 +105,14 @@ def search(services, project_id, edition_id, query='', collection='all', offset=
                 total += 1
         catalog = services.dictionaries.catalog(db)
         normalized = (check_if_wylie(query) or query).casefold() if query else ''
+        from .dictionary_access import allowed, constrain
+        from .storage import AUDIT_ACTOR
+        permitted = allowed(r, db, project_id) if AUDIT_ACTOR.get() == 'agent' else None
+        if permitted is not None and collection.startswith('padma:'):
+            constrain(r, db, project_id, [collection.removeprefix('padma:')])
         for source in catalog.entries if catalog else []:
+            if permitted is not None and source.label not in permitted:
+                continue
             if collection not in ('all', 'padma:' + source.label):
                 continue
             binding, _ = services.dictionaries.binding(db, catalog.catalog_id, source.label)

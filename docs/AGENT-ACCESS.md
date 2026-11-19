@@ -32,6 +32,24 @@ kanava agent --profile padma review-runs PROJECT_ID
 
 Use the existing native workflow commands and their exact revision and operation-ID guards for changes. `api-get` only reads relative `/api/` paths through the same authenticated transport. Account authorization never supplies permission to grant human Ready or counts as an independent semantic review.
 
+## Reference dictionary permissions
+
+**Organization glossary** means the governing terminology supplied in the effective policy. **Reference dictionaries** are the separately installed author dictionaries. Human lookup preferences remain independent of agent permissions.
+
+In Dictionaries, set the Organization Reference dictionary allowlist. New translation setup selects a subset for the project; Projects and editions can change that selection later. Both lists default to empty. Agent access is their intersection, so an organization revocation takes effect without rewriting project selections. These selections are user-controlled; agent credentials cannot change them.
+
+The same operations are available through the native API: `PUT /api/settings/global/reference_dictionaries` and `PUT /api/settings/PROJECT_ID/reference_dictionaries`, with `{"expected_version": 0, "data": {"sources": ["lotus_king"]}}`. Project creation accepts `reference_dictionaries: ["lotus_king"]`. Version conflicts use the existing settings guard. `GET /api/dictionaries/access?project_id=PROJECT_ID` reports configured and effective selections.
+
+Agent lookups require the exact project scope:
+
+```sh
+kanava agent api-get '/api/dictionaries/lookup?project_id=PROJECT_ID&q=chos&mode=exact&limit=20'
+```
+
+Research uses only permitted sources, regardless of human lookup preferences. Source filters cannot widen permissions; the glossary search endpoint applies the same restriction for agents. Dictionaries remain indexed locally; neither selection nor policy sends complete dictionary files. Queued research containing newly disallowed entries must be started again. Each model execution receives current permissions, including retries; retained execution prompts preserve what was delivered. Permission changes also invalidate affected policy/review evidence through the existing workflow.
+
+When no Reference dictionaries are allowed, the policy states: “Use the Organization glossary and your own language knowledge. Do not consult any other dictionary or glossary.” This governs external consultation; it does not remove the model's learned language knowledge.
+
 ### Project pipeline
 
 Read the project's switches with `kanava agent pipeline PROJECT_ID`. Set one with

@@ -632,6 +632,9 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     @app.put("/api/settings/{scope}/{key}")
     def save_setting(scope: str, key: str, body: SettingSave):
         data = body.data
+        if key == 'reference_dictionaries':
+            from .dictionary_access import save
+            return save(services, scope, body)
         if key not in {"appearance", "execution", "shared_policies", "phonetic_exceptions", "view", "dictionary_preferences"}:
             fail("SCHEMA_INVALID", "This internal setting is only writable through its validated domain operation.")
         if key == "execution":
@@ -743,10 +746,15 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     def dictionary_overview():
         return {**services.dictionaries.overview(), 'tasks': services.resource_worker.list(), 'worker_error': services.resource_worker.error}
 
+    @app.get('/api/dictionaries/access')
+    def dictionary_access(project_id: str | None = None):
+        from .dictionary_access import overview
+        return overview(services, project_id)
+
     @app.get('/api/dictionaries/lookup')
-    def dictionary_lookup(q: str, mode: str = 'exact', sources: str | None = None, catalog_id: str | None = None, limit: int = 50, offset: int = 0):
+    def dictionary_lookup(q: str, mode: str = 'exact', sources: str | None = None, catalog_id: str | None = None, limit: int = 50, offset: int = 0, project_id: str | None = None):
         return services.dictionaries.search(q, mode=mode, sources=sources.split(',') if sources else [] if sources == '' else None,
-                                           catalog_id=catalog_id, limit=limit, offset=offset)
+                                           catalog_id=catalog_id, limit=limit, offset=offset, project_id=project_id)
 
     @app.post('/api/dictionaries/install')
     def dictionary_install(body: DictionaryInstall, x_operation_id: str = Header()):

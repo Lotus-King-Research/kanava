@@ -185,6 +185,7 @@ class FinalEdits:
         return {'schema_version': 1, 'edition_id': eid, 'text_version_id': version_id,
                 'manifest_ref': manifest_ref, 'policy_ref': policy_ref, 'cycle': project.final_edit_cycle,
                 'title': project.title, 'author': project.author, 'passages': passages,
+                'reference_dictionaries': policy.get('reference_dictionaries'),
                 'settled_notes': list(notes_by_id.values()), 'external_review_refs': external_refs}
 
     def enqueue_ready(self, db):

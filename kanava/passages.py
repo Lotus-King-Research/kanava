@@ -39,6 +39,7 @@ def policy_delta(before, after):
     """Compile the same applicable-policy difference as Policies.fingerprint."""
     def common(value):
         return {'baseline': value['baseline'], 'language': value['target_language'],
+                'reference_dictionaries': value.get('reference_dictionaries'),
                 'guidelines': [{'precedence': g['precedence'], 'sections': g['sections']} for g in value['guidelines']]}
     if json_bytes(common(before)) != json_bytes(common(after)):
         return True, ()

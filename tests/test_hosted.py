@@ -28,6 +28,38 @@ def login(client, name='first'):
     return client.cookies.get(COOKIE)
 
 
+def test_agent_dictionary_permissions_cannot_be_bypassed_by_a_browser_client_label(hosted):
+    _, client, _, _ = hosted
+    login(client)
+    user = {'Origin': ORIGIN, 'X-Kanava-Client': 'browser'}
+    selection = {'expected_version': 0, 'data': {'sources': ['lotus_king']}}
+    assert client.put('/api/settings/global/reference_dictionaries', headers=user, json=selection).status_code == 200
+    token = client.post('/auth/tokens', headers={'Origin': ORIGIN}).json()['token']
+    agent = {'Authorization': 'Bearer ' + token, 'X-Kanava-Client': 'browser'}
+    changed = {'expected_version': 1, 'data': {'sources': []}}
+    denied = client.put('/api/settings/global/reference_dictionaries', headers=agent, json=changed)
+    assert denied.status_code == 403 and denied.json()['code'] == 'DICTIONARY_FORBIDDEN'
+    lookup = client.get('/api/dictionaries/lookup?q=chos', headers=agent)
+    assert lookup.status_code == 403 and lookup.json()['code'] == 'DICTIONARY_SCOPE_REQUIRED'
+    setup = {'text': 'ཆོས་', 'auto_process': False, 'reference_dictionaries': ['lotus_king']}
+    # Project creation must not provide a second way for an agent to grant itself access.
+    denied = client.post('/api/projects', headers={**agent, 'X-Operation-Id': 'agent-setup'}, json=setup)
+    assert denied.status_code == 403 and denied.json()['code'] == 'DICTIONARY_FORBIDDEN'
+    assert client.get('/api/projects').json() == []
+    created = client.post('/api/projects', headers={**user, 'X-Operation-Id': 'human-setup'}, json=setup)
+    assert created.status_code == 200
+    project_id = created.json()['project']['project_id']
+    access = client.get('/api/dictionaries/access', headers=agent, params={'project_id': project_id}).json()
+    assert access['allowed_sources'] == ['lotus_king']
+    # Existing native agent workflows can still create projects with no Reference dictionaries.
+    created = client.post('/api/projects', headers={**agent, 'X-Operation-Id': 'empty-agent-setup'},
+                          json={**setup, 'reference_dictionaries': []})
+    assert created.status_code == 200
+    access = client.get('/api/dictionaries/access', headers=agent,
+                        params={'project_id': created.json()['project']['project_id']}).json()
+    assert access['allowed_sources'] == []
+
+
 def test_authentication_all_data_and_downloads_isolation_and_restart(hosted):
     app, client, first, second = hosted
     for path in ['/api/projects', '/api/artifacts/abc', '/api/backups', '/api/account/recovery']:

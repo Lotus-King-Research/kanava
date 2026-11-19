@@ -1,0 +1,24 @@
+{
+  "date": "2026-11-19",
+  "kind": "isolated real-resource native HTTP and installed adapter verification",
+  "catalog_revision": "10d87f02e108aa5e527d71463faa4e0a3963f40a",
+  "resources": [
+    {
+      "label": "erik_pema_kunsang",
+      "rows": 60581,
+      "sha256": "0742654e2bc5c40323729cc82690a5566266d676c9e2e39fc763e0915ac199d3"
+    },
+    {
+      "label": "lotus_king",
+      "rows": 3959,
+      "sha256": "90e094c46d84d0cbbd8e996da82f35a3e89e608f490b88b82f4380eb1d35ee46"
+    }
+  ],
+  "allowed_query_matches": 1,
+  "forbidden_source_rejected": true,
+  "unscoped_agent_rejected": true,
+  "organization_revocation_applied": true,
+  "empty_policy_exact_match": true,
+  "production_modified": false,
+  "model_execution": false
+}

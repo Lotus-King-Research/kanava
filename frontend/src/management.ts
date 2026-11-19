@@ -1,5 +1,6 @@
 import {api, button, clientId, dialog, el, field, input, notify, operation, select} from './client';
 import {autosave} from './autosave';
+import {mountDictionaryAccess} from './dictionary_access';
 import {autoFixControls, processingControls} from './processing_controls';
 import type {Edition, Project, ProjectDetail} from './types';
 /** An edition's purpose, as the translator says it. */
@@ -39,6 +40,7 @@ export class ManagementDialog {
             confirmation.close(); modal.close(); await this.host.refresh(project.archived ? project.project_id : undefined);
           }, 'primary'));
         }, 'quiet')); list.append(card);
+      await mountDictionaryAccess(card, project.project_id);
     }
     if (!this.project) return;
     const project = this.project;

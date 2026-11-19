@@ -148,6 +148,8 @@ def test_native_review_projects_batch_with_exact_bindings_and_custom_policy(libr
         prompt = json.loads(prompt)
         context = prompt['context']
         calls.append(context)
+        from kanava.dictionary_access import NO_DICTIONARIES
+        assert context['reference_dictionary_access']['instructions'] == NO_DICTIONARIES
         assert context['surrounding_tibetan'] == []
         assert [(i['passage'], i['source'], i['target']) for i in context['items']] == [
             (1, 'བོད་ ཡིག།', 'Tibetan text.'), (2, 'ཆོས།', 'The Dharma.')]
