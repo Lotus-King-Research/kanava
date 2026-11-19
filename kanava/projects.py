@@ -142,6 +142,10 @@ class Projects:
             version, import_record = self._source(db, imported, None, "Initial source import",
                                                   preserve_source_lines=request.preserve_source_lines)
             project_id, source_id = identity("project_"), identity("source_edition_")
+            from .dictionary_access import KEY, validate
+            validate(self.r, db, request.reference_dictionaries, project=True)
+            if request.reference_dictionaries:
+                self.r.save_setting(db, project_id, KEY, {'sources': request.reference_dictionaries}, 0)
             source = SourceEdition(source_edition_id=source_id, project_id=project_id, name="Original source",
                                    parent_source_edition_id=None, base_text_version_id=version.text_version_id,
                                    active_text_version_id=version.text_version_id, is_original=True, created_at=now())

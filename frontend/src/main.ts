@@ -46,6 +46,7 @@ import {GlossaryPane} from './glossary_pane';
 import {installTooltips} from './tooltips';
 import {GlossaryTable} from './glossary_table';
 import {DictionaryPane} from './dictionaries';
+import {dictionaryChoices, type DictionaryAccess} from './dictionary_access';
 import {BackupPane} from './backups';
 import {Publications} from './publications';
 import {layouts, TextViewport, type Item, type ReadingPosition, type ViewUnit} from './viewport';
@@ -678,7 +679,9 @@ class Workbench {
   private recent(): string[] {try {const value = JSON.parse(recoveryStorage.getItem(this.recentKey) ?? '[]'); return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];} catch {return [];}}
   private rememberText(id: string) {try {recoveryStorage.setItem(this.recentKey, JSON.stringify([id, ...this.recent().filter(item => item !== id)].slice(0, 8)));} catch { /* The Library falls back to the text edited last. */ }}
   private libraryHost(open: (id: string, reopen?: boolean) => Promise<void>) {return {open: async (id: string, reopen = false) => {if (!this.projects.some(project => project.project_id === id)) await this.reloadLibrary(); await open(id, reopen);}, focusOpened: () => this.appbar.querySelector<HTMLElement>('.bar-title')?.focus({preventScroll: true}), create: () => this.commands.run('new'), recent: () => this.recent()};}
-  private importDialog() {
+  private async importDialog() {
+    const dictionaryAccess = await api<DictionaryAccess>('/dictionaries/access');
+    const dictionaries = dictionaryChoices(dictionaryAccess);
     const modal = dialog('New translation', true); const title = input('', 'Text title'); const author = input('', 'Author'); const mode = select([{label: 'Paste Tibetan text', value: 'paste'}, {label: 'Lotsawa House URL', value: 'url'}], 'paste');
     const text = el('div', 'source-import tibetan editable'); text.contentEditable = 'true'; text.role = 'textbox'; text.ariaMultiLine = 'true'; text.dataset.placeholder = 'Paste the Tibetan source here…'; text.setAttribute('aria-label', 'Tibetan source');
     text.addEventListener('paste', e => { e.preventDefault(); insertPlainText(text, e.clipboardData?.getData('text/plain') ?? ''); });
@@ -699,6 +702,7 @@ class Workbench {
           target_language: 'en', include_word_translation: includeWord.checked, processing: processing.value(),
           auto_translate: pipeline.auto_translate, auto_review: pipeline.auto_review, final_edit: pipeline.final_edit,
           auto_fix: {enabled: pipeline.auto_fix, rounds: Number(rounds.value)},
+          reference_dictionaries: dictionaries.value(),
         });
         modal.close(); await this.reloadLibrary(); await this.openProject(result.project.project_id);
       } finally {submit.disabled = false;}
@@ -710,7 +714,7 @@ class Workbench {
         pipeline[stage] = enabled;
         limit.hidden = !pipeline.auto_fix;
         return enabled;
-      }), limit, submit);
+      }), limit, dictionaries.root, submit);
   }
   private async openProject(id: string, link?: ProjectLink, recoverSurface = false) {
     await this.closeGlossaryTable(false);

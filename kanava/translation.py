@@ -36,6 +36,7 @@ When a sentence spans several verse lines, plan it across those lines, then retu
 Use capitalization and punctuation appropriate to its place in the sentence. Do not repeat a subject or object supplied by
 an adjoining line just to make the target line stand alone. Keep each line's meaning with its own source passage.
 Follow the retained glossary and guidelines; report conflicts when applying them would distort the source.
+Follow the reference_dictionaries permissions in each policy. Organization glossary names the governing terminology; Reference dictionaries are separate author dictionaries.
 Each edition's context.policies entry references its complete applicable rules in context.policy_documents.
 Each glossary row uses the named columns together with common_fields; all glossary entries are supplied.
 Apply grammatical forms, contextual exceptions and entry status. Where the guidelines govern lexical families or compounds,

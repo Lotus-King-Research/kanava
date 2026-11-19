@@ -26,6 +26,7 @@ from .review_contracts import (
 from .storage import AUDIT_ACTOR, identity, now
 
 REVIEW_INSTRUCTIONS = """Review the fixed source before revealing current English and prior conclusions.
+Follow the Reference dictionary permissions in the governing policy. Organization glossary means its authoritative terminology; Reference dictionaries are separate author dictionaries. Use the project-scoped dictionary lookup API only for permitted sources.
 Retain your initial source analysis and truthfully disclose prior exposure. Then inspect all supplied material.
 For every scoped segment, including clear passages, titles, closing material and source-limited objects, retain:
 Question: the proposition or precise source/interpretive question, including material uncertainties.

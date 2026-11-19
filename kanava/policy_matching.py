@@ -60,6 +60,7 @@ class PolicyMatcher:
                 self.suffix_output[child] = fallback if self.outputs[fallback] else self.suffix_output[fallback]
         self.semantic_entries = [semantic_entry(entry) for entry in self.entries]
         self.static = {'baseline': deepcopy(snapshot['baseline']), 'language': snapshot['target_language'],
+                       'reference_dictionaries': deepcopy(snapshot.get('reference_dictionaries')),
                        'guidelines': [{'precedence': item['precedence'], 'sections': deepcopy(item['sections'])}
                                       for item in snapshot['guidelines']]}
         self.fingerprints = OrderedDict()

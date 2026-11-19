@@ -276,6 +276,10 @@ def test_lookup_reference_snapshot_survives_resource_switch(fixture):
     s, catalog, _, _ = fixture
     s.dictionaries.install(catalog.catalog_id, "first", 0)
     project = s.projects.create(ProjectCreate(title="Dictionary context", text="ཆོས་"), "project")
+    from kanava.contracts import SettingSave
+    from kanava.dictionary_access import save
+    for scope in ('global', project['project']['project_id']):
+        save(s, scope, SettingSave(expected_version=0, data={'sources': ['first']}))
     version = project["source_edition"]["active_text_version_id"]
     with s.workspace.repo.transaction() as db:
         ref = s.workspace.repo.artifact(db, {"actor": "fixture"})

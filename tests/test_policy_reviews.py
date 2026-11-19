@@ -16,6 +16,26 @@ def jobs(s):
         return [dict(row) for row in db.execute("SELECT * FROM jobs WHERE kind='review' ORDER BY rowid")]
 
 
+def test_dictionary_permission_changes_queue_current_review_and_preserve_accepted_text(library):
+    from kanava.contracts import SettingSave
+    from kanava.dictionary_access import NO_DICTIONARIES, save
+
+    s, project, eid, pair = library
+    s.editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'ready-before-permissions')
+    save(s, 'global', SettingSave(expected_version=0, data={'sources': ['lotus_king']}))
+    assert not jobs(s)  # An organization option alone grants nothing to this project.
+    save(s, project['project']['project_id'], SettingSave(expected_version=0, data={'sources': ['lotus_king']}))
+    assert jobs(s)[-1]['state'] == 'queued'
+    assert not s.editor.state(eid, 1)['ready']
+    save(s, 'global', SettingSave(expected_version=1, data={'sources': []}))
+    queued = [job for job in jobs(s) if job['state'] == 'queued']
+    assert len(queued) == 1
+    with s.workspace.repo.connection() as db:
+        policy = s.workspace.repo.document(db, json.loads(queued[0]['payload'])['policy_snapshot_ref'])
+        assert policy['reference_dictionaries']['instructions'] == NO_DICTIONARIES
+    assert s.editor.state(eid, 1)['head']['target_text'] == pair['target_text']
+
+
 def policy(s, project, revision=0, style="Use concise English.", entries=None):
     return s.policies.save(
         "instructions",

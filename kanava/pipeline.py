@@ -865,6 +865,10 @@ class Pipeline:
                 model_context = self.s.realignment.model_context(model_context)
                 model_instructions += '\n' + self.s.realignment.TOKEN_TABLE_NOTE
             prompt = {'instructions': model_instructions, 'request': request, 'context': model_context}
+            from .dictionary_access import execution_policy
+            with self.r.connection() as db:
+                prompt['reference_dictionary_access'] = execution_policy(self.r, db, run.project_id, context)
+            prompt['instructions'] += '\nFollow reference_dictionary_access for this execution; it supersedes retained dictionary permissions.'
             if repair:
                 prompt['previous_attempt_diagnostics'] = repair
             with self.r.transaction() as db:

@@ -239,7 +239,9 @@ class Policies:
                 conflicts.append({"headword": key[0], "context": key[1], "entry_ids": [e["entry_id"] for e in items],
                                   "message": "Equal-precedence mandatory renderings disagree."})
             entries.extend(items)
+        from .dictionary_access import policy as dictionary_policy
         return {"schema_version": 1, "translation_edition_id": edition.translation_edition_id,
+                "reference_dictionaries": dictionary_policy(self.r, db, edition.project_id),
                 "target_language": edition.target_language, "baseline": BASELINE, "collections": collections,
                 "entries": entries, "guidelines": guides, "conflicts": conflicts}
 
@@ -274,7 +276,8 @@ class Policies:
                    for e in self.applicable(snapshot, source)]
         sections = [{"precedence": g["precedence"], "sections": g["sections"]} for g in snapshot["guidelines"]]
         return digest(json_bytes({"baseline": snapshot["baseline"], "language": snapshot["target_language"],
-                                  "entries": sorted(entries, key=lambda e: json_bytes(e)), "guidelines": sections}))
+                                  "entries": sorted(entries, key=lambda e: json_bytes(e)), "guidelines": sections,
+                                  "reference_dictionaries": snapshot.get('reference_dictionaries')}))
 
     def status(self, db, edition: TranslationEdition, source: str, policy_ref: str) -> dict:
         retained = self.r.document(db, policy_ref)

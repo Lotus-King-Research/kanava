@@ -724,7 +724,11 @@ class Dictionaries:
         finally:
             raw_path.unlink(missing_ok=True)
 
-    def search_in(self, db, query, *, sources=None, mode="exact", catalog_id=None, limit=50, offset=0):
+    def search_in(self, db, query, *, sources=None, mode="exact", catalog_id=None, limit=50, offset=0, project_id=None):
+        from .dictionary_access import constrain
+        from .storage import AUDIT_ACTOR
+        if project_id is not None or AUDIT_ACTOR.get() == 'agent':
+            sources = constrain(self.r, db, project_id, sources)
         if mode not in {"exact", "partial", "description"} or not query.strip() or len(query) > 1000:
             fail(
                 "SCHEMA_INVALID",

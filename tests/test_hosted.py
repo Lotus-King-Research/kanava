@@ -28,6 +28,21 @@ def login(client, name='first'):
     return client.cookies.get(COOKIE)
 
 
+def test_agent_dictionary_permissions_cannot_be_bypassed_by_a_browser_client_label(hosted):
+    _, client, _, _ = hosted
+    login(client)
+    user = {'Origin': ORIGIN, 'X-Kanava-Client': 'browser'}
+    selection = {'expected_version': 0, 'data': {'sources': ['lotus_king']}}
+    assert client.put('/api/settings/global/reference_dictionaries', headers=user, json=selection).status_code == 200
+    token = client.post('/auth/tokens', headers={'Origin': ORIGIN}).json()['token']
+    agent = {'Authorization': 'Bearer ' + token, 'X-Kanava-Client': 'browser'}
+    changed = {'expected_version': 1, 'data': {'sources': []}}
+    denied = client.put('/api/settings/global/reference_dictionaries', headers=agent, json=changed)
+    assert denied.status_code == 403 and denied.json()['code'] == 'DICTIONARY_FORBIDDEN'
+    lookup = client.get('/api/dictionaries/lookup?q=chos', headers=agent)
+    assert lookup.status_code == 403 and lookup.json()['code'] == 'DICTIONARY_SCOPE_REQUIRED'
+
+
 def test_authentication_all_data_and_downloads_isolation_and_restart(hosted):
     app, client, first, second = hosted
     for path in ['/api/projects', '/api/artifacts/abc', '/api/backups', '/api/account/recovery']:

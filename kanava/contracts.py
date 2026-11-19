@@ -569,6 +569,7 @@ class PassageFixInput(Model):
 
 
 class ProjectCreate(Model):
+    reference_dictionaries: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     auto_fix: AutoFixSettings | None = Field(default=None, exclude_if=lambda value: value is None)
     auto_translate: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     auto_review: bool = Field(default=True, exclude_if=lambda value: value is True)
@@ -1068,6 +1069,10 @@ class DictionaryTask(ArtifactModel):
 class DictionaryPreferences(ArtifactModel):
     selected_sources: list[str] | None = None
     mode: Literal['exact', 'partial', 'description'] = 'exact'
+
+
+class ReferenceDictionarySelection(Model):
+    sources: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(default_factory=list)
 
 
 class DictionaryInstall(Model):

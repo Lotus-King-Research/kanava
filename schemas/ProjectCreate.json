@@ -46,6 +46,13 @@
   },
   "additionalProperties": false,
   "properties": {
+    "reference_dictionaries": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Reference Dictionaries",
+      "type": "array"
+    },
     "auto_fix": {
       "anyOf": [
         {

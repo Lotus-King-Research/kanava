@@ -98,7 +98,7 @@ class Research:
             for annotation in notes[:NOTE_CONTEXT_LIMIT]:
                 refs.append({'reference_id': 'note_'+annotation['annotation_id'], 'kind': 'project_note',
                              'record_ref': self.r.artifact(db, annotation), 'content': annotation})
-            dictionary_lookup = self.s.dictionaries.search_in(db, query, mode='description' if request.side == 'target' else 'exact', limit=12) if request.action != 'find_examples' else {'entries': [], 'state': 'not_requested', 'unavailable': [], 'normalized_query': query, 'matched': 0}
+            dictionary_lookup = self.s.dictionaries.search_in(db, query, mode='description' if request.side == 'target' else 'exact', limit=12, project_id=project_id) if request.action != 'find_examples' else {'entries': [], 'state': 'not_requested', 'unavailable': [], 'normalized_query': query, 'matched': 0}
             seen_dictionary_rows = set()
             for entry in dictionary_lookup['entries']:
                 key = (entry['data_sha256'], entry['entry_number'])
@@ -178,6 +178,8 @@ class Research:
             if retained['request_id'] != request_id or retained['status'] != 'completed' or not retained['context_verified'] or retained['response_ref'] != digest(json_bytes(response)) or not self.w.execution_profile_matches(db, request.execution_profile_ref, retained['execution_profile_ref']) or retained['response_schema_ref'] != request.response_schema_ref:
                 fail('RESPONSE_ENVELOPE_INVALID', 'Research must match its completed retained execution and exact response.')
             context = self.r.document(db, request.context_ref)
+            from .dictionary_access import execution_policy
+            execution_policy(self.r, db, request.project_id, context)
             selected, base = context['selection'], context['target_base']
             supplied_refs = {ref['reference_id'] for ref in supplied_references(context)}
             if any(ref not in supplied_refs for section in response.sections for ref in section.reference_ids):
