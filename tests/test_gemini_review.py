@@ -60,21 +60,25 @@ def test_key_can_be_replaced_without_returning_or_backing_it_up(tmp_path, monkey
 
 
 @pytest.mark.parametrize('language', ['en', 'fr'])
-def test_native_review_executes_hydrogen_without_codex_preflight(library, monkeypatch, language):
-    services, _, edition, _ = library
-    if language != 'en':
-        project = services.projects.create(ProjectCreate(title='French edition', text='བོད་ ཡིག།\n\nཆོས།',
-            target_language=language, auto_process=False), identity())
-        edition = project['editions'][0]['translation_edition_id']
-        version = project['source_edition']['active_text_version_id']
-        with services.workspace.repo.transaction() as db:
-            provenance = services.workspace.repo.artifact(db, {'actor': 'test fixture'})
-        services.projects.segment(version, [SegmentProposal(text=text, type='prose', formatting='body',
-            list_item_id=None, boundary_uncertain=False, boundary_reason=None) for text in ('བོད་ ཡིག།', 'ཆོས།')], provenance)
-        services.projects.tokenize(version, 1, ['བོད་', 'ཡིག', '།'], provenance)
-        request = services.translations.prepare([edition], 1, identity())
-        response = response_for(request)
-        services.translations.commit(request.request_id, retain_execution(services.workspace, request, response), response)
+@pytest.mark.parametrize('complete_source', [True, False])
+def test_native_review_executes_hydrogen_without_codex_preflight(library, monkeypatch, language, complete_source):
+    services, *_ = library
+    paragraphs = ('བོད་ ཡིག།', 'ཆོས།', 'རིག་པ།', 'གནས།', 'རང་རིག།')
+    text = '\n\n'.join(paragraphs)
+    # Exercise the exact UTF-8 boundary and a referent beyond the immediate neighbor.
+    monkeypatch.setattr('kanava.review_prompt.WHOLE_SOURCE_MAX_BYTES', len(text.encode('utf-8')) - (not complete_source))
+    project = services.projects.create(ProjectCreate(title='Review context', text=text,
+        target_language=language, auto_process=False), identity())
+    edition = project['editions'][0]['translation_edition_id']
+    version = project['source_edition']['active_text_version_id']
+    with services.workspace.repo.transaction() as db:
+        provenance = services.workspace.repo.artifact(db, {'actor': 'test fixture'})
+    services.projects.segment(version, [SegmentProposal(text=part, type='prose', formatting='body',
+        list_item_id=None, boundary_uncertain=False, boundary_reason=None) for part in paragraphs], provenance)
+    services.projects.tokenize(version, 1, ['བོད་', 'ཡིག', '།'], provenance)
+    request = services.translations.prepare([edition], 1, identity())
+    response = response_for(request)
+    services.translations.commit(request.request_id, retain_execution(services.workspace, request, response), response)
     accepted = checkpoint(services, edition, "Tibetan text.")
     worker = services.pipeline
     monkeypatch.setattr(GeminiReview, "key", lambda self: KEY)
@@ -93,7 +97,13 @@ def test_native_review_executes_hydrogen_without_codex_preflight(library, monkey
         assert context["item"]["target_language"] == language
         assert context["item"]["target_tokens"] == [[1, 0, 7], [3, 8, 12], [4, 12, 13]]
         assert context["surrounding_tibetan"] == [[2, "ཆོས།"]]
-        assert "whole_source" not in context
+        assert context['source_context'] == {'scope': 'complete' if complete_source else 'nearby', 'passage_count': 5}
+        if complete_source:
+            assert context['whole_source']['source_text'] == text
+            assert context['whole_source']['text_version_id'] == version
+            assert paragraphs[-1] in context['whole_source']['source_text']
+        else:
+            assert 'whole_source' not in context
         assert schema["required"] == ["outcome"]
         evidence.update({
             "model": MODEL, "status": "completed", "usage": {
@@ -115,7 +125,7 @@ def test_native_review_executes_hydrogen_without_codex_preflight(library, monkey
         request = repo.load(db, record["request_id"])
         original = repo.document(db, request["context_ref"])
         assert original["pair"] == accepted["revision"]
-        assert original["whole_source"]["source_text"] == "བོད་ ཡིག།\n\nཆོས།"
+        assert original["whole_source"]["source_text"] == text
         assert repo.document(db, record["prompt_ref"])["context"]["item"]["passage"] == 1
     assert record["transport"] == "gemini" and record["context_verified"]
     receipt = ledger(services.workspace.repo, None, 0, 10)["items"][0]

@@ -6,7 +6,7 @@ import regex
 from .completed_series_spec import POLICY_HASHES
 from .integrity import digest, json_bytes
 
-INSTRUCTIONS = """Independently review each exact Tibetan–translation pair. Use nearby Tibetan for context and the policy assigned to the item. Check source meaning, unsupported additions, omissions, boundary-crossing readings, negation, qualifications, names, mantras, ambiguity, transliteration, terminology, and edition purpose. Structural alignment supports review but is not proof of fidelity.
+INSTRUCTIONS = """Independently review each exact Tibetan–translation pair. Use the complete Tibetan in whole_source when supplied, nearby Tibetan, and the policy assigned to the item. Check earlier referents and parallel constructions before declaring a reading unresolved. If source_context reports nearby context only and a decision requires an omitted passage, identify the missing context in the finding. Check source meaning, unsupported additions, omissions, boundary-crossing readings, negation, qualifications, names, mantras, ambiguity, transliteration, terminology, and edition purpose. Structural alignment supports review but is not proof of fidelity.
 Follow each policy's reference_dictionaries permissions. Organization glossary names the governing terminology; Reference dictionaries are separate author dictionaries.
 Follow reference_dictionary_access for this execution when supplied; it supersedes retained dictionary permissions.
 Check verse-line capitalization, punctuation, and grammatical role in the adjoining lines. A dependent phrase can remain dependent. Flag a subject or object supplied by an adjoining passage if repeating it adds unsupported material.
@@ -25,6 +25,8 @@ TIBETAN_PHRASE = regex.compile(r'[\u0f40-\u0fbc]+(?:(?:[་༌][ \t]*|[ \t]+)[\u
 WORD = regex.compile(r'[\p{L}\p{M}\p{N}]+')
 # The exact imported template concatenates the operating contract, decisions and handoff.
 TEMPLATE_CONTEXT = 'dc849cee6aa6eacb15da8f03ac58b0dae24c207215f11a668441a3ec7fa08835'
+# Keep short works complete without reinstating a whole long book on every review call.
+WHOLE_SOURCE_MAX_BYTES = 64 * 1024
 
 
 def _template_sections(text, headings):
@@ -184,8 +186,11 @@ def compact_review_prompt(workspace, prompt):
                 row['editorial_note_ids'] = note_ids
             rendered.append(row)
         manifest, _ = workspace.manifest(db, prompt['request']['text_version_id'])
+        source = workspace.version(db, prompt['request']['text_version_id'])
+    whole_source = (source.model_dump(include={'text_version_id', 'source_sha256', 'source_text'})
+                    if len(source.source_text.encode('utf-8')) <= WHOLE_SOURCE_MAX_BYTES else None)
     neighbors = _surrounding(manifest.segments, set(passages))
-    padding = [source for _, source in neighbors]
+    padding = [whole_source['source_text']] if whole_source else [source for _, source in neighbors]
     projected, interrupted = {}, {}
     for index, policy, sources, targets in policies.values():
         projected[index], interrupted[index] = _policy(policy, sources + padding, targets)
@@ -193,12 +198,15 @@ def compact_review_prompt(workspace, prompt):
         if candidates := interrupted[row['policy']].get(row['passage']):
             row['interrupted_rendering_candidates'] = candidates
     result = {'instructions': INSTRUCTIONS, 'context': {
+        'source_context': {'scope': 'complete' if whole_source else 'nearby', 'passage_count': len(manifest.segments)},
         'surrounding_tibetan': neighbors,
         'formats': {'surrounding_tibetan': ['passage', 'source'], 'source_tokens': ['id', 'text'],
                     'target_tokens': ['id', 'start', 'end'], 'alignment': ALIGNMENT_FIELDS,
                     'interrupted_rendering_candidates': ['normalized_target_excerpt', 'glossary_headword', 'rendering']},
         'policies': projected,
     }}
+    if whole_source:
+        result['context']['whole_source'] = whole_source
     if notes:
         result['context']['editorial_notes'] = dict(notes.values())
     if is_batch:
