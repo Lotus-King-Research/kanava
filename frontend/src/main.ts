@@ -1341,7 +1341,7 @@ class Workbench {
   }
   /** The header names the passage and its translation, the tabs count what each holds, and the footer carries Ready. */
   private syncInspector() {
-    const id = this.active, state = [this.activeState, this.inspected].find(value => value?.segment.segment_id === id) ?? null, eid = this.edition?.translation_edition_id;
+    const id = this.active, state = this.shownState(id), eid = this.edition?.translation_edition_id;
     this.inspectorTitle.textContent = id ? `Passage ${String(id).padStart(2, '0')}` : 'Passage inspector';
     // The translation line follows the text as it is typed.
     const live = id ? this.sessions.get(id)?.node : undefined;
@@ -1362,6 +1362,8 @@ class Workbench {
     this.previous.disabled = !id || !this.viewport?.neighbour(id, -1); this.next.disabled = !id || !this.viewport?.neighbour(id, 1);
     this.edge.setAttribute('aria-valuenow', String(Math.round(this.layout.width)));
   }
+  /** The passage state the inspector shows: the active passage's, or, while a save has set that aside to be read again, the one last inspected. */
+  private shownState(id = this.active) {return [this.activeState, this.inspected].find(value => value?.segment.segment_id === id) ?? null;}
   /** Where the passage stands, in a heading and a sentence; the open threads are counted by whose turn it is. */
   private syncFoot(state: SegmentState | null, summary: PassageSummary | null, items: number, notes: number) {
     const fix = state?.fix, active = !!fix && ['queued', 'running', 'paused', 'blocked', 'failed'].includes(fix.state ?? '');
@@ -1392,7 +1394,7 @@ class Workbench {
     this.fixControl.textContent = fix?.state === 'paused' ? 'Resume' : fix?.state === 'failed' || fix?.state === 'blocked' ? 'Try again' : 'Pause';
   }
   private async footerReady() {
-    const id = this.active, state = [this.activeState, this.inspected].find(value => value?.segment.segment_id === id); if (!id || !state) return;
+    const id = this.active, state = this.shownState(id); if (!id || !state) return;
     // The label already says which findings Ready acknowledges.
     await this.markReady(id, !state.ready && reviewFindings(state) > 0);
   }
@@ -1429,9 +1431,14 @@ class Workbench {
       prepare: async () => {await this.flush(); if (this.project?.project.project_id !== project || this.edition?.translation_edition_id !== eid) throw new Error('Draft retained. Reopen its project and edition to post.');},
       decide: (proposalId, decision) => this.decideSuggestion(id, eid, proposalId, decision),
       changed: fresh => {
-        // A review that arrives while the tab is open updates the counts and the foot.
-        const current = this.activeState;
-        if (this.active === id && current?.segment.segment_id === id && (fresh.head?.revision ?? 0) >= (current.head?.revision ?? 0) && (fresh.draft?.sequence ?? 0) >= (current.draft?.sequence ?? 0)) {this.activeState = fresh; this.syncInspector();}
+        // A review that arrives while the tab is open updates the counts and the foot. After a save has set the active
+        // passage's state aside to be read again, the shown state still follows, so the foot and its controls agree.
+        if (this.active !== id || this.edition?.translation_edition_id !== eid) return;
+        const newer = (current: SegmentState | null) => !current || current.segment.segment_id !== id
+          || (fresh.head?.revision ?? 0) >= (current.head?.revision ?? 0) && (fresh.draft?.sequence ?? 0) >= (current.draft?.sequence ?? 0);
+        if (this.activeState?.segment.segment_id === id && newer(this.activeState)) this.activeState = fresh;
+        if (newer(this.inspected)) this.inspected = fresh;
+        this.syncInspector();
       },
       summarized: summary => {this.summary = summary; this.syncInspector();},
       allNotes: async () => {await this.projectNotes();}, advanced: area => this.legacyNotesPanel(area),
@@ -1453,8 +1460,8 @@ class Workbench {
   }
   /** One more round from the foot: the translator revises from the current review's findings and the reviewer checks it. */
   private async requestFix() {
-    const id = this.active, eid = this.edition?.translation_edition_id, current = this.activeState;
-    if (!id || !eid || current?.segment.segment_id !== id) return;
+    const id = this.active, eid = this.edition?.translation_edition_id, current = this.shownState(id);
+    if (!id || !eid || !current) return;
     const session = this.sessions.get(id);
     if (session) await session.flush();
     if (session?.conflicted || this.edition?.translation_edition_id !== eid || !current.head || !current.fix?.review_event_id) {
@@ -1476,7 +1483,7 @@ class Workbench {
   }
   /** Pause, resume or retry the passage's correction round. */
   private async controlFix() {
-    const fix = this.activeState?.fix; if (!fix?.job_id) return;
+    const fix = this.shownState()?.fix; if (!fix?.job_id) return;
     const action = fix.state === 'paused' ? 'resume' : fix.state === 'failed' || fix.state === 'blocked' ? 'retry' : 'pause';
     await api(`/jobs/${fix.job_id}/control`, 'POST', {action});
     if (this.project) void this.pollProcessing().catch(report);

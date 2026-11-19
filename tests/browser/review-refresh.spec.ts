@@ -74,6 +74,27 @@ test('asking the translator to revise queues one correction for the displayed ac
   expect(state.ready).toBe(false);
 });
 
+test('the foot follows the passage after a manual save, and its correction controls still act', async ({page}) => {
+  const {eid} = await open(page);
+  await review(page, eid);
+  await page.getByRole('tab', {name: /^Review/}).click();
+  const foot = page.locator('#passage-inspector .inspector-footer');
+  await foot.getByRole('button', {name: 'Ask the translator to revise', exact: true}).click();
+  await expect(foot.locator('.inspector-standing')).toHaveText('The translator is revising');
+  // A manual save sets the cached passage state aside to be read again; the foot keeps following the passage.
+  const target = page.getByRole('textbox', {name: 'Translation passage 1', exact: true});
+  const saved = page.waitForResponse(response => response.url().endsWith(`/api/editions/${eid}/segments/1/draft`) && response.request().method() === 'PUT');
+  await target.click(); await target.press('End'); await page.keyboard.type(' More.'); await saved;
+  await expect(page.locator('[data-segment="1"] .save-status')).toHaveAttribute('data-activity', 'saved');
+  const control = page.waitForRequest(request => request.url().includes('/control') && request.method() === 'POST');
+  await foot.getByRole('button', {name: 'Pause', exact: true}).click();
+  expect((await control).postDataJSON().action).toBe('pause');
+  await expect(foot.locator('.inspector-standing')).toHaveText('Revision paused');
+  await expect(foot.getByRole('button', {name: 'Resume', exact: true})).toBeVisible();
+  // With an open draft there is nothing for one more round to work from, and the foot says so by not offering it.
+  await expect(foot.getByRole('button', {name: 'Ask the translator to revise', exact: true})).toHaveCount(0);
+});
+
 test('A new project can opt into a bounded automatically repeated correction', async ({page}) => {
   await page.goto('/');
   await page.getByRole('button', {name: 'New translation', exact: true}).click();
