@@ -44,9 +44,13 @@ def validate(r, db, sources, *, project=False):
         fail('DICTIONARY_FORBIDDEN', 'The organization has not allowed these Reference dictionaries.', 403)
 
 
-def save(services, scope, request):
+def require_user():
     if AUDIT_ACTOR.get() == 'agent':
         fail('DICTIONARY_FORBIDDEN', 'Only a user can change Reference dictionary permissions.', 403)
+
+
+def save(services, scope, request):
+    require_user()
     data = ReferenceDictionarySelection.model_validate(request.data).model_dump()
     r = services.workspace.repo
     with r.transaction() as db:
