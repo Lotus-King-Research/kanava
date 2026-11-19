@@ -862,7 +862,7 @@ class Pipeline:
             if cancel.is_set():
                 raise Interrupted()
             model_context = context
-            if step.operation in {'review', 'alignment'} and context.get('policy'):
+            if step.operation in {'review', 'alignment', 'annotation'} and context.get('policy'):
                 model_context = {**context, 'policy': self.s.policies.model_context(context['policy'])}
             model_instructions = instructions
             if step.operation == 'alignment':
