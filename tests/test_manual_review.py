@@ -71,7 +71,9 @@ def test_queued_compatible_reviews_share_source_without_changing_job_controls(li
         fixture.transform_result = None
         worker.control(first_job, 'retry')
         assert worker.run_next()
-        assert all(prompt == fixture.calls[0][1] for _, prompt in fixture.calls)
+        assert all({key: value for key, value in prompt.items() if key != 'previous_attempt_diagnostics'}
+                   == fixture.calls[0][1] for _, prompt in fixture.calls)
+        assert fixture.calls[-1][1]['previous_attempt_diagnostics']['error']['code'] == 'ALIGNMENT_REFERENCE_INVALID'
         assert len(s.editor.state(eid, 1)['reviews']) == 1
     assert worker.run_next()
     assert worker.detail(second_job)['job']['state'] == 'completed'

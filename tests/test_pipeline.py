@@ -737,7 +737,9 @@ def test_failed_review_keeps_other_editions_and_batches_moving(tmp_path, batch_s
     worker.control(project['job_id'], 'retry')
     assert worker.run_next()
     assert worker.detail(project['job_id'])['job']['state'] == 'completed'
-    assert fixture.calls == [('review', reviews[0])]
+    assert len(fixture.calls) == 1 and fixture.calls[0][0] == 'review'
+    assert (fixture.calls[0][1]['request'], fixture.calls[0][1]['context']) == (reviews[0]['request'], reviews[0]['context'])
+    assert fixture.calls[0][1]['previous_attempt_diagnostics']['error']['code'] == 'EXECUTION_TIMEOUT'
 
 
 @pytest.mark.parametrize('interrupt', [False, True])
@@ -826,6 +828,52 @@ def test_translation_batch_repair_receives_retained_candidate_and_validation_err
     assert retry['context'] == translations[0]['context'] and retry['request'] == translations[0]['request']
     edition = project['editions'][0]['translation_edition_id']
     assert services.editor.state(edition, 2)['head']['revision'] == 1
+
+
+@pytest.mark.parametrize('interrupt', [False, True])
+@pytest.mark.parametrize('failure', ['missing', 'duplicate', 'unexpected'])
+def test_review_batch_retry_names_bad_members_and_retains_exact_bindings(tmp_path, interrupt, failure):
+    services = Services(tmp_path)
+    project = services.projects.create(ProjectCreate(title='Review batch repair',
+        text='\n\n'.join(['བོད་ ཡིག།'] * 4), processing={'mode': 'batch', 'batch_size': 2}), 'review-batch')
+    fixture = FixtureCli(services)
+    worker = Pipeline(services, fixture)
+    original = None
+
+    def invalid_first(operation, result):
+        nonlocal original
+        if operation == 'review' and original is None:
+            result = result.model_copy(deep=True)
+            if failure == 'missing':
+                result.items.pop()
+            elif failure == 'duplicate':
+                result.items.append(result.items[0].model_copy(deep=True))
+            else:
+                result.items[0].request_id = 'unrequested-item'
+            original = result.model_dump()
+            if interrupt:
+                worker.stopping.set()
+        return result
+
+    fixture.transform_result = invalid_first
+    assert worker.run_next()
+    if interrupt:
+        worker = Pipeline(services, fixture)
+        worker.recover_jobs()
+        assert worker.run_next()
+    assert worker.detail(project['job_id'])['job']['state'] == 'completed'
+    reviews = [p for op, p in fixture.calls if op == 'review']
+    retry = next(p for p in reviews if 'previous_attempt_diagnostics' in p)
+    repair = retry['previous_attempt_diagnostics']
+    assert repair['error']['code'] == 'RESPONSE_ENVELOPE_INVALID'
+    code = {'missing': 'BATCH_ITEM_MISSING', 'duplicate': 'BATCH_ITEM_DUPLICATED',
+            'unexpected': 'BATCH_ITEM_UNEXPECTED'}[failure]
+    assert any(d['code'] == code for d in repair['error']['diagnostics'])
+    assert any('Passage' in d['message'] for d in repair['error']['diagnostics'])
+    assert repair['candidate'] == original
+    assert (retry['request'], retry['context']) == (reviews[0]['request'], reviews[0]['context'])
+    eid = project['editions'][0]['translation_edition_id']
+    assert all(len(services.editor.state(eid, i)['reviews']) == 1 for i in range(1, 5))
 
 
 def test_sign_in_during_saved_review_requeues_failed_translation(tmp_path, monkeypatch):

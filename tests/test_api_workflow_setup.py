@@ -305,7 +305,12 @@ def test_batch_timeout_retries_the_exact_retained_request(client, stage):
     assert detail['run']['state'] == 'failed', detail
     assert detail['run']['error']['code'] == 'EXECUTION_TIMEOUT'
     calls = [prompt for operation, prompt in fixture.calls if belongs(operation, prompt)]
-    assert len(calls) == 3 and all(prompt == calls[0] for prompt in calls)
+    def retained(prompt):
+        return {key: value for key, value in prompt.items() if key != 'previous_attempt_diagnostics'}
+
+    assert len(calls) == 3 and all(retained(prompt) == calls[0] for prompt in calls)
+    if stage == 'review':
+        assert calls[1]['previous_attempt_diagnostics']['error']['code'] == 'EXECUTION_TIMEOUT'
     assert len(calls[0]['context']['items']) == 4
     assert all(':part:' not in step['key'] for step in detail['steps'])
 
@@ -324,7 +329,7 @@ def test_batch_timeout_retries_the_exact_retained_request(client, stage):
     detail = http.get(f'/api/jobs/{job_id}').json()
     assert detail['run']['state'] == 'completed', detail
     assert detail['run']['completed_segments'] == 4
-    assert [prompt for operation, prompt in fixture.calls if belongs(operation, prompt)] == [calls[0]]
+    assert [retained(prompt) for operation, prompt in fixture.calls if belongs(operation, prompt)] == [calls[0]]
     assert all(len(state(sid)['reviews']) == 1 for sid in range(1, 5))
 
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from collections import Counter
 
 from pydantic import ValidationError
 
@@ -104,10 +105,26 @@ class BatchProcessing:
             guard = self.p.guard(self.run.job_id, halted=self.halted)
             guard(db)
             parent = self.r.load(db, execution.request_id, ModelRequest, "model_request")
-            expected = {item["request_id"]: item for item in self.r.document(db, parent.context_ref)["items"]}
+            batch_context = self.r.document(db, parent.context_ref)
+            expected = {item["request_id"]: item for item in batch_context["items"]}
             outputs = {item.request_id: item for item in value.items}
             if len(outputs) != len(value.items) or outputs.keys() != expected.keys():
-                fail("RESPONSE_ENVELOPE_INVALID", "Return each requested batch item exactly once.")
+                counts = Counter(item.request_id for item in value.items)
+                diagnostics = []
+                for member_id, binding in expected.items():
+                    if counts[member_id] == 1:
+                        continue
+                    context = {**batch_context['shared'], **binding['context']}
+                    passage = binding.get('target_segment_id') or context['pair']['segment_id']
+                    diagnostics.append(Diagnostic(
+                        code='BATCH_ITEM_MISSING' if not counts[member_id] else 'BATCH_ITEM_DUPLICATED',
+                        path='items', message=f'Passage {passage}, request_id {member_id}: returned '
+                            f'{counts[member_id]} times; return exactly once.'))
+                diagnostics.extend(Diagnostic(code='BATCH_ITEM_UNEXPECTED', path='items',
+                    message=f'Unexpected request_id {member_id}; remove this result.')
+                    for member_id in sorted(outputs.keys() - expected.keys()))
+                raise KanavaError("RESPONSE_ENVELOPE_INVALID", "Return each requested batch item exactly once.",
+                                  diagnostics=diagnostics)
             profile_matches = self.w.execution_profile_matches(db, parent.execution_profile_ref, execution.execution_profile_ref)
             if not profile_matches and operation == "review" and execution.transport in {"gemini", "antigravity", "fixture"}:
                 requested = self.r.document(db, parent.execution_profile_ref)
