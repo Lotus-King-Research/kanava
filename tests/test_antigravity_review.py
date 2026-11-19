@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 from test_pipeline import FixtureCli
 
-from kanava.antigravity_review import AntigravityReview
+from kanava.antigravity_review import AntigravityReview, quota_error
 from kanava.api import Services, create_app
 from kanava.contracts import (
     ExecutionProfile,
@@ -86,6 +86,8 @@ def test_failed_review_checks_native_usage_and_only_waits_when_exhausted(tmp_pat
         status, _ = services.workspace.repo.setting(db, "global", "antigravity_usage", {})
         assert status["available"] and status["exhausted"] == (remaining == 0)
         assert status["buckets"] == calls["buckets"]
+        if remaining == 0:
+            assert quota_error({**status, "retry_at": time.time() - 1})["retry_at"] > time.time()
 
 
 def test_review_quota_wait_is_visible_and_resumes_after_restart(tmp_path, monkeypatch, quota_cli):

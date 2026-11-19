@@ -148,7 +148,7 @@ def quota_error(usage):
         retry_at = usage["retry_at"]
         return {"code": "RATE_LIMITED", "message": "Antigravity review usage is exhausted. "
                 "Reviews resume automatically after the reported reset.",
-                **({"retry_at": retry_at} if retry_at > time.time() else {})}
+                "retry_at": max(retry_at, time.time() + 30) if retry_at <= time.time() else retry_at}
 
 
 def _command_was_denied(updates, soft_denial):
