@@ -27,6 +27,7 @@ from .contracts import (
     PairRevision,
     PipelineRun,
     ProcessingSettings,
+    Project,
     Proposal,
     ReviewEvent,
     ReviewResponse,
@@ -36,6 +37,7 @@ from .contracts import (
     TranslationResponse,
 )
 from .errors import KanavaError, fail
+from .final_edit import FinalEdits
 from .integrity import digest, json_bytes, valid_boundary_reason
 from .passage_fix import PassageFixes
 from .phonetics import Phonetics
@@ -158,6 +160,7 @@ class Pipeline:
         self.cli = cli or Cli(self.w)
         self.phonetics = Phonetics(self.w)
         self.fixes = PassageFixes(self)
+        self.final_edits = FinalEdits(self)
         self.stopping = threading.Event()
         self.wake = threading.Event()
         self.thread = None
@@ -289,6 +292,12 @@ class Pipeline:
             return
         with self.r.transaction() as db:
             for job_id, run_id, updated_at in candidates:
+                job = db.execute("SELECT kind,project_id,payload FROM jobs WHERE id=?", (job_id,)).fetchone()
+                if job and job['kind'] in {'pipeline', 'review'} and json.loads(job['payload']).get('automatic', True):
+                    project, _ = self.r.entity(db, job['project_id'], Project, 'project')
+                    stage = 'auto_translate' if job['kind'] == 'pipeline' else 'auto_review'
+                    if not self.s.projects.pipeline_settings(db, project)[stage]:
+                        continue
                 changed = db.execute("""UPDATE jobs SET state='queued',error=NULL,updated_at=?,
                     payload=json_remove(payload,'$.review_retry_at')
                     WHERE id=? AND state='blocked' AND updated_at=?""", (now(), job_id, updated_at))
@@ -315,26 +324,69 @@ class Pipeline:
         if action not in {'pause', 'cancel', 'resume', 'retry'}:
             fail('SCHEMA_INVALID', 'Unknown processing action.')
         with self.r.transaction() as db:
-            row = db.execute('SELECT state,run_id FROM jobs WHERE id=?', (job_id,)).fetchone()
+            row = db.execute('SELECT id,state,run_id,kind FROM jobs WHERE id=?', (job_id,)).fetchone()
             if not row:
                 fail('NOT_FOUND', 'The processing run does not exist.', 404)
-            if expected_state is not None and row[0] != expected_state:
+            if expected_state is not None and row['state'] != expected_state:
                 fail('REVISION_CONFLICT', 'The processing state changed before this action. Read it again before retrying.', 409)
-            if row[0] == 'completed':
+            if row['state'] == 'completed':
                 fail('REVISION_CONFLICT', 'This run has already completed.', 409)
             target = {'pause': 'paused', 'cancel': 'cancelled', 'resume': 'queued', 'retry': 'queued'}[action]
-            if action in {'resume', 'retry'} and row[0] == 'running':
+            if action in {'resume', 'retry'} and row['state'] == 'running':
                 fail('REVISION_CONFLICT', 'The run is still active; it cannot be started a second time.', 409)
-            db.execute('UPDATE jobs SET state=?,error=NULL,updated_at=? WHERE id=?', (target, now(), job_id))
-            if db.execute('SELECT 1 FROM entities WHERE id=?', (row[1],)).fetchone():
-                run, version = self.r.entity(db, row[1], PipelineRun, 'pipeline_run')
-                run.state, run.error, run.updated_at = target, None, now()
-                self.r.put_entity(db, run.pipeline_run_id, 'pipeline_run', run, version, run.project_id)
+            db.execute("UPDATE jobs SET payload=json_remove(payload,'$.pipeline_paused') WHERE id=?", (job_id,))
+            if target == 'queued' and row['kind'] in {'pipeline', 'review'}:
+                db.execute("UPDATE jobs SET payload=json_set(payload,'$.automatic',json('false')) WHERE id=?", (job_id,))
+            self._move_job(db, row, target)
             self.w.audit(db, job_id, 'pipeline.controlled', {'action': action, 'state': target})
-            if action == 'retry' or (action == 'resume' and row[0] in {'failed', 'blocked', 'cancelled'}):
+            if action == 'retry' or (action == 'resume' and row['state'] in {'failed', 'blocked', 'cancelled'}):
                 self.w.audit(db, job_id, 'pipeline.retry_budget_reset', {})
         self.wake.set()
         return {'job_id': job_id, 'state': target}
+
+    def _move_job(self, db, row, state):
+        db.execute('UPDATE jobs SET state=?,error=NULL,updated_at=? WHERE id=?', (state, now(), row['id']))
+        if db.execute('SELECT 1 FROM entities WHERE id=?', (row['run_id'],)).fetchone():
+            run, version = self.r.entity(db, row['run_id'], PipelineRun, 'pipeline_run')
+            run.state, run.error, run.updated_at = state, None, now()
+            self.r.put_entity(db, run.pipeline_run_id, 'pipeline_run', run, version, run.project_id)
+
+    def automation_changed(self, db, project: Project, stage, enabled):
+        if stage == 'auto_fix':
+            if enabled:
+                self.fixes.enabled(db, project)
+            return
+        if stage == 'final_edit':
+            if not enabled:
+                for row in db.execute("""SELECT id,run_id FROM jobs WHERE project_id=? AND kind='final_edit'
+                    AND state IN ('queued','running','paused','blocked','failed')""", (project.project_id,)).fetchall():
+                    self._move_job(db, row, 'cancelled')
+            return
+        kind = 'pipeline' if stage == 'auto_translate' else 'review'
+        initial = db.execute("""SELECT e.kind,a.content FROM events e JOIN artifacts a ON a.hash=e.artifact_ref
+            WHERE e.entity_id=? AND e.kind IN ('pipeline.queued','pipeline.paused') ORDER BY e.sequence LIMIT 1""",
+            (project.project_id,)).fetchone()
+        initial_id = json.loads(initial['content'])['job_id'] if initial else None
+        initial_wait = initial_id if initial and initial['kind'] == 'pipeline.paused' else None
+        states = ('paused',) if enabled else ('queued', 'running')
+        marks = ','.join('?' * len(states))
+        for row in db.execute(f"""SELECT id,run_id,payload FROM jobs WHERE project_id=? AND kind=?
+            AND state IN ({marks})""", (project.project_id, kind, *states)).fetchall():
+            payload = json.loads(row['payload'])
+            automatic = payload.get('automatic', kind == 'review' or row['id'] == initial_id)
+            if not automatic or (enabled and not (payload.get('pipeline_paused') or
+                    (row['id'] == initial_wait and 'automatic' not in payload))):
+                continue
+            if enabled:
+                payload.pop('pipeline_paused', None)
+            else:
+                payload['pipeline_paused'] = True
+            db.execute('UPDATE jobs SET payload=? WHERE id=?', (json_bytes(payload).decode(), row['id']))
+            state = 'queued' if enabled else 'paused'
+            self._move_job(db, row, state)
+            self.w.audit(db, row['id'], 'pipeline.automation_changed', {'stage': stage, 'state': state})
+        if stage == 'auto_review' and enabled:
+            self.queue_current_reviews(db, project.project_id)
 
     def guard(self, job_id: str, *, halted=None):
         def check(db):
@@ -369,15 +421,19 @@ class Pipeline:
             return updated
 
     def run_next(self, *, repairs=None):
+        next_job = f"""SELECT j.* FROM jobs j WHERE j.state='queued'
+            AND j.kind IN ('pipeline','research','alignment','review','annotation','passage_fix','final_edit')
+            AND (j.kind!='alignment' OR json_extract(j.payload,'$.available_at')<=?)
+            AND (j.kind!='review' OR {REVIEW_JOB_AVAILABLE})
+            AND (? IS NULL OR (j.kind='passage_fix') = ?)
+            ORDER BY CASE j.kind WHEN 'annotation' THEN 0 WHEN 'research' THEN 0 WHEN 'alignment' THEN 1
+                                 WHEN 'review' THEN 2 WHEN 'passage_fix' THEN 2
+                                 WHEN 'final_edit' THEN 4 ELSE 3 END,j.created_at,j.id LIMIT 1"""
         with self.r.transaction() as db:
-            row = db.execute(f"""SELECT j.* FROM jobs j WHERE j.state='queued'
-                AND j.kind IN ('pipeline','research','alignment','review','annotation','passage_fix')
-                AND (j.kind!='alignment' OR json_extract(j.payload,'$.available_at')<=?)
-                AND (j.kind!='review' OR {REVIEW_JOB_AVAILABLE})
-                AND (? IS NULL OR (j.kind='passage_fix') = ?)
-                ORDER BY CASE j.kind WHEN 'annotation' THEN 0 WHEN 'research' THEN 0 WHEN 'alignment' THEN 1
-                                     WHEN 'review' THEN 2 WHEN 'passage_fix' THEN 2 ELSE 3 END,j.created_at,j.id LIMIT 1""",
-                (now(), repairs, repairs)).fetchone()
+            row = db.execute(next_job, (now(), repairs, repairs)).fetchone()
+            if row is None and repairs is not True:
+                self.final_edits.enqueue_ready(db)
+                row = db.execute(next_job, (now(), repairs, repairs)).fetchone()
             if not row:
                 return False
             payload = json.loads(row['payload'])
@@ -420,6 +476,8 @@ class Pipeline:
                 self.fixes.process(run, profile, preflight, payload)
             elif row['kind'] == 'review':
                 self.process_review(run, profile, preflight, payload)
+            elif row['kind'] == 'final_edit':
+                self.final_edits.process(run, profile, preflight, payload)
             else:
                 self.process(run, profile, preflight)
         except Interrupted:
@@ -431,6 +489,8 @@ class Pipeline:
                 diagnostic = Diagnostic(code=exc.code, path='run', message=str(exc))
                 if row['kind'] == 'passage_fix' and exc.code in {'FIX_SUPERSEDED', 'FIX_FORMATTING'}:
                     self._update(run, state='completed', current_stage='fix_stopped', error=diagnostic)
+                elif row['kind'] == 'final_edit' and exc.code == 'FINAL_EDIT_SUPERSEDED':
+                    self._update(run, state='cancelled', current_stage='final_edit_superseded', error=diagnostic)
                 else:
                     self._update(run, state='blocked' if exc.code in BLOCKING else 'failed', error=diagnostic)
             except Interrupted:
@@ -451,20 +511,55 @@ class Pipeline:
                         self.r.put_entity(db, run.pipeline_run_id, 'pipeline_run', interrupted, version, run.project_id)
         return True
 
-    def queue_review(self, db, pair, draft_sequence):
-        job_id = 'review_job_' + digest(pair.pair_revision_id)[:32]
+    def _review_enabled(self, db, project_id):
+        return db.execute("""SELECT coalesce(json_extract(data,'$.auto_review'),1)
+            FROM entities WHERE id=? AND kind='project'""", (project_id,)).fetchone()[0]
+
+    def queue_review(self, db, pair, draft_sequence, *, refresh=None):
+        if not self._review_enabled(db, pair.project_id):
+            return
+        job_id = 'review_job_' + digest(pair.pair_revision_id + (':' + digest(json_bytes(refresh)) if refresh else ''))[:32]
+        if db.execute("SELECT 1 FROM jobs WHERE id=?", (job_id,)).fetchone():
+            return
+        if refresh and db.execute("""SELECT 1 FROM jobs WHERE project_id=? AND kind='review'
+                AND state IN ('queued','running') AND json_extract(payload,'$.pair_revision_id')=?
+                AND coalesce(json_extract(payload,'$.policy_snapshot_ref'),?)=?""",
+                (pair.project_id, pair.pair_revision_id, pair.policy_snapshot_ref, refresh['policy_snapshot_ref'])).fetchone():
+            return
         settings, _ = self.r.setting(db, 'global', 'execution', {})
         payload = {'source_edition_id': pair.source_edition_id, 'text_version_id': pair.text_version_id,
             'edition_ids': [pair.translation_edition_id], 'pair_revision_id': pair.pair_revision_id,
-            'draft_sequence': draft_sequence, 'execution_profile_ref': self.r.artifact(db, ExecutionProfile.from_retained(settings))}
+            'draft_sequence': draft_sequence, 'automatic': True,
+            'execution_profile_ref': self.r.artifact(db, ExecutionProfile.from_retained(settings))}
+        if refresh:
+            payload['policy_snapshot_ref'] = refresh['policy_snapshot_ref']
         db.execute('INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?,?,?)',
             (job_id, pair.project_id, identity('run_'), 'review', json_bytes(payload).decode(), 'queued', None, None, now(), now()))
         self.w.audit(db, pair.pair_revision_id, 'review.queued', {'job_id': job_id, 'draft_sequence': draft_sequence})
+
+    def queue_current_reviews(self, db, project_id):
+        notes_cache = {}
+        for item in self.r.entities(db, 'translation_edition', project_id):
+            edition = self.w.edition(db, item['translation_edition_id'])
+            source, _ = self.r.entity(db, edition.source_edition_id, SourceEdition, 'source_edition')
+            if edition.archived or source.archived or source.active_text_version_id != edition.text_version_id:
+                continue
+            policy = self.s.policies.effective(db, edition)
+            policy_ref = self.r.artifact(db, policy)
+            for row in db.execute("SELECT record_id FROM heads WHERE edition_id=?", (edition.translation_edition_id,)):
+                pair = self.r.load(db, row[0], PairRevision, 'pair_revision')
+                draft = self.w.draft(db, edition.translation_edition_id, pair.segment_id)
+                notes = self.s.annotations.review_notes(db, pair, cache=notes_cache)
+                if not self._existing_review(db, pair, policy, notes)[0]:
+                    sequence = draft['sequence'] if draft and draft['text'] == pair.target_text and draft['base_revision'] == pair.revision else 0
+                    self.queue_review(db, pair, sequence, refresh={'policy_snapshot_ref': policy_ref, 'notes': notes})
 
     def policy_changed(self, db, before):
         from .passages import policy_delta
         for edition_id, previous in before.items():
             edition = self.w.edition(db, edition_id)
+            if not self._review_enabled(db, edition.project_id):
+                continue
             current = self.s.policies.effective(db, edition)
             global_change, terms = policy_delta(previous, current)
             if not global_change and not terms:
@@ -494,7 +589,7 @@ class Pipeline:
                 settings, _ = self.r.setting(db, 'global', 'execution', {})
                 payload = {'source_edition_id': pair.source_edition_id, 'text_version_id': pair.text_version_id,
                     'edition_ids': [edition_id], 'pair_revision_id': pair.pair_revision_id, 'draft_sequence': sequence,
-                    'policy_snapshot_ref': policy_ref, 'reason': 'policy_change',
+                    'policy_snapshot_ref': policy_ref, 'reason': 'policy_change', 'automatic': True,
                     'execution_profile_ref': self.r.artifact(db, ExecutionProfile.from_retained(settings))}
                 retained = db.execute('SELECT state,error,run_id FROM jobs WHERE id=?', (job_id,)).fetchone()
                 if retained:
@@ -989,6 +1084,10 @@ class Pipeline:
                     raise Interrupted()
                 with self.r.connection() as db:
                     yielding = yielding or bool(db.execute(interactive_sql, (now(),)).fetchone())
+                    review_enabled = self._review_enabled(db, run.project_id)
+                if not review_enabled and pending_reviews:
+                    completed += sum(map(len, pending_reviews))
+                    pending_reviews.clear()
                 while not yielding and not stop_translation.is_set() and len(translating) < width and groups:
                     group = groups.popleft()
                     translating[translator.submit(self._translate_group, run, group, profile, preflight, stop_translation)] = group
@@ -1053,8 +1152,10 @@ class Pipeline:
             self._update(run, state='queued')
             raise Interrupted()
         else:
+            with self.r.connection() as db:
+                reviewed = self._review_enabled(db, run.project_id)
             self._update(run, state='completed' if failed == 0 else 'failed',
-                         current_stage='awaiting_human_review' if failed == 0 else 'stage_failures',
+                         current_stage=('awaiting_human_review' if reviewed else 'translation_complete') if failed == 0 else 'stage_failures',
                          error=None if failed == 0 else group_error or Diagnostic(code='STAGE_FAILURES', path='segments',
                              message=f'{failed} passages failed. Retry resumes from saved progress.'))
 

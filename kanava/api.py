@@ -56,6 +56,7 @@ from .contracts import (
     ProcessInput,
     Project,
     ProjectCreate,
+    ProjectPipelineUpdate,
     ProjectUpdate,
     ProposalDecision,
     PublicationDocument,
@@ -252,6 +253,7 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
         with r.connection() as db:
             p, version = r.entity(db, project_id, Project, "project")
             return {"project": {**p.model_dump(), "entity_version": version},
+                    "pipeline": services.projects.pipeline_settings(db, p),
                     "source_editions": r.entities(db, "source_edition", project_id),
                     "language_versions": r.entities(db, "language_version", project_id),
                     "editions": r.entities(db, "translation_edition", project_id)}
@@ -260,6 +262,16 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     def translation_workflow(project_id: str):
         from .translation_workflow import status
         return status(services, project_id)
+
+    @app.get("/api/projects/{project_id}/pipeline")
+    def project_pipeline(project_id: str):
+        with r.connection() as db:
+            project, _ = r.entity(db, project_id, Project, "project")
+            return services.projects.pipeline_settings(db, project)
+
+    @app.patch("/api/projects/{project_id}/pipeline")
+    def update_project_pipeline(project_id: str, body: ProjectPipelineUpdate):
+        return services.management.update_pipeline(project_id, body)
 
     @app.patch("/api/projects/{project_id}")
     def update_project(project_id: str, body: ProjectUpdate):
@@ -690,7 +702,7 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
                 if (edition.project_id, edition.source_edition_id, edition.text_version_id) != (project_id, source.source_edition_id, source.active_text_version_id):
                     fail("TARGET_MISMATCH", "Requested editions do not share this exact source edition/version.")
             result = {"job_id": services.projects._enqueue(db, project_id, body.source_edition_id, body.edition_ids,
-                max_parallel_segments=body.max_parallel_segments, processing=body.processing)}
+                automatic=False, max_parallel_segments=body.max_parallel_segments, processing=body.processing)}
             if body.processing is not None and body.processing.mode == "batch":
                 result["requested_batch_size"] = body.processing.batch_size
             r.finish_operation(db, x_operation_id, payload, result)

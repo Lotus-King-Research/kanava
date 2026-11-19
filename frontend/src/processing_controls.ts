@@ -33,9 +33,13 @@ export function processingControls(settings?: ProcessingSettings, hint?: string)
 }
 
 
+export function autoFixRounds(initial = 3) {
+  return select([1, 2, 3, 4, 5].map(n => ({value: String(n), label: String(n)})), String(initial));
+}
+
 export function autoFixControls(settings?: AutoFixSettings) {
   const enabled = el('input'); enabled.type = 'checkbox'; enabled.checked = settings?.enabled ?? false;
-  const rounds = select([1, 2, 3, 4, 5].map(n => ({value: String(n), label: String(n)})), String(settings?.rounds ?? 3));
+  const rounds = autoFixRounds(settings?.rounds);
   const limit = field('Maximum rounds per passage and edition', rounds);
   const sync = () => {limit.hidden = !enabled.checked;};
   enabled.addEventListener('change', sync); sync();

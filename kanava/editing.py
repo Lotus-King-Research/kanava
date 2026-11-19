@@ -26,6 +26,7 @@ from .contracts import (
 )
 from .domain import Workspace
 from .errors import KanavaError, fail
+from .final_edit import guard_final_edit_proposal
 from .integrity import (
     classify,
     digest,
@@ -408,6 +409,7 @@ class Editor:
                 fail("PROPOSAL_STALE", "The passage changed since this suggestion was generated. Regenerate it against the current text.", 409)
             ordered = sorted(proposals, key=lambda p: (p.start, p.end, p.proposal_id))
             for index, proposal in enumerate(ordered):
+                guard_final_edit_proposal(db, self.w, self.p, proposal)
                 if not 0 <= proposal.start <= proposal.end <= len(text) or text[proposal.start:proposal.end] != proposal.old_text:
                     fail("PROPOSAL_STALE", "The suggestion's exact text range no longer matches.", 409)
                 if index and proposal.start <= ordered[index - 1].end:

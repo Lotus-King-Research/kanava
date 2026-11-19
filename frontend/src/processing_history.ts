@@ -7,7 +7,7 @@ interface StepPage extends RunDetail {next_before: number | null}
 
 /** Run history, one line per run (H1): what ran, how it ended, and when. A run's steps open on demand.
  * The bar's status shows what is happening now; this is the record. */
-const kinds: Record<string, string> = {pipeline: 'Translation run', review: 'Review', alignment: 'Alignment', research: 'Research', annotation: 'Note', passage_fix: 'Passage correction'};
+const kinds: Record<string, string> = {pipeline: 'Translation run', review: 'Review', alignment: 'Alignment', research: 'Research', annotation: 'Note', passage_fix: 'Passage correction', final_edit: 'Final edit'};
 const states: Record<string, string> = {running: 'Running', queued: 'Waiting', paused: 'Paused', blocked: 'Blocked', failed: 'Failed', cancelled: 'Cancelled', completed: 'Done'};
 const stages: Record<string, string> = {
   preflight: 'starting', segmentation: 'dividing into passages', tokenization: 'preparing words', translation: 'translating', phonetics: 'adding phonetics',
@@ -17,9 +17,11 @@ const stages: Record<string, string> = {
   fix_limit: 'round limit reached', fix_changes_requested: 'changes still requested', fix_uncertain: 'review uncertain',
   fix_unchanged: 'no correction applied', fix_stopped: 'stopped before overwriting a change',
   research: 'researching', research_complete: 'research ready', annotation: 'answering', annotation_complete: 'answered',
+  translation_complete: 'translated', final_edit: 'editing Reader edition', final_edit_ready: 'suggestions ready for review',
+  final_edit_unchanged: 'no changes suggested', final_edit_held: 'questions returned to review', final_edit_superseded: 'reviewed text changed',
 };
 const operations: Record<string, string> = {tokenization: 'Preparing words', translation: 'Translating', phonetics: 'Adding phonetics', policy_checks: 'Checking terms',
-  review: 'Reviewing', ai_review: 'Reviewing', alignment: 'Aligning', research: 'Researching', annotation: 'Answering', segmentation: 'Dividing into passages', preflight: 'Starting'};
+  review: 'Reviewing', ai_review: 'Reviewing', alignment: 'Aligning', research: 'Researching', annotation: 'Answering', segmentation: 'Dividing into passages', preflight: 'Starting', final_edit: 'Editing Reader edition'};
 const stepStates: Record<string, string> = {running: 'running', completed: 'done', failed: 'failed', interrupted: 'stopped'};
 const label = (value: string | undefined, map: Record<string, string>) => value ? map[value] ?? value.replaceAll('_', ' ') : '';
 const transportFailures: Record<string, string> = {websocket_idle_timeout: 'WebSocket stopped sending events',

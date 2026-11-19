@@ -552,6 +552,15 @@ class AutoFixSettings(Model):
     rounds: Annotated[int, Field(ge=1, le=5)] = 3
 
 
+PipelineStage = Literal["auto_translate", "auto_review", "auto_fix", "final_edit"]
+
+
+class ProjectPipelineUpdate(Model):
+    operation_id: Identity
+    stage: PipelineStage
+    enabled: bool
+
+
 class PassageFixInput(Model):
     operation_id: Identity
     expected_revision: Positive
@@ -561,6 +570,9 @@ class PassageFixInput(Model):
 
 class ProjectCreate(Model):
     auto_fix: AutoFixSettings | None = Field(default=None, exclude_if=lambda value: value is None)
+    auto_translate: bool | None = Field(default=None, exclude_if=lambda value: value is None)
+    auto_review: bool = Field(default=True, exclude_if=lambda value: value is True)
+    final_edit: bool = Field(default=False, exclude_if=lambda value: value is False)
     processing: ProcessingSettings | None = Field(default=None, exclude_if=lambda value: value is None)
     title: str = ""
     text: str | None = None
@@ -624,6 +636,9 @@ class GeminiKeyInput(Model):
 
 class Project(ArtifactModel):
     auto_fix: AutoFixSettings | None = Field(default=None, exclude_if=lambda value: value is None)
+    auto_translate: bool | None = Field(default=None, exclude_if=lambda value: value is None)
+    auto_review: bool = Field(default=True, exclude_if=lambda value: value is True)
+    final_edit_cycle: Identity | None = Field(default=None, exclude_if=lambda value: value is None)
     processing: ProcessingSettings | None = Field(default=None, exclude_if=lambda value: value is None)
     # Older projects have no recorded setup choice and retain their existing edition options.
     include_word_translation: bool | None = Field(default=None, exclude_if=lambda value: value is None)

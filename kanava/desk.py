@@ -112,6 +112,7 @@ def _summary(services, db, project_id, project):
     return {'project_id': project_id, 'title': project.get('title'), 'author': project.get('author') or '',
             'english_title': readable['title'] if readable else None,
             'last_edited_at': max(edited) if edited else None, 'editions': current,
+            'pipeline': services.projects.pipeline_settings(db, project),
             'processing': processing(services, db, project_id)}
 
 

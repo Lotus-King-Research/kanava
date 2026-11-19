@@ -1,4 +1,5 @@
 import {api, button, el, notify} from './client';
+import type {PipelineState} from './project_pipeline';
 
 /** The bar's processing status (H1): what the AI is doing for this text, at a glance, and a way on
  * when it needs you. The summary comes from /projects/{id}/status (kanava/desk.py). */
@@ -14,7 +15,7 @@ export interface ProcessingSummary {
 export interface EditionProgress {translation_edition_id: string; name: string; target_language: string; purpose: string; total: number | null; accepted: number; ready: number; title: string | null; last_edited_at: string | null}
 /** A text at a glance: the bar's poll and each Library entry. */
 export interface SourceStatus {total: number | null; processing: ProcessingSummary | null}
-export interface TextStatus {project_id: string; title: string; author: string; english_title: string | null; last_edited_at: string | null; editions: EditionProgress[]; processing: ProcessingSummary; source_status?: SourceStatus}
+export interface TextStatus {project_id: string; title: string; author: string; english_title: string | null; last_edited_at: string | null; editions: EditionProgress[]; pipeline: PipelineState; processing: ProcessingSummary; source_status?: SourceStatus}
 
 /** What each stage of a translation run is doing, in the translator's words. */
 const stages: Record<string, string> = {
@@ -22,7 +23,7 @@ const stages: Record<string, string> = {
   phonetics: 'Adding phonetics', policy_checks: 'Checking terms', ai_review: 'Reviewing',
 };
 /** Work that isn't a run over the whole text, by kind. */
-const kinds: Record<string, string> = {review: 'Reviewing', alignment: 'Aligning', research: 'Researching', annotation: 'Answering a note', pipeline: 'Translating', passage_fix: 'Fixing passage'};
+const kinds: Record<string, string> = {review: 'Reviewing', alignment: 'Aligning', research: 'Researching', annotation: 'Answering a note', pipeline: 'Translating', passage_fix: 'Fixing passage', final_edit: 'Editing Reader edition'};
 /** Why work stopped, for the chip; the full message is in the popover. */
 const reasons: Record<string, string> = {
   RATE_LIMITED: 'rate limited', NETWORK_UNAVAILABLE: 'no network', AUTHENTICATION_REQUIRED: 'sign-in needed', MODEL_UNAVAILABLE: 'model unavailable',

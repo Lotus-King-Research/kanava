@@ -89,13 +89,31 @@ class Projects:
             name=name, purpose=purpose, language=language, source_edition_id=source.source_edition_id,
             text_version_id=source.active_text_version_id)) for name, purpose in defaults]
 
+    @staticmethod
+    def pipeline_settings(db, project):
+        if isinstance(project, Project):
+            project = project.model_dump()
+        translate = project.get("auto_translate")
+        if translate is None:
+            initial = db.execute("""SELECT kind FROM events WHERE entity_id=?
+                AND kind IN ('pipeline.queued','pipeline.paused') ORDER BY sequence LIMIT 1""",
+                (project["project_id"],)).fetchone()
+            translate = initial is None or initial[0] == "pipeline.queued"
+        return {"auto_translate": translate, "auto_review": project.get("auto_review", True),
+                "auto_fix": bool((project.get("auto_fix") or {}).get("enabled")),
+                "final_edit": bool(project.get("final_edit_cycle"))}
+
     def _enqueue(self, db, project_id: str, source_edition_id: str, edition_ids: list[str], *,
-                 auto_process: bool = True, max_parallel_segments: int = 1, processing=None):
+                 auto_process: bool = True, automatic: bool = True, max_parallel_segments: int = 1, processing=None):
         job_id, timestamp = identity("job_"), now()
-        state = "queued" if auto_process else "paused"
         source, _ = self.r.entity(db, source_edition_id, SourceEdition, "source_edition")
         payload = {"schema_version": 1, "source_edition_id": source_edition_id, "text_version_id": source.active_text_version_id, "edition_ids": edition_ids}
         project, _ = self.r.entity(db, project_id, Project, "project")
+        paused = not auto_process or (automatic and not self.pipeline_settings(db, project)["auto_translate"])
+        state = "paused" if paused else "queued"
+        payload["automatic"] = automatic
+        if paused and automatic:
+            payload["pipeline_paused"] = True
         processing = processing or project.processing
         if processing is not None:
             payload["processing"] = processing.model_dump()
@@ -130,6 +148,8 @@ class Projects:
             project = Project(project_id=project_id, title=request.title.strip() or imported.title or "Untitled text",
                               author=request.author or imported.author, original_import_id=import_record.import_id,
                               processing=request.processing, auto_fix=request.auto_fix,
+                              auto_translate=request.auto_translate, auto_review=request.auto_review,
+                              final_edit_cycle=identity("cycle_") if request.final_edit else None,
                               include_word_translation=request.include_word_translation,
                               selected_source_edition_id=source_id, created_at=now(), updated_at=now())
             self.r.put_entity(db, project_id, "project", project, 0, project_id)
