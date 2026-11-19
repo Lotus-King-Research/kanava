@@ -2,6 +2,7 @@ import json
 import os
 import sys
 import textwrap
+import threading
 import time
 
 import pytest
@@ -17,7 +18,7 @@ from kanava.contracts import (
     ProjectCreate,
     ReviewResponse,
 )
-from kanava.pipeline import Pipeline
+from kanava.pipeline import JobCancellation, Pipeline
 from kanava.token_usage import ledger
 
 
@@ -42,7 +43,7 @@ def quota_cli(tmp_path, monkeypatch):
         state["review_calls"] += 1
         marker.write_text(json.dumps(state))
         if not state.get("successful"):
-            print(json.dumps({"event": "result", "result": {"status": "ERROR", "error": "Review unavailable"}}))
+            print(json.dumps({"event": "result", "result": {"status": "ERROR", "error": state.get("error", "Review unavailable")}}))
             raise SystemExit(1)
         schema = json.loads(Path(args[args.index("--json-schema") + 1]).read_bytes())
         prompt = json.loads(json.loads(sys.stdin.readline())["message"]["content"])
@@ -124,6 +125,7 @@ def test_review_quota_wait_is_visible_and_resumes_after_restart(tmp_path, monkey
         clock.setattr("kanava.antigravity_review.time.time", lambda: reset + 1)
         worker.recover_review_quota()
         assert worker.detail(job)["job"]["state"] == "queued"
+        assert "review_retry_at" not in json.loads(worker.detail(job)["job"]["payload"])
         assert worker.run_next()
     done = worker.detail(job)
     assert done["job"]["state"] == "completed"
@@ -131,6 +133,81 @@ def test_review_quota_wait_is_visible_and_resumes_after_restart(tmp_path, monkey
     assert step["request_id"] == request and len(step["attempt_ids"]) == 2
     calls = json.loads(marker.read_text())
     assert (calls["review_calls"], calls["usage_calls"]) == (2, 2)
+
+
+def test_malformed_usage_keeps_the_original_review_failure(tmp_path, quota_cli):
+    marker, _ = quota_cli
+    data = json.loads(marker.read_text())
+    data["buckets"][0]["reset_time"] = None
+    marker.write_text(json.dumps(data))
+    services = Services(tmp_path / "library")
+    result = AntigravityReview(services.workspace).execute("request-malformed", {}, ReviewResponse,
+                                                        GeminiReviewProfile.from_execution(ExecutionProfile()))
+    assert result.error["code"] == "EXECUTION_FAILED"
+    with services.workspace.repo.connection() as db:
+        finished = services.workspace.repo.document(db, db.execute(
+            "SELECT artifact_ref FROM events WHERE entity_id='request-malformed' AND kind='execution.finished'").fetchone()[0])
+        assert finished["error"]["code"] == "EXECUTION_FAILED"
+
+
+def test_cancel_during_usage_refresh_never_starts_a_review(tmp_path, monkeypatch, quota_cli):
+    marker, _ = quota_cli
+    services = Services(tmp_path / "library")
+    repo = services.workspace.repo
+    with repo.transaction() as db:
+        repo.save_setting(db, "global", "antigravity_usage", {"exhausted": True, "retry_at": 0}, 0)
+    cancelled = threading.Event()
+    monkeypatch.setattr("kanava.antigravity_review.usage_status", lambda *args: cancelled.set())
+    result = AntigravityReview(services.workspace).execute("request-cancelled", {}, ReviewResponse,
+        GeminiReviewProfile.from_execution(ExecutionProfile()), cancelled)
+    assert result.error["code"] == "EXECUTION_CANCELLED" and not result.execution.process_started
+    assert json.loads(marker.read_text())["review_calls"] == 0
+
+
+@pytest.mark.parametrize("crash", [False, True])
+def test_review_wait_survives_a_crossed_deadline_or_interrupted_checkpoint(tmp_path, monkeypatch, quota_cli, crash):
+    marker, _ = quota_cli
+    services = Services(tmp_path / "library")
+    worker = services.pipeline
+    native_execute = worker.cli.execute
+    fixture = FixtureCli(services)
+    original = fixture.execute
+
+    def execute(request, operation, *args, **kwargs):
+        if operation != "review":
+            return original(request, operation, *args, **kwargs)
+        result = native_execute(request, operation, *args, **kwargs)
+        if crash:
+            raise SystemExit("Worker interrupted after committing execution.finished.")
+        result.error["retry_at"] = time.time() - 1
+        return result
+
+    fixture.execute = execute
+    worker.cli = fixture
+    project = services.projects.create(ProjectCreate(text="བོད་ ཡིག།"), "interrupted-quota")
+    job = project["job_id"]
+    if crash:
+        with pytest.raises(SystemExit):
+            worker.run_next()
+        assert "review_retry_at" not in json.loads(worker.detail(job)["job"]["payload"])
+        worker = Pipeline(services, fixture)
+        worker.recover_jobs()
+        def no_wait(*args):
+            raise AssertionError("A retained quota wait must release the worker.")
+        monkeypatch.setattr(JobCancellation, "wait", no_wait)
+    assert worker.run_next()
+    blocked = worker.detail(job)
+    assert blocked["job"]["state"] == "blocked" and blocked["run"]["error"]["code"] == "RATE_LIMITED"
+    assert "review_retry_at" in json.loads(blocked["job"]["payload"])
+    assert json.loads(marker.read_text())["review_calls"] == 1
+    if not crash:
+        worker.recover_review_quota()
+        assert worker.detail(job)["job"]["state"] == "queued"
+    else:
+        fixture.execute = original
+        other = services.projects.create(ProjectCreate(text="བོད་ ཡིག།"), "unrelated")
+        assert worker.run_next()
+        assert worker.detail(other["job_id"])["job"]["state"] == "completed"
 
 
 @pytest.mark.parametrize(("scenario", "state", "attempts", "warnings"), [

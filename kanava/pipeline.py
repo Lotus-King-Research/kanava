@@ -289,7 +289,8 @@ class Pipeline:
             return
         with self.r.transaction() as db:
             for job_id, run_id, updated_at in candidates:
-                changed = db.execute("""UPDATE jobs SET state='queued',error=NULL,updated_at=?
+                changed = db.execute("""UPDATE jobs SET state='queued',error=NULL,updated_at=?,
+                    payload=json_remove(payload,'$.review_retry_at')
                     WHERE id=? AND state='blocked' AND updated_at=?""", (now(), job_id, updated_at))
                 if not changed.rowcount:
                     continue
@@ -300,6 +301,15 @@ class Pipeline:
                 self.w.audit(db, job_id, 'pipeline.recovered', {'state': 'queued', 'reason': reason})
                 if reset_retry_budget:
                     self.w.audit(db, job_id, 'pipeline.retry_budget_reset', {})
+
+    def _review_quota_wait(self, run, error):
+        retry_at = error.get('retry_at')
+        with self.r.transaction() as db:
+            self.guard(run.job_id)(db)
+            db.execute("UPDATE jobs SET payload=json_remove(payload,'$.review_retry_at') WHERE id=?", (run.job_id,))
+            if type(retry_at) in (int, float) and 0 <= retry_at < float('inf'):
+                db.execute("UPDATE jobs SET payload=json_set(payload,'$.review_retry_at',?) WHERE id=?", (retry_at, run.job_id))
+                self.w.audit(db, run.job_id, 'pipeline.review_quota_wait', {'retry_at': retry_at})
 
     def control(self, job_id: str, action: str, expected_state: str | None = None):
         if action not in {'pause', 'cancel', 'resume', 'retry'}:
@@ -682,14 +692,22 @@ class Pipeline:
             spent = 0
             pipeline_review = step.operation == 'review' and db.execute(
                 "SELECT 1 FROM jobs WHERE id=? AND kind='pipeline'", (run.job_id,)).fetchone()
+            reset = db.execute("SELECT COALESCE(MAX(sequence),0) FROM events WHERE entity_id=? AND kind='pipeline.retry_budget_reset'",
+                               (run.job_id,)).fetchone()[0]
             if defer_retry or pipeline_review:
-                reset = db.execute("SELECT COALESCE(MAX(sequence),0) FROM events WHERE entity_id=? AND kind='pipeline.retry_budget_reset'",
-                                   (run.job_id,)).fetchone()[0]
                 spent = sum(seq > reset and (event['status'] == 'completed' or
                     (event.get('error') or {}).get('code') in RETRYABLE) for seq, event in observed)
             finished_ids = [event['attempt_id'] for event in finished_events]
             retry_at = ((finished_events[-1].get('error') or {}).get('retry_at', 0)
                         if finished_events else 0)
+            quota_wait = None
+            if step.operation == 'review' and finished_events:
+                error = finished_events[-1].get('error') or {}
+                latest = self.r.load(db, finished_events[-1]['attempt_id'], ExecutionRecord, 'execution')
+                if error.get('code') == 'RATE_LIMITED' and latest.transport == 'antigravity':
+                    retry_at = 0
+                    if observed[-1][0] > reset:
+                        quota_wait = error
             step.attempt_ids = list(dict.fromkeys(step.attempt_ids + finished_ids))
             prior_execution = None
             for attempt_id in reversed(step.attempt_ids):
@@ -713,6 +731,16 @@ class Pipeline:
                 retained_error = exc
                 if not is_batch:
                     repair = _repair_diagnostics(exc, candidate)
+        if quota_wait is not None:
+            if cancel.is_set():
+                raise Interrupted()
+            self._review_quota_wait(run, quota_wait)
+            with self.r.transaction() as db:
+                _, version = self.r.entity(db, step.step_id, RunStep, 'run_step')
+                step.state, step.updated_at = 'failed', now()
+                step.error = Diagnostic(code=quota_wait['code'], path=key, message=quota_wait['message'])
+                self.r.put_entity(db, step.step_id, 'run_step', step, version, run.pipeline_run_id)
+            fail(quota_wait['code'], quota_wait['message'])
         if spent > profile.retry_limit:
             error = (step.error.model_dump() if step.error else (finished_events[-1].get('error')
                      if finished_events else None)) or (retained_error.payload() if retained_error else None)
@@ -759,13 +787,8 @@ class Pipeline:
                     raise Interrupted()
                 if execution.error:
                     retry_at = execution.error.get('retry_at', 0)
-                    if (execution.execution.transport == 'antigravity' and execution.error['code'] == 'RATE_LIMITED'
-                            and retry_at > time.time()):
-                        with self.r.transaction() as db:
-                            self.guard(run.job_id)(db)
-                            db.execute("UPDATE jobs SET payload=json_set(payload,'$.review_retry_at',?) WHERE id=?",
-                                       (retry_at, run.job_id))
-                            self.w.audit(db, run.job_id, 'pipeline.review_quota_wait', {'retry_at': retry_at})
+                    if execution.execution.transport == 'antigravity' and execution.error['code'] == 'RATE_LIMITED':
+                        self._review_quota_wait(run, execution.error)
                     fail(execution.error['code'], execution.error['message'])
                 result = apply(execution.value, execution.execution)
                 self._step_finish(step, result)
