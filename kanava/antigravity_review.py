@@ -148,7 +148,7 @@ def failure_evidence(directory, env, exit_code):
                     entry = json.loads(line)
                 except ValueError:
                     continue
-                if (isinstance(entry, dict) and entry.get("status") in {"ERROR", "INVALID"}
+                if (isinstance(entry, dict) and entry.get("status") in ("ERROR", "INVALID")
                         and isinstance(entry.get("error"), str)):
                     messages.append(entry["error"])
     except (OSError, ValueError, TypeError, AttributeError):
@@ -160,7 +160,9 @@ def failure_evidence(directory, env, exit_code):
         message = re.sub(r'https?://[^\s"\x27]+', lambda m: m[0].split("?", 1)[0].split("#", 1)[0], message)
         if message and message not in errors:
             errors.append(message[:2048])
-    return {"exit_code": exit_code, "provider_status": result.get("status"), "conversation_id": conversation,
+    provider_status = result.get("status")
+    return {"exit_code": exit_code, "provider_status": provider_status[:64] if isinstance(provider_status, str) else None,
+            "conversation_id": conversation,
             "provider_errors": errors[-4:]}
 
 
@@ -381,7 +383,7 @@ class AntigravityReview:
         if error and process_started:
             try:
                 evidence = failure_evidence(directory, env, exit_code)
-            except OSError as exc:
+            except (OSError, ValueError, TypeError, AttributeError) as exc:
                 evidence = {"exit_code": exit_code, "diagnostic_error": type(exc).__name__}
         if evidence.get("provider_errors"):
             if error["code"] == "EXECUTION_FAILED":
