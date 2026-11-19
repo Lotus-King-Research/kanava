@@ -787,6 +787,47 @@ def test_failed_translation_batch_yields_to_other_groups_and_keeps_retry_budget(
     assert [p for op, p in fixture.calls if op == 'translation'] == [translations[0]]
 
 
+@pytest.mark.parametrize('interrupt', [False, True])
+def test_translation_batch_repair_receives_retained_candidate_and_validation_errors(tmp_path, interrupt):
+    services = Services(tmp_path)
+    project = services.projects.create(ProjectCreate(title='Batch repair evidence',
+        text='\n\n'.join(['བོད་ ཡིག།'] * 4), processing={'mode': 'batch', 'batch_size': 2}), 'batch-repair')
+    fixture = FixtureCli(services)
+    worker = Pipeline(services, fixture)
+    original = None
+
+    def invalid_first(operation, result):
+        nonlocal original
+        if operation == 'translation' and original is None:
+            result = result.model_copy(deep=True)
+            group = result.items[0].outputs[0].alignment[0]
+            group.kind, group.source_token_ids, group.reason = 'source_implicit', [], 'its'
+            original = result.model_dump()
+            if interrupt:
+                worker.stopping.set()
+        return result
+
+    fixture.transform_result = invalid_first
+    assert worker.run_next()
+    if interrupt:
+        worker = Pipeline(services, fixture)
+        worker.recover_jobs()
+        assert worker.run_next()
+    assert worker.detail(project['job_id'])['job']['state'] == 'completed'
+    translations = [prompt for operation, prompt in fixture.calls if operation == 'translation']
+    retry = next(prompt for prompt in translations if 'previous_attempt_diagnostics' in prompt)
+    repair = retry['previous_attempt_diagnostics']
+    assert repair['error']['code'] == 'VALIDATION_FAILED'
+    assert original['items'][0]['request_id'] in repair['error']['message']
+    assert 'passage 1' in repair['error']['message']
+    assert any(d['code'] == 'ALIGNMENT_KIND_INVALID' for d in repair['error']['diagnostics'])
+    assert repair['candidate']['items'][0]['request_id'] == original['items'][0]['request_id']
+    assert repair['candidate']['items'][0]['outputs'][0]['alignment'][0]['kind'] == 'source_implicit'
+    assert retry['context'] == translations[0]['context'] and retry['request'] == translations[0]['request']
+    edition = project['editions'][0]['translation_edition_id']
+    assert services.editor.state(edition, 2)['head']['revision'] == 1
+
+
 def test_sign_in_during_saved_review_requeues_failed_translation(tmp_path, monkeypatch):
     services, project = parallel_project(tmp_path, 1, 2)
     review_started, finish_review, auth_failed = (threading.Event() for _ in range(3))

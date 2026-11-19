@@ -826,8 +826,7 @@ class Pipeline:
                 if exc.code not in RETRYABLE:
                     raise
                 retained_error = exc
-                if not is_batch:
-                    repair = _repair_diagnostics(exc, candidate)
+                repair = _repair_diagnostics(exc, candidate)
         if quota_wait is not None:
             if cancel.is_set():
                 raise Interrupted()
@@ -910,7 +909,7 @@ class Pipeline:
                     raise
                 if defer_retry and execution is not None:
                     raise RetryTranslationGroup() from exc
-                if not is_batch and (execution is None or execution.value is not None or repair is None):
+                if execution is None or execution.value is not None or repair is None:
                     repair = _repair_diagnostics(exc, execution.value if execution else None)
         raise AssertionError('Bounded retry loop must return or raise.')
 
