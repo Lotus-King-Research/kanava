@@ -62,6 +62,14 @@ command can start a specific run. Auto-review schedules AI review of accepted te
 outstanding reviews when switched on. Auto-fix uses the project's saved round limit and reviews
 each correction before considering another round.
 
+After an investigation settles a translator question without changing its English,
+use `POST /api/editions/{edition_id}/segments/{segment_id}/translation-issues/resolve`
+with the `TranslationIssueResolution` schema. Supply the exact revision, draft sequence,
+current passing AI review, selected issue indexes, completed translator-AI evidence notes,
+and the supported reading. The operation retains the original questions and evidence in
+a completed source note, accepts a new revision with the remaining questions, and queues
+a fresh review. It preserves the English, source, alignment, formatting and human Ready state.
+
 Final edit is off by default. Enabling it arms one whole-edition edit for each English Reader
 edition on the selected source. Every source passage must have aligned, accepted English with
 current review evidence and settled comments. A query returns to the Notes workflow and holds
