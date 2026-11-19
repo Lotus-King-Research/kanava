@@ -266,10 +266,16 @@ def validate_alignment(source: list[Token], target: list[Token], groups: list[Al
             message = "The declared relationship has invalid token kinds, sides, or metadata."
             if group.kind == "target_grammar":
                 message = ("target_grammar requires target-only lexical ownership: empty source_token_ids, "
-                           "nonempty target tokens/spans, an explicit reason, and no transliteration metadata.")
+                           "nonempty target tokens/spans, an explicit reason, and no transliteration metadata. "
+                           "Put punctuation in a separate punctuation group.")
             elif group.kind == "source_implicit":
                 message = ("source_implicit requires source-only lexical ownership: nonempty source_token_ids, "
-                           "empty target tokens/spans, an explicit reason, and no transliteration metadata.")
+                           "empty target tokens/spans, an explicit reason, and no transliteration metadata. "
+                           "Put punctuation in a separate punctuation group.")
+            elif group.kind == "punctuation":
+                message = ("punctuation requires only punctuation tokens, at least one nonempty side, "
+                           "an explicit reason for source-only or target-only punctuation, "
+                           "and no transliteration metadata.")
             ds.append(Diagnostic(code="ALIGNMENT_KIND_INVALID", path=path, message=message))
         if group.kind in ("target_grammar", "source_implicit") and valid:
             ds.append(Diagnostic(code=group.kind.upper() + "_REVIEW", path=path, message=group.reason or "", severity="notice"))

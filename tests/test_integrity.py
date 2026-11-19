@@ -158,6 +158,24 @@ def test_grammar_implicit_and_punctuation_require_explicit_reason():
         validate_alignment(source, target, groups, set())
 
 
+@pytest.mark.parametrize("side", ["source", "target"])
+@pytest.mark.parametrize("reason", [None, "  "])
+def test_one_sided_punctuation_requires_an_actionable_reason(side, reason):
+    source = target_tokens("a;" if side == "source" else "a", "bo", character_profile())
+    target = target_tokens("b" if side == "source" else "b,", "en", character_profile())
+    punctuation = group([2] if side == "source" else [], [2] if side == "target" else [],
+                        "punctuation", reason)
+    groups = [group([1], [1]), punctuation]
+    with pytest.raises(KanavaError) as error:
+        validate_alignment(source, target, groups, set())
+    assert len(error.value.diagnostics) == 1
+    diagnostic = error.value.diagnostics[0]
+    assert diagnostic.code == "ALIGNMENT_KIND_INVALID" and diagnostic.path == "alignment[1]"
+    assert "explicit reason" in diagnostic.message and f"{side}-only" in diagnostic.message
+    punctuation.reason = "Punctuation adjusted for English syntax."
+    assert validate_alignment(source, target, groups, set()) == []
+
+
 @pytest.mark.parametrize("kind", ["target_grammar", "source_implicit"])
 def test_one_sided_alignment_directions_are_explicit_and_enforced(kind):
     if kind == "target_grammar":
