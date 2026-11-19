@@ -159,8 +159,9 @@ def failure_evidence(directory, env, exit_code):
         message = re.sub(r"(?i)Bearer\s+\S+", "Bearer [redacted]", message)
         message = re.sub(r'(?i)(access_token|refresh_token|api_key)([\s"\x27:=]+)[^\s&"\x27]+', r"\1\2[redacted]", message)
         message = re.sub(r'https?://[^\s"\x27]+', lambda m: m[0].split("?", 1)[0].split("#", 1)[0], message)
+        message = message[:2048]
         if message and message not in errors:
-            errors.append(message[:2048])
+            errors.append(message)
     provider_status = result.get("status")
     return {"exit_code": exit_code, "provider_status": provider_status[:64] if isinstance(provider_status, str) else None,
             "conversation_id": conversation,
@@ -399,6 +400,8 @@ class AntigravityReview:
             if not quota_error(quota):
                 quota = usage_status(self.w, executable, env, cancel)
             if wait := quota_error(quota):
+                if error.get("diagnostics"):
+                    wait["diagnostics"] = error["diagnostics"]
                 error = wait
         usage = (result or {}).get("usage") or {}
         tokens = reported_usage({**usage, "cached_input_tokens": usage.get("cache_read_tokens"),

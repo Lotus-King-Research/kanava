@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 from test_pipeline import FixtureCli
 
-from kanava.antigravity_review import AntigravityReview, quota_error
+from kanava.antigravity_review import AntigravityReview, failure_evidence, quota_error
 from kanava.api import Services, create_app
 from kanava.contracts import (
     ExecutionProfile,
@@ -90,7 +90,8 @@ def test_failed_review_checks_native_usage_and_only_waits_when_exhausted(tmp_pat
     if remaining == 0:
         assert result.error["retry_at"] == reset
         again = review.execute("request-quota-next", {}, ReviewResponse, profile)
-        assert again.error == result.error and not again.execution.process_started
+        assert again.error == {key: value for key, value in result.error.items() if key != "diagnostics"}
+        assert not again.execution.process_started
     calls = json.loads(marker.read_text())
     assert (calls["review_calls"], calls["usage_calls"]) == (1, 1)
     with services.workspace.repo.connection() as db:
@@ -161,23 +162,34 @@ def test_malformed_usage_keeps_the_original_review_failure(tmp_path, quota_cli):
 
 
 @pytest.mark.parametrize("large_stream", [False, True])
-def test_native_review_errors_are_retained_when_the_stream_omits_the_reason(tmp_path, quota_cli, large_stream):
+@pytest.mark.parametrize("remaining", [0, .5])
+def test_native_review_errors_are_retained_when_the_stream_omits_the_reason(tmp_path, quota_cli, large_stream, remaining):
     marker, _ = quota_cli
     data = json.loads(marker.read_text())
     data.update(error="", native_error="invalid arguments:\n- at '/findings/0/target_spans/0': got array, want object",
                 large_stream=large_stream)
-    data["buckets"][0]["remaining_fraction"] = .5
+    data["buckets"][0]["remaining_fraction"] = remaining
     marker.write_text(json.dumps(data))
     services = Services(tmp_path / "library")
     result = AntigravityReview(services.workspace).execute("request-native-error", {}, ReviewResponse,
                                                         GeminiReviewProfile.from_execution(ExecutionProfile()))
-    assert result.error["code"] == "SCHEMA_INVALID"
+    assert result.error["code"] == ("RATE_LIMITED" if remaining == 0 else "SCHEMA_INVALID")
     assert result.error["diagnostics"][0]["message"] == data["native_error"]
     with services.workspace.repo.connection() as db:
         evidence = services.workspace.repo.document(db, result.execution.stderr_ref)
         assert evidence["provider_errors"] == [data["native_error"]]
         assert evidence["conversation_id"] == "3c19bf01-b621-4954-b769-420b541db31b"
         assert "Private reasoning" not in json.dumps(evidence)
+        event = services.workspace.repo.document(db, db.execute(
+            "SELECT artifact_ref FROM events WHERE entity_id='request-native-error' AND kind='execution.finished'").fetchone()[0])
+        assert event["error"] == result.error
+
+
+def test_repeated_long_provider_errors_do_not_displace_distinct_errors(tmp_path):
+    messages = ["A distinct failure", *("x" * 3000 for _ in range(5))]
+    (tmp_path / "stdout.jsonl").write_text("\n".join(
+        json.dumps({"event": "result", "result": {"status": "ERROR", "error": message}}) for message in messages))
+    assert failure_evidence(tmp_path, {"HOME": str(tmp_path)}, 1)["provider_errors"] == [messages[0], "x" * 2048]
 
 
 def test_cancel_during_usage_refresh_never_starts_a_review(tmp_path, monkeypatch, quota_cli):
