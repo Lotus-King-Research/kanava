@@ -1,13 +1,136 @@
+import json
 import os
 import sys
 import textwrap
+import time
 
 import pytest
+from fastapi.testclient import TestClient
 from test_pipeline import FixtureCli
 
-from kanava.api import Services
-from kanava.contracts import ExecutionRecord, ProjectCreate
+from kanava.antigravity_review import AntigravityReview, quota_error
+from kanava.api import Services, create_app
+from kanava.contracts import (
+    ExecutionProfile,
+    ExecutionRecord,
+    GeminiReviewProfile,
+    ProjectCreate,
+    ReviewResponse,
+)
+from kanava.pipeline import Pipeline
 from kanava.token_usage import ledger
+
+
+@pytest.fixture
+def quota_cli(tmp_path, monkeypatch):
+    script = tmp_path / "agy"
+    script.write_text("#!" + sys.executable + "\n" + textwrap.dedent('''\
+        import json, os, sys, time
+        from pathlib import Path
+
+        marker = Path(os.environ["KANAVA_TEST_USAGE_STATE"])
+        state = json.loads(marker.read_text())
+        args = sys.argv
+        if "-p" in args:
+            assert args[args.index("-p") + 1] == "/usage"
+            assert "--disable-slash-commands" not in args
+            state["usage_calls"] += 1
+            marker.write_text(json.dumps(state))
+            print(json.dumps({"status": "SUCCESS", "num_turns": 0, "command": {"name": "usage", "data": {
+                "groups": [{"name": "Gemini Models", "buckets": state["buckets"]}]}}}))
+            raise SystemExit(0)
+        state["review_calls"] += 1
+        marker.write_text(json.dumps(state))
+        if not state.get("successful"):
+            print(json.dumps({"event": "result", "result": {"status": "ERROR", "error": "Review unavailable"}}))
+            raise SystemExit(1)
+        schema = json.loads(Path(args[args.index("--json-schema") + 1]).read_bytes())
+        prompt = json.loads(json.loads(sys.stdin.readline())["message"]["content"])
+        results = [{"request_id": item["request_id"], "outcome": "pass", "findings": []}
+                   for item in prompt["context"]["items"]]
+        print(json.dumps({"event": "init", "init": {"model": args[args.index("--model") + 1],
+            "agent": args[args.index("--agent") + 1], "json_schema": schema, "permission_mode": "strict"}}))
+        print(json.dumps({"event": "result", "result": {"status": "SUCCESS", "structured_output": {"items": results}}}))
+        '''))
+    script.chmod(0o700)
+    marker = tmp_path / "usage-state.json"
+    reset = int(time.time()) + 300
+    from datetime import UTC, datetime
+    marker.write_text(json.dumps({"review_calls": 0, "usage_calls": 0, "buckets": [
+        {"window": "5h", "remaining_fraction": 0, "reset_time": datetime.fromtimestamp(reset, UTC).isoformat()}]}))
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("KANAVA_AI_REVIEW_TRANSPORT", "antigravity")
+    monkeypatch.setenv("KANAVA_TEST_USAGE_STATE", str(marker))
+    return marker, reset
+
+
+@pytest.mark.parametrize("remaining", [0, .5])
+def test_failed_review_checks_native_usage_and_only_waits_when_exhausted(tmp_path, quota_cli, remaining):
+    marker, reset = quota_cli
+    data = json.loads(marker.read_text())
+    data["buckets"][0]["remaining_fraction"] = remaining
+    marker.write_text(json.dumps(data))
+    services = Services(tmp_path / "library")
+    review = AntigravityReview(services.workspace)
+    profile = GeminiReviewProfile.from_execution(ExecutionProfile())
+    result = review.execute("request-quota", {}, ReviewResponse, profile)
+    assert result.error["code"] == ("RATE_LIMITED" if remaining == 0 else "EXECUTION_FAILED")
+    if remaining == 0:
+        assert result.error["retry_at"] == reset
+        again = review.execute("request-quota-next", {}, ReviewResponse, profile)
+        assert again.error == result.error and not again.execution.process_started
+    calls = json.loads(marker.read_text())
+    assert (calls["review_calls"], calls["usage_calls"]) == (1, 1)
+    with services.workspace.repo.connection() as db:
+        status, _ = services.workspace.repo.setting(db, "global", "antigravity_usage", {})
+        assert status["available"] and status["exhausted"] == (remaining == 0)
+        assert status["buckets"] == calls["buckets"]
+        if remaining == 0:
+            assert quota_error({**status, "retry_at": time.time() - 1})["retry_at"] > time.time()
+
+
+def test_review_quota_wait_is_visible_and_resumes_after_restart(tmp_path, monkeypatch, quota_cli):
+    marker, reset = quota_cli
+    app = create_app(tmp_path / "library", enable_workers=False)
+    services = app.state.services
+    worker = services.pipeline
+    native_execute = worker.cli.execute
+    fixture = FixtureCli(services)
+    original = fixture.execute
+    fixture.execute = lambda request, operation, *args, **kwargs: (
+        native_execute if operation == "review" else original)(request, operation, *args, **kwargs)
+    worker.cli = fixture
+    project = services.projects.create(ProjectCreate(text="བོད་ ཡིག།\n\nབོད་ ཡིག།",
+        processing={"mode": "batch", "batch_size": 2}), "quota-wait")
+    job = project["job_id"]
+    assert worker.run_next()
+    blocked = worker.detail(job)
+    assert blocked["job"]["state"] == "blocked" and blocked["run"]["error"]["code"] == "RATE_LIMITED"
+    assert json.loads(blocked["job"]["payload"])["review_retry_at"] == reset
+    request = next(s["request_id"] for s in blocked["steps"] if s["operation"] == "review")
+    client = TestClient(app, base_url="http://127.0.0.1:8743", headers={"X-Kanava-Client": "agent-cli"})
+    usage = client.get("/api/settings/ai-review").json()["usage"]
+    assert usage["retry_at"] == reset and usage["buckets"][0]["window"] == "5h"
+
+    worker = Pipeline(services, fixture)
+    worker.recover_review_quota()
+    assert worker.detail(job)["job"]["state"] == "blocked"
+    data = json.loads(marker.read_text())
+    data["successful"] = True
+    data["buckets"][0]["remaining_fraction"] = 1
+    marker.write_text(json.dumps(data))
+    with monkeypatch.context() as clock:
+        clock.setattr("kanava.antigravity_review.time.time", lambda: reset + 1)
+        worker.recover_review_quota()
+        assert worker.detail(job)["job"]["state"] == "queued"
+        assert worker.run_next()
+    done = worker.detail(job)
+    assert done["job"]["state"] == "completed"
+    step = next(s for s in done["steps"] if s["operation"] == "review")
+    assert step["request_id"] == request and len(step["attempt_ids"]) == 2
+    calls = json.loads(marker.read_text())
+    assert (calls["review_calls"], calls["usage_calls"]) == (2, 2)
 
 
 @pytest.mark.parametrize(("scenario", "state", "attempts", "warnings"), [

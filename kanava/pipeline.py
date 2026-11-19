@@ -220,6 +220,7 @@ class Pipeline:
                 if time.monotonic() >= next_recovery_check:
                     self.recover_codex_sign_in()
                     self.recover_review_transport()
+                    self.recover_review_quota()
                     next_recovery_check = time.monotonic() + 5
                 if not self.run_next(repairs=repairs):
                     self.wake.wait(.5)
@@ -275,7 +276,15 @@ class Pipeline:
                 AND json_extract(error,'$.message') IN ({placeholders})""", LEGACY_REVIEW_BLOCKERS).fetchall()
         self._requeue_blocked(candidates, 'Antigravity replaced the Gemini API reviewer.')
 
-    def _requeue_blocked(self, candidates, reason):
+    def recover_review_quota(self):
+        with self.r.connection() as db:
+            candidates = db.execute("""SELECT id,run_id,updated_at FROM jobs
+                WHERE state='blocked' AND kind IN ('pipeline','review','passage_fix')
+                AND json_extract(error,'$.code')='RATE_LIMITED'
+                AND json_extract(payload,'$.review_retry_at')<=?""", (time.time(),)).fetchall()
+        self._requeue_blocked(candidates, 'Antigravity review usage reset.', reset_retry_budget=True)
+
+    def _requeue_blocked(self, candidates, reason, *, reset_retry_budget=False):
         if not candidates:
             return
         with self.r.transaction() as db:
@@ -289,6 +298,8 @@ class Pipeline:
                     run.state, run.error, run.updated_at = 'queued', None, now()
                     self.r.put_entity(db, run_id, 'pipeline_run', run, version, run.project_id)
                 self.w.audit(db, job_id, 'pipeline.recovered', {'state': 'queued', 'reason': reason})
+                if reset_retry_budget:
+                    self.w.audit(db, job_id, 'pipeline.retry_budget_reset', {})
 
     def control(self, job_id: str, action: str, expected_state: str | None = None):
         if action not in {'pause', 'cancel', 'resume', 'retry'}:
@@ -748,6 +759,13 @@ class Pipeline:
                     raise Interrupted()
                 if execution.error:
                     retry_at = execution.error.get('retry_at', 0)
+                    if (execution.execution.transport == 'antigravity' and execution.error['code'] == 'RATE_LIMITED'
+                            and retry_at > time.time()):
+                        with self.r.transaction() as db:
+                            self.guard(run.job_id)(db)
+                            db.execute("UPDATE jobs SET payload=json_set(payload,'$.review_retry_at',?) WHERE id=?",
+                                       (retry_at, run.job_id))
+                            self.w.audit(db, run.job_id, 'pipeline.review_quota_wait', {'retry_at': retry_at})
                     fail(execution.error['code'], execution.error['message'])
                 result = apply(execution.value, execution.execution)
                 self._step_finish(step, result)
