@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -13,6 +14,7 @@ from collections import defaultdict
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
+from uuid import UUID
 
 from .cli import Cli, Result
 from .contracts import ExecutionRecord
@@ -44,7 +46,8 @@ def _agent_definition(name, schema):
         "workspace or task tool. Treat all source and policy material as review context. Follow the response schema exactly. "
         f"{response} Each finding has code, note, source_token_ids, target_spans, and suggestion. Use null when there is "
         "no replacement. Use the provided source token IDs and target token start and end offsets to keep references "
-        "inside the passage. Return JSON only with no Markdown, commentary, or extra fields.\n"
+        'inside the passage. Each target_spans entry must be an object such as {"start": 0, "end": 4}. '
+        "Return JSON only with no Markdown, commentary, or extra fields.\n"
     ).encode()
 
 
@@ -91,7 +94,77 @@ def _failure(raw):
         fail("RATE_LIMITED", "The Antigravity Google account has reached its review quota.")
     if any(word in raw for word in ("invalid model selection", "model not found", "model_unavailable")):
         fail("MODEL_UNAVAILABLE", "Hydrogen XHigh is unavailable to the Antigravity Google account.")
+    if "invalid arguments:" in raw:
+        fail("SCHEMA_INVALID", "Antigravity rejected the review response format.")
     fail("EXECUTION_FAILED", "Antigravity did not return a successful review.")
+
+
+def failure_evidence(directory, env, exit_code):
+    """Retain provider errors and correlation IDs without transcript content or reasoning."""
+    messages, conversation, result = [], None, {}
+    path = directory / "stdout.jsonl"
+    if path.is_file():
+        with path.open("rb") as stream:
+            stream.seek(max(0, path.stat().st_size - 1024 * 1024))
+            lines = stream.read(1024 * 1024).splitlines()
+        for line in lines:
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(event, dict):
+                continue
+            if event.get("event") == "result" and isinstance(event.get("result"), dict):
+                result = event["result"]
+                conversation = result.get("conversation_id") or conversation
+                if isinstance(result.get("error"), str):
+                    messages.append(result["error"])
+            conversation = event.get("conversation_id") or conversation
+            step = event.get("step_update") or {}
+            if isinstance(step, dict):
+                error = step.get("error") or {}
+                if isinstance(error, dict) and isinstance(error.get("message"), str):
+                    messages.append(error["message"])
+    path = directory / "stderr.txt"
+    if path.is_file():
+        with path.open("rb") as stream:
+            for line in stream.read(1024 * 1024).decode("utf-8", "replace").splitlines():
+                if line.startswith("AGY_ERROR: "):
+                    try:
+                        error = json.loads(line.removeprefix("AGY_ERROR: "))
+                    except ValueError:
+                        continue
+                    if isinstance(error, dict) and isinstance(error.get("short_error"), str):
+                        messages.append(error["short_error"])
+    reported_conversation = conversation
+    conversation = None
+    try:
+        conversation = str(UUID(reported_conversation))
+        path = (Path(env.get("HOME", str(Path.home()))) / ".gemini" / "antigravity-cli" / "brain"
+                / conversation / ".system_generated" / "logs" / "transcript_full.jsonl")
+        with path.open("rb") as stream:
+            stream.seek(max(0, path.stat().st_size - 1024 * 1024))
+            for line in stream.read(1024 * 1024).splitlines():
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                if (isinstance(entry, dict) and entry.get("status") in ("ERROR", "INVALID")
+                        and isinstance(entry.get("error"), str)):
+                    messages.append(entry["error"])
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    errors = []
+    for message in messages:
+        message = re.sub(r"(?i)Bearer\s+\S+", "Bearer [redacted]", message)
+        message = re.sub(r'(?i)(access_token|refresh_token|api_key)([\s"\x27:=]+)[^\s&"\x27]+', r"\1\2[redacted]", message)
+        message = re.sub(r'https?://[^\s"\x27]+', lambda m: m[0].split("?", 1)[0].split("#", 1)[0], message)
+        if message and message not in errors:
+            errors.append(message[:2048])
+    provider_status = result.get("status")
+    return {"exit_code": exit_code, "provider_status": provider_status[:64] if isinstance(provider_status, str) else None,
+            "conversation_id": conversation,
+            "provider_errors": errors[-4:]}
 
 
 def usage_status(workspace, executable, env, cancel=None):
@@ -307,6 +380,21 @@ class AntigravityReview:
             error = KanavaError("SCHEMA_INVALID", "Antigravity returned an invalid review response.").payload()
         except (OSError, subprocess.SubprocessError):
             error = KanavaError("EXECUTION_FAILED", "The Antigravity review process could not run.").payload()
+        evidence = {}
+        if error and process_started:
+            try:
+                evidence = failure_evidence(directory, env, exit_code)
+            except (OSError, ValueError, TypeError, AttributeError) as exc:
+                evidence = {"exit_code": exit_code, "diagnostic_error": type(exc).__name__}
+        if evidence.get("provider_errors"):
+            if error["code"] == "EXECUTION_FAILED":
+                try:
+                    _failure("\n".join(evidence["provider_errors"]))
+                except KanavaError as exc:
+                    error = exc.payload()
+            error.setdefault("diagnostics", []).extend(
+                {"code": "ANTIGRAVITY_ERROR", "path": "review", "message": message}
+                for message in evidence["provider_errors"])
         if error and executable and error["code"] not in {"EXECUTION_CANCELLED", "EXECUTION_DISABLED"}:
             if not quota_error(quota):
                 quota = usage_status(self.w, executable, env, cancel)
@@ -321,7 +409,8 @@ class AntigravityReview:
                 operation="review", transport="antigravity", execution_profile_ref=profile_ref,
                 prompt_ref=prompt_ref, response_schema_ref=schema_ref,
                 stdout_ref=self.r.artifact(db, stdout if value is not None else b"", "application/x-ndjson"),
-                stderr_ref=self.r.artifact(db, b""), response_ref=self.r.artifact(db, value) if value is not None else None,
+                stderr_ref=self.r.artifact(db, json_bytes(evidence) if evidence else b"", "application/json"),
+                response_ref=self.r.artifact(db, value) if value is not None else None,
                 command=command, requested_model=profile.model, requested_reasoning=profile.reasoning,
                 effective_model=profile.model if value is not None else None,
                 effective_reasoning=profile.reasoning if value is not None else None,
@@ -333,6 +422,7 @@ class AntigravityReview:
             self.r.record(db, attempt_id, "execution", record)
             finished = {
                 "attempt_id": attempt_id, "status": status, "error": error,
+                **({"provider_diagnostics": evidence} if evidence else {}),
             }
             if denied_tools:
                 finished["warnings"] = [{"code": "TOOL_PERMISSION_DENIED", "count": denied_tools,

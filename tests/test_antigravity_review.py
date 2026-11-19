@@ -43,7 +43,17 @@ def quota_cli(tmp_path, monkeypatch):
         state["review_calls"] += 1
         marker.write_text(json.dumps(state))
         if not state.get("successful"):
-            print(json.dumps({"event": "result", "result": {"status": "ERROR", "error": state.get("error", "Review unavailable")}}))
+            result = {"status": "ERROR", "error": state.get("error", "Review unavailable")}
+            if state.get("native_error"):
+                result["conversation_id"] = "3c19bf01-b621-4954-b769-420b541db31b"
+                transcript = (Path.home() / ".gemini" / "antigravity-cli" / "brain" / result["conversation_id"]
+                              / ".system_generated" / "logs" / "transcript_full.jsonl")
+                transcript.parent.mkdir(parents=True, exist_ok=True)
+                transcript.write_text(json.dumps({"status": "INVALID", "error": state["native_error"],
+                                                 "thinking": "Private reasoning must not be retained."}) + "\\n")
+            if state.get("large_stream"):
+                print(json.dumps({"event": "step_update", "step_update": {"thinking": "x" * (1024 * 1024)}}))
+            print(json.dumps({"event": "result", "result": result}))
             raise SystemExit(1)
         schema = json.loads(Path(args[args.index("--json-schema") + 1]).read_bytes())
         prompt = json.loads(json.loads(sys.stdin.readline())["message"]["content"])
@@ -148,6 +158,26 @@ def test_malformed_usage_keeps_the_original_review_failure(tmp_path, quota_cli):
         finished = services.workspace.repo.document(db, db.execute(
             "SELECT artifact_ref FROM events WHERE entity_id='request-malformed' AND kind='execution.finished'").fetchone()[0])
         assert finished["error"]["code"] == "EXECUTION_FAILED"
+
+
+@pytest.mark.parametrize("large_stream", [False, True])
+def test_native_review_errors_are_retained_when_the_stream_omits_the_reason(tmp_path, quota_cli, large_stream):
+    marker, _ = quota_cli
+    data = json.loads(marker.read_text())
+    data.update(error="", native_error="invalid arguments:\n- at '/findings/0/target_spans/0': got array, want object",
+                large_stream=large_stream)
+    data["buckets"][0]["remaining_fraction"] = .5
+    marker.write_text(json.dumps(data))
+    services = Services(tmp_path / "library")
+    result = AntigravityReview(services.workspace).execute("request-native-error", {}, ReviewResponse,
+                                                        GeminiReviewProfile.from_execution(ExecutionProfile()))
+    assert result.error["code"] == "SCHEMA_INVALID"
+    assert result.error["diagnostics"][0]["message"] == data["native_error"]
+    with services.workspace.repo.connection() as db:
+        evidence = services.workspace.repo.document(db, result.execution.stderr_ref)
+        assert evidence["provider_errors"] == [data["native_error"]]
+        assert evidence["conversation_id"] == "3c19bf01-b621-4954-b769-420b541db31b"
+        assert "Private reasoning" not in json.dumps(evidence)
 
 
 def test_cancel_during_usage_refresh_never_starts_a_review(tmp_path, monkeypatch, quota_cli):
@@ -266,6 +296,7 @@ def test_retained_review_batch_switches_to_signed_in_cli(tmp_path, monkeypatch, 
         assert f"name: {agent}\\n" in definition
         assert "excludeDefaultComponents: true" in definition and "tools: [finish]" in definition
         assert "Copy each request_id" in definition
+        assert 'target_spans entry must be an object such as {"start": 0, "end": 4}' in definition
         assert not {"GEMINI_API_KEY", "GOOGLE_API_KEY", "AGY_ADC_AUTH"} & os.environ.keys()
         assert json.loads(args[args.index("--settings") + 1])["toolPermission"] == "strict"
         assert not list(Path.cwd().iterdir())

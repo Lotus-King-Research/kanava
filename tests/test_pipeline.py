@@ -163,6 +163,32 @@ def test_retained_literal_segmentation_request_resumes_without_migration(queued,
     assert [prompt for operation, prompt in fixture.calls if operation == 'segmentation'] == [first, first]
 
 
+def test_attempt_failure_history_keeps_errors_after_a_successful_retry(queued):
+    services, pipeline, fixture, project = queued
+    def invalid_first(operation, value):
+        if operation == 'translation' and sum(op == 'translation' for op, _ in fixture.calls) == 1:
+            value = value.model_copy(deep=True)
+            value.outputs[0].alignment[0].kind = 'source_implicit'
+            value.outputs[0].alignment[0].source_token_ids = []
+            value.outputs[0].alignment[0].reason = 'its'
+        return value
+    fixture.transform_result = invalid_first
+    assert pipeline.run_next()
+    assert pipeline.detail(project['job_id'])['job']['state'] == 'completed'
+    app = create_app(services.workspace.repo.directory, enable_workers=False)
+    client = TestClient(app, base_url='http://127.0.0.1:8743', headers={'X-Kanava-Client': 'agent-cli'})
+    url = f"/api/jobs/{project['job_id']}/failures-page"
+    response = client.get(url)
+    assert response.status_code == 200
+    page = response.json()
+    assert len(page['items']) == 1
+    failure = page['items'][0]
+    assert failure['segment_id'] == 1 and failure['operation'] == 'translation'
+    assert failure['attempt_id'] and failure['error']['code'] == 'VALIDATION_FAILED'
+    assert any(d['code'] == 'ALIGNMENT_KIND_INVALID' for d in failure['error']['diagnostics'])
+    assert client.get(url, params={'after': page['next_after']}).json()['items'] == []
+
+
 def test_automatic_segmentation_carries_unfinished_passages_across_resumed_windows(tmp_path, monkeypatch):
     monkeypatch.setattr('kanava.pipeline.SEGMENTATION_WINDOW_ATOMS', 5)
     services = Services(tmp_path)

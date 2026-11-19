@@ -726,6 +726,8 @@ class Pipeline:
                 self._step_finish(step, result)
                 return result
             except KanavaError as exc:
+                with self.r.transaction() as db:
+                    self._record_attempt_failure(db, run, step, request, exc, prior_execution)
                 if exc.code not in RETRYABLE:
                     raise
                 retained_error = exc
@@ -789,7 +791,8 @@ class Pipeline:
                     retry_at = execution.error.get('retry_at', 0)
                     if execution.execution.transport == 'antigravity' and execution.error['code'] == 'RATE_LIMITED':
                         self._review_quota_wait(run, execution.error)
-                    fail(execution.error['code'], execution.error['message'])
+                    raise KanavaError(execution.error['code'], execution.error['message'],
+                        diagnostics=[Diagnostic.model_validate(d) for d in execution.error.get('diagnostics', [])])
                 result = apply(execution.value, execution.execution)
                 self._step_finish(step, result)
                 return result
@@ -798,6 +801,7 @@ class Pipeline:
                     _, version = self.r.entity(db, step.step_id, RunStep, 'run_step')
                     step.state, step.error, step.updated_at = 'failed', Diagnostic(code=exc.code, path=key, message=str(exc)), now()
                     self.r.put_entity(db, step.step_id, 'run_step', step, version, run.pipeline_run_id)
+                    self._record_attempt_failure(db, run, step, request, exc, execution.execution if execution else None)
                     if is_batch:
                         self.w.audit(db, run.job_id, 'pipeline.batch_attempt_failed',
                                      {'request_id': step.request_id, 'step_key': key, 'error': exc.payload()})
@@ -810,6 +814,12 @@ class Pipeline:
                 if not is_batch and (execution is None or execution.value is not None or repair is None):
                     repair = _repair_diagnostics(exc, execution.value if execution else None)
         raise AssertionError('Bounded retry loop must return or raise.')
+
+    def _record_attempt_failure(self, db, run, step, request, error, execution):
+        self.w.audit(db, run.job_id, 'pipeline.step_attempt_failed',
+            {'request_id': step.request_id, 'input_ref': step.input_ref, 'step_key': step.key, 'operation': step.operation,
+             'segment_id': request.get('segment_id', request.get('target_segment_id')),
+             'attempt_id': execution.attempt_id if execution else None, 'error': error.payload()})
 
     def _step_finish(self, step, result):
         with self.r.transaction() as db:
