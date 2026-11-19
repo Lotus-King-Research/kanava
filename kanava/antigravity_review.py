@@ -122,6 +122,8 @@ def usage_status(workspace, executable, env, cancel=None):
             buckets = []
             for bucket in group["buckets"]:
                 remaining = bucket["remaining_fraction"]
+                if not isinstance(bucket["reset_time"], str):
+                    return None
                 reset = datetime.fromisoformat(bucket["reset_time"].replace("Z", "+00:00"))
                 if (type(remaining) not in (int, float) or not math.isfinite(remaining)
                         or not 0 <= remaining <= 1 or reset.tzinfo is None):
@@ -239,6 +241,8 @@ class AntigravityReview:
                 quota, _ = self.r.setting(db, "global", "antigravity_usage", {})
             if quota.get("exhausted") and quota.get("retry_at", 0) <= time.time():
                 quota = usage_status(self.w, executable, env, cancel)
+            if cancel is not None and cancel.is_set():
+                fail("EXECUTION_CANCELLED", "The AI review was cancelled.")
             if wait := quota_error(quota):
                 fail(wait["code"], wait["message"])
             directory.mkdir(parents=True, mode=0o700)
