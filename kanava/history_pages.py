@@ -31,6 +31,17 @@ class HistoryPages:
             return {'items': [dict(row) for row in rows[:limit]], 'total': total,
                     'next_before': rows[limit - 1]['rowid'] if len(rows) > limit else None}
 
+    def failures(self, job_id, after=0, limit=40):
+        self.bounds(after, limit)
+        with self.r.connection() as db:
+            if not db.execute('SELECT 1 FROM jobs WHERE id=?', (job_id,)).fetchone():
+                fail('NOT_FOUND', 'Run not found.', 404)
+            rows = db.execute("""SELECT sequence,artifact_ref,created_at FROM events
+                WHERE entity_id=? AND kind='pipeline.step_attempt_failed' AND sequence>?
+                ORDER BY sequence LIMIT ?""", (job_id, after, limit)).fetchall()
+            return {'items': [{'sequence': row[0], 'at': row[2], **self.r.document(db, row[1])} for row in rows],
+                    'next_after': rows[-1][0] if rows else after}
+
     def job(self, job_id, before=0, limit=40, include_steps=True, include_attempts=False):
         self.bounds(before, limit)
         with self.r.connection() as db:
@@ -46,8 +57,6 @@ class HistoryPages:
             steps = [self.r.entity(db, row['id'], kind='run_step')[0] for row in rows[:limit]]
             if include_attempts:
                 for step in steps:
-                    if step['state'] not in {'failed', 'interrupted'}:
-                        continue
                     attempts = []
                     for (ref,) in db.execute(
                         "SELECT artifact_ref FROM events WHERE entity_id=? "
@@ -62,6 +71,8 @@ class HistoryPages:
                         diagnostics = event.get('cli_diagnostics', {})
                         attempts.append({'attempt_id': attempt_id, 'status': event['status'],
                                          'error_code': (event.get('error') or {}).get('code'),
+                                         **({'error': event['error']} if event.get('error') else {}),
+                                         **({'provider_diagnostics': event['provider_diagnostics']} if event.get('provider_diagnostics') else {}),
                                          **{key: record[key] for key in ('transport', 'stdout_ref', 'stderr_ref', 'response_ref') if key in record},
                                          **diagnostics})
                     if attempts:

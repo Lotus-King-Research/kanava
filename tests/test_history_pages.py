@@ -69,14 +69,15 @@ def test_revision_pages_retain_original_and_explicit_restoration(fixture):
     assert not s.editor.state(eid, 1)['ready']
 
 
-def test_failed_step_exposes_retained_codex_attempt_metadata(fixture):
+@pytest.mark.parametrize("state", ["failed", "running", "completed"])
+def test_failed_attempts_remain_visible_when_the_step_changes_state(fixture, state):
     app, p, _ = fixture
     s, pid = app.state.services, p['project']['project_id']
     with s.workspace.repo.transaction() as db:
         job = db.execute("SELECT id,run_id FROM jobs WHERE project_id=? AND kind='pipeline'", (pid,)).fetchone()
         s.workspace.repo.put_entity(db, job['run_id'], 'pipeline_run', {'state': 'failed'}, 0, pid)
         s.workspace.repo.put_entity(db, 'test-step', 'run_step', {'key': 'translation:batch:75-92',
-            'state': 'failed', 'request_id': 'test-request', 'attempt_ids': ['old', 'new']}, 0, job['run_id'])
+            'state': state, 'request_id': 'test-request', 'attempt_ids': ['old', 'new']}, 0, job['run_id'])
         stderr = s.workspace.repo.artifact(db, 'original CLI output', 'text/plain')
         s.workspace.repo.record(db, 'old', 'execution', {'transport': 'cli', 'stderr_ref': stderr})
         s.workspace.audit(db, 'test-request', 'execution.finished', {'attempt_id': 'old', 'status': 'failed'})
@@ -88,5 +89,6 @@ def test_failed_step_exposes_retained_codex_attempt_metadata(fixture):
         assert result.status_code == 200
         assert result.json()['steps'][0]['attempts'] == [
             {'attempt_id': 'old', 'status': 'failed', 'error_code': None, 'transport': 'cli', 'stderr_ref': stderr},
-            {'attempt_id': 'new', 'status': 'failed', 'error_code': 'EXECUTION_TIMEOUT', **evidence}]
+            {'attempt_id': 'new', 'status': 'failed', 'error_code': 'EXECUTION_TIMEOUT',
+             'error': {'code': 'EXECUTION_TIMEOUT'}, **evidence}]
         assert client.get(f'/api/artifacts/{stderr}').text == 'original CLI output'

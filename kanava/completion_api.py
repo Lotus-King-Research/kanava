@@ -262,6 +262,10 @@ def register_completion_routes(app, services):
     def job_steps_page(job_id: str, before: int = 0, limit: int = 40):
         return histories.job(job_id, before, limit, include_attempts=True)
 
+    @app.get('/api/jobs/{job_id}/failures-page')
+    def job_failures_page(job_id: str, after: int = 0, limit: int = 40):
+        return histories.failures(job_id, after, limit)
+
     @app.get('/api/editions/{edition_id}/segments/{segment_id}/history-page')
     def translation_history_page(edition_id: str, segment_id: int, before: int = 0, limit: int = 30):
         return histories.revisions(edition_id, segment_id, before, limit)
