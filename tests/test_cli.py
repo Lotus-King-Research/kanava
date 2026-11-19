@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from kanava.cli import Cli
+from kanava.cli import TEXT_ONLY_INSTRUCTIONS, Cli
 from kanava.contracts import ExecutionProfile, TokenizationResponse
 from kanava.errors import KanavaError
 
@@ -41,8 +41,8 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':100,'cached_in
 ''')
     script.chmod(0o755)
     return {'schema_version': 1, 'executable': str(script), 'cli_version': 'fixture', 'authentication': 'ChatGPT',
-            'requested_model': 'gpt-6.1-sol', 'requested_reasoning': 'xhigh', 'context_window': 272000,
-            'effective_context_window': 258400, 'model_metadata': {'schema_version': 1, 'slug': 'gpt-6.1-sol'}}
+            'requested_model': 'gpt-6.2-sol', 'requested_reasoning': 'max', 'context_window': 272000,
+            'effective_context_window': 258400, 'model_metadata': {'schema_version': 1, 'slug': 'gpt-6.2-sol'}}
 
 
 def test_cli_schema_and_logs_retained_in_one_shot(work, cli_process):
@@ -59,16 +59,47 @@ def test_cli_schema_and_logs_retained_in_one_shot(work, cli_process):
         assert b'turn.completed' in w.repo.content(db, result.execution.stdout_ref)
         prompt = w.repo.document(db, result.execution.prompt_ref)
         assert prompt['source'] == 'བོད་ ཡིག།'
+        audit = db.execute("SELECT artifact_ref FROM events WHERE kind='execution.context_checked'").fetchone()
+        instructions_ref = w.repo.document(db, audit[0])['instructions_ref']
+        assert w.repo.content(db, instructions_ref).decode() == TEXT_ONLY_INSTRUCTIONS
     command = result.execution.command
-    assert command[command.index('--model') + 1] == 'gpt-6.1-sol'
-    assert 'model_reasoning_effort="xhigh"' in command
-    assert result.execution.requested_model == 'gpt-6.1-sol'
-    assert result.execution.requested_reasoning == 'xhigh'
+    assert command[command.index('--model') + 1] == 'gpt-6.2-sol'
+    assert 'model_reasoning_effort="max"' in command
+    assert result.execution.requested_model == 'gpt-6.2-sol'
+    assert result.execution.requested_reasoning == 'max'
     assert '--ignore-user-config' in command
-    assert {command[i + 1] for i, arg in enumerate(command[:-1]) if arg == '--disable'} >= {'multi_agent', 'multi_agent_v2'}
+    assert 'project_doc_max_bytes=0' in command
+    assert any(arg.startswith('model_instructions_file=') for arg in command)
+    assert {command[i + 1] for i, arg in enumerate(command[:-1]) if arg == '--disable'} >= {
+        'multi_agent', 'multi_agent_v2', 'apps', 'enable_mcp_apps', 'code_mode',
+    }
     assert '--sandbox' in result.execution.command
     assert 'read-only' in result.execution.command
     assert not any('dangerously' in arg for arg in result.execution.command)
+
+
+@pytest.mark.parametrize('version,supported', [('0.162.0', False), ('0.166.0', True)])
+def test_cli_preflight_requires_sol_6_2_support(work, tmp_path, monkeypatch, version, supported):
+    executable = tmp_path / 'codex'
+    executable.write_text(
+        f'#!/bin/sh\nif [ "$1" = --version ]; then echo "codex-cli {version}"; '
+        'else echo "Logged in using ChatGPT"; fi\n'
+    )
+    executable.chmod(0o755)
+    (tmp_path / 'models_cache.json').write_text(json.dumps({'models': [{
+        'slug': 'gpt-6.2-sol', 'supported_reasoning_levels': [{'effort': 'max'}],
+        'context_window': 1000000, 'effective_context_window_percent': 95,
+    }]}))
+    cli = Cli(work[0])
+    monkeypatch.setattr(cli, 'credential_file', lambda: tmp_path / 'auth.json')
+    profile = ExecutionProfile(executable=str(executable))
+
+    if supported:
+        assert cli.preflight(profile)['requested_reasoning'] == 'max'
+    else:
+        with pytest.raises(KanavaError, match='requires Codex CLI 0.166.0') as error:
+            cli.preflight(profile)
+        assert error.value.code == 'MODEL_UNAVAILABLE'
 
 
 def test_cli_refreshes_cached_preflight_after_managed_update(work, cli_process, tmp_path, monkeypatch):
@@ -375,6 +406,41 @@ def test_reconnect_context_usage_bound_and_failure_priority():
     code, _ = Cli.exit_failure(1, b'{"type":"error","message":"stream disconnected: context_length_exceeded"}', b'')
     assert code == 'CONTEXT_TOO_LARGE'
     assert Cli.exit_failure(1, b'null\n[]', b'')[0] == 'EXECUTION_FAILED'
+
+
+@pytest.mark.parametrize('inputs,same_thread,accepted', [
+    ((30_000, 30_000), True, True),
+    ((46_000, 14_000), True, False),
+    ((30_000, 29_000), True, False),
+    ((30_000, 30_000), False, False),
+])
+def test_cumulative_cli_usage_requires_complete_in_budget_requests(tmp_path, inputs, same_thread, accepted):
+    events = reconnect_events()
+    events[-1]['usage'] = {'input_tokens': 60_000, 'output_tokens': 20}
+    raw = '\n'.join(json.dumps(event) for event in events).encode()
+    trace = tmp_path / 'trace-probe'
+    payloads = trace / 'payloads'
+    payloads.mkdir(parents=True)
+    thread_id = events[0]['thread_id'] if same_thread else 'other-thread'
+    entries = []
+    for index, input_tokens in enumerate(inputs):
+        path = payloads / f'{index}.json'
+        path.write_text(json.dumps({'token_usage': {'input_tokens': input_tokens, 'output_tokens': 10}}))
+        entries.append({
+            'schema_version': 2, 'thread_id': thread_id,
+            'payload': {'type': 'inference_completed', 'inference_call_id': f'call-{index}',
+                        'response_payload': {'path': f'payloads/{index}.json'}},
+        })
+    entries.append({'schema_version': 2, 'payload': {'type': 'recording_completed'}})
+    trace_log = trace / 'trace.jsonl'
+    trace_log.write_text('\n'.join(json.dumps(entry) for entry in entries))
+
+    if accepted:
+        result = Cli.inspect_events(raw, BUDGET, tmp_path)
+        assert result['inference_usage'] == [{'input_tokens': 30_000, 'output_tokens': 10}] * 2
+        trace_log.write_text('\n'.join(json.dumps(entry) for entry in entries[:-1]))
+    with pytest.raises(KanavaError, match='usage exceeds'):
+        Cli.inspect_events(raw, BUDGET, tmp_path)
 
 
 def test_interrupted_legacy_execution_recovers_original_model_provenance(work):

@@ -1,7 +1,7 @@
 """Independent edition lifecycle, source comparison and portable workspace choices."""
 from __future__ import annotations
 
-from .contracts import DraftSave, Mark, Project, SourceEdition
+from .contracts import AutoFixSettings, DraftSave, Mark, Project, SourceEdition
 from .errors import fail
 from .integrity import digest, json_bytes
 from .storage import identity, now
@@ -53,6 +53,33 @@ class Management:
             result = {**project.model_dump(), 'entity_version': saved}
             self.r.finish_operation(db, request.operation_id, payload, result)
             return result
+
+    def update_pipeline(self, project_id, request):
+        payload = {'project_id': project_id, 'request': request.model_dump()}
+        with self.r.transaction() as db:
+            prior = self.r.operation(db, request.operation_id, payload)
+            if prior is not None:
+                return prior
+            project, version = self.r.entity(db, project_id, Project, 'project')
+            if project.archived:
+                fail('PROJECT_ARCHIVED', 'Restore this project to change its pipeline.', 409)
+            before = self.s.projects.pipeline_settings(db, project)
+            stage, enabled = request.stage, request.enabled
+            if before[stage] != enabled:
+                if stage == 'auto_fix':
+                    project.auto_fix = (project.auto_fix or AutoFixSettings()).model_copy(update={'enabled': enabled})
+                elif stage == 'final_edit':
+                    project.final_edit_cycle = identity('cycle_') if enabled else None
+                else:
+                    setattr(project, stage, enabled)
+                project.updated_at = now()
+                version = self.r.put_entity(db, project_id, 'project', project, version, project_id)
+                self.s.pipeline.automation_changed(db, project, stage, enabled)
+            result = {'pipeline': self.s.projects.pipeline_settings(db, project),
+                      'project': {**project.model_dump(), 'entity_version': version}}
+            self.r.finish_operation(db, request.operation_id, payload, result)
+        self.s.pipeline.wake.set()
+        return result
 
     def update_edition(self, edition_id, request):
         payload = {'edition_id': edition_id, 'request': request.model_dump()}

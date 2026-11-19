@@ -32,6 +32,26 @@ kanava agent --profile padma review-runs PROJECT_ID
 
 Use the existing native workflow commands and their exact revision and operation-ID guards for changes. `api-get` only reads relative `/api/` paths through the same authenticated transport. Account authorization never supplies permission to grant human Ready or counts as an independent semantic review.
 
+### Project pipeline
+
+Read the project's switches with `kanava agent pipeline PROJECT_ID`. Set one with
+`kanava agent pipeline PROJECT_ID --set final_edit on --operation-id UNIQUE_ID`.
+The same operations are available at `GET/PATCH /api/projects/{project_id}/pipeline`.
+The keys are `auto_translate`, `auto_review`, `auto_fix`, and `final_edit`.
+
+Auto-translate governs automatic translation starts. The manual Translate untranslated passages
+command can start a specific run. Auto-review schedules AI review of accepted text, including
+outstanding reviews when switched on. Auto-fix uses the project's saved round limit and reviews
+each correction before considering another round.
+
+Final edit is off by default. Enabling it arms one whole-edition edit for each English Reader
+edition on the selected source. Every source passage must have aligned, accepted English with
+current review evidence and settled comments. A query returns to the Notes workflow and holds
+the edit. A successful run leaves before-and-after suggestions in Review & suggestions for
+the translator to decide. Marked text, titles and acknowledged source uncertainties stay
+verbatim. Processing history retains the model request, exact input and result. Switching off
+and back on arms a new pass.
+
 ## Establish a connection once
 
 Install the reviewed application revision as a user-level tool. For example, from its checkout:

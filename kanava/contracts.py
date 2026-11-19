@@ -552,6 +552,15 @@ class AutoFixSettings(Model):
     rounds: Annotated[int, Field(ge=1, le=5)] = 3
 
 
+PipelineStage = Literal["auto_translate", "auto_review", "auto_fix", "final_edit"]
+
+
+class ProjectPipelineUpdate(Model):
+    operation_id: Identity
+    stage: PipelineStage
+    enabled: bool
+
+
 class PassageFixInput(Model):
     operation_id: Identity
     expected_revision: Positive
@@ -561,6 +570,9 @@ class PassageFixInput(Model):
 
 class ProjectCreate(Model):
     auto_fix: AutoFixSettings | None = Field(default=None, exclude_if=lambda value: value is None)
+    auto_translate: bool | None = Field(default=None, exclude_if=lambda value: value is None)
+    auto_review: bool = Field(default=True, exclude_if=lambda value: value is True)
+    final_edit: bool = Field(default=False, exclude_if=lambda value: value is False)
     processing: ProcessingSettings | None = Field(default=None, exclude_if=lambda value: value is None)
     title: str = ""
     text: str | None = None
@@ -587,8 +599,8 @@ class EditionCreate(Model):
 class ExecutionProfile(ArtifactModel):
     transport: Literal["cli"] = "cli"
     executable: str = "codex"
-    model: Literal["gpt-6.1-sol"] = "gpt-6.1-sol"
-    reasoning: Literal["xhigh"] = "xhigh"
+    model: Literal["gpt-6.2-sol"] = "gpt-6.2-sol"
+    reasoning: Literal["max"] = "max"
     timeout_seconds: Annotated[int, Field(ge=30, le=7200)] = 900
     retry_limit: Annotated[int, Field(ge=0, le=5)] = 2
     output_reserve_tokens: Annotated[int, Field(ge=4096, le=131072)] = 32768
@@ -597,8 +609,10 @@ class ExecutionProfile(ArtifactModel):
     @classmethod
     def from_retained(cls, data: dict) -> ExecutionProfile:
         """Upgrade execution policy without rewriting immutable request/history artifacts."""
-        if data.get("model") == "gpt-6-astra":
+        if data.get("model") in ("gpt-6-astra", "gpt-6.1-sol"):
             data = {**data, "model": cls.model_fields["model"].default}
+        if data.get("reasoning") == "xhigh":
+            data = {**data, "reasoning": cls.model_fields["reasoning"].default}
         return cls.model_validate(data)
 
 
@@ -622,6 +636,9 @@ class GeminiKeyInput(Model):
 
 class Project(ArtifactModel):
     auto_fix: AutoFixSettings | None = Field(default=None, exclude_if=lambda value: value is None)
+    auto_translate: bool | None = Field(default=None, exclude_if=lambda value: value is None)
+    auto_review: bool = Field(default=True, exclude_if=lambda value: value is True)
+    final_edit_cycle: Identity | None = Field(default=None, exclude_if=lambda value: value is None)
     processing: ProcessingSettings | None = Field(default=None, exclude_if=lambda value: value is None)
     # Older projects have no recorded setup choice and retain their existing edition options.
     include_word_translation: bool | None = Field(default=None, exclude_if=lambda value: value is None)

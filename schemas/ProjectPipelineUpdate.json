@@ -1,0 +1,32 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "operation_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Operation Id",
+      "type": "string"
+    },
+    "stage": {
+      "enum": [
+        "auto_translate",
+        "auto_review",
+        "auto_fix",
+        "final_edit"
+      ],
+      "title": "Stage",
+      "type": "string"
+    },
+    "enabled": {
+      "title": "Enabled",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "operation_id",
+    "stage",
+    "enabled"
+  ],
+  "title": "ProjectPipelineUpdate",
+  "type": "object"
+}

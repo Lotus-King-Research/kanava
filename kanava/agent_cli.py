@@ -94,6 +94,10 @@ def _parser():
                              help="Maximum passages per model batch (1–100).")
     status = commands.add_parser("status", help="Read translation coverage and review readiness.")
     status.add_argument("project_id")
+    pipeline = commands.add_parser("pipeline", help="Read project pipeline switches or set one switch.")
+    pipeline.add_argument("project_id")
+    pipeline.add_argument("--set", nargs=2, metavar=("STAGE", "on|off"))
+    pipeline.add_argument("--operation-id")
     usage = commands.add_parser("usage", help="Report model token usage and coverage for a project or library.")
     usage.add_argument("project_id", nargs="?")
     usage.add_argument("--offset", type=int, default=0)
@@ -535,6 +539,15 @@ def _execute(client, args):
         return _start(client, args)
     if args.command == "status":
         return _status(client, args.project_id)
+    if args.command == "pipeline":
+        path = f"/api/projects/{_id(args.project_id)}/pipeline"
+        if args.set is None:
+            return _request(client, "GET", path)
+        stage, value = args.set
+        if stage not in {"auto_translate", "auto_review", "auto_fix", "final_edit"} or value not in {"on", "off"} or not args.operation_id:
+            raise AgentError("ARGUMENT_ERROR", "Use --set STAGE on|off and --operation-id for a pipeline update.")
+        return _request(client, "PATCH", path,
+                        json={"operation_id": args.operation_id, "stage": stage, "enabled": value == "on"})["pipeline"]
     if args.command == "usage":
         scope = f"projects/{_id(args.project_id)}" if args.project_id else "library"
         return _request(client, "GET", f"/api/{scope}/token-usage?offset={args.offset}&limit={args.limit}")

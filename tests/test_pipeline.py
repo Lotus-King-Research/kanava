@@ -1232,7 +1232,8 @@ def test_failed_step_reuses_completed_candidate_before_failed_preflight(queued, 
         assert db.execute('SELECT count(*) FROM revisions').fetchone()[0] == 4
 
 
-def test_legacy_translation_request_resumes_on_sol_without_rewriting_history(queued, monkeypatch):
+@pytest.mark.parametrize('legacy_model', ['gpt-6-astra', 'gpt-6.1-sol'])
+def test_legacy_translation_request_resumes_on_sol_max_without_rewriting_history(queued, monkeypatch, legacy_model):
     from kanava.contracts import ExecutionProfile
 
     s, pipeline, fixture, project = queued
@@ -1241,7 +1242,7 @@ def test_legacy_translation_request_resumes_on_sol_without_rewriting_history(que
 
     def legacy_artifact(db, value, media_type=None):
         if isinstance(value, ExecutionProfile):
-            value = {**value.model_dump(), 'model': 'gpt-6-astra'}
+            value = {**value.model_dump(), 'model': legacy_model, 'reasoning': 'xhigh'}
         return original(db, value, media_type)
 
     fixture.fail_operation = 'translation'
@@ -1255,7 +1256,7 @@ def test_legacy_translation_request_resumes_on_sol_without_rewriting_history(que
         request = repo.load(db, step['request_id'])
         legacy_ref = request['execution_profile_ref']
         legacy_profile = repo.document(db, legacy_ref)
-        assert legacy_profile['model'] == 'gpt-6-astra'
+        assert (legacy_profile['model'], legacy_profile['reasoning']) == (legacy_model, 'xhigh')
     fixture.fail_operation = None
     pipeline.control(project['job_id'], 'retry')
     assert pipeline.run_next()
@@ -1266,6 +1267,7 @@ def test_legacy_translation_request_resumes_on_sol_without_rewriting_history(que
         assert repo.document(db, legacy_ref) == legacy_profile
         step = repo.entity(db, step['step_id'])[0]
         execution = repo.load(db, step['attempt_ids'][-1])
-        assert repo.document(db, execution['execution_profile_ref'])['model'] == 'gpt-6.1-sol'
+        profile = repo.document(db, execution['execution_profile_ref'])
+        assert (profile['model'], profile['reasoning']) == ('gpt-6.2-sol', 'max')
         assert execution['execution_profile_ref'] != legacy_ref
         assert db.execute('SELECT count(*) FROM ready').fetchone()[0] == 0

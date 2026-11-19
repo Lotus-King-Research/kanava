@@ -1,12 +1,13 @@
 import {el, report} from './client';
 import {motion} from './motion';
+import {pipelineSwitch} from './project_pipeline';
 
 /** One row of the palette or the switcher. */
 export interface Entry {
   id: string; title: string; section: string; run: () => unknown;
   /** A second line, such as a passage's text or a term's rendering. */
   detail?: string; detailLang?: string; titleLang?: string;
-  keys?: string; aliases?: string[];
+  keys?: string; aliases?: string[]; checked?: () => boolean;
 }
 /** A source of entries for a query. Asynchronous sources fill in as they answer. */
 export type Source = (query: string, signal: AbortSignal) => Entry[] | Promise<Entry[]>;
@@ -30,7 +31,9 @@ export function score(query: string, ...texts: string[]) {
 /** The command palette (⌘K) and the switcher (⌘P): one field, a list the keyboard drives, Enter to act, Esc to leave. */
 export class QuickOpen {
   private node: HTMLDialogElement | null = null;
+  private redraw: (() => void) | null = null;
   get open() { return !!this.node?.open; }
+  refresh() {if (this.open) this.redraw?.();}
   show(options: {label: string; placeholder: string; sources: Source[]; empty: string; query?: string}) {
     this.node?.close();
     const node = el('dialog', 'quick-open'), field = el('input', 'quick-open-field'), list = el('div', 'quick-open-list'), status = el('p', 'quick-open-status');
@@ -39,7 +42,7 @@ export class QuickOpen {
     field.setAttribute('role', 'combobox'); field.setAttribute('aria-expanded', 'true'); field.setAttribute('aria-autocomplete', 'list'); field.setAttribute('aria-label', options.label);
     list.id = 'quick-open-list-' + crypto.randomUUID(); list.setAttribute('role', 'listbox'); list.setAttribute('aria-label', options.label); field.setAttribute('aria-controls', list.id);
     status.setAttribute('role', 'status'); node.append(field, list, status); document.body.append(node);
-    let entries: Entry[] = [], active = 0, ticket = 0, controller = new AbortController(), chosen = false;
+    let entries: Entry[] = [], active = 0, ticket = 0, controller = new AbortController(), chosen = false, toggling = false;
     const options_ = () => [...list.querySelectorAll<HTMLElement>('[role=option]')];
     const mark = (index: number) => {
       const all = options_(); if (!all.length) { field.removeAttribute('aria-activedescendant'); return; }
@@ -58,8 +61,14 @@ export class QuickOpen {
         option.id = `${list.id}-${index}`; option.setAttribute('role', 'option'); option.dataset.entry = entry.id; if (entry.titleLang) title.lang = entry.titleLang;
         text.append(title); if (entry.detail) { const detail = el('span', 'quick-open-detail', entry.detail); if (entry.detailLang) detail.lang = entry.detailLang; text.append(detail); }
         option.append(text); if (entry.keys) option.append(el('kbd', 'quick-open-keys', entry.keys));
+        if (entry.checked) {
+          const enabled = entry.checked();
+          option.classList.add('pipeline-row');
+          option.setAttribute('aria-label', entry.title + (enabled ? ', on' : ', off'));
+          option.append(pipelineSwitch(enabled));
+        }
         option.addEventListener('pointerdown', event => event.preventDefault());
-        option.addEventListener('click', () => void choose(index));
+        option.addEventListener('click', () => void choose(index).catch(report));
         option.addEventListener('pointermove', () => { if (active !== index) mark(index); });
         group.append(option);
       });
@@ -67,6 +76,7 @@ export class QuickOpen {
       status.textContent = entries.length ? `${entries.length} ${entries.length === 1 ? 'result' : 'results'}` : options.empty;
       list.hidden = !entries.length;
     };
+    this.redraw = () => {if (entries.some(entry => entry.checked)) render();};
     const search = () => {
       const query = field.value.trim(), serial = ++ticket; controller.abort(); controller = new AbortController(); const signal = controller.signal;
       const parts: Entry[][] = options.sources.map(() => []); active = 0;
@@ -82,7 +92,14 @@ export class QuickOpen {
     // Focus goes back where it was before the entry runs, so an entry that opens something can move it on.
     // (The close event comes later, so it must not move focus again.)
     const choose = async (index: number) => {
-      const entry = entries[index]; if (!entry || chosen) return; chosen = true;
+      const entry = entries[index]; if (!entry || chosen || toggling) return;
+      if (entry.checked) {
+        toggling = true;
+        try {await entry.run(); if (node.open) render();}
+        finally {toggling = false;}
+        return;
+      }
+      chosen = true;
       node.close(); if (origin?.isConnected) origin.focus({preventScroll: true}); await entry.run();
     };
     field.addEventListener('input', () => { active = 0; search(); });
@@ -94,7 +111,7 @@ export class QuickOpen {
     });
     node.addEventListener('click', event => { if (event.target === node) node.close(); });
     node.addEventListener('close', () => {
-      controller.abort(); node.remove(); if (this.node === node) this.node = null;
+      controller.abort(); node.remove(); if (this.node === node) {this.node = null; this.redraw = null;}
       if (!chosen && origin?.isConnected) origin.focus({preventScroll: true});
     });
     node.showModal(); field.focus(); field.select(); search();

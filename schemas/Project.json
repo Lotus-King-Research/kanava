@@ -63,6 +63,37 @@
       ],
       "default": null
     },
+    "auto_translate": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Auto Translate"
+    },
+    "auto_review": {
+      "default": true,
+      "title": "Auto Review",
+      "type": "boolean"
+    },
+    "final_edit_cycle": {
+      "anyOf": [
+        {
+          "maxLength": 160,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Final Edit Cycle"
+    },
     "processing": {
       "anyOf": [
         {

@@ -57,6 +57,28 @@
       ],
       "default": null
     },
+    "auto_translate": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Auto Translate"
+    },
+    "auto_review": {
+      "default": true,
+      "title": "Auto Review",
+      "type": "boolean"
+    },
+    "final_edit": {
+      "default": false,
+      "title": "Final Edit",
+      "type": "boolean"
+    },
     "processing": {
       "anyOf": [
         {

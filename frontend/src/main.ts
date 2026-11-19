@@ -7,7 +7,8 @@ import {ThreadPane} from './note_threads';
 import {TranslationVersionsPane} from './translation_versions';
 import {flushThreadInput,threadComposing} from './thread_composer';
 import {ManagementDialog, compareSource} from './management';
-import {autoFixControls, processingControls} from './processing_controls';
+import {autoFixRounds, processingControls} from './processing_controls';
+import {pipelineControls, pipelineDefaults, pipelineStages, type PipelineStage} from './project_pipeline';
 import {projectSearch, type ProjectMatch} from './project_search';
 import {phoneticEditor, flushPhonetics, pendingPhonetics, phoneticComposing} from './phonetic_editing';
 import {loadWorkspace, updateWorkspace, flushWorkspace, workspacePending, workspaceDialog} from './workspace_preferences';
@@ -112,6 +113,7 @@ class Workbench {
   private wordsTimer = 0; private readonly edge = el('div', 'inspector-resize');
   // The command layer: one registry for the palette, the keyboard, tooltips and the shortcuts dialog.
   private readonly commands = new Commands(); private readonly quick = new QuickOpen(); private findBar: FindBar | null = null; private findOpen = false;
+  private pipelineWrite = 0; private pipelineSaving = false;
   private readonly bubble = new SelectionBubble(command => this.formatSelection(command), command => command === 'link' ? `${modKey}K` : this.commands.shortcut(`edit.${command}`));
   private readonly regionFocus = new Map<HTMLElement, HTMLElement>(); private historyTimer = 0; private restoring = false; private jumping = false; private bubbleFrame = 0;
   private depth = 0; private departure: Place | null = null;
@@ -322,11 +324,16 @@ class Workbench {
     const editions = (): Entry[] => this.project && this.edition && !this.sourceEditor ? this.project.editions.filter(e => !e.archived && e.translation_edition_id !== this.edition!.translation_edition_id)
       .map(e => ({id: 'edition:' + e.translation_edition_id, title: `Edition: ${e.name} · ${e.target_language}`, section: 'View', aliases: ['Switch edition', 'Translation edition'], run: () => this.switchEdition(e.translation_edition_id)})) : [];
     const source: Source = query => {
-      const all: Entry[] = [...this.commands.available().map(command => ({id: command.id, title: command.title, detail: command.detail?.() || undefined, section: command.group, keys: this.commands.keysOf(command.id), aliases: command.aliases, run: () => this.commands.run(command.id, true)})), ...editions()];
+      const project = this.project;
+      const pipeline: Entry[] = project && !project.project.archived ? pipelineStages.map(([stage, title]) => ({
+        id: 'pipeline:' + stage, title, section: 'Project pipeline', checked: () => project.pipeline[stage],
+        run: () => this.setPipeline(project, stage, !project.pipeline[stage]),
+      })) : [];
+      const all: Entry[] = [...pipeline, ...this.commands.available().map(command => ({id: command.id, title: command.title, detail: command.detail?.() || undefined, section: command.group, keys: this.commands.keysOf(command.id), aliases: command.aliases, run: () => this.commands.run(command.id, true)})), ...editions()];
       const order = (entry: Entry) => groups.indexOf(entry.section as Group);
       if (!query) return all.map((entry, index) => ({entry, index})).sort((a, b) => order(a.entry) - order(b.entry) || a.index - b.index).map(({entry}) => entry);
       return all.map((entry, index) => ({entry, index, rank: score(query, entry.title, ...(entry.aliases ?? []), entry.section)})).filter(item => item.rank)
-        .sort((a, b) => b.rank - a.rank || a.index - b.index).map(({entry}) => ({...entry, section: 'Commands'}));
+        .sort((a, b) => b.rank - a.rank || a.index - b.index).map(({entry}) => ({...entry, section: entry.checked ? entry.section : 'Commands'}));
     };
     this.quick.show({label: 'Command palette', placeholder: 'Search or run a command', empty: 'No command matches.', sources: [source]});
   }
@@ -679,13 +686,31 @@ class Workbench {
     const lineBreaks = field('Keep source line breaks', keepLines, 'Each nonblank line becomes one passage. Kanava identifies titles, headings, and verse.');
     const url = input('', 'https://www.lotsawahouse.org/bo/…'); url.type = 'url'; url.hidden = true; mode.onchange = () => { text.hidden = lineBreaks.hidden = mode.value !== 'paste'; url.hidden = mode.value !== 'url'; };
     const metadata = el('div', 'form-columns'); metadata.append(field('Title', title), field('Author', author));
-    const processing = processingControls(), autoFix = autoFixControls();
+    const processing = processingControls(), pipeline = pipelineDefaults(), rounds = autoFixRounds();
+    const limit = field('Maximum rounds per passage and edition', rounds);
+    limit.hidden = true;
     const includeWord = el('input'); includeWord.type = 'checkbox';
-    const submit = button('Create translation', async () => { submit.disabled = true; try { const result = await api<{project: Project}>('/projects', 'POST', {title: title.value, author: author.value, text: mode.value === 'paste' ? readText(text) : null, url: mode.value === 'url' ? url.value : null, preserve_source_lines: mode.value === 'paste' && keepLines.checked, target_language: 'en', include_word_translation: includeWord.checked, processing: processing.value(), auto_fix: autoFix.value()}); modal.close(); await this.reloadLibrary(); await this.openProject(result.project.project_id); } finally { submit.disabled = false; } }, 'primary');
+    const submit = button('Create translation', async () => {
+      submit.disabled = true;
+      try {
+        const result = await api<{project: Project}>('/projects', 'POST', {
+          title: title.value, author: author.value, text: mode.value === 'paste' ? readText(text) : null,
+          url: mode.value === 'url' ? url.value : null, preserve_source_lines: mode.value === 'paste' && keepLines.checked,
+          target_language: 'en', include_word_translation: includeWord.checked, processing: processing.value(),
+          auto_translate: pipeline.auto_translate, auto_review: pipeline.auto_review, final_edit: pipeline.final_edit,
+          auto_fix: {enabled: pipeline.auto_fix, rounds: Number(rounds.value)},
+        });
+        modal.close(); await this.reloadLibrary(); await this.openProject(result.project.project_id);
+      } finally {submit.disabled = false;}
+    }, 'primary');
     // The Tibetan is what a new translation starts from, so it takes focus rather than the title.
     text.autofocus = true; modal.append(metadata, field('Source', mode), text, url, lineBreaks,
       field('Include Word translation', includeWord, 'This choice is available only during project setup.'),
-      processing.container, autoFix.container, submit);
+      processing.container, pipelineControls(pipeline, (stage, enabled) => {
+        pipeline[stage] = enabled;
+        limit.hidden = !pipeline.auto_fix;
+        return enabled;
+      }), limit, submit);
   }
   private async openProject(id: string, link?: ProjectLink, recoverSurface = false) {
     await this.closeGlossaryTable(false);
@@ -823,10 +848,33 @@ class Workbench {
   }
   private renderChipPanel() {
     const panel = this.chipPanel, project = this.project; if (!panel || !project) return;
+    const currentLabel = panel.body.contains(document.activeElement) && document.activeElement?.getAttribute('role') === 'switch'
+      ? document.activeElement.textContent : null;
     processingPanel(panel.body, this.status?.processing ?? null, {projectId: project.project.project_id,
       history: async () => {await panel.set(false); await this.commands.run('processing.history');},
       check: async () => {const result = await api<{cli_version: string; authentication: string}>('/execution/preflight'); notify(`The AI is connected (${result.cli_version}).`);},
       changed: () => this.pollProcessing()});
+    if (!project.project.archived) {
+      const controls = pipelineControls(project.pipeline, (stage, enabled) => this.setPipeline(project, stage, enabled));
+      panel.body.querySelector('.panel-actions')?.before(controls);
+      if (currentLabel) [...controls.querySelectorAll('button')].find(row => row.textContent === currentLabel)?.focus({preventScroll: true});
+    }
+  }
+  private async setPipeline(project: ProjectDetail, stage: PipelineStage, enabled: boolean) {
+    if (this.pipelineSaving || this.project !== project) return project.pipeline[stage];
+    this.pipelineSaving = true;
+    this.pipelineWrite++;
+    try {
+      const saved = await api<Pick<ProjectDetail, 'project' | 'pipeline'>>(`/projects/${project.project.project_id}/pipeline`, 'PATCH',
+        {operation_id: operation(), stage, enabled});
+      project.pipeline = saved.pipeline;
+      project.project = saved.project;
+      if (this.project === project) this.renderChipPanel();
+      return saved.pipeline[stage];
+    } finally {
+      this.pipelineSaving = false;
+      void this.pollProcessing().catch(() => {});
+    }
   }
   /** The one save state (H2). Selecting it saves now, or shows the passage to decide about. */
   private renderSave(kind: SaveKind) {
@@ -1817,10 +1865,15 @@ class Workbench {
   private async pollProcessing() {
     if (this.polling || !this.project) return;
     this.polling = true; const projectId = this.project.project.project_id, eid = this.edition?.translation_edition_id, textVersionId = this.edition?.text_version_id;
+    const pipelineWrite = this.pipelineWrite;
     try {
       const query = textVersionId ? `?text_version_id=${encodeURIComponent(textVersionId)}` : '';
       const status = await api<TextStatus>(`/projects/${projectId}/status${query}`);
       if (this.project?.project.project_id !== projectId || this.edition?.text_version_id !== textVersionId) return;
+      if (!this.pipelineSaving && pipelineWrite === this.pipelineWrite && JSON.stringify(this.project.pipeline) !== JSON.stringify(status.pipeline)) {
+        this.project.pipeline = status.pipeline;
+        this.quick.refresh();
+      }
       const processing = status.processing, active = processing.active;
       const signature = JSON.stringify([processing.counts, active?.job_id, active?.state, active?.stage, active?.completed, status.editions.map(item => [item.accepted, item.ready, item.last_edited_at])]);
       const changed = !!this.statusSignature && signature !== this.statusSignature; this.statusSignature = signature;

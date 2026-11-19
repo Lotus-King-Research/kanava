@@ -1,4 +1,4 @@
-"""Bounded metadata from Codex's local rollout trace, without its payloads."""
+"""Bounded diagnostics from Codex's local rollout trace."""
 from __future__ import annotations
 
 import json
@@ -8,6 +8,8 @@ from pathlib import Path
 
 TRACE_DIRECTORY = "codex-trace"
 _TRACE_READ_LIMIT = 256 * 1024
+_RESPONSE_READ_LIMIT = 2 * 1024 * 1024
+_PAYLOAD_PATH = re.compile(r"payloads/[0-9]+\.json")
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
 _INFERENCE_EVENTS = {"inference_started", "inference_completed", "inference_failed", "inference_cancelled"}
 _OUTPUT_ITEM = re.compile(
@@ -56,7 +58,7 @@ def trace_metadata(trace_dir: Path) -> dict:
             entry = json.loads(line)
         except (UnicodeError, ValueError):
             continue  # An interrupted CLI may leave a partial final line.
-        if not isinstance(entry, dict) or entry.get("schema_version") != 1:
+        if not isinstance(entry, dict) or entry.get("schema_version") not in (1, 2):
             continue
         payload = entry.get("payload")
         if not isinstance(payload, dict):
@@ -79,6 +81,45 @@ def trace_metadata(trace_dir: Path) -> dict:
         events.append(event)
     return {"trace_available": True, "trace_truncated": truncated, "thread_id": thread_id,
             "inference_events": list(events)}
+
+
+def inference_usage(trace_dir: Path, thread_id: str) -> list[tuple[int, int]]:
+    """Read per-request usage from a complete trace for the same CLI thread."""
+    try:
+        path, = trace_dir.glob("trace-*/trace.jsonl")
+        with path.open("rb") as stream:
+            raw = stream.read(_TRACE_READ_LIMIT + 1)
+        if len(raw) > _TRACE_READ_LIMIT:
+            return []
+        events = [json.loads(line) for line in raw.splitlines() if line.strip()]
+        if not events or events[-1]["payload"]["type"] != "recording_completed":
+            return []
+        usage_by_call = {}
+        payloads = path.parent.resolve() / "payloads"
+        for event in events:
+            payload = event["payload"]
+            if payload["type"] != "inference_completed":
+                continue
+            call_id = payload["inference_call_id"]
+            relative = payload["response_payload"]["path"]
+            if (event["schema_version"] != 2 or event["thread_id"] != thread_id or not _ID.fullmatch(call_id)
+                    or call_id in usage_by_call or not _PAYLOAD_PATH.fullmatch(relative)):
+                return []
+            response = (path.parent / relative).resolve()
+            if response.parent != payloads:
+                return []
+            with response.open("rb") as stream:
+                data = stream.read(_RESPONSE_READ_LIMIT + 1)
+            if len(data) > _RESPONSE_READ_LIMIT:
+                return []
+            usage = json.loads(data)["token_usage"]
+            counts = usage["input_tokens"], usage["output_tokens"]
+            if any(type(count) is not int or count <= 0 for count in counts):
+                return []
+            usage_by_call[call_id] = counts
+        return list(usage_by_call.values())
+    except (OSError, RuntimeError, ValueError, TypeError, KeyError):
+        return []
 
 
 def transport_recovery_started(trace_dir: Path) -> bool:
