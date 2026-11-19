@@ -155,7 +155,8 @@ class BatchProcessing:
                         committed = self.s.translations.commit(
                             member_id, child.attempt_id, result, db=db, retain_unaligned=True)
                         if error := committed.get("alignment_error"):
-                            failure = failure or KanavaError(error["code"], error["message"], diagnostics=[
+                            failure = failure or KanavaError(error["code"],
+                                f"Batch item {member_id} (passage {binding['target_segment_id']}): {error['message']}", diagnostics=[
                                 Diagnostic.model_validate(item) for item in error["diagnostics"]])
                     else:
                         request = self.r.load(db, member_id, ModelRequest, "model_request")
@@ -167,7 +168,9 @@ class BatchProcessing:
                     if operation != "translation" or exc.code not in MEMBER_VALIDATION_ERRORS:
                         raise
                     db.execute("ROLLBACK TO batch_member")
-                    failure = failure or exc
+                    failure = failure or KanavaError(exc.code,
+                        f"Batch item {member_id} (passage {binding['target_segment_id']}): {exc.message}",
+                        exc.status, exc.diagnostics)
                 except ValidationError:
                     fail("VALIDATION_FAILED", "A batch member failed its passage contract.")
                 else:
