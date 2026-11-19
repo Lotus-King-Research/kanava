@@ -241,7 +241,12 @@ def test_batch_saves_translation_and_suggestions_before_retries_finish(client, m
     detail = http.get(f'/api/jobs/{job_id}').json()
     assert detail['run']['state'] == 'completed', detail
     calls = [prompt for operation, prompt in fixture.calls if operation == 'translation']
-    assert all(prompt == calls[0] for prompt in calls)
+    assert all({key: value for key, value in prompt.items() if key != 'previous_attempt_diagnostics'} == calls[0]
+               for prompt in calls)
+    repair = calls[-1]['previous_attempt_diagnostics']
+    assert repair['error']['code'] in {'ALIGNMENT_REFERENCE_INVALID', 'VALIDATION_FAILED'}
+    assert 'passage 2' in repair['error']['message']
+    assert len(repair['candidate']['items']) == 2
     assert [item['target_segment_id'] for item in calls[0]['context']['items']] == [1, 2]
     for eid, retained in translated_revisions.items():
         assert http.get(f'/api/editions/{eid}/segments/1').json()['head']['pair_revision_id'] == retained
