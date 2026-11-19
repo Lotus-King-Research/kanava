@@ -35,14 +35,14 @@ for (const actual of [false, true]) {
     await goToPassage(page, sid);
     const row = page.locator(`.pair-row[data-segment="${sid}"]`); await row.hover();
     await row.getByRole('button', {name: 'Annotations', exact: true}).click();
-    const note = page.locator('.thread-card').filter({hasText: actual ? 'T-001' : 'N-1'}).first();
-    await expect(note).toBeVisible(); await expect(note.locator('.thread-author')).toContainText('Imported evidence');
+    const note = page.locator('#passage-inspector .conv-thread').filter({hasText: actual ? 'T-001' : 'N-1'}).first();
+    await expect(note).toBeVisible(); await expect(note.locator('.conv-who').first()).toContainText('Imported evidence');
     await expect(note.locator('strong').first()).toHaveText('Id');
     if (actual) {
       await goToPassage(page, 2); const supplement = page.locator('.pair-row[data-segment="2"]'); await supplement.hover();
-      // Navigation updates the already-open Notes inspector; clicking its toggle would close it.
-      await expect(page.locator('.thread-pane[data-segment="2"]')).toBeVisible();
-      const evidence = page.locator('.thread-card .note-evidence').first(); await evidence.locator('summary').click();
+      // Navigation updates the already-open conversation; clicking its toggle would close it.
+      await expect(page.locator('#passage-inspector .inspector-header .pane-title')).toHaveText('Passage 02');
+      const evidence = page.locator('#passage-inspector .conv-thread .note-evidence').first(); await evidence.locator('summary').click();
       await expect(evidence.locator('img')).toBeVisible();
       await expect.poll(() => evidence.locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
       await page.screenshot({path: 'test-results/completed-blazing-note.png'});

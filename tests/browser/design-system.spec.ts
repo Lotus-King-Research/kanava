@@ -74,7 +74,7 @@ test('views, panes and popovers use one type scale and the 4 px grid',async({pag
   await open(page);await audit(page,'editor',seen);
   const row=page.locator('.pair-row[data-segment="1"]');
   await tab(page,'words',async()=>{await row.hover();await row.locator('.alignment-action').click();});await audit(page,'words',seen);
-  for(const name of ['Review','Notes','History']){await tab(page,name.toLowerCase(),()=>page.getByRole('tab',{name:new RegExp('^'+name)}).click());if(name==='History')await expect(page.locator('.version-entry').first()).toBeVisible();await audit(page,name,seen);}
+  for(const name of ['Review','History']){await tab(page,name.toLowerCase(),()=>page.getByRole('tab',{name:new RegExp('^'+name)}).click());if(name==='History')await expect(page.locator('.version-entry').first()).toBeVisible();await audit(page,name,seen);}
   await page.locator('#passage-inspector').getByRole('button',{name:'Close',exact:true}).click();await settle(page);
   await tab(page,'words',()=>page.keyboard.press('ControlOrMeta+Alt+r'));await expect(page.getByRole('button',{name:'Lookup word',exact:true})).toBeVisible();await audit(page,'research',seen);
   for(const name of ['Glossary','Guidelines']){await view(page,name.toLowerCase(),()=>menuCommand(page,name));await audit(page,name,seen);await page.keyboard.press('Escape');await settle(page);}
@@ -128,7 +128,7 @@ test('the inspector header is one chrome height under the bar, so their rules li
 });
 
 test('density and interface text size reach every control at their extremes',async({page})=>{
-  await open(page);await tab(page,'notes',async()=>{await page.locator('.pair-row[data-segment="1"]').hover();await page.locator('.pair-row[data-segment="1"] .annotation-action').click();});
+  await open(page);await tab(page,'review',async()=>{await page.locator('.pair-row[data-segment="1"]').hover();await page.locator('.pair-row[data-segment="1"] .annotation-action').click();});
   const measure=()=>page.evaluate(()=>[...document.querySelectorAll<HTMLElement>('button,input,select,textarea,summary')].filter(node=>{const box=node.getBoundingClientRect();return box.width>0&&box.height>0&&!node.closest('[hidden],.tibetan,[lang=bo],.outline-rail');}).map(node=>{
     const style=getComputedStyle(node),box=node.getBoundingClientRect();
     return {name:node.getAttribute('aria-label')||node.textContent?.trim().slice(0,24)||node.className,font:style.fontSize,

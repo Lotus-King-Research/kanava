@@ -16,6 +16,18 @@ export interface ThreadHost extends Omit<ComposeHost,'posted'> {allNotes:()=>Pro
 const author=(note:Note)=>note.actor==='completed-package-import'?`Imported evidence · ${note.imported_note_id ?? ''}`:note.actor==='translator-ai'?'Translator · AI':'Reviewer';
 const stateOf=(note:Note)=>note.state==='resolved'?'completed':note.state;
 const assignment=(note:Note)=>note.assigned_to==='unassigned'?'Unassigned':note.assigned_to==='translator'?'Translator · AI':'Reviewer';
+/** A post's saved revisions, newest first, in a dialog. */
+export async function postHistory(projectId:string,note:Note){
+  const modal=dialog('Post revision history'),list=el('div');modal.append(list);
+  const load=async(before=0)=>{const page=await api<{entries:{entity_version:number;created_at:string;value:Note}[];next_before:number|null}>(`/projects/${projectId}/editorial/${note.annotation_id}/history?before=${before}`);if(!modal.isConnected)return;
+    for(const item of page.entries){const row=el('section','thread-card');row.append(el('small','muted',`Revision ${item.entity_version} · ${stateOf(item.value)} · ${assignment(item.value)}`),el('p','thread-prose',item.value.body));if(item.value.closure_reason)row.append(el('p','muted',item.value.closure_reason));list.append(row);}
+    if(page.next_before!==null){const more=button('Earlier revisions',async()=>{await load(page.next_before!);more.remove();},'quiet');list.append(more);}};await load();
+}
+/** Closing without completion asks why; the dialog stays until the close is saved. */
+export function closeReasonDialog(close:(reason:string)=>Promise<boolean>){
+  const modal=dialog('Close without completion'),reason=el('textarea','thread-input');reason.rows=3;reason.setAttribute('aria-label','Reason for closing');
+  modal.append(reason,button('Close annotation',async()=>{if(!reason.value.trim()){reason.focus();return;}if(await close(reason.value))modal.close();},'primary'));reason.focus();
+}
 
 class ThreadCard {
   readonly root=el('article','thread-card');private header=el('div','thread-post-header');private body=el('div','thread-post-body');
@@ -70,17 +82,8 @@ class ThreadCard {
       document.dispatchEvent(new Event('kanava:notes-changed'));await this.changed();
     }catch(error){report(error);await this.changed();}finally{this.busy=false;this.commands();if(focused)this.actions.querySelector<HTMLElement>(`[aria-label="${focused}"]`)?.focus({preventScroll:true});}
   }
-  private async history(){
-    const modal=dialog('Post revision history'),list=el('div');modal.append(list);
-    const load=async(before=0)=>{const page=await api<{entries:{entity_version:number;created_at:string;value:Note}[];next_before:number|null}>(`/projects/${this.host.projectId}/editorial/${this.note.annotation_id}/history?before=${before}`);if(!modal.isConnected)return;
-      for(const item of page.entries){const row=el('section','thread-card');row.append(el('small','muted',`Revision ${item.entity_version} · ${stateOf(item.value)} · ${assignment(item.value)}`),el('p','thread-prose',item.value.body));if(item.value.closure_reason)row.append(el('p','muted',item.value.closure_reason));list.append(row);}
-      if(page.next_before!==null){const more=button('Earlier revisions',async()=>{await load(page.next_before!);more.remove();},'quiet');list.append(more);}};await load();
-  }
-  private async closeReason(){
-    const expectedRevision=this.note.entity_version;const modal=dialog('Close without completion'),reason=el('textarea','thread-input');reason.rows=3;reason.setAttribute('aria-label','Reason for closing');
-    modal.append(reason,
-      button('Close annotation',async()=>{if(!reason.value.trim()){reason.focus();return;}await this.change({state:'closed',reason:reason.value},expectedRevision);if(stateOf(this.note)==='closed')modal.close();},'primary'));reason.focus();
-  }
+  private async history(){await postHistory(this.host.projectId,this.note);}
+  private async closeReason(){const expectedRevision=this.note.entity_version;closeReasonDialog(async reason=>{await this.change({state:'closed',reason},expectedRevision);return stateOf(this.note)==='closed';});}
   private async editPost(){
     await flushThreadInput();if(!this.root.isConnected)return;
     if(this.editing){this.editing=undefined;this.update(this.note,true);return;}

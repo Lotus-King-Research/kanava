@@ -85,8 +85,8 @@ test('suggestion decision shortcuts require the exact focused card and retain th
   expect(created.ok()).toBeTruthy();
   // Suggestions are in the inspector's Review tab.
   await page.keyboard.press('ControlOrMeta+Alt+m'); await page.getByRole('tab', {name: /^Review/}).click();
-  const card = page.locator('.review-findings .suggestion');
-  await expect(card.getByRole('button', {name: 'Accept', exact: true})).toBeVisible();
+  const card = page.locator('#passage-inspector .conv-proposal');
+  await expect(card.getByRole('button', {name: 'Use this wording', exact: true})).toBeVisible();
   await target.focus(); await page.keyboard.press('ControlOrMeta+Alt+y');
   expect((await state(page, eid)).proposals[0].state).toBe('pending');
   await card.focus(); await page.keyboard.press('ControlOrMeta+Alt+n');
@@ -97,5 +97,5 @@ test('suggestion decision shortcuts require the exact focused card and retain th
   await page.reload();
   await page.getByRole('textbox', {name: 'Translation passage 1', exact: true}).click();
   await page.keyboard.press('ControlOrMeta+Alt+m'); await page.getByRole('tab', {name: /^Review/}).click();
-  await expect(page.locator('.review-findings .suggestion')).toContainText('declined');
+  await expect(page.locator('#passage-inspector .conv-proposal')).toContainText('You kept the current wording instead.');
 });

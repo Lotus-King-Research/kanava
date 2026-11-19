@@ -32,8 +32,13 @@
   .tab-count:empty { display: none; }
   .inspector-tab[data-tab=review] .tab-count { color: var(--accent-text); }
 
-  .inspector-footer { position: static; align-items: center; justify-content: space-between; }
-  .inspector-footer .shortcut { flex: none; color: var(--muted); font: inherit; font-size: var(--text-xs); white-space: nowrap; }
+  /* The foot: where the passage stands, in a heading and a sentence, then Ready and the correction round's controls. */
+  .inspector-footer { position: static; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: var(--space-1); padding-block: var(--space-3) var(--space-4); }
+  .inspector-standing { margin: 0; font: var(--weight-strong) var(--text-md) / var(--leading-tight) var(--font-ui); }
+  .inspector-standing[data-working=true] { color: var(--accent-text); }
+  .inspector-sentence { margin: 0; color: var(--muted); font: var(--note-size) / var(--leading-ui) var(--font-prose); text-wrap: pretty; }
+  .inspector-foot-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); margin-top: var(--space-2); }
+  .inspector-footer .shortcut { flex: none; margin-inline-start: auto; color: var(--muted); font: inherit; font-size: var(--text-xs); white-space: nowrap; }
 
   /* The edge: drag it, or focus it and use the arrow keys. */
   .inspector-resize { position: absolute; inset-block: 0; inset-inline-start: calc(var(--space-1) * -1); z-index: var(--layer-raised); inline-size: var(--space-2); cursor: col-resize; outline: none; touch-action: none; }

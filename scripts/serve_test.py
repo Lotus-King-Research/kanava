@@ -231,14 +231,14 @@ if __name__ == '__main__':
             return result
 
         @app.post('/__test/review/{edition_id}/{segment_id}')
-        def complete_review_fixture(edition_id: str, segment_id: int):
+        def complete_review_fixture(edition_id: str, segment_id: int, outcome: str = 'changes_requested'):
             from kanava.contracts import ExecutionProfile, PairRevision, ReviewResponse
             services = app.state.services
             r = services.workspace.repo
             with r.transaction() as db:
                 pair = PairRevision.model_validate(services.workspace.head(db, edition_id, segment_id))
                 draft = services.workspace.draft(db, edition_id, segment_id)
-                value = ReviewResponse.model_validate({'outcome': 'changes_requested', 'findings': [{
+                value = ReviewResponse.model_validate({'outcome': 'pass', 'findings': []} if outcome == 'pass' else {'outcome': 'changes_requested', 'findings': [{
                     'code': 'fixture_word_choice', 'note': 'Review the proposed wording in this retained fixture.',
                     'source_token_ids': [1], 'target_spans': [{'start': 0, 'end': 7}], 'suggestion': 'Written Tibetan'}]})
                 request = ModelRequest(request_id=identity('fixture_request_'), operation='review', project_id=pair.project_id,
@@ -256,6 +256,26 @@ if __name__ == '__main__':
                 execution_ref = r.record(db, execution.attempt_id, 'execution', execution)
             return services.editor.review(pair.pair_revision_id, value, 'ai', execution_ref,
                 proposals=services.pipeline.review_proposals(pair, value, execution))
+
+        @app.post('/__test/final-edit/{edition_id}/{segment_id}')
+        def final_edit_fixture(edition_id: str, segment_id: int):
+            """The editor's final pass as it is retained: a query as an editorial note and a wording as a suggestion. No model call."""
+            from kanava.contracts import AnnotationInput, AnnotationSave, Proposal
+            from kanava.integrity import digest
+            services = app.state.services
+            r = services.workspace.repo
+            with r.transaction() as db:
+                head, edition = services.workspace.head(db, edition_id, segment_id), services.workspace.edition(db, edition_id)
+                services.annotations.save_in(db, edition.project_id, identity('annotation_'), AnnotationSave(operation_id=identity('final_edit_note_'),
+                    expected_revision=0, annotation=AnnotationInput(type='editorial', body='“Tibetan”\n\nKeep the language name, or say “written Tibetan” as elsewhere?',
+                    tags=['Final edit'], text_version_id=head['text_version_id'], translation_edition_id=edition_id, segment_id=segment_id)), actor='agent', notify=False)
+                proposal = Proposal(proposal_id=identity('proposal_'), request_id=None, attempt_id=None, project_id=edition.project_id,
+                    translation_edition_id=edition_id, text_version_id=head['text_version_id'], segment_id=segment_id, base_revision=head['revision'],
+                    base_draft_sequence=0, base_text_sha256=digest(head['target_text']), start=0, end=len(head['target_text']),
+                    old_text=head['target_text'], new_text='Tibetan, plainly said.', reason='Final edit · Let the line land on its noun.',
+                    policy_snapshot_ref=head['policy_snapshot_ref'], source_token_snapshot_id=head['source_token_snapshot_id'], created_at=now())
+                services.editor._add_proposal(db, proposal)
+            return {'proposal_id': proposal.proposal_id}
 
         @app.post('/__test/research/complete/{request_id}')
         def complete_research_fixture(request_id: str):

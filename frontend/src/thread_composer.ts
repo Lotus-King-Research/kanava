@@ -9,28 +9,37 @@ const composingInputs=new Set<HTMLElement>();
 export function threadComposing(){return composingInputs.size>0;}
 export async function flushThreadInput(){while(composingInputs.size)await new Promise<void>(resolve=>{const node=composingInputs.keys().next().value!;node.addEventListener('compositionend',()=>resolve(),{once:true});});}
 type Role='reviewer'|'translator'|'unassigned';
+/** classic: the project notes' composer. conversation: the passage conversation's one quiet line, which opens as you write. */
+export type ComposerVariant='classic'|'conversation';
 interface Attempt {op:string;id:string;body:string;assigned:Role;revision:number}
 interface Journal {body:string;assigned:Role;attempt?:Attempt;baseRevision?:number;baseBody?:string}
 /** Submitted messages and newer typing never share a mutable request object. */
 export class ThreadComposer {
   readonly root=el('section','thread-composer');readonly text=el('textarea','thread-input');
   private status=el('span','thread-compose-status');private hint=el('p','thread-assignment-hint');
-  private assigned:Role='translator';private attempt?:Attempt;private busy=false;private composing=false;private available=true;
+  private assigned:Role='translator';private initial:Role='translator';private attempt?:Attempt;private busy=false;private composing=false;private available=true;
+  private ask=button('Ask the translator',()=>this.assign('translator'),'conversation-ask');private keys=el('kbd','conversation-keys','⌘↵');
   private reviewer=iconButton('reviewer','Assign to Reviewer',()=>this.assign('reviewer'));
   private translator=iconButton('translator','Assign to Translator · AI',()=>this.assign('translator'));
   private send:HTMLButtonElement;private editBase=0;private editOriginal='';
   private conflict=iconButton('history','Compare changed post',()=>this.compare());
   readonly key:string;
-  constructor(private host:ComposeHost,private parent?:Note,private edit?:Note){
-    this.send=iconButton('send',edit?'Update post':parent?'Post comment':'Post note',()=>this.submit());
+  constructor(private host:ComposeHost,private parent?:Note,private edit?:Note,private variant:ComposerVariant='classic'){
+    const conversation=variant==='conversation'&&!edit;
+    this.send=conversation?button(parent?'Reply':'Add note',()=>this.submit(),'conversation-send'):iconButton('send',edit?'Update post':parent?'Post comment':'Post note',()=>this.submit());
     this.key=`kanava-thread:${host.libraryId}:${clientId}:${host.projectId}:${host.editionId}:${host.segmentId??'project'}:${edit?.annotation_id??('new:'+ (parent?.annotation_id??'root'))}`;
     this.text.rows=3;this.text.setAttribute('aria-label',edit?'Edit post':parent?'Write a comment':'Write an annotation');
     this.text.placeholder=parent?'Add to the conversation…':'What needs attention in this passage?';
     if(host.segmentId===null&&!parent)this.text.placeholder='Add a project-wide note…';
-    this.text.value=edit?.body??'';this.assigned=edit?(edit.assigned_to??'reviewer'):parent?'reviewer':'translator';this.editBase=edit?.entity_version??0;this.editOriginal=edit?.body??'';
+    if(conversation){this.root.dataset.variant='conversation';this.text.rows=1;this.text.placeholder=parent?'Reply…':'Start a new thread…';this.text.setAttribute('aria-label',parent?'Reply in this thread':'Start a new thread');}
+    // A new note in the conversation asks no one until you ask the translator; the project notes keep asking it by default.
+    this.initial=edit?(edit.assigned_to??'reviewer'):parent||conversation?'reviewer':'translator';
+    this.text.value=edit?.body??'';this.assigned=this.initial;this.editBase=edit?.entity_version??0;this.editOriginal=edit?.body??'';
     try{const saved=JSON.parse(recoveryStorage.getItem(this.key)??'null') as Journal|null;if(saved){this.text.value=saved.body;this.assigned=saved.assigned;this.attempt=saved.attempt;this.editBase=saved.baseRevision??this.editBase;this.editOriginal=saved.baseBody??this.editOriginal;}}catch{this.status.textContent='The local recovery copy could not be read.';}
     const rail=el('div','thread-compose-rail'),roles=el('div','thread-role-group');roles.role='group';roles.setAttribute('aria-label','New annotation assignment');
-    if(!parent&&!edit)roles.append(this.reviewer,this.translator);this.conflict.hidden=true;rail.append(roles,this.status,this.conflict,this.send);this.root.append(this.text,rail,this.hint);
+    if(conversation){if(!parent)roles.append(this.ask);roles.setAttribute('aria-label','Who the thread goes to');}else if(!parent&&!edit)roles.append(this.reviewer,this.translator);
+    this.conflict.hidden=true;rail.append(roles,this.status,this.conflict);if(conversation)rail.append(this.keys);rail.append(this.send);this.root.append(this.text,rail,this.hint);
+    if(conversation){this.root.addEventListener('focusin',()=>this.sync());this.root.addEventListener('focusout',()=>requestAnimationFrame(()=>this.sync()));}
     this.text.addEventListener('compositionstart',()=>{this.composing=true;composingInputs.add(this.text);this.sync();});
     this.text.addEventListener('compositionend',()=>{this.composing=false;composingInputs.delete(this.text);this.retain();this.sync();});
     this.text.addEventListener('input',event=>{if(!(event as InputEvent).isComposing&&!this.composing){if(this.status.textContent!=='Draft kept on this device')this.status.textContent='Draft kept on this device';this.retain();}this.sync();});
@@ -47,9 +56,9 @@ export class ThreadComposer {
     if(this.attempt)this.status.textContent='Post unconfirmed · send again to reconcile';
     else if(this.text.value&&!edit)this.status.textContent='Recovered unsent draft';
   }
-  private assign(role:Role){this.assigned=this.assigned===role?'unassigned':role;this.retain();this.sync();}
+  private assign(role:Role){this.assigned=this.assigned===role?(this.variant==='conversation'?'reviewer':'unassigned'):role;this.retain();this.sync();}
   private retain(){
-    try{if(this.text.value||this.attempt||!this.parent&&!this.edit&&this.assigned!=='translator')recoveryStorage.setItem(this.key,JSON.stringify({body:this.text.value,assigned:this.assigned,attempt:this.attempt,baseRevision:this.editBase,baseBody:this.editOriginal}));else recoveryStorage.removeItem(this.key);}
+    try{if(this.text.value||this.attempt||!this.parent&&!this.edit&&this.assigned!==this.initial)recoveryStorage.setItem(this.key,JSON.stringify({body:this.text.value,assigned:this.assigned,attempt:this.attempt,baseRevision:this.editBase,baseBody:this.editOriginal}));else recoveryStorage.removeItem(this.key);}
     catch{this.status.textContent='Local recovery unavailable · keep this pane open';}
   }
   private sync(){
@@ -61,6 +70,13 @@ export class ThreadComposer {
     this.translator.dataset.tooltip=this.assigned==='translator'?'Unassign Translator · AI':'Assign to Translator · AI';
     this.hint.hidden=!!this.parent||!!this.edit||this.assigned==='reviewer'||(this.assigned==='translator'&&this.host.segmentId===null);
     this.hint.textContent=this.assigned==='unassigned'?'Unassigned':'Translation changes are saved as drafts.';
+    if(this.variant==='conversation'&&!this.edit){
+      this.ask.setAttribute('aria-pressed',String(this.assigned==='translator'));
+      if(!this.parent)this.send.textContent=this.assigned==='translator'?'Send':'Add note';
+      this.hint.textContent='The translator replies here, and any change it makes is saved as a draft.';
+      // The field opens while you write in it, and stays open while it holds words or an unconfirmed post.
+      this.root.toggleAttribute('data-open',this.root.contains(document.activeElement)||!!this.text.value||!!this.attempt||this.assigned!==this.initial||!!this.status.textContent&&this.status.textContent!=='Posted');
+    }
   }
   setAvailable(value:boolean){this.available=value;this.text.disabled=!value;this.sync();}
   focus(){this.text.focus({preventScroll:true});}

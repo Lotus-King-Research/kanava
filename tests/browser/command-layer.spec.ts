@@ -158,12 +158,12 @@ test('opening a pane from the keyboard moves focus into it, and one keystroke mo
   await page.keyboard.press('Escape'); await expect(text(page, 4)).toBeFocused();
   await page.keyboard.press('Escape'); await expect(row(page, 4)).toBeFocused();
   // Passage keys open a tab and leave focus on the passage; F6 is the one keystroke into it.
-  await page.keyboard.press('n'); await expect(tab(page, 'Notes')).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('h'); await expect(tab(page, 'History')).toHaveAttribute('aria-selected', 'true');
   await expect(row(page, 4)).toBeFocused();
-  await page.keyboard.press('F6'); await expect(tab(page, 'Notes')).toBeFocused();
+  await page.keyboard.press('F6'); await expect(tab(page, 'History')).toBeFocused();
   await page.keyboard.press('Shift+F6'); await expect(row(page, 4)).toBeFocused();
   // Where F6 is taken, ⌘⌥. (Ctrl+Alt+. elsewhere) does the same.
-  await page.keyboard.press('ControlOrMeta+Alt+Period'); await expect(tab(page, 'Notes')).toBeFocused();
+  await page.keyboard.press('ControlOrMeta+Alt+Period'); await expect(tab(page, 'History')).toBeFocused();
   await page.keyboard.press('ControlOrMeta+Alt+Shift+Period'); await expect(row(page, 4)).toBeFocused();
   // Regions in order: the bar, the outline rail, the text, the inspector.
   await page.keyboard.press('F6'); await page.keyboard.press('F6');
@@ -173,6 +173,10 @@ test('opening a pane from the keyboard moves focus into it, and one keystroke mo
   // A tab opened from the palette takes focus.
   await palette(page, 'History tab');
   await expect(tab(page, 'History')).toBeFocused();
+  // N starts a new thread: the Review tab opens with its new-thread field focused.
+  await row(page, 4).focus(); await page.keyboard.press('n');
+  await expect(tab(page, 'Review')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('textbox', {name: 'Start a new thread', exact: true})).toBeFocused();
 });
 
 test('tooltips name the control and its shortcut after half a second, and at once while one is showing', async ({page}) => {

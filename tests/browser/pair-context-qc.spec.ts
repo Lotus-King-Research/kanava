@@ -57,9 +57,9 @@ test('QC selecting read-only version text cannot format an earlier live translat
 test('QC a new comment does not destroy the original post selection',async({page})=>{
   const p=await setup(page),eid=await page.getByLabel('Translation edition',{exact:true}).inputValue(),pid=p.project.project_id;
   const create=async(body:string,parent_id:string|null)=>{const response=await page.request.post(`/api/projects/${pid}/threads`,{headers,data:{operation_id:crypto.randomUUID(),note_id:crypto.randomUUID(),edition_id:eid,segment_id:1,body,parent_id,assigned_to:'reviewer'}});expect(response.ok()).toBe(true);return response.json();};
-  const note=await create('Selected words stay readable.',null);await row(page).hover();await row(page).getByRole('button',{name:'Annotations',exact:true}).click();const card=page.locator(`[data-note="${note.annotation_id}"]`);
-  await card.locator('.thread-post-body .thread-prose').evaluate(node=>{const range=document.createRange();range.selectNodeContents(node);getSelection()!.removeAllRanges();getSelection()!.addRange(range);});
-  await create('Incoming comment.',note.annotation_id);await expect(card.locator('.thread-comment-count')).toHaveText('1',{timeout:15000});
+  const note=await create('Selected words stay readable.',null);await row(page).hover();await row(page).getByRole('button',{name:'Annotations',exact:true}).click();const card=page.locator(`[data-thread="note:${note.annotation_id}"]`);
+  await card.locator('.conv-message').first().locator('[data-note-field="body"]').evaluate(node=>{const range=document.createRange();range.selectNodeContents(node);getSelection()!.removeAllRanges();getSelection()!.addRange(range);});
+  await create('Incoming comment.',note.annotation_id);await expect(card.locator('.conv-message')).toHaveCount(2,{timeout:15000});
   expect(await page.evaluate(()=>getSelection()?.toString())).toBe('Selected words stay readable.');
 });
 

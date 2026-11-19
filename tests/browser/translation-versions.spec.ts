@@ -54,10 +54,10 @@ test('keyboard focus, Escape and reduced motion respect the inspector',async({pa
   await expect.poll(()=>page.evaluate(()=>document.getAnimations().length)).toBe(0);await page.keyboard.press('Escape');await expect(pane(page)).toHaveCount(0);await expect(toggle).toBeFocused();
 });
 
-test('versions keep an exact edition context and share the one inspector with Notes',async({page})=>{
+test('versions keep an exact edition context and share the one inspector with the conversation',async({page})=>{
   const p=await setup(page);await saved(page,'This edition only.');await open(page);
-  // Notes replaces History in the same inspector: never a second side surface.
-  await pair(page).hover();await pair(page).getByRole('button',{name:'Annotations',exact:true}).click();await expect(page.locator('.thread-pane')).toBeVisible();await expect(pane(page)).toHaveCount(0);
+  // The conversation replaces History in the same inspector: never a second side surface.
+  await pair(page).hover();await pair(page).getByRole('button',{name:'Annotations',exact:true}).click();await expect(page.locator('#passage-inspector .conversation')).toBeVisible();await expect(pane(page)).toHaveCount(0);
   await expect(page.locator('.inspector-shell:not([hidden])')).toHaveCount(1);await expect(pair(page).getByRole('button',{name:'Versions',exact:true})).toHaveAttribute('aria-pressed','false');
   await page.getByRole('tab',{name:/^History/}).click();await expect(pane(page)).toBeVisible();await page.evaluate(async()=>{await Promise.all(document.getAnimations().map(a=>a.finished.catch(()=>{})));});
   const rail=await pair(page).evaluate(node=>({status:node.querySelector('.save-status')!.getBoundingClientRect().width,tools:node.querySelector('.pair-tools')!.getBoundingClientRect().right,target:node.querySelector('.target-wrap')!.getBoundingClientRect().right}));expect(rail.status).toBeGreaterThan(120);expect(rail.tools).toBeLessThanOrEqual(rail.target+1);
@@ -106,9 +106,9 @@ test('mouse opening and closing Versions preserves the exact translation selecti
   await pair(page).hover();await pair(page).getByRole('button',{name:'Versions',exact:true}).click();await expect(pane(page)).toHaveCount(0);expect(await page.evaluate(()=>getSelection()?.toString())).toBe('Tibetan');
 });
 
-test('resizing to a sheet keeps the focused Notes editor and its unfinished message',async({page})=>{
+test('resizing to a sheet keeps the focused new-thread field and its unfinished message',async({page})=>{
   await setup(page);await open(page);await pair(page).hover();await pair(page).getByRole('button',{name:'Annotations',exact:true}).click();
-  const note=page.getByRole('textbox',{name:'Write an annotation',exact:true});await note.fill('Unfinished note stays here.');await note.focus();
+  const note=page.getByRole('textbox',{name:'Start a new thread',exact:true});await note.fill('Unfinished note stays here.');await note.focus();
   await page.setViewportSize({width:740,height:1000});await expect(pane(page)).toHaveCount(0);await expect(note).toBeVisible();await expect(note).toHaveValue('Unfinished note stays here.');await expect(note).toBeFocused();
   await expect(pair(page).getByRole('button',{name:'Versions',exact:true})).toHaveAttribute('aria-expanded','false');
 });
