@@ -443,19 +443,17 @@ class Pipeline:
 
     def run_next(self, *, repairs=None):
         next_job = f"""SELECT j.* FROM jobs j WHERE j.state='queued'
-            AND j.kind IN ('pipeline','research','alignment','review','annotation','passage_fix','final_edit')
+            AND j.kind IN ('pipeline','research','alignment','review','annotation','passage_fix')
             AND (j.kind!='alignment' OR json_extract(j.payload,'$.available_at')<=?)
             AND coalesce(json_extract(j.payload,'$.review_retry_at'),0)<=?
             AND (j.kind!='review' OR {REVIEW_JOB_AVAILABLE})
             AND (? IS NULL OR (j.kind='passage_fix') = ?)
             ORDER BY CASE j.kind WHEN 'annotation' THEN 0 WHEN 'research' THEN 0 WHEN 'alignment' THEN 1
-                                 WHEN 'review' THEN 2 WHEN 'passage_fix' THEN 2
-                                 WHEN 'final_edit' THEN 4 ELSE 3 END,j.created_at,j.id LIMIT 1"""
+                                 WHEN 'review' THEN 2 WHEN 'passage_fix' THEN 2 ELSE 3 END,j.created_at,j.id LIMIT 1"""
         with self.r.transaction() as db:
             row = db.execute(next_job, (now(), time.time(), repairs, repairs)).fetchone()
             if row is None and repairs is not True:
-                self.final_edits.enqueue_ready(db)
-                row = db.execute(next_job, (now(), time.time(), repairs, repairs)).fetchone()
+                row = self.final_edits.next_job(db)
             if not row:
                 return False
             payload = json.loads(row['payload'])

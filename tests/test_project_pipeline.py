@@ -1,4 +1,5 @@
 """Verify durable project controls and Final Edit through the native API and worker."""
+import time
 from uuid import uuid4
 
 import pytest
@@ -19,7 +20,7 @@ class EditorialCli(FixtureCli):
             return model.model_validate({'outcome': 'pass', 'findings': []})
         if operation == 'final_edit':
             return model.model_validate({'coverage': [p['segment_id'] for p in prompt['context']['passages']],
-                'edits': [] if self.questions or prompt['context']['passages'][0]['read_only'] else [
+                'edits': [] if self.questions else [
                     {'segment_id': 1, 'text': self.edit, 'reason': 'Plain phrasing.'}],
                 'queries': [{'segment_id': 1, 'affected_text': 'Tibetan text', 'question': 'Confirm the register.'}]
                 if self.questions else []})
@@ -141,7 +142,7 @@ def test_model_queries_are_retained_without_repeating_the_final_edit(app):
 
 
 @pytest.mark.parametrize('review_state', ['pass', 'uncertain', 'missing', 'discouraged'])
-def test_final_edit_carries_reviewed_policy_findings_and_waits_only_for_missing_coverage(app, review_state):
+def test_final_edit_uses_review_and_policy_evidence_without_freezing_passages(app, review_state):
     client, pipeline = app
     pipeline.s.policies.save('plural-policy', PolicyInput(name='Policy with a singular term', scope='global',
         entries=[GlossaryEntry(entry_id='text-term', headword='ཡིག', preferred='text',
@@ -163,21 +164,127 @@ def test_final_edit_carries_reviewed_policy_findings_and_waits_only_for_missing_
     project = create(client, final_edit=True, auto_review=review_state != 'missing')
     pid, eid = project['project']['project_id'], project['editions'][0]['translation_edition_id']
     run_all(pipeline)
-    jobs = final_jobs(client, pid)
-    assert bool(jobs) == (review_state != 'missing')
-    if review_state in {'uncertain', 'discouraged'}:
-        assert jobs[0]['state'] == 'completed'
-        assert not client.get(f'/api/editions/{eid}/segments/1').json()['proposals']
+    job, = final_jobs(client, pid)
+    assert job['state'] == 'completed'
     state = client.get(f'/api/editions/{eid}/segments/1').json()
     assert state['terminology_findings'] and not state['ready']
+    proposal, = state['proposals']
+    assert proposal['new_text'] == 'These Tibetan texts.'
     if review_state == 'discouraged':
         assert any(f['code'] == 'DISCOURAGED_RENDERING' for f in state['terminology_findings'])
-    if review_state == 'pass':
-        context = next(prompt['context'] for operation, prompt in pipeline.cli.calls if operation == 'final_edit')
-        passage = context['passages'][0]
-        assert passage['reviewed_policy_warnings'] == state['terminology_findings']
-        assert passage['review_event_id'] == state['reviews'][-1]['review_event_id']
-        assert passage['english'] == 'Tibetan texts.'
+    context = next(prompt['context'] for operation, prompt in pipeline.cli.calls if operation == 'final_edit')
+    passage = context['passages'][0]
+    assert passage['reviewed_policy_warnings'] == state['terminology_findings']
+    assert passage['review_event_id'] == (state['reviews'][-1]['review_event_id'] if state['reviews'] else None)
+    assert passage['english'] == 'Tibetan texts.'
+
+
+@pytest.mark.parametrize('state', ['queued', 'blocked'])
+def test_final_edit_waits_for_a_scheduled_review_retry(app, state):
+    client, pipeline = app
+    project = create(client, auto_review=False)
+    pid = project['project']['project_id']
+    assert pipeline.run_next()
+    toggle(client, pid, 'auto_review', True)
+    jobs = client.get(f'/api/projects/{pid}/jobs').json()
+    job = next(j for j in jobs if j['kind'] == 'review')
+    with pipeline.r.transaction() as db:
+        db.execute("""UPDATE jobs SET state=?,error=?,payload=json_set(payload,'$.review_retry_at',?)
+            WHERE id=?""", (state, '{"code":"RATE_LIMITED","message":"Awaiting review quota."}', time.time() + 3600, job['id']))
+    toggle(client, pid, 'final_edit', True)
+    assert pipeline.run_next()  # The other review can finish while this one waits.
+    assert not pipeline.run_next()
+    assert final_jobs(client, pid) == []
+    pipeline.control(job['id'], 'retry')
+    run_all(pipeline)
+    final, = final_jobs(client, pid)
+    assert final['state'] == 'completed'
+    assert [op for op, _ in pipeline.cli.calls][-3:] == ['review', 'review', 'final_edit']
+
+
+def test_a_paused_review_batch_does_not_hold_final_edit(app):
+    client, pipeline = app
+    project = create(client, auto_review=False)
+    pid = project['project']['project_id']
+    assert pipeline.run_next()
+    toggle(client, pid, 'auto_review', True)
+    owner, member = [job for job in client.get(f'/api/projects/{pid}/jobs').json() if job['kind'] == 'review']
+    pipeline.control(owner['id'], 'pause')
+    with pipeline.r.transaction() as db:
+        db.execute("UPDATE jobs SET payload=json_set(payload,'$.batch_owner_job_id',?) WHERE id=?",
+                   (owner['id'], member['id']))
+    toggle(client, pid, 'final_edit', True)
+    run_all(pipeline)
+    job, = final_jobs(client, pid)
+    assert job['state'] == 'completed'
+    assert pipeline.detail(owner['id'])['job']['state'] == 'paused'
+
+
+def test_a_queued_final_edit_yields_to_corrections_on_the_same_source(app):
+    client, pipeline = app
+    project = create(client, final_edit=True, include_word_translation=True)
+    pid = project['project']['project_id']
+    word = next(edition for edition in project['editions'] if edition['purpose'] == 'close')
+    base = pipeline.cli.value
+
+    def needs_fix(request_id, operation, prompt, model):
+        if operation == 'review' and prompt['context']['pair']['translation_edition_id'] == word['translation_edition_id']:
+            return model.model_validate({'outcome': 'changes_requested', 'findings': [{
+                'code': 'word_choice', 'note': 'Check the wording.', 'source_token_ids': [1],
+                'target_spans': [], 'suggestion': None}]})
+        return base(request_id, operation, prompt, model)
+
+    pipeline.cli.value = needs_fix
+    assert pipeline.run_next(repairs=False)
+    with pipeline.r.transaction() as db:
+        pipeline.final_edits.enqueue_ready(db)
+    final, = final_jobs(client, pid)
+    assert final['state'] == 'queued'
+    toggle(client, pid, 'auto_fix', True)
+    assert not pipeline.run_next(repairs=False)
+    assert pipeline.detail(final['id'])['job']['state'] == 'queued'
+    assert pipeline.run_next(repairs=True)
+    assert pipeline.run_next(repairs=True)
+    assert pipeline.run_next(repairs=False)
+    assert pipeline.detail(final['id'])['run']['state'] == 'completed'
+
+
+def test_final_edit_revises_a_marked_title_in_the_saved_draft(app):
+    client, pipeline = app
+    project = create(client)
+    assert pipeline.run_next()
+    pid = project['project']['project_id']
+    edition = project['editions'][0]
+    eid, vid = edition['translation_edition_id'], edition['text_version_id']
+    path = f'/api/editions/{eid}/segments/1'
+    head = client.get(path).json()['head']
+    formatting = client.put(f'/api/sources/{vid}/segments/1/formatting', json={
+        'operation_id': 'title-format', 'expected_revision': 0,
+        'old_formatting': 'body', 'new_formatting': 'h1', 'reason': 'Title.'})
+    assert formatting.is_success, formatting.text
+    updated = client.put(path + '/draft', json={
+        'operation_id': 'marked-draft', 'client_id': 'editor', 'expected_sequence': 0,
+        'expected_parent_revision': head['revision'], 'text': 'Tibetan prose.',
+        'alignment': head['alignment'], 'marks': [{'kind': 'italic', 'start': 0, 'end': 7}]})
+    assert updated.is_success, updated.text
+    pipeline.cli.edit = 'A passage of Tibetan prose.'
+    toggle(client, pid, 'final_edit', True)
+    run_all(pipeline)
+    context = next(prompt['context'] for operation, prompt in pipeline.cli.calls if operation == 'final_edit')
+    passage = context['passages'][0]
+    assert passage['formatting'] == 'h1' and not passage['review_current']
+    assert passage['english'] == 'Tibetan prose.'
+    state = client.get(path).json()
+    proposal, = state['proposals']
+    assert state['head']['target_text'] == 'Tibetan text.' and state['draft']['text'] == 'Tibetan prose.'
+    accepted = client.post('/api/proposals/decide', json={
+        'operation_id': 'accept-title-edit', 'client_id': 'editor', 'decision': 'accept',
+        'proposal_ids': [proposal['proposal_id']]})
+    assert accepted.is_success, accepted.text
+    draft = accepted.json()['draft']
+    assert draft['text'] == 'A passage of Tibetan prose.'
+    mark, = draft['marks']
+    assert mark['kind'] == 'italic' and draft['text'][mark['start']:mark['end']] == 'Tibetan'
 
 
 def test_in_flight_edit_cannot_publish_after_a_new_comment(app):
@@ -260,7 +367,7 @@ def test_final_edit_cannot_change_locked_glossary_case_or_count(app):
 
 
 @pytest.mark.parametrize('outcome', ['uncertain', 'changes_requested'])
-def test_repeat_cap_carries_findings_into_final_edit_without_holding_other_edits(app, outcome):
+def test_final_edit_can_improve_the_same_passage_that_needs_a_query_after_the_correction_cap(app, outcome):
     client, pipeline = app
     base = pipeline.cli.value
     final_packets = []
@@ -271,10 +378,9 @@ def test_repeat_cap_carries_findings_into_final_edit_without_holding_other_edits
                 'target_spans': [], 'suggestion': None}]})
         if operation == 'final_edit':
             final_packets.append(prompt['context'])
-            assert prompt['context']['passages'][0]['read_only']
             assert prompt['context']['passages'][0]['review_findings']
             return model.model_validate({'coverage': [1, 2],
-                'edits': [{'segment_id': 2, 'text': 'A Tibetan text.', 'reason': 'Plain phrasing.'}],
+                'edits': [{'segment_id': sid, 'text': 'A Tibetan text.', 'reason': 'Plain phrasing.'} for sid in (1, 2)],
                 'queries': [{'segment_id': 1, 'affected_text': 'Tibetan text',
                              'question': 'Which reading does this construction support?'}]})
         return base(request_id, operation, prompt, model)
@@ -295,6 +401,7 @@ def test_repeat_cap_carries_findings_into_final_edit_without_holding_other_edits
     second = client.get(f'/api/editions/{eid}/segments/2').json()
     assert first['reviews'][-1]['outcome'] == outcome and not first['ready']
     assert first['head']['target_text'] == 'Tibetan text.'
+    assert any(p['new_text'] == 'A Tibetan text.' for p in first['proposals'])
     assert first['fix']['state'] == 'completed'
     repair, = [prompt for operation, prompt in pipeline.cli.calls
                if operation == 'translation' and prompt['context'].get('repair')]
