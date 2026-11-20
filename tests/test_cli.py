@@ -417,17 +417,18 @@ def test_capacity_admission_after_large_trace_prefix_is_observed(tmp_path):
     assert trace_metadata(tmp_path)['inference_events'][-1] == full[-1]
 
 
-def test_slow_trace_observation_does_not_accept_an_overdue_completed_process(work, cli_process, monkeypatch):
+@pytest.mark.parametrize('operation', ['tokenization', 'translation'])
+def test_slow_trace_observation_honors_the_recovery_deadline(work, cli_process, monkeypatch, operation):
     cli = Cli(work[0])
     observe = cli._observe_inference_failures
 
     def delayed_observation(*args):
         events = observe(*args)
-        time.sleep(3)  # The subprocess completes after its deadline while observation is blocked.
+        time.sleep(3)  # The subprocess can finish while observation is blocked.
         return events
 
     monkeypatch.setattr(cli, '_observe_inference_failures', delayed_observation)
-    result = cli.execute('req', 'tokenization', {'recover':1.2}, TokenizationResponse,
+    result = cli.execute('req', operation, {'recover':1.2}, TokenizationResponse,
         ExecutionProfile().model_copy(update={'timeout_seconds':1}), preflight=cli_process)
     assert result.error and result.error['code'] == 'EXECUTION_TIMEOUT'
 

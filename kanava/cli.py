@@ -416,7 +416,8 @@ class Cli:
                                     # Preserve Codex's in-flight retry instead of paying for another fresh turn.
                                     recovery_seconds = min(profile.timeout_seconds, MAX_TRANSPORT_RECOVERY_SECONDS)
                                     deadline += recovery_seconds
-                                    continue
+                                    if time.monotonic() <= deadline:
+                                        continue
                                 message = ("Codex exceeded its time limit after one transport recovery window."
                                            if recovery_seconds else "The CLI exceeded its configured time limit.")
                                 error = {"code": "EXECUTION_TIMEOUT", "message": message}
