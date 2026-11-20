@@ -40,11 +40,12 @@ export function autoFixRounds(initial = 3) {
 export function autoFixControls(settings?: AutoFixSettings) {
   const enabled = el('input'); enabled.type = 'checkbox'; enabled.checked = settings?.enabled ?? false;
   const rounds = autoFixRounds(settings?.rounds);
-  const limit = field('Maximum rounds per passage and edition', rounds);
+  const limit = field('Maximum correction repeats per passage and edition', rounds);
   const sync = () => {limit.hidden = !enabled.checked;};
   enabled.addEventListener('change', sync); sync();
   const container = el('div', 'form-columns');
-  container.append(field('Auto-fix AI review findings', enabled, 'Each round applies a correction and asks AI to review it again.'), limit);
+  container.append(field('Auto-fix AI review findings', enabled,
+    'Includes uncertain reviews. At the limit, keep remaining findings and continue to final editing.'), limit);
   return {container, fields: [enabled, rounds],
     value: (): AutoFixSettings => ({enabled: enabled.checked, rounds: Number(rounds.value)})};
 }

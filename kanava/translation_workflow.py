@@ -134,7 +134,10 @@ def status(services, project_id: str) -> dict:
                 if not reviewed:
                     pending_segment('AI_REVIEW_MISSING_OR_STALE', 'Review the exact accepted revision under current instructions and attached editorial notes.', sid)
                 elif latest['outcome'] == 'changes_requested':
-                    pending_segment('AI_REVISION_REQUIRED', 'Resolve the material defects identified by the current AI review, then review the revised translation.', sid)
+                    fix = services.pipeline.fixes.status(db, edition, sid, head, draft, policy)
+                    if not (project.auto_fix and project.auto_fix.enabled and fix['state'] == 'completed'
+                            and fix['stage'] in {'fix_limit', 'fix_unchanged'}):
+                        pending_segment('AI_REVISION_REQUIRED', 'Resolve the material defects identified by the current AI review, then review the revised translation.', sid)
             for code, detail in pending.items():
                 block(code, detail['message'], edition_id=eid, segment_ids=detail['segment_ids'])
             results.append({'translation_edition_id': eid, 'name': edition.name, 'target_language': edition.target_language,
