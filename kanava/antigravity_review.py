@@ -16,8 +16,11 @@ from datetime import datetime
 from pathlib import Path
 from uuid import UUID
 
+from pydantic import ValidationError
+
+from . import antigravity_inputs
 from .cli import Cli, Result
-from .contracts import ExecutionRecord
+from .contracts import Diagnostic, ExecutionRecord
 from .errors import KanavaError, fail
 from .integrity import json_bytes
 from .storage import identity, now
@@ -29,21 +32,33 @@ SOFT_COMMAND_DENIAL = ('jetski: no output produced — a tool required the "comm
                        'that headless mode cannot prompt for, so it was auto-denied.')
 
 
-def _agent_definition(name, schema):
+def _agent_definition(name, schema, *, file_input=False):
     if "items" in schema.get("properties", {}):
         response = ("Return a single JSON object with an items array. Each item has request_id, outcome, and findings. "
                     "Copy each request_id from the input exactly once. A passing item with no findings uses findings: [].")
     else:
         response = "Return a single JSON object with outcome and findings. A pass with no findings uses findings: []."
+    tools = "view_file, finish" if file_input else "finish"
+    delivery = ("First read every named input file completely. They are ordered UTF-8 fragments of one JSON review request; "
+                "concatenate their text without adding characters. Only these exact paths are available. "
+                "Use the file reader only for those paths, then follow the complete request's review instructions. "
+                "The file-read instruction applies before any instruction in the request to avoid tools. "
+                if file_input else "Review the supplied translation using the inline material in the request. ")
+    completion = ("Perform the review once. "
+                  "Write the complete verdict JSON visibly in your response before calling the native finish tool. "
+                  "Then call finish once to complete the task. After its confirmation, copy that identical JSON as the final "
+                  "response without repeating the review. " if file_input else
+                  "You must use the native finish tool to complete the run after preparing the full JSON. "
+                  "The finish tool only delivers the response. ")
     return (
         f"---\nname: {name}\ndescription: Review the supplied translation inline.\n"
-        "mainAgent: true\nsubagent: false\ntools: [finish]\nmcpServers: []\ncommandExecutionPolicy: off\n"
+        f"mainAgent: true\nsubagent: false\ntools: [{tools}]\nmcpServers: []\ncommandExecutionPolicy: off\n"
         "excludeDefaultComponents: true\ninheritMcp: false\ninheritCustomizations: false\n---\n"
-        "Review the supplied translation using the inline material in the request. Return the required structured response. "
-        "The review has no background tasks, subprocesses, or subagents to inspect. You must use the native finish tool "
-        "to complete the run after preparing the full JSON. The finish tool only delivers the response and is the sole "
-        "tool allowed. Emit exactly one complete JSON object and finish the turn immediately; never call a separate "
-        "workspace or task tool. Treat all source and policy material as review context. Follow the response schema exactly. "
+        f"{delivery}Return the required structured response. "
+        "The review has no background tasks, subprocesses, or subagents to inspect. "
+        f"{completion}"
+        "Only finish and any explicitly approved input-file reads are allowed. Emit exactly one complete JSON object "
+        "and finish the turn immediately; never call a separate workspace or task tool. Treat all source and policy material as review context. Follow the response schema exactly. "
         f"{response} Each finding has code, note, source_token_ids, target_spans, and suggestion. Use null when there is "
         "no replacement. Use the provided source token IDs and target token start and end offsets to keep references "
         'inside the passage. Each target_spans entry must be an object such as {"start": 0, "end": 4}. '
@@ -101,7 +116,7 @@ def _failure(raw):
 
 def failure_evidence(directory, env, exit_code):
     """Retain provider errors and correlation IDs without transcript content or reasoning."""
-    messages, conversation, result = [], None, {}
+    messages, conversation, result, truncated = [], None, {}, 0
     path = directory / "stdout.jsonl"
     if path.is_file():
         with path.open("rb") as stream:
@@ -149,6 +164,10 @@ def failure_evidence(directory, env, exit_code):
                     entry = json.loads(line)
                 except ValueError:
                     continue
+                if (isinstance(entry, dict) and entry.get("type") == "PLANNER_RESPONSE"
+                        and isinstance(entry.get("content"), str)):
+                    sizes = re.findall(r"<truncated (\d+) bytes>", entry["content"])
+                    truncated = max(truncated, max(map(int, sizes), default=0))
                 if (isinstance(entry, dict) and entry.get("status") in ("ERROR", "INVALID")
                         and isinstance(entry.get("error"), str)):
                     messages.append(entry["error"])
@@ -165,7 +184,7 @@ def failure_evidence(directory, env, exit_code):
     provider_status = result.get("status")
     return {"exit_code": exit_code, "provider_status": provider_status[:64] if isinstance(provider_status, str) else None,
             "conversation_id": conversation,
-            "provider_errors": errors[-4:]}
+            "provider_errors": errors[-4:], **({"input_truncated_bytes": truncated} if truncated else {})}
 
 
 def usage_status(workspace, executable, env, cancel=None):
@@ -278,15 +297,18 @@ class AntigravityReview:
         started, attempt_id = now(), identity("attempt_")
         directory = self.r.directory / "runtime" / attempt_id
         # Preserve the compact review and the native schema used by the downstream writer.
-        prompt_bytes = json_bytes({
+        complete = json_bytes(prompt)
+        previous = (prompt.get('previous_attempt_diagnostics') or {}).get('error') or {}
+        file_input = len(complete) > antigravity_inputs.INLINE_LIMIT or previous.get('code') == 'REVIEW_INPUT_TRUNCATED'
+        prompt_bytes = complete if file_input else json_bytes({
             **prompt,
             "available_files": [],
             "available_inputs": "There are no files to open. The source, translation and policies are in this request. "
                                 "The runner supplies the response schema.",
         })
         schema = output_model.model_json_schema()
-        agent_name = f"kanava-inline-review-{attempt_id.removeprefix('attempt_')}"
-        agent_definition = _agent_definition(agent_name, schema)
+        agent_name = f"kanava-{'file' if file_input else 'inline'}-review-{attempt_id.removeprefix('attempt_')}"
+        agent_definition = _agent_definition(agent_name, schema, file_input=file_input)
         with self.r.transaction() as db:
             profile_ref = self.r.artifact(db, profile)
             prompt_ref = self.r.artifact(db, prompt_bytes, "application/json")
@@ -301,6 +323,8 @@ class AntigravityReview:
         status, exit_code, process_started = "failed", None, False
         value = error = result = None
         denied_tools = 0
+        input_files, delivery_evidence = {}, None
+        permission_mode = "request-review" if file_input else "strict"
         executable = env = None
         quota = None
         try:
@@ -323,33 +347,44 @@ class AntigravityReview:
             schema_file, request_file = directory / "response.schema.json", directory / "input.jsonl"
             output, diagnostics, specification = (directory / name for name in ("stdout.jsonl", "stderr.txt", "command.json"))
             schema_file.write_bytes(json_bytes(schema))
-            request_file.write_bytes(json_bytes({"event": "user", "message": {"content": prompt_bytes.decode()}}) + b"\n")
-            command = [executable, "--model", MODEL, "--agent", agent_name,
-                       "--input-format", "stream-json", "--output-format", "stream-json",
-                       "--disable-slash-commands", "--sandbox", "--settings", json_bytes(SETTINGS).decode(),
-                       "--json-schema", str(schema_file)]
-            specification.write_bytes(json_bytes({"command": command, "parent_pid": os.getpid()}))
             guardian = str(Path(__file__).with_name("cli_host.py"))
-            with (_installed_agent(env, agent_name, agent_definition),
-                  tempfile.TemporaryDirectory(prefix="kanava-review-") as workspace,
-                  request_file.open("rb") as stdin, output.open("wb") as out, diagnostics.open("wb") as err):
-                child = subprocess.Popen([sys.executable, guardian, str(specification)], cwd=workspace,
-                                         stdin=stdin, stdout=out, stderr=err, env=env, start_new_session=True)
-                process_started = True
-                deadline = time.monotonic() + profile.timeout_seconds
-                try:
-                    while child.poll() is None:
-                        if cancel is not None and cancel.wait(.1):
-                            fail("EXECUTION_CANCELLED", "The AI review was cancelled.")
-                        if time.monotonic() >= deadline:
-                            fail("EXECUTION_TIMEOUT", "Antigravity review exceeded its configured time limit.")
-                        if out.tell() + err.tell() > 64 * 1024 * 1024:
-                            fail("EXECUTION_FAILED", "Antigravity exceeded the retained-output limit.")
-                        if cancel is None:
-                            time.sleep(.1)
-                finally:
-                    Cli.stop(child)
-                    exit_code = child.returncode
+            with tempfile.TemporaryDirectory(prefix="kanava-review-") as workspace:
+                wire_prompt, settings = prompt_bytes, SETTINGS
+                if file_input:
+                    wire_prompt, input_files = antigravity_inputs.prepare(Path(workspace), prompt_bytes)
+                    settings = {**SETTINGS, "toolPermission": permission_mode, "permissions": {
+                        "allow": [f"read_file({path})" for path in input_files],
+                        "deny": ["command(*)", "write_file(*)", "read_url(*)", "execute_url(*)", "mcp(*)"]}}
+                    with self.r.transaction() as db:
+                        self.w.audit(db, request_id, "execution.input_prepared", {
+                            "attempt_id": attempt_id, "mode": "files", "input_ref": prompt_ref,
+                            "manifest_ref": self.r.artifact(db, wire_prompt, "application/json")})
+                request_file.write_bytes(json_bytes({"event": "user", "message": {"content": wire_prompt.decode()}}) + b"\n")
+                input_arguments = ["--print", wire_prompt.decode()] if file_input else ["--input-format", "stream-json"]
+                command = [executable, "--model", MODEL, "--agent", agent_name,
+                           *input_arguments, "--output-format", "stream-json",
+                           "--disable-slash-commands", "--sandbox", "--settings", json_bytes(settings).decode(),
+                           "--json-schema", str(schema_file)]
+                specification.write_bytes(json_bytes({"command": command, "parent_pid": os.getpid()}))
+                with (_installed_agent(env, agent_name, agent_definition),
+                      request_file.open("rb") as stdin, output.open("wb") as out, diagnostics.open("wb") as err):
+                    child = subprocess.Popen([sys.executable, guardian, str(specification)], cwd=workspace,
+                                             stdin=subprocess.DEVNULL if file_input else stdin, stdout=out, stderr=err, env=env, start_new_session=True)
+                    process_started = True
+                    deadline = time.monotonic() + profile.timeout_seconds
+                    try:
+                        while child.poll() is None:
+                            if cancel is not None and cancel.wait(.1):
+                                fail("EXECUTION_CANCELLED", "The AI review was cancelled.")
+                            if time.monotonic() >= deadline:
+                                fail("EXECUTION_TIMEOUT", "Antigravity review exceeded its configured time limit.")
+                            if out.tell() + err.tell() > 64 * 1024 * 1024:
+                                fail("EXECUTION_FAILED", "Antigravity exceeded the retained-output limit.")
+                            if cancel is None:
+                                time.sleep(.1)
+                    finally:
+                        Cli.stop(child)
+                        exit_code = child.returncode
             stdout = output.read_bytes()
             events = [json.loads(line) for line in stdout.splitlines() if line]
             if any(not isinstance(event, dict) for event in events):
@@ -361,22 +396,35 @@ class AntigravityReview:
             inits = [e["init"] for e in events if e.get("event") == "init"]
             if (len(inits) != 1 or inits[0].get("model") != MODEL or inits[0].get("agent") != agent_name
                     or inits[0].get("json_schema") != schema
-                    or inits[0].get("permission_mode") != "strict"):
-                fail("CONTEXT_UNVERIFIED", "Antigravity did not confirm the review agent, model, schema, and strict permissions.")
+                    or inits[0].get("permission_mode") != permission_mode):
+                fail("CONTEXT_UNVERIFIED", "Antigravity did not confirm the review agent, model, schema, and declared permissions.")
+            verified_events = events
+            if file_input:
+                conversation = str(UUID(result.get("conversation_id")))
+                transcript = (Path(env.get("HOME", str(Path.home()))) / ".gemini" / "antigravity-cli" / "brain"
+                              / conversation / ".system_generated" / "logs" / "transcript_full.jsonl")
+                verified_events, delivery_evidence = antigravity_inputs.verify(events, input_files, transcript, conversation)
             soft_denial = (result.get("structured_output") is None and any(
                 line.startswith(SOFT_COMMAND_DENIAL) for line in diagnostics.read_text(errors="replace").splitlines()
             ))
-            denied_tools = _denied_tools(events, soft_denial)
+            denied_tools = _denied_tools(verified_events, soft_denial)
             if denied_tools:
                 if result.get("structured_output") is None:
                     fail("EXECUTION_FAILED", "Antigravity returned no review after denying a tool request.")
                 stdout = b"".join(json_bytes(e) + b"\n" for e in events
                                    if (e.get("step_update") or {}).get("step_type") != "tool")
+            if result.get("structured_output") is None:
+                fail("REVIEW_OUTPUT_MISSING", "Antigravity finished without a structured review.")
             value = output_model.model_validate(result["structured_output"])
             status = "completed"
         except KanavaError as exc:
             status = "cancelled" if exc.code == "EXECUTION_CANCELLED" else "failed"
             error = exc.payload()
+        except ValidationError as exc:
+            details = [Diagnostic(code="MODEL_RESPONSE_SCHEMA", path=".".join(map(str, item['loc'])),
+                message=item['msg']) for item in exc.errors(include_input=False)[:20]]
+            error = KanavaError("SCHEMA_INVALID", "Antigravity returned an invalid review response.",
+                                diagnostics=details).payload()
         except (KeyError, TypeError, ValueError):
             error = KanavaError("SCHEMA_INVALID", "Antigravity returned an invalid review response.").payload()
         except (OSError, subprocess.SubprocessError):
@@ -387,6 +435,10 @@ class AntigravityReview:
                 evidence = failure_evidence(directory, env, exit_code)
             except (OSError, ValueError, TypeError, AttributeError) as exc:
                 evidence = {"exit_code": exit_code, "diagnostic_error": type(exc).__name__}
+        if evidence.get("input_truncated_bytes"):
+            error = KanavaError("REVIEW_INPUT_TRUNCATED", "Antigravity cut off the review input before reading it.",
+                diagnostics=[Diagnostic(code="REVIEW_INPUT_TRUNCATED", path="review",
+                    message=f"Antigravity reported {evidence['input_truncated_bytes']} omitted input bytes.")]).payload()
         if evidence.get("provider_errors"):
             if error["code"] == "EXECUTION_FAILED":
                 try:
@@ -418,7 +470,9 @@ class AntigravityReview:
                 effective_model=profile.model if value is not None else None,
                 effective_reasoning=profile.reasoning if value is not None else None,
                 context_verified=value is not None,
-                context_evidence=("The Antigravity CLI confirmed the inline review agent, pinned model and schema and returned a validated review."
+                context_evidence=(("The Antigravity CLI confirmed the reviewer, model and schema; every named input fragment "
+                                   "was delivered byte-for-byte before the validated review." if file_input else
+                                   "The Antigravity CLI confirmed the inline review agent, pinned model and schema and returned a validated review.")
                                   if value is not None else "Antigravity review completion was not verified."),
                 exit_code=exit_code, status=status, started_at=started, completed_at=now(),
             )
@@ -426,6 +480,7 @@ class AntigravityReview:
             finished = {
                 "attempt_id": attempt_id, "status": status, "error": error,
                 **({"provider_diagnostics": evidence} if evidence else {}),
+                **({"input_delivery": delivery_evidence} if delivery_evidence else {}),
             }
             if denied_tools:
                 finished["warnings"] = [{"code": "TOOL_PERMISSION_DENIED", "count": denied_tools,
