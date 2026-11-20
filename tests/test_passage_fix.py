@@ -6,7 +6,7 @@ from test_research_memory import library as library
 
 from kanava.api import create_app
 from kanava.completion_contracts import ProjectManage
-from kanava.contracts import DraftSave, Project
+from kanava.contracts import DraftSave, Project, TranslationIssue
 from kanava.pipeline import Pipeline
 from kanava.storage import identity
 
@@ -227,3 +227,74 @@ def test_uncertain_cycle_resumes_after_a_provider_block_without_resetting_the_ca
     assert state['fix']['job_id'] == stopped['job_id'] and state['fix']['stage'] == 'fix_limit'
     assert sum(op == 'translation' for op, _ in fixture.calls) == 3
     assert resumed.detail(stopped['job_id'])['run']['completed_segments'] == 3
+
+
+def notes_only_correction(fixture):
+    def transform(operation, candidate):
+        if operation == 'translation':
+            output = candidate.outputs[0]
+            base = fixture.calls[-1][1]['context']['edition_bases'][output.translation_edition_id]
+            output.target_text = base['text']
+            output.alignment[0].target_spans[0].end = len(output.target_text)
+            output.translation_issues = [TranslationIssue(code='ambiguous_reading', source_token_ids=[1],
+                note=f'Local reading remains provisional; note revision {len(fixture.calls)}.')]
+        return candidate
+    fixture.transform_result = transform
+
+
+@pytest.mark.parametrize(('outcome', 'count', 'stage'), [
+    ('uncertain', 1, 'fix_unchanged'),
+    ('changes_requested', 3, 'fix_limit'),
+])
+def test_notes_only_corrections_review_once_then_stop_uncertainty(library, outcome, count, stage):
+    s, project, eid, _ = library
+    configure(s, project, enabled=True, rounds=3)
+    accepted = checkpoint(s, eid)
+    fixture = FixtureCli(s)
+    fixture.review_outcome = outcome
+    notes_only_correction(fixture)
+    worker = Pipeline(s, fixture)
+    assert worker.run_next() and worker.run_next() and not worker.run_next()
+    state = s.editor.state(eid, 1)
+    assert state['head']['target_text'] == accepted['revision']['target_text']
+    assert state['head']['revision'] == accepted['revision']['revision'] + count
+    assert state['head']['translation_issues'] and state['reviews'][-1]['findings']
+    assert state['reviews'][-1]['pair_revision_id'] == state['head']['pair_revision_id']
+    assert state['fix']['stage'] == stage and not state['ready']
+    assert worker.detail(state['fix']['job_id'])['run']['completed_segments'] == count
+    assert [op for op, _ in fixture.calls] == ['review'] + ['translation', 'review'] * count
+    with s.workspace.repo.transaction() as db:
+        worker.fixes.review_created(db, state['reviews'][-1])
+    assert not Pipeline(s, fixture).run_next()
+
+
+def test_resumed_uncertainty_does_not_stop_at_an_older_unchanged_revision(library, monkeypatch):
+    s, project, eid, _ = library
+    configure(s, project, enabled=True, rounds=5)
+    checkpoint(s, eid)
+    fixture = FixtureCli(s)
+    fixture.review_outcome = 'uncertain'
+    notes_only_correction(fixture)
+    worker = Pipeline(s, fixture)
+    assert worker.run_next()
+    original = worker._step
+    def earlier_behavior(run, key, *args, **kwargs):
+        result = original(run, key, *args, **kwargs)
+        # The previous release kept going after this retained uncertain review.
+        return {**result, 'outcome': 'changes_requested'} if key == 'review:fix:1' else result
+    monkeypatch.setattr(worker, '_step', earlier_behavior)
+    fixture.fail_request = lambda operation, prompt: operation == 'review' and sum(
+        op == 'review' for op, _ in fixture.calls) == 3
+    assert worker.run_next()
+    blocked = s.editor.state(eid, 1)
+    assert blocked['fix']['state'] == 'blocked'
+    assert sum(op == 'translation' for op, _ in fixture.calls) == 2
+    fixture.fail_request = lambda *_: False
+    resumed = Pipeline(s, fixture)
+    resumed.control(blocked['fix']['job_id'], 'retry')
+    assert resumed.run_next() and not resumed.run_next()
+    state = s.editor.state(eid, 1)
+    assert state['fix']['stage'] == 'fix_unchanged' and state['head'] == blocked['head']
+    assert state['reviews'][-1]['pair_revision_id'] == state['head']['pair_revision_id']
+    assert resumed.detail(state['fix']['job_id'])['run']['completed_segments'] == 2
+    assert [op for op, _ in fixture.calls] == ['review', 'translation', 'review', 'translation', 'review', 'review']
