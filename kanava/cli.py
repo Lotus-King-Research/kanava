@@ -389,25 +389,29 @@ class Cli:
                             if cancel and cancel.is_set():
                                 status = "cancelled"
                                 break
-                            if time.monotonic() >= next_trace_check:
+                            checked_at = time.monotonic()
+                            if checked_at >= next_trace_check or checked_at > deadline:
                                 inference_events = self._observe_inference_failures(request_id, operation, attempt_id,
                                                                                   root / TRACE_DIRECTORY, observed_failures)
                                 next_trace_check = time.monotonic() + 1
                             waited = model_capacity_wait_seconds(inference_events, time.time())
-                            if waited >= profile.timeout_seconds:
-                                # Recheck admission at the boundary before ending a capacity wait.
+                            if (waited >= profile.timeout_seconds and inference_events
+                                    and inference_events[-1].get('failure') == 'model_capacity'):
+                                # Recheck admission at the boundary before ending an active capacity wait.
                                 inference_events = self._observe_inference_failures(request_id, operation, attempt_id,
                                                                                   root / TRACE_DIRECTORY, observed_failures)
                                 waited = model_capacity_wait_seconds(inference_events, time.time())
-                                if waited >= profile.timeout_seconds:
+                                if (waited >= profile.timeout_seconds and inference_events
+                                        and inference_events[-1].get('failure') == 'model_capacity'):
                                     error = {'code': 'EXECUTION_TIMEOUT',
                                              'message': 'Model capacity waiting exceeded its configured time limit.'}
                                     model_capacity_wait = waited
                                     break
                             extension = max(model_capacity_wait, waited)
-                            deadline += extension - model_capacity_wait
+                            deadline += (min(extension, profile.timeout_seconds)
+                                         - min(model_capacity_wait, profile.timeout_seconds))
                             model_capacity_wait = extension
-                            if time.monotonic() > deadline:
+                            if checked_at > deadline:
                                 if operation == "translation" and not recovery_seconds and transport_recovery_started(root / TRACE_DIRECTORY):
                                     # Preserve Codex's in-flight retry instead of paying for another fresh turn.
                                     recovery_seconds = min(profile.timeout_seconds, MAX_TRANSPORT_RECOVERY_SECONDS)
