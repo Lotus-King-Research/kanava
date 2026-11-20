@@ -253,7 +253,7 @@ class BatchProcessing:
                 if failure:
                     result['batch_error'] = failure.payload()
                     self.w.audit(db, self.run.job_id, 'pipeline.review_batch_warning',
-                        {'request_id': parent.request_id, 'error': failure.payload(),
+                        {'severity': 'warning', 'operation': 'review', 'request_id': parent.request_id, 'error': failure.payload(),
                          'retry_request_ids': list(result['failed_members'])})
                 self.r.finish_operation(db, parent.request_id, {"attempt_id": execution.attempt_id}, result)
                 return result
@@ -284,7 +284,7 @@ class BatchProcessing:
                 result = {'failed_members': {item['request_id']: {} for item in context['items']},
                           'batch_error': exc.payload()}
                 self.w.audit(db, self.run.job_id, 'pipeline.review_batch_warning',
-                    {'request_id': parent.request_id, 'error': exc.payload(),
+                    {'severity': 'warning', 'operation': 'review', 'request_id': parent.request_id, 'error': exc.payload(),
                      'retry_request_ids': list(result['failed_members'])})
             self.p._step_finish(step, result)
         unfinished = (result.get("failed_members", {}) | result.get("deferred_members", {})).keys()

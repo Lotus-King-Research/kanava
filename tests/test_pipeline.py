@@ -884,10 +884,17 @@ def test_review_batch_retries_only_bad_members_with_retained_bindings(tmp_path, 
         assert warning
         data = services.workspace.repo.document(db, warning[0])
         assert data['retry_request_ids'] == [binding['request_id']]
+    client = TestClient(create_app(tmp_path, enable_workers=False), base_url='http://127.0.0.1:8743',
+                        headers={'X-Kanava-Client': 'agent-cli'})
+    page = client.get(f"/api/jobs/{project['job_id']}/failures-page").json()
+    assert any(item.get('severity') == 'warning' and item['retry_request_ids'] == [binding['request_id']]
+               for item in page['items'])
+    assert client.get(f"/api/jobs/{project['job_id']}/failures-page?after={page['next_after']}").json()['items'] == []
 
 
 @pytest.mark.parametrize('job_kind', ['pipeline', 'review'])
-def test_review_format_exhaustion_requeues_automatically_without_repeating_valid_work(tmp_path, monkeypatch, job_kind):
+@pytest.mark.parametrize('wake', ['automatic', 'retry', 'resume', 'pause_due'])
+def test_review_format_exhaustion_requeues_automatically_without_repeating_valid_work(tmp_path, monkeypatch, job_kind, wake):
     services = Services(tmp_path)
     project = services.projects.create(ProjectCreate(title='Automatic format recovery',
         text='\n\n'.join(['བོད་ ཡིག།'] * 4), processing={'mode': 'batch', 'batch_size': 4 if job_kind == 'review' else 2},
@@ -927,10 +934,16 @@ def test_review_format_exhaustion_requeues_automatically_without_repeating_valid
     other = services.projects.create(ProjectCreate(title='Other work continues', text='བོད་ ཡིག།', auto_review=False), 'other-work')
     assert worker.run_next() and worker.detail(other['job_id'])['job']['state'] == 'completed'
     calls_before_wait = len(fixture.calls)
-    worker.control(job_id, 'pause', expected_state='queued')
-    clock += 3600
-    assert not worker.run_next()  # A due retry never overrides an explicit pause.
-    worker.control(job_id, 'resume', expected_state='paused')
+    if wake == 'automatic':
+        clock += 3600
+    elif wake == 'retry':
+        worker.control(job_id, 'retry', expected_state='queued')  # Explicit retry bypasses the future deadline.
+    else:
+        worker.control(job_id, 'pause', expected_state='queued')
+        if wake == 'pause_due':
+            clock += 3600
+        assert not worker.run_next()  # Even a due retry never overrides an explicit pause.
+        worker.control(job_id, 'resume', expected_state='paused')
     worker = Pipeline(services, fixture)
     worker.recover_jobs()
     fixture.fail_request = lambda *_: False

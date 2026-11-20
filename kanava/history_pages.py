@@ -38,7 +38,8 @@ class HistoryPages:
             if not job:
                 fail('NOT_FOUND', 'Run not found.', 404)
             rows = db.execute("""SELECT sequence,artifact_ref,created_at FROM events
-                WHERE entity_id=? AND kind='pipeline.step_attempt_failed' AND sequence>?
+                WHERE entity_id=? AND kind IN ('pipeline.step_attempt_failed',
+                    'pipeline.review_batch_warning','pipeline.review_format_warning') AND sequence>?
                 UNION ALL
                 SELECT sequence,artifact_ref,created_at FROM events
                 WHERE kind='execution.inference_failed' AND sequence>? AND entity_id IN (
