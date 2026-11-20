@@ -51,6 +51,11 @@ def quota_cli(tmp_path, monkeypatch):
                 transcript.parent.mkdir(parents=True, exist_ok=True)
                 transcript.write_text(json.dumps({"status": "INVALID", "error": state["native_error"],
                                                  "thinking": "Private reasoning must not be retained."}) + "\\n")
+                if state.get('native_retry_loop'):
+                    transcript.write_text(''.join(json.dumps({'type':'GENERIC','status':'INVALID',
+                        'step_index':n,'error':state['native_error']})+'\\n' for n in (1,2)))
+                    print(json.dumps({'event':'init','conversation_id':result['conversation_id']}),flush=True)
+                    time.sleep(30)
             if state.get("large_stream"):
                 print(json.dumps({"event": "step_update", "step_update": {"thinking": "x" * (1024 * 1024)}}))
             print(json.dumps({"event": "result", "result": result}))
@@ -242,6 +247,38 @@ def test_repeated_long_provider_errors_do_not_displace_distinct_errors(tmp_path)
     (tmp_path / "stdout.jsonl").write_text("\n".join(
         json.dumps({"event": "result", "result": {"status": "ERROR", "error": message}}) for message in messages))
     assert failure_evidence(tmp_path, {"HOME": str(tmp_path)}, 1)["provider_errors"] == [messages[0], "x" * 2048]
+
+
+def test_repeated_native_schema_rejection_fails_before_the_execution_deadline(tmp_path, quota_cli):
+    marker, _ = quota_cli
+    state = json.loads(marker.read_text())
+    state.update(native_retry_loop=True, native_error="invalid arguments:\n- at '/items/0/findings/0': got null, want object")
+    state['buckets'][0]['remaining_fraction'] = .5
+    marker.write_text(json.dumps(state))
+    services = Services(tmp_path / 'library')
+    started = time.monotonic()
+    result = AntigravityReview(services.workspace).execute('repeated-completion', {}, ReviewResponse,
+        GeminiReviewProfile.from_execution(ExecutionProfile()))
+    assert time.monotonic() - started < 10
+    assert result.error['code'] == 'SCHEMA_INVALID'
+    assert result.error['diagnostics'][0]['message'] == state['native_error']
+    assert not result.execution.context_verified and result.value is None
+    with services.workspace.repo.connection() as db:
+        evidence = services.workspace.repo.document(db, result.execution.stderr_ref)
+    assert evidence['repeated_schema_rejections'] == 2
+    assert 'Private reasoning' not in json.dumps(evidence)
+    assert json.loads(marker.read_text())['usage_calls'] == 1
+
+
+def test_duplicate_native_step_updates_do_not_count_as_repeated_rejections(tmp_path):
+    cid = '3c19bf01-b621-4954-b769-420b541db31b'
+    (tmp_path / 'stdout.jsonl').write_text(json.dumps({'event':'init','conversation_id':cid})+'\n')
+    log = tmp_path / '.gemini/antigravity-cli/brain' / cid / '.system_generated/logs/transcript_full.jsonl'
+    log.parent.mkdir(parents=True)
+    error = {'type':'GENERIC','status':'INVALID','step_index':1,'error':"invalid arguments:\n- at '/items': got null, want array"}
+    log.write_text(''.join(json.dumps(x)+'\n' for x in (error,error,
+        {**error,'step_index':2,'error':"invalid arguments:\n- at '/outcome': invalid value"})))
+    assert failure_evidence(tmp_path, {'HOME':str(tmp_path)}, None)['repeated_schema_rejections'] == 1
 
 
 def test_cancel_during_usage_refresh_never_starts_a_review(tmp_path, monkeypatch, quota_cli):
