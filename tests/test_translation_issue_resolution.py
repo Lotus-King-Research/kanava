@@ -3,7 +3,7 @@ import pytest
 from test_review_annotations import note, process
 from test_review_annotations import notes_workflow as notes_workflow
 
-from kanava.contracts import DraftSave, PairRevision, TranslationIssue
+from kanava.contracts import AnnotationInput, DraftSave, PairRevision, TranslationIssue
 from kanava.pipeline import Pipeline
 from scripts.annotation_fixture import NoteCli
 
@@ -77,6 +77,25 @@ def test_resolution_preserves_translation_history_and_requires_fresh_review(inve
     assert latest['pair']['pair_revision_id'] == head['pair_revision_id']
     assert len(latest['pair']['translation_issues']) == 1
     assert any(n['annotation_id'] == result['resolution_annotation_id'] for n in latest['editorial_notes'])
+
+
+def test_editing_resolution_comment_preserves_its_evidence_links(investigated):
+    _, _, client, project, eid, _, request = investigated
+    result = resolve(client, eid, request).json()
+    pid = project['project']['project_id']
+    aid = result['resolution_annotation_id']
+    before = client.get(f'/api/projects/{pid}/editorial/notes/{aid}').json()
+    annotation = {k: v for k, v in before.items() if k in AnnotationInput.model_fields}
+    annotation['body'] = 'The first reading follows the explicit construction. Passage 1.'
+    saved = client.put(f'/api/projects/{pid}/annotations/{aid}', json={
+        'operation_id': 'clarify-resolution-comment', 'expected_revision': before['entity_version'],
+        'annotation': annotation})
+    assert saved.status_code == 200, saved.text
+    after = saved.json()
+    assert after['body'] == annotation['body']
+    assert after['issue_resolution'] == before['issue_resolution']
+    assert after['reference'] == before['reference']
+    assert after['actor'] == before['actor']
 
 
 @pytest.mark.parametrize('changed', ['revision', 'draft', 'review', 'indexes', 'duplicate_indexes', 'evidence'])

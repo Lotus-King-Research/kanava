@@ -120,7 +120,7 @@ class Annotations:
         if old and old.get('variants') == [v.model_dump() for v in a.variants]:
             witness_refs = old.get('witness_refs', witness_refs)
         attribution = {k: old[k] for k in ('research_result_id', 'research_result_ref', 'execution_ref', 'translator_result', 'translator_job_id',
-            'imported_note_id', 'imported_note_ref', 'imported_disposition', 'package_id', 'assets') if old and k in old}
+            'imported_note_id', 'imported_note_ref', 'imported_disposition', 'package_id', 'assets', 'issue_resolution') if old and k in old}
         record = {**attribution, 'schema_version': 1, 'annotation_id': annotation_id, 'project_id': project_id,
                   **a.model_dump(), 'annotation_revision': request.expected_revision + 1,
                   'anchor_ref': anchor_ref, 'anchor_text_sha256': text_hash,
