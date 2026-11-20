@@ -20,6 +20,20 @@ import json,os,sys,time
 from pathlib import Path
 args=sys.argv
 prompt=json.load(sys.stdin)
+if prompt.get('capacity'):
+    trace=Path(os.environ['CODEX_ROLLOUT_TRACE_ROOT'])/'trace-test'
+    trace.mkdir(parents=True)
+    def event(kind, **values):
+        with (trace/'trace.jsonl').open('a') as f:
+            f.write(json.dumps({'schema_version':1,'wall_time_unix_ms':int(time.time()*1000),
+                               'payload':{'type':kind,**values}})+'\\n')
+    event('inference_started')
+    time.sleep(.1)
+    event('inference_failed', error='Selected model is at capacity. Please try a different model.')
+    if prompt['capacity']=='forever':time.sleep(30)
+    time.sleep(.5)
+    event('inference_started')
+    time.sleep(prompt['generation'])
 if prompt.get('recover'):
     trace = Path(os.environ['CODEX_ROLLOUT_TRACE_ROOT']) / 'trace-test'
     trace.mkdir(parents=True)
@@ -155,7 +169,7 @@ from pathlib import Path
 json.load(sys.stdin)
 trace=Path(os.environ['CODEX_ROLLOUT_TRACE_ROOT'])/'trace-test'
 trace.mkdir(parents=True)
-event={{'schema_version':1,'wall_time_unix_ms':123,'thread_id':'fixture-thread',
+event={{'schema_version':1,'wall_time_unix_ms':int(time.time()*1000),'thread_id':'fixture-thread',
         'payload':{{'type':'inference_failed','error':{provider_error!r},
                     'request_payload':'private provider payload'}}}}
 (trace/'trace.jsonl').write_text(json.dumps(event)+'\\n')
@@ -286,6 +300,50 @@ def test_capacity_retries_do_not_extend_the_transport_recovery_deadline(tmp_path
         for index, event in enumerate(events)))
     assert trace_metadata(tmp_path)['inference_events'][1]['failure'] == 'model_capacity'
     assert not transport_recovery_started(tmp_path)
+
+
+@pytest.mark.parametrize('generation,status', [(.6, 'completed'), (1.6, 'failed')])
+def test_capacity_wait_does_not_consume_the_generation_budget(work, cli_process, generation, status):
+    cli = Cli(work[0])
+    result = cli.execute('req', 'translation', {'capacity': 'once', 'generation': generation},
+        TokenizationResponse, ExecutionProfile().model_copy(update={'timeout_seconds': 1}), preflight=cli_process)
+    assert result.execution.status == status
+    with cli.r.connection() as db:
+        ref = db.execute("SELECT artifact_ref FROM events WHERE entity_id='req' AND kind='execution.finished'").fetchone()[0]
+        diagnostics = cli.r.document(db, ref)['cli_diagnostics']
+    assert diagnostics['model_capacity_wait_ms'] >= 500
+    assert diagnostics['recovery_seconds'] == 0
+    assert diagnostics['process_ms'] > 1000
+
+
+def test_capacity_wait_itself_has_a_bounded_limit(work, cli_process):
+    cli = Cli(work[0])
+    result = cli.execute('req', 'translation', {'capacity': 'forever'}, TokenizationResponse,
+        ExecutionProfile().model_copy(update={'timeout_seconds': 1}), preflight=cli_process)
+    assert result.error['code'] == 'EXECUTION_TIMEOUT' and 'capacity waiting' in result.error['message']
+    with cli.r.connection() as db:
+        ref = db.execute("SELECT artifact_ref FROM events WHERE entity_id='req' AND kind='execution.finished'").fetchone()[0]
+        diagnostics = cli.r.document(db, ref)['cli_diagnostics']
+    assert 900 <= diagnostics['process_ms'] < 3000
+    assert diagnostics['recovery_seconds'] == 0
+
+
+def test_capacity_accounting_keeps_earlier_waits_beyond_diagnostic_tail(tmp_path):
+    from kanava.cli_diagnostics import model_capacity_wait_seconds, trace_metadata
+
+    trace = tmp_path / 'trace-capacity'
+    trace.mkdir()
+    events = []
+    for attempt in range(10):
+        events.extend([
+            {'schema_version': 1, 'wall_time_unix_ms': attempt * 3000,
+             'payload': {'type': 'inference_started'}},
+            {'schema_version': 1, 'wall_time_unix_ms': attempt * 3000 + 1000,
+             'payload': {'type': 'inference_failed', 'error': 'Selected model is at capacity.'}}])
+    (trace / 'trace.jsonl').write_text(''.join(json.dumps(event) + '\n' for event in events))
+    assert len(trace_metadata(tmp_path)['inference_events']) == 12
+    full = trace_metadata(tmp_path, event_limit=None)['inference_events']
+    assert len(full) == 20 and model_capacity_wait_seconds(full, 30) == 30
 
 
 def test_oversized_context_fails_before_model_invocation():

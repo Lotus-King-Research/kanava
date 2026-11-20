@@ -66,6 +66,8 @@ each correction before considering another round.
 is still retrying. Entries with `phase: "inference"` report the provider wait without
 declaring the whole attempt finished. Model-capacity rejections use `MODEL_AT_CAPACITY`;
 they are separate from the account's usage allowance.
+The configured timeout bounds generation and model-capacity waiting separately, so a
+capacity rejection does not consume the generation window. Both waits remain bounded.
 
 After an investigation settles a translator question without changing its English,
 use `POST /api/editions/{edition_id}/segments/{segment_id}/translation-issues/resolve`

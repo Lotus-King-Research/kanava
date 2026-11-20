@@ -40,9 +40,9 @@ def completed_output_items(stderr: bytes) -> dict:
     return items
 
 
-def trace_metadata(trace_dir: Path) -> dict:
+def trace_metadata(trace_dir: Path, *, event_limit=12) -> dict:
     """Keep lifecycle milestones and correlation IDs; never load trace payload files."""
-    events = deque(maxlen=12)
+    events = deque(maxlen=event_limit)
     thread_id = None
     try:
         paths = iter(trace_dir.glob("trace-*/trace.jsonl"))
@@ -128,3 +128,18 @@ def transport_recovery_started(trace_dir: Path) -> bool:
     return bool(events and events[-1]["kind"] in {"inference_started", "inference_completed"}
                 and any(event.get("failure") in {'websocket_idle_timeout', 'websocket_send_timeout',
                     'http_stream_idle_timeout', 'stream_disconnected'} for event in events[:-1]))
+
+
+def model_capacity_wait_seconds(events: list[dict], observed_at: float) -> float:
+    started = waiting = None
+    total = 0
+    for event in events:
+        at = event['at_unix_ms'] / 1000
+        if event['kind'] == 'inference_started':
+            if waiting is not None:
+                total += max(0, at - waiting)
+                waiting = None
+            started = at
+        elif event['kind'] == 'inference_failed' and event.get('failure') == 'model_capacity':
+            waiting = started if started is not None else at
+    return total + (max(0, observed_at - waiting) if waiting is not None else 0)
