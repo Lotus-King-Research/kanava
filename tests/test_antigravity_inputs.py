@@ -88,6 +88,7 @@ def file_cli(tmp_path, monkeypatch):
         log = Path.home()/'.gemini'/'antigravity-cli'/'brain'/cid/'.system_generated'/'logs'/'transcript_full.jsonl'
         log.parent.mkdir(parents=True,exist_ok=True)
         state['calls'] += 1
+        state.setdefault('file_calls', []).append(bool(wire.get('available_files')))
         if state.get('truncate_once') and state['calls']==1 and not wire.get('available_files'):
             log.write_text(json.dumps({'type':'PLANNER_RESPONSE','status':'DONE',
                 'content':'Cannot review <truncated 12345 bytes>','thinking':'private'})+'\\n')
@@ -110,6 +111,9 @@ def file_cli(tmp_path, monkeypatch):
         prompt=json.loads(b''.join(chunks)); items=prompt['context']['items']
         response={'items':[{'request_id':x['request_id'],'outcome':'pass','findings':[]} for x in items]}
         state['paths']=[x['path'] for x in wire['available_files']]; marker.write_text(json.dumps(state))
+        if state.get('missing_second') and state['calls']==2:
+            print(json.dumps({'event':'result','result':{'status':'SUCCESS','conversation_id':cid}}))
+            raise SystemExit(0)
         print(json.dumps({'event':'result','result':{'status':'SUCCESS','conversation_id':cid,'structured_output':response}}))
         '''))
     script.chmod(0o700)
@@ -157,7 +161,8 @@ def test_native_execution_verifies_all_file_parts_before_accepting_a_review(tmp_
         assert services.workspace.repo.document(db, row[0])['input_delivery']['bytes'] == len(json_bytes(prompt))
 
 
-def test_inline_truncation_automatically_retries_with_complete_input_files(tmp_path, file_cli):
+@pytest.mark.parametrize('missing_second', [False, True])
+def test_inline_truncation_automatically_retries_with_complete_input_files(tmp_path, file_cli, missing_second):
     from test_pipeline import FixtureCli
 
     from kanava.api import Services
@@ -165,6 +170,7 @@ def test_inline_truncation_automatically_retries_with_complete_input_files(tmp_p
 
     state = json.loads(file_cli.read_text())
     state['truncate_once'] = True
+    state['missing_second'] = missing_second
     file_cli.write_text(json.dumps(state))
     services = Services(tmp_path / 'library')
     worker = services.pipeline
@@ -180,5 +186,35 @@ def test_inline_truncation_automatically_retries_with_complete_input_files(tmp_p
     detail = worker.detail(project['job_id'])
     assert detail['job']['state'] == 'completed'
     review = next(x for x in detail['steps'] if x['operation'] == 'review')
-    assert len(review['attempt_ids']) == 2
-    assert json.loads(file_cli.read_text())['calls'] == 2
+    attempts = 3 if missing_second else 2
+    assert len(review['attempt_ids']) == attempts
+    state = json.loads(file_cli.read_text())
+    assert state['calls'] == attempts
+    assert state['file_calls'] == [False] + [True] * (attempts - 1)
+
+
+def test_resumed_request_keeps_files_after_an_intermediate_missing_verdict(tmp_path, file_cli):
+    from kanava.antigravity_review import AntigravityReview
+    from kanava.api import Services
+    from kanava.batch_processing import BatchResponse, ReviewItem
+    from kanava.contracts import ExecutionProfile, GeminiReviewProfile
+
+    state = json.loads(file_cli.read_text())
+    state.update(truncate_once=True, missing_second=True)
+    file_cli.write_text(json.dumps(state))
+    directory = tmp_path / 'library'
+    services = Services(directory)
+    reviewer = AntigravityReview(services.workspace)
+    prompt = {'context': {'items': [{'request_id': 'pending-review'}]}}
+    profile = GeminiReviewProfile.from_execution(ExecutionProfile())
+    first = reviewer.execute('resumed-request', prompt, BatchResponse[ReviewItem], profile)
+    assert first.error['code'] == 'REVIEW_INPUT_TRUNCATED'
+    second = reviewer.execute('resumed-request', {**prompt, 'previous_attempt_diagnostics': {'error': first.error}},
+        BatchResponse[ReviewItem], profile)
+    assert second.error['code'] == 'REVIEW_OUTPUT_MISSING'
+    # A restarted worker reconstructs diagnostics from the latest durable failure.
+    resumed = AntigravityReview(Services(directory).workspace)
+    third = resumed.execute('resumed-request', {**prompt, 'previous_attempt_diagnostics': {'error': second.error}},
+        BatchResponse[ReviewItem], profile)
+    assert third.execution.status == 'completed'
+    assert json.loads(file_cli.read_text())['file_calls'] == [False, True, True]

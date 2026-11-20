@@ -299,7 +299,11 @@ class AntigravityReview:
         # Preserve the compact review and the native schema used by the downstream writer.
         complete = json_bytes(prompt)
         previous = (prompt.get('previous_attempt_diagnostics') or {}).get('error') or {}
-        file_input = len(complete) > antigravity_inputs.INLINE_LIMIT or previous.get('code') == 'REVIEW_INPUT_TRUNCATED'
+        with self.r.connection() as db:
+            retained_files = db.execute("SELECT 1 FROM events WHERE entity_id=? AND kind='execution.input_prepared' LIMIT 1",
+                                        (request_id,)).fetchone()
+        file_input = (len(complete) > antigravity_inputs.INLINE_LIMIT or bool(retained_files)
+                      or previous.get('code') == 'REVIEW_INPUT_TRUNCATED')
         prompt_bytes = complete if file_input else json_bytes({
             **prompt,
             "available_files": [],
