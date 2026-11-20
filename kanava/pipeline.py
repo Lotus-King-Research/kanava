@@ -330,7 +330,7 @@ class Pipeline:
             db.execute("UPDATE jobs SET payload=json_set(payload,'$.review_retry_at',?,'$.review_format_retries',?) WHERE id=?",
                        (retry_at, count, run.job_id))
             self.w.audit(db, run.job_id, 'pipeline.review_format_warning',
-                         {'error': error, 'retry_at': retry_at, 'automatic': True})
+                         {'severity': 'warning', 'operation': 'review', 'error': error, 'retry_at': retry_at, 'automatic': True})
 
     def _review_format_pending(self, run):
         with self.r.connection() as db:
@@ -341,7 +341,7 @@ class Pipeline:
         if action not in {'pause', 'cancel', 'resume', 'retry'}:
             fail('SCHEMA_INVALID', 'Unknown processing action.')
         with self.r.transaction() as db:
-            row = db.execute('SELECT id,state,run_id,kind FROM jobs WHERE id=?', (job_id,)).fetchone()
+            row = db.execute('SELECT id,state,run_id,kind,payload FROM jobs WHERE id=?', (job_id,)).fetchone()
             if not row:
                 fail('NOT_FOUND', 'The processing run does not exist.', 404)
             if expected_state is not None and row['state'] != expected_state:
@@ -351,12 +351,16 @@ class Pipeline:
             target = {'pause': 'paused', 'cancel': 'cancelled', 'resume': 'queued', 'retry': 'queued'}[action]
             if action in {'resume', 'retry'} and row['state'] == 'running':
                 fail('REVISION_CONFLICT', 'The run is still active; it cannot be started a second time.', 409)
+            payload = json.loads(row['payload'])
+            format_wait = payload.get('review_format_retries') and payload.get('review_retry_at') is not None
             db.execute("UPDATE jobs SET payload=json_remove(payload,'$.pipeline_paused') WHERE id=?", (job_id,))
+            if target == 'queued':
+                db.execute("UPDATE jobs SET payload=json_remove(payload,'$.review_retry_at') WHERE id=?", (job_id,))
             if target == 'queued' and row['kind'] in {'pipeline', 'review'}:
                 db.execute("UPDATE jobs SET payload=json_set(payload,'$.automatic',json('false')) WHERE id=?", (job_id,))
             self._move_job(db, row, target)
             self.w.audit(db, job_id, 'pipeline.controlled', {'action': action, 'state': target})
-            if action == 'retry' or (action == 'resume' and row['state'] in {'failed', 'blocked', 'cancelled'}):
+            if action == 'retry' or (action == 'resume' and (format_wait or row['state'] in {'failed', 'blocked', 'cancelled'})):
                 self.w.audit(db, job_id, 'pipeline.retry_budget_reset', {})
         self.wake.set()
         return {'job_id': job_id, 'state': target}
