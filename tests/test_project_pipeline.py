@@ -249,6 +249,64 @@ def test_a_queued_final_edit_yields_to_corrections_on_the_same_source(app):
     assert pipeline.detail(final['id'])['run']['state'] == 'completed'
 
 
+@pytest.mark.parametrize('changes_english', [False, True])
+def test_final_edit_resumes_after_a_correction_restarts_during_inference(app, changes_english):
+    client, pipeline = app
+    project = create(client, final_edit=True, auto_fix={'enabled': True, 'rounds': 1})
+    pid = project['project']['project_id']
+    eid = project['editions'][0]['translation_edition_id']
+    base = pipeline.cli.value
+
+    def needs_fix(request_id, operation, prompt, model):
+        pair = prompt['context'].get('pair')
+        if operation == 'review' and pair and pair['segment_id'] == 1 and pair['revision'] == 1:
+            return model.model_validate({'outcome': 'changes_requested', 'findings': [{
+                'code': 'word_choice', 'note': 'Check the wording.', 'source_token_ids': [1],
+                'target_spans': [], 'suggestion': None}]})
+        return base(request_id, operation, prompt, model)
+
+    pipeline.cli.value = needs_fix
+    assert pipeline.run_next(repairs=False)
+    repair, = [job for job in client.get(f'/api/projects/{pid}/jobs').json() if job['kind'] == 'passage_fix']
+    path = f"/api/jobs/{repair['id']}/control"
+    paused = client.post(path, json={'action': 'pause', 'expected_state': 'queued'})
+    assert paused.is_success, paused.text
+
+    def resume_correction(operation):
+        if operation == 'final_edit':
+            resumed = client.post(path, json={'action': 'resume', 'expected_state': 'paused'})
+            assert resumed.is_success, resumed.text
+            pipeline.cli.during_call = None
+
+    pipeline.cli.during_call = resume_correction
+    assert pipeline.run_next(repairs=False)
+    final, = final_jobs(client, pid)
+    assert final['state'] == 'queued'
+    passage = f'/api/editions/{eid}/segments/1'
+    assert not client.get(passage).json()['proposals']
+    assert not pipeline.run_next(repairs=False)
+
+    english = 'Tibetan writing.' if changes_english else 'Tibetan text.'
+
+    def correct(operation, result):
+        if operation == 'translation':
+            output, = result.outputs
+            output.target_text = english
+            output.alignment[0].target_spans[0].end = len(english)
+        return result
+
+    pipeline.cli.transform_result = correct
+    pipeline.cli.edit = 'A ' + english
+    run_all(pipeline)
+    states = sorted(job['state'] for job in final_jobs(client, pid))
+    assert states == (['cancelled', 'completed'] if changes_english else ['completed'])
+    assert [op for op, _ in pipeline.cli.calls].count('final_edit') == 1 + changes_english
+    state = client.get(passage).json()
+    proposal, = state['proposals']
+    assert proposal['old_text'] == state['head']['target_text'] == english
+    assert proposal['new_text'] == 'A ' + english
+
+
 def test_final_edit_revises_a_marked_title_in_the_saved_draft(app):
     client, pipeline = app
     project = create(client)
@@ -265,9 +323,9 @@ def test_final_edit_revises_a_marked_title_in_the_saved_draft(app):
     updated = client.put(path + '/draft', json={
         'operation_id': 'marked-draft', 'client_id': 'editor', 'expected_sequence': 0,
         'expected_parent_revision': head['revision'], 'text': 'Tibetan prose.',
-        'alignment': head['alignment'], 'marks': [{'kind': 'italic', 'start': 0, 'end': 7}]})
+        'alignment': head['alignment'], 'marks': [{'kind': 'italic', 'start': 0, 'end': len('Tibetan prose')}]})
     assert updated.is_success, updated.text
-    pipeline.cli.edit = 'A passage of Tibetan prose.'
+    pipeline.cli.edit = 'A passage of Tibetan writing.'
     toggle(client, pid, 'final_edit', True)
     run_all(pipeline)
     context = next(prompt['context'] for operation, prompt in pipeline.cli.calls if operation == 'final_edit')
@@ -282,9 +340,9 @@ def test_final_edit_revises_a_marked_title_in_the_saved_draft(app):
         'proposal_ids': [proposal['proposal_id']]})
     assert accepted.is_success, accepted.text
     draft = accepted.json()['draft']
-    assert draft['text'] == 'A passage of Tibetan prose.'
+    assert draft['text'] == 'A passage of Tibetan writing.'
     mark, = draft['marks']
-    assert mark['kind'] == 'italic' and draft['text'][mark['start']:mark['end']] == 'Tibetan'
+    assert mark['kind'] == 'italic' and draft['text'][mark['start']:mark['end']] == 'Tibetan '
 
 
 def test_in_flight_edit_cannot_publish_after_a_new_comment(app):
