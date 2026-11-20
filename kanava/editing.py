@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
+from difflib import SequenceMatcher
 from urllib.parse import urlsplit
 
 from .contracts import (
@@ -417,8 +418,9 @@ class Editor:
             if (revision, sequence, digest(text)) != (first.base_revision, first.base_draft_sequence, first.base_text_sha256):
                 fail("PROPOSAL_STALE", "The passage changed since this suggestion was generated. Regenerate it against the current text.", 409)
             ordered = sorted(proposals, key=lambda p: (p.start, p.end, p.proposal_id))
+            final_edit = False
             for index, proposal in enumerate(ordered):
-                guard_final_edit_proposal(db, self.w, self.p, proposal)
+                final_edit |= guard_final_edit_proposal(db, self.w, self.p, proposal)
                 if not 0 <= proposal.start <= proposal.end <= len(text) or text[proposal.start:proposal.end] != proposal.old_text:
                     fail("PROPOSAL_STALE", "The suggestion's exact text range no longer matches.", 409)
                 if index and proposal.start <= ordered[index - 1].end:
@@ -437,11 +439,20 @@ class Editor:
             alignment = first.proposed_alignment if full else None
             marks = [Mark.model_validate(m) for m in (current["marks"] if current else self._retained_marks(db, head))]
             adjusted = []
-            for mark in marks:
-                if any(p.start < mark.end and p.end > mark.start or p.start == p.end and mark.start < p.start < mark.end for p in proposals):
-                    continue
-                shift = sum(len(p.new_text) - (p.end - p.start) for p in proposals if p.end <= mark.start)
-                adjusted.append(mark.model_copy(update={"start": mark.start + shift, "end": mark.end + shift}))
+            if marks and full and final_edit:
+                # Whole-passage suggestions retain marks on text that survives the recast.
+                blocks = SequenceMatcher(None, text, new_text, autojunk=False).get_matching_blocks()
+                for mark in marks:
+                    match = next((b for b in blocks if b.a <= mark.start < mark.end <= b.a + b.size), None)
+                    if match:
+                        shift = match.b - match.a
+                        adjusted.append(mark.model_copy(update={"start": mark.start + shift, "end": mark.end + shift}))
+            else:
+                for mark in marks:
+                    if any(p.start < mark.end and p.end > mark.start or p.start == p.end and mark.start < p.start < mark.end for p in proposals):
+                        continue
+                    shift = sum(len(p.new_text) - (p.end - p.start) for p in proposals if p.end <= mark.start)
+                    adjusted.append(mark.model_copy(update={"start": mark.start + shift, "end": mark.end + shift}))
             draft = self._save(db, edition_id, segment_id,
                                DraftSave(client_id=request.client_id, operation_id=request.operation_id,
                                          expected_sequence=sequence, expected_parent_revision=revision, text=new_text,
