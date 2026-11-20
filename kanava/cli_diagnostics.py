@@ -44,42 +44,46 @@ def trace_metadata(trace_dir: Path, *, event_limit=12) -> dict:
     """Keep lifecycle milestones and correlation IDs; never load trace payload files."""
     events = deque(maxlen=event_limit)
     thread_id = None
+    truncated = False
     try:
         paths = iter(trace_dir.glob("trace-*/trace.jsonl"))
         path = next(paths, None)
         if path is None:
             return {"trace_available": False}
         with path.open("rb") as stream:
-            trace = stream.read(_TRACE_READ_LIMIT + 1)
+            dropping = False
+            while line := stream.readline(_TRACE_READ_LIMIT + 1):
+                if dropping or len(line) > _TRACE_READ_LIMIT:
+                    truncated = True
+                    dropping = not line.endswith(b"\n")
+                    continue
+                try:
+                    entry = json.loads(line)
+                except (UnicodeError, ValueError):
+                    continue  # An interrupted CLI may leave a partial final line.
+                if not isinstance(entry, dict) or entry.get("schema_version") not in (1, 2):
+                    continue
+                payload = entry.get("payload")
+                if not isinstance(payload, dict):
+                    continue
+                candidate = entry.get("thread_id")
+                if not thread_id and isinstance(candidate, str) and _ID.fullmatch(candidate):
+                    thread_id = candidate
+                kind, at = payload.get("type"), entry.get("wall_time_unix_ms")
+                if not isinstance(kind, str) or kind not in _INFERENCE_EVENTS or type(at) is not int:
+                    continue
+                event = {"kind": kind, "at_unix_ms": at}
+                for key in ("upstream_request_id", "response_id"):
+                    identifier = payload.get(key)
+                    if isinstance(identifier, str) and _ID.fullmatch(identifier):
+                        event[key] = identifier
+                if payload.get("partial_response_payload"):
+                    event["partial_response"] = True
+                if kind == "inference_failed" and isinstance(error := payload.get("error"), str):
+                    event["failure"] = next((code for marker, code in _INFERENCE_FAILURES if marker in error.lower()), "other")
+                events.append(event)
     except OSError:
         return {"trace_available": False}
-    truncated = len(trace) > _TRACE_READ_LIMIT
-    for line in trace[:_TRACE_READ_LIMIT].splitlines():
-        try:
-            entry = json.loads(line)
-        except (UnicodeError, ValueError):
-            continue  # An interrupted CLI may leave a partial final line.
-        if not isinstance(entry, dict) or entry.get("schema_version") not in (1, 2):
-            continue
-        payload = entry.get("payload")
-        if not isinstance(payload, dict):
-            continue
-        candidate = entry.get("thread_id")
-        if not thread_id and isinstance(candidate, str) and _ID.fullmatch(candidate):
-            thread_id = candidate
-        kind, at = payload.get("type"), entry.get("wall_time_unix_ms")
-        if not isinstance(kind, str) or kind not in _INFERENCE_EVENTS or type(at) is not int:
-            continue
-        event = {"kind": kind, "at_unix_ms": at}
-        for key in ("upstream_request_id", "response_id"):
-            identifier = payload.get(key)
-            if isinstance(identifier, str) and _ID.fullmatch(identifier):
-                event[key] = identifier
-        if payload.get("partial_response_payload"):
-            event["partial_response"] = True
-        if kind == "inference_failed" and isinstance(error := payload.get("error"), str):
-            event["failure"] = next((code for marker, code in _INFERENCE_FAILURES if marker in error.lower()), "other")
-        events.append(event)
     return {"trace_available": True, "trace_truncated": truncated, "thread_id": thread_id,
             "inference_events": list(events)}
 

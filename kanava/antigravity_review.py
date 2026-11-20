@@ -308,7 +308,8 @@ class AntigravityReview:
         with self.r.connection() as db:
             retained_files = db.execute("""SELECT 1 FROM events e JOIN artifacts a ON a.hash=e.artifact_ref
                 WHERE e.entity_id=? AND (e.kind='execution.input_prepared' OR
-                    (e.kind='execution.finished' AND json_extract(a.content,'$.error.code')='REVIEW_INPUT_TRUNCATED'))
+                    (e.kind='execution.finished' AND (json_extract(a.content,'$.error.code')='REVIEW_INPUT_TRUNCATED'
+                        OR json_extract(a.content,'$.provider_diagnostics.input_truncated_bytes')>0)))
                 LIMIT 1""", (request_id,)).fetchone()
         file_input = (len(complete) > antigravity_inputs.INLINE_LIMIT or bool(retained_files)
                       or previous.get('code') == 'REVIEW_INPUT_TRUNCATED')

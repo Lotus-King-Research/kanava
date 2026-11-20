@@ -75,7 +75,7 @@ def file_cli(tmp_path, monkeypatch):
         state = json.loads(marker.read_text())
         if '-p' in args:
             print(json.dumps({'status':'SUCCESS','num_turns':0,'command':{'name':'usage','data':{'groups':[
-                {'name':'Gemini Models','buckets':[{'window':'5h','remaining_fraction':.5,
+                {'name':'Gemini Models','buckets':[{'window':'5h','remaining_fraction':state.get('remaining_fraction',.5),
                  'reset_time':'2099-01-01T00:00:00+00:00'}]}]}}}))
             raise SystemExit(0)
         wire = json.loads(args[args.index('--print')+1]) if '--print' in args else json.loads(
@@ -231,3 +231,29 @@ def test_resumed_request_keeps_files_after_an_intermediate_missing_verdict(tmp_p
         BatchResponse[ReviewItem], profile)
     assert third.execution.status == 'completed'
     assert json.loads(file_cli.read_text())['file_calls'] == [False, True, True]
+
+
+def test_quota_reclassification_preserves_observed_cutoff_after_usage_refresh(tmp_path, file_cli):
+    from kanava.antigravity_review import AntigravityReview, connection, usage_status
+    from kanava.api import Services
+    from kanava.batch_processing import BatchResponse, ReviewItem
+    from kanava.contracts import ExecutionProfile, GeminiReviewProfile
+
+    state = json.loads(file_cli.read_text())
+    state.update(truncate_once=True, remaining_fraction=0)
+    file_cli.write_text(json.dumps(state))
+    services = Services(tmp_path / 'library')
+    reviewer = AntigravityReview(services.workspace)
+    prompt = {'context':{'items':[{'request_id':'quota-cutoff-review'}]}}
+    profile = GeminiReviewProfile.from_execution(ExecutionProfile())
+    first = reviewer.execute('quota-cutoff', prompt, BatchResponse[ReviewItem], profile)
+    assert first.error['code'] == 'RATE_LIMITED'
+    state = json.loads(file_cli.read_text())
+    state['remaining_fraction'] = .5
+    file_cli.write_text(json.dumps(state))
+    executable, env = connection(services.workspace.repo)
+    assert not usage_status(services.workspace, executable, env)['exhausted']
+    second = reviewer.execute('quota-cutoff', {**prompt,'previous_attempt_diagnostics':{'error':first.error}},
+        BatchResponse[ReviewItem], profile)
+    assert second.execution.status == 'completed'
+    assert json.loads(file_cli.read_text())['file_calls'] == [False,True]

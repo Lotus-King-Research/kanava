@@ -398,6 +398,40 @@ def test_capacity_accounting_keeps_earlier_waits_beyond_diagnostic_tail(tmp_path
     assert len(full) == 20 and model_capacity_wait_seconds(full, 30) == 30
 
 
+def test_capacity_admission_after_large_trace_prefix_is_observed(tmp_path):
+    from kanava.cli_diagnostics import model_capacity_wait_seconds, trace_metadata
+
+    folder = tmp_path / 'trace-capacity'
+    folder.mkdir()
+    events = [
+        {'schema_version':1,'wall_time_unix_ms':0,'payload':{'type':'inference_started'}},
+        {'schema_version':1,'wall_time_unix_ms':1000,
+         'payload':{'type':'inference_failed','error':'Selected model is at capacity.'}},
+        {'schema_version':1,'payload':{'type':'other','unused':'x' * (300 * 1024)}},
+        {'schema_version':1,'wall_time_unix_ms':2000,'payload':{'type':'inference_started'}},
+    ]
+    (folder / 'trace.jsonl').write_text(''.join(json.dumps(x)+'\n' for x in events))
+    full = trace_metadata(tmp_path, event_limit=None)['inference_events']
+    assert full[-1]['kind'] == 'inference_started'
+    assert model_capacity_wait_seconds(full, 100) == 2
+    assert trace_metadata(tmp_path)['inference_events'][-1] == full[-1]
+
+
+def test_slow_trace_observation_does_not_accept_an_overdue_completed_process(work, cli_process, monkeypatch):
+    cli = Cli(work[0])
+    observe = cli._observe_inference_failures
+
+    def delayed_observation(*args):
+        events = observe(*args)
+        time.sleep(3)  # The subprocess completes after its deadline while observation is blocked.
+        return events
+
+    monkeypatch.setattr(cli, '_observe_inference_failures', delayed_observation)
+    result = cli.execute('req', 'tokenization', {'recover':1.2}, TokenizationResponse,
+        ExecutionProfile().model_copy(update={'timeout_seconds':1}), preflight=cli_process)
+    assert result.error and result.error['code'] == 'EXECUTION_TIMEOUT'
+
+
 def test_oversized_context_fails_before_model_invocation():
     with pytest.raises(KanavaError) as exc:
         Cli.budget(b'a' * 260000, b'{}', {'effective_context_window': 258400}, ExecutionProfile())
