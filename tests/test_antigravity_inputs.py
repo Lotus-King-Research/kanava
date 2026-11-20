@@ -110,6 +110,11 @@ def file_cli(tmp_path, monkeypatch):
         log.write_text(''.join(json.dumps(x,ensure_ascii=False)+'\\n' for x in rows))
         prompt=json.loads(b''.join(chunks)); items=prompt['context']['items']
         response={'items':[{'request_id':x['request_id'],'outcome':'pass','findings':[]} for x in items]}
+        if state.get('mode')=='null_finding':response['items'][0]['findings']=[None]
+        if 'result_json' in schema.get('properties',{}):
+            assert wire['review_response_schema']['properties']['items']['type']=='array'
+            response={'result_json':json.dumps(response)}
+            if state.get('mode')=='malformed_inner':response['result_json']='not JSON'
         state['paths']=[x['path'] for x in wire['available_files']]; marker.write_text(json.dumps(state))
         if state.get('missing_second') and state['calls']==2:
             print(json.dumps({'event':'result','result':{'status':'SUCCESS','conversation_id':cid}}))
@@ -126,7 +131,7 @@ def file_cli(tmp_path, monkeypatch):
     return state
 
 
-@pytest.mark.parametrize('mode', ['valid', 'missing', 'altered', 'outside'])
+@pytest.mark.parametrize('mode', ['valid', 'missing', 'altered', 'outside', 'null_finding', 'malformed_inner'])
 def test_native_execution_verifies_all_file_parts_before_accepting_a_review(tmp_path, file_cli, mode):
     from kanava.antigravity_review import AntigravityReview
     from kanava.api import Services
@@ -142,7 +147,9 @@ def test_native_execution_verifies_all_file_parts_before_accepting_a_review(tmp_
     result = AntigravityReview(services.workspace).execute('file-request', prompt, BatchResponse[ReviewItem],
         GeminiReviewProfile.from_execution(ExecutionProfile()))
     if mode != 'valid':
-        assert result.error['code'] == 'CONTEXT_UNVERIFIED'
+        assert result.error['code'] == ('SCHEMA_INVALID' if mode in {'null_finding','malformed_inner'} else 'CONTEXT_UNVERIFIED')
+        if mode == 'null_finding':
+            assert result.error['diagnostics'][0]['path']=='items.0.findings.0'
         assert not result.execution.context_verified and result.value is None
         return
     assert result.execution.status == 'completed' and result.execution.context_verified
