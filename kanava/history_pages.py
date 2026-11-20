@@ -34,11 +34,17 @@ class HistoryPages:
     def failures(self, job_id, after=0, limit=40):
         self.bounds(after, limit)
         with self.r.connection() as db:
-            if not db.execute('SELECT 1 FROM jobs WHERE id=?', (job_id,)).fetchone():
+            job = db.execute('SELECT run_id FROM jobs WHERE id=?', (job_id,)).fetchone()
+            if not job:
                 fail('NOT_FOUND', 'Run not found.', 404)
             rows = db.execute("""SELECT sequence,artifact_ref,created_at FROM events
                 WHERE entity_id=? AND kind='pipeline.step_attempt_failed' AND sequence>?
-                ORDER BY sequence LIMIT ?""", (job_id, after, limit)).fetchall()
+                UNION ALL
+                SELECT sequence,artifact_ref,created_at FROM events
+                WHERE kind='execution.inference_failed' AND sequence>? AND entity_id IN (
+                    SELECT json_extract(data,'$.request_id') FROM entities
+                    WHERE kind='run_step' AND project_id=?)
+                ORDER BY sequence LIMIT ?""", (job_id, after, after, job['run_id'], limit)).fetchall()
             return {'items': [{'sequence': row[0], 'at': row[2], **self.r.document(db, row[1])} for row in rows],
                     'next_after': rows[-1][0] if rows else after}
 

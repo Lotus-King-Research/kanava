@@ -20,6 +20,7 @@ from .cli_diagnostics import (
     TRACE_DIRECTORY,
     completed_output_items,
     inference_usage,
+    model_capacity_wait_seconds,
     trace_metadata,
     transport_recovery_started,
 )
@@ -288,6 +289,24 @@ class Cli:
             signal_owned(signal.SIGKILL)
             process.wait(timeout=3)
 
+    def _observe_inference_failures(self, request_id, operation, attempt_id, trace_dir, observed):
+        events = trace_metadata(trace_dir, event_limit=None).get('inference_events', [])
+        failures = [event for event in events
+                    if event['kind'] == 'inference_failed' and event['at_unix_ms'] not in observed]
+        if not failures:
+            return events
+        with self.r.transaction() as db:
+            for event in failures:
+                capacity = event.get('failure') == 'model_capacity'
+                self.w.audit(db, request_id, 'execution.inference_failed', {
+                    'request_id': request_id, 'operation': operation, 'attempt_id': attempt_id,
+                    'phase': 'inference', 'inference': event,
+                    'error': {'code': 'MODEL_AT_CAPACITY' if capacity else 'INFERENCE_RETRYING',
+                              'message': ('The selected model is at capacity. Codex is retrying.' if capacity else
+                                          'Codex reported a provider failure and is retrying.'), 'diagnostics': []}})
+        observed.update(event['at_unix_ms'] for event in failures)
+        return events
+
     def execute(self, request_id: str, operation: str, prompt: dict, output_model: type[BaseModel],
                 profile: ExecutionProfile | GeminiReviewProfile, cancel: threading.Event | None = None,
                 preflight: dict | None = None) -> Result:
@@ -305,6 +324,7 @@ class Cli:
         root = self.r.directory / "runtime" / attempt_id
         waiting_since = capacity_ms = process_ms = None
         recovery_seconds = 0
+        model_capacity_wait = 0
         prompt_bytes = json_bytes(prompt)
         schema_bytes = json_bytes(output_model.model_json_schema())
         # Execution artifacts survive every path, including timeout, malformed output and cancellation.
@@ -362,11 +382,31 @@ class Cli:
                     process_started = True
                     process_since = time.monotonic()
                     deadline = process_since + profile.timeout_seconds
+                    next_trace_check, observed_failures = 0, set()
+                    inference_events = []
                     try:
                         while process.poll() is None:
                             if cancel and cancel.is_set():
                                 status = "cancelled"
                                 break
+                            if time.monotonic() >= next_trace_check:
+                                inference_events = self._observe_inference_failures(request_id, operation, attempt_id,
+                                                                                  root / TRACE_DIRECTORY, observed_failures)
+                                next_trace_check = time.monotonic() + 1
+                            waited = model_capacity_wait_seconds(inference_events, time.time())
+                            if waited >= profile.timeout_seconds:
+                                # Recheck admission at the boundary before ending a capacity wait.
+                                inference_events = self._observe_inference_failures(request_id, operation, attempt_id,
+                                                                                  root / TRACE_DIRECTORY, observed_failures)
+                                waited = model_capacity_wait_seconds(inference_events, time.time())
+                                if waited >= profile.timeout_seconds:
+                                    error = {'code': 'EXECUTION_TIMEOUT',
+                                             'message': 'Model capacity waiting exceeded its configured time limit.'}
+                                    model_capacity_wait = waited
+                                    break
+                            extension = max(model_capacity_wait, waited)
+                            deadline += extension - model_capacity_wait
+                            model_capacity_wait = extension
                             if time.monotonic() > deadline:
                                 if operation == "translation" and not recovery_seconds and transport_recovery_started(root / TRACE_DIRECTORY):
                                     # Preserve Codex's in-flight retry instead of paying for another fresh turn.
@@ -425,6 +465,7 @@ class Cli:
         if waiting_since is not None and capacity_ms is None:
             capacity_ms = round((time.monotonic() - waiting_since) * 1000)
         diagnostics = {"capacity_wait_ms": capacity_ms, "process_ms": process_ms,
+                       "model_capacity_wait_ms": round(model_capacity_wait * 1000),
                        "timeout_seconds": profile.timeout_seconds, "recovery_seconds": recovery_seconds,
                        "prompt_bytes": len(prompt_bytes),
                        "cli_version": preflight.get("cli_version") if preflight else None,

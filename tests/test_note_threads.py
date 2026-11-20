@@ -98,6 +98,40 @@ def test_reviewer_assignment_never_queues_ai_and_reassignment_cancels_pending_wo
     assert s.note_threads.list(pid, eid)['entries'][0]['task']['state'] == 'cancelled'
 
 
+def test_translator_receives_complete_policy_without_duplicated_collection_payloads(notes):
+    from kanava.contracts import GlossaryEntry, Guidelines, PolicyInput
+    from kanava.integrity import digest, json_bytes
+
+    s, pid, eid, _ = notes
+    s.policies.save('annotation-policy', PolicyInput(name='Full annotation policy', scope='global',
+        entries=[GlossaryEntry(entry_id='term-a', headword='བོད་', preferred='Tibetan', rationale='First rationale.'),
+                 GlossaryEntry(entry_id='term-b', headword='ཡིག་', preferred='text', context='Second context.')],
+        guidelines=Guidelines(translation='Retain the complete instruction. ' * 30,
+                              style='Retain this exact style rule.')), 'annotation-policy-import')
+    root = post(s, pid, eid, segment_id=1, assigned_to='translator')
+    cli = NoteCli(s, edit=False)
+    assert Pipeline(s, cli).run_next()
+    context = cli.calls[0]['context']
+    projected = context['policy']
+    with s.workspace.repo.connection() as db:
+        reply = s.note_threads.comments(pid, root['annotation_id'])['entries'][0]
+        execution = s.workspace.repo.document(db, reply['execution_ref'])
+        request = s.workspace.repo.load(db, execution['request_id'], kind='model_request')
+        retained = s.workspace.repo.document(db, request['context_ref'])
+    raw = retained['policy']
+    assert projected['policy_snapshot_ref'] == digest(json_bytes(raw))
+    table = projected['glossary']
+    reconstructed = [{**table['common_fields'], **dict(zip(table['columns'], row, strict=True))}
+                     for row in table['rows']]
+    assert reconstructed == raw['entries']
+    assert projected['guidelines'] == raw['guidelines']
+    assert projected['baseline'] == raw['baseline']
+    assert all('entries' not in collection and 'guidelines' not in collection for collection in projected['collections'])
+    assert context['whole_source'] == retained['whole_source']
+    assert len(json_bytes(projected)) < len(json_bytes(raw))
+    assert s.note_threads.comments(pid, root['annotation_id'])['thread']['state'] == 'completed'
+
+
 @pytest.mark.parametrize('change', ['text', 'comment', 'assignment', 'closed'])
 def test_late_ai_never_overwrites_newer_text_or_a_changed_thread(notes, change):
     s, pid, eid, _ = notes
