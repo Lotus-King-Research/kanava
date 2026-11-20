@@ -31,7 +31,7 @@ if prompt.get('capacity'):
     time.sleep(.1)
     event('inference_failed', error='Selected model is at capacity. Please try a different model.')
     if prompt['capacity']=='forever':time.sleep(30)
-    time.sleep(.5)
+    time.sleep(prompt.get('capacity_backoff', .5))
     event('inference_started')
     time.sleep(prompt['generation'])
 if prompt.get('recover'):
@@ -314,6 +314,58 @@ def test_capacity_wait_does_not_consume_the_generation_budget(work, cli_process,
     assert diagnostics['model_capacity_wait_ms'] >= 500
     assert diagnostics['recovery_seconds'] == 0
     assert diagnostics['process_ms'] > 1000
+
+
+
+def test_generation_deadline_refreshes_capacity_events_before_timing_out(work, cli_process, monkeypatch):
+    cli = Cli(work[0])
+    observe = cli._observe_inference_failures
+    observations = 0
+
+    def delayed_first_observation(*args):
+        nonlocal observations
+        observations += 1
+        events = observe(*args)
+        if observations == 1:
+            time.sleep(.4)  # Put the next periodic trace check beyond the initial deadline.
+            return []
+        return events
+
+    monkeypatch.setattr(cli, '_observe_inference_failures', delayed_first_observation)
+    result = cli.execute('req', 'translation', {'capacity': 'once', 'generation': .6},
+        TokenizationResponse, ExecutionProfile().model_copy(update={'timeout_seconds': 1}), preflight=cli_process)
+    assert observations >= 2 and result.execution.status == 'completed'
+
+
+@pytest.mark.parametrize('generation,status', [(.4, 'completed'), (4, 'failed')])
+def test_late_capacity_admission_preserves_a_bounded_generation_window(work, cli_process, monkeypatch, generation, status):
+    cli = Cli(work[0])
+    observe = cli._observe_inference_failures
+    delayed = False
+
+    def slow_observation(*args):
+        nonlocal delayed
+        events = observe(*args)
+        if not delayed and events and events[-1].get('failure') == 'model_capacity':
+            # Admission can happen between reading the old failure and the boundary recheck.
+            delayed = True
+            until = time.monotonic() + 5
+            while time.monotonic() < until:
+                admitted = observe(*args)
+                if admitted and admitted[-1]['kind'] == 'inference_started':
+                    break
+                time.sleep(.01)
+            else:
+                pytest.fail('The fixture did not resume inference.')
+        return events
+
+    monkeypatch.setattr(cli, '_observe_inference_failures', slow_observation)
+    result = cli.execute('req', 'translation', {'capacity': 'once', 'capacity_backoff': 3, 'generation': generation},
+        TokenizationResponse, ExecutionProfile().model_copy(update={'timeout_seconds': 3}), preflight=cli_process)
+    assert delayed and result.execution.status == status
+    if status == 'failed':
+        assert result.error['code'] == 'EXECUTION_TIMEOUT'
+        assert result.error['message'] == 'The CLI exceeded its configured time limit.'
 
 
 def test_capacity_wait_itself_has_a_bounded_limit(work, cli_process):
