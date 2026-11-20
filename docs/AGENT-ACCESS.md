@@ -6,6 +6,8 @@ The worker's Antigravity reviewer has its own Google sign-in. For local processi
 
 For hosted processing, install the verified Antigravity binary as `antigravity/agy` under the persistent server root and use `antigravity/home` as the CLI home for the Kanava service user. Keep that directory private and use the CLI's Google OAuth flow there. Once the signed-in CLI confirms the model, create `antigravity/enabled` under the server root. AI review settings then show the managed transport. The worker resumes reviews blocked by the previous API's authentication, billing, or quota and retries their retained requests through Antigravity. New sign-in or quota errors appear in job status.
 
+Large Antigravity review requests use ordered, read-only input files in an isolated temporary directory. The reviewer receives the exact paths and descriptions; only those reads and completion are allowed. Kanava verifies every input byte against the native reader's delivered messages before accepting a verdict. A reported inline input cutoff is recorded as `REVIEW_INPUT_TRUNCATED` and retried through files within the existing retry limit; a missing structured verdict is recorded as `REVIEW_OUTPUT_MISSING`.
+
 The supported unattended connection is a **named, revocable agent grant** and a saved CLI profile. The profile belongs to an account and one native library, and works across that library's existing and future projects. No project ID, book title, review script, or browser cookie is part of connection setup.
 
 ## Use an established connection

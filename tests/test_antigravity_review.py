@@ -61,7 +61,18 @@ def quota_cli(tmp_path, monkeypatch):
                    for item in prompt["context"]["items"]]
         print(json.dumps({"event": "init", "init": {"model": args[args.index("--model") + 1],
             "agent": args[args.index("--agent") + 1], "json_schema": schema, "permission_mode": "strict"}}))
-        print(json.dumps({"event": "result", "result": {"status": "SUCCESS", "structured_output": {"items": results}}}))
+        result = {"status": "SUCCESS", "structured_output": {"items": results}}
+        if state.get("malformed_output"):
+            results[0]["outcome"] = "not-a-verdict"
+        if state.get("missing_output"):
+            result = {"status": "SUCCESS", "conversation_id": "3c19bf01-b621-4954-b769-420b541db31b"}
+            transcript = (Path.home() / ".gemini" / "antigravity-cli" / "brain" / result["conversation_id"]
+                          / ".system_generated" / "logs" / "transcript_full.jsonl")
+            transcript.parent.mkdir(parents=True, exist_ok=True)
+            transcript.write_text(json.dumps({"type": "PLANNER_RESPONSE", "status": "DONE",
+                "content": "Sensitive quotation: the input was <truncated " + str(state.get("truncated_bytes", 0)) + " bytes>",
+                "thinking": "Private reasoning <truncated 99999999 bytes>"}) + "\\n")
+        print(json.dumps({"event": "result", "result": result}))
         '''))
     script.chmod(0o700)
     marker = tmp_path / "usage-state.json"
@@ -100,6 +111,47 @@ def test_failed_review_checks_native_usage_and_only_waits_when_exhausted(tmp_pat
         assert status["buckets"] == calls["buckets"]
         if remaining == 0:
             assert quota_error({**status, "retry_at": time.time() - 1})["retry_at"] > time.time()
+
+
+
+@pytest.mark.parametrize('truncated,code', [(0, 'REVIEW_OUTPUT_MISSING'), (378653, 'REVIEW_INPUT_TRUNCATED')])
+def test_success_without_a_review_retains_input_truncation_signal(tmp_path, quota_cli, truncated, code):
+    from kanava.batch_processing import BatchResponse, ReviewItem
+
+    marker, _ = quota_cli
+    state = json.loads(marker.read_text())
+    state.update(successful=True, missing_output=True, truncated_bytes=truncated)
+    state['buckets'][0]['remaining_fraction'] = .5
+    marker.write_text(json.dumps(state))
+    services = Services(tmp_path / 'library')
+    result = AntigravityReview(services.workspace).execute('request-missing-output',
+        {'context': {'items': [{'request_id': 'item-1'}]}}, BatchResponse[ReviewItem],
+        GeminiReviewProfile.from_execution(ExecutionProfile()))
+    assert result.error['code'] == code
+    assert not result.execution.context_verified
+    with services.workspace.repo.connection() as db:
+        assert services.workspace.repo.content(db, result.execution.stdout_ref) == b''
+        evidence = services.workspace.repo.document(db, result.execution.stderr_ref)
+    assert evidence.get('input_truncated_bytes', 0) == truncated
+    assert 'Sensitive quotation' not in json.dumps(evidence)
+    assert 'Private reasoning' not in json.dumps(evidence)
+    assert json.loads(marker.read_text())['usage_calls'] == 1
+
+
+def test_invalid_review_reports_exact_contract_paths(tmp_path, quota_cli):
+    from kanava.batch_processing import BatchResponse, ReviewItem
+
+    marker, _ = quota_cli
+    state = json.loads(marker.read_text())
+    state.update(successful=True, malformed_output=True)
+    state['buckets'][0]['remaining_fraction'] = .5
+    marker.write_text(json.dumps(state))
+    result = AntigravityReview(Services(tmp_path / 'library').workspace).execute('request-invalid-output',
+        {'context': {'items': [{'request_id': 'item-1'}]}}, BatchResponse[ReviewItem],
+        GeminiReviewProfile.from_execution(ExecutionProfile()))
+    assert result.error['code'] == 'SCHEMA_INVALID'
+    assert result.error['diagnostics'][0]['path'] == 'items.0.outcome'
+    assert result.error['diagnostics'][0]['code'] == 'MODEL_RESPONSE_SCHEMA'
 
 
 def test_review_quota_wait_is_visible_and_resumes_after_restart(tmp_path, monkeypatch, quota_cli):

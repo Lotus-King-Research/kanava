@@ -275,16 +275,16 @@ time.sleep(30)
     assert result.execution.token_usage is None
 
 
-@pytest.mark.parametrize('delay,expected', [(1.25, 'completed'), (5, 'failed')])
+@pytest.mark.parametrize('delay,expected', [(2.5, 'completed'), (7, 'failed')])
 def test_cli_allows_one_bounded_transport_recovery(work, cli_process, delay, expected):
     cli = Cli(work[0])
-    profile = ExecutionProfile().model_copy(update={'timeout_seconds': 1})
+    profile = ExecutionProfile().model_copy(update={'timeout_seconds': 2})
     result = cli.execute('req', 'translation', {'recover': delay}, TokenizationResponse, profile, preflight=cli_process)
     assert result.execution.status == expected
     assert (result.error or {}).get('code') == ('EXECUTION_TIMEOUT' if expected == 'failed' else None)
     with cli.r.connection() as db:
         ref = db.execute("SELECT artifact_ref FROM events WHERE entity_id='req' AND kind='execution.finished'").fetchone()[0]
-        assert cli.r.document(db, ref)['cli_diagnostics']['recovery_seconds'] == 1
+        assert cli.r.document(db, ref)['cli_diagnostics']['recovery_seconds'] == 2
 
 
 def test_capacity_retries_do_not_extend_the_transport_recovery_deadline(tmp_path):
