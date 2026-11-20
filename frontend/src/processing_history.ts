@@ -19,7 +19,7 @@ const stages: Record<string, string> = {
   fix_unchanged: 'no correction applied', fix_stopped: 'stopped before overwriting a change',
   research: 'researching', research_complete: 'research ready', annotation: 'answering', annotation_complete: 'answered',
   translation_complete: 'translated', final_edit: 'editing Reader edition', final_edit_ready: 'suggestions ready for review',
-  final_edit_unchanged: 'no changes suggested', final_edit_held: 'questions returned to review', final_edit_superseded: 'reviewed text changed',
+  final_edit_unchanged: 'no changes suggested', final_edit_held: 'complete · review notes retained', final_edit_superseded: 'reviewed text changed',
 };
 const operations: Record<string, string> = {tokenization: 'Preparing words', translation: 'Translating', phonetics: 'Adding phonetics', policy_checks: 'Checking terms',
   review: 'Reviewing', ai_review: 'Reviewing', alignment: 'Aligning', research: 'Researching', annotation: 'Answering', segmentation: 'Dividing into passages', preflight: 'Starting', final_edit: 'Editing Reader edition'};

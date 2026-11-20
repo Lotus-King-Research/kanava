@@ -698,7 +698,8 @@ class Workbench {
     const url = input('', 'https://www.lotsawahouse.org/bo/…'); url.type = 'url'; url.hidden = true; mode.onchange = () => { text.hidden = lineBreaks.hidden = mode.value !== 'paste'; url.hidden = mode.value !== 'url'; };
     const metadata = el('div', 'form-columns'); metadata.append(field('Title', title), field('Author', author));
     const processing = processingControls(), pipeline = pipelineDefaults(), rounds = autoFixRounds();
-    const limit = field('Maximum rounds per passage and edition', rounds);
+    const limit = field('Maximum correction repeats per passage and edition', rounds,
+      'At the limit, keep remaining findings and continue to final editing.');
     limit.hidden = true;
     const includeWord = el('input'); includeWord.type = 'checkbox';
     const submit = button('Create translation', async () => {

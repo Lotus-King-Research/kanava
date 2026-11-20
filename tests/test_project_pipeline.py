@@ -19,7 +19,8 @@ class EditorialCli(FixtureCli):
             return model.model_validate({'outcome': 'pass', 'findings': []})
         if operation == 'final_edit':
             return model.model_validate({'coverage': [p['segment_id'] for p in prompt['context']['passages']],
-                'edits': [] if self.questions else [{'segment_id': 1, 'text': self.edit, 'reason': 'Plain phrasing.'}],
+                'edits': [] if self.questions or prompt['context']['passages'][0]['read_only'] else [
+                    {'segment_id': 1, 'text': self.edit, 'reason': 'Plain phrasing.'}],
                 'queries': [{'segment_id': 1, 'affected_text': 'Tibetan text', 'question': 'Confirm the register.'}]
                 if self.questions else []})
         return super().value(request_id, operation, prompt, model)
@@ -97,7 +98,7 @@ def test_legacy_paused_initial_job_and_explicit_manual_pause(app):
     assert pipeline.detail(jid)['job']['state'] == 'queued'
 
 
-def test_final_edit_waits_for_comments_and_keeps_reviewed_text(app):
+def test_final_edit_carries_open_comments_and_keeps_reviewed_text(app):
     client, pipeline = app
     project = create(client, final_edit=True, include_word_translation=True)
     pid = project['project']['project_id']
@@ -109,11 +110,6 @@ def test_final_edit_waits_for_comments_and_keeps_reviewed_text(app):
     assert pipeline.run_next()
     note = client.put(note_path, json={'operation_id': 'note-open', 'expected_revision': 0, 'annotation': annotation})
     assert note.status_code == 200, note.text
-    run_all(pipeline)
-    assert not final_jobs(client, pid)
-    resolved = client.put(note_path, json={'operation_id': 'note-resolved', 'expected_revision': 1,
-        'annotation': {**annotation, 'state': 'resolved'}})
-    assert resolved.status_code == 200, resolved.text
     run_all(pipeline)
     job, = final_jobs(client, pid)
     assert pipeline.detail(job['id'])['run']['current_stage'] == 'final_edit_ready'
@@ -128,7 +124,7 @@ def test_final_edit_waits_for_comments_and_keeps_reviewed_text(app):
     assert not pipeline.run_next()
 
 
-def test_model_queries_hold_the_edit_until_resolved(app):
+def test_model_queries_are_retained_without_repeating_the_final_edit(app):
     client, pipeline = app
     pipeline.cli.questions = True
     project = create(client, final_edit=True)
@@ -145,7 +141,7 @@ def test_model_queries_hold_the_edit_until_resolved(app):
 
 
 @pytest.mark.parametrize('review_state', ['pass', 'uncertain', 'missing', 'discouraged'])
-def test_literal_policy_warnings_require_current_passing_ai_evidence(app, review_state):
+def test_final_edit_carries_reviewed_policy_findings_and_waits_only_for_missing_coverage(app, review_state):
     client, pipeline = app
     pipeline.s.policies.save('plural-policy', PolicyInput(name='Policy with a singular term', scope='global',
         entries=[GlossaryEntry(entry_id='text-term', headword='ཡིག', preferred='text',
@@ -168,7 +164,10 @@ def test_literal_policy_warnings_require_current_passing_ai_evidence(app, review
     pid, eid = project['project']['project_id'], project['editions'][0]['translation_edition_id']
     run_all(pipeline)
     jobs = final_jobs(client, pid)
-    assert bool(jobs) == (review_state == 'pass')
+    assert bool(jobs) == (review_state != 'missing')
+    if review_state in {'uncertain', 'discouraged'}:
+        assert jobs[0]['state'] == 'completed'
+        assert not client.get(f'/api/editions/{eid}/segments/1').json()['proposals']
     state = client.get(f'/api/editions/{eid}/segments/1').json()
     assert state['terminology_findings'] and not state['ready']
     if review_state == 'discouraged':
@@ -197,9 +196,9 @@ def test_in_flight_edit_cannot_publish_after_a_new_comment(app):
 
     pipeline.cli.during_call = add_comment
     run_all(pipeline)
-    job, = final_jobs(client, pid)
-    assert job['state'] == 'cancelled'
-    assert not client.get(f'/api/editions/{eid}/segments/1').json()['proposals']
+    jobs = final_jobs(client, pid)
+    assert sorted(job['state'] for job in jobs) == ['cancelled', 'completed']
+    assert len(client.get(f'/api/editions/{eid}/segments/1').json()['proposals']) == 1
 
 
 def test_final_edit_retry_after_suggestion_commit_reuses_the_result(app, monkeypatch):
@@ -258,3 +257,57 @@ def test_final_edit_cannot_change_locked_glossary_case_or_count(app):
     job, = final_jobs(client, pid)
     assert job['state'] == 'failed' and 'locked wording' in job['error']
     assert not client.get(f'/api/editions/{eid}/segments/1').json()['proposals']
+
+
+@pytest.mark.parametrize('outcome', ['uncertain', 'changes_requested'])
+def test_repeat_cap_carries_findings_into_final_edit_without_holding_other_edits(app, outcome):
+    client, pipeline = app
+    base = pipeline.cli.value
+    final_packets = []
+    def value(request_id, operation, prompt, model):
+        if operation == 'review' and prompt['context']['pair']['segment_id'] == 1:
+            return model.model_validate({'outcome': outcome, 'findings': [{
+                'code': 'meaning', 'note': 'The source permits two readings.', 'source_token_ids': [1],
+                'target_spans': [], 'suggestion': None}]})
+        if operation == 'final_edit':
+            final_packets.append(prompt['context'])
+            assert prompt['context']['passages'][0]['read_only']
+            assert prompt['context']['passages'][0]['review_findings']
+            return model.model_validate({'coverage': [1, 2],
+                'edits': [{'segment_id': 2, 'text': 'A Tibetan text.', 'reason': 'Plain phrasing.'}],
+                'queries': [{'segment_id': 1, 'affected_text': 'Tibetan text',
+                             'question': 'Which reading does this construction support?'}]})
+        return base(request_id, operation, prompt, model)
+    pipeline.cli.value = value
+    project = create(client, final_edit=True, auto_translate=False, auto_fix={'enabled': True, 'rounds': 1})
+    pid, eid = project['project']['project_id'], project['editions'][0]['translation_edition_id']
+    response = client.put(f'/api/projects/{pid}/annotations/source-reading', json={
+        'operation_id': 'retain-source-reading', 'expected_revision': 0,
+        'annotation': {'type': 'research', 'body': 'The printed source supports both readings.',
+                       'translation_edition_id': eid, 'text_version_id': project['editions'][0]['text_version_id']}})
+    assert response.status_code == 200, response.text
+    toggle(client, pid, 'auto_translate', True)
+    run_all(pipeline)
+    job, = final_jobs(client, pid)
+    assert job['state'] == 'completed' and len(final_packets) == 1
+    assert pipeline.detail(job['id'])['run']['completed_segments'] == 2
+    first = client.get(f'/api/editions/{eid}/segments/1').json()
+    second = client.get(f'/api/editions/{eid}/segments/2').json()
+    assert first['reviews'][-1]['outcome'] == outcome and not first['ready']
+    assert first['head']['target_text'] == 'Tibetan text.'
+    assert first['fix']['state'] == 'completed'
+    repair, = [prompt for operation, prompt in pipeline.cli.calls
+               if operation == 'translation' and prompt['context'].get('repair')]
+    assert any(note['body'] == 'The printed source supports both readings.'
+               for note in repair['context']['repair']['editorial_notes'])
+    assert pipeline.detail(first['fix']['job_id'])['run']['completed_segments'] == 1
+    report = client.get(f'/api/projects/{pid}/translation-workflow').json()
+    assert report['ready_for_review'], report['blockers']
+    proposal, = second['proposals']
+    # Its valid edit remains usable while the other passage's final-edit question stays open.
+    accepted = client.post('/api/proposals/decide', json={
+        'operation_id': 'apply-unblocked-final-edit', 'client_id': 'editor', 'decision': 'accept',
+        'proposal_ids': [proposal['proposal_id']]})
+    assert accepted.status_code == 200, accepted.text
+    assert client.get(f'/api/editions/{eid}/segments/2').json()['draft']['text'] == 'A Tibetan text.'
+    assert not pipeline.run_next()  # The final edit's own query never creates another automatic edit cycle.

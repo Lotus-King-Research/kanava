@@ -6,7 +6,7 @@ from test_research_memory import library as library
 
 from kanava.api import create_app
 from kanava.completion_contracts import ProjectManage
-from kanava.contracts import DraftSave
+from kanava.contracts import DraftSave, Project
 from kanava.pipeline import Pipeline
 from kanava.storage import identity
 
@@ -157,3 +157,73 @@ def test_enabling_auto_fix_queues_current_findings_without_resetting_an_exhauste
             auto_fix={'enabled': enabled, 'rounds': 1}))
     assert not worker.run_next()
     assert s.editor.state(eid, 1)['fix']['job_id'] == stopped['job_id']
+
+
+@pytest.mark.parametrize('rounds', [1, 3])
+def test_uncertain_reviews_use_the_project_cap_without_restarting_it(library, rounds):
+    s, project, eid, _ = library
+    configure(s, project, enabled=True, rounds=rounds)
+    checkpoint(s, eid)
+    fixture = FixtureCli(s)
+    fixture.review_outcome = 'uncertain'
+    correction(fixture)
+    worker = Pipeline(s, fixture)
+    assert worker.run_next() and worker.run_next()
+    state = s.editor.state(eid, 1)
+    assert state['fix']['stage'] == 'fix_limit' and state['fix']['state'] == 'completed'
+    assert state['reviews'][-1]['outcome'] == 'uncertain' and not state['ready']
+    assert [op for op, _ in fixture.calls] == ['review'] + ['translation', 'review'] * rounds
+    for _, prompt in fixture.calls[1::2]:
+        assert prompt['context']['repair']['outcome'] == 'uncertain'
+        assert prompt['context']['repair']['round_limit'] == rounds
+    with s.workspace.repo.transaction() as db:
+        p, _ = s.workspace.repo.entity(db, project['project']['project_id'], Project, 'project')
+        worker.fixes.enabled(db, p)
+        worker.fixes.review_created(db, state['reviews'][-1])
+    assert not Pipeline(s, fixture).run_next()
+    assert s.editor.state(eid, 1)['fix']['job_id'] == state['fix']['job_id']
+
+
+def test_uncertain_after_a_correction_continues_to_the_next_round(library):
+    s, project, eid, _ = library
+    configure(s, project, enabled=True, rounds=3)
+    checkpoint(s, eid)
+    fixture = FixtureCli(s)
+    correction(fixture, pass_round=2)
+    transform = fixture.transform_result
+    def uncertain_middle(operation, value):
+        value = transform(operation, value)
+        if operation == 'review' and sum(op == 'review' for op, _ in fixture.calls) == 2:
+            value.outcome = 'uncertain'
+        return value
+    fixture.transform_result = uncertain_middle
+    worker = Pipeline(s, fixture)
+    assert worker.run_next() and worker.run_next()
+    state = s.editor.state(eid, 1)
+    assert state['fix']['stage'] == 'fix_passed'
+    assert worker.detail(state['fix']['job_id'])['run']['completed_segments'] == 2
+    assert [op for op, _ in fixture.calls] == ['review', 'translation', 'review', 'translation', 'review']
+
+
+def test_uncertain_cycle_resumes_after_a_provider_block_without_resetting_the_cap(library):
+    s, project, eid, _ = library
+    configure(s, project, enabled=True, rounds=3)
+    checkpoint(s, eid)
+    fixture = FixtureCli(s)
+    fixture.review_outcome = 'uncertain'
+    correction(fixture)
+    worker = Pipeline(s, fixture)
+    assert worker.run_next()
+    fixture.fail_operation = 'review'
+    assert worker.run_next()
+    stopped = s.editor.state(eid, 1)['fix']
+    assert stopped['state'] == 'blocked'
+    assert sum(op == 'translation' for op, _ in fixture.calls) == 1
+    fixture.fail_operation = None
+    resumed = Pipeline(s, fixture)
+    resumed.control(stopped['job_id'], 'retry')
+    assert resumed.run_next() and not resumed.run_next()
+    state = s.editor.state(eid, 1)
+    assert state['fix']['job_id'] == stopped['job_id'] and state['fix']['stage'] == 'fix_limit'
+    assert sum(op == 'translation' for op, _ in fixture.calls) == 3
+    assert resumed.detail(stopped['job_id'])['run']['completed_segments'] == 3

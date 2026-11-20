@@ -38,7 +38,7 @@ class PassageFixes:
         if not head or edition.archived:
             return None, None
         current, _ = self.p._existing_review(db, PairRevision.model_validate(head), current_policy)
-        if not current or current['outcome'] != 'changes_requested':
+        if not current or current['outcome'] not in {'changes_requested', 'uncertain'}:
             return None, None
         project, _ = self.r.entity(db, edition.project_id, Project, 'project')
         source, _ = self.r.entity(db, edition.source_edition_id, kind='source_edition')
@@ -73,6 +73,15 @@ class PassageFixes:
                 'stage': stage, 'error': error}
 
     def _queue(self, db, pair, review, sequence, rounds, automatic):
+        last = self._latest_job(db, pair.translation_edition_id, pair.segment_id)
+        if automatic and last and last['state'] == 'completed':
+            bound = json.loads(last['payload'])
+            previous = self.r.load(db, bound['review_event_id'], kind='review')
+            prior_run, _ = self.r.entity(db, last['run_id'], PipelineRun, 'pipeline_run')
+            if (bound.get('latest_pair_id', bound['initial_pair_id']) == pair.pair_revision_id
+                    and previous.get('policy_snapshot_ref') == review.get('policy_snapshot_ref')
+                    and prior_run.current_stage != 'fix_stopped'):
+                return {'job_id': last['id'], 'state': last['state']}
         active = self._latest_job(db, pair.translation_edition_id, pair.segment_id, active=True)
         if active:
             bound = json.loads(active['payload'])
@@ -195,7 +204,7 @@ class PassageFixes:
         return result
 
     def review_created(self, db, review):
-        if review['reviewer_kind'] != 'ai' or review['outcome'] != 'changes_requested' or review.get('reused_from_review_id'):
+        if review['reviewer_kind'] != 'ai' or review['outcome'] not in {'changes_requested', 'uncertain'} or review.get('reused_from_review_id'):
             return
         pair = self.r.load(db, review['pair_revision_id'], PairRevision, 'pair_revision')
         project, _ = self.r.entity(db, pair.project_id, Project, 'project')
@@ -308,16 +317,19 @@ class PassageFixes:
         for index in range(1, payload['rounds'] + 1):
             run = self.p._update(run, current_stage='fix_translation', current_segment=pair.segment_id,
                                  total_segments=payload['rounds'], completed_segments=completed)
-            def prepare(run=run, pair=pair, review=review, sequence=sequence):
+            def prepare(run=run, pair=pair, review=review, sequence=sequence, index=index):
                 with self.r.connection() as db:
                     self._check(db, run, pair, review, sequence, automatic=automatic)
+                    notes = self.s.annotations.review_notes(db, pair)
                 repair = {'pair_revision_id': pair.pair_revision_id, 'review_event_id': review['review_event_id'],
-                          'findings': review['findings']}
+                          'outcome': review['outcome'], 'findings': review['findings'],
+                          'editorial_notes': notes, 'round': index, 'round_limit': payload['rounds']}
                 return self.s.translations.prepare([pair.translation_edition_id], pair.segment_id, identity('request_'),
                                                    profile, repair=repair)
             result = self.p._step(run, f'translation:fix:{index}', prepare, TranslationResponse, profile, preflight,
                                   lambda value, execution, run=run, pair=pair, review=review, sequence=sequence:
                                   self._apply(run, pair, review, sequence, value, execution, automatic))
+            completed = index
             if result['kind'] == 'unchanged':
                 stage = 'fix_unchanged'
                 break
@@ -338,8 +350,9 @@ class PassageFixes:
                     operation_id=execution.request_id, guard=guard, proposals=self.p.review_proposals(pair, value, execution))
             review = self.p._step(run, f'review:fix:{index}', lambda run=run, pair=pair, sequence=sequence, notes=notes:
                 self.p._review_request(run, pair, sequence, pair.policy_snapshot_ref, notes), ReviewResponse, profile, preflight, apply_review)
-            completed = index
-            if review['outcome'] != 'changes_requested':
-                stage = 'fix_passed' if review['outcome'] == 'pass' else 'fix_uncertain'
+            if review['outcome'] == 'pass':
+                stage = 'fix_passed'
                 break
+            if not automatic and review['outcome'] == 'uncertain':
+                stage = 'fix_uncertain'
         self.p._update(run, state='completed', current_stage=stage, completed_segments=completed)

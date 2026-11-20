@@ -83,17 +83,11 @@ and the supported reading. The operation retains the original questions and evid
 a completed source note, accepts a new revision with the remaining questions, and queues
 a fresh review. It preserves the English, source, alignment, formatting and human Ready state.
 
-Final edit is off by default. Enabling it arms one whole-edition edit for each English Reader
-edition on the selected source. Every source passage must have aligned, accepted English with
-current review evidence and settled comments. A query returns to the Notes workflow and holds
-the edit. A successful run leaves before-and-after suggestions in Review & suggestions for
-the translator to decide. Marked text, titles and acknowledged source uncertainties stay
-verbatim. Processing history retains the model request, exact input and result. Switching off
-and back on arms a new pass.
+Auto-fix uses the existing project `auto_fix.rounds` cap (1–5, default 3), available at creation and in project settings. Both correction requests and uncertain reviews use the same correction/review loop. A passing review or unchanged result can finish early. Reaching the cap retains the current translation and its findings and continues the workflow; it does not turn those findings into a pass or human Ready. Restart and repeated review events preserve the spent cap.
 
-Literal terminology-match alerts remain visible in the final-edit packet. Only a current,
-verified passing AI review can settle these alerts for final edit. Policy conflicts,
-discouraged renderings and unresolved review findings continue to hold the edit.
+Final edit is off by default. Enabling it arms one whole-edition edit for each English Reader edition on the selected source. Every source passage must have aligned, accepted English with current review evidence. Retained findings and open comments travel in the packet without holding the entire edit. Marked text, titles and passages with unsettled readings or policy findings stay verbatim while other passages can be edited. Queries become Notes and do not discard edits to other passages or start another automatic edit cycle. Suggestions remain available through the existing native proposal operations. Processing history retains the exact input, model request and result. Switching off and back on arms a new final-edit pass.
+
+Comment changes still invalidate an in-flight edit or its unaccepted suggestions; the worker resumes with current evidence. Technical retry recovery remains separate from the project correction cap.
 
 ## Establish a connection once
 

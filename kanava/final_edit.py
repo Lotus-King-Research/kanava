@@ -28,6 +28,10 @@ Work only from the fixed Tibetan and reviewed English in this packet. Read the c
 
 Keep every settled distinction, condition, negation, agent, step, image, degree of certainty, and locked term. Preserve names, mantras, numbers, and who or what a pronoun refers to. Keep the exact case and count of the locked forms in each passage, and leave read_only passages unchanged. Leave glossary choices and source readings as settled. If an edit would need a new decision, leave its passage verbatim and return a short query for review.
 Reviewed policy warnings are literal term-match alerts assessed by the current passing AI review. Preserve the reviewed grammatical forms; do not introduce a glossary change.
+Some passages retain findings after the project's correction limit. Read their review_findings, translation_issues and
+editorial_notes as context. Carry their current wording and uncertainty forward; read_only passages remain unchanged.
+Open notes do not stop the rest of the edition. Return edits for passages you can improve even when another passage needs a query.
+Existing findings are already retained; return a query only for a new question arising during this edit.
 
 Let a question remain a real question and an instruction be something the reader can do. Keep the order and scope of the argument, with clear connections between reason and conclusion. Where the author lands on a verdict, a negation, a command or a name, let the English land there naturally. Make dialogue sayable and keep the speaker and addressee clear. In verse and lists keep the movement, parallel lines and meaningful echoes. Use ordinary syntax and concrete verbs around specialist terms. You may recast ordinary wording, punctuation, and sentence boundaries within a passage. Preserve the ordered correspondence to the supplied passage IDs. Do not move content between passages.
 
@@ -69,6 +73,14 @@ def _open_comment(db, project_id, version_id, edition_id):
         (project_id, version_id, version_id, edition_id, edition_id)).fetchone() is not None
 
 
+def _annotation_state(db, project_id, version_id, edition_id):
+    rows = db.execute("""SELECT id,record_id FROM entities WHERE project_id=? AND kind='annotation'
+        AND coalesce(json_extract(data,'$.text_version_id'),?)=?
+        AND coalesce(json_extract(data,'$.translation_edition_id'),?)=? ORDER BY id""",
+        (project_id, version_id, version_id, edition_id, edition_id)).fetchall()
+    return digest(json_bytes([list(row) for row in rows]))
+
+
 def guard_final_edit_proposal(db, workspace, policies, proposal):
     if not proposal.request_id:
         return
@@ -85,10 +97,15 @@ def guard_final_edit_proposal(db, workspace, policies, proposal):
     passage = next(p for p in context['passages'] if p['segment_id'] == proposal.segment_id)
     _, format_revision = repo.setting(db, edition.text_version_id, f'formatting:{proposal.segment_id}')
     policy = policies.effective(db, edition)
+    result = db.execute('SELECT result_ref FROM operations WHERE idempotency_key=?', (proposal.request_id,)).fetchone()
+    saved = repo.document(db, result[0]) if result else {}
+    notes_ref = saved.get('annotation_state_ref', context.get('annotation_state_ref'))
+    notes_changed = (_annotation_state(db, project.project_id, edition.text_version_id, edition.translation_edition_id) != notes_ref
+                     if notes_ref else _open_comment(db, project.project_id, edition.text_version_id, edition.translation_edition_id))
     if (project.archived or source.archived or edition.archived or edition.source_edition_id != project.selected_source_edition_id
             or source.active_text_version_id != edition.text_version_id or format_revision != passage['formatting_revision']
             or digest(json_bytes(policy)) != context['policy_ref']
-            or _open_comment(db, project.project_id, edition.text_version_id, edition.translation_edition_id)):
+            or notes_changed):
         fail('PROPOSAL_STALE', 'The reviewed text, glossary or comments changed. Run a new final edit after review.', 409)
 
 
@@ -114,9 +131,6 @@ class FinalEdits:
         info = db.execute("SELECT segment_count FROM manifests WHERE text_version_id=?", (version_id,)).fetchone()
         if not info or not info[0] or info[0] != db.execute("SELECT count(*) FROM heads WHERE edition_id=?", (eid,)).fetchone()[0]:
             return None
-        if _open_comment(db, project.project_id, version_id, eid):
-            return None
-
         manifest, manifest_ref = self.w.manifest(db, version_id)
         validate_manifest(self.w.version(db, version_id), manifest)
         policy = self.s.policies.effective(db, edition)
@@ -151,33 +165,27 @@ class FinalEdits:
                     or not draft['alignment_valid'] or draft['alignment'] != head['alignment']
                     or draft['source_token_snapshot_id'] != pair.source_token_snapshot_id or draft['marks'] != marks):
                 return None
-            if any(c['headword'] in segment.source_text for c in policy['conflicts']):
-                return None
+            conflicted = any(c['headword'] in segment.source_text for c in policy['conflicts'])
             policy_warnings = self.s.policies.checks(policy, segment.source_text, pair.target_text)
-            if any(warning['code'] != 'TERMINOLOGY_REVIEW' for warning in policy_warnings):
-                return None
             ready, _ = self.s.editor.ready_status_in(db, edition, segment, head)
             notes = self.s.annotations.review_notes(db, pair, cache=notes_cache)
             review, _ = self.p._existing_review(db, pair, policy, notes)
-            if policy_warnings and (not review or review['outcome'] != 'pass' or review['findings']):
-                return None
             if not ready:
-                if pair.translation_issues or (review and (review['outcome'] != 'pass' or review['findings'])):
-                    return None
                 if not review:
                     missing_reviews.append((pair, draft['sequence'] if draft else 0, notes))
             for note in notes:
-                notes_by_id[note['annotation_id']] = {
-                    'annotation_ref': note['annotation_ref'], 'segment_id': note['segment_id'],
-                    'closure_reason': note.get('closure_reason', ''),
-                }
+                notes_by_id[note['annotation_id']] = note
             forms = sorted({form for entry in self.s.policies.applicable(policy, segment.source_text)
                             for form in [entry['preferred'], *entry['allowed'], *entry['discouraged']] if form})
             formatting, formatting_revision = self.r.setting(db, version_id, f'formatting:{sid}',
                                                                {'formatting': segment.initial_formatting})
             passages.append({'segment_id': sid, 'source': segment.source_text, 'english': pair.target_text,
                 'type': segment.type, 'formatting': formatting['formatting'], 'list_item_id': segment.list_item_id,
-                'read_only': bool(marks or pair.translation_issues or formatting['formatting'] == 'h1'),
+                'read_only': bool(marks or pair.translation_issues or formatting['formatting'] == 'h1'
+                    or conflicted or (review and (review['outcome'] != 'pass' or review['findings']))
+                    or any(warning['code'] != 'TERMINOLOGY_REVIEW' for warning in policy_warnings)),
+                'review_findings': review['findings'] if review else [],
+                'translation_issues': [issue.model_dump() for issue in pair.translation_issues],
                 'locked_forms': _term_counts(forms, pair.target_text),
                 'term_forms': forms, 'formatting_revision': formatting_revision,
                 'pair_ref': self.r.reference(db, pair.pair_revision_id), 'draft_sequence': draft['sequence'] if draft else 0,
@@ -192,7 +200,8 @@ class FinalEdits:
                 'manifest_ref': manifest_ref, 'policy_ref': policy_ref, 'cycle': project.final_edit_cycle,
                 'title': project.title, 'author': project.author, 'passages': passages,
                 'reference_dictionaries': policy.get('reference_dictionaries'),
-                'settled_notes': list(notes_by_id.values()), 'external_review_refs': external_refs}
+                'editorial_notes': list(notes_by_id.values()), 'external_review_refs': external_refs,
+                'annotation_state_ref': _annotation_state(db, project.project_id, version_id, eid)}
 
     def enqueue_ready(self, db):
         sequence = db.execute("SELECT coalesce(max(sequence),0) FROM events").fetchone()[0]
@@ -207,7 +216,7 @@ class FinalEdits:
                     AND json_extract(j.payload,'$.cycle')=json_extract(p.data,'$.final_edit_cycle')
                     AND json_extract(j.payload,'$.edition_ids[0]')=e.id
                     AND (j.state IN ('queued','running','paused','failed','blocked')
-                         OR json_extract(run.data,'$.current_stage') IN ('final_edit_ready','final_edit_unchanged')))""").fetchall():
+                         OR json_extract(run.data,'$.current_stage') IN ('final_edit_ready','final_edit_unchanged','final_edit_held')))""").fetchall():
             project, _ = self.r.entity(db, row['project_id'], Project, 'project')
             edition = self.w.edition(db, row['edition_id'])
             context = self._edition_inputs(db, project, edition, refresh_reviews=True)
@@ -289,20 +298,25 @@ class FinalEdits:
                         translation_edition_id=eid, segment_id=query.segment_id)),
                     actor='agent', notify=False, extra={'execution_ref': execution_ref})
                 notes.append(note_id)
-        else:
-            for edit in response.edits:
-                item = passages[edit.segment_id]
-                head = self.w.head(db, eid, edit.segment_id)
-                proposal = Proposal(proposal_id=identity('proposal_'), request_id=execution.request_id,
-                    attempt_id=execution.attempt_id, project_id=run.project_id, translation_edition_id=eid,
-                    text_version_id=run.text_version_id, segment_id=edit.segment_id, base_revision=head['revision'],
-                    base_draft_sequence=item['draft_sequence'], base_text_sha256=digest(item['english']), start=0,
-                    end=len(item['english']), old_text=item['english'], new_text=edit.text, reason='Final edit · ' + edit.reason,
-                    policy_snapshot_ref=context['policy_ref'], source_token_snapshot_id=head['source_token_snapshot_id'],
-                    created_at=now())
-                self.s.editor._add_proposal(db, proposal)
-                proposals.append(proposal.proposal_id)
+            for sid in queries:
+                pair = PairRevision.model_validate(self.w.head(db, eid, sid))
+                current_notes = self.s.annotations.review_notes(db, pair)
+                self.p.queue_review(db, pair, passages[sid]['draft_sequence'], refresh={
+                    'policy_snapshot_ref': context['policy_ref'], 'notes': current_notes})
+        for edit in response.edits:
+            item = passages[edit.segment_id]
+            head = self.w.head(db, eid, edit.segment_id)
+            proposal = Proposal(proposal_id=identity('proposal_'), request_id=execution.request_id,
+                attempt_id=execution.attempt_id, project_id=run.project_id, translation_edition_id=eid,
+                text_version_id=run.text_version_id, segment_id=edit.segment_id, base_revision=head['revision'],
+                base_draft_sequence=item['draft_sequence'], base_text_sha256=digest(item['english']), start=0,
+                end=len(item['english']), old_text=item['english'], new_text=edit.text, reason='Final edit · ' + edit.reason,
+                policy_snapshot_ref=context['policy_ref'], source_token_snapshot_id=head['source_token_snapshot_id'],
+                created_at=now())
+            self.s.editor._add_proposal(db, proposal)
+            proposals.append(proposal.proposal_id)
         stage = 'final_edit_held' if notes else 'final_edit_ready' if proposals else 'final_edit_unchanged'
-        result = {'stage': stage, 'proposal_ids': proposals, 'note_ids': notes}
+        result = {'stage': stage, 'proposal_ids': proposals, 'note_ids': notes,
+                  'annotation_state_ref': _annotation_state(db, run.project_id, run.text_version_id, eid)}
         self.w.audit(db, eid, 'final_edit.completed', {'job_id': run.job_id, **result})
         return result
