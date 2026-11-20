@@ -10,6 +10,8 @@ Large Antigravity review requests use ordered, read-only input files in an isola
 
 File-based completions carry the full review JSON in one string field to preserve nested findings through the CLI. Kanava parses it against the original review schema before acceptance. Repeating the same native argument rejection ends the attempt with recorded diagnostics and the existing bounded retry policy. Confirmed input loss keeps file delivery selected for the same request after a worker restart or quota wait.
 
+Batch reviews retain every valid, uniquely bound passage result. Missing, duplicated or malformed members produce a warning and are retried individually against their original requests; valid siblings are not sent again. A malformed batch envelope falls back to individual reviews. If a passage still returns format errors after the bounded attempts, the job waits and resumes automatically, with increasing delays from one to thirty minutes. Other work continues, pauses remain effective, and restart recovery retains the unfinished requests. Warnings and retry times are retained in job events and payloads; an absent review never counts as completed coverage.
+
 The supported unattended connection is a **named, revocable agent grant** and a saved CLI profile. The profile belongs to an account and one native library, and works across that library's existing and future projects. No project ID, book title, review script, or browser cookie is part of connection setup.
 
 ## Use an established connection

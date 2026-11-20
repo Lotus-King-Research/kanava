@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import json
+import time
 from collections import Counter
 
-from pydantic import ValidationError
+from pydantic import SkipValidation, ValidationError, field_serializer
 
 from .contracts import (
     Diagnostic,
@@ -15,6 +16,7 @@ from .contracts import (
     PairRevision,
     Project,
     ReviewResponse,
+    RunStep,
     TranslationResponse,
 )
 from .errors import KanavaError, fail
@@ -28,6 +30,23 @@ class ReviewItem(ReviewResponse):
 
 class BatchResponse[Item: Model](Model):
     items: list[Item]
+
+
+class ReviewBatchResponse(BatchResponse[ReviewItem]):
+    """Request the strict schema, but validate members separately before acceptance."""
+    items: list[SkipValidation[ReviewItem]]
+
+    @classmethod
+    def model_json_schema(cls, *args, **kwargs):
+        return BatchResponse[ReviewItem].model_json_schema(*args, **kwargs)
+
+    @field_serializer('items')
+    def serialize_items(self, items):
+        return [item.model_dump() if isinstance(item, Model) else item for item in items]
+
+
+REVIEW_FORMAT_ERRORS = {'SCHEMA_INVALID', 'VALIDATION_FAILED', 'RESPONSE_ENVELOPE_INVALID',
+                        'ALIGNMENT_REFERENCE_INVALID', 'REVIEW_OUTPUT_MISSING'}
 
 
 MEMBER_VALIDATION_ERRORS = {
@@ -73,6 +92,19 @@ class BatchProcessing:
         self.halted = halted
         self.r, self.s, self.w = pipeline.r, pipeline.s, pipeline.w
 
+    def pending_reviews(self, db):
+        for step in self.r.entities(db, 'run_step', self.run.pipeline_run_id):
+            if step['operation'] != 'review':
+                continue
+            if step['state'] != 'completed':
+                return True
+            result = self.r.document(db, step['result_ref'])
+            pending = result.get('failed_members', {}) | result.get('deferred_members', {})
+            if any(not db.execute('SELECT 1 FROM operations WHERE idempotency_key=?', (member,)).fetchone()
+                   for member in pending):
+                return True
+        return False
+
     def _prepare(self, operation, instructions, requests, schema, queued_jobs=None):
         contexts = []
         with self.r.connection() as db:
@@ -107,10 +139,26 @@ class BatchProcessing:
             parent = self.r.load(db, execution.request_id, ModelRequest, "model_request")
             batch_context = self.r.document(db, parent.context_ref)
             expected = {item["request_id"]: item for item in batch_context["items"]}
-            outputs = {item.request_id: item for item in value.items}
-            if len(outputs) != len(value.items) or outputs.keys() != expected.keys():
+            diagnostics = []
+            if operation == 'review':
+                outputs, counts = {}, Counter()
+                for index, raw in enumerate(value.items):
+                    item_id = raw.get('request_id') if isinstance(raw, dict) else getattr(raw, 'request_id', None)
+                    if isinstance(item_id, str):
+                        counts[item_id] += 1
+                    try:
+                        item = ReviewItem.model_validate(raw)
+                    except ValidationError as exc:
+                        diagnostics.extend(Diagnostic(code='BATCH_ITEM_INVALID',
+                            path=f'items.{index}.' + '.'.join(map(str, error['loc'])),
+                            message=f'Request {item_id}: {error["msg"]}')
+                            for error in exc.errors(include_input=False)[:20])
+                    else:
+                        outputs[item.request_id] = item
+            else:
+                outputs = {item.request_id: item for item in value.items}
                 counts = Counter(item.request_id for item in value.items)
-                diagnostics = []
+            if diagnostics or len(outputs) != len(value.items) or outputs.keys() != expected.keys():
                 for member_id, binding in expected.items():
                     if counts[member_id] == 1:
                         continue
@@ -123,8 +171,10 @@ class BatchProcessing:
                 diagnostics.extend(Diagnostic(code='BATCH_ITEM_UNEXPECTED', path='items',
                     message=f'Unexpected request_id {member_id}; remove this result.')
                     for member_id in sorted(outputs.keys() - expected.keys()))
-                raise KanavaError("RESPONSE_ENVELOPE_INVALID", "Return each requested batch item exactly once.",
-                                  diagnostics=diagnostics)
+                failure = KanavaError("RESPONSE_ENVELOPE_INVALID", "Return each requested batch item exactly once.",
+                                      diagnostics=diagnostics)
+                if operation != 'review':
+                    raise failure
             profile_matches = self.w.execution_profile_matches(db, parent.execution_profile_ref, execution.execution_profile_ref)
             if not profile_matches and operation == "review" and execution.transport in {"gemini", "antigravity", "fixture"}:
                 requested = self.r.document(db, parent.execution_profile_ref)
@@ -148,6 +198,8 @@ class BatchProcessing:
                     job = db.execute("SELECT state FROM jobs WHERE id=?", (job_id,)).fetchone()
                     if job is None or job[0] != "queued":
                         continue
+                if counts[member_id] != 1 or member_id not in outputs:
+                    continue
                 item = outputs[member_id]
                 if operation == "review":
                     result = ReviewResponse(outcome=item.outcome, findings=item.findings)
@@ -164,8 +216,7 @@ class BatchProcessing:
                     "response_ref": self.r.artifact(db, result),
                     "response_schema_ref": self.r.artifact(db, type(result).model_json_schema()),
                 })
-                if operation == "translation":
-                    db.execute("SAVEPOINT batch_member")
+                db.execute("SAVEPOINT batch_member")
                 try:
                     ref = self.r.record(db, child.attempt_id, "execution", child)
                     if operation == "translation":
@@ -182,20 +233,30 @@ class BatchProcessing:
                         self.s.editor.review(pair.pair_revision_id, result, "ai", ref, operation_id=member_id,
                                              proposals=self.p.review_proposals(pair, result, child, db=db), db=db)
                 except KanavaError as exc:
-                    if operation != "translation" or exc.code not in MEMBER_VALIDATION_ERRORS:
+                    if exc.code not in MEMBER_VALIDATION_ERRORS:
                         raise
                     db.execute("ROLLBACK TO batch_member")
+                    passage = binding.get('target_segment_id') or {**batch_context['shared'], **binding['context']}['pair']['segment_id']
                     failure = failure or KanavaError(exc.code,
-                        f"Batch item {member_id} (passage {binding['target_segment_id']}): {exc.message}",
+                        f"Batch item {member_id} (passage {passage}): {exc.message}",
                         exc.status, exc.diagnostics)
                 except ValidationError:
                     fail("VALIDATION_FAILED", "A batch member failed its passage contract.")
                 else:
                     attempts.append(child.attempt_id)
-                if operation == "translation":
-                    db.execute("RELEASE batch_member")
+                db.execute("RELEASE batch_member")
             guard(db)
             result = {"execution_ref": parent_ref, "member_attempt_ids": attempts}
+            if operation == 'review':
+                result['failed_members'] = {member_id: {} for member_id in expected
+                    if not db.execute('SELECT 1 FROM operations WHERE idempotency_key=?', (member_id,)).fetchone()}
+                if failure:
+                    result['batch_error'] = failure.payload()
+                    self.w.audit(db, self.run.job_id, 'pipeline.review_batch_warning',
+                        {'request_id': parent.request_id, 'error': failure.payload(),
+                         'retry_request_ids': list(result['failed_members'])})
+                self.r.finish_operation(db, parent.request_id, {"attempt_id": execution.attempt_id}, result)
+                return result
             if not failure:
                 self.r.finish_operation(db, parent.request_id, {"attempt_id": execution.attempt_id}, result)
                 return result
@@ -208,9 +269,73 @@ class BatchProcessing:
         def apply(value, execution):
             return self._apply(operation, value, execution)
 
-        result = self.p._step(self.run, key, request_factory, schema, self.profile, self.preflight, apply,
-                              halted=self.halted)
+        try:
+            result = self.p._step(self.run, key, request_factory, schema, self.profile, self.preflight, apply,
+                                  halted=self.halted)
+        except KanavaError as exc:
+            if operation != 'review' or exc.code not in REVIEW_FORMAT_ERRORS:
+                raise
+            # A broken batch envelope must not prevent independent passage reviews.
+            with self.r.transaction() as db:
+                self.p.guard(self.run.job_id)(db)
+                step, _ = self.r.entity(db, self.p._step_id(self.run, key), RunStep, 'run_step')
+                parent = self.r.load(db, step.request_id, ModelRequest, 'model_request')
+                context = self.r.document(db, parent.context_ref)
+                result = {'failed_members': {item['request_id']: {} for item in context['items']},
+                          'batch_error': exc.payload()}
+                self.w.audit(db, self.run.job_id, 'pipeline.review_batch_warning',
+                    {'request_id': parent.request_id, 'error': exc.payload(),
+                     'retry_request_ids': list(result['failed_members'])})
+            self.p._step_finish(step, result)
         unfinished = (result.get("failed_members", {}) | result.get("deferred_members", {})).keys()
+        if operation == 'review':
+            with self.r.connection() as db:
+                step, _ = self.r.entity(db, self.p._step_id(self.run, key), RunStep, 'run_step')
+                parent = self.r.load(db, step.request_id, ModelRequest, 'model_request')
+                jobs = {item['request_id']: item['queued_job_id']
+                        for item in self.r.document(db, parent.context_ref)['items'] if item.get('queued_job_id')}
+
+            def available(db, member_id):
+                if member_id not in jobs:
+                    return True
+                job = db.execute('SELECT state FROM jobs WHERE id=?', (jobs[member_id],)).fetchone()
+                return bool(job and job[0] == 'queued')
+
+            failure = None
+            for member_id in unfinished:
+                with self.r.connection() as db:
+                    if not available(db, member_id):
+                        continue
+                    if db.execute('SELECT 1 FROM operations WHERE idempotency_key=?', (member_id,)).fetchone():
+                        continue
+                    member = self.r.load(db, member_id, ModelRequest, 'model_request')
+                    pair = PairRevision.model_validate(self.r.document(db, member.context_ref)['pair'])
+
+                def apply_member(value, execution, pair=pair, member_id=member_id):
+                    def guard(db):
+                        self.p.guard(self.run.job_id)(db)
+                        if not available(db, member_id):
+                            fail('EXECUTION_CANCELLED', 'The companion review was paused or cancelled.', 409)
+                    return self.s.editor.review(pair.pair_revision_id, value, 'ai',
+                        self.p._execution_ref(execution), operation_id=execution.request_id,
+                        guard=guard, proposals=self.p.review_proposals(pair, value, execution))
+
+                try:
+                    self.p._step(self.run, f'review:member:{member_id}', lambda member=member: member,
+                        ReviewResponse, self.profile, self.preflight, apply_member, halted=self.halted,
+                        initial_repair={'error': result.get('batch_error'), 'candidate': None,
+                            'instruction': 'The batch could not supply a valid unique review for this request. '
+                                           'Return only this passage review using its exact retained context and response schema.'})
+                except KanavaError as exc:
+                    with self.r.connection() as db:
+                        if exc.code == 'EXECUTION_CANCELLED' and not available(db, member_id):
+                            continue
+                    if exc.code not in REVIEW_FORMAT_ERRORS:
+                        raise
+                    failure = failure or exc
+            if failure:
+                raise failure
+            return
         if unfinished:
             # Older versions could finish the parent step with only some members recorded.
             # Replay its entire input under a new parent while keeping the original members.
@@ -260,7 +385,7 @@ class BatchProcessing:
         if missing:
             version = digest(json_bytes({"pairs": [p.pair_revision_id for p, _ in candidates], "policy": policy_ref,
                                          "notes": [notes for _, notes in candidates]}))
-            schema = BatchResponse[ReviewItem]
+            schema = ReviewBatchResponse
 
             def request():
                 members = [self.p._review_request(self.run, pair, policy_ref=policy_ref, editorial_notes=notes)
@@ -289,8 +414,9 @@ class BatchProcessing:
                     JOIN revisions v ON v.id=json_extract(j.payload,'$.pair_revision_id')
                     WHERE j.project_id=? AND j.kind='review' AND j.state='queued'
                       AND {REVIEW_JOB_AVAILABLE}
+                      AND coalesce(json_extract(j.payload,'$.review_retry_at'),0)<=?
                       AND v.edition_id=? AND v.text_version_id=?
-                    ORDER BY j.created_at,j.id""", (pair.project_id, pair.translation_edition_id, pair.text_version_id))
+                    ORDER BY j.created_at,j.id""", (pair.project_id, time.time(), pair.translation_edition_id, pair.text_version_id))
                 for row in rows:
                     if row["segment_id"] in seen:
                         continue
@@ -311,7 +437,7 @@ class BatchProcessing:
         if not resumed and not members:
             return False
 
-        schema = BatchResponse[ReviewItem]
+        schema = ReviewBatchResponse
 
         def request():
             anchor = self.p._review_request(self.run, pair, draft_sequence, policy_ref, notes)

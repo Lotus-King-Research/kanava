@@ -15,6 +15,7 @@ from kanava.contracts import (
     ExecutionRecord,
     PipelineRun,
     ProjectCreate,
+    ProjectPipelineUpdate,
     ReviewResponse,
     SegmentationResponse,
     TokenizationResponse,
@@ -831,8 +832,8 @@ def test_translation_batch_repair_receives_retained_candidate_and_validation_err
 
 
 @pytest.mark.parametrize('interrupt', [False, True])
-@pytest.mark.parametrize('failure', ['missing', 'duplicate', 'unexpected'])
-def test_review_batch_retry_names_bad_members_and_retains_exact_bindings(tmp_path, interrupt, failure):
+@pytest.mark.parametrize('failure', ['missing', 'duplicate', 'unexpected', 'malformed', 'invalid_anchor'])
+def test_review_batch_retries_only_bad_members_with_retained_bindings(tmp_path, interrupt, failure):
     services = Services(tmp_path)
     project = services.projects.create(ProjectCreate(title='Review batch repair',
         text='\n\n'.join(['བོད་ ཡིག།'] * 4), processing={'mode': 'batch', 'batch_size': 2}), 'review-batch')
@@ -847,9 +848,13 @@ def test_review_batch_retry_names_bad_members_and_retains_exact_bindings(tmp_pat
             if failure == 'missing':
                 result.items.pop()
             elif failure == 'duplicate':
-                result.items.append(result.items[0].model_copy(deep=True))
+                result.items.append(result.items[0].copy())
+            elif failure == 'unexpected':
+                result.items[0]['request_id'] = 'unrequested-item'
+            elif failure == 'malformed':
+                result.items[0]['findings'] = None
             else:
-                result.items[0].request_id = 'unrequested-item'
+                result.items[0]['findings'][0]['source_token_ids'] = [999]
             original = result.model_dump()
             if interrupt:
                 worker.stopping.set()
@@ -863,17 +868,86 @@ def test_review_batch_retry_names_bad_members_and_retains_exact_bindings(tmp_pat
         assert worker.run_next()
     assert worker.detail(project['job_id'])['job']['state'] == 'completed'
     reviews = [p for op, p in fixture.calls if op == 'review']
-    retry = next(p for p in reviews if 'previous_attempt_diagnostics' in p)
+    retry = next(p for p in reviews if 'items' not in p['context'])
+    binding = reviews[0]['context']['items'][1 if failure == 'missing' else 0]
+    assert retry['request']['request_id'] == binding['request_id']
     repair = retry['previous_attempt_diagnostics']
-    assert repair['error']['code'] == 'RESPONSE_ENVELOPE_INVALID'
-    code = {'missing': 'BATCH_ITEM_MISSING', 'duplicate': 'BATCH_ITEM_DUPLICATED',
-            'unexpected': 'BATCH_ITEM_UNEXPECTED'}[failure]
-    assert any(d['code'] == code for d in repair['error']['diagnostics'])
-    assert any('Passage' in d['message'] for d in repair['error']['diagnostics'])
-    assert repair['candidate'] == original
-    assert (retry['request'], retry['context']) == (reviews[0]['request'], reviews[0]['context'])
+    expected_code = 'ALIGNMENT_REFERENCE_INVALID' if failure == 'invalid_anchor' else 'RESPONSE_ENVELOPE_INVALID'
+    assert repair['error']['code'] == expected_code
+    assert len(reviews) == 3  # Two original batches and one individual recovery; no valid review is repeated.
     eid = project['editions'][0]['translation_edition_id']
     assert all(len(services.editor.state(eid, i)['reviews']) == 1 for i in range(1, 5))
+    with services.workspace.repo.connection() as db:
+        request = services.workspace.repo.load(db, binding['request_id'], kind='model_request')
+        assert request == retry['request']
+        warning = db.execute("SELECT artifact_ref FROM events WHERE kind='pipeline.review_batch_warning'").fetchone()
+        assert warning
+        data = services.workspace.repo.document(db, warning[0])
+        assert data['retry_request_ids'] == [binding['request_id']]
+
+
+@pytest.mark.parametrize('job_kind', ['pipeline', 'review'])
+def test_review_format_exhaustion_requeues_automatically_without_repeating_valid_work(tmp_path, monkeypatch, job_kind):
+    services = Services(tmp_path)
+    project = services.projects.create(ProjectCreate(title='Automatic format recovery',
+        text='\n\n'.join(['བོད་ ཡིག།'] * 4), processing={'mode': 'batch', 'batch_size': 4 if job_kind == 'review' else 2},
+        auto_review=job_kind != 'review'), 'format-retry')
+    fixture = FixtureCli(services)
+    fixture.review_outcome = 'pass'
+    worker = Pipeline(services, fixture)
+    if job_kind == 'review':
+        # Use the normal post-commit review queue, including companion jobs.
+        assert worker.run_next()
+        services.management.update_pipeline(project['project']['project_id'], ProjectPipelineUpdate(
+            operation_id='enable-reviews', stage='auto_review', enabled=True))
+        with services.workspace.repo.transaction() as db:
+            job_id = db.execute("SELECT id FROM jobs WHERE kind='review' ORDER BY created_at,id LIMIT 1").fetchone()[0]
+    else:
+        job_id = project['job_id']
+    clock = 1000.0
+    monkeypatch.setattr('kanava.pipeline.time.time', lambda: clock)
+    fixture.fail_code = 'SCHEMA_INVALID'
+    fixture.fail_request = lambda operation, prompt: operation == 'review' and (
+        'items' in prompt['context'] or prompt['context']['pair']['segment_id'] == 1)
+    assert worker.run_next()
+    detail = worker.detail(job_id)
+    assert detail['job']['state'] == 'queued' and detail['run']['current_stage'] == 'review_retry_wait'
+    assert detail['run']['error'] is None
+    eid = project['editions'][0]['translation_edition_id']
+    assert not services.editor.state(eid, 1)['reviews']
+    assert services.editor.state(eid, 2)['reviews']  # Its sibling finishes despite the format failure.
+    for _ in range(8):
+        if not worker.run_next():
+            break
+    else:
+        pytest.fail('Format recovery spun instead of yielding the worker.')
+    calls_before_wait = len(fixture.calls)
+    assert not worker.run_next()  # Neither this job nor its owned companions can spin during the delay.
+    assert len(fixture.calls) == calls_before_wait
+    other = services.projects.create(ProjectCreate(title='Other work continues', text='བོད་ ཡིག།', auto_review=False), 'other-work')
+    assert worker.run_next() and worker.detail(other['job_id'])['job']['state'] == 'completed'
+    calls_before_wait = len(fixture.calls)
+    worker.control(job_id, 'pause', expected_state='queued')
+    clock += 3600
+    assert not worker.run_next()  # A due retry never overrides an explicit pause.
+    worker.control(job_id, 'resume', expected_state='paused')
+    worker = Pipeline(services, fixture)
+    worker.recover_jobs()
+    fixture.fail_request = lambda *_: False
+    assert worker.run_next()
+    assert worker.detail(job_id)['job']['state'] == 'completed'
+    new_reviews = [prompt for op, prompt in fixture.calls[calls_before_wait:] if op == 'review']
+    assert len(new_reviews) == 1 and new_reviews[0]['context']['pair']['segment_id'] == 1
+    assert all(len(services.editor.state(eid, sid)['reviews']) == 1 for sid in range(1, 5))
+
+
+def test_review_batch_wire_schema_stays_strict_while_invalid_members_are_retained():
+    from kanava.batch_processing import BatchResponse, ReviewBatchResponse, ReviewItem
+    from kanava.integrity import json_bytes
+
+    assert ReviewBatchResponse.model_json_schema() == BatchResponse[ReviewItem].model_json_schema()
+    raw = {'items': [{'request_id': 'bad-member', 'outcome': None, 'findings': None}]}
+    assert json.loads(json_bytes(ReviewBatchResponse.model_validate(raw))) == raw
 
 
 def test_sign_in_during_saved_review_requeues_failed_translation(tmp_path, monkeypatch):

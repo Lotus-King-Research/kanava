@@ -15,7 +15,7 @@ from tempfile import NamedTemporaryFile
 import httpx
 from pydantic import Field, ValidationError, model_validator
 
-from .batch_processing import BatchResponse
+from .batch_processing import BatchResponse, ReviewBatchResponse
 from .cli import Result
 from .contracts import ExecutionRecord, GeminiReviewProfile, Positive, ReviewFinding, ReviewResponse
 from .errors import KanavaError, fail
@@ -77,6 +77,22 @@ def wire_prompt(prompt):
 
 
 def review_value(report, wire_model, output_model, request_ids):
+    if request_ids and output_model is ReviewBatchResponse:
+        raw = json.loads(report)
+        if isinstance(raw, dict) and isinstance(raw.get('items'), list):
+            items = []
+            for item in raw['items']:
+                if not isinstance(item, dict):
+                    items.append(item)
+                    continue
+                try:
+                    item = GeminiItem.model_validate(item).model_dump()
+                except ValidationError:
+                    pass  # Preserve the invalid member for native per-passage diagnostics.
+                item_id = item.get('item_id')
+                member_id = request_ids.get(item_id) if type(item_id) is int else None
+                items.append({**{k: v for k, v in item.items() if k != 'item_id'}, 'request_id': member_id})
+            return output_model.model_validate({**raw, 'items': items})
     value = wire_model.model_validate_json(report)
     if not request_ids:
         return output_model.model_validate(value.model_dump())
