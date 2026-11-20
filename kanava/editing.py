@@ -440,13 +440,18 @@ class Editor:
             marks = [Mark.model_validate(m) for m in (current["marks"] if current else self._retained_marks(db, head))]
             adjusted = []
             if marks and full and final_edit:
-                # Whole-passage suggestions retain marks on text that survives the recast.
-                blocks = SequenceMatcher(None, text, new_text, autojunk=False).get_matching_blocks()
-                for mark in marks:
-                    match = next((b for b in blocks if b.a <= mark.start < mark.end <= b.a + b.size), None)
-                    if match:
-                        shift = match.b - match.a
-                        adjusted.append(mark.model_copy(update={"start": mark.start + shift, "end": mark.end + shift}))
+                language = self.w.edition(db, edition_id).target_language
+                profile = self.w.character(db)
+                before, after = target_tokens(text, language, profile), target_tokens(new_text, language, profile)
+                # Match whole words so a shared letter cannot inherit a changed word's formatting.
+                blocks = SequenceMatcher(None, [t.text for t in before], [t.text for t in after], autojunk=False)
+                for old, new, size in blocks.get_matching_blocks()[:-1]:
+                    start, end = before[old].start, before[old + size - 1].end
+                    shift = after[new].start - start
+                    for mark in marks:
+                        left, right = max(mark.start, start), min(mark.end, end)
+                        if left < right:
+                            adjusted.append(mark.model_copy(update={"start": left + shift, "end": right + shift}))
             else:
                 for mark in marks:
                     if any(p.start < mark.end and p.end > mark.start or p.start == p.end and mark.start < p.start < mark.end for p in proposals):

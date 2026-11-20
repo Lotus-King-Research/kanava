@@ -57,6 +57,10 @@ class FinalEditResponse(Model):
     queries: list[FinalEditQuery]
 
 
+class _UpstreamPending(Exception):
+    pass
+
+
 def _term_counts(forms, text):
     matches = {(match.span(), match.group()) for form in forms for match in regex.finditer(
         r"(?<![\p{L}\p{M}\p{N}])" + regex.escape(form) + r"(?![\p{L}\p{M}\p{N}])",
@@ -253,6 +257,8 @@ class FinalEdits:
 
     def _current(self, db, run, payload):
         self.p.guard(run.job_id)(db)
+        if self._upstream_pending(db, run.project_id, run.source_edition_id, run.text_version_id):
+            raise _UpstreamPending()
         project, _ = self.r.entity(db, run.project_id, Project, 'project')
         edition = self.w.edition(db, run.edition_ids[0])
         context = self._edition_inputs(db, project, edition)
@@ -262,21 +268,25 @@ class FinalEdits:
 
     def process(self, run, profile, preflight, payload):
         key = 'final_edit:edition'
-        with self.r.transaction() as db:
-            context = self.r.document(db, payload['input_ref'])
-            # A resumed step may already have committed notes and proposals before saving its status.
-            accepted = db.execute("""SELECT 1 FROM entities step JOIN operations receipt
-                ON receipt.idempotency_key=json_extract(step.data,'$.request_id') WHERE step.id=?""",
-                (self.p._step_id(run, key),)).fetchone()
-            if not accepted:
-                self._current(db, run, payload)
-        total = len(context['passages'])
-        run = self.p._update(run, current_stage='final_edit', total_segments=total)
-
-        result = self.p._step(run, key,
-            lambda: self.p._request(run, 'final_edit', None, INSTRUCTIONS, context, FinalEditResponse),
-            FinalEditResponse, profile, preflight,
-            lambda value, execution: self._accept(run, payload, value, execution))
+        try:
+            with self.r.transaction() as db:
+                context = self.r.document(db, payload['input_ref'])
+                # A resumed step may already have committed notes and proposals before saving its status.
+                accepted = db.execute("""SELECT 1 FROM entities step JOIN operations receipt
+                    ON receipt.idempotency_key=json_extract(step.data,'$.request_id') WHERE step.id=?""",
+                    (self.p._step_id(run, key),)).fetchone()
+                if not accepted:
+                    self._current(db, run, payload)
+            total = len(context['passages'])
+            run = self.p._update(run, current_stage='final_edit', total_segments=total)
+            result = self.p._step(run, key,
+                lambda: self.p._request(run, 'final_edit', None, INSTRUCTIONS, context, FinalEditResponse),
+                FinalEditResponse, profile, preflight,
+                lambda value, execution: self._accept(run, payload, value, execution))
+        except _UpstreamPending:
+            # A correction resumed after this job was claimed. Recheck the same input after it settles.
+            self.p._update(run, state='queued')
+            return
         self.p._update(run, state='completed', current_stage=result['stage'], completed_segments=total)
 
     def _accept(self, run, payload, response, execution):

@@ -89,7 +89,7 @@ Final edit is off by default. Enabling it arms one whole-edition edit for each E
 
 The editor works from the current saved English for every passage, including titles and marked text. Review findings, policy conflicts and open comments travel as evidence. A query becomes a Note, and the editor can improve the rest of the same passage while carrying the queried wording forward. Suggestions apply to their exact saved text through the native proposal operations. Formatting on surviving marked wording carries through. Processing history retains the exact input, model request and result. Switching off and back on arms a new final-edit pass.
 
-Comment changes still invalidate an in-flight edit or its unaccepted suggestions; the worker resumes with current evidence. Technical retry recovery remains separate from the project correction cap.
+If earlier processing resumes during a final edit, the worker waits for it to settle and rechecks the edition before publishing suggestions. Comment changes still invalidate an in-flight edit or its unaccepted suggestions; the worker resumes with current evidence. Technical retry recovery remains separate from the project correction cap.
 
 ## Establish a connection once
 
