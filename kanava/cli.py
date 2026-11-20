@@ -411,7 +411,7 @@ class Cli:
                             deadline += (min(extension, profile.timeout_seconds)
                                          - min(model_capacity_wait, profile.timeout_seconds))
                             model_capacity_wait = extension
-                            if checked_at > deadline:
+                            if time.monotonic() > deadline:
                                 if operation == "translation" and not recovery_seconds and transport_recovery_started(root / TRACE_DIRECTORY):
                                     # Preserve Codex's in-flight retry instead of paying for another fresh turn.
                                     recovery_seconds = min(profile.timeout_seconds, MAX_TRANSPORT_RECOVERY_SECONDS)
