@@ -306,8 +306,10 @@ class AntigravityReview:
         complete = json_bytes(prompt)
         previous = (prompt.get('previous_attempt_diagnostics') or {}).get('error') or {}
         with self.r.connection() as db:
-            retained_files = db.execute("SELECT 1 FROM events WHERE entity_id=? AND kind='execution.input_prepared' LIMIT 1",
-                                        (request_id,)).fetchone()
+            retained_files = db.execute("""SELECT 1 FROM events e JOIN artifacts a ON a.hash=e.artifact_ref
+                WHERE e.entity_id=? AND (e.kind='execution.input_prepared' OR
+                    (e.kind='execution.finished' AND json_extract(a.content,'$.error.code')='REVIEW_INPUT_TRUNCATED'))
+                LIMIT 1""", (request_id,)).fetchone()
         file_input = (len(complete) > antigravity_inputs.INLINE_LIMIT or bool(retained_files)
                       or previous.get('code') == 'REVIEW_INPUT_TRUNCATED')
         prompt_bytes = complete if file_input else json_bytes({

@@ -89,7 +89,11 @@ def file_cli(tmp_path, monkeypatch):
         log.parent.mkdir(parents=True,exist_ok=True)
         state['calls'] += 1
         state.setdefault('file_calls', []).append(bool(wire.get('available_files')))
-        if state.get('truncate_once') and state['calls']==1 and not wire.get('available_files'):
+        if state.get('initial_failure') and state['calls']==1:
+            marker.write_text(json.dumps(state))
+            print(json.dumps({'event':'result','result':{'status':'ERROR','error':'Temporary transport failure'}}))
+            raise SystemExit(1)
+        if state.get('truncate_once') and state['calls']==state.get('truncate_call',1) and not wire.get('available_files'):
             log.write_text(json.dumps({'type':'PLANNER_RESPONSE','status':'DONE',
                 'content':'Cannot review <truncated 12345 bytes>','thinking':'private'})+'\\n')
             marker.write_text(json.dumps(state))
@@ -168,8 +172,8 @@ def test_native_execution_verifies_all_file_parts_before_accepting_a_review(tmp_
         assert services.workspace.repo.document(db, row[0])['input_delivery']['bytes'] == len(json_bytes(prompt))
 
 
-@pytest.mark.parametrize('missing_second', [False, True])
-def test_inline_truncation_automatically_retries_with_complete_input_files(tmp_path, file_cli, missing_second):
+@pytest.mark.parametrize('missing_second,initial_failure', [(False,False),(True,False),(False,True)])
+def test_inline_truncation_automatically_retries_with_complete_input_files(tmp_path, file_cli, missing_second, initial_failure):
     from test_pipeline import FixtureCli
 
     from kanava.api import Services
@@ -178,6 +182,8 @@ def test_inline_truncation_automatically_retries_with_complete_input_files(tmp_p
     state = json.loads(file_cli.read_text())
     state['truncate_once'] = True
     state['missing_second'] = missing_second
+    state['initial_failure'] = initial_failure
+    state['truncate_call'] = 2 if initial_failure else 1
     file_cli.write_text(json.dumps(state))
     services = Services(tmp_path / 'library')
     worker = services.pipeline
@@ -193,11 +199,11 @@ def test_inline_truncation_automatically_retries_with_complete_input_files(tmp_p
     detail = worker.detail(project['job_id'])
     assert detail['job']['state'] == 'completed'
     review = next(x for x in detail['steps'] if x['operation'] == 'review')
-    attempts = 3 if missing_second else 2
+    attempts = 3 if missing_second or initial_failure else 2
     assert len(review['attempt_ids']) == attempts
     state = json.loads(file_cli.read_text())
     assert state['calls'] == attempts
-    assert state['file_calls'] == [False] + [True] * (attempts - 1)
+    assert state['file_calls'] == ([False,False,True] if initial_failure else [False] + [True] * (attempts - 1))
 
 
 def test_resumed_request_keeps_files_after_an_intermediate_missing_verdict(tmp_path, file_cli):
