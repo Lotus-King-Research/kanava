@@ -333,7 +333,9 @@ class PassageFixes:
             if result['kind'] == 'unchanged':
                 stage = 'fix_unchanged'
                 break
+            previous_text = pair.target_text
             pair = PairRevision.model_validate(result['revisions'][0])
+            unchanged_text = pair.target_text == previous_text
             sequence += bool(sequence)
             run = self.p._update(run, current_stage='fix_review')
             with self.r.connection() as db:
@@ -353,6 +355,14 @@ class PassageFixes:
             if review['outcome'] == 'pass':
                 stage = 'fix_passed'
                 break
+            if automatic and unchanged_text and review['outcome'] == 'uncertain':
+                with self.r.connection() as db:
+                    head = self.w.head(db, pair.translation_edition_id, pair.segment_id)
+                    # Replayed reviews of older revisions must not stop a resumed correction.
+                    if head and head['pair_revision_id'] == pair.pair_revision_id:
+                        self._check(db, run, pair, review, sequence, automatic=True)
+                        stage = 'fix_unchanged'
+                        break
             if not automatic and review['outcome'] == 'uncertain':
                 stage = 'fix_uncertain'
         self.p._update(run, state='completed', current_stage=stage, completed_segments=completed)
