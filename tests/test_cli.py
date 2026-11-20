@@ -1,6 +1,8 @@
 import json
 import os
 import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -138,6 +140,63 @@ def test_cli_cancellation_retains_attributed_attempt(work, cli_process):
     assert result.error['code'] == 'EXECUTION_CANCELLED'
 
 
+@pytest.mark.parametrize('provider_error,code', [
+    ('Selected model is at capacity. Please try a different model.', 'MODEL_AT_CAPACITY'),
+    ('stream disconnected before completion: private provider payload', 'INFERENCE_RETRYING'),
+])
+def test_provider_failure_is_visible_while_cli_still_retries(tmp_path, cli_process, monkeypatch, provider_error, code):
+    from fastapi.testclient import TestClient
+
+    from kanava.api import create_app
+
+    Path(cli_process['executable']).write_text(f'''#!/usr/bin/env python3
+import json,os,sys,time
+from pathlib import Path
+json.load(sys.stdin)
+trace=Path(os.environ['CODEX_ROLLOUT_TRACE_ROOT'])/'trace-test'
+trace.mkdir(parents=True)
+event={{'schema_version':1,'wall_time_unix_ms':123,'thread_id':'fixture-thread',
+        'payload':{{'type':'inference_failed','error':{provider_error!r},
+                    'request_payload':'private provider payload'}}}}
+(trace/'trace.jsonl').write_text(json.dumps(event)+'\\n')
+time.sleep(30)
+''')
+    app = create_app(tmp_path / 'library', enable_workers=False)
+    pipeline = app.state.services.pipeline
+    monkeypatch.setattr(pipeline.cli, 'preflight', lambda profile: cli_process)
+    with TestClient(app, base_url='http://127.0.0.1:8743', headers={'X-Kanava-Client': 'agent-cli'}) as client, ThreadPoolExecutor(max_workers=1) as pool:
+        response = client.post('/api/projects', headers={'X-Operation-Id': 'capacity-fixture'},
+            json={'text': 'བོད་ ཡིག།'})
+        assert response.status_code == 200, response.text
+        project = response.json()
+        jid = project['job_id']
+        future = pool.submit(pipeline.run_next)
+        try:
+            path = f'/api/jobs/{jid}/failures-page'
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline:
+                page = client.get(path).json()
+                if page['items']:
+                    break
+                threading.Event().wait(.05)
+            else:
+                pytest.fail('Provider failure did not become visible while the CLI was waiting.')
+            failure, = page['items']
+            assert failure['phase'] == 'inference' and failure['error']['code'] == code
+            assert failure['request_id'] and failure['attempt_id']
+            assert 'private provider payload' not in json.dumps(failure)
+            assert not future.done()
+            assert client.get(f'/api/jobs/{jid}/summary').json()['job']['state'] == 'running'
+            other = client.post('/api/projects', headers={'X-Operation-Id': 'other-capacity-fixture'},
+                json={'text': 'བོད་ ཡིག།'}).json()
+            assert client.get(f"/api/jobs/{other['job_id']}/failures-page").json()['items'] == []
+            threading.Event().wait(1.1)  # The same retained trace event must not be reported twice.
+            assert client.get(path, params={'after': page['next_after']}).json()['items'] == []
+        finally:
+            client.post(f'/api/jobs/{jid}/control', json={'action': 'cancel'})
+            future.result(timeout=10)
+
+
 def test_cli_timeout_distinguishes_slot_wait_from_provider_execution(work, cli_process):
     Path(cli_process["executable"]).write_text("""#!/usr/bin/env python3
 import json, os, sys, time
@@ -212,6 +271,21 @@ def test_cli_allows_one_bounded_transport_recovery(work, cli_process, delay, exp
     with cli.r.connection() as db:
         ref = db.execute("SELECT artifact_ref FROM events WHERE entity_id='req' AND kind='execution.finished'").fetchone()[0]
         assert cli.r.document(db, ref)['cli_diagnostics']['recovery_seconds'] == 1
+
+
+def test_capacity_retries_do_not_extend_the_transport_recovery_deadline(tmp_path):
+    from kanava.cli_diagnostics import trace_metadata, transport_recovery_started
+
+    trace = tmp_path / 'trace-capacity'
+    trace.mkdir()
+    events = [{'type': 'inference_started'},
+              {'type': 'inference_failed', 'error': 'Selected model is at capacity. Please try a different model.'},
+              {'type': 'inference_started'}]
+    (trace / 'trace.jsonl').write_text(''.join(json.dumps(
+        {'schema_version': 1, 'wall_time_unix_ms': index, 'payload': event}) + '\n'
+        for index, event in enumerate(events)))
+    assert trace_metadata(tmp_path)['inference_events'][1]['failure'] == 'model_capacity'
+    assert not transport_recovery_started(tmp_path)
 
 
 def test_oversized_context_fails_before_model_invocation():

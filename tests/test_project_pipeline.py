@@ -144,6 +144,43 @@ def test_model_queries_hold_the_edit_until_resolved(app):
     assert not pipeline.run_next()
 
 
+@pytest.mark.parametrize('review_state', ['pass', 'uncertain', 'missing', 'discouraged'])
+def test_literal_policy_warnings_require_current_passing_ai_evidence(app, review_state):
+    client, pipeline = app
+    pipeline.s.policies.save('plural-policy', PolicyInput(name='Policy with a singular term', scope='global',
+        entries=[GlossaryEntry(entry_id='text-term', headword='ཡིག', preferred='text',
+            discouraged=['texts'] if review_state == 'discouraged' else [])]), 'plural-policy-import')
+    pipeline.cli.edit = 'These Tibetan texts.'
+
+    def inflected(operation, value):
+        if operation == 'translation':
+            for output in value.outputs:
+                output.target_text = 'Tibetan texts.'
+                output.alignment[0].target_spans[0].end = len(output.target_text)
+        elif operation == 'review' and review_state == 'uncertain':
+            value = type(value).model_validate({**value.model_dump(), 'outcome': 'uncertain',
+                'findings': [{'code': 'terminology', 'note': 'This usage is unresolved.',
+                    'source_token_ids': [2], 'target_spans': [], 'suggestion': None}]})
+        return value
+
+    pipeline.cli.transform_result = inflected
+    project = create(client, final_edit=True, auto_review=review_state != 'missing')
+    pid, eid = project['project']['project_id'], project['editions'][0]['translation_edition_id']
+    run_all(pipeline)
+    jobs = final_jobs(client, pid)
+    assert bool(jobs) == (review_state == 'pass')
+    state = client.get(f'/api/editions/{eid}/segments/1').json()
+    assert state['terminology_findings'] and not state['ready']
+    if review_state == 'discouraged':
+        assert any(f['code'] == 'DISCOURAGED_RENDERING' for f in state['terminology_findings'])
+    if review_state == 'pass':
+        context = next(prompt['context'] for operation, prompt in pipeline.cli.calls if operation == 'final_edit')
+        passage = context['passages'][0]
+        assert passage['reviewed_policy_warnings'] == state['terminology_findings']
+        assert passage['review_event_id'] == state['reviews'][-1]['review_event_id']
+        assert passage['english'] == 'Tibetan texts.'
+
+
 def test_in_flight_edit_cannot_publish_after_a_new_comment(app):
     client, pipeline = app
     project = create(client, final_edit=True)

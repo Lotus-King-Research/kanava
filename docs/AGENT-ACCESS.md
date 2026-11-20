@@ -62,6 +62,11 @@ command can start a specific run. Auto-review schedules AI review of accepted te
 outstanding reviews when switched on. Auto-fix uses the project's saved round limit and reviews
 each correction before considering another round.
 
+`GET /api/jobs/{job_id}/failures-page` includes provider failures observed while Codex
+is still retrying. Entries with `phase: "inference"` report the provider wait without
+declaring the whole attempt finished. Model-capacity rejections use `MODEL_AT_CAPACITY`;
+they are separate from the account's usage allowance.
+
 After an investigation settles a translator question without changing its English,
 use `POST /api/editions/{edition_id}/segments/{segment_id}/translation-issues/resolve`
 with the `TranslationIssueResolution` schema. Supply the exact revision, draft sequence,
@@ -77,6 +82,10 @@ the edit. A successful run leaves before-and-after suggestions in Review & sugge
 the translator to decide. Marked text, titles and acknowledged source uncertainties stay
 verbatim. Processing history retains the model request, exact input and result. Switching off
 and back on arms a new pass.
+
+Literal terminology-match alerts remain visible in the final-edit packet. Only a current,
+verified passing AI review can settle these alerts for final edit. Policy conflicts,
+discouraged renderings and unresolved review findings continue to hold the edit.
 
 ## Establish a connection once
 

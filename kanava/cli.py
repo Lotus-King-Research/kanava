@@ -288,6 +288,22 @@ class Cli:
             signal_owned(signal.SIGKILL)
             process.wait(timeout=3)
 
+    def _observe_inference_failures(self, request_id, operation, attempt_id, trace_dir, observed):
+        failures = [event for event in trace_metadata(trace_dir).get('inference_events', [])
+                    if event['kind'] == 'inference_failed' and event['at_unix_ms'] not in observed]
+        if not failures:
+            return
+        with self.r.transaction() as db:
+            for event in failures:
+                capacity = event.get('failure') == 'model_capacity'
+                self.w.audit(db, request_id, 'execution.inference_failed', {
+                    'request_id': request_id, 'operation': operation, 'attempt_id': attempt_id,
+                    'phase': 'inference', 'inference': event,
+                    'error': {'code': 'MODEL_AT_CAPACITY' if capacity else 'INFERENCE_RETRYING',
+                              'message': ('The selected model is at capacity. Codex is retrying.' if capacity else
+                                          'Codex reported a provider failure and is retrying.'), 'diagnostics': []}})
+        observed.update(event['at_unix_ms'] for event in failures)
+
     def execute(self, request_id: str, operation: str, prompt: dict, output_model: type[BaseModel],
                 profile: ExecutionProfile | GeminiReviewProfile, cancel: threading.Event | None = None,
                 preflight: dict | None = None) -> Result:
@@ -362,8 +378,13 @@ class Cli:
                     process_started = True
                     process_since = time.monotonic()
                     deadline = process_since + profile.timeout_seconds
+                    next_trace_check, observed_failures = 0, set()
                     try:
                         while process.poll() is None:
+                            if time.monotonic() >= next_trace_check:
+                                self._observe_inference_failures(request_id, operation, attempt_id,
+                                                                 root / TRACE_DIRECTORY, observed_failures)
+                                next_trace_check = time.monotonic() + 1
                             if cancel and cancel.is_set():
                                 status = "cancelled"
                                 break
