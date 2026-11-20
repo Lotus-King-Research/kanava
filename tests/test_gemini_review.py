@@ -13,7 +13,7 @@ from test_manual_review import checkpoint, review_jobs
 from test_research_memory import library as library
 
 from kanava.api import create_app
-from kanava.batch_processing import BatchResponse, ReviewItem
+from kanava.batch_processing import BatchResponse, ReviewBatchResponse, ReviewItem
 from kanava.completion_contracts import ProjectManage
 from kanava.contracts import (
     GeminiReviewProfile,
@@ -265,6 +265,17 @@ def test_review_wire_restores_compact_fields_and_rejects_wrong_coverage():
     for bad in ([items[0]], [items[0], items[0]], [items[0], {**items[1], "item_id": 3}]):
         with pytest.raises(KanavaError, match="each requested batch item exactly once"):
             review_value(json.dumps({"items": bad}), wire_model, output_model, request_ids)
+
+
+@pytest.mark.parametrize('bad', [None, {'item_id': 2, 'outcome': None, 'findings': None},
+    {'item_id': ['unbound'], 'outcome': 'pass'}, {'item_id': 4, 'outcome': 'pass'}])
+def test_review_wire_preserves_valid_sibling_and_invalid_member_for_native_recovery(bad):
+    raw = {'items': [{'item_id': 1, 'outcome': 'pass'}, bad]}
+    value = review_value(json.dumps(raw), BatchResponse[GeminiItem], ReviewBatchResponse, {1: 'first', 2: 'second'})
+    assert value.items[0] == {'request_id': 'first', 'outcome': 'pass', 'findings': []}
+    assert len(value.items) == 2
+    if isinstance(bad, dict) and bad['item_id'] == 2:
+        assert value.items[1] == {'request_id': 'second', 'outcome': None, 'findings': None}
 
 
 def test_gemini_continues_stateless_stream_and_counts_each_hop_once(monkeypatch, library):

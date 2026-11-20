@@ -12,6 +12,7 @@ const states: Record<string, string> = {running: 'Running', queued: 'Waiting', p
 const stages: Record<string, string> = {
   preflight: 'starting', segmentation: 'dividing into passages', tokenization: 'preparing words', translation: 'translating', phonetics: 'adding phonetics',
   policy_checks: 'checking terms', ai_review: 'reviewing', awaiting_human_review: 'ready for review', ai_review_retained: 'review kept',
+  review_retry_wait: 'waiting to retry review automatically',
   stage_failures: 'some passages failed', alignment: 'aligning', alignment_proposed: 'alignment suggested', alignment_superseded: 'alignment replaced',
   fix_translation: 'applying correction', fix_review: 'reviewing correction', fix_passed: 'passed AI review',
   fix_limit: 'round limit reached', fix_changes_requested: 'changes still requested', fix_uncertain: 'review uncertain',

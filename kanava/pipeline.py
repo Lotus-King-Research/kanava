@@ -10,7 +10,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
 
-from .batch_processing import REVIEW_JOB_AVAILABLE, BatchProcessing, processing_groups
+from .batch_processing import REVIEW_FORMAT_ERRORS, REVIEW_JOB_AVAILABLE, BatchProcessing, processing_groups
 from .cli import (
     CODEX_SESSION_EXPIRED,
     CODEX_SESSION_REJECTED,
@@ -321,6 +321,22 @@ class Pipeline:
                 db.execute("UPDATE jobs SET payload=json_set(payload,'$.review_retry_at',?) WHERE id=?", (retry_at, run.job_id))
                 self.w.audit(db, run.job_id, 'pipeline.review_quota_wait', {'retry_at': retry_at})
 
+    def _review_format_wait(self, run, error):
+        with self.r.transaction() as db:
+            self.guard(run.job_id)(db)
+            payload = json.loads(db.execute('SELECT payload FROM jobs WHERE id=?', (run.job_id,)).fetchone()[0])
+            count = payload.get('review_format_retries', 0) + 1
+            retry_at = time.time() + min(60 * 2 ** min(count - 1, 5), 1800)
+            db.execute("UPDATE jobs SET payload=json_set(payload,'$.review_retry_at',?,'$.review_format_retries',?) WHERE id=?",
+                       (retry_at, count, run.job_id))
+            self.w.audit(db, run.job_id, 'pipeline.review_format_warning',
+                         {'error': error, 'retry_at': retry_at, 'automatic': True})
+
+    def _review_format_pending(self, run):
+        with self.r.connection() as db:
+            return bool(db.execute("SELECT 1 FROM jobs WHERE id=? AND json_extract(payload,'$.review_format_retries')>0 "
+                                   "AND json_extract(payload,'$.review_retry_at') IS NOT NULL", (run.job_id,)).fetchone())
+
     def control(self, job_id: str, action: str, expected_state: str | None = None):
         if action not in {'pause', 'cancel', 'resume', 'retry'}:
             fail('SCHEMA_INVALID', 'Unknown processing action.')
@@ -425,19 +441,23 @@ class Pipeline:
         next_job = f"""SELECT j.* FROM jobs j WHERE j.state='queued'
             AND j.kind IN ('pipeline','research','alignment','review','annotation','passage_fix','final_edit')
             AND (j.kind!='alignment' OR json_extract(j.payload,'$.available_at')<=?)
+            AND coalesce(json_extract(j.payload,'$.review_retry_at'),0)<=?
             AND (j.kind!='review' OR {REVIEW_JOB_AVAILABLE})
             AND (? IS NULL OR (j.kind='passage_fix') = ?)
             ORDER BY CASE j.kind WHEN 'annotation' THEN 0 WHEN 'research' THEN 0 WHEN 'alignment' THEN 1
                                  WHEN 'review' THEN 2 WHEN 'passage_fix' THEN 2
                                  WHEN 'final_edit' THEN 4 ELSE 3 END,j.created_at,j.id LIMIT 1"""
         with self.r.transaction() as db:
-            row = db.execute(next_job, (now(), repairs, repairs)).fetchone()
+            row = db.execute(next_job, (now(), time.time(), repairs, repairs)).fetchone()
             if row is None and repairs is not True:
                 self.final_edits.enqueue_ready(db)
-                row = db.execute(next_job, (now(), repairs, repairs)).fetchone()
+                row = db.execute(next_job, (now(), time.time(), repairs, repairs)).fetchone()
             if not row:
                 return False
             payload = json.loads(row['payload'])
+            if payload.get('review_format_retries') and payload.pop('review_retry_at', None) is not None:
+                db.execute('UPDATE jobs SET payload=? WHERE id=?', (json_bytes(payload).decode(), row['id']))
+                self.w.audit(db, row['id'], 'pipeline.retry_budget_reset', {'reason': 'Automatic review format retry.'})
             source, _ = self.r.entity(db, payload['source_edition_id'], SourceEdition, 'source_edition')
             if db.execute('SELECT 1 FROM entities WHERE id=?', (row['run_id'],)).fetchone():
                 run, version = self.r.entity(db, row['run_id'], PipelineRun, 'pipeline_run')
@@ -492,6 +512,8 @@ class Pipeline:
                     self._update(run, state='completed', current_stage='fix_stopped', error=diagnostic)
                 elif row['kind'] == 'final_edit' and exc.code == 'FINAL_EDIT_SUPERSEDED':
                     self._update(run, state='cancelled', current_stage='final_edit_superseded', error=diagnostic)
+                elif exc.code in REVIEW_FORMAT_ERRORS and self._review_format_pending(run):
+                    self._update(run, state='queued', current_stage='review_retry_wait', error=None)
                 else:
                     self._update(run, state='blocked' if exc.code in BLOCKING else 'failed', error=diagnostic)
             except Interrupted:
@@ -675,20 +697,21 @@ class Pipeline:
         return self.s.editor.record_review(db, review).model_dump()
 
     def process_review(self, run, profile, preflight, payload):
+        batch = BatchProcessing(self, run, profile, preflight)
         with self.r.transaction() as db:
             self.guard(run.job_id)(db)
             pair = self.r.load(db, payload['pair_revision_id'], PairRevision, 'pair_revision')
             editorial_notes = self.s.annotations.review_notes(db, pair)
             policy_ref = payload.get('policy_snapshot_ref') or pair.policy_snapshot_ref
             existing = self._retain_review(db, pair, policy_ref, editorial_notes)
-        if existing:
+            pending = batch.pending_reviews(db)
+        if existing and not pending:
             with self.r.transaction() as db:
                 self.w.audit(db, run.job_id, 'review.retained', {'review_event_id': existing['review_event_id']})
             self._update(run, state='completed', current_stage='ai_review_retained', current_segment=pair.segment_id, total_segments=1, completed_segments=1)
             return
         run = self._update(run, current_stage='ai_review', current_segment=pair.segment_id, total_segments=1)
         key = self._review_key(run, pair, policy_ref, editorial_notes)
-        batch = BatchProcessing(self, run, profile, preflight)
         if not batch.review_queued(pair, policy_ref, editorial_notes, payload['draft_sequence'], key, REVIEW_PROMPT):
             self._step(run, key, lambda: self._review_request(run, pair, payload['draft_sequence'], policy_ref, editorial_notes),
                 ReviewResponse, profile, preflight, lambda value, execution: self.s.editor.review(pair.pair_revision_id, value,
@@ -734,7 +757,7 @@ class Pipeline:
         # A managed switch applies to unfinished reviews without rewriting their request or sending them to the API.
         return profile.model_copy(update={'transport': 'antigravity'}) if uses_antigravity(self.r) else profile
 
-    def _step(self, run, key, request_factory, model, profile, preflight, apply, *, halted=None):
+    def _step(self, run, key, request_factory, model, profile, preflight, apply, *, halted=None, initial_repair=None):
         step_id = self._step_id(run, key)
         with self.r.connection() as db:
             exists = db.execute('SELECT 1 FROM entities WHERE id=?', (step_id,)).fetchone()
@@ -770,7 +793,7 @@ class Pipeline:
         # contract. Resume its exact request, without changing its schema or input.
         if step.operation == 'segmentation' and request['response_schema_ref'] == digest(json_bytes(SegmentationResponse.model_json_schema())):
             model = SegmentationResponse
-        repair = None
+        repair = initial_repair
         is_batch = 'items' in context and 'shared' in context
         defer_retry = is_batch and step.operation == 'translation'
         if is_batch and step.operation == 'review':
@@ -853,6 +876,8 @@ class Pipeline:
                 with self.r.transaction() as db:
                     self.guard(run.job_id, halted=halted)(db)
                     queue_exhaustion(self.r, db, run, error['code'])
+            if step.operation == 'review' and not is_batch and error['code'] in REVIEW_FORMAT_ERRORS:
+                self._review_format_wait(run, error)
             fail(error['code'], error['message'])
         if callable(preflight):
             preflight = preflight()
@@ -911,6 +936,9 @@ class Pipeline:
                                      {'request_id': step.request_id, 'step_key': key, 'error': exc.payload()})
                     if defer_retry and execution is not None and exc.code in RETRYABLE and retry == profile.retry_limit:
                         queue_exhaustion(self.r, db, run, exc.code)
+                if (step.operation == 'review' and not is_batch and exc.code in REVIEW_FORMAT_ERRORS
+                        and retry >= profile.retry_limit):
+                    self._review_format_wait(run, exc.payload())
                 if exc.code not in RETRYABLE or retry >= profile.retry_limit:
                     raise
                 if defer_retry and execution is not None:
@@ -1082,6 +1110,7 @@ class Pipeline:
         pending_reviews = deque()
 
         interactive_sql = f"""SELECT 1 FROM jobs j WHERE j.state='queued' AND
+            coalesce(json_extract(j.payload,'$.review_retry_at'),0)<=? AND
             (j.kind IN ('research','annotation') OR j.kind='review' AND {REVIEW_JOB_AVAILABLE}
              OR j.kind='alignment' AND json_extract(j.payload,'$.available_at')<=?) LIMIT 1"""
 
@@ -1092,7 +1121,7 @@ class Pipeline:
                 if cancel.is_set():
                     raise Interrupted()
                 with self.r.connection() as db:
-                    yielding = yielding or bool(db.execute(interactive_sql, (now(),)).fetchone())
+                    yielding = yielding or bool(db.execute(interactive_sql, (time.time(), now())).fetchone())
                     review_enabled = self._review_enabled(db, run.project_id)
                 if not review_enabled and pending_reviews:
                     completed += sum(map(len, pending_reviews))
@@ -1163,6 +1192,9 @@ class Pipeline:
         else:
             with self.r.connection() as db:
                 reviewed = self._review_enabled(db, run.project_id)
+            if failed and group_error and group_error.code in REVIEW_FORMAT_ERRORS and self._review_format_pending(run):
+                self._update(run, state='queued', current_stage='review_retry_wait', error=None)
+                return
             self._update(run, state='completed' if failed == 0 else 'failed',
                          current_stage=('awaiting_human_review' if reviewed else 'translation_complete') if failed == 0 else 'stage_failures',
                          error=None if failed == 0 else group_error or Diagnostic(code='STAGE_FAILURES', path='segments',

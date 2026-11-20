@@ -26,7 +26,7 @@ def review_jobs(s):
         return [dict(row) for row in db.execute("SELECT * FROM jobs WHERE kind='review' ORDER BY rowid")]
 
 
-@pytest.mark.parametrize('second_action', ['complete', 'pause', 'invalid'])
+@pytest.mark.parametrize('second_action', ['complete', 'pause', 'invalid', 'pause_retry'])
 def test_queued_compatible_reviews_share_source_without_changing_job_controls(library, second_action):
     s, project, eid, _ = library
     s.management.update_project(project['project']['project_id'], ProjectManage(operation_id=identity(), expected_version=1,
@@ -43,41 +43,38 @@ def test_queued_compatible_reviews_share_source_without_changing_job_controls(li
     worker = Pipeline(s, fixture)
     if second_action == 'pause':
         fixture.during_call = lambda _: worker.control(second_job, 'pause')
-    if second_action == 'invalid':
+    if second_action == 'pause_retry':
+        fixture.during_call = lambda _: worker.control(second_job, 'pause') if len(fixture.calls) == 2 else None
+    if second_action in {'invalid', 'pause_retry'}:
         def break_companion(operation, value):
             if hasattr(value, 'items'):
-                value.items[1].findings[0].source_token_ids = [999]
+                value.items[1]['findings'][0]['source_token_ids'] = [999]
             return value
 
         fixture.transform_result = break_companion
     assert worker.run_next()
-    assert worker.detail(first_job)['job']['state'] == ('failed' if second_action == 'invalid' else 'completed')
-    assert len(fixture.calls) == (3 if second_action == 'invalid' else 1)
+    assert worker.detail(first_job)['job']['state'] == 'completed'
+    assert len(fixture.calls) == (2 if second_action in {'invalid', 'pause_retry'} else 1)
     context = fixture.calls[0][1]['context']
     assert {'whole_source', 'policy'} <= context['shared'].keys()
     assert [item['context']['pair'] for item in context['items']] == [first['revision'], second['revision']]
     assert [({**context['shared'], **item['context']})['target_base']['draft_sequence'] for item in context['items']] == [
                 first['draft']['sequence'], second['draft']['sequence']]
-    assert len(s.editor.state(eid, 1)['reviews']) == (0 if second_action == 'invalid' else 1)
-    if second_action == 'pause':
+    assert len(s.editor.state(eid, 1)['reviews']) == 1
+    if second_action in {'pause', 'pause_retry'}:
         assert worker.detail(second_job)['job']['state'] == 'paused'
         assert not s.editor.state(eid, 2)['reviews']
         fixture.during_call = None
         worker.control(second_job, 'resume')
     if second_action == 'invalid':
         assert worker.detail(second_job)['job']['state'] == 'queued'
-        assert not s.editor.state(eid, 2)['reviews']
-        assert not worker.run_next()
-        fixture.transform_result = None
-        worker.control(first_job, 'retry')
-        assert worker.run_next()
-        assert all({key: value for key, value in prompt.items() if key != 'previous_attempt_diagnostics'}
-                   == fixture.calls[0][1] for _, prompt in fixture.calls)
+        assert len(s.editor.state(eid, 2)['reviews']) == 1
+        assert fixture.calls[-1][1]['context']['pair']['pair_revision_id'] == second['revision']['pair_revision_id']
         assert fixture.calls[-1][1]['previous_attempt_diagnostics']['error']['code'] == 'ALIGNMENT_REFERENCE_INVALID'
         assert len(s.editor.state(eid, 1)['reviews']) == 1
     assert worker.run_next()
     assert worker.detail(second_job)['job']['state'] == 'completed'
-    assert len(fixture.calls) == {'complete': 1, 'pause': 2, 'invalid': 4}[second_action]
+    assert len(fixture.calls) == {'complete': 1, 'pause': 2, 'invalid': 2, 'pause_retry': 3}[second_action]
     assert len(s.editor.state(eid, 2)['reviews']) == 1
     assert not s.editor.state(eid, 2)['ready']
 
