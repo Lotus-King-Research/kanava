@@ -8,7 +8,7 @@ For hosted processing, install the verified Antigravity binary as `antigravity/a
 
 Large Antigravity review requests use ordered, read-only input files in an isolated temporary directory. The reviewer receives the exact paths and descriptions; only those reads and completion are allowed. Kanava verifies every input byte against the native reader's delivered messages before accepting a verdict. A reported inline input cutoff is recorded as `REVIEW_INPUT_TRUNCATED` and retried through files within the existing retry limit; a missing structured verdict is recorded as `REVIEW_OUTPUT_MISSING`.
 
-File-based completions carry the full review JSON in one string field to preserve nested findings through the CLI. Kanava parses it against the original review schema before acceptance. Repeating the same native argument rejection ends the attempt with recorded diagnostics and the existing bounded retry policy. File delivery remains selected for the same request after a worker restart.
+File-based completions carry the full review JSON in one string field to preserve nested findings through the CLI. Kanava parses it against the original review schema before acceptance. Repeating the same native argument rejection ends the attempt with recorded diagnostics and the existing bounded retry policy. Confirmed input loss keeps file delivery selected for the same request after a worker restart or quota wait.
 
 The supported unattended connection is a **named, revocable agent grant** and a saved CLI profile. The profile belongs to an account and one native library, and works across that library's existing and future projects. No project ID, book title, review script, or browser cookie is part of connection setup.
 
