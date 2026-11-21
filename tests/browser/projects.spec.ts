@@ -69,6 +69,20 @@ test('refresh retains expanded rows, exposes failures, and narrow tables stay in
   await expect(view.locator('.projects-view')).not.toHaveAttribute('aria-busy', 'true');
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   await expect(details.getByRole('heading', {name: 'Project settings', exact: true})).toBeVisible();
+  const current = await (await page.request.get(`/api/projects/${p.project.project_id}`)).json();
+  const saved = await page.request.patch(`/api/projects/${p.project.project_id}/management`, {headers, data: {
+    operation_id: crypto.randomUUID(), expected_version: current.project.entity_version,
+    title: current.project.title, author: current.project.author, description: current.project.description,
+    archived: false, processing: {mode: 'batch', batch_size: 11},
+  }}); expect(saved.ok()).toBeTruthy();
+  await page.route(`**/api/projects/${p.project.project_id}/token-usage?*`, route => route.fulfill({json: {
+    totals: {items: 1, coverage: {reported: 1, partial: 0, unknown: 0, not_started: 0},
+      tokens: {input_tokens: {reported_tokens: 100, unknown_items: 0}, output_tokens: {reported_tokens: 20, unknown_items: 0}}},
+    by_operation: {},
+  }}));
+  await view.getByRole('button', {name: 'Refresh', exact: true}).click();
+  await expect(details).toContainText('Processing: Batch · 11 passages');
+  await expect(details).toContainText('120 reported tokens');
   await page.route('**/api/library/desk?*overview=true*', route => route.fulfill({status: 503, json: {code: 'OFFLINE', message: 'Temporary outage'}}));
   await view.getByRole('button', {name: 'Refresh', exact: true}).click();
   await expect(view.getByRole('alert')).toContainText('Could not refresh projects');
@@ -81,4 +95,37 @@ test('refresh retains expanded rows, exposes failures, and narrow tables stay in
   expect(size.page).toBeLessThanOrEqual(size.width);
   await page.screenshot({path: 'test-results/projects-narrow.png'});
   await view.getByRole('button', {name: 'Close projects', exact: true}).click(); await expect(view).toHaveCount(0);
+});
+
+test('a pending expanded row finishes loading while paged out', async ({page}) => {
+  await open(page);
+  for (let i = 0; i < 41; i++) {
+    const created = await page.request.post('/api/projects', {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()}, data: {
+      title: 'Pagination fixture ' + crypto.randomUUID(), text: 'བོད།', auto_process: false,
+    }}); expect(created.ok()).toBeTruthy();
+  }
+  await menuCommand(page, 'Projects');
+  const view = page.getByRole('region', {name: 'Projects', exact: true});
+  await expect(view.getByRole('button', {name: 'Next projects', exact: true})).toBeVisible();
+  const row = view.locator('tr[data-project]:visible').first(), id = await row.getAttribute('data-project');
+  let entered!: () => void, release!: () => void;
+  const sent = new Promise<void>(resolve => entered = resolve), held = new Promise<void>(resolve => release = resolve);
+  await page.route('**/api/projects/' + id, async route => {const response = await route.fetch(); entered(); await held; await route.fulfill({response});});
+  await row.getByRole('button').click(); await sent;
+  await view.getByRole('button', {name: 'Next projects', exact: true}).click();
+  release();
+  await view.getByRole('button', {name: 'Previous projects', exact: true}).click();
+  await expect(view.locator('#project-detail-' + id).getByRole('heading', {name: 'Project settings', exact: true})).toBeVisible();
+});
+
+test('refresh replaces the empty state when projects become available', async ({page}) => {
+  await open(page);
+  await page.route('**/api/projects', route => route.fulfill({json: []}));
+  await menuCommand(page, 'Projects');
+  const view = page.getByRole('region', {name: 'Projects', exact: true});
+  await expect(view).toContainText('No projects yet.');
+  await page.unroute('**/api/projects');
+  await view.getByRole('button', {name: 'Refresh', exact: true}).click();
+  await expect(view.locator('tr[data-project]').first()).toBeVisible();
+  await expect(view.locator('.projects-empty')).toHaveCount(0);
 });
