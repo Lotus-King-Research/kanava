@@ -36,6 +36,8 @@ from .errors import fail
 CANDIDATE_LIMIT = 128
 SAMPLE_LIMIT = 40
 PASSAGE_CONTEXT = 140
+CLAUSE_SEPARATORS = SHADS | frozenset("\r\n\u2028\u2029")
+CLAUSE_BOUNDARY = re.compile("[" + re.escape("".join(sorted(CLAUSE_SEPARATORS))) + "]")
 
 
 @dataclass(frozen=True)
@@ -322,15 +324,29 @@ def _syllables(text):
 
 
 def _target_line(seed):
-    focus = seed.text[slice(*seed.focus)] if seed.focus else None
-    lines = [line for line in seed.text.splitlines() if focus and focus in line]
-    return _syllables(lines[0] if len(lines) == 1 else seed.text)
+    if seed.focus is None:
+        return _syllables(seed.text)
+    start, end = seed.focus
+    offset, lines = 0, []
+    for line in seed.text.splitlines(keepends=True):
+        next_offset = offset + len(line)
+        if start < next_offset:
+            lines.append(line)
+        if end <= next_offset:
+            break
+        offset = next_offset
+    return _syllables("".join(lines))
 
 
-def _repeats(source, excerpt):
-    return len(source) >= 3 and any(
-        excerpt[start:start + len(source)] == source for start in range(len(excerpt) - len(source) + 1)
-    )
+def _repeats(source, body, first, last, units):
+    if not source:
+        return False
+    if len(source) <= 2:
+        clauses = CLAUSE_BOUNDARY.split(body[first:last])
+        start = int(first > 0 and body[first - 1] not in CLAUSE_SEPARATORS)
+        end = len(clauses) - int(last < len(body) and body[last] not in CLAUSE_SEPARATORS)
+        return any(_syllables(clause) == source for clause in clauses[start:end])
+    return any(units[start:start + len(source)] == source for start in range(len(units) - len(source) + 1))
 
 
 def _context_span(body, start, end):
@@ -350,7 +366,7 @@ def _independent_usage(db, ranked, source, limit):
         context = _syllables(body[first:last])
         if context in seen:
             duplicates.append(hit)
-        elif _repeats(source, context):
+        elif _repeats(source, body, first, last, context):
             repeats.append(hit)
         else:
             distinct.append(hit)
@@ -458,10 +474,7 @@ class Concordance:
             for group in zip_longest(*matches):
                 for result, hit in zip(results, group, strict=True):
                     if hit is not None and remaining:
-                        evidence = self._describe(db, manifest, hit, seed, request)
-                        if source_line is not None:
-                            evidence["target_line_repeated"] = _repeats(source_line, _syllables(evidence["tibetan"]))
-                        result["hits"].append(evidence)
+                        result["hits"].append(self._describe(db, manifest, hit, seed, request, source_line))
                         remaining -= 1
                 if not remaining:
                     break
@@ -482,9 +495,14 @@ class Concordance:
         return tests
 
     @staticmethod
-    def _describe(db, manifest, hit, seed, request):
+    def _describe(db, manifest, hit, seed, request, source_line):
         document = db.execute("SELECT * FROM documents WHERE id=?", (hit.document_id,)).fetchone()
         excerpt = _excerpt(document, manifest, hit.start, hit.end)
+        if source_line is not None:
+            text = excerpt["tibetan"]
+            first = excerpt["context_start"]
+            excerpt["target_line_repeated"] = _repeats(
+                source_line, document["body"], first, first + len(text), _syllables(text))
         metadata = excerpt["locator"]["metadata"]
         relation = "same_source" if _same_source(seed, metadata) else "same_work" if (
             request.scope.work_id and request.scope.work_id == metadata.get("work_id")) else "corpus_parallel"

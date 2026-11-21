@@ -277,3 +277,30 @@ def test_independent_usage_prefers_new_context_and_marks_recurrence(tmp_path):
         opted = client.post('/api/concordance/query', json=witness_request | {'prefer_independent_usage': True},
                             headers=headers).raise_for_status().json()
         assert [hit['pin'] for hit in normal['tests'][0]['hits']] == [hit['pin'] for hit in opted['tests'][0]['hits']]
+
+        decoy = 'རིགས་ལྔར་སྨིན་དེ་ལ་བཞུགས།'
+        multiline = request | {'text': decoy + '\n' + original, 'prefer_independent_usage': True}
+        for locator in ({'focus_occurrence': 2}, {'focus_start': len(decoy) + 1}):
+            reply = client.post('/api/concordance/query', json=multiline | locator, headers=headers)
+            hits = reply.raise_for_status().json()['tests'][0]['hits']
+            assert [(hit['pin']['path'], hit['target_line_repeated']) for hit in hits] == [
+                ('c.md', False), ('a.md', True)]
+
+
+@pytest.mark.parametrize('short', ['རིགས', 'རིགས་ལྔར'])
+def test_independent_usage_recognizes_short_complete_repeats(tmp_path, short):
+    original = short + '།'
+    other = 'ཕུང་པོ་' + short + '་སྨིན་པ།'
+    corpus = tmp_path / 'corpus'
+    corpus.mkdir()
+    markdown(corpus / 'original.md', original, 'original')
+    markdown(corpus / 'other.md', other, 'other')
+    directory = tmp_path / 'library'
+    build_index(corpus, directory)
+    with TestClient(create_app(directory, enable_workers=False), base_url='http://127.0.0.1') as client:
+        request = {'text': original, 'focus': short, 'limit': 2, 'prefer_independent_usage': True,
+                   'tests': [{'id': 'usage', 'kind': 'construction', 'sequence': [{'form': short}]}]}
+        reply = client.post('/api/concordance/query', json=request, headers={'X-Kanava-Client': 'test'})
+        hits = reply.raise_for_status().json()['tests'][0]['hits']
+        assert [(hit['pin']['path'], hit['target_line_repeated']) for hit in hits] == [
+            ('other.md', False), ('original.md', True)]
