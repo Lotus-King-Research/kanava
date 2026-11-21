@@ -1,4 +1,4 @@
-import {chooseProject, menuCommand, goToPassage} from './navigation_helpers';
+import {chooseProject, menuCommand, goToPassage, openSettings} from './navigation_helpers';
 import {test, expect, type Page} from '@playwright/test';
 
 // Stage 3 of the interface roadmap (#7): the passage inspector. One side surface, which only
@@ -91,22 +91,22 @@ const homes: [string, (page: Page) => Promise<void>, (page: Page) => Promise<voi
     async page => {await expect(page.locator('.fullscreen-view[data-view=glossary]')).toBeVisible(); await expect(page.locator('.glossary-pane')).toBeVisible(); await expect(inspector(page)).toBeHidden();}],
   ['the Guidelines link opens the full-screen guidelines', page => menuCommand(page, 'Guidelines'),
     async page => {await expect(page.locator('.fullscreen-view[data-view=guidelines]')).toBeVisible(); await expect(page.getByRole('textbox', {name: 'Style and voice', exact: true})).toBeVisible();}],
-  ['the Appearance link opens the appearance dialog', page => menuCommand(page, 'Appearance'),
-    async page => {await expect(page.getByRole('dialog', {name: 'Appearance'})).toBeVisible(); await expect(inspector(page)).toBeHidden();}],
-  ['the Appearance menu item opens the appearance dialog', page => menuCommand(page, 'Appearance'),
-    async page => {await expect(page.getByRole('dialog', {name: 'Appearance'})).toBeVisible();}],
-  ['Ctrl/⌘ + Alt + , opens the appearance dialog', page => page.keyboard.press('ControlOrMeta+Alt+,'),
-    async page => {await expect(page.getByRole('dialog', {name: 'Appearance'})).toBeVisible();}],
-  ['the Processing link opens the processing dialog', page => menuCommand(page, 'Processing history'),
-    async page => {await expect(page.getByRole('dialog', {name: 'Processing'}).locator('.processing-workbench')).toBeVisible();}],
-  ['the Backups menu item opens the backups dialog', page => menuCommand(page, 'Backups'),
-    async page => {await expect(page.getByRole('dialog', {name: 'Library backups'}).getByRole('button', {name: 'Back up now', exact: true})).toBeVisible();}],
-  ['the Dictionaries menu item opens the catalogue dialog', page => menuCommand(page, 'Dictionaries'),
-    async page => {const catalogue = page.getByRole('dialog', {name: 'Padma dictionaries'}); await expect(catalogue.locator('.dictionary-source').first()).toBeVisible(); await expect(catalogue.getByLabel('Dictionary query')).toHaveCount(0);}],
-  ['the Notes button opens the project’s notes in a dialog', page => menuCommand(page, 'Notes'),
-    async page => {await expect(page.getByRole('dialog', {name: 'Notes'}).locator('.thread-context')).toHaveText('Project notes'); await expect(inspector(page)).toBeHidden();}],
-  ['the Workspace link sets the inspector width in a dialog', page => menuCommand(page, 'Workspace'),
-    async page => {await expect(page.getByRole('dialog', {name: 'Workspace layout'}).getByLabel('Inspector width', {exact: true})).toHaveValue('350');}],
+  ['the Appearance section opens in Settings over the text', page => openSettings(page, 'Appearance'),
+    async page => {await expect(page.getByRole('region', {name: 'Settings', exact: true})).toBeVisible(); await expect(inspector(page)).toBeHidden();}],
+  ['Settings opens at its Appearance section', page => openSettings(page, 'Appearance'),
+    async page => {await expect(page.getByRole('region', {name: 'Settings', exact: true})).toBeVisible();}],
+  ['Ctrl/⌘ + Alt + , opens Settings', page => page.keyboard.press('ControlOrMeta+Alt+,'),
+    async page => {await expect(page.getByRole('region', {name: 'Settings', exact: true})).toBeVisible();}],
+  ['the Processing menu item opens the Processing place', page => menuCommand(page, 'Processing'),
+    async page => {await expect(page.getByRole('region', {name: 'Processing', exact: true}).locator('.processing-workbench')).toBeVisible();}],
+  ['Backups opens in Settings', page => openSettings(page, 'Backups'),
+    async page => {await expect(page.getByRole('region', {name: 'Settings', exact: true}).getByRole('button', {name: 'Back up now', exact: true})).toBeVisible();}],
+  ['Dictionaries opens the catalogue in Settings', page => openSettings(page, 'Dictionaries'),
+    async page => {const catalogue = page.getByRole('region', {name: 'Settings', exact: true}); await expect(catalogue.locator('.dictionary-source').first()).toBeVisible(); await expect(catalogue.getByLabel('Dictionary query')).toHaveCount(0);}],
+  ['the Notes menu item opens the project’s notes as a place', page => menuCommand(page, 'Notes'),
+    async page => {await expect(page.getByRole('region', {name: 'Notes', exact: true}).locator('.thread-context')).toHaveText('Project notes'); await expect(inspector(page)).toBeHidden();}],
+  ['Workspace in Settings sets the inspector width', page => openSettings(page, 'Workspace'),
+    async page => {await expect(page.getByRole('region', {name: 'Settings', exact: true}).getByLabel('Inspector width', {exact: true})).toHaveValue('350');}],
   ['the Research button opens Words with its AI commands', async page => {await row(page, 4).locator('.segment-number').click(); await page.keyboard.press('ControlOrMeta+Alt+r');},
     async page => {await expect(tab(page, 'Words')).toHaveAttribute('aria-selected', 'true'); await expect(page.locator('.words-research')).toHaveAttribute('open', ''); await expect(title(page)).toHaveText('Passage 04');}],
   ['Ctrl/⌘ + Alt + R opens Words for the selection', async page => {await row(page, 4).locator('.segment-number').click(); await page.keyboard.press('ControlOrMeta+Alt+r');},
@@ -241,7 +241,7 @@ test('one dictionary lookup, in Words, and one catalogue, in a dialog', async ({
   await page.locator('.words-research > summary').click();
   await expect(page.getByLabel('Research mode').locator('option')).toHaveText(['AI research', 'Translation memory', 'Source corpus']);
   await page.locator('.words-dictionary').getByRole('button', {name: 'Manage', exact: true}).click();
-  const catalogue = page.getByRole('dialog', {name: 'Padma dictionaries'}); await expect(catalogue.locator('.dictionary-source').first()).toBeVisible();
+  const catalogue = page.getByRole('region', {name: 'Settings', exact: true}); await expect(catalogue.locator('.dictionary-source').first()).toBeVisible();
   await expect(catalogue.getByRole('searchbox', {name: 'Dictionary query'})).toHaveCount(0); await expect(catalogue.getByRole('button', {name: /Look up/})).toHaveCount(0);
   await page.keyboard.press('Escape');
   await menuCommand(page, 'Glossary'); await expect(page.locator('.glossary-pane')).toBeVisible();

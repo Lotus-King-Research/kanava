@@ -1,7 +1,7 @@
 import {test,expect,type Page} from '@playwright/test';
 import {readFileSync,readdirSync} from 'node:fs';
 import stylelint from 'stylelint';
-import {chooseProject,menuCommand} from './navigation_helpers';
+import {chooseProject,menuCommand, openSettings} from './navigation_helpers';
 
 // Stage 1 of the interface roadmap: one design system. These checks keep the system from
 // drifting back: text sizes on one scale, spacing on the 4 px grid, chrome rules that meet,
@@ -17,7 +17,7 @@ const settle=(page:Page)=>page.waitForFunction(()=>document.getAnimations().ever
 async function tab(page:Page,name:string,show:()=>Promise<void>){
   await show();await expect(page.locator(`.inspector[data-tab="${name}"]`)).toBeVisible();await expect(page.locator('.inspector-shell:has(> #passage-inspector)')).toHaveAttribute('data-open','true');await settle(page);
 }
-/** Glossary and guidelines take the whole text area. */
+/** Places take the whole text area. */
 async function view(page:Page,name:string,show:()=>Promise<void>){await show();await expect(page.locator(`.fullscreen-view[data-view="${name}"]`)).toBeVisible();await settle(page);}
 async function dialogOf(page:Page,show:()=>Promise<void>){await show();await expect(page.locator('dialog[open]')).toBeVisible();await settle(page);}
 async function dismiss(page:Page){await page.keyboard.press('Escape');await expect(page.locator('dialog[open]')).toHaveCount(0);await settle(page);}
@@ -70,7 +70,7 @@ async function audit(page:Page,screen:string,seen:Map<string,number[]>){
 
 test('views, panes and popovers use one type scale and the 4 px grid',async({page})=>{
   test.setTimeout(120000);const seen=new Map<string,number[]>();
-  await page.goto('/');await expect(page.getByRole('searchbox',{name:'Search texts',exact:true})).toBeVisible();await audit(page,'library',seen);
+  await page.goto('/');await expect(page.getByRole('searchbox',{name:'Search projects',exact:true})).toBeVisible();await audit(page,'library',seen);
   await open(page);await audit(page,'editor',seen);
   const row=page.locator('.pair-row[data-segment="1"]');
   await tab(page,'words',async()=>{await row.hover();await row.locator('.alignment-action').click();});await audit(page,'words',seen);
@@ -78,9 +78,12 @@ test('views, panes and popovers use one type scale and the 4 px grid',async({pag
   await page.locator('#passage-inspector').getByRole('button',{name:'Close',exact:true}).click();await settle(page);
   await tab(page,'words',()=>page.keyboard.press('ControlOrMeta+Alt+r'));await expect(page.getByRole('button',{name:'Lookup word',exact:true})).toBeVisible();await audit(page,'research',seen);
   for(const name of ['Glossary','Guidelines']){await view(page,name.toLowerCase(),()=>menuCommand(page,name));await audit(page,name,seen);await page.keyboard.press('Escape');await settle(page);}
-  for(const name of ['Appearance','Processing history']){await dialogOf(page,()=>menuCommand(page,name));await audit(page,name,seen);await dismiss(page);}
-  await dialogOf(page,()=>menuCommand(page, 'Notes'));await audit(page,'project notes',seen);await dismiss(page);
-  for(const name of ['Dictionaries','Backups']){await dialogOf(page,()=>menuCommand(page,name));await audit(page,name,seen);await dismiss(page);}
+  for(const [name,place] of [['Notes','notes'],['Processing','processing'],['Project settings','project']] as const){await view(page,place,()=>menuCommand(page,name));await audit(page,name,seen);await page.keyboard.press('Escape');await settle(page);}
+  await view(page,'library',()=>page.locator('.bar-title').click());await audit(page,'library list',seen);
+  await page.getByRole('button',{name:'Table',exact:true}).click();await expect(page.locator('.projects-view')).not.toHaveAttribute('aria-busy','true');await settle(page);await audit(page,'library table',seen);
+  await page.getByRole('button',{name:'List',exact:true}).click();await page.keyboard.press('Escape');await settle(page);
+  for(const name of ['Appearance','Workspace','AI review','Dictionaries','Backups','Keyboard shortcuts']){await view(page,'settings',()=>openSettings(page,name).then(()=>{}));await audit(page,name,seen);}
+  await page.keyboard.press('Escape');await settle(page);
   await page.getByRole('button',{name:'Application menu',exact:true}).click();await expect(page.getByRole('menu',{name:'Application menu',exact:true})).toBeVisible();await settle(page);await audit(page,'menu',seen);await page.keyboard.press('Escape');
   await expect(page.getByRole('complementary',{name:'Outline',exact:true})).toBeVisible();await settle(page);await audit(page,'rail',seen);
   await page.getByRole('button',{name:'Read',exact:true}).click();await expect(page.locator('.reading-unit').first()).toBeVisible();await settle(page);await audit(page,'reader',seen);
@@ -89,8 +92,8 @@ test('views, panes and popovers use one type scale and the 4 px grid',async({pag
 
 test('dialogs use one type scale and the 4 px grid',async({page})=>{
   test.setTimeout(120000);const seen=new Map<string,number[]>();await open(page);
-  // The Library from the bar's title, the Publish mode, and the rest from the menu.
-  for(const [name,show] of [['Library',()=>page.locator('.bar-title').click()],['Projects and editions',()=>menuCommand(page,'Projects and editions')],['Workspace',()=>menuCommand(page,'Workspace')],['New translation',()=>menuCommand(page,'New translation')],['Publish',()=>page.getByRole('button',{name:'Publish',exact:true}).click()]] as const)
+  // New translation from the menu and the Publish mode; the places are audited with the views.
+  for(const [name,show] of [['New translation',()=>menuCommand(page,'New translation…')],['Publish',()=>page.getByRole('button',{name:'Publish',exact:true}).click()]] as const)
     {await dialogOf(page,show);await audit(page,name,seen);await dismiss(page);}
   // Everything else is in the command palette, which is itself a dialog, as is the switcher.
   const command=async(name:string)=>{await page.keyboard.press('ControlOrMeta+k');await page.keyboard.type(name);await expect(page.getByRole('dialog',{name:'Command palette'}).getByRole('option').first()).toContainText(name);await page.keyboard.press('Enter');};
@@ -98,7 +101,6 @@ test('dialogs use one type scale and the 4 px grid',async({page})=>{
     {await dialogOf(page,()=>command(name));await audit(page,name,seen);await dismiss(page);}
   await dialogOf(page,()=>page.keyboard.press('ControlOrMeta+k'));await audit(page,'palette',seen);await dismiss(page);
   await dialogOf(page,async()=>{await page.keyboard.press('ControlOrMeta+p');await page.keyboard.type('1');await expect(page.getByRole('dialog',{name:'Go to'}).getByRole('option').first()).toBeVisible();});await audit(page,'switcher',seen);await dismiss(page);
-  await dialogOf(page,()=>menuCommand(page,'Keyboard shortcuts'));await audit(page,'shortcuts',seen);await dismiss(page);
   expect(new Set([...seen.values()].flat()).size).toBeLessThanOrEqual(6);
 });
 

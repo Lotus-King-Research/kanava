@@ -1,4 +1,4 @@
-import {chooseProject, menuCommand} from './navigation_helpers';
+import {chooseProject, menuCommand, openSettings} from './navigation_helpers';
 import {test, expect} from '@playwright/test';
 
 function tsv(rows: string[][]) { const quote = (value: string) => '"'+value.replaceAll('"','""')+'"'; return ['Tibetan\tDescription', ...rows.map(row => row.map(quote).join('\t'))].join('\n'); }
@@ -7,7 +7,7 @@ test('dictionary import in the catalogue, Wylie lookup in Words, source preferen
   const errors: string[] = []; const external: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('request', request => { if (request.url().startsWith('https://example.com/')) external.push(request.url()); });
-  await page.goto('/'); await menuCommand(page, 'Dictionaries');
+  await page.goto('/'); await openSettings(page, 'Dictionaries');
   await expect(page.getByText('Upstream file is identical to 84000.', {exact: true})).toBeVisible();
   await page.getByRole('button', {name: 'Only Lotus King', exact: true}).click();
   const row = page.locator('.dictionary-source').filter({has: page.getByRole('checkbox', {name: 'Lotus King', exact: true})});
@@ -41,7 +41,7 @@ test('dictionary import in the catalogue, Wylie lookup in Words, source preferen
   await page.locator('.dictionary-entry').getByText('Source version and original entry', {exact: true}).click();
   await expect(page.locator('.dictionary-provenance')).toContainText('Entry 3');
   await page.screenshot({path: 'test-results/padma-dictionary.png', fullPage: true});
-  await page.reload(); await menuCommand(page, 'Dictionaries');
+  await page.reload(); await openSettings(page, 'Dictionaries');
   await expect(page.locator('.dictionary-sources-summary')).toContainText('1 selected · 1 installed');
   expect(errors).toEqual([]);
 });

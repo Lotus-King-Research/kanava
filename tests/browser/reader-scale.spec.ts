@@ -8,7 +8,7 @@ test('100-project corpus reads 20,000 passages continuously with a bounded DOM a
   const response = await page.request.post('/__test/reader/scale', {headers: {'X-Kanava-Client': 'scale-fixture'}, timeout: 60000});
   expect(response.ok(), await response.text()).toBeTruthy(); const fixture = await response.json();
   expect(fixture.scale.library_projects).toBeGreaterThanOrEqual(100); expect(fixture.scale.segments).toBe(20000); expect(fixture.scale.source_scalars).toBeGreaterThanOrEqual(1900000);
-  await page.goto('/'); await page.getByRole('searchbox', {name: 'Search texts', exact: true}).fill('Long reading');
+  await page.goto('/'); await page.getByRole('searchbox', {name: 'Search projects', exact: true}).fill('Long reading');
   await chooseProject(page, /Long reading acceptance fixture/);
   await page.getByRole('button', {name: 'Read', exact: true}).click();
   await goToPassage(page, 1);

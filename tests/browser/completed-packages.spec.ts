@@ -74,7 +74,7 @@ for (const actual of [false, true]) {
     await page.screenshot({path: `test-results/completed-${actual ? 'blazing' : 'fixture'}-publication.png`});
     await modal.getByRole('button', {name:'Close', exact:true}).click();
     await menuCommand(page, 'Notes');
-    await expect(page.getByRole('dialog', {name:'Notes', exact:true}).locator('.thread-pane')).toBeVisible();
+    await expect(page.getByRole('region', {name: 'Notes', exact: true}).locator('.thread-pane')).toBeVisible();
     expect(errors).toEqual([]);
     const jobs = await (await page.request.get(`/api/projects/${imported.project_id}/jobs`)).json();
     expect(jobs.filter((job:{kind:string}) => job.kind !== 'publication')).toHaveLength(0);

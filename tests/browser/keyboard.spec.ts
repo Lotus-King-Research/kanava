@@ -44,10 +44,10 @@ test('Ready shortcuts are suppressed in dialogs and composition and execute only
   const p = await fixture(page); const target = await open(page, p);
   const eid = await page.getByLabel('Translation edition', {exact: true}).inputValue();
   await menuCommand(page, 'Keyboard shortcuts');
-  const help = page.getByRole('dialog', {name: 'Keyboard shortcuts', exact: true});
+  const help = page.getByRole('region', {name: 'Settings', exact: true});
   await page.keyboard.press('ControlOrMeta+Alt+Enter');
   expect((await state(page, eid)).ready).toBe(false);
-  await help.getByRole('button', {name: 'Close', exact: true}).click();
+  await help.getByRole('button', {name: 'Close settings', exact: true}).click();
   await target.focus();
   await target.evaluate(node => node.dispatchEvent(new CompositionEvent('compositionstart', {bubbles: true})));
   await page.keyboard.press('ControlOrMeta+Alt+Enter');

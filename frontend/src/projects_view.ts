@@ -37,6 +37,7 @@ export class ProjectsView {
   private forceDetails = false;
   private sort = 'attention';
   private page = 0;
+  private archived = false;
   private readonly paging = el('div', 'projects-paging');
   private readonly error = el('div', 'projects-error');
 
@@ -44,7 +45,11 @@ export class ProjectsView {
   async mount() {
     this.root.classList.add('projects-view'); this.status.setAttribute('role', 'status');
     const toolbar = el('div', 'projects-toolbar');
-    toolbar.append(this.status, button('Refresh', () => this.refresh(), 'quiet'));
+    const archived = el('input'); archived.type = 'checkbox';
+    archived.onchange = () => {this.archived = archived.checked; this.page = 0; this.order(); this.count();};
+    const show = el('label', 'projects-archived'); show.append(archived, el('span', '', 'Show archived'));
+    const tools = el('div', 'projects-tools'); tools.append(show, button('Refresh', () => this.refresh(), 'quiet'));
+    toolbar.append(this.status, tools);
     const table = el('table', 'projects-table'); table.setAttribute('aria-label', 'Projects');
     const head = el('tr');
     for (const [key, title] of [['title', 'Project'], ['', 'Text present'], ['', 'Accepted'], ['', 'Human Ready'], ['threads', 'Open threads'], ['attention', 'Activity & attention'], ['activity', 'Last activity']]) {
@@ -91,8 +96,7 @@ export class ProjectsView {
         row.summary = summary; this.update(row, background && !this.forceDetails);
       }
       this.error.replaceChildren();
-      this.status.replaceChildren(document.createTextNode(`${n(summaries.length)} projects · ${n(summaries.reduce((sum, p) => sum + p.overview.open_threads, 0))} open threads`));
-      if (asOf) this.status.append(document.createTextNode(' · Updated '), timestamp(asOf));
+      this.asOf = asOf; this.count();
       // Keep focused controls and expanded details in place during background refreshes.
       if (!this.body.childElementCount) this.order();
       else this.order(false, background && !this.forceDetails);
@@ -103,6 +107,14 @@ export class ProjectsView {
         if (!this.rows.size) this.status.textContent = 'Projects unavailable';
       }
     } finally {this.loading = false; this.forceDetails = false; this.root.removeAttribute('aria-busy');}
+  }
+
+  private asOf: string | null = null;
+  /** How many projects the table shows, their open threads, and when the counts were read. */
+  private count() {
+    const shown = [...this.rows.values()].map(row => row.summary).filter(p => this.archived || !p.overview.archived);
+    this.status.replaceChildren(document.createTextNode(`${n(shown.length)} ${shown.length === 1 ? 'project' : 'projects'} · ${n(shown.reduce((sum, p) => sum + p.overview.open_threads, 0))} open threads`));
+    if (this.asOf) this.status.append(document.createTextNode(' · Updated '), timestamp(this.asOf));
   }
 
   private create(summary: Summary): Row {
@@ -132,7 +144,11 @@ export class ProjectsView {
   private update(row: Row, background = false) {
     if (background && this.selected(row.node)) return;
     const p = row.summary, o = p.overview;
-    row.toggle.textContent = p.title + (o.archived ? ' · archived' : '');
+    const title = el('span', 'projects-title', p.title); if (/[ༀ-࿿]/u.test(p.title)) title.lang = 'bo';
+    const names = el('span', 'projects-names'); names.append(title);
+    if (p.english_title) names.append(el('span', 'projects-english', p.english_title));
+    if (o.archived) names.append(el('span', 'muted projects-english', 'Archived'));
+    row.toggle.replaceChildren(names); row.toggle.setAttribute('aria-label', p.title + (o.archived ? ' · archived' : ''));
     const cells = row.node.cells;
     cells[1].textContent = pair(o.with_text, o.total);
     if (o.total) {const progress = el('progress', 'projects-meter'); progress.max = o.total; progress.value = o.with_text; progress.setAttribute('aria-label', `${p.title}: passages with text`); cells[1].append(progress);}
@@ -160,14 +176,18 @@ export class ProjectsView {
       this.body.querySelector('.projects-empty')?.remove();
       for (const row of rows) if (!row.node.isConnected) this.body.append(row.node, row.detail);
     }
-    const ordered = [...this.body.querySelectorAll<HTMLTableRowElement>('tr[data-project]')];
+    const ordered = [...this.body.querySelectorAll<HTMLTableRowElement>('tr[data-project]')].filter(node => {
+      const shown = this.archived || !this.rows.get(node.dataset.project!)!.summary.overview.archived;
+      if (!shown) {node.hidden = true; this.rows.get(node.dataset.project!)!.detail.hidden = true;}
+      return shown;
+    });
     this.page = Math.min(this.page, Math.max(0, Math.ceil(ordered.length / 40) - 1));
     ordered.forEach((node, index) => {
       const row = this.rows.get(node.dataset.project!)!, visible = index >= this.page * 40 && index < (this.page + 1) * 40;
       node.hidden = !visible; row.detail.hidden = !visible || row.toggle.getAttribute('aria-expanded') !== 'true';
       if (!row.detail.hidden) void this.loadDetails(row, true, background);
     });
-    if (!rows.length) {const empty = el('tr', 'projects-empty'), cell = el('td', 'muted', 'No projects yet. Create a translation in Library.'); cell.colSpan = 7; empty.append(cell); this.body.replaceChildren(empty);}
+    if (!ordered.length) {const empty = el('tr', 'projects-empty'), cell = el('td', 'muted', rows.length ? 'Every project is archived. Select Show archived to see them.' : 'No projects yet. Select New translation to add a Tibetan text.'); cell.colSpan = 7; empty.append(cell); this.body.replaceChildren(empty);}
     for (const [key, th] of this.headings) {if (key === this.sort) th.setAttribute('aria-sort', key === 'title' ? 'ascending' : key === 'attention' ? 'other' : 'descending'); else th.removeAttribute('aria-sort');}
     this.paging.replaceChildren();
     if (ordered.length > 40) {
@@ -229,8 +249,10 @@ export class ProjectsView {
         settings.append(el('h4', '', `Glossary & guidelines · ${policyEditions[index].name}`),
           el('p', 'muted', context.effective.collections.map(p => `${p.name} · revision ${p.revision}`).join(' · ') || 'No selected policy collections'));
       });
-      settings.append(button('Project and edition settings', () => this.host.settings(id), 'quiet'));
-      if (!project.archived) settings.append(button('Open project', () => this.host.open(id), 'quiet'));
+      const actions = el('div', 'projects-actions');
+      if (!project.archived) actions.append(button('Open project', () => this.host.open(id), 'primary'));
+      actions.append(button('Project settings', () => this.host.settings(id), 'quiet'));
+      settings.append(actions);
       columns.append(editions, activity, settings); cell.replaceChildren(columns); row.detailKey = key;
     } catch (error) {
       if (this.disposed || row.toggle.getAttribute('aria-expanded') !== 'true' || ticket !== row.ticket) return;

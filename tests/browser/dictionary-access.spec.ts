@@ -1,18 +1,18 @@
 import {test, expect} from '@playwright/test';
-import {menuCommand} from './navigation_helpers';
+import {menuCommand, openSettings} from './navigation_helpers';
 
 test('organization limits project setup, persists selections, and defines the empty policy', async ({page}) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto('/');
-  await menuCommand(page, 'Dictionaries');
+  await openSettings(page, 'Dictionaries');
   const organization = page.locator('details').filter({has: page.locator('summary', {hasText: 'Organization Reference dictionary allowlist'})});
   await organization.locator('summary').click();
   const permit = page.waitForResponse(response => response.request().method() === 'PUT' && response.url().endsWith('/settings/global/reference_dictionaries'));
   await organization.getByRole('checkbox', {name: 'Allow Lotus King for agents', exact: true}).check();
   expect((await permit).ok()).toBeTruthy();
   await page.keyboard.press('Escape');
-  await menuCommand(page, 'New translation');
+  await menuCommand(page, 'New translation…');
   const modal = page.getByRole('dialog', {name: 'New translation', exact: true});
   await modal.getByText('Reference dictionaries for agents', {exact: true}).click();
   await expect(modal.getByRole('checkbox', {name: /^Allow .* for agents$/})).toHaveCount(1);
@@ -27,7 +27,7 @@ test('organization limits project setup, persists selections, and defines the em
   const pid = created.project.project_id;
   const access = await page.request.get('/api/dictionaries/access', {params: {project_id: pid}});
   expect((await access.json()).allowed_sources).toEqual(['lotus_king']);
-  await menuCommand(page, 'Projects and editions');
+  await menuCommand(page, 'Project settings');
   const card = page.locator(`[data-project="${pid}"]`);
   await card.getByText('Reference dictionaries for agents', {exact: true}).click();
   await expect(card.getByRole('checkbox', {name: 'Allow Lotus King for agents', exact: true})).toBeChecked();

@@ -1,4 +1,4 @@
-import {dialog, el} from './client';
+import {el} from './client';
 import {groups, mac, type Commands} from './commands';
 const mod = mac ? '⌘' : 'Ctrl+';
 /** Keys that belong to a surface rather than to a command. */
@@ -12,8 +12,8 @@ const surfaces: [string, [string, string][]][] = [
 ];
 
 /** Every command with its keys, from the same registry the palette lists. */
-export function keyboardHelp(commands: Commands) {
-  const modal = dialog('Keyboard shortcuts', true); modal.classList.add('shortcut-help');
+export function keyboardHelp(commands: Commands, modal: HTMLElement) {
+  modal.classList.add('shortcut-help');
   modal.append(el('p', 'muted', `${mod}K lists every command. Shortcuts wait for text composition to finish.`));
   const table = (title: string, rows: [string, string][]) => {
     const section = el('section', 'shortcut-section'), list = el('dl', 'shortcut-list');

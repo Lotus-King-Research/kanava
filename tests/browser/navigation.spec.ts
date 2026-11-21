@@ -34,19 +34,19 @@ test('a style choice on an inactive pair never styles the active pair instead',a
 test('the menu holds each thing once, in sections, with keyboard navigation and reversible motion',async({page})=>{
   await open(page);const trigger=page.getByRole('button',{name:'Application menu',exact:true});await trigger.focus();await trigger.press('Enter');
   const menu=page.getByRole('menu',{name:'Application menu',exact:true});await expect(menu).toBeVisible();
-  await expect(menu.getByRole('menuitem')).toHaveText(['Library','Projects','New translation','Glossary','Guidelines','Notes','Projects and editions','Appearance','Workspace','AI review settings','Keyboard shortcuts','Processing history','Backups','Dictionaries'].map(name=>new RegExp('^'+name)));
+  await expect(menu.getByRole('menuitem')).toHaveText(['Library','New translation…','Glossary','Guidelines','Notes','Processing','Project settings','Settings','Keyboard shortcuts'].map(name=>new RegExp('^'+name)));
   await expect(menu.getByRole('separator')).toHaveCount(3);
-  await expect(menu.getByRole('menuitem',{name:'Library',exact:true})).toBeFocused();await page.keyboard.press('End');await expect(menu.getByRole('menuitem',{name:'Dictionaries',exact:true})).toBeFocused();
+  await expect(menu.getByRole('menuitem',{name:'Library',exact:true})).toBeFocused();await page.keyboard.press('End');await expect(menu.getByRole('menuitem',{name:'Keyboard shortcuts',exact:true})).toBeFocused();
   await page.keyboard.press('Escape');await expect(menu).toBeHidden();await expect(trigger).toBeFocused();await expect(trigger).toHaveAttribute('aria-expanded','false');
-  await menuCommand(page,'Keyboard shortcuts');await expect(page.getByRole('dialog',{name:'Keyboard shortcuts',exact:true})).toBeVisible();
+  await menuCommand(page,'Keyboard shortcuts');await expect(page.getByRole('region',{name:'Settings',exact:true}).getByRole('region',{name:'Keyboard shortcuts',exact:true})).toBeVisible();
 });
 
 test('Library finds text inside a working translation and reopens it without losing the current draft',async({page})=>{
   const p=await open(page);const keyword='marmalade '+p.project.project_id,content='Unique library keyword '+keyword+'.';const target=page.getByRole('textbox',{name:'Translation passage 1',exact:true});await target.fill(content);await expect(page.locator('.pair-row[data-segment="1"] .save-status')).toHaveAttribute('data-activity','saved');
-  await page.locator('.bar-title').click();const modal=page.getByRole('dialog',{name:'Library',exact:true});const search=modal.getByRole('searchbox',{name:'Search texts',exact:true});await expect(search).toBeFocused();await search.fill(keyword.toUpperCase());
+  await page.locator('.bar-title').click();const modal=page.getByRole('region',{name:'Library',exact:true});const search=modal.getByRole('searchbox',{name:'Search projects',exact:true});await expect(search).toBeFocused();await search.fill(keyword.toUpperCase());
   await expect(modal.locator('.library-text')).toHaveCount(1);await expect(modal.locator('.library-text')).toContainText(p.project.title);
   await modal.locator('.library-text').click();await expect(modal).toHaveCount(0);await expect(target).toHaveText(content);
-  await page.locator('.bar-title').click();await search.fill('[definitely absent].*');await expect(modal.locator('.library-text')).toHaveCount(0);await expect(modal.locator('.library-empty')).toContainText('No texts match');
+  await page.locator('.bar-title').click();await search.fill('[definitely absent].*');await expect(modal.locator('.library-text')).toHaveCount(0);await expect(modal.locator('.library-empty')).toContainText('No projects match');
   await page.keyboard.press('Escape');await expect(target).toHaveText(content);
 });
 

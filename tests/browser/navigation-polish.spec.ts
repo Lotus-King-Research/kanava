@@ -9,7 +9,7 @@ async function open(page:Page){
 
 test('a delayed Library search cannot replace newer results or expose stale choices',async({page})=>{
   const p=await open(page);await page.locator('.bar-title').click();
-  const modal=page.getByRole('dialog',{name:'Library',exact:true}),search=modal.getByRole('searchbox');
+  const modal=page.getByRole('region', {name: 'Library', exact: true}),search=modal.getByRole('searchbox');
   let entered!:()=>void,release!:()=>void;const sent=new Promise<void>(r=>entered=r),held=new Promise<void>(r=>release=r);
   await page.route('**/api/library?*',async route=>{
     if(new URL(route.request().url()).searchParams.get('query')!==p.project.title)return route.continue();
@@ -19,7 +19,7 @@ test('a delayed Library search cannot replace newer results or expose stale choi
   await expect(modal.locator('.library-texts')).toHaveJSProperty('inert',true);
   await search.fill('a literal query with no match 657308');await expect(modal.locator('.library-empty')).toBeVisible();
   release();await expect(modal.locator('.library-text')).toHaveCount(0);
-  await expect(modal.locator('.library-count')).toHaveText('0 texts found');
+  await expect(modal.locator('.library-count')).toHaveText('0 projects found');
 });
 
 test('Library pages every text and a keyboard choice opens its exact project',async({page})=>{
@@ -29,11 +29,11 @@ test('Library pages every text and a keyboard choice opens its exact project',as
     expect(response.ok()).toBeTruthy();
   }
   await page.locator('.bar-title').click();
-  const modal=page.getByRole('dialog',{name:'Library',exact:true}),search=modal.getByRole('searchbox');
+  const modal=page.getByRole('region', {name: 'Library', exact: true}),search=modal.getByRole('searchbox');
   await search.fill(prefix);await expect(modal.locator('.library-text')).toHaveCount(40);
-  await modal.getByRole('button',{name:'More texts',exact:true}).click();await expect(modal.locator('.library-text')).toHaveCount(45);
+  await modal.getByRole('button',{name:'More projects',exact:true}).click();await expect(modal.locator('.library-text')).toHaveCount(45);
   const ids=await modal.locator('.library-text').evaluateAll(nodes=>nodes.map(n=>(n as HTMLElement).dataset.project));
-  expect(new Set(ids).size).toBe(45);await expect(modal.getByRole('button',{name:'More texts',exact:true})).toHaveCount(0);
+  expect(new Set(ids).size).toBe(45);await expect(modal.getByRole('button',{name:'More projects',exact:true})).toHaveCount(0);
   await search.fill(prefix+' 07');await expect(modal.locator('.library-text')).toHaveCount(1);
   const selected=await modal.locator('.library-text').getAttribute('data-project');
   await search.press('ArrowDown');await expect(modal.locator('.library-text')).toBeFocused();await page.keyboard.press('Enter');

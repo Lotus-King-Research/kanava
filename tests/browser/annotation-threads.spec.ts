@@ -11,7 +11,7 @@ const start=(page:Page)=>pane(page).getByRole('textbox',{name:'Start a new threa
 const thread=(page:Page,text:string)=>pane(page).locator('.conv-thread').filter({hasText:text});
 async function post(page:Page,body:string){await start(page).fill(body);await pane(page).locator('.conv-start').getByRole('button',{name:'Add note',exact:true}).click();await expect(thread(page,body)).toBeVisible();}
 async function reply(card:ReturnType<typeof thread>,body:string){await card.getByRole('textbox',{name:'Reply in this thread',exact:true}).fill(body);await card.getByRole('button',{name:'Reply',exact:true}).click();await expect(card).toContainText(body);}
-const projectNotes=(page:Page)=>page.getByRole('dialog',{name:'Notes',exact:true}).locator('.thread-pane');
+const projectNotes=(page:Page)=>page.getByRole('region', {name: 'Notes', exact: true}).locator('.thread-pane');
 async function postNote(scope:ReturnType<typeof projectNotes>,body:string){const reviewer=scope.locator(':scope > .thread-composer').getByRole('button',{name:'Assign to Reviewer',exact:true});if(await reviewer.getAttribute('aria-pressed')!=='true')await reviewer.click();await scope.getByRole('textbox',{name:'Write an annotation',exact:true}).fill(body);await scope.getByRole('button',{name:'Post note',exact:true}).click();await expect(scope.locator('.thread-card').filter({hasText:body})).toBeVisible();}
 
 test('pair annotations and project Notes are two views of the same threads',async({page})=>{
@@ -23,7 +23,7 @@ test('pair annotations and project Notes are two views of the same threads',asyn
   // The project's notes are a dialog; choosing a thread's passage opens that passage's conversation.
   await pane(page).getByRole('button',{name:'All project notes',exact:true}).click();const notes=projectNotes(page);await expect(notes.locator('.thread-context')).toHaveText('Project notes');await expect(notes.locator('.thread-card')).toContainText('Clarify the first passage.');
   await postNote(notes,'Project-wide convention.');await notes.locator('.thread-card').filter({hasText:'Clarify the first passage.'}).getByRole('button',{name:'Passage 01',exact:true}).click();
-  await expect(page.getByRole('dialog',{name:'Notes',exact:true})).toHaveCount(0);await expect(page.getByRole('tab',{name:/^Review/})).toHaveAttribute('aria-selected','true');await expect(title(page)).toHaveText('Passage 01');await expect(thread(page,'Clarify the first passage.')).toBeVisible();
+  await expect(page.getByRole('region', {name: 'Notes', exact: true})).toHaveCount(0);await expect(page.getByRole('tab',{name:/^Review/})).toHaveAttribute('aria-selected','true');await expect(title(page)).toHaveText('Passage 01');await expect(thread(page,'Clarify the first passage.')).toBeVisible();
   await pair(page,2);await expect(pane(page).locator('.conv-thread[data-status]')).toHaveCount(0);await pair(page,1);await expect(pane(page).locator('.conv-thread[data-status]')).toHaveCount(1);
   await expect(row(page,1).getByRole('button',{name:'Annotations',exact:true})).toHaveAttribute('data-open','true');
 });

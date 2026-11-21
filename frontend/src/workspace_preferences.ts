@@ -1,6 +1,6 @@
 import {recoveryStorage} from './account';
 import type {Appearance} from './appearance';
-import {api, ApiError, button, dialog, el, field, input, notify, report} from './client';
+import {api, ApiError, button, dialog, el, field, input, notify} from './client';
 
 export interface WorkspacePreferences {
   view: 'editor' | 'reader'; editionId: string | null; projectSourceId: string | null;
@@ -97,9 +97,9 @@ async function saveWorkspace(projectId: string): Promise<void> {
 }
 export async function flushWorkspace() {await Promise.all([...states.keys()].map(saveWorkspace));}
 /** The passage inspector's width. It is the one inspector-width appearance parameter, which dragging the inspector's edge also sets. */
-export function workspaceDialog(appearance: Appearance, closed: () => void) {
-  const parameter = appearance.parameters.find(p => p.key === 'inspector-width'); if (!parameter) return;
-  const modal = dialog('Workspace layout');
+export function workspacePanel(container: HTMLElement, appearance: Appearance) {
+  const parameter = appearance.parameters.find(p => p.key === 'inspector-width');
+  if (!parameter) {container.append(el('p', 'muted', 'Workspace settings are unavailable.')); return;}
   // The range comes first: a range input clamps a value set before its bounds.
   const control = input(); control.type = 'range'; control.min = String(parameter.minimum); control.max = String(parameter.maximum); control.step = '1';
   control.value = String(appearance.current(parameter.key));
@@ -107,7 +107,6 @@ export function workspaceDialog(appearance: Appearance, closed: () => void) {
   const set = (width: number) => {control.value = String(width); value.textContent = width + ' px'; appearance.adjust(parameter.key, width);};
   control.oninput = () => set(Number(control.value));
   // The width saves as it changes, like every Appearance setting; the bar shows Saving… and Saved.
-  modal.append(field('Inspector width', control, 'Width autosaves. Use arrow keys for one-pixel changes or drag the inspector edge.'), value,
-    button('Use the default width', () => set(Number(parameter.default)), 'quiet'));
-  modal.addEventListener('close', () => {void appearance.save().catch(report); closed();});
+  const row = el('div', 'settings-actions'); row.append(value, button('Use the default width', () => set(Number(parameter.default)), 'quiet'));
+  container.append(field('Inspector width', control, 'Width autosaves. Use arrow keys for one-pixel changes or drag the inspector edge.'), row);
 }

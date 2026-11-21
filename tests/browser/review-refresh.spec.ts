@@ -43,8 +43,8 @@ test('a late suggestion response cannot replace text in another edition', async 
   await expect(page.locator('#passage-inspector .conv-proposal')).toHaveCount(0);
   const target = page.getByRole('textbox', {name: 'Translation passage 1', exact: true}); await target.fill('Independent edition text.');
   await expect(page.locator('[data-segment="1"] .save-status')).toHaveAttribute('data-activity','saved'); release();
-  await menuCommand(page, 'Processing history'); await expect(page.getByRole('dialog', {name: 'Processing'})).toBeVisible();
-  await expect(target).toHaveText('Independent edition text.');
+  await menuCommand(page, 'Processing'); await expect(page.getByRole('region', {name: 'Processing', exact: true})).toBeVisible();
+  await page.keyboard.press('Escape'); await expect(target).toHaveText('Independent edition text.');
   const origin = await (await page.request.get(`/api/editions/${eid}/segments/1`)).json();
   expect(origin.draft.text).toBe('Written Tibetan text.');
 });

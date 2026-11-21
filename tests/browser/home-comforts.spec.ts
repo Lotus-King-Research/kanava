@@ -122,7 +122,7 @@ test('a daylight theme derives from the three palette colours, and dark stays th
 
   // The Theme setting is in Appearance, beside the three colours; set for this text only, it leaves the others dark.
   await page.keyboard.press('ControlOrMeta+Alt+Comma');
-  const appearance = page.getByRole('dialog', {name: 'Appearance', exact: true}); await expect(appearance).toBeVisible();
+  const appearance = page.getByRole('region', {name: 'Settings', exact: true}); await expect(appearance).toBeVisible();
   await appearance.getByRole('combobox', {name: 'Edit appearance for', exact: true}).selectOption('project');
   await appearance.locator('details.control-group', {hasText: 'Palette and surfaces'}).locator('summary').click();
   const theme = appearance.getByRole('combobox', {name: 'Theme', exact: true});
@@ -141,7 +141,7 @@ test('a daylight theme derives from the three palette colours, and dark stays th
   await expect(page.locator('meta[name=theme-color]')).toHaveAttribute('content', hex);
   // The menu shows it; the palette offers the way back.
   await page.getByRole('button', {name: 'Application menu', exact: true}).click();
-  await expect(page.getByRole('menuitemcheckbox', {name: 'Daylight', exact: true})).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByRole('menuitemcheckbox', {name: 'Daylight theme', exact: true})).toHaveAttribute('aria-checked', 'true');
   await expect(page.getByRole('menuitemcheckbox', {name: 'Focus mode', exact: true})).toHaveAttribute('aria-checked', 'false');
   await page.keyboard.press('Escape');
 
@@ -228,7 +228,7 @@ test('Tibetan in fields and in mixed text is Noto Serif Tibetan at about 1.3× t
   const deep = 'སྒྲུབ་བརྒྱུད་ཀྱི་ཞིང་ཁམས། ཕྱྭ་ཀྵྣཱ';
   // The Library's search, with a Tibetan query: the field grows to hold its stacks.
   await page.reload(); await bar(page).locator('.bar-title').click();
-  const search = page.getByRole('searchbox', {name: 'Search texts', exact: true}); await search.fill(deep);
+  const search = page.getByRole('searchbox', {name: 'Search projects', exact: true}); await search.fill(deep);
   await expect(search).toHaveAttribute('data-script', 'bo'); expect(Math.round((await search.boundingBox())!.height)).toBe(40);
   await unclipped(page, search);
   await chooseProject(page, new RegExp(named));
@@ -254,15 +254,15 @@ test('Tibetan in fields and in mixed text is Noto Serif Tibetan at about 1.3× t
   // The switcher lists the text by its Tibetan title, in the interface's Tibetan.
   const option = page.getByRole('option', {name: new RegExp(named)}).first(); await expect(option.locator('[lang=bo]').first()).toHaveCSS('font-size', '17px');
   await page.keyboard.press('Escape');
-  await run(page, 'Projects and editions');
-  const details = page.getByRole('dialog', {name: 'Projects and editions', exact: true});
+  await run(page, 'Project settings');
+  const details = page.getByRole('region', {name: 'Project settings', exact: true});
   const titleField = details.getByRole('textbox', {name: 'Title', exact: true}).first(), authorField = details.getByRole('textbox', {name: 'Author', exact: true}).first();
   await expect(titleField).toHaveValue(named); await expect(titleField).toHaveAttribute('data-script', 'bo'); await expect(authorField).toHaveAttribute('data-script', 'bo');
   await unclipped(page, titleField); await unclipped(page, authorField);
   await page.keyboard.press('Escape');
   // The Library names the author in Tibetan too, at 1.3× its small Latin size.
   await bar(page).locator('.bar-title').click();
-  const author = page.locator('.library-dialog .library-author[lang=bo]', {hasText: 'ཀློང་ཆེན་རབ་འབྱམས།'}).first();
+  const author = page.locator('.fullscreen-view[data-view=library] .library-author[lang=bo]', {hasText: 'ཀློང་ཆེན་རབ་འབྱམས།'}).first();
   await expect(author).toHaveCSS('font-size', '16px'); await page.keyboard.press('Escape');
 });
 

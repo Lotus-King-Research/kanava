@@ -5,10 +5,13 @@ export async function textReady(page:Page,timeout=15000) {
   await expect.poll(async()=>await page.locator('.source-edit-workspace').isVisible()||await page.locator('.text-scroll[data-mounted="true"]').count()>0,{timeout}).toBe(true);
 }
 export async function chooseProject(page:Page,name:string|RegExp,timeout=5000) {
-  const search=page.getByRole('searchbox',{name:'Search texts',exact:true});
+  const search=page.getByRole('searchbox',{name:'Search projects',exact:true});
   // The bar's title opens the Library; on the Library screen its search is already there. Whichever shows first decides.
-  const title=page.locator('.bar-title');await expect(search.or(title).first()).toBeVisible();
-  if(!await search.isVisible())await title.click();
+  const title=page.locator('.bar-title'),list=page.getByRole('group',{name:'Library layout',exact:true}).getByRole('button',{name:'List',exact:true});
+  await expect(search.or(title).or(list).first()).toBeVisible();
+  if(!await search.isVisible()&&!await list.isVisible())await title.click();
+  // The Library opens in the layout used last; projects are chosen from its list.
+  await expect(search.or(list).first()).toBeVisible();if(!await search.isVisible())await list.click();
   await expect(search).toBeVisible();
   const query=typeof name==='string'?name:name.source.replace(/\\(.)/g,'$1').replace(/^\^|\$$/g,'');
   await search.fill(query);
@@ -16,7 +19,7 @@ export async function chooseProject(page:Page,name:string|RegExp,timeout=5000) {
   await expect(choice).toBeVisible();await expect(page.locator('.library-browser[aria-busy="true"]')).toHaveCount(0);
   const id=await choice.getAttribute('data-project');await choice.click();
   await expect(page.locator('#app')).toHaveAttribute('data-project',id!);
-  await expect(page.locator('.library-dialog')).toHaveCount(0,{timeout});
+  await expect(page.locator('.fullscreen-view[data-view=library]')).toHaveCount(0,{timeout});
   await textReady(page);
 }
 /** Goes to a passage as a translator does, with ⌘P and its number; source editing keeps its own go-to field. */
@@ -42,6 +45,13 @@ export async function menuCommand(page:Page,name:string) {
   const toggle=page.getByRole('button',{name:'Application menu',exact:true});
   if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
   await page.getByRole('menuitem',{name,exact:true}).click();await expect(page.getByRole('menu',{name:'Application menu',exact:true})).toBeHidden();
+}
+/** Settings, open at one of its sections; returns the Settings place. */
+export async function openSettings(page:Page,section:string) {
+  await menuCommand(page,'Settings');const settings=page.getByRole('region',{name:'Settings',exact:true});await expect(settings).toBeVisible();
+  await settings.getByRole('navigation',{name:'Settings sections',exact:true}).getByRole('button',{name:section,exact:true}).click();
+  await expect(settings.getByRole('region',{name:section,exact:true})).toBeVisible();
+  return settings;
 }
 
 /** Existing metadata/recovery regressions deliberately use the secondary editor. */
