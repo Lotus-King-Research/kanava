@@ -1070,7 +1070,9 @@ class Workbench {
       const project = this.project; if (project?.project.project_id !== id) return;
       const editions = project.editions.filter(e => e.source_edition_id === sourceId && !e.archived);
       const chosen = editions.find(e => e.text_version_id === version && e.purpose === 'readable') ?? editions.find(e => e.text_version_id === version);
-      if (chosen && this.edition?.translation_edition_id !== chosen.translation_edition_id) {await this.flush(); this.edition = chosen; this.publication?.follow(project, chosen); this.rememberView(); this.renderHeader(); await this.loadRows();}
+      // Never another version in its place: one with no unarchived edition says so.
+      if (!chosen) {notify('No unarchived edition translates that source version. Restore one in Project settings › Editions.', true); return;}
+      if (this.edition?.translation_edition_id !== chosen.translation_edition_id) {await this.flush(); this.edition = chosen; this.publication?.follow(project, chosen); this.rememberView(); this.renderHeader(); await this.loadRows();}
     }, policies: async (id: string, editionId: string, place: 'glossary' | 'guidelines') => {
       if (this.project?.project.project_id !== id) await this.openProject(id);
       if (this.project?.project.project_id !== id) return;

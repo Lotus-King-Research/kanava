@@ -38,6 +38,10 @@ interface Host {
 export class ProjectSettings {
   private saves: Autosave[] = [];
   private sections = new Map<ProjectSection, HTMLElement>();
+  /** Pipeline switches write one after another, so each response carries the newest project version (#146). */
+  private stages: Promise<unknown> = Promise.resolve();
+  /** The pipeline write in flight: the project's other settings wait for it, so they send the version it returns. */
+  private stageWrite: Promise<unknown> | null = null;
   constructor(private root: HTMLElement, private detail: ProjectDetail, private host: Host) {}
   async mount() {
     const detail = this.detail, project = detail.project, root = this.root;
@@ -53,6 +57,7 @@ export class ProjectSettings {
     let saving: Autosave | null = null;
     const pipeline = pipelineControls(state, (stage, enabled) => this.setStage(stage, enabled, () => saving?.flush()), {rounds: project.auto_fix?.rounds, disabled: project.archived});
     saving = this.save(autosave([title, author, description, ...processing.fields, pipeline.rounds], async () => {
+      await this.stageWrite?.catch(() => {});
       const saved = await api<Project>(`/projects/${project.project_id}/management`, 'PATCH', {operation_id: operation(), expected_version: project.entity_version, title: title.value, author: author.value, description: description.value, archived: project.archived, processing: processing.value(), auto_fix: {enabled: state.auto_fix, rounds: Number(pipeline.rounds.value)}});
       Object.assign(project, {title: saved.title, author: saved.author, description: saved.description, processing: saved.processing, auto_fix: saved.auto_fix, entity_version: saved.entity_version});
       await this.host.renamed(project.project_id);
@@ -84,14 +89,21 @@ export class ProjectSettings {
     node.append(heading, el('p', 'muted settings-lead', lead)); this.root.append(node); this.sections.set(key, node);
     return node;
   }
-  private async setStage(stage: PipelineStage, enabled: boolean, settle: () => Promise<void> | undefined) {
+  private setStage(stage: PipelineStage, enabled: boolean, settle: () => Promise<void> | undefined) {
+    const write = this.stages.catch(() => {}).then(() => this.writeStage(stage, enabled, settle)); this.stages = write; return write;
+  }
+  private async writeStage(stage: PipelineStage, enabled: boolean, settle: () => Promise<void> | undefined) {
     const detail = this.detail, project = detail.project;
     // The project's other settings save first, so both writes see the same version.
     await settle();
-    const saved = await api<Pick<ProjectDetail, 'project' | 'pipeline'>>(`/projects/${project.project_id}/pipeline`, 'PATCH', {operation_id: operation(), stage, enabled});
-    detail.pipeline = saved.pipeline; Object.assign(project, {auto_fix: saved.project.auto_fix, entity_version: saved.project.entity_version});
-    this.host.pipeline(project.project_id, saved);
-    return saved.pipeline[stage];
+    const request = api<Pick<ProjectDetail, 'project' | 'pipeline'>>(`/projects/${project.project_id}/pipeline`, 'PATCH', {operation_id: operation(), stage, enabled});
+    this.stageWrite = request;
+    try {
+      const saved = await request;
+      detail.pipeline = saved.pipeline; Object.assign(project, {auto_fix: saved.project.auto_fix, entity_version: saved.project.entity_version});
+      this.host.pipeline(project.project_id, saved);
+      return saved.pipeline[stage];
+    } finally { if (this.stageWrite === request) this.stageWrite = null; }
   }
 
   private async sources(container: HTMLElement) {
@@ -114,7 +126,8 @@ export class ProjectSettings {
           const draft = pending ?? await api<SourceDraftState>(`/source-editions/${source.source_edition_id}/drafts/open`, 'POST', {operation_id: operation(), base_text_version_id: source.active_text_version_id});
           await this.host.editSource(project.project_id, draft, !pending);
         }, 'primary'));
-        const editions = detail.editions.filter(e => e.source_edition_id === source.source_edition_id), versions = [...new Set(editions.map(e => e.text_version_id))];
+        // Only versions an unarchived edition translates can be shown; an archived edition is restored under Editions first (#146).
+        const editions = detail.editions.filter(e => e.source_edition_id === source.source_edition_id && !e.archived), versions = [...new Set(editions.map(e => e.text_version_id))];
         for (const [index, version] of versions.entries()) actions.append(button(version === source.active_text_version_id ? 'Use this source edition' : `Open earlier source · ${index + 1}`, async () => {
           await api(`/projects/${project.project_id}`, 'PATCH', {expected_version: project.entity_version, title: project.title, author: project.author, description: project.description, archived: project.archived, selected_source_edition_id: source.source_edition_id});
           await this.host.showSource(project.project_id, source.source_edition_id, version);
