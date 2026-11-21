@@ -27,7 +27,7 @@ from .storage import AUDIT_ACTOR, identity, now
 
 REVIEW_INSTRUCTIONS = """Review the fixed source before revealing current English and prior conclusions.
 Follow the Reference dictionary permissions in the governing policy. Organization glossary means its authoritative terminology; Reference dictionaries are separate author dictionaries. Use the project-scoped dictionary lookup API only for permitted sources.
-When a concordance index is installed, test disputed wording or constructions against the fixed Tibetan with observable tests for competing readings. Pass exact evidence pins when opening the source context.
+When a concordance index is installed, test disputed wording or constructions against the fixed Tibetan with observable tests for competing readings. Use complementary_tests in the same project-scoped query when another reading has a distinct observable cue. Pass exact evidence pins when opening the source context.
 Retain your initial source analysis and truthfully disclose prior exposure. Then inspect all supplied material.
 For every scoped segment, including clear passages, titles, closing material and source-limited objects, retain:
 Question: the proposition or precise source/interpretive question, including material uncertainties.
@@ -271,7 +271,7 @@ class ExternalReviews:
                 "delivered": {"source": [], "reveal": []}, "reading_ref": None, "created_at": now()}
             if request.concordance_pins:
                 evidence = {}
-                for excerpt in self.s.concordance.retain(request.concordance_pins):
+                for excerpt in self.s.concordance.retain(request.concordance_pins, project_id=run["project_id"]):
                     ref = self.r.artifact(db, excerpt)
                     evidence[ref] = {"reference_id": "concordance_" + ref, "kind": "concordance",
                                      "record_ref": ref, "content": excerpt, "source_first": True}

@@ -1,5 +1,6 @@
 import {api, button, clientId, dialog, dialogActions, el, field, input, notify, operation, report, select} from './client';
 import {autosave, type Autosave} from './autosave';
+import {mountConcordanceSources} from './concordance_sources';
 import {mountDictionaryAccess} from './dictionary_access';
 import {processingControls} from './processing_controls';
 import {pipelineControls, type PipelineStage} from './project_pipeline';
@@ -139,6 +140,7 @@ export class ProjectSettings {
       item.append(actions, this.lineage(source.active_text_version_id));
       container.append(item);
     }
+    mountConcordanceSources(container, project.project_id, project.archived);
   }
   /** How this source version's passages descend from its parent's, read when opened. */
   private lineage(version: string) {

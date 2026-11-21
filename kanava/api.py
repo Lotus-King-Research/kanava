@@ -6,9 +6,10 @@ import json
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal
 from urllib.parse import unquote
 
-from fastapi import FastAPI, Header, Request
+from fastapi import FastAPI, Header, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -19,7 +20,7 @@ from .annotations import Annotations
 from .appearance_settings import AppearanceSettings
 from .backups import MAX_ARCHIVE, Backups, fsync_directory
 from .concordance import Concordance
-from .concordance_contracts import ConcordanceQuery
+from .concordance_contracts import ConcordanceQuery, ConcordanceSourceConnect
 from .contracts import (
     AlignmentDecision,
     AlignmentRepairInput,
@@ -159,13 +160,16 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
         if enable_workers:
             services.pipeline.start()
             services.resource_worker.start()
+            services.concordance.sources.start()
             services.backups.start()
             services.publication_tasks.start()
         try:
             yield
         finally:
             if enable_workers:
-                await asyncio.gather(asyncio.to_thread(services.pipeline.stop), asyncio.to_thread(services.resource_worker.stop), asyncio.to_thread(services.backups.stop), asyncio.to_thread(services.publication_tasks.stop))
+                await asyncio.gather(asyncio.to_thread(services.pipeline.stop), asyncio.to_thread(services.resource_worker.stop),
+                                     asyncio.to_thread(services.concordance.sources.stop), asyncio.to_thread(services.backups.stop),
+                                     asyncio.to_thread(services.publication_tasks.stop))
 
     app = FastAPI(title="Kanava", version=__version__, docs_url=None, redoc_url=None, lifespan=lifecycle)
     app.state.services = services
@@ -204,9 +208,13 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
 
     @app.exception_handler(ValidationError)
     @app.exception_handler(RequestValidationError)
-    async def invalid_request(_request, exc):
-        return JSONResponse({"code": "SCHEMA_INVALID", "message": "The request does not match the required contract.",
-                             "diagnostics": [{"path": ".".join(map(str, e["loc"])), "message": e["msg"]} for e in exc.errors()]}, status_code=422)
+    async def invalid_request(request, exc):
+        result = {"code": "SCHEMA_INVALID", "message": "The request does not match the required contract.",
+                  "diagnostics": [{"path": ".".join(map(str, e["loc"])), "message": e["msg"]} for e in exc.errors()]}
+        if isinstance(exc, RequestValidationError) and request.method == "POST" and request.url.path == "/api/concordance/query":
+            representation = request.query_params.get("format", "full")
+            await asyncio.to_thread(services.concordance.record_rejected_query, exc.body, representation, result)
+        return JSONResponse(result, status_code=422)
 
     @app.get("/api/health")
     def health():
@@ -895,8 +903,21 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
         return services.concordance.status()
 
     @app.post("/api/concordance/query")
-    def concordance_query(body: ConcordanceQuery):
-        return services.concordance.query(body)
+    def concordance_query(body: ConcordanceQuery, representation: Literal["full", "compact"] = Query("full", alias="format")):
+        return services.concordance.query(body, representation=representation)
+
+    @app.get("/api/concordance/history")
+    def concordance_history(project_id: str | None = None, before: int | None = Query(None, ge=1),
+                            limit: int = Query(20, ge=1, le=50)):
+        return services.concordance.history(project_id, before, limit)
+
+    @app.get("/api/concordance/sources")
+    def concordance_sources(project_id: str | None = None):
+        return {"shared": services.concordance.status(), "sources": services.concordance.sources.list(project_id)}
+
+    @app.post("/api/concordance/sources", status_code=202)
+    def connect_concordance_source(body: ConcordanceSourceConnect):
+        return services.concordance.sources.connect(body)
 
     @app.get("/api/corpus")
     def corpus(q: str, limit: int = 30, offset: int = 0):
