@@ -140,9 +140,10 @@ def test_adjacent_atoms_shortlist_observed_sequences_before_candidate_cap(tmp_pa
 
 
 def test_hosted_github_sync_initializes_the_selected_library_and_recovers(tmp_path, monkeypatch, capsys):
+    import sqlite3
     import subprocess
 
-    from kanava import concordance_repository, server_cli
+    from kanava import concordance_index, concordance_repository, server_cli
     from kanava.accounts import Accounts
 
     origin = tmp_path / 'tracked-corpus'
@@ -152,12 +153,14 @@ def test_hosted_github_sync_initializes_the_selected_library_and_recovers(tmp_pa
         return subprocess.check_output(['git', '-C', str(origin), *args], text=True).strip()
 
     def commit():
-        git('add', '--', 'source.md')
+        git('add', '--all')
         git('-c', 'user.name=Corpus test', '-c', 'user.email=corpus@example.test', 'commit', '-qm', 'Corpus revision')
         return git('rev-parse', 'HEAD')
 
     git('init', '-q')
     markdown(origin / 'source.md', GRAMMAR)
+    markdown(origin / 'unchanged.md', GRAMMAR, 'unchanged')
+    markdown(origin / 'removed.md', GRAMMAR, 'removed')
     first = commit()
     repository = 'example/corpus'
     assert concordance_repository._connection(repository, None, None)[0] == 'https://github.com/example/corpus.git'
@@ -174,11 +177,15 @@ def test_hosted_github_sync_initializes_the_selected_library_and_recovers(tmp_pa
     assert server_cli.main(args) == 0
     manifest = json.loads(capsys.readouterr().out)
     assert manifest['source_revision'] == first and manifest['rebuilt'] and manifest['index_seconds'] > 0
+    assert (manifest['update_mode'], manifest['documents_indexed'], manifest['documents_reused']) == ('full', 3, 0)
     assert (directory / 'concordance-sources' / repository / first / 'source.md').read_bytes() == (origin / 'source.md').read_bytes()
     assert client.get('/api/concordance').json()['source_revision'] == first
 
     assert server_cli.main(args) == 0
-    assert not json.loads(capsys.readouterr().out)['rebuilt']
+    status = json.loads(capsys.readouterr().out)
+    assert not status['rebuilt'] and status['documents_indexed'] == 0
+    with sqlite3.connect(directory / INDEX_NAME) as db:
+        db.execute('DROP INDEX windows_by_document')  # Previously published version 2 index.
     (origin / 'source.md').write_text('---\nid: broken\nbody_sha256: invalid\n---\n\n' + GRAMMAR)
     commit()
     assert server_cli.main(args) == 1
@@ -186,7 +193,39 @@ def test_hosted_github_sync_initializes_the_selected_library_and_recovers(tmp_pa
     assert client.get('/api/concordance').json()['source_revision'] == first
 
     markdown(origin / 'source.md', CARRIER)
+    markdown(origin / 'added.md', GRAMMAR, 'added')
+    (origin / 'removed.md').unlink()
+    (origin / 'README.txt').write_text('Unindexed repository metadata.')
     repaired = commit()
+    reads = []
+    original_read = concordance_index._read_markdown
+
+    def counted_read(path):
+        reads.append(path.name)
+        return original_read(path)
+
+    monkeypatch.setattr(concordance_index, '_read_markdown', counted_read)
     assert server_cli.main(args) == 0
-    assert json.loads(capsys.readouterr().out)['source_revision'] == repaired
-    assert client.get('/api/concordance').json()['source_revision'] == repaired
+    status = json.loads(capsys.readouterr().out)
+    assert status['source_revision'] == repaired and status['update_mode'] == 'incremental'
+    assert (status['documents_indexed'], status['documents_reused'], status['documents_removed']) == (2, 1, 1)
+    assert reads == ['added.md', 'source.md']
+    installed = client.get('/api/concordance').json()
+    assert installed['source_revision'] == repaired
+
+    fresh = tmp_path / 'fresh'
+    fresh_manifest = build_index(origin, fresh, repository=repository, source_revision=repaired)
+    assert installed == {'available': True, **fresh_manifest}
+    queries = [
+        {'text': QUERY, 'focus': 'ཀུན་སྣང'},
+        {'text': GRAMMAR, 'tests': [{'id': 'phrase', 'kind': 'construction', 'sequence': [{'form': 'གང་ལ་སྣང'}]}]},
+    ]
+    fresh_api = TestClient(create_app(fresh, enable_workers=False), base_url='http://127.0.0.1')
+    for request in queries:
+        headers = {'X-Kanava-Client': 'test'}
+        a = client.post('/api/concordance/query', json=request, headers=headers).raise_for_status().json()
+        b = fresh_api.post('/api/concordance/query', json=request, headers=headers).raise_for_status().json()
+        assert a == b
+    with sqlite3.connect(directory / INDEX_NAME) as db:
+        counts = db.execute('SELECT term,windows FROM frequencies ORDER BY term').fetchall()
+        assert counts == db.execute('SELECT term,count(*) FROM postings GROUP BY term ORDER BY term').fetchall()

@@ -48,6 +48,7 @@ class Seed:
 @dataclass
 class Match:
     document_id: int
+    path: str
     start: int
     end: int
     rank: tuple
@@ -107,11 +108,11 @@ def _nearby_windows(db, values, scope):
             SELECT p.window_id,sum(a.weight) AS score FROM anchors a
             JOIN postings p ON p.term=a.term JOIN windows w ON w.id=p.window_id
             JOIN documents d ON d.id=w.document_id WHERE 1=1 {filters}
-            GROUP BY p.window_id ORDER BY score DESC,p.window_id LIMIT ?
+            GROUP BY p.window_id ORDER BY score DESC,d.path,p.window_id LIMIT ?
         )
-        SELECT w.document_id,w.data,d.metadata FROM ranked
+        SELECT w.document_id,w.data,d.metadata,d.path FROM ranked
         JOIN windows w ON w.id=ranked.window_id JOIN documents d ON d.id=w.document_id
-        ORDER BY ranked.score DESC,w.id
+        ORDER BY ranked.score DESC,d.path,w.id
         """, [*(part for pair in weights for part in pair), *args, CANDIDATE_LIMIT + 1]).fetchall()
 
 
@@ -155,24 +156,25 @@ def _pattern_windows(db, terms, scope, sample):
     filters, args = _scope_clause(scope)
     required = " AND EXISTS(SELECT 1 FROM postings WHERE term=? AND window_id=p.window_id)" * len(remaining)
     candidates = f"""
-        SELECT w.document_id,w.data,d.metadata FROM postings p
+        SELECT w.document_id,w.data,d.metadata,d.path,p.window_id FROM postings p
         JOIN windows w ON w.id=p.window_id JOIN documents d ON d.id=w.document_id
         WHERE p.term=? {filters} {required}
     """
     bindings = [anchor, *args, *remaining]
     rows = db.execute(candidates + " ORDER BY p.window_id LIMIT ?", [*bindings, CANDIDATE_LIMIT + 1]).fetchall()
     if len(rows) <= CANDIDATE_LIMIT:
-        return rows
+        return sorted(rows, key=lambda row: (row["path"], row["window_id"]))
     # A broad construction may have thousands of candidate windows. Prefer
     # rare surrounding phrases from the seed before applying the window cap.
     context = _frequencies(db, pair_terms([unit[0] for unit in sample]) - terms)
     nearby = sorted(context, key=lambda term: (context[term], term))[:8]
     if not nearby:
-        return rows
+        return db.execute(candidates + " ORDER BY d.path,p.window_id LIMIT ?",
+                          [*bindings, CANDIDATE_LIMIT + 1]).fetchall()
     placeholders = ",".join("?" for _ in nearby)
     return db.execute(candidates + f"""
         ORDER BY (SELECT count(*) FROM postings q WHERE q.window_id=p.window_id
-                  AND q.term IN ({placeholders})) DESC,p.window_id LIMIT ?
+                  AND q.term IN ({placeholders})) DESC,d.path,p.window_id LIMIT ?
         """, [*bindings, *nearby, CANDIDATE_LIMIT + 1]).fetchall()
 
 
@@ -286,7 +288,7 @@ def _rank_witness(rows, seed, sample):
             changes = _differences(values, sample, target[first:last], units[first:last], seed.focus)
             changed = any(change["touches_focus"] for change in changes)
             rank = (edits / len(values) - (0.10 if changed else 0), edits)
-            yield Match(row["document_id"], start, end, rank, {"changes": changes})
+            yield Match(row["document_id"], row["path"], start, end, rank, {"changes": changes})
 
 
 def _rank_construction(rows, seed, sample, steps):
@@ -301,7 +303,7 @@ def _rank_construction(rows, seed, sample, steps):
             explicit = sum(kind in {"form", "mark"} for kind, _, _ in cues)
             overlap = len(anchors.intersection(values[max(0, first - 8):last + 8]))
             distance = abs(seed.start - start) if same_source else 0
-            yield Match(row["document_id"], start, end, (-explicit, -overlap, not same_source, distance, end - start),
+            yield Match(row["document_id"], row["path"], start, end, (-explicit, -overlap, not same_source, distance, end - start),
                         {"cues": [{"operator": op, "span": [a, b]} for op, a, b in cues]})
 
 
@@ -311,7 +313,7 @@ def _best(matches, limit):
         key = (hit.document_id, hit.start, hit.end)
         if key not in unique or hit.rank < unique[key].rank:
             unique[key] = hit
-    return sorted(unique.values(), key=lambda hit: (*hit.rank, hit.document_id, hit.start, hit.end))[:limit]
+    return sorted(unique.values(), key=lambda hit: (*hit.rank, hit.path, hit.start, hit.end))[:limit]
 
 
 def _locator(document, manifest, start, end):
