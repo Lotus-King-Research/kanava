@@ -97,8 +97,10 @@ test('dialogs use one type scale and the 4 px grid',async({page})=>{
     {await dialogOf(page,show);await audit(page,name,seen);await dismiss(page);}
   // Everything else is in the command palette, which is itself a dialog, as is the switcher.
   const command=async(name:string)=>{await page.keyboard.press('ControlOrMeta+k');await page.keyboard.type(name);await expect(page.getByRole('dialog',{name:'Command palette'}).getByRole('option').first()).toContainText(name);await page.keyboard.press('Enter');};
-  for(const name of ['Search entire project','Add edition','Source editions'])
-    {await dialogOf(page,()=>command(name));await audit(page,name,seen);await dismiss(page);}
+  {await dialogOf(page,()=>command('Search entire project'));await audit(page,'Search entire project',seen);await dismiss(page);}
+  // Adding an edition or a language opens its dialog over Project settings.
+  for(const name of ['Add edition','Add language'])
+    {await dialogOf(page,()=>command(name));await audit(page,name,seen);await dismiss(page);await page.keyboard.press('Escape');await expect(page.getByRole('region',{name:'Project settings',exact:true})).toHaveCount(0);}
   await dialogOf(page,()=>page.keyboard.press('ControlOrMeta+k'));await audit(page,'palette',seen);await dismiss(page);
   await dialogOf(page,async()=>{await page.keyboard.press('ControlOrMeta+p');await page.keyboard.type('1');await expect(page.getByRole('dialog',{name:'Go to'}).getByRole('option').first()).toBeVisible();});await audit(page,'switcher',seen);await dismiss(page);
   expect(new Set([...seen.values()].flat()).size).toBeLessThanOrEqual(6);

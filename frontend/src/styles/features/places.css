@@ -39,6 +39,9 @@
   .settings-item > h4 { margin: 0 0 var(--space-3); }
   .settings-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); }
   .settings-add { margin-top: var(--space-4); }
+  .settings-policies { display: flex; flex-direction: column; gap: var(--space-1); margin: 0 0 var(--space-3); font-size: var(--text-sm); }
+  .project-settings .pipeline-controls { max-inline-size: 28rem; margin-block: var(--space-4); }
+  .source-lineage { margin-top: var(--space-3); font-size: var(--text-sm); }
   .settings-notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-6); padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-container); background: var(--raised); }
   .settings-notice > p { margin: 0; }
 

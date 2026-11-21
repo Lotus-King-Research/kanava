@@ -28,7 +28,7 @@ test('organization limits project setup, persists selections, and defines the em
   const access = await page.request.get('/api/dictionaries/access', {params: {project_id: pid}});
   expect((await access.json()).allowed_sources).toEqual(['lotus_king']);
   await menuCommand(page, 'Project settings');
-  const card = page.locator(`[data-project="${pid}"]`);
+  const card = page.getByRole('region', {name: 'Project settings', exact: true}).locator(`[data-project="${pid}"]`);
   await card.getByText('Reference dictionaries for agents', {exact: true}).click();
   await expect(card.getByRole('checkbox', {name: 'Allow Lotus King for agents', exact: true})).toBeChecked();
   const clearing = page.waitForResponse(response => response.request().method() === 'PUT' && response.url().endsWith(`/settings/${pid}/reference_dictionaries`));

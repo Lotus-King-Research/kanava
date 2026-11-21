@@ -1,52 +1,168 @@
-import {api, button, clientId, dialog, dialogActions, el, field, input, notify, operation, select} from './client';
-import {autosave} from './autosave';
+import {api, button, clientId, dialog, dialogActions, el, field, input, notify, operation, report, select} from './client';
+import {autosave, type Autosave} from './autosave';
 import {mountDictionaryAccess} from './dictionary_access';
-import {autoFixControls, processingControls} from './processing_controls';
-import type {Edition, Project, ProjectDetail} from './types';
+import {processingControls} from './processing_controls';
+import {pipelineControls, type PipelineStage} from './project_pipeline';
+import type {SourceDraftState} from './source_editor';
+import type {Edition, Project, ProjectDetail, SourceEdition} from './types';
 /** An edition's purpose, as the translator says it. */
 const purposes: Record<string, string> = {readable: 'readable translation', close: 'word-for-word translation', custom: 'own purpose'};
 interface ManagedEdition extends Edition {archived: boolean; entity_version: number}
 interface Summary {edition: ManagedEdition; content_hash: string; accepted: number; drafts: number}
+type PolicyContext = {effective: {collections: {name: string; revision: number}[]}};
+type LineagePage = {entries: {parent_segment_ids: number[]; child_segment_ids: number[]; relation: string}[]; total: number; next_after: number | null};
+
+/** Project settings' sections, in order. Commands open the place at one of them. */
+export const projectSections = [['project', 'Project'], ['processing', 'Processing'], ['sources', 'Sources'], ['editions', 'Editions'], ['archive', 'Archive']] as const;
+export type ProjectSection = typeof projectSections[number][0];
+
 interface Host {
   /** The project was archived or restored, or an edition was added, archived or duplicated: show what should be open now. */
   changed(projectId: string, archived?: boolean): Promise<void>;
-  /** A title, author, description or edition name changed: show the new names. */
+  /** A title, author, description or edition or source name changed: show the new names. */
   renamed(projectId: string): Promise<void>;
+  /** A pipeline stage was switched: the bar and the palette show the new state. */
+  pipeline(projectId: string, saved: Pick<ProjectDetail, 'project' | 'pipeline'>): void;
+  /** Open a source draft over the text; `fresh` when it was just started rather than resumed. */
+  editSource(projectId: string, draft: SourceDraftState, fresh: boolean): Promise<void>;
+  /** The project now reads from this source edition: show its text at this source version. */
+  showSource(projectId: string, sourceId: string, textVersionId: string): Promise<void>;
+  /** Open the Glossary or Guidelines place for one edition. */
+  policies(projectId: string, editionId: string, place: 'glossary' | 'guidelines'): Promise<void>;
+  /** The edition open in the workbench, when it belongs to this project. */
+  current(projectId: string): Edition | null;
 }
 
-/** One project's settings, shown in the work area: its names and processing, its editions, and archiving. */
+/** One project's settings, the one place for how a project is configured: its names, its processing, its sources and
+ * editions, and archiving. The workbench's other surfaces show this state and link here. */
 export class ProjectSettings {
+  private saves: Autosave[] = [];
+  private sections = new Map<ProjectSection, HTMLElement>();
   constructor(private root: HTMLElement, private detail: ProjectDetail, private host: Host) {}
   async mount() {
     const detail = this.detail, project = detail.project, root = this.root;
-    root.classList.add('project-settings'); root.replaceChildren();
+    root.classList.add('project-settings'); root.replaceChildren(); root.dataset.project = project.project_id;
     if (project.archived) {
       const notice = el('section', 'settings-notice');
       notice.append(el('p', '', 'Archived. Hidden from the Library until restored.'), button('Restore project', () => this.archive(false), 'primary'));
       root.append(notice);
     }
-    const card = el('section', 'settings-section'); card.dataset.project = project.project_id;
     const title = input(project.title), author = input(project.author), description = input(project.description);
     const processing = processingControls(project.processing, 'Applies to new processing runs.');
-    const autoFix = autoFixControls(project.auto_fix);
-    autosave([title, author, description, ...processing.fields, ...autoFix.fields], async () => {
-      const saved = await api<Project>(`/projects/${project.project_id}/management`, 'PATCH', {operation_id: operation(), expected_version: project.entity_version, title: title.value, author: author.value, description: description.value, archived: project.archived, processing: processing.value(), auto_fix: autoFix.value()});
+    const state = {...detail.pipeline};
+    let saving: Autosave | null = null;
+    const pipeline = pipelineControls(state, (stage, enabled) => this.setStage(stage, enabled, () => saving?.flush()), {rounds: project.auto_fix?.rounds, disabled: project.archived});
+    saving = this.save(autosave([title, author, description, ...processing.fields, pipeline.rounds], async () => {
+      const saved = await api<Project>(`/projects/${project.project_id}/management`, 'PATCH', {operation_id: operation(), expected_version: project.entity_version, title: title.value, author: author.value, description: description.value, archived: project.archived, processing: processing.value(), auto_fix: {enabled: state.auto_fix, rounds: Number(pipeline.rounds.value)}});
       Object.assign(project, {title: saved.title, author: saved.author, description: saved.description, processing: saved.processing, auto_fix: saved.auto_fix, entity_version: saved.entity_version});
       await this.host.renamed(project.project_id);
-    }, {valid: () => !!title.value.trim(), invalid: 'a project needs a title.', within: root});
-    card.append(el('h3', 'settings-heading', 'Project'), el('p', 'muted settings-lead', 'Changes save as you type.'), field('Title', title), field('Author', author), field('Description', description), processing.container, autoFix.container);
-    root.append(card);
-    await mountDictionaryAccess(card, project.project_id);
-    const editions = el('section', 'settings-section');
-    editions.append(el('h3', 'settings-heading', 'Translation editions'));
-    for (const edition of detail.editions as ManagedEdition[]) {
+    }, {valid: () => !!title.value.trim(), invalid: 'a project needs a title.', within: root}));
+
+    const about = this.section('project', 'Changes save as you type.');
+    about.append(field('Title', title), field('Author', author), field('Description', description));
+
+    const run = this.section('processing', project.archived ? 'Restore the project to switch its pipeline stages.' : 'Mode, batch size and Auto-fix rounds apply to new runs. Pipeline switches take effect at once.');
+    run.append(processing.container, pipeline.section);
+    await mountDictionaryAccess(run, project.project_id);
+
+    await this.sources(this.section('sources', project.archived ? 'Restore the project to edit its sources.' : 'The Tibetan each edition translates. Source edits save as a draft.'));
+    await this.editions(this.section('editions', 'Each edition is one translation of a source, with its own glossary and guidelines.'));
+    if (!project.archived) this.section('archive', 'Archived projects are hidden from the Library and can be restored from its table.').append(button('Archive project…', () => this.archive(true), 'quiet'));
+  }
+  /** Brings one section into view and moves focus to its heading. */
+  show(section: ProjectSection) {
+    const node = this.sections.get(section), heading = node?.querySelector<HTMLElement>('.settings-heading');
+    if (!node || !heading) return;
+    node.scrollIntoView({block: 'start'}); heading.focus({preventScroll: true});
+  }
+  /** Saves what is waiting, then stops listening. */
+  dispose() {const saves = this.saves; this.saves = []; void Promise.all(saves.map(save => save.flush())).catch(report).finally(() => saves.forEach(save => save.dispose()));}
+  private save(handle: Autosave) {this.saves.push(handle); return handle;}
+  private section(key: ProjectSection, lead: string) {
+    const node = el('section', 'settings-section'), title = projectSections.find(([name]) => name === key)![1], heading = el('h3', 'settings-heading', title);
+    heading.id = `project-section-${key}`; heading.tabIndex = -1; node.dataset.section = key; node.setAttribute('aria-labelledby', heading.id);
+    node.append(heading, el('p', 'muted settings-lead', lead)); this.root.append(node); this.sections.set(key, node);
+    return node;
+  }
+  private async setStage(stage: PipelineStage, enabled: boolean, settle: () => Promise<void> | undefined) {
+    const detail = this.detail, project = detail.project;
+    // The project's other settings save first, so both writes see the same version.
+    await settle();
+    const saved = await api<Pick<ProjectDetail, 'project' | 'pipeline'>>(`/projects/${project.project_id}/pipeline`, 'PATCH', {operation_id: operation(), stage, enabled});
+    detail.pipeline = saved.pipeline; Object.assign(project, {auto_fix: saved.project.auto_fix, entity_version: saved.project.entity_version});
+    this.host.pipeline(project.project_id, saved);
+    return saved.pipeline[stage];
+  }
+
+  private async sources(container: HTMLElement) {
+    const detail = this.detail, project = detail.project;
+    const drafts = project.archived ? [] : await api<SourceDraftState[]>(`/projects/${project.project_id}/source-drafts`);
+    for (const source of detail.source_editions.filter(s => !s.archived)) {
+      const item = el('article', 'settings-item source-edition-entry'), name = input(source.name);
+      const heading = el('h4', '', source.name + (source.source_edition_id === project.selected_source_edition_id ? ' · in use' : ''));
+      name.disabled = project.archived;
+      this.save(autosave([name], async () => {
+        const saved = await api<SourceEdition>(`/source-editions/${source.source_edition_id}`, 'PATCH', {expected_revision: source.entity_version, name: name.value});
+        source.name = saved.name; source.entity_version = saved.entity_version; heading.textContent = saved.name + (source.source_edition_id === project.selected_source_edition_id ? ' · in use' : '');
+        await this.host.renamed(project.project_id);
+      }, {valid: () => !!name.value.trim(), invalid: 'a source edition needs a name.', within: this.root}));
+      item.append(heading, field(source.is_original ? 'Original source' : 'Source edition', name));
+      const actions = el('div', 'settings-actions');
+      if (!project.archived) {
+        const pending = drafts.find(d => d.state === 'editing' && [d.parent_source_edition_id, d.working_source_edition_id].includes(source.source_edition_id));
+        actions.append(button(pending ? 'Resume source draft' : 'Edit source', async () => {
+          const draft = pending ?? await api<SourceDraftState>(`/source-editions/${source.source_edition_id}/drafts/open`, 'POST', {operation_id: operation(), base_text_version_id: source.active_text_version_id});
+          await this.host.editSource(project.project_id, draft, !pending);
+        }, 'primary'));
+        const editions = detail.editions.filter(e => e.source_edition_id === source.source_edition_id), versions = [...new Set(editions.map(e => e.text_version_id))];
+        for (const [index, version] of versions.entries()) actions.append(button(version === source.active_text_version_id ? 'Use this source edition' : `Open earlier source · ${index + 1}`, async () => {
+          await api(`/projects/${project.project_id}`, 'PATCH', {expected_version: project.entity_version, title: project.title, author: project.author, description: project.description, archived: project.archived, selected_source_edition_id: source.source_edition_id});
+          await this.host.showSource(project.project_id, source.source_edition_id, version);
+        }, 'quiet'));
+      }
+      actions.append(button('Compare with ancestor', () => compareSource(project.project_id, source.active_text_version_id), 'quiet'));
+      item.append(actions, this.lineage(source.active_text_version_id));
+      container.append(item);
+    }
+  }
+  /** How this source version's passages descend from its parent's, read when opened. */
+  private lineage(version: string) {
+    const details = el('details', 'source-lineage'), body = el('div'), nav = el('div', 'panel-actions'), path = `/sources/${version}/lineage`;
+    details.append(el('summary', '', 'Source correspondence'), body, nav);
+    const render = (page: LineagePage, first: LineagePage) => {
+      body.replaceChildren(...page.entries.map(entry => el('p', 'muted', `${entry.parent_segment_ids.join(', ')} → ${entry.child_segment_ids.join(', ') || 'removed'} · ${entry.relation.replaceAll('_', ' ')}`)));
+      nav.replaceChildren(button('First correspondences', () => render(first, first), 'quiet'));
+      if (page.next_after !== null) nav.append(button('More correspondences', async () => render(await api<LineagePage>(`${path}?after=${page.next_after}`), first), 'quiet'));
+    };
+    let loaded = false;
+    details.addEventListener('toggle', () => {
+      if (!details.open || loaded) return; loaded = true; body.replaceChildren(el('p', 'muted', 'Loading…'));
+      void api<LineagePage | null>(`${path}?after=0`).then(first => {
+        if (first) render(first, first); else {body.replaceChildren(el('p', 'muted', 'Original Tibetan text: no earlier source.')); nav.replaceChildren();}
+      }).catch(error => {loaded = false; body.replaceChildren(); report(error);});
+    });
+    return details;
+  }
+
+  private async editions(container: HTMLElement) {
+    const detail = this.detail, project = detail.project, editions = detail.editions as ManagedEdition[];
+    const contexts = await Promise.all(editions.map(e => api<PolicyContext>(`/editions/${e.translation_edition_id}/policy-context?summary=true`).catch(() => null)));
+    const sourceName = (id: string) => detail.source_editions.length > 1 ? detail.source_editions.find(s => s.source_edition_id === id)?.name : undefined;
+    for (const [index, edition] of editions.entries()) {
       const item = el('article', 'settings-item'), name = input(edition.name), heading = el('h4', '', edition.name);
-      autosave([name], async () => {
+      item.dataset.edition = edition.translation_edition_id;
+      this.save(autosave([name], async () => {
         const saved = await api<ManagedEdition>(`/editions/${edition.translation_edition_id}`, 'PATCH', {operation_id: operation(), expected_version: edition.entity_version, name: name.value, archived: edition.archived});
         edition.name = saved.name; edition.entity_version = saved.entity_version; heading.textContent = saved.name;
         await this.host.renamed(project.project_id);
-      }, {valid: () => !!name.value.trim(), invalid: 'an edition needs a name.', within: root});
+      }, {valid: () => !!name.value.trim(), invalid: 'an edition needs a name.', within: this.root}));
+      const meta = [edition.target_language, purposes[edition.purpose] ?? edition.purpose, sourceName(edition.source_edition_id), edition.archived ? 'archived' : ''].filter(Boolean).join(' · ');
+      const context = contexts[index], collections = context ? context.effective.collections.map(p => `${p.name} · revision ${p.revision}`).join(' · ') || 'No selected collections' : 'Unavailable';
+      const policies = el('p', 'settings-policies'); policies.append(el('span', 'field-label', 'Glossary & guidelines'), el('span', 'muted', collections));
       const actions = el('div', 'settings-actions');
+      if (!project.archived && !edition.archived) actions.append(
+        button('Edit glossary', () => this.host.policies(project.project_id, edition.translation_edition_id, 'glossary'), 'quiet'),
+        button('Edit guidelines', () => this.host.policies(project.project_id, edition.translation_edition_id, 'guidelines'), 'quiet'));
       actions.append(button(edition.archived ? 'Restore edition' : 'Archive edition', async () => {
         const confirm = dialog(edition.archived ? 'Restore this edition?' : 'Archive this edition?');
         confirm.append(el('p', '', edition.name), dialogActions(button(edition.archived ? 'Restore edition' : 'Archive edition', async () => {
@@ -54,16 +170,13 @@ export class ProjectSettings {
           confirm.close(); await this.host.changed(project.project_id);
         }, 'primary')));
       }, 'quiet'), button('Duplicate edition…', () => this.duplicate(edition), 'quiet'));
-      item.append(heading, field('Edition name', name), el('p', 'muted', `${edition.target_language} · ${purposes[edition.purpose] ?? edition.purpose}${edition.archived ? ' · archived' : ''}`), actions);
-      editions.append(item);
+      item.append(heading, field('Edition name', name), el('p', 'muted', meta), policies, actions);
+      container.append(item);
     }
-    editions.append(button('Add target language…', () => this.language(), 'quiet settings-add'));
-    root.append(editions);
-    if (!project.archived) {
-      const archive = el('section', 'settings-section');
-      archive.append(el('h3', 'settings-heading', 'Archive'), el('p', 'muted settings-lead', 'Archived projects are hidden from the Library and can be restored from its table.'), button('Archive project…', () => this.archive(true), 'quiet'));
-      root.append(archive);
-    }
+    if (project.archived) return;
+    const add = el('div', 'settings-actions settings-add');
+    add.append(button('Add edition…', () => this.addEdition(), 'quiet'), button('Add language…', () => this.addLanguage(), 'quiet'));
+    container.append(add, el('p', 'muted', 'Add edition adds one more translation in a language the project has, with its own name and purpose. Add language starts a new target language with its standard editions. Both queue translation.'));
   }
   private archive(archived: boolean) {
     const project = this.detail.project, confirmation = dialog(archived ? 'Archive this project?' : 'Restore this project?');
@@ -81,14 +194,40 @@ export class ProjectSettings {
         notify(`${result.copied_drafts} drafts created.`); modal.close(); await this.host.changed(edition.project_id);
       }, 'primary')));
   }
-  private language() {
-    const project = this.detail, sources = project.source_editions.filter(s => !s.archived), modal = dialog('Add target language');
-    const language = input('', 'fr, de, zh…'), source = select(sources.map(s => ({value: s.source_edition_id, label: s.name})), project.project.selected_source_edition_id);
-    modal.append(field('Language tag', language), field('Source edition', source), el('p', 'muted', 'Creates Word and Readable editions and queues translation for the selected source.'),
-      dialogActions(button('Create language editions', async () => {
-        const selected = sources.find(s => s.source_edition_id === source.value)!;
-        await api(`/projects/${project.project.project_id}/languages`, 'POST', {operation_id: operation(), language: language.value, source_edition_id: source.value, expected_text_version_id: selected.active_text_version_id});
-        modal.close(); await this.host.changed(project.project.project_id);
+  /** The project's current source editions, the open edition's first. */
+  private sourceChoice() {
+    const detail = this.detail, current = this.host.current(detail.project.project_id), sources = detail.source_editions.filter(s => !s.archived);
+    const chosen = current?.source_edition_id ?? detail.project.selected_source_edition_id;
+    return {sources, current, control: select(sources.map(s => ({value: s.source_edition_id, label: s.name})), sources.some(s => s.source_edition_id === chosen) ? chosen : sources[0]?.source_edition_id ?? '')};
+  }
+  /** One more edition of a source, in a language of the translator's choosing, with its own name and purpose. */
+  addEdition() {
+    const project = this.detail.project; if (project.archived) return;
+    const {sources, current, control} = this.sourceChoice(), modal = dialog('Add edition');
+    const name = input('', 'Edition name'), language = input(current?.target_language ?? 'en');
+    const choices = project.include_word_translation === false ? ['readable', 'custom'] : ['close', 'readable', 'custom'];
+    const purpose = select(choices.map(value => ({value, label: purposes[value][0].toUpperCase() + purposes[value].slice(1)})), 'custom');
+    name.autofocus = true;
+    modal.append(field('Name', name), field('Language tag', language, 'For example en, fr, de or zh.'), field('Editorial purpose', purpose), field('Source edition', control),
+      el('p', 'muted', 'Adds one edition and queues its translation.'),
+      dialogActions(button('Create edition', async () => {
+        const source = sources.find(s => s.source_edition_id === control.value)!;
+        // The open edition's source keeps the version it reads; any other source gives its current text.
+        const version = current?.source_edition_id === source.source_edition_id ? current.text_version_id : source.active_text_version_id;
+        await api(`/projects/${project.project_id}/editions`, 'POST', {name: name.value, language: language.value, purpose: purpose.value, source_edition_id: source.source_edition_id, text_version_id: version, parent_edition_id: null});
+        modal.close(); await this.host.changed(project.project_id);
+      }, 'primary')));
+  }
+  /** A new target language: its standard editions, translated from the chosen source. */
+  addLanguage() {
+    const project = this.detail.project; if (project.archived) return;
+    const {sources, control} = this.sourceChoice(), modal = dialog('Add language'), language = input('', 'fr, de, zh…');
+    const editions = project.include_word_translation === false ? 'a Readable edition' : 'Word and Readable editions';
+    modal.append(field('Language tag', language), field('Source edition', control), el('p', 'muted', `Creates ${editions} in this language and queues their translation from the selected source.`),
+      dialogActions(button('Add language', async () => {
+        const selected = sources.find(s => s.source_edition_id === control.value)!;
+        await api(`/projects/${project.project_id}/languages`, 'POST', {operation_id: operation(), language: language.value, source_edition_id: selected.source_edition_id, expected_text_version_id: selected.active_text_version_id});
+        modal.close(); await this.host.changed(project.project_id);
       }, 'primary')));
   }
 }
