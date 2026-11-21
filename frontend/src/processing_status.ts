@@ -1,5 +1,5 @@
 import {api, button, el, notify} from './client';
-import type {PipelineState} from './project_pipeline';
+import {pipelineSummary, type PipelineState} from './project_pipeline';
 
 /** The bar's processing status (H1): what the AI is doing for this text, at a glance, and a way on
  * when it needs you. The summary comes from /projects/{id}/status (kanava/desk.py). */
@@ -72,8 +72,9 @@ export async function resumeProcessing(projectId: string) {
   return result.resumed;
 }
 
-/** The popover under the chip: the current run, what needs you, and the way to the full history. */
-export function processingPanel(body: HTMLElement, summary: ProcessingSummary | null, actions: {projectId: string; history: () => unknown; check: () => unknown; changed: () => unknown}) {
+/** The popover under the chip: the current run, what needs you, which pipeline stages are on, and the ways to the full
+ * history and to Project settings, where the pipeline is changed. */
+export function processingPanel(body: HTMLElement, summary: ProcessingSummary | null, actions: {projectId: string; pipeline?: PipelineState; history: () => unknown; settings?: () => unknown; check: () => unknown; changed: () => unknown}) {
   const {text} = describe(summary), active = summary?.active ?? null;
   const head = el('div', 'processing-now'); head.append(el('p', 'processing-title', text));
   if (active?.kind === 'pipeline' && active.total) {
@@ -98,6 +99,12 @@ export function processingPanel(body: HTMLElement, summary: ProcessingSummary | 
     }, 'primary');
     body.append(list, retry);
   }
-  const more = el('div', 'panel-actions'); more.append(button('Open Processing', async () => { await actions.history(); }, 'quiet'), button('Check the AI connection', async () => { await actions.check(); }, 'quiet'));
+  if (actions.pipeline) {
+    const pipeline = el('p', 'processing-pipeline'); pipeline.append(el('span', 'processing-reason', 'Pipeline'), el('span', 'muted', pipelineSummary(actions.pipeline)));
+    body.append(pipeline);
+  }
+  const more = el('div', 'panel-actions'); more.append(button('Open Processing', async () => { await actions.history(); }, 'quiet'));
+  if (actions.settings) {const settings = actions.settings; more.append(button('Project settings', async () => { await settings(); }, 'quiet'));}
+  more.append(button('Check the AI connection', async () => { await actions.check(); }, 'quiet'));
   body.append(more);
 }

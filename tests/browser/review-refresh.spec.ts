@@ -101,7 +101,7 @@ test('A new project can opt into a bounded automatically repeated correction', a
   const form = page.getByRole('dialog', {name: 'New translation', exact: true});
   const names = ['Auto-translate', 'Auto-review', 'Auto-fix', 'Final edit'];
   await expect(form.getByRole('switch')).toHaveText(names);
-  const limit = form.getByLabel('Maximum correction repeats per passage and edition', {exact: true});
+  const limit = form.getByLabel('Auto-fix rounds', {exact: true});
   await expect(limit).toBeHidden();
   await form.getByRole('switch', {name: 'Auto-fix', exact: true}).click();
   await expect(limit).toHaveValue('3');
@@ -111,12 +111,27 @@ test('A new project can opt into a bounded automatically repeated correction', a
   await form.getByRole('button', {name: 'Create translation', exact: true}).click();
   const {project} = await (await created).json();
   expect(project.auto_fix).toEqual({enabled: true, rounds: 5});
+  // The bar's popover shows the pipeline and links to Project settings, which changes it.
   const chip = page.getByRole('button', {name: 'Processing off', exact: true});
   await chip.click();
   const menu = page.getByRole('dialog', {name: 'Processing', exact: true});
-  await expect(menu.getByRole('switch')).toHaveText(names);
-  await menu.getByRole('switch', {name: 'Auto-fix', exact: true}).click();
-  await expect(menu.getByRole('switch', {name: 'Auto-fix', exact: true})).toHaveAttribute('aria-checked', 'false');
+  await expect(menu.getByRole('switch')).toHaveCount(0);
+  await expect(menu.locator('.processing-pipeline')).toHaveText('PipelineAuto-translate · Auto-review · Auto-fix');
+  await menu.getByRole('button', {name: 'Project settings', exact: true}).click();
+  const settings = page.getByRole('region', {name: 'Project settings', exact: true});
+  const processing = settings.getByRole('region', {name: 'Processing', exact: true});
+  await expect(processing.getByRole('heading', {name: 'Processing', exact: true})).toBeFocused();
+  await expect(processing.getByRole('switch')).toHaveText(names);
+  // Auto-fix is one control, with its rounds beside it.
+  await expect(settings.getByText(/Auto-fix AI review findings|Maximum correction repeats/)).toHaveCount(0);
+  const rounds = processing.getByLabel('Auto-fix rounds', {exact: true});
+  await expect(rounds).toHaveValue('5');
+  await processing.getByRole('switch', {name: 'Auto-fix', exact: true}).click();
+  await expect(processing.getByRole('switch', {name: 'Auto-fix', exact: true})).toHaveAttribute('aria-checked', 'false');
+  await expect(rounds).toBeHidden();
+  await page.keyboard.press('Escape'); await expect(settings).toHaveCount(0);
+  await chip.click();
+  await expect(menu.locator('.processing-pipeline')).toHaveText('PipelineAuto-translate · Auto-review');
   await page.keyboard.press('Escape');
   await page.getByRole('button', {name: 'Search or run a command', exact: true}).click();
   const palette = page.getByRole('combobox', {name: 'Command palette', exact: true});
@@ -128,7 +143,14 @@ test('A new project can opt into a bounded automatically repeated correction', a
   await expect(page.getByRole('option', {name: 'Auto-fix, on', exact: true})).toBeVisible();
   await page.reload();
   await chip.click();
-  await expect(menu.getByRole('switch', {name: 'Auto-fix', exact: true})).toHaveAttribute('aria-checked', 'true');
+  await expect(menu.locator('.processing-pipeline')).toHaveText('PipelineAuto-translate · Auto-review · Auto-fix');
+  await page.keyboard.press('Escape');
   const stored = await (await page.request.get(`/api/projects/${project.project_id}`)).json();
   expect(stored.project.auto_fix).toEqual({enabled: true, rounds: 5});
+  // The rounds save as they change, and keep Auto-fix on.
+  await menuCommand(page, 'Project settings');
+  const saved = page.waitForResponse(r => r.url().endsWith(`/projects/${project.project_id}/management`) && r.request().method() === 'PATCH');
+  await processing.getByLabel('Auto-fix rounds', {exact: true}).selectOption('2');
+  expect((await (await saved).json()).auto_fix).toEqual({enabled: true, rounds: 2});
+  await expect(processing.getByRole('switch', {name: 'Auto-fix', exact: true})).toHaveAttribute('aria-checked', 'true');
 });

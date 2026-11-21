@@ -97,7 +97,7 @@ test('processing mode is selectable at import and editable in project settings',
   await expect(page.locator('.bar-title-text')).toHaveText('Batch settings fixture');
 
   await menuCommand(page, 'Project settings');
-  const card = page.locator(`[data-project="${project.project_id}"]`);
+  const card = page.getByRole('region', {name: 'Project settings', exact: true}).locator(`[data-project="${project.project_id}"]`);
   const saved = page.waitForResponse(r => r.url().endsWith(`/projects/${project.project_id}/management`) && r.request().method() === 'PATCH');
   await card.getByLabel('Processing mode', {exact: true}).selectOption('whole');
   expect((await (await saved).json()).processing).toEqual({mode: 'whole', batch_size: 31});

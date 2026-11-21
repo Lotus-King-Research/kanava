@@ -217,15 +217,25 @@ test('every form dialog opens with focus on its first field, and Close comes las
     expect(last, title).toBe('Close');
     return modal;
   };
-  for (const [command, title] of [['Add edition', 'Add translation edition'], ['New translation', 'New translation'], ['Source editions', 'Source editions'], ['Publish', 'Publish']] as const) {
+  for (const [command, title] of [['New translation', 'New translation'], ['Publish', 'Publish']] as const) {
     await palette(page, command); await first(title);
     await page.keyboard.press('Escape'); await expect(page.getByRole('dialog', {name: title, exact: true})).toHaveCount(0);
   }
-  // Project settings is a place; its own dialogs still take focus and close back to it.
-  await palette(page, 'Project settings');
-  const manage = page.getByRole('region', {name: 'Project settings', exact: true}); await expect(manage.getByLabel('Title', {exact: true}).first()).toBeVisible();
-  await manage.getByRole('button', {name: 'Add target language…', exact: true}).click();
-  await first('Add target language'); await page.keyboard.press('Escape'); await expect(manage).toBeVisible();
+  // Project settings is a place; its own dialogs still take focus and close back to it. The palette's
+  // project commands are shortcuts into it.
+  const manage = page.getByRole('region', {name: 'Project settings', exact: true});
+  for (const [command, title] of [['Add edition', 'Add edition'], ['Add language', 'Add language']] as const) {
+    await palette(page, command); await expect(manage).toBeVisible(); await first(title);
+    await page.keyboard.press('Escape'); await expect(page.getByRole('dialog', {name: title, exact: true})).toHaveCount(0); await expect(manage).toBeVisible();
+    await page.keyboard.press('Escape'); await expect(manage).toHaveCount(0);
+  }
+  await palette(page, 'Source editions'); await expect(manage.getByRole('heading', {name: 'Sources', exact: true})).toBeFocused();
+  await page.keyboard.press('Escape'); await expect(manage).toHaveCount(0);
+  await palette(page, 'Project settings'); await expect(manage.getByLabel('Title', {exact: true}).first()).toBeVisible();
+  await manage.getByRole('button', {name: 'Add language…', exact: true}).click();
+  await first('Add language'); await page.keyboard.press('Escape'); await expect(manage).toBeVisible();
+  await manage.getByRole('button', {name: 'Add edition…', exact: true}).click();
+  await first('Add edition'); await page.keyboard.press('Escape'); await expect(manage).toBeVisible();
   await page.keyboard.press('Escape'); await expect(manage).toHaveCount(0);
   // Link, from a selection with ⌘K.
   // Select the first word ("Celestial"): the translation is shorter than its column, so a click at its centre lands after the text.
