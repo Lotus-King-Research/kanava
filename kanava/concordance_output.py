@@ -10,6 +10,8 @@ def compact_concordance(result):
     documents, file_indices, tests = [], {}, []
     hidden_tests = {}
     repository_url = None
+    corpora = result.get("corpora", [])
+    corpus_indices = {corpus["corpus_revision"]: index for index, corpus in enumerate(corpora)}
     for test in result["tests"]:
         if not test["hits"]:
             status = "match_found" if test["match_found"] else "no_match"
@@ -21,12 +23,14 @@ def compact_concordance(result):
         for hit in test["hits"]:
             pin, locator = hit["pin"], hit["locator"]
             path, sha = pin["path"], pin["document_sha256"]
-            identity = path, sha
+            identity = pin["corpus_revision"], path, sha
             if identity not in file_indices:
                 metadata = locator["metadata"]
                 document = {key: metadata[key] for key in DOCUMENT_FIELDS if key in metadata}
                 document.update(path=path, sha256=sha)
-                if locator["file_url"]:
+                if corpora:
+                    document["corpus"] = corpus_indices[pin["corpus_revision"]]
+                elif locator["file_url"]:
                     repository_url = "/".join(locator["file_url"].split("/", 5)[:5])
                 file_indices[identity] = len(documents)
                 documents.append(document)
@@ -44,7 +48,10 @@ def compact_concordance(result):
             if focal_changes:
                 excerpt["focal_changes"] = focal_changes
             excerpts.append(excerpt)
-        tests.append({key: test[key] for key in TEST_FIELDS} | {"hits": excerpts})
+        compact_test = {key: test[key] for key in TEST_FIELDS} | {"hits": excerpts}
+        if test.get("complementary"):
+            compact_test["complementary"] = True
+        tests.append(compact_test)
     compact = {key: result[key] for key in RESPONSE_FIELDS} | {"documents": documents, "tests": tests}
     if result["scope"]:
         compact["scope"] = result["scope"]
@@ -52,6 +59,8 @@ def compact_concordance(result):
         compact["source"] = result["source"]
     if repository_url:
         compact["repository_url"] = repository_url
+    if corpora:
+        compact["corpora"] = corpora
     if hidden_tests:
         compact["tests_without_displayed_hits"] = hidden_tests
     return compact

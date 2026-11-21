@@ -2,6 +2,7 @@ import {api, button, details, clientId, el, field, input, notify, operation, rep
 import {when} from './dates';
 import type {DictionaryEntry, DictionaryOverview} from './types';
 import {mountDictionaryAccess} from './dictionary_access';
+import {mountConcordanceSources} from './concordance_sources';
 
 const bytes = (value: number) => value >= 1024 * 1024 ? `${(value / 1024 / 1024).toFixed(1)} MiB` : `${Math.round(value / 1024)} KiB`;
 
@@ -49,6 +50,7 @@ export class DictionaryPane {
     resourceArea.append(sourceSummary, resourceBody);
     container.append(el('p', 'muted', 'The Words tab searches installed Padma sources.'), resourceArea, taskDetails);
     await mountDictionaryAccess(container);
+    mountConcordanceSources(container);
     const savePreferences = () => {
       saves = saves.catch(() => {}).then(async () => {
         const result = await api<{version: number}>('/settings/global/dictionary_preferences', 'PUT', {expected_version: preferenceVersion,

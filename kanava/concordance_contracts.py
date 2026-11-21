@@ -55,7 +55,14 @@ class ConcordanceScope(Model):
     collection: Identity | None = None
 
 
+class ConcordanceSourceConnect(Model):
+    url: Annotated[str, Field(min_length=1, max_length=512)]
+    project_id: Identity | None = None
+
+
 class ConcordanceQuery(Model):
+    project_id: Identity | None = None
+    agent_role: Literal["translator", "reviewer", "editor"] | None = None
     segment: ConcordanceSegment | None = None
     text: Annotated[str, Field(min_length=1, max_length=8000)] | None = None
     focus: Annotated[str, Field(min_length=1, max_length=500)] | None = None
@@ -63,6 +70,8 @@ class ConcordanceQuery(Model):
     focus_start: Offset | None = None
     scope: ConcordanceScope = Field(default_factory=ConcordanceScope)
     tests: list[ConcordanceTest] = Field(default_factory=list, max_length=5)
+    complementary_tests: list[ConcordanceTest] = Field(default_factory=list, max_length=3,
+        description="Alternative evidence searches that can add up to two distinct hits to the shared result budget.")
     limit: Annotated[int, Field(ge=1, le=5)] = 5
     prefer_independent_usage: bool = Field(default=False, strict=True,
         description="Rank distinct construction contexts before occurrences that repeat the target line.")
@@ -75,7 +84,8 @@ class ConcordanceQuery(Model):
             raise ValueError("A focus locator needs an exact quoted focus.")
         if self.focus_occurrence is not None and self.focus_start is not None:
             raise ValueError("Locate a focus by occurrence or start offset.")
-        if len({test.id for test in self.tests}) != len(self.tests):
+        tests = self.tests + self.complementary_tests
+        if len({test.id for test in tests}) != len(tests):
             raise ValueError("Each test needs a unique ID.")
         return self
 

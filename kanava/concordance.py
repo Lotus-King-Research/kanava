@@ -5,12 +5,13 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from functools import lru_cache
-from itertools import zip_longest
+from itertools import islice, zip_longest
 from math import log2
+from time import monotonic
 from urllib.parse import quote
 
 from .concordance_contracts import (
@@ -31,7 +32,10 @@ from .concordance_index import (
     pair_terms,
     surface_units,
 )
-from .errors import fail
+from .concordance_output import compact_concordance
+from .concordance_sources import ConcordanceSources
+from .errors import KanavaError, fail
+from .integrity import json_bytes
 
 CANDIDATE_LIMIT = 128
 SAMPLE_LIMIT = 40
@@ -426,13 +430,15 @@ class Concordance:
     def __init__(self, workspace):
         self.workspace = workspace
         self.path = workspace.repo.directory / INDEX_NAME
+        self.sources = ConcordanceSources(workspace.repo)
 
     @contextmanager
-    def _index(self):
-        if not self.path.is_file():
+    def _index(self, path=None):
+        path = self.path if path is None else path
+        if not path.is_file():
             fail("CONCORDANCE_UNAVAILABLE", "Install a Tibetan corpus index for this library.", 404)
         try:
-            with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
+            with closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
                 db.row_factory = sqlite3.Row
                 row = db.execute("SELECT data FROM manifest").fetchone()
                 manifest = json.loads(row[0]) if row else {}
@@ -441,6 +447,12 @@ class Concordance:
                 yield db, manifest
         except sqlite3.Error:
             fail("CONCORDANCE_INDEX", "The concordance index could not be read. Rebuild it from the source Markdown.", 500)
+
+    def _indexes(self, stack, project_id):
+        paths = self.sources.paths(project_id)
+        if not paths:
+            fail("CONCORDANCE_UNAVAILABLE", "Install a Tibetan corpus index for this library.", 404)
+        return [stack.enter_context(self._index(path)) for path in paths]
 
     def status(self):
         if not self.path.is_file():
@@ -468,7 +480,75 @@ class Concordance:
             focus = occurrences[index].span()
         return Seed(text, version, start, focus)
 
-    def query(self, request: ConcordanceQuery):
+    def query(self, request: ConcordanceQuery, *, representation="full"):
+        started = monotonic()
+        submitted = request.model_dump(mode="json", exclude_unset=True)
+        project_id = None
+        try:
+            project_id = self._project(request)
+            result = self._query(request, project_id)
+            if representation == "compact":
+                result = compact_concordance(result)
+        except KanavaError as error:
+            self._record_query(submitted, project_id, representation, error.payload(), error.status,
+                               round((monotonic() - started) * 1000))
+            raise
+        self._record_query(submitted, project_id, representation, result, 200, round((monotonic() - started) * 1000))
+        return result
+
+    def _project(self, request):
+        if request.project_id is None and request.segment is None:
+            return None
+        with self.workspace.repo.connection() as db:
+            if request.project_id is not None:
+                self.workspace.repo.entity(db, request.project_id, kind="project")
+            if request.segment is None:
+                return request.project_id
+            version = request.segment.text_version_id
+            projects = db.execute("""
+                SELECT DISTINCT project_id FROM entities
+                WHERE (kind='translation_edition' AND json_extract(data,'$.text_version_id')=?)
+                   OR (kind='source_edition' AND (json_extract(data,'$.base_text_version_id')=?
+                       OR json_extract(data,'$.active_text_version_id')=?))
+                """, (version, version, version)).fetchall()
+            inferred = projects[0][0] if len(projects) == 1 else None
+            if request.project_id is not None and inferred is not None and request.project_id != inferred:
+                fail("CONCORDANCE_PROJECT", "The fixed source segment belongs to a different project.")
+            return request.project_id or inferred
+
+    def record_rejected_query(self, body, representation, response):
+        try:
+            submitted = body if isinstance(body, dict) and len(json_bytes(body)) <= 128 * 1024 else None
+        except (TypeError, ValueError):
+            submitted = None
+        project_id = None
+        if submitted and isinstance(candidate := submitted.get("project_id"), str):
+            with self.workspace.repo.connection() as db:
+                if db.execute("SELECT 1 FROM entities WHERE kind='project' AND id=?", (candidate,)).fetchone():
+                    project_id = candidate
+        self._record_query(submitted, project_id, representation[:64], response, 422, None)
+
+    def _record_query(self, submitted, project_id, representation, response, status, elapsed_ms):
+        with self.workspace.repo.transaction() as db:
+            self.workspace.audit(db, project_id or "global", "concordance.queried", {
+                "project_id": project_id, "format": representation, "status": status,
+                "elapsed_ms": elapsed_ms, "request": submitted, "response": response,
+            })
+
+    def history(self, project_id, before, limit):
+        with self.workspace.repo.connection() as db:
+            if project_id is not None:
+                self.workspace.repo.entity(db, project_id, kind="project")
+            rows = db.execute("""
+                SELECT sequence,event_id,artifact_ref FROM events WHERE kind='concordance.queried'
+                AND (? IS NULL OR entity_id=?) AND (? IS NULL OR sequence<?)
+                ORDER BY sequence DESC LIMIT ?
+                """, (project_id, project_id, before, before, limit + 1)).fetchall()
+            items = [{"sequence": row["sequence"], "event_id": row["event_id"],
+                      **self.workspace.repo.document(db, row["artifact_ref"])} for row in rows[:limit]]
+            return {"items": items, "next_before": items[-1]["sequence"] if len(rows) > limit else None}
+
+    def _query(self, request, project_id):
         seed = self._seed(request)
         units = surface_units(seed.text)
         if not TIBETAN.search(seed.text):
@@ -476,37 +556,121 @@ class Concordance:
         sample = _sample(seed, units)
         tests = request.tests or self._defaults(seed, sample)
         source_line = _target_line(seed) if request.prefer_independent_usage else None
-        with self._index() as (db, manifest):
-            results, matches = [], []
-            for test in tests:
-                if test.kind == "witness":
-                    rows = _nearby_windows(db, [unit[0] for unit in sample], request.scope)
-                    ranked = _rank_witness(rows[:CANDIDATE_LIMIT], seed, sample)
-                else:
-                    steps, terms = _compile(test.sequence)
-                    rows = _pattern_windows(db, terms, request.scope, sample)
-                    ranked = _rank_construction(rows[:CANDIDATE_LIMIT], seed, sample, steps)
-                if source_line is not None and test.kind == "construction":
-                    matches.append(_independent_usage(db, ranked, source_line, request.limit))
-                else:
-                    matches.append(_best(ranked, request.limit))
-                result = {"id": test.id, "kind": test.kind, "windows_examined": min(len(rows), CANDIDATE_LIMIT),
-                          "truncated": len(rows) > CANDIDATE_LIMIT, "match_found": bool(matches[-1]), "hits": []}
-                results.append(result)
-            remaining = request.limit
-            for group in zip_longest(*matches):
-                for result, hit in zip(results, group, strict=True):
-                    if hit is not None and remaining:
-                        result["hits"].append(self._describe(db, manifest, hit, seed, request, source_line))
-                        remaining -= 1
-                if not remaining:
-                    break
-            return {"corpus_revision": manifest["corpus_revision"], "scope": request.scope.model_dump(exclude_none=True),
-                    "indexed_documents": manifest["documents"], "source_revision": manifest["source_revision"],
-                    "botok_word_only_lines": manifest["botok_word_only_lines"],
-                    "botok_surface_only_lines": manifest["botok_surface_only_lines"], "source": {"text_version_id": seed.text_version_id,
-                        "source_start": seed.start, "focus_span": seed.focus, "alignment_span": _span(sample, 0, len(sample))},
-                    "tests": results}
+        extra_tests = []
+        for test in request.complementary_tests:
+            if any(test.id == existing.id for existing in tests):
+                fail("CONCORDANCE_PATTERN", "Each test needs a unique ID, including default tests.")
+            if not any(test.kind == existing.kind and test.sequence == existing.sequence
+                       for existing in (*tests, *extra_tests)):
+                extra_tests.append(test)
+        with ExitStack() as stack:
+            indexes = self._indexes(stack, project_id)
+            responses = [self._search_index(db, manifest, tests, extra_tests, request, seed, sample, source_line)
+                         for db, manifest in indexes]
+            if len(responses) == 1:
+                return responses[0]
+            manifests = [manifest for _, manifest in indexes]
+            return self._combine_corpora(responses, manifests, request.limit)
+
+    def _search_index(self, db, manifest, tests, extra_tests, request, seed, sample, source_line):
+        results, matches = self._run_tests(db, tests, request, seed, sample, source_line)
+        primary = [(result, self._describe(db, manifest, hit, seed, request, source_line))
+                   for result, hit in islice(matches, request.limit)]
+        supplemental = []
+        if extra_tests:
+            line = source_line if source_line is not None else _target_line(seed)
+            extra_results, extra_matches = self._run_tests(db, extra_tests, request, seed, sample, line)
+            for result in extra_results:
+                result["complementary"] = True
+            results.extend(extra_results)
+            supplemental = self._complementary_hits(db, manifest, extra_matches, primary, request, seed, line)
+        for result, hit in primary[:request.limit - len(supplemental)] + supplemental:
+            result["hits"].append(hit)
+        return {"corpus_revision": manifest["corpus_revision"], "scope": request.scope.model_dump(exclude_none=True),
+                "indexed_documents": manifest["documents"], "source_revision": manifest["source_revision"],
+                "botok_word_only_lines": manifest["botok_word_only_lines"],
+                "botok_surface_only_lines": manifest["botok_surface_only_lines"], "source": {"text_version_id": seed.text_version_id,
+                    "source_start": seed.start, "focus_span": seed.focus, "alignment_span": _span(sample, 0, len(sample))},
+                "tests": results}
+
+    @staticmethod
+    def _combine_corpora(responses, manifests, limit):
+        tests = {test["id"]: test | {"hits": []} for test in responses[0]["tests"]}
+        for response in responses[1:]:
+            for test in response["tests"]:
+                combined = tests[test["id"]]
+                combined["windows_examined"] += test["windows_examined"]
+                combined["truncated"] |= test["truncated"]
+                combined["match_found"] |= test["match_found"]
+
+        def candidates(supplemental):
+            streams = [[(test["id"], hit) for test in response["tests"]
+                        if test.get("complementary", False) == supplemental for hit in test["hits"]]
+                       for response in responses]
+            for group in zip_longest(*streams):
+                yield from (item for item in group if item is not None)
+
+        seen = set()
+
+        def distinct(entries):
+            for test_id, hit in entries:
+                key = (hit["pin"]["document_sha256"], *hit["match_span"])
+                if key not in seen:
+                    seen.add(key)
+                    yield test_id, hit
+
+        primary = list(islice(distinct(candidates(False)), limit))
+        supplemental = list(islice(distinct(candidates(True)), min(2, limit - bool(primary))))
+        for test_id, hit in primary[:limit - len(supplemental)] + supplemental:
+            tests[test_id]["hits"].append(hit)
+        totals = {key: sum(response[key] for response in responses)
+                  for key in ("indexed_documents", "botok_word_only_lines", "botok_surface_only_lines")}
+        return responses[0] | totals | {"tests": list(tests.values()), "corpora": [
+            {key: manifest[key] for key in ("repository", "source_revision", "corpus_revision", "documents")}
+            for manifest in manifests]}
+
+    @staticmethod
+    def _run_tests(db, tests, request, seed, sample, source_line):
+        results, matches = [], []
+        for test in tests:
+            if test.kind == "witness":
+                rows = _nearby_windows(db, [unit[0] for unit in sample], request.scope)
+                ranked = _rank_witness(rows[:CANDIDATE_LIMIT], seed, sample)
+            else:
+                steps, terms = _compile(test.sequence)
+                rows = _pattern_windows(db, terms, request.scope, sample)
+                ranked = _rank_construction(rows[:CANDIDATE_LIMIT], seed, sample, steps)
+            if source_line is not None and test.kind == "construction":
+                matches.append(_independent_usage(db, ranked, source_line, request.limit))
+            else:
+                matches.append(_best(ranked, request.limit))
+            results.append({"id": test.id, "kind": test.kind, "windows_examined": min(len(rows), CANDIDATE_LIMIT),
+                            "truncated": len(rows) > CANDIDATE_LIMIT, "match_found": bool(matches[-1]), "hits": []})
+        return results, ((result, hit) for group in zip_longest(*matches)
+                         for result, hit in zip(results, group, strict=True) if hit is not None)
+
+    def _complementary_hits(self, db, manifest, matches, primary, request, seed, source_line):
+        limit = min(2, request.limit - bool(primary))
+        if not limit:
+            return []
+        spans = {(h["pin"]["path"], *h["match_span"]) for _, h in primary}
+        contexts = {(h["pin"]["path"], h["context_start"], h["tibetan"]) for _, h in primary}
+        selected = []
+        for result, match in matches:
+            span = (match.path, match.start, match.end)
+            if span in spans:
+                continue
+            hit = self._describe(db, manifest, match, seed, request, source_line)
+            context = (match.path, hit["context_start"], hit["tibetan"])
+            focal_variant = any(change["touches_focus"] for change in hit.get("changes", []))
+            if context in contexts or (hit["target_line_repeated"] and not focal_variant):
+                continue
+            spans.add(span)
+            contexts.add(context)
+            selected.append((result, hit))
+            if len(selected) == limit:
+                break
+        return selected
 
     @staticmethod
     def _defaults(seed, sample):
@@ -541,12 +705,14 @@ class Concordance:
             change["corpus_text"] = document["body"][c:d]
         return {**excerpt, **hit.evidence, "relation": relation, "pin": pin.model_dump()}
 
-    def retain(self, pins):
-        with self._index() as (db, manifest):
+    def retain(self, pins, *, project_id=None):
+        with ExitStack() as stack:
+            active = {manifest["corpus_revision"]: (db, manifest) for db, manifest in self._indexes(stack, project_id)}
             excerpts = []
             for pin in pins:
-                if pin.corpus_revision != manifest["corpus_revision"]:
+                if pin.corpus_revision not in active:
                     fail("CONCORDANCE_STALE", "The corpus revision changed. Retrieve the evidence again.", 409)
+                db, manifest = active[pin.corpus_revision]
                 document = db.execute("SELECT * FROM documents WHERE path=?", (pin.path,)).fetchone()
                 if not document or document["sha"] != pin.document_sha256 or pin.end > len(document["body"]):
                     fail("CONCORDANCE_STALE", "The selected concordance evidence no longer identifies its exact source.", 409)

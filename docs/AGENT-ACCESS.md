@@ -58,6 +58,8 @@ When no Reference dictionaries are allowed, the policy states: “Use the Organi
 
 ### Project pipeline
 
+Translator, reviewer, and editor agents can use `kanava agent concordance --input query.json --compact` for the same source evidence. Include the project and the acting role. Complementary tests let an agent check a different cue in the same request. [Tibetan concordance](CONCORDANCE.md)
+
 Read the project's switches with `kanava agent pipeline PROJECT_ID`. Set one with
 `kanava agent pipeline PROJECT_ID --set final_edit on --operation-id UNIQUE_ID`.
 The same operations are available at `GET/PATCH /api/projects/{project_id}/pipeline`.

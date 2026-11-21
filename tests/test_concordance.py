@@ -118,6 +118,125 @@ def test_bad_corpus_body_hash_preserves_installed_index(tmp_path):
     assert client.get("/api/concordance").json() == {"available": True, **before}
 
 
+def test_complementary_search_reserves_two_slots_for_distinct_excerpts(tmp_path):
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    target = "སྐྱེ་བ་མེད་པའི་དགོངས་པ།"
+    for index, word in enumerate(("སྔོན", "དཀར", "དམར", "སེར", "ལྗང")):
+        markdown(corpus / f"primary-{index}.md", f"གཞི་དབྱིངས་{word}།", f"primary-{index}")
+    markdown(corpus / "repeat.md", target, "repeat")
+    markdown(corpus / "supplement-a.md", "གང་ལ་སྣང་བ་དེ་ཉིད།", "extra-a")
+    markdown(corpus / "supplement-b.md", "དག་པའི་ཞིང་ཁམས།", "extra-b")
+    library = tmp_path / "library"
+    build_index(corpus, library)
+    app = create_app(library, enable_workers=False)
+    client = TestClient(app, base_url="http://127.0.0.1", headers={"X-Kanava-Client": "agent-cli"})
+
+    def test(ident, form):
+        return {"id": ident, "kind": "construction", "sequence": [{"form": form}]}
+
+    request = {"text": target, "tests": [test("primary", "གཞི་དབྱིངས")]}
+    baseline = client.post("/api/concordance/query", json=request).raise_for_status().json()
+    request["complementary_tests"] = [test("repeats-target", target[:-1]),
+        test("alternative-a", "གང་ལ་སྣང་བ"), test("alternative-b", "ཞིང་ཁམས")]
+    expanded = client.post("/api/concordance/query", json=request).raise_for_status().json()
+    assert expanded["tests"][0]["hits"] == baseline["tests"][0]["hits"][:3]
+    assert [(test["id"], len(test["hits"])) for test in expanded["tests"][1:]] == [
+        ("repeats-target", 0), ("alternative-a", 1), ("alternative-b", 1)]
+    assert all(test["complementary"] for test in expanded["tests"][1:])
+    assert client.post("/api/concordance/query", json=request | {"limit": 1}).raise_for_status().json()["tests"][0]["hits"] == baseline["tests"][0]["hits"][:1]
+
+
+def test_concordance_history_retains_the_exact_compact_response_and_actor(review_work, tmp_path):
+    services, project, *_ = review_work
+    library = services.workspace.repo.directory
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    markdown(corpus / "record.md", GRAMMAR)
+    build_index(corpus, library)
+    client = TestClient(create_app(library, enable_workers=False), base_url="http://127.0.0.1",
+                        headers={"X-Kanava-Client": "agent-cli"})
+    version = project["source_edition"]["active_text_version_id"]
+    pid = project["project"]["project_id"]
+    query = {"segment": {"text_version_id": version, "segment_id": 1}, "agent_role": "editor",
+             "tests": [{"id": "alternate", "kind": "construction", "sequence": [{"form": "གང་ལ་སྣང"}]}]}
+    response = client.post("/api/concordance/query?format=compact", json=query).raise_for_status().json()
+    failure = client.post("/api/concordance/query", json=query | {"focus": "མཚོ་སྔོན"})
+    assert failure.status_code >= 400
+    newest = client.get("/api/concordance/history", params={"project_id": pid, "limit": 1}).raise_for_status().json()
+    bad, = newest["items"]
+    assert bad["response"] == failure.json() and bad["status"] == failure.status_code
+    earlier = client.get("/api/concordance/history", params={"project_id": pid, "before": newest["next_before"]}).json()
+    good, = earlier["items"]
+    assert (good["actor"], good["project_id"], good["format"], good["request"], good["response"]) == (
+        "agent", pid, "compact", query, response)
+    assert earlier["next_before"] is None
+    invalid = query | {"project_id": pid, "limit": 6}
+    rejected = client.post("/api/concordance/query", json=invalid)
+    assert rejected.status_code == 422
+    entry, = client.get("/api/concordance/history", params={"project_id": pid, "limit": 1}).json()["items"]
+    assert entry["request"] == invalid and entry["response"] == rejected.json()
+
+
+def test_connected_github_corpora_search_by_project_and_retain_source_pins(review_work, tmp_path, monkeypatch):
+    services, project, *_ = review_work
+    library = services.workspace.repo.directory
+    pid = project["project"]["project_id"]
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    markdown(shared / "same.md", "གང་ལ་སྣང་བ་དཀར།")
+    build_index(shared, library, repository="example/shared", source_revision=COMMIT)
+
+    calls = []
+
+    def sync_index(directory, repository, **kwargs):
+        calls.append((directory, repository))
+        corpus = tmp_path / repository.rsplit("/", 1)[-1]
+        corpus.mkdir()
+        word = {"example/one": "དམར", "example/two": "སེར"}[repository]
+        markdown(corpus / "same.md", f"གང་ལ་སྣང་བ་{word}།")
+        manifest = build_index(corpus, directory, repository=repository, source_revision="b" * 40)
+        return manifest | {"update_mode": "full", "documents_indexed": 1, "index_seconds": 0}
+
+    monkeypatch.setattr("kanava.concordance_sources.sync_index", sync_index)
+    app = create_app(library, enable_workers=False)
+    client = TestClient(app, base_url="http://127.0.0.1", headers={"X-Kanava-Client": "agent-cli"})
+    path = "/api/concordance/sources"
+    assert client.post(path, json={"url": "https://github.com.example/Example/One"}).status_code == 422
+    first = client.post(path, json={"url": "https://github.com/Example/One.git", "project_id": pid}).raise_for_status().json()
+    assert first["state"] == "queued" and not calls
+    duplicate = client.post(path, json={"url": "git@github.com:example/one.git", "project_id": pid}).raise_for_status().json()
+    assert duplicate["source_id"] == first["source_id"]
+    client.post(path, json={"url": "https://github.com/example/two"}).raise_for_status()
+    sources = app.state.services.concordance.sources
+    assert sources.run_next() and sources.run_next() and not sources.run_next()
+    assert {name for _, name in calls} == {"example/one", "example/two"}
+    assert all(item["state"] == "ready" for item in client.get(path, params={"project_id": pid}).json()["sources"])
+
+    query = {"text": "སྣང་བ་གསལ།", "tests": [{"id": "context", "kind": "construction",
+             "sequence": [{"form": "གང་ལ་སྣང"}]}]}
+    for role in ("translator", "reviewer", "editor"):
+        response = client.post("/api/concordance/query", json=query | {
+            "project_id": pid, "agent_role": role}).raise_for_status().json()
+        assert {item["repository"] for item in response["corpora"]} == {"example/shared", "example/one", "example/two"}
+        assert len(response["tests"][0]["hits"]) == 3
+    unscoped = client.post("/api/concordance/query", json=query).raise_for_status().json()
+    assert {item["repository"] for item in unscoped["corpora"]} == {"example/shared", "example/two"}
+    compact = client.post("/api/concordance/query?format=compact", json=query | {"project_id": pid}).raise_for_status().json()
+    pins = []
+    for hit in compact["tests"][0]["hits"]:
+        document = compact["documents"][hit["document"]]
+        corpus = compact["corpora"][document["corpus"]]
+        start, end = hit["match_span"]
+        pins.append(concordance.ConcordanceEvidencePin(corpus_revision=corpus["corpus_revision"],
+            path=document["path"], document_sha256=document["sha256"], start=start, end=end))
+    extracts = app.state.services.concordance.retain(pins, project_id=pid)
+    assert [hit["tibetan"] for hit in extracts] == [hit["tibetan"] for hit in compact["tests"][0]["hits"]]
+    with pytest.raises(KanavaError) as error:
+        app.state.services.concordance.retain(pins)
+    assert error.value.code == "CONCORDANCE_STALE"
+
+
 def test_concordance_pin_survives_index_rebuild_and_can_be_cited(review_work, tmp_path):
     services, project, _, run, sessions = review_work
     repository = services.workspace.repo

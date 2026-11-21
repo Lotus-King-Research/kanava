@@ -521,9 +521,9 @@ def _execute(client, args):
     if args.command == "api-get":
         return _request(client, "GET", args.path)
     if args.command == "concordance":
-        result = _request(client, "POST", "/api/concordance/query",
-                          json=json.loads(args.input.read_text(encoding="utf-8")))
-        return compact_concordance(result) if args.compact else result
+        path = "/api/concordance/query" + ("?format=compact" if args.compact else "")
+        result = _request(client, "POST", path, json=json.loads(args.input.read_text(encoding="utf-8")))
+        return compact_concordance(result) if args.compact and "documents" not in result else result
     if args.command == "review-key-set":
         if args.key_file.stat().st_mode & 0o077:
             raise AgentError("FILE_ERROR", "The key file must be owner-only.")

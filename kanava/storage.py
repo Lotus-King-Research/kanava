@@ -55,6 +55,7 @@ CREATE TABLE IF NOT EXISTS events(
  entity_id TEXT NOT NULL, kind TEXT NOT NULL, artifact_ref TEXT NOT NULL REFERENCES artifacts(hash), created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS events_entity ON events(entity_id,sequence);
+CREATE INDEX IF NOT EXISTS events_concordance ON events(sequence) WHERE kind='concordance.queried';
 CREATE TABLE IF NOT EXISTS manifests(
  text_version_id TEXT PRIMARY KEY REFERENCES records(id), record_id TEXT NOT NULL REFERENCES records(id),
  artifact_ref TEXT NOT NULL REFERENCES artifacts(hash), segment_count INTEGER NOT NULL

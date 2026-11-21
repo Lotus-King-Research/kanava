@@ -25,11 +25,19 @@ The index verifies declared Markdown body hashes and retains provenance, includi
 
 The checkout and index are library-local. An incremental refresh stages a copy of the current SQLite index before applying edits, so readers continue using a consistent source revision. Rebuilding replaces the index atomically after a successful build. During a rebuild or after a failed fetch or build, the previous index stays available. Native backups retain cited review excerpts. After a restore, sync the corpus again to recreate the derived index.
 
+## Connect additional GitHub repositories
+
+The library's installed corpus is shared across projects. Open **Project settings → Sources → Tibetan concordance corpora** to connect a repository to a project, or **Dictionaries → Tibetan concordance corpora** to make a repository available across the organization. Paste the repository's root GitHub URL. A repository linked to several projects is downloaded and indexed once in that library.
+
+The native `POST /api/concordance/sources` operation accepts `url` and an optional `project_id`. A background worker initializes the corpus and checks Git daily. It continues serving the last published snapshot during updates and retains it if an update fails. `GET /api/concordance/sources` reports repository status. Pass `project_id` to show the sources visible to a project. For a private GitHub repository, provision a read-only deploy key at `concordance-credentials/OWNER/REPO/deploy_key` within the library and trusted host keys at `concordance-credentials/known_hosts`. Use lowercase directory names for the owner and repository.
+
 ## Query the corpus
 
 Use `kanava agent schema ConcordanceQuery` for the request schema and `kanava agent concordance --input query.json` to search. Use `--no-profile` when targeting a local library. The corresponding API operation is `POST /api/concordance/query`.
 
 Provide a fixed source segment by `text_version_id` and `segment_id`, or exact Tibetan in `text`. Optionally quote a `focus` and use `focus_start` for its zero-based scalar offset or `focus_occurrence` for its one-based occurrence. An unfocused wording query starts with the first 40 syllables and marks. Focused queries align the window around the quote. The response identifies the window used.
+
+Translators, reviewers, and editors use this same operation. Supply `project_id` to include a project's connected corpora with the shared and organization sources. Kanava can infer the project from a uniquely bound segment. Record your role in `agent_role` using `translator`, `reviewer`, or `editor`.
 
 For a contested reading, outline the alternatives and write a named test for each observable cue. This example asks for variants of the disputed ending and for each of two ways the absences can be written.
 
@@ -58,9 +66,15 @@ For a contested reading, outline the alternatives and write a named test for eac
 
 Results return up to five exact Tibetan excerpts shared across tests. Each contains absolute match offsets into the Markdown body, its context offset, observed changes or cues, and a locator with file lines and print information where available. The corpus revision and each test's candidate count and truncation status give the search scope. When a test is broad, narrow it with a distinctive form or a collection. Set `"prefer_independent_usage": true` when a construction test needs examples from a different context. It ranks distinct usages first and marks excerpts containing the target line with `target_line_repeated`. Wording tests keep their original ranking. Omit `limit` for the default five-hit budget. Inspect the excerpt and decide what its wording contributes to the original reading. Patterns for coordination or attachment should anchor both phrases whose relationship is in question.
 
+Put up to three alternative tests in `complementary_tests` with the same shape as `tests`. Use them for a distinct cue, such as an explicit subject or case marker that would distinguish another reading. Kanava evaluates them in the same request. It admits up to two distinct additional passages within the shared hit limit. A repeated target line qualifies when the witness changes the disputed focus. Returned supplemental tests carry `complementary: true`.
+
 Use `kanava agent concordance --input query.json --compact` to read smaller evidence packets in an agent session. The compact output keeps the exact excerpts and their order. A hit's zero-based `document` indexes the shared `documents` array. Its `lines` and optional `pages` locate the passage. If `repository_url` is present, the GitHub locator uses that URL, `/blob/`, `source_revision`, the URL-encoded document path, and `#L<first>-L<last>`.
 
+When several corpora contribute, each compact document's `corpus` indexes the response's `corpora` array. Use that corpus's `repository`, `source_revision`, and `corpus_revision` to reconstruct its locator and pin. Full results carry the precise locator and pin on each hit.
+
 Tests with excerpts retain their `truncated` flag. `tests_without_displayed_hits` groups the remaining test IDs by `match_found` or `no_match`. A `_truncated` suffix marks an incomplete scan. An omitted hit `relation` means `corpus_parallel`.
+
+`GET /api/concordance/history` returns the submitted query, the exact full or compact API response, the actor, status, and elapsed time. Use `project_id`, `limit`, and the returned `next_before` cursor to inspect a project's requests. Calls using `--compact` request that representation from the server.
 
 ## Cite a result in external review
 

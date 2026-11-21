@@ -128,6 +128,7 @@ export class ResearchPane {
       try {
         const value = focus.value;
         const response = await api<ConcordanceResult>('/concordance/query', 'POST', {
+          project_id: origin.projectId,
           segment: {text_version_id: origin.textVersionId, segment_id: origin.segmentId},
           ...value && {focus: value, ...value === selected && {focus_start: origin.sourceFocusStart}},
         });
