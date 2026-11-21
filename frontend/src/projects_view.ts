@@ -88,7 +88,7 @@ export class ProjectsView {
         if (!row) {
           row = this.create(summary); this.rows.set(summary.project_id, row);
         }
-        row.summary = summary; this.update(row);
+        row.summary = summary; this.update(row, background && !this.forceDetails);
       }
       this.error.replaceChildren();
       this.status.replaceChildren(document.createTextNode(`${n(summaries.length)} projects · ${n(summaries.reduce((sum, p) => sum + p.overview.open_threads, 0))} open threads`));
@@ -120,7 +120,17 @@ export class ProjectsView {
     return row;
   }
 
-  private update(row: Row) {
+  private selected(node: Node) {
+    const selection = getSelection();
+    if (!selection || selection.isCollapsed) return false;
+    for (let i = 0; i < selection.rangeCount; i++) if (selection.getRangeAt(i).intersectsNode(node)) return true;
+    return false;
+  }
+
+  private interacting(node: HTMLElement) {return node.contains(document.activeElement) || this.selected(node);}
+
+  private update(row: Row, background = false) {
+    if (background && this.selected(row.node)) return;
     const p = row.summary, o = p.overview;
     row.toggle.textContent = p.title + (o.archived ? ' · archived' : '');
     const cells = row.node.cells;
@@ -134,7 +144,7 @@ export class ProjectsView {
     cells[5].replaceChildren(line, el('span', 'muted projects-attention', o.attention.join(' · ')));
     cells[6].replaceChildren(o.last_activity_at ? timestamp(o.last_activity_at) : document.createTextNode('—'));
     const current = row.detail.querySelector('.projects-editions');
-    if (current) this.editions(current as HTMLElement, p);
+    if (current && (!background || !this.interacting(row.detail))) this.editions(current as HTMLElement, p);
   }
 
   private order(reorder = true, background = false) {
@@ -182,8 +192,8 @@ export class ProjectsView {
   }
 
   private async loadDetails(row: Row, refresh = false, background = false) {
-    if (background && row.loading) return;
     const id = row.summary.project_id, cell = row.detail.cells[0];
+    if (background && (row.loading || this.interacting(cell))) return;
     const ticket = ++row.ticket;
     row.loading = true;
     const policyEditions = row.summary.editions;
@@ -196,12 +206,11 @@ export class ProjectsView {
         Promise.all(policyEditions.map(e => api<{effective: {collections: {name: string; revision: number}[]}}>(`/editions/${e.translation_edition_id}/policy-context?summary=true`))),
       ]);
       if (this.disposed || row.toggle.getAttribute('aria-expanded') !== 'true' || ticket !== row.ticket) return;
+      // Check again after reading: focus or selection may have moved while requests were pending.
+      if (background && this.interacting(cell)) return;
       cell.querySelector('.projects-detail-error')?.remove();
       const key = JSON.stringify([detail, usage, jobs, contexts]);
       if (refresh && key === row.detailKey) return;
-      const selection = getSelection();
-      // Background reads preserve focus and selection; explicit refreshes show the new values.
-      if (background && (cell.contains(document.activeElement) || selection?.anchorNode && cell.contains(selection.anchorNode))) return;
       const columns = el('div', 'projects-details'), editions = el('section', 'projects-editions'); this.editions(editions, row.summary);
       const activity = el('section'); activity.append(el('h3', '', 'Activity & usage'));
       const latest = jobs.items[0]; if (latest) {const line = el('p', '', `${latest.kind.replaceAll('_', ' ')} · ${latest.state} · `); line.append(timestamp(latest.updated_at)); activity.append(line);}
@@ -225,6 +234,7 @@ export class ProjectsView {
       columns.append(editions, activity, settings); cell.replaceChildren(columns); row.detailKey = key;
     } catch (error) {
       if (this.disposed || row.toggle.getAttribute('aria-expanded') !== 'true' || ticket !== row.ticket) return;
+      if (background && this.interacting(cell)) return;
       const message = el('div', 'projects-detail-error'); message.setAttribute('role', 'alert');
       message.append(el('p', '', `Could not load details. ${error instanceof Error ? error.message : ''}`), button('Retry details', () => this.loadDetails(row), 'quiet'));
       cell.querySelector('.projects-detail-error')?.remove();
