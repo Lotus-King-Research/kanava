@@ -112,7 +112,7 @@ test('the bar redrawn while a save runs still returns to Saved: switch edition f
   await expect(save()).toHaveText('Saved');
   const palette = async (command: string) => {
     await page.keyboard.press('ControlOrMeta+k');
-    const dialog = page.getByRole('dialog', {name: 'Command palette', exact: true});
+    const dialog = page.getByRole('dialog', {name: 'Search', exact: true});
     await expect(dialog).toBeVisible(); await page.keyboard.type(command);
     await expect(dialog.getByRole('option').first()).toContainText(command);
     await page.keyboard.press('Enter'); await expect(dialog).toBeHidden();

@@ -79,6 +79,7 @@ test('views, panes and popovers use one type scale and the 4 px grid',async({pag
   await tab(page,'words',()=>page.keyboard.press('ControlOrMeta+Alt+r'));await expect(page.getByRole('button',{name:'Lookup word',exact:true})).toBeVisible();await audit(page,'research',seen);
   for(const name of ['Glossary','Guidelines']){await view(page,name.toLowerCase(),()=>menuCommand(page,name));await audit(page,name,seen);await page.keyboard.press('Escape');await settle(page);}
   for(const [name,place] of [['Notes','notes'],['Processing','processing'],['Project settings','project']] as const){await view(page,place,()=>menuCommand(page,name));await audit(page,name,seen);await page.keyboard.press('Escape');await settle(page);}
+  await view(page,'search',async()=>{await page.keyboard.press('ControlOrMeta+Shift+f');await page.getByRole('searchbox',{name:'Search the whole project',exact:true}).fill('Tibetan');await expect(page.locator('.project-search-result').first()).toBeVisible();});await audit(page,'Search the whole project',seen);await page.keyboard.press('Escape');await settle(page);
   await view(page,'library',()=>page.locator('.bar-title').click());await audit(page,'library list',seen);
   await page.getByRole('button',{name:'Table',exact:true}).click();await expect(page.locator('.projects-view')).not.toHaveAttribute('aria-busy','true');await settle(page);await audit(page,'library table',seen);
   await page.getByRole('button',{name:'List',exact:true}).click();await page.keyboard.press('Escape');await settle(page);
@@ -99,14 +100,13 @@ test('dialogs use one type scale and the 4 px grid',async({page})=>{
   test.setTimeout(120000);const seen=new Map<string,number[]>();await open(page);
   // New translation from the menu; the places and the Publish mode are audited with the views.
   {await dialogOf(page,()=>menuCommand(page,'New translation…'));await audit(page,'New translation',seen);await dismiss(page);}
-  // Everything else is in the command palette, which is itself a dialog, as is the switcher.
-  const command=async(name:string)=>{await page.keyboard.press('ControlOrMeta+k');await page.keyboard.type(name);await expect(page.getByRole('dialog',{name:'Command palette'}).getByRole('option').first()).toContainText(name);await page.keyboard.press('Enter');};
-  {await dialogOf(page,()=>command('Search entire project'));await audit(page,'Search entire project',seen);await dismiss(page);}
+  // Everything else is in Search, which is itself a dialog; ⌘P opens the same one.
+  const command=async(name:string)=>{await page.keyboard.press('ControlOrMeta+k');await page.keyboard.type(name);await expect(page.getByRole('dialog',{name:'Search',exact:true}).getByRole('option').first()).toContainText(name);await page.keyboard.press('Enter');};
   // Adding an edition or a language opens its dialog over Project settings.
   for(const name of ['Add edition','Add language'])
     {await dialogOf(page,()=>command(name));await audit(page,name,seen);await dismiss(page);await page.keyboard.press('Escape');await expect(page.getByRole('region',{name:'Project settings',exact:true})).toHaveCount(0);}
-  await dialogOf(page,()=>page.keyboard.press('ControlOrMeta+k'));await audit(page,'palette',seen);await dismiss(page);
-  await dialogOf(page,async()=>{await page.keyboard.press('ControlOrMeta+p');await page.keyboard.type('1');await expect(page.getByRole('dialog',{name:'Go to'}).getByRole('option').first()).toBeVisible();});await audit(page,'switcher',seen);await dismiss(page);
+  await dialogOf(page,()=>page.keyboard.press('ControlOrMeta+k'));await audit(page,'search',seen);await dismiss(page);
+  await dialogOf(page,async()=>{await page.keyboard.press('ControlOrMeta+p');await page.keyboard.type('1');await expect(page.getByRole('dialog',{name:'Search',exact:true}).getByRole('option').first()).toBeVisible();});await audit(page,'search from ⌘P',seen);await dismiss(page);
   expect(new Set([...seen.values()].flat()).size).toBeLessThanOrEqual(6);
 });
 

@@ -7,9 +7,9 @@ export const mac = /Mac|iPhone|iPad/.test(navigator.platform);
 /** A key chord. `mod` is ⌘ on a Mac and Ctrl elsewhere; with Alt, either is accepted, as before.
  * `key` is a KeyboardEvent key ('ArrowDown', 'Enter', 'F6', a letter) or a code for punctuation ('BracketLeft'). */
 export interface Chord {key: string; mod?: boolean; alt?: boolean; shift?: boolean}
-export type Group = 'Go' | 'Find' | 'Passage' | 'Edit' | 'View' | 'Text' | 'Project' | 'Library' | 'Help';
+export type Group = 'Go' | 'Search' | 'Passage' | 'Edit' | 'View' | 'Text' | 'Project' | 'Library' | 'Help';
 /** The order groups appear in, in the palette and the shortcuts dialog. */
-export const groups: Group[] = ['Go', 'Passage', 'Find', 'Edit', 'Text', 'View', 'Project', 'Library', 'Help'];
+export const groups: Group[] = ['Go', 'Passage', 'Search', 'Edit', 'Text', 'View', 'Project', 'Library', 'Help'];
 export interface Command {
   id: string; title: string; group: Group;
   /** Chords that run the command anywhere in the text view. */

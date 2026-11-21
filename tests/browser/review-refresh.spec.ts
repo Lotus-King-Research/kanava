@@ -133,8 +133,8 @@ test('A new project can opt into a bounded automatically repeated correction', a
   await chip.click();
   await expect(menu.locator('.processing-pipeline')).toHaveText('PipelineAuto-translate · Auto-review');
   await page.keyboard.press('Escape');
-  await page.getByRole('button', {name: 'Search or run a command', exact: true}).click();
-  const palette = page.getByRole('combobox', {name: 'Command palette', exact: true});
+  await page.getByRole('button', {name: 'Search', exact: true}).click();
+  const palette = page.getByRole('combobox', {name: 'Search', exact: true});
   await palette.fill('pipeline');
   await expect(page.getByRole('group', {name: 'Project pipeline'}).getByRole('option')).toHaveText(names);
   await palette.fill('auto-fix');

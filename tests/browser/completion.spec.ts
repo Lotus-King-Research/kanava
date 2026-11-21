@@ -69,18 +69,21 @@ test('project search opens the exact repeated Unicode occurrence and project-lev
   await expect(page.locator('[data-segment="1"] .save-status')).toHaveAttribute('data-activity','saved');
   // Searching the whole project is ⌘⇧F (Ctrl+Shift+F), with the same scope chips as finding in the text.
   await page.keyboard.press('ControlOrMeta+Shift+f');
-  const search = page.getByRole('dialog', {name: 'Search the whole project'});
-  await search.getByLabel('Project search query', {exact: true}).fill('[.*]');
+  // It is a place over the text; results answer as you type.
+  const search = page.getByRole('region', {name: 'Search', exact: true}), query = search.getByRole('searchbox', {name: 'Search the whole project', exact: true});
+  await query.fill('[.*]');
   await search.getByRole('radiogroup', {name: 'Search in'}).getByRole('radio', {name: 'Translation', exact: true}).click();
-  await search.getByRole('button', {name: 'Search entire project', exact: true}).click();
   await search.getByRole('button', {name: 'target match at 23 in passage 1', exact: true}).click();
+  await expect(search).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => getSelection()?.toString())).toBe('[.*]');
   expect(await target.evaluate(node => {const selection = getSelection(); if (!selection?.rangeCount) return -1; const range = document.createRange(); range.selectNodeContents(node); range.setEnd(selection.anchorNode!, selection.anchorOffset); return Array.from(range.toString()).length;})).toBe(23);
   const noteId = crypto.randomUUID();
   await page.request.put(`/api/projects/${p.project.project_id}/annotations/${noteId}`, {headers: {'X-Kanava-Client': 'test'}, data: {operation_id: crypto.randomUUID(), expected_revision: 0, annotation: {type: 'research', body: 'Project-level unique marker'}}});
+  // Coming back, the place keeps the last words and scope.
   await page.keyboard.press('ControlOrMeta+Shift+f');
-  await search.getByLabel('Project search query', {exact: true}).fill('unique marker');
-  await search.getByRole('button', {name: 'Search entire project', exact: true}).click();
+  await expect(query).toHaveValue('[.*]'); await expect(search.getByRole('radio', {name: 'Translation', exact: true})).toHaveAttribute('aria-checked', 'true');
+  await search.getByRole('radio', {name: 'All', exact: true}).click();
+  await query.fill('unique marker');
   await search.getByRole('button', {name: 'annotations match at 14', exact: true}).click();
   // A project-level note opens in the Notes dialog.
   await expect(page.getByRole('region', {name: 'Notes', exact: true}).locator('mark')).toHaveText('unique marker');

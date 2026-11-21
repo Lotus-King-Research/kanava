@@ -15,7 +15,7 @@ test('one bar replaces the two: identity, edition and progress, the modes, then 
   const modes=bar.getByRole('navigation',{name:'Mode',exact:true});
   await expect(modes.getByRole('button')).toHaveText(['Translate','Read','Publish']);await expect(modes.getByRole('button',{name:'Translate',exact:true})).toHaveAttribute('aria-current','page');
   await expect(bar.getByRole('button',{name:/^Processing/})).toBeVisible();await expect(bar.locator('.bar-save')).toHaveText('Saved');
-  await expect(bar.getByRole('button',{name:'Search or run a command',exact:true})).toBeVisible();await expect(bar.getByRole('button',{name:'Application menu',exact:true})).toBeVisible();
+  await expect(bar.getByRole('button',{name:'Search',exact:true})).toBeVisible();await expect(bar.getByRole('button',{name:'Application menu',exact:true})).toBeVisible();
   // The modes sit in the middle of the bar, and every control shares one line.
   const layout=await bar.evaluate(node=>{const box=node.getBoundingClientRect(),modes=node.querySelector('.bar-modes')!.getBoundingClientRect();const centers=[...node.querySelectorAll('button,select')].filter(n=>(n as HTMLElement).offsetParent).map(n=>{const r=n.getBoundingClientRect();return r.top+r.height/2;});return{offset:Math.abs(modes.left+modes.width/2-(box.left+box.width/2)),spread:Math.max(...centers)-Math.min(...centers)};});
   expect(layout.offset).toBeLessThan(2);expect(layout.spread).toBeLessThan(1);

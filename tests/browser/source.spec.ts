@@ -7,7 +7,7 @@ const ctrl=process.platform==='darwin'?'Meta':'Control';
 async function fixture(page:Page){const p=await(await page.request.post('/__test/source/project',{headers:{'X-Kanava-Client':'source-tests'}})).json();await page.goto('/');await chooseProject(page, new RegExp(p.project.title));return p;}
 /** Source editions is a command (⌘K) into Project settings' Sources; its entry names the source edition in use. */
 async function sources(page:Page,current:string,open=true){
-  await page.keyboard.press('ControlOrMeta+k');await page.keyboard.type('Source editions');const option=page.getByRole('dialog',{name:'Command palette'}).getByRole('option').first();
+  await page.keyboard.press('ControlOrMeta+k');await page.keyboard.type('Source editions');const option=page.getByRole('dialog',{name:'Search',exact:true}).getByRole('option').first();
   await expect(option).toContainText('Source editions');await expect(option).toContainText(current);
   await page.keyboard.press(open?'Enter':'Escape');if(open)await expect(page.getByRole('region',{name:'Project settings',exact:true}).getByRole('heading',{name:'Sources',exact:true})).toBeFocused();
 }

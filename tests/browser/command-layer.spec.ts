@@ -18,13 +18,13 @@ const state = async (page: Page, eid: string, id: number) => (await (await page.
 const tab = (page: Page, name: string) => page.getByRole('tab', {name: new RegExp(`^${name}`)});
 async function palette(page: Page, command: string) {
   await page.keyboard.press('ControlOrMeta+k');
-  const dialog = page.getByRole('dialog', {name: 'Command palette', exact: true});
+  const dialog = page.getByRole('dialog', {name: 'Search', exact: true});
   await expect(dialog).toBeVisible(); await page.keyboard.type(command);
   await expect(dialog.getByRole('option').first()).toContainText(command);
   await page.keyboard.press('Enter'); await expect(dialog).toBeHidden();
 }
 
-test('⌘K lists every command with its keys, and every control in the bar, the rail and the menu', async ({page}) => {
+test('⌘K Search lists every command with its keys, and every control in the bar, the rail and the menu', async ({page}) => {
   await rhythm(page);
   await page.getByRole('button', {name: 'Application menu', exact: true}).click();
   await expect(page.getByRole('menu', {name: 'Application menu', exact: true})).toBeVisible();
@@ -35,10 +35,11 @@ test('⌘K lists every command with its keys, and every control in the bar, the 
   expect(controls.length).toBeGreaterThanOrEqual(20);
   await page.keyboard.press('Escape');
   await page.keyboard.press('ControlOrMeta+k');
-  const dialog = page.getByRole('dialog', {name: 'Command palette', exact: true});
-  await expect(dialog.getByRole('combobox', {name: 'Command palette'})).toBeFocused();
+  const dialog = page.getByRole('dialog', {name: 'Search', exact: true});
+  await expect(dialog.getByRole('combobox', {name: 'Search'})).toBeFocused();
   const listed = await dialog.getByRole('option').evaluateAll(nodes => nodes.map(node => (node as HTMLElement).dataset.entry));
-  for (const control of controls) expect(listed, control.name).toContain(control.command);
+  // The bar's Search field is this list itself.
+  for (const control of controls.filter(control => control.command !== 'palette')) expect(listed, control.name).toContain(control.command);
   // Every command with a shortcut shows it, in the same words the tooltips use.
   const keys = await dialog.getByRole('option').evaluateAll(nodes => Object.fromEntries(nodes.map(node => [(node as HTMLElement).dataset.entry, node.querySelector('kbd')?.textContent ?? ''])));
   expect(keys['find']).toMatch(/^(⌘F|Ctrl\+F) · \/$/);
@@ -57,19 +58,25 @@ test('⌘K lists every command with its keys, and every control in the bar, the 
   // The Keyboard shortcuts section of Settings is generated from the same registry.
   await page.keyboard.press('ControlOrMeta+Slash');
   const help = page.getByRole('region', {name: 'Settings', exact: true}).getByRole('region', {name: 'Keyboard shortcuts', exact: true});
-  await expect(help).toContainText('Go to a text, passage or term'); await expect(help).toContainText('Larger text');
+  await expect(help).toContainText('Larger text');
+  // It says how searching fits together, in the names the bar and the places use.
+  const model = help.getByRole('region', {name: 'Searching', exact: true});
+  for (const words of ['Search: this text’s passages, projects, glossary terms, notes and every command', 'Search, with passages and projects before commands', 'Find in text', 'Search the whole project'])
+    await expect(model).toContainText(words);
   await page.keyboard.press('Escape');
 });
 
-test('⌘P goes to a passage by number or by its words, to a glossary term, and to another text', async ({page}) => {
+test('⌘P opens the same Search with places first: a passage by number or by its words, a glossary term, and another project', async ({page}) => {
   const {p} = await rhythm(page);
   const term = 'Switcher term ' + crypto.randomUUID().slice(0, 8);
   const created = await page.request.put(`/api/policies/glossary-${crypto.randomUUID()}`, {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()}, data: {
     name: 'Switcher words', scope: 'project', scope_id: p.project.project_id, expected_revision: 0, guidelines: {}, active: true,
     entries: [{entry_id: 'term-' + crypto.randomUUID(), headword: 'གཞལ་ཡས་ཁང་', preferred: term}]}});
   expect(created.ok()).toBeTruthy();
-  const go = page.getByRole('dialog', {name: 'Go to', exact: true});
+  const go = page.getByRole('dialog', {name: 'Search', exact: true});
   await page.keyboard.press('ControlOrMeta+p'); await expect(go).toBeVisible();
+  // Before anything is typed, projects come before commands.
+  await expect(go.getByRole('group').first()).toHaveAccessibleName('Projects');
   await page.keyboard.type('12'); await expect(go.getByRole('option').first()).toContainText('Passage 12');
   await page.keyboard.press('Enter'); await expect(go).toBeHidden();
   await expect(row(page, 12)).toBeFocused(); await expect(row(page, 12)).toHaveClass(/active/);
@@ -86,11 +93,46 @@ test('⌘P goes to a passage by number or by its words, to a glossary term, and 
   for (let step = 0; step < 3 && await page.locator('.glossary-table-workspace').count(); step++) { await page.keyboard.press('Escape'); await page.waitForTimeout(300); }
   await expect(page.locator('.glossary-table-workspace')).toHaveCount(0);
   await page.keyboard.press('ControlOrMeta+p'); await page.keyboard.type('Typography and editing');
-  const text = go.getByRole('group', {name: 'Texts'}).getByRole('option', {name: /Typography and editing fixture/});
+  const text = go.getByRole('group', {name: 'Projects'}).getByRole('option', {name: /Typography and editing fixture/});
   await expect(text).toBeVisible(); const other = await page.evaluate(() => document.querySelector('#app')!.getAttribute('data-project'));
   await page.keyboard.press('Enter');
   await expect(page.locator('#app')).not.toHaveAttribute('data-project', other!);
   await expect(page).toHaveTitle(/Typography and editing fixture/);
+});
+
+test('⌘K Search finds passages, notes, glossary terms, projects and commands in one field, and goes on to the whole project', async ({page}) => {
+  const {p} = await rhythm(page);
+  const marker = 'Searchable ' + crypto.randomUUID().slice(0, 8);
+  const created = await page.request.put(`/api/policies/glossary-${crypto.randomUUID()}`, {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()}, data: {
+    name: 'Search words', scope: 'project', scope_id: p.project.project_id, expected_revision: 0, guidelines: {}, active: true,
+    entries: [{entry_id: 'term-' + crypto.randomUUID(), headword: 'གཞལ་ཡས་ཁང་', preferred: marker + ' term'}]}});
+  expect(created.ok()).toBeTruthy();
+  const note = await page.request.put(`/api/projects/${p.project.project_id}/annotations/${crypto.randomUUID()}`, {headers, data: {operation_id: crypto.randomUUID(), expected_revision: 0, annotation: {type: 'research', body: marker + ' note'}}});
+  expect(note.ok()).toBeTruthy();
+  // The bar's field is Search.
+  await page.getByRole('button', {name: 'Search', exact: true}).click();
+  const search = page.getByRole('dialog', {name: 'Search', exact: true}), group = (name: string) => search.getByRole('group', {name, exact: true}).getByRole('option');
+  await expect(search.getByRole('combobox', {name: 'Search'})).toHaveAttribute('placeholder', 'Search passages, projects, terms, notes and commands');
+  await page.keyboard.type(marker);
+  await expect(group('Notes')).toHaveCount(1); await expect(group('Notes')).toContainText(marker + ' note');
+  await expect(group('Glossary terms')).toContainText(marker + ' term');
+  await expect(group('Whole project')).toHaveText(new RegExp(`Search the whole project for “${marker}”`));
+  // The text's passages by their words, and commands by what they do, come first.
+  await search.getByRole('combobox').fill('Celestial palaces');
+  await expect(group('Passages').first()).toContainText('Passage 13');
+  await search.getByRole('combobox').fill('Typography and editing');
+  await expect(group('Projects').filter({hasText: 'Typography and editing fixture'})).toHaveCount(1);
+  await search.getByRole('combobox').fill('larger text');
+  await expect(search.getByRole('option').first()).toHaveAttribute('data-entry', 'text.larger');
+  // The whole project is one more row: it opens the Search place with the words.
+  await search.getByRole('combobox').fill('Virtue');
+  await group('Whole project').click();
+  const place = page.getByRole('region', {name: 'Search', exact: true});
+  await expect(place.getByRole('searchbox', {name: 'Search the whole project', exact: true})).toHaveValue('Virtue');
+  await expect(place.getByRole('listitem')).toHaveCount(2);
+  await expect(place.getByRole('button', {name: 'Search entire project'})).toHaveCount(0);
+  // Esc returns to the text.
+  await page.keyboard.press('Escape'); await expect(place).toHaveCount(0);
 });
 
 test('back and forward return across jumps: a passage number, a search result and the next unresolved passage', async ({page}) => {
@@ -104,8 +146,8 @@ test('back and forward return across jumps: a passage number, a search result an
   await expect(row(page, 18)).toHaveClass(/active/); await expect(row(page, 18)).toBeFocused();
   // A result of searching the whole project.
   await page.keyboard.press('ControlOrMeta+Shift+f');
-  const search = page.getByRole('dialog', {name: 'Search the whole project', exact: true});
-  await expect(search.getByRole('searchbox', {name: 'Project search query'})).toBeFocused();
+  const search = page.getByRole('region', {name: 'Search', exact: true});
+  await expect(search.getByRole('searchbox', {name: 'Search the whole project'})).toBeFocused();
   await page.keyboard.type('Virtue'); await expect(search.getByRole('listitem').first()).toBeVisible();
   await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter');
   await expect(search).toBeHidden(); await expect(row(page, 21)).toHaveClass(/active/);
@@ -251,7 +293,7 @@ test('every form dialog opens with focus on its first field, and Close comes las
 test('⌘F finds in the text with scopes and counts; empty filters confirm the good news and offer the way back', async ({page}) => {
   await rhythm(page);
   await text(page, 2).click(); await page.keyboard.press('ControlOrMeta+f');
-  const find = page.getByRole('region', {name: 'Find', exact: true}), field = find.getByRole('searchbox', {name: 'Find in text', exact: true});
+  const find = page.getByRole('region', {name: 'Find in text', exact: true}), field = find.getByRole('searchbox', {name: 'Find in text', exact: true});
   await expect(field).toBeFocused();
   const filter = (name: string) => find.getByRole('radiogroup', {name: 'Show', exact: true}).getByRole('radio', {name: new RegExp(`^${name}, \\d+$`)});
   await expect(filter('All passages')).toHaveAttribute('aria-label', 'All passages, 22');
@@ -282,12 +324,12 @@ test('⌘F finds in the text with scopes and counts; empty filters confirm the g
   await expect(page.locator('.empty-state')).toContainText('No passages need alignment.');
   await expect(page.locator('.empty-state')).toContainText('All 22 are aligned.');
   await page.locator('.empty-state').getByRole('button', {name: 'Show all passages', exact: true}).click();
-  await expect(row(page, 1)).toBeVisible(); await expect(page.getByRole('region', {name: 'Find', exact: true})).toHaveCount(0);
+  await expect(row(page, 1)).toBeVisible(); await expect(page.getByRole('region', {name: 'Find in text', exact: true})).toHaveCount(0);
   // ⌘⇧F takes the words and scope into the whole project.
   await page.keyboard.press('ControlOrMeta+f'); await page.keyboard.type('Virtue'); await page.keyboard.press('Enter');
   await page.keyboard.press('ControlOrMeta+Shift+f');
-  const search = page.getByRole('dialog', {name: 'Search the whole project', exact: true});
-  await expect(search.getByRole('searchbox', {name: 'Project search query'})).toHaveValue('Virtue');
+  const search = page.getByRole('region', {name: 'Search', exact: true});
+  await expect(search.getByRole('searchbox', {name: 'Search the whole project'})).toHaveValue('Virtue');
   await expect(search.getByRole('radiogroup', {name: 'Search in'}).getByRole('radio', {name: 'All', exact: true})).toHaveAttribute('aria-checked', 'true');
   // Both editions of the fixture translate passage 21 as "Virtue!".
   await expect(search.getByRole('listitem')).toHaveCount(2);

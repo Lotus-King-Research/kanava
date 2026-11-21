@@ -25,7 +25,7 @@ test('inline draft, local persistence, typography controls and exact source bran
   // Source editions is a command; its palette entry names the source edition in use.
   const sources = async (current: string, open = true) => {
     await page.keyboard.press('ControlOrMeta+k'); await page.keyboard.type('Source editions');
-    await expect(page.getByRole('dialog', {name: 'Command palette'}).getByRole('option').first()).toContainText(current); await page.keyboard.press(open ? 'Enter' : 'Escape');
+    await expect(page.getByRole('dialog', {name: 'Search', exact: true}).getByRole('option').first()).toContainText(current); await page.keyboard.press(open ? 'Enter' : 'Escape');
   };
   await sources('Original source');
   await page.getByRole('button', {name: 'Edit source', exact: true}).click();
