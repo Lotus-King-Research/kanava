@@ -58,6 +58,12 @@ For a contested reading, outline the alternatives and write a named test for eac
 
 Results return up to five exact Tibetan excerpts shared across tests. Each contains absolute match offsets into the Markdown body, its context offset, observed changes or cues, and a locator with file lines and print information where available. The corpus revision and each test's candidate count and truncation status give the search scope. When a test is broad, narrow it with a distinctive form or a collection. Set `"prefer_independent_usage": true` when a construction test needs examples from a different context. It ranks distinct usages first and marks excerpts containing the target line with `target_line_repeated`. Wording tests keep their original ranking. Omit `limit` for the default five-hit budget. Inspect the excerpt and decide what its wording contributes to the original reading. Patterns for coordination or attachment should anchor both phrases whose relationship is in question.
 
+Use `kanava agent concordance --input query.json --compact` to read smaller evidence packets in an agent session. The compact output keeps the exact excerpts and their order. A hit's zero-based `document` indexes the shared `documents` array. Its `lines` and optional `pages` locate the passage. If `repository_url` is present, the GitHub locator uses that URL, `/blob/`, `source_revision`, the URL-encoded document path, and `#L<first>-L<last>`.
+
+Tests with excerpts retain their `truncated` flag. `tests_without_displayed_hits` groups the remaining test IDs by `match_found` or `no_match`. A `_truncated` suffix marks an incomplete scan. An omitted hit `relation` means `corpus_parallel`.
+
 ## Cite a result in external review
 
 Pass a hit's `pin` in the `concordance_pins` array when opening a native review context. The context retains the exact excerpt as source-stage evidence. Cite its delivered `reference_id` in the review decision. A pin from an older index can still be read in a context that already retained it. To add evidence in a new context, look it up on the installed revision.
+
+For compact output, build the same pin using `corpus_revision` from the response, `path` and `sha256` from the referenced document, and the two offsets in the hit's `match_span`. The pin fields are `corpus_revision`, `path`, `document_sha256`, `start`, and `end`.
