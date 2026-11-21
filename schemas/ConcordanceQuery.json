@@ -266,6 +266,12 @@
       "minimum": 1,
       "title": "Limit",
       "type": "integer"
+    },
+    "prefer_independent_usage": {
+      "default": false,
+      "description": "Rank distinct construction contexts before occurrences that repeat the target line.",
+      "title": "Prefer Independent Usage",
+      "type": "boolean"
     }
   },
   "title": "ConcordanceQuery",

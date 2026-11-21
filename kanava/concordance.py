@@ -8,6 +8,7 @@ import sqlite3
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from difflib import SequenceMatcher
+from functools import lru_cache
 from itertools import zip_longest
 from math import log2
 from urllib.parse import quote
@@ -316,6 +317,49 @@ def _best(matches, limit):
     return sorted(unique.values(), key=lambda hit: (*hit.rank, hit.path, hit.start, hit.end))[:limit]
 
 
+def _syllables(text):
+    return tuple(value for value in forms(text) if value not in SHADS)
+
+
+def _target_line(seed):
+    focus = seed.text[slice(*seed.focus)] if seed.focus else None
+    lines = [line for line in seed.text.splitlines() if focus and focus in line]
+    return _syllables(lines[0] if len(lines) == 1 else seed.text)
+
+
+def _repeats(source, excerpt):
+    return len(source) >= 3 and any(
+        excerpt[start:start + len(source)] == source for start in range(len(excerpt) - len(source) + 1)
+    )
+
+
+def _context_span(body, start, end):
+    return max(0, start - PASSAGE_CONTEXT), min(len(body), end + PASSAGE_CONTEXT)
+
+
+def _independent_usage(db, ranked, source, limit):
+    @lru_cache(maxsize=24)
+    def document_body(document_id):
+        return db.execute("SELECT body FROM documents WHERE id=?", (document_id,)).fetchone()[0]
+
+    distinct, repeats, duplicates = [], [], []
+    seen = set()
+    for hit in _best(ranked, None):
+        body = document_body(hit.document_id)
+        first, last = _context_span(body, hit.start, hit.end)
+        context = _syllables(body[first:last])
+        if context in seen:
+            duplicates.append(hit)
+        elif _repeats(source, context):
+            repeats.append(hit)
+        else:
+            distinct.append(hit)
+            if len(distinct) == limit:
+                return distinct
+        seen.add(context)
+    return (distinct + repeats + duplicates)[:limit]
+
+
 def _locator(document, manifest, start, end):
     body = document["body"]
     first = document["first_line"] + body.count("\n", 0, start)
@@ -334,7 +378,7 @@ def _locator(document, manifest, start, end):
 
 def _excerpt(document, manifest, start, end):
     body = document["body"]
-    first, last = max(0, start - PASSAGE_CONTEXT), min(len(body), end + PASSAGE_CONTEXT)
+    first, last = _context_span(body, start, end)
     return {"tibetan": body[first:last], "context_start": first, "match_span": [start, end],
             "locator": _locator(document, manifest, start, end)}
 
@@ -392,6 +436,7 @@ class Concordance:
             fail("CONCORDANCE_PATTERN", "The submitted passage needs Tibetan source text.")
         sample = _sample(seed, units)
         tests = request.tests or self._defaults(seed, sample)
+        source_line = _target_line(seed) if request.prefer_independent_usage else None
         with self._index() as (db, manifest):
             results, matches = [], []
             for test in tests:
@@ -402,7 +447,10 @@ class Concordance:
                     steps, terms = _compile(test.sequence)
                     rows = _pattern_windows(db, terms, request.scope, sample)
                     ranked = _rank_construction(rows[:CANDIDATE_LIMIT], seed, sample, steps)
-                matches.append(_best(ranked, request.limit))
+                if source_line is not None and test.kind == "construction":
+                    matches.append(_independent_usage(db, ranked, source_line, request.limit))
+                else:
+                    matches.append(_best(ranked, request.limit))
                 result = {"id": test.id, "kind": test.kind, "windows_examined": min(len(rows), CANDIDATE_LIMIT),
                           "truncated": len(rows) > CANDIDATE_LIMIT, "match_found": bool(matches[-1]), "hits": []}
                 results.append(result)
@@ -410,7 +458,10 @@ class Concordance:
             for group in zip_longest(*matches):
                 for result, hit in zip(results, group, strict=True):
                     if hit is not None and remaining:
-                        result["hits"].append(self._describe(db, manifest, hit, seed, request))
+                        evidence = self._describe(db, manifest, hit, seed, request)
+                        if source_line is not None:
+                            evidence["target_line_repeated"] = _repeats(source_line, _syllables(evidence["tibetan"]))
+                        result["hits"].append(evidence)
                         remaining -= 1
                 if not remaining:
                     break
