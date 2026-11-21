@@ -33,10 +33,10 @@ export class FindBar {
   readonly field = input('', 'Find in text');
   private readonly scope; private readonly filter; private timer = 0;
   constructor(private state: Find, private change: (next: Find) => void, private close: () => void, project: (query: string, scope: string) => void, projectKeys: string) {
-    this.node.setAttribute('aria-label', 'Find'); this.field.type = 'search'; this.field.autocomplete = 'off'; this.field.setAttribute('aria-label', 'Find in text'); this.field.className = 'find-field';
+    this.node.setAttribute('aria-label', 'Find in text'); this.field.type = 'search'; this.field.autocomplete = 'off'; this.field.setAttribute('aria-label', 'Find in text'); this.field.className = 'find-field';
     this.scope = chips('Search in', scopes, state.scope, scope => this.update({scope}));
     this.filter = chips('Show', passageFilters, state.filter, filter => this.update({filter}));
-    const whole = button('Whole project', () => project(this.field.value, this.state.scope), 'quiet find-project'); whole.setAttribute('aria-label', 'Search the whole project');
+    const whole = button('Search the whole project', () => project(this.field.value, this.state.scope), 'quiet find-project'); whole.setAttribute('aria-label', 'Search the whole project');
     if (projectKeys) { whole.append(el('kbd', '', projectKeys)); whole.dataset.command = 'find.project'; }
     const top = el('div', 'find-row'), bottom = el('div', 'find-row find-filters');
     top.append(this.field, this.scope.group, whole, iconButton('close', 'Close find', () => this.close()));

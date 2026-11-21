@@ -13,7 +13,7 @@ async function open(page: Page) {
 }
 async function rows(page: Page) {return page.locator('.editing-unit').evaluateAll(nodes => nodes.map(n => Number((n as HTMLElement).dataset.segment)));}
 /** The find bar (⌘F) holds the words, where to look and which passages to show. */
-const find = (page: Page) => page.getByRole('region', {name: 'Find', exact: true});
+const find = (page: Page) => page.getByRole('region', {name: 'Find in text', exact: true});
 async function openFind(page: Page) {if (!await find(page).isVisible()) await page.keyboard.press('ControlOrMeta+f'); await expect(find(page)).toBeVisible();}
 async function filter(page: Page, value: string) {await openFind(page); await find(page).getByRole('radiogroup', {name: 'Show', exact: true}).locator(`[data-value="${value}"]`).click();}
 async function scope(page: Page, value: string) {await openFind(page); await find(page).getByRole('radiogroup', {name: 'Search in', exact: true}).locator(`[data-value="${value}"]`).click();}

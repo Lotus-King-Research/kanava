@@ -6,7 +6,7 @@
   .workbench-body > .workspace, .workbench-body > .workspace > .text-scroll { min-height: 0; }
 
   /* One bar (stage 5): which text, its edition and progress on the left; Translate · Read · Publish
-     in the centre; processing, the save state, the palette and the menu on the right. The centre
+     in the centre; processing, the save state, Search and the menu on the right. The centre
      stays centred because the two sides share what is left equally. */
   .app-bar { display: grid; flex: none; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: var(--space-4); block-size: var(--bar-height); padding-inline: var(--space-4); border-bottom: 1px solid var(--hairline); container: bar / inline-size; }
   .bar-place, .bar-status { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
@@ -193,7 +193,7 @@
   .library-empty { padding: var(--space-6) var(--space-3); line-height: var(--leading-prose); }
   .library-paging { display: flex; flex: none; justify-content: center; padding-top: var(--space-2); }
 
-  /* The bar gives up width in steps: the palette field's words and the progress meter, then title width, then the English title and the progress. */
+  /* The bar gives up width in steps: the Search field's words and the progress meter, then title width, then the English title and the progress. */
   @container bar (width < 118rem) {
     .bar-command { flex: none; }
     .bar-command-text { display: none; }
