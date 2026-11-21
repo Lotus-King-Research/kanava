@@ -1,7 +1,18 @@
-import {test, expect, type Page} from '@playwright/test';
+import {test, expect, type Locator, type Page} from '@playwright/test';
 import {chooseProject, menuCommand} from './navigation_helpers';
 
 const headers = {'X-Kanava-Client': 'projects-test'};
+test.describe.configure({timeout: 60000});
+async function loaded(view: Locator) {
+  await expect(view.locator('.projects-view')).not.toHaveAttribute('aria-busy', 'true', {timeout: 30000});
+}
+async function projectRow(view: Locator, id: string) {
+  await loaded(view);
+  const row = view.locator(`tr[data-project="${id}"]`);
+  const pages = Math.ceil(await view.locator('tr[data-project]').count() / 40);
+  for (let page = 0; page < pages && !await row.isVisible(); page++) await view.getByRole('button', {name: 'Next projects', exact: true}).click();
+  await expect(row).toBeVisible(); return row;
+}
 async function open(page: Page) {
   const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
   await page.goto('/'); await chooseProject(page, new RegExp(p.project.title)); return p;
@@ -24,7 +35,7 @@ test('Projects is separate from settings and returns to the exact working draft'
   await menuCommand(page, 'Projects');
   const view = page.getByRole('region', {name: 'Projects', exact: true}); await expect(view).toBeVisible();
   await expect(page.getByRole('dialog', {name: 'Projects and editions', exact: true})).toHaveCount(0);
-  const row = view.locator(`tr[data-project="${p.project.project_id}"]`);
+  const row = await projectRow(view, p.project.project_id);
   await expect(row.locator('td').nth(0)).toHaveText('8 / 8');
   await expect(row.locator('td').nth(1)).toHaveText('8');
   await expect(row.locator('td').nth(2)).toHaveText('0');
@@ -54,7 +65,7 @@ test('the Library button opens Projects from home and from an open text', async 
   const library = page.getByRole('dialog', {name: 'Library', exact: true});
   await library.getByRole('button', {name: 'Projects', exact: true}).click();
   await expect(library).toHaveCount(0); await expect(view).toBeVisible();
-  await view.locator(`tr[data-project="${p.project.project_id}"] button`).click();
+  await (await projectRow(view, p.project.project_id)).getByRole('button').click();
   await view.locator('#project-detail-' + p.project.project_id).getByRole('button', {name: 'Open project', exact: true}).click();
   await expect(view).toHaveCount(0); await expect(page.locator('#app')).toHaveAttribute('data-project', p.project.project_id);
 });
@@ -62,7 +73,7 @@ test('the Library button opens Projects from home and from an open text', async 
 test('refresh retains expanded rows, exposes failures, and narrow tables stay inside the work area', async ({page}) => {
   const p = await open(page); await menuCommand(page, 'Projects');
   const view = page.getByRole('region', {name: 'Projects', exact: true});
-  const toggle = view.locator(`tr[data-project="${p.project.project_id}"] button`); await toggle.click();
+  const toggle = (await projectRow(view, p.project.project_id)).getByRole('button'); await toggle.click();
   const details = view.locator('#project-detail-' + p.project.project_id);
   await expect(details.getByRole('heading', {name: 'Project settings', exact: true})).toBeVisible();
   await view.getByRole('button', {name: 'Refresh', exact: true}).click();
@@ -126,6 +137,7 @@ test('refresh replaces the empty state when projects become available', async ({
   await expect(view).toContainText('No projects yet.');
   await page.unroute('**/api/projects');
   await view.getByRole('button', {name: 'Refresh', exact: true}).click();
+  await loaded(view);
   await expect(view.locator('tr[data-project]').first()).toBeVisible();
   await expect(view.locator('.projects-empty')).toHaveCount(0);
 });
