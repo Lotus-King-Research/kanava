@@ -30,8 +30,12 @@ export class SaveState {
     for (const source of this.sources) { const value = source(); if (value && rank[value] > rank[kind]) kind = value; }
     return kind;
   }
-  /** Called with each change of state. */
-  subscribe(listener: (kind: SaveKind) => void) { this.listeners.add(listener); listener(this.current); return () => this.listeners.delete(listener); }
+  /** The state listeners were last told, brought up to date first. A control drawn anew shows this, not `current`:
+   * a state read past `check` would never be corrected if it cleared before the next check saw it (a bar redrawn
+   * while a save ran stayed on Saving…). */
+  get shown(): SaveKind { this.check(); return this.last; }
+  /** Called now with the state shown, then with each change of state. */
+  subscribe(listener: (kind: SaveKind) => void) { const kind = this.shown; this.listeners.add(listener); listener(kind); return () => this.listeners.delete(listener); }
   /** Checks the sources now; surfaces call it after a change, and the bar also checks on a slow timer. */
   check() {
     const kind = this.current; if (kind === this.last) return;

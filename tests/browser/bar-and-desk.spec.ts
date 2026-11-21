@@ -100,6 +100,27 @@ test('one save state in the bar, edits save themselves, and no Save buttons rema
   }
 });
 
+test('the bar redrawn while a save runs still returns to Saved: switch edition from ⌘K, then open Glossary', async ({page}) => {
+  const p = await (await page.request.post('/__test/source/project', {headers})).json();
+  expect(p.editions.length).toBeGreaterThan(1);
+  await page.goto('/'); await chooseProject(page, new RegExp(p.project.title));
+  const save = () => bar(page).locator('.bar-save');
+  await expect(save()).toHaveText('Saved');
+  const palette = async (command: string) => {
+    await page.keyboard.press('ControlOrMeta+k');
+    const dialog = page.getByRole('dialog', {name: 'Command palette', exact: true});
+    await expect(dialog).toBeVisible(); await page.keyboard.type(command);
+    await expect(dialog.getByRole('option').first()).toContainText(command);
+    await page.keyboard.press('Enter'); await expect(dialog).toBeHidden();
+  };
+  // Switching redraws the bar just as the edition choice is being saved; that save ends before the bar's next check.
+  const edition = bar(page).getByRole('combobox', {name: 'Translation edition', exact: true}), before = await edition.inputValue();
+  await palette('Edition: '); await expect(edition).not.toHaveValue(before);
+  await expect(save()).toHaveText('Saved'); await expect(save()).toHaveAttribute('data-state', 'saved');
+  await palette('Glossary'); await expect(page.getByRole('region', {name: 'Glossary', exact: true})).toBeVisible();
+  await expect(save()).toHaveText('Saved'); await expect(save()).toHaveAttribute('data-state', 'saved');
+});
+
 test('a left outline rail shows headings, a state map and position, and the navigator popover is gone', async ({page}) => {
   await rhythm(page);
   await expect(page.getByRole('button', {name: 'Navigate passages', exact: true})).toHaveCount(0);

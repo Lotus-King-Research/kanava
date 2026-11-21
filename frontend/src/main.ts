@@ -846,7 +846,7 @@ class Workbench {
       status.append(chip, retry);
     }
     this.saveControl = bind(el('button', 'quiet bar-save'), 'save'); this.saveControl.type = 'button';
-    this.saveControl.addEventListener('click', () => void this.saveAction().catch(report)); status.append(this.saveControl); this.renderSave(saveState.current);
+    this.saveControl.addEventListener('click', () => void this.saveAction().catch(report)); status.append(this.saveControl); this.renderSave(saveState.shown);
     const command = bind(el('button', 'bar-command'), 'palette'); command.type = 'button'; command.setAttribute('aria-haspopup', 'dialog');
     const glass = iconButton('search', '', () => {}).querySelector('svg')!; command.append(glass, el('span', 'bar-command-text', 'Search or run a command'), el('kbd', 'bar-command-keys', this.commands.shortcut('palette')));
     command.setAttribute('aria-label', 'Search or run a command'); command.addEventListener('click', () => this.palette()); delete command.dataset.shortcut;
