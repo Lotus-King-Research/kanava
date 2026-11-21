@@ -1,5 +1,6 @@
 import {legacyNotes, menuCommand, openSettings} from './navigation_helpers';
 import {legacyGlossary} from './navigation_helpers';
+import {openPublish} from './view_helpers';
 import {chooseProject} from './navigation_helpers';
 import {test, expect, type Page} from '@playwright/test';
 async function open(page: Page) {
@@ -185,8 +186,9 @@ test('phonetic editing autosaves exact drafts, retains undo after reload, and ac
 
 test('publication preview uses current settings without saving a publication snapshot', async ({page}) => {
   const p = await open(page);
-  await page.getByRole('button', {name: 'Publish', exact: true}).click();
-  const modal = page.getByRole('dialog', {name: 'Publish', exact: true});
+  // Publish previews the current text on its own; Refresh asks again.
+  const modal = await openPublish(page);
+  await expect(modal.getByText(/^Unsaved · passages/)).toBeVisible({timeout: 25000});
   await modal.getByRole('button', {name: 'Refresh preview', exact: true}).click();
   await expect(modal.getByText(/^Unsaved · passages/)).toBeVisible({timeout: 25000});
   await expect(modal.frameLocator('iframe').locator('[data-segment]')).toHaveCount(4);

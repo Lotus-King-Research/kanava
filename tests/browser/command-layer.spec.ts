@@ -217,10 +217,13 @@ test('every form dialog opens with focus on its first field, and Close comes las
     expect(last, title).toBe('Close');
     return modal;
   };
-  for (const [command, title] of [['New translation', 'New translation'], ['Publish', 'Publish']] as const) {
-    await palette(page, command); await first(title);
-    await page.keyboard.press('Escape'); await expect(page.getByRole('dialog', {name: title, exact: true})).toHaveCount(0);
-  }
+  await palette(page, 'New translation'); await first('New translation');
+  await page.keyboard.press('Escape'); await expect(page.getByRole('dialog', {name: 'New translation', exact: true})).toHaveCount(0);
+  // Publish is a mode, not a dialog: from the palette it takes the text area with focus, Esc keeps it, and Translate returns.
+  const publish = page.getByRole('region', {name: 'Publish', exact: true});
+  await palette(page, 'Publish'); await expect(publish).toBeVisible(); await expect(publish).toBeFocused();
+  await page.keyboard.press('Escape'); await expect(publish).toBeVisible();
+  await palette(page, 'Translate'); await expect(publish).toBeHidden(); await expect(page.locator('.text-scroll.continuous-editor[data-mounted="true"]')).toBeVisible();
   // Project settings is a place; its own dialogs still take focus and close back to it. The palette's
   // project commands are shortcuts into it.
   const manage = page.getByRole('region', {name: 'Project settings', exact: true});
