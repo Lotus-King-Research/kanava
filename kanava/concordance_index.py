@@ -281,16 +281,16 @@ def _populate(db, corpus, previous, changes):
     return indexed, removed
 
 
-def build_index(corpus: Path, library: Path, *, repository=None, source_revision=None):
-    return _publish_index(corpus, library, repository, source_revision)[0]
+def build_index(corpus: Path, library: Path, *, repository=None, source_revision=None, verified_git=False):
+    return _publish_index(corpus, library, repository, source_revision, verified_git=verified_git)[0]
 
 
 def refresh_index(corpus, library, repository, source_revision, previous, changes):
     """Apply changed relative Markdown paths to a staged copy of the published index."""
-    return _publish_index(corpus, library, repository, source_revision, previous, changes)
+    return _publish_index(corpus, library, repository, source_revision, previous, changes, verified_git=True)
 
 
-def _publish_index(corpus, library, repository, source_revision, previous=None, changes=None):
+def _publish_index(corpus, library, repository, source_revision, previous=None, changes=None, *, verified_git=False):
     corpus, library = corpus.resolve(), library.expanduser().resolve()
     if not corpus.is_dir():
         fail("CONCORDANCE_INPUT", "Choose an existing directory containing Markdown corpus files.")
@@ -317,6 +317,10 @@ def _publish_index(corpus, library, repository, source_revision, previous=None, 
             manifest["corpus_revision"] = digest(json_bytes([manifest, inventory]))
             db.execute("DELETE FROM manifest")
             db.execute("INSERT INTO manifest VALUES (?)", (json.dumps(manifest, ensure_ascii=False),))
+            if verified_git:
+                db.execute("CREATE TABLE IF NOT EXISTS git_coverage (revision TEXT PRIMARY KEY)")
+                db.execute("DELETE FROM git_coverage")
+                db.execute("INSERT INTO git_coverage VALUES (?)", (source_revision,))
         with temporary.open("rb") as handle:
             os.fsync(handle.fileno())
         os.replace(temporary, index)

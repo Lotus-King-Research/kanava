@@ -16,6 +16,7 @@ from time import monotonic
 from .backups import fsync_directory
 from .concordance_index import GIT_COMMIT, INDEX_NAME, INDEX_VERSION, REPOSITORY, build_index, refresh_index, tokenizer_manifest
 from .errors import fail
+from .integrity import digest
 
 SOURCE_DIRECTORY = 'concordance-sources'
 
@@ -65,10 +66,16 @@ def _published_index(library, repository):
                     GIT_COMMIT.fullmatch(str(value.get('source_revision'))) and value.get('index_version') == INDEX_VERSION
                     and value.get('tokenizer') == tokenizer_manifest()
                 ):
-                    return value
+                    coverage = db.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='git_coverage'"
+                    ).fetchone()
+                    verified = bool(coverage and db.execute(
+                        "SELECT 1 FROM git_coverage WHERE revision=?", (value['source_revision'],)
+                    ).fetchone())
+                    return value, verified, dict(db.execute("SELECT path,sha FROM documents"))
         except (sqlite3.Error, ValueError, TypeError):
             pass  # An invalid derived index can be rebuilt from the verified checkout.
-    return None
+    return None, False, {}
 
 
 def _markdown_tree(source, env):
@@ -85,6 +92,15 @@ def _markdown_tree(source, env):
 def _changes(previous, source, env):
     old, new = _markdown_tree(previous, env), _markdown_tree(source, env)
     return {name: name in new for name in old.keys() | new.keys() if old.get(name) != new.get(name)}
+
+
+def _reconcile(source, env, indexed):
+    paths = _markdown_tree(source, env)
+    changes = {name: False for name in indexed.keys() - paths.keys()}
+    for name in paths:
+        if name not in indexed or digest((source / name).read_bytes()) != indexed[name]:
+            changes[name] = True
+    return changes
 
 
 def _remote_revision(directory, env, url, ref):
@@ -146,21 +162,23 @@ def sync_index(library: Path, repository: str, *, ref='HEAD', ssh_key=None, know
         parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         revision, source = _fetch_checkout(parent, root, env, url, ref)
         fetched = monotonic()
-        manifest = _published_index(library, repository)
+        manifest, verified, inventory = _published_index(library, repository)
         indexed = removed = 0
         mode = 'unchanged'
-        if manifest is None or manifest['source_revision'] != revision:
-            previous = parent / manifest['source_revision'] if manifest else None
-            if previous and (previous / '.git').is_dir() and _git(
+        if manifest is None:
+            manifest = build_index(source, library, repository=repository, source_revision=revision, verified_git=True)
+            indexed = manifest['documents']
+            mode = 'full'
+        elif not verified or manifest['source_revision'] != revision:
+            previous = parent / manifest['source_revision']
+            if verified and (previous / '.git').is_dir() and _git(
                 previous, env, 'rev-parse', '--verify', 'HEAD'
             ).strip() == manifest['source_revision']:
                 changes = _changes(previous, source, env)
-                manifest, indexed, removed = refresh_index(source, library, repository, revision, manifest, changes)
-                mode = 'incremental'
             else:
-                manifest = build_index(source, library, repository=repository, source_revision=revision)
-                indexed = manifest['documents']
-                mode = 'full'
+                changes = _reconcile(source, env, inventory)
+            manifest, indexed, removed = refresh_index(source, library, repository, revision, manifest, changes)
+            mode = 'incremental'
         ended = monotonic()
         return {**manifest, 'source_directory': str(source), 'index_path': str(library / INDEX_NAME),
                 'rebuilt': mode != 'unchanged', 'update_mode': mode, 'documents_indexed': indexed,

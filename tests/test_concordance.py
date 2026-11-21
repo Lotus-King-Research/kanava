@@ -229,3 +229,21 @@ def test_hosted_github_sync_initializes_the_selected_library_and_recovers(tmp_pa
     with sqlite3.connect(directory / INDEX_NAME) as db:
         counts = db.execute('SELECT term,windows FROM frequencies ORDER BY term').fetchall()
         assert counts == db.execute('SELECT term,count(*) FROM postings GROUP BY term ORDER BY term').fetchall()
+
+    # A manual local build can cite the same commit while omitting tracked texts.
+    subset = tmp_path / 'subset'
+    subset.mkdir()
+    (subset / 'unchanged.md').write_bytes((origin / 'unchanged.md').read_bytes())
+    for advance in (False, True):
+        build_index(subset, directory, repository=repository, source_revision=repaired)
+        expected = repaired
+        if advance:
+            (origin / 'README.txt').write_text('Documentation changed without modifying the corpus Markdown.')
+            expected = commit()
+        reads.clear()
+        assert server_cli.main(args) == 0
+        recovered = json.loads(capsys.readouterr().out)
+        assert recovered['source_revision'] == expected and recovered['documents'] == 3
+        assert (recovered['update_mode'], recovered['documents_indexed'], recovered['documents_reused']) == ('incremental', 2, 1)
+        assert reads == ['added.md', 'source.md']
+        assert client.get('/api/concordance').json()['documents'] == 3
