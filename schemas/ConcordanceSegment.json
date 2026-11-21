@@ -1,0 +1,22 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "text_version_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Text Version Id",
+      "type": "string"
+    },
+    "segment_id": {
+      "minimum": 1,
+      "title": "Segment Id",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "text_version_id",
+    "segment_id"
+  ],
+  "title": "ConcordanceSegment",
+  "type": "object"
+}

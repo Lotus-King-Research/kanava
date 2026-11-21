@@ -1,5 +1,6 @@
 """Run Kanava on this computer."""
 import argparse
+import json
 import os
 import sys
 from pathlib import Path
@@ -13,6 +14,25 @@ def main():
     if sys.argv[1:2] == ["agent"]:
         from .agent_cli import main as agent_main
         return agent_main(sys.argv[2:])
+
+    if sys.argv[1:2] == ["concordance-index"]:
+        from .concordance_index import build_index
+        from .errors import KanavaError
+
+        parser = argparse.ArgumentParser(prog="kanava concordance-index",
+                                         description="Install a read-only Tibetan corpus index in a Kanava library.")
+        parser.add_argument("--corpus", type=Path, required=True, help="Local directory of Tibetan Markdown sources.")
+        parser.add_argument("--library", type=Path, required=True, help="Destination Kanava library.")
+        parser.add_argument("--repository", help="GitHub owner/name for source links.")
+        parser.add_argument("--source-revision", help="Full Git commit of the supplied Markdown for source links.")
+        args = parser.parse_args(sys.argv[2:])
+        try:
+            result = build_index(args.corpus, args.library, repository=args.repository, source_revision=args.source_revision)
+        except KanavaError as exc:
+            print(json.dumps({"error": exc.payload()}, ensure_ascii=False), file=sys.stderr)
+            return 1
+        print(json.dumps(result, ensure_ascii=False))
+        return 0
 
     if sys.argv[1:2] == ["serve"]:
         from .hosted import create_hosted_app

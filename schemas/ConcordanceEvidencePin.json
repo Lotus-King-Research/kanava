@@ -1,0 +1,40 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "corpus_revision": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Corpus Revision",
+      "type": "string"
+    },
+    "path": {
+      "maxLength": 1000,
+      "minLength": 1,
+      "title": "Path",
+      "type": "string"
+    },
+    "document_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Document Sha256",
+      "type": "string"
+    },
+    "start": {
+      "minimum": 0,
+      "title": "Start",
+      "type": "integer"
+    },
+    "end": {
+      "minimum": 1,
+      "title": "End",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "corpus_revision",
+    "path",
+    "document_sha256",
+    "start",
+    "end"
+  ],
+  "title": "ConcordanceEvidencePin",
+  "type": "object"
+}

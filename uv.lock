@@ -456,6 +456,7 @@ dependencies = [
     { name = "httpx" },
     { name = "pydantic" },
     { name = "python-docx" },
+    { name = "pyyaml" },
     { name = "regex" },
     { name = "uvicorn" },
 ]
@@ -480,6 +481,7 @@ requires-dist = [
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.4,<10" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=6,<8" },
     { name = "python-docx", specifier = "==1.2.0" },
+    { name = "pyyaml", specifier = ">=6,<7" },
     { name = "regex", specifier = ">=2025.7,<2027" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.12,<1" },
     { name = "uvicorn", specifier = "==0.41.0" },

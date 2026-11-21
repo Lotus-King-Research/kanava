@@ -27,6 +27,7 @@ from .storage import AUDIT_ACTOR, identity, now
 
 REVIEW_INSTRUCTIONS = """Review the fixed source before revealing current English and prior conclusions.
 Follow the Reference dictionary permissions in the governing policy. Organization glossary means its authoritative terminology; Reference dictionaries are separate author dictionaries. Use the project-scoped dictionary lookup API only for permitted sources.
+When a concordance index is installed, test disputed wording or constructions against the fixed Tibetan with observable tests for competing readings. Pass exact evidence pins when opening the source context.
 Retain your initial source analysis and truthfully disclose prior exposure. Then inspect all supplied material.
 For every scoped segment, including clear passages, titles, closing material and source-limited objects, retain:
 Question: the proposition or precise source/interpretive question, including material uncertainties.
@@ -240,7 +241,10 @@ class ExternalReviews:
             "output_context_ref": record["correction"]["output_context_ref"] if record["correction"] else record["context_ref"]})
 
     def open_context(self, run_id, segment_id, request: ReviewContextOpen):
-        payload = {"run_id": run_id, "segment_id": segment_id, "request": request.model_dump(), "operation": "review.context"}
+        request_data = request.model_dump()
+        if request.concordance_pins is None:
+            request_data.pop("concordance_pins")
+        payload = {"run_id": run_id, "segment_id": segment_id, "request": request_data, "operation": "review.context"}
         with self._transaction() as db:
             previous = self.r.operation(db, request.operation_id, payload)
             if previous is not None:
@@ -265,6 +269,13 @@ class ExternalReviews:
                 "instructions_ref": run["instructions_ref"], "subject_ref": self._subject(record) if record else None,
                 "prior_review_ref": self._entity_ref(db, record["record_id"]) if record else None,
                 "delivered": {"source": [], "reveal": []}, "reading_ref": None, "created_at": now()}
+            if request.concordance_pins:
+                evidence = {}
+                for excerpt in self.s.concordance.retain(request.concordance_pins):
+                    ref = self.r.artifact(db, excerpt)
+                    evidence[ref] = {"reference_id": "concordance_" + ref, "kind": "concordance",
+                                     "record_ref": ref, "content": excerpt, "source_first": True}
+                value["concordance_evidence_ref"] = self.r.artifact(db, {"schema_version": 1, "items": list(evidence.values())})
             self.r.put_entity(db, context_id, "external_review_context", value, 0, run["project_id"])
             result = {"context_id": context_id, "context_ref": context_ref, "binding": binding,
                 "binding_ref": binding_ref, "subject_ref": value["subject_ref"],
@@ -279,6 +290,8 @@ class ExternalReviews:
             "record_ref": self.r.artifact(db, retained["retrieval"]), "content": retained["retrieval"], "source_first": False},
             {"reference_id": "context_scope", "kind": "context_scope", "record_ref": self.r.artifact(db, retained["scope"]),
              "content": retained["scope"], "source_first": True}]
+        if context.get("concordance_evidence_ref"):
+            supplied.extend(self.r.document(db, context["concordance_evidence_ref"])["items"])
         if context["prior_review_ref"] and stage == "reveal":
             supplied = [*supplied, {"reference_id": "prior_review", "kind": "prior_review",
                 "record_ref": context["prior_review_ref"], "content": self.r.document(db, context["prior_review_ref"]), "source_first": False}]

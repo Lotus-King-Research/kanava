@@ -1830,7 +1830,8 @@ class Workbench {
     const bound = this.selectionSegment === segmentId && this.selectionEdition === edition.translation_edition_id;
     let session = this.sessions.get(segmentId);
     this.research.mount(container, {projectId, editionId: edition.translation_edition_id, segmentId, language: edition.target_language,
-      selectedText: bound && selected ? selected.text : '', side,
+      selectedText: bound && selected ? selected.text : '', side, textVersionId: edition.text_version_id,
+      sourceFocusStart: bound && side === 'source' ? selected?.start : undefined,
       prepare: async action => {
         if (!bound || !selected) throw new Error('Select a passage to research.');
         await session?.flush(); if (session?.conflicted) throw new Error('Resolve the draft conflict before researching this passage.');

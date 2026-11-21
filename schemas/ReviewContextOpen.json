@@ -1,4 +1,46 @@
 {
+  "$defs": {
+    "ConcordanceEvidencePin": {
+      "additionalProperties": false,
+      "properties": {
+        "corpus_revision": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Corpus Revision",
+          "type": "string"
+        },
+        "path": {
+          "maxLength": 1000,
+          "minLength": 1,
+          "title": "Path",
+          "type": "string"
+        },
+        "document_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Document Sha256",
+          "type": "string"
+        },
+        "start": {
+          "minimum": 0,
+          "title": "Start",
+          "type": "integer"
+        },
+        "end": {
+          "minimum": 1,
+          "title": "End",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "corpus_revision",
+        "path",
+        "document_sha256",
+        "start",
+        "end"
+      ],
+      "title": "ConcordanceEvidencePin",
+      "type": "object"
+    }
+  },
   "additionalProperties": false,
   "properties": {
     "operation_id": {
@@ -46,6 +88,23 @@
       "minimum": 0,
       "title": "Neighbor Radius",
       "type": "integer"
+    },
+    "concordance_pins": {
+      "anyOf": [
+        {
+          "items": {
+            "$ref": "#/$defs/ConcordanceEvidencePin"
+          },
+          "maxItems": 5,
+          "minItems": 1,
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Concordance Pins"
     }
   },
   "required": [

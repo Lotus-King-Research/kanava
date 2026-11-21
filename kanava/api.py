@@ -18,6 +18,8 @@ from . import __version__, appearance
 from .annotations import Annotations
 from .appearance_settings import AppearanceSettings
 from .backups import MAX_ARCHIVE, Backups, fsync_directory
+from .concordance import Concordance
+from .concordance_contracts import ConcordanceQuery
 from .contracts import (
     AlignmentDecision,
     AlignmentRepairInput,
@@ -113,6 +115,7 @@ class Services:
         self.editor = Editor(self.workspace, self.policies, self.translations)
         self.annotations = Annotations(self.workspace)
         self.memory = Memory(self.workspace, self.policies, self.editor)
+        self.concordance = Concordance(self.workspace)
         self.dictionaries = Dictionaries(self.workspace)
         self.resource_worker = ResourceWorker(self.dictionaries)
         self.research = Research(self)
@@ -886,6 +889,14 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     @app.get("/api/memory")
     def memory(q: str, approximate: bool = False, language: str | None = None, edition_id: str | None = None, limit: int = 30, offset: int = 0):
         return services.memory.search(q, approximate=approximate, language=language, edition_id=edition_id, limit=limit, offset=offset)
+
+    @app.get("/api/concordance")
+    def concordance_status():
+        return services.concordance.status()
+
+    @app.post("/api/concordance/query")
+    def concordance_query(body: ConcordanceQuery):
+        return services.concordance.query(body)
 
     @app.get("/api/corpus")
     def corpus(q: str, limit: int = 30, offset: int = 0):

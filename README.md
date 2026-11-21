@@ -112,6 +112,8 @@ Use `prepare --url` for a Lotsawa House source. `prepare` retains the source and
 
 Encode dictionary and corpus queries as URL parameters. For export, supply a native `PublicationRequest` JSON file with the source edition, layout, mode and translation edition when required. The CLI submits the native render task, checks the downloaded output hash and returns its identifiers. Repeat the same command after a timeout to resume the download. The final publication checks apply to CLI exports. Use `review-collect` to assemble [external review evidence](docs/EXTERNAL-REVIEW.md#source-reading-reveal-decision).
 
+Use [Tibetan concordance](docs/CONCORDANCE.md) to compare wording and grammatical constructions across a locally indexed Dzogchen corpus. Agents can pin exact hits in a source-stage review context.
+
 ## Model execution
 
 Kanava invokes Codex CLI 0.166.0 or later with `gpt-6.2-sol` and `max` reasoning. Each agent performs its own work with delegation and subagents disabled. Kanava uses the CLI's existing ChatGPT login. Source text and selected translation context are sent through that CLI when an execution runs. Model inputs, schemas, outputs, logs and validation results are retained in the local library. Saved settings and unfinished requests upgrade to Sol 6.2 Max on use. Original profiles and historical run evidence retain their recorded provenance. The repository Codex configuration also pins Sol 6.2 Max and disables delegation.

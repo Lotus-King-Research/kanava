@@ -1,0 +1,112 @@
+{
+  "$defs": {
+    "ConcordanceAtom": {
+      "additionalProperties": false,
+      "properties": {
+        "form": {
+          "anyOf": [
+            {
+              "maxLength": 160,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Form"
+        },
+        "lemma": {
+          "anyOf": [
+            {
+              "maxLength": 160,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lemma"
+        },
+        "particle": {
+          "anyOf": [
+            {
+              "maxLength": 160,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Particle"
+        },
+        "mark": {
+          "anyOf": [
+            {
+              "maxLength": 160,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mark"
+        },
+        "gap": {
+          "anyOf": [
+            {
+              "maximum": 20,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Gap"
+        }
+      },
+      "title": "ConcordanceAtom",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Id",
+      "type": "string"
+    },
+    "kind": {
+      "enum": [
+        "witness",
+        "construction"
+      ],
+      "title": "Kind",
+      "type": "string"
+    },
+    "sequence": {
+      "items": {
+        "$ref": "#/$defs/ConcordanceAtom"
+      },
+      "maxItems": 12,
+      "title": "Sequence",
+      "type": "array"
+    }
+  },
+  "required": [
+    "id",
+    "kind"
+  ],
+  "title": "ConcordanceTest",
+  "type": "object"
+}

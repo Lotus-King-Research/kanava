@@ -1,0 +1,56 @@
+# Tibetan concordance
+
+Agents, translators, and editors can look for wording variants and observable grammatical cues in the same corpus. The Words pane offers Tibetan concordance under Ask AI. Agents use the native API or CLI.
+
+## Install a corpus revision
+
+Run as the Kanava library owner. Use a clean checkout of Dzogchen-Corpus for GitHub citations.
+
+```sh
+kanava concordance-index --corpus /path/to/Dzogchen-Corpus \
+  --library /path/to/library \
+  --repository Lotus-King-Research/Dzogchen-Corpus \
+  --source-revision "$(git -C /path/to/Dzogchen-Corpus rev-parse HEAD)"
+kanava agent --no-profile api-get /api/concordance
+```
+
+The index verifies declared Markdown body hashes and retains provenance, including the edition, attribution, and source-page anchors where supplied. Original Tibetan and its Unicode scalar offsets survive normalization. The positional search index uses syllables and shads for surface forms and the pinned Botok dictionary for lemma and particle annotations. Botok coverage counts disclose lines processed without affix splitting and lines available through surface matching only.
+
+The index is library-local. Rebuilding replaces it atomically. Native backups retain cited review excerpts. To recover search on a restored library, regenerate its index from the source checkout.
+
+## Query the corpus
+
+Use `kanava agent schema ConcordanceQuery` for the request schema and `kanava agent concordance --input query.json` to search. Use `--no-profile` when targeting a local library. The corresponding API operation is `POST /api/concordance/query`.
+
+Provide a fixed source segment by `text_version_id` and `segment_id`, or exact Tibetan in `text`. Optionally quote a `focus` and use `focus_start` for its zero-based scalar offset or `focus_occurrence` for its one-based occurrence. An unfocused wording query starts with the first 40 syllables and marks. Focused queries align the window around the quote. The response identifies the window used.
+
+For a contested reading, outline the alternatives and write a named test for each observable cue. This example asks for variants of the disputed ending and for each of two ways the absences can be written.
+
+```json
+{
+  "text": "འཁོར་བ་མེད་པར་མྱ་ངན་ལས་འདས་པ་མེད་པ།",
+  "focus": "མེད་པར",
+  "tests": [
+    {"id": "wording", "kind": "witness"},
+    {"id": "separate", "kind": "construction", "sequence": [
+      {"form": "འཁོར་བ་མེད་པ"}, {"mark": "།"}, {"form": "མྱ་ངན་ལས་འདས་པ་མེད་པ"}
+    ]},
+    {"id": "linked", "kind": "construction", "sequence": [
+      {"form": "འཁོར་བ་མེད་པར"}, {"gap": 2}, {"form": "མྱ་ངན་ལས་འདས་པ་མེད་པ"}
+    ]},
+    {"id": "separate_with_do", "kind": "construction", "sequence": [
+      {"form": "འཁོར་བ་མེད་དོ"}, {"mark": "༔"}, {"form": "མྱ་ངན་ལས་འདས་པ་མེད"}
+    ]}
+  ]
+}
+```
+
+- A `witness` test looks for close textual parallels around the focus. Check each hit's provenance before treating it as an edition of the same passage.
+- A `construction` test matches ordered atoms. `form` matches complete written syllables. `lemma` and `particle` use Botok annotations. `mark` matches a literal shad. A `gap` skips up to that many syllables and stops at the next shad.
+- Use `scope.source_id` for a corpus frontmatter ID, `scope.collection` for a collection, or `scope.work_id` when the corpus supplies a work cross-reference. A plain segment lookup supplies wording and usage tests.
+
+Results return up to five exact Tibetan excerpts shared across tests. Each contains absolute match offsets into the Markdown body, its context offset, observed changes or cues, and a locator with file lines and print information where available. The corpus revision and each test's candidate count and truncation status give the search scope. When a test is broad, narrow it with a distinctive form or a collection. Inspect the excerpt and decide what its wording contributes to the original reading. Patterns for coordination or attachment should anchor both phrases whose relationship is in question.
+
+## Cite a result in external review
+
+Pass a hit's `pin` in the `concordance_pins` array when opening a native review context. The context retains the exact excerpt as source-stage evidence. Cite its delivered `reference_id` in the review decision. A pin from an older index can still be read in a context that already retained it. To add evidence in a new context, look it up on the installed revision.
