@@ -2,7 +2,7 @@ import {el, report} from './client';
 import {motion} from './motion';
 import {pipelineSwitch} from './project_pipeline';
 
-/** One row of the palette or the switcher. */
+/** One row of Search (⌘K, ⌘P). */
 export interface Entry {
   id: string; title: string; section: string; run: () => unknown;
   /** A second line, such as a passage's text or a term's rendering. */
@@ -11,6 +11,15 @@ export interface Entry {
 }
 /** A source of entries for a query. Asynchronous sources fill in as they answer. */
 export type Source = (query: string, signal: AbortSignal) => Entry[] | Promise<Entry[]>;
+
+/** Waits for typing to pause before a source asks the library; false once a newer query has replaced this one. */
+export function settled(signal: AbortSignal, ms = 120) {
+  return new Promise<boolean>(resolve => {
+    if (signal.aborted) {resolve(false); return;}
+    const timer = window.setTimeout(() => resolve(!signal.aborted), ms);
+    signal.addEventListener('abort', () => {clearTimeout(timer); resolve(false);}, {once: true});
+  });
+}
 
 /** How well a query matches: every word of the query must appear in a text, and earlier and word-start matches rank higher.
  * The first text is the title; the rest (other words, a group) rank a step lower, and a text the query names exactly ranks first. */
@@ -28,7 +37,7 @@ export function score(query: string, ...texts: string[]) {
   return best;
 }
 
-/** The command palette (⌘K) and the switcher (⌘P): one field, a list the keyboard drives, Enter to act, Esc to leave. */
+/** Search (⌘K, ⌘P): one field, a list the keyboard drives, Enter to act, Esc to leave. */
 export class QuickOpen {
   private node: HTMLDialogElement | null = null;
   private redraw: (() => void) | null = null;

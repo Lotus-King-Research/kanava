@@ -1,8 +1,8 @@
-/* The command layer: the palette and the switcher, find in the text, the selection bubble,
+/* The command layer: Search (⌘K, ⌘P), find in the text, the selection bubble,
    passage level and the text-size readout. Everything here is reachable from the keyboard
    first; the pointer gets the same surfaces. */
 @layer features {
-  /* ⌘K and ⌘P: one field over one list, high in the window so the text stays in view. The field, the group labels,
+  /* Search (⌘K, ⌘P): one field over one list, high in the window so the text stays in view. The field, the group labels,
      the options and the status line all start their text on one line. */
   .quick-open {
     width: min(var(--measure-dialog), 92vw);
@@ -109,8 +109,12 @@
   .shortcut-list > dt { color: var(--ink); font-variant-numeric: tabular-nums; }
   .shortcut-list > dd { margin: 0; color: var(--muted); }
 
-  /* Search the whole project: the same scopes as find. */
-  .project-search .chip-group { margin-block: var(--space-3); }
+  /* Search the whole project, a place: the field and the same scopes as find on one row, then what it matches and the results. */
+  .project-search { display: flex; flex-direction: column; gap: var(--space-2); }
+  .project-search .find-row > .find-field { max-inline-size: none; font-size: var(--text-md); }
+  .project-search > :is(.project-search-hint, .project-search-status) { margin: 0; font-size: var(--text-sm); }
+  .project-search-status:empty { display: none; }
+  .search-model { margin-block-end: var(--space-4); }
 
   @media (width < 900px) {
     .find-bar { padding-inline: var(--space-3); }

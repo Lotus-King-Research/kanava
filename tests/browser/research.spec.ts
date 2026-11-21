@@ -35,10 +35,10 @@ test('local examples retain origins, pin notes, and search all translation versi
   }).toBe('བོད་');
   await page.getByLabel('Research mode').selectOption('memory');
   await page.getByLabel('Edition filter',{exact:true}).selectOption({label:'Current edition'});
-  await page.getByRole('button',{name:'Search',exact:true}).click();
+  await page.getByRole('button',{name:'Search translation memory',exact:true}).click();
   await expect(page.locator('.reference-entry').filter({hasText:'Typography and editing fixture'}).first()).toContainText('Tibetan text.');
   await page.getByLabel('Query', {exact: true}).fill('[.*]');
-  await page.getByRole('button', {name: 'Search', exact: true}).click();
+  await page.getByRole('button', {name: 'Search translation memory', exact: true}).click();
   await expect(page.getByText('No matches in the library.', {exact: true})).toBeVisible();
   await page.getByLabel('Research mode').selectOption('corpus');
   const occurrences=new Set<string>();

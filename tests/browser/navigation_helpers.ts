@@ -28,7 +28,7 @@ export async function goToPassage(page:Page,id:number) {
   await textReady(page);
   if(await page.locator('.source-edit-workspace').isVisible()){await page.getByLabel('Go to passage',{exact:true}).fill(String(id));await page.getByRole('button',{name:'Go',exact:true}).click();return;}
   await page.keyboard.press('ControlOrMeta+p');
-  const field=page.getByRole('combobox',{name:'Go to',exact:true});await expect(field).toBeFocused();
+  const field=page.getByRole('combobox',{name:'Search',exact:true});await expect(field).toBeFocused();
   await field.fill(String(id));await expect(page.getByRole('option',{name:new RegExp(`^Passage ${id}\\b`)})).toBeVisible();
   await field.press('Enter');await expect(field).toHaveCount(0);
   await expect(page.locator(`.text-scroll [data-segment="${id}"]`).first()).toBeVisible();
