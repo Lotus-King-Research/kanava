@@ -91,6 +91,7 @@ test('refresh retains expanded rows, exposes failures, and narrow tables stay in
       tokens: {input_tokens: {reported_tokens: 100, unknown_items: 0}, output_tokens: {reported_tokens: 20, unknown_items: 0}}},
     by_operation: {},
   }}));
+  await details.locator('p').first().evaluate(node => getSelection()!.selectAllChildren(node));
   await view.getByRole('button', {name: 'Refresh', exact: true}).click();
   await expect(details).toContainText('Processing: Batch · 11 passages');
   await expect(details).toContainText('120 reported tokens');
