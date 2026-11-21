@@ -87,14 +87,18 @@ test('views, panes and popovers use one type scale and the 4 px grid',async({pag
   await page.getByRole('button',{name:'Application menu',exact:true}).click();await expect(page.getByRole('menu',{name:'Application menu',exact:true})).toBeVisible();await settle(page);await audit(page,'menu',seen);await page.keyboard.press('Escape');
   await expect(page.getByRole('complementary',{name:'Outline',exact:true})).toBeVisible();await settle(page);await audit(page,'rail',seen);
   await page.getByRole('button',{name:'Read',exact:true}).click();await expect(page.locator('.reading-unit').first()).toBeVisible();await settle(page);await audit(page,'reader',seen);
+  // Publish, the third mode, with its typography open beside the preview.
+  const publish=page.getByRole('region',{name:'Publish',exact:true});
+  await page.getByRole('button',{name:'Publish',exact:true}).click();await expect(publish.getByText(/^Unsaved · passages/)).toBeVisible({timeout:25000});await settle(page);await audit(page,'publish',seen);
+  await publish.getByText('Typography',{exact:true}).click();await expect(publish.locator('[data-parameter]').first()).toBeVisible();await settle(page);await audit(page,'publish typography',seen);
+  await page.getByRole('button',{name:'Read',exact:true}).click();await expect(publish).toBeHidden();
   expect(new Set([...seen.values()].flat()).size).toBeLessThanOrEqual(6);
 });
 
 test('dialogs use one type scale and the 4 px grid',async({page})=>{
   test.setTimeout(120000);const seen=new Map<string,number[]>();await open(page);
-  // New translation from the menu and the Publish mode; the places are audited with the views.
-  for(const [name,show] of [['New translation',()=>menuCommand(page,'New translation…')],['Publish',()=>page.getByRole('button',{name:'Publish',exact:true}).click()]] as const)
-    {await dialogOf(page,show);await audit(page,name,seen);await dismiss(page);}
+  // New translation from the menu; the places and the Publish mode are audited with the views.
+  {await dialogOf(page,()=>menuCommand(page,'New translation…'));await audit(page,'New translation',seen);await dismiss(page);}
   // Everything else is in the command palette, which is itself a dialog, as is the switcher.
   const command=async(name:string)=>{await page.keyboard.press('ControlOrMeta+k');await page.keyboard.type(name);await expect(page.getByRole('dialog',{name:'Command palette'}).getByRole('option').first()).toContainText(name);await page.keyboard.press('Enter');};
   {await dialogOf(page,()=>command('Search entire project'));await audit(page,'Search entire project',seen);await dismiss(page);}

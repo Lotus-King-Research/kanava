@@ -1,6 +1,7 @@
 import {test, expect} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
 import {chooseProject, goToPassage, showRail, menuCommand} from './navigation_helpers';
+import {openPublish} from './view_helpers';
 
 const headers = {'X-Kanava-Client': 'agent-cli'};
 for (const actual of [false, true]) {
@@ -59,8 +60,7 @@ for (const actual of [false, true]) {
     const conflict = await page.request.put(`/api/editions/${imported.edition_id}/segments/1/draft`, {headers, data: {
       client_id:'browser-proof', operation_id:'stale-'+actual, expected_sequence:1, expected_parent_revision:0, text:'Stale overwrite'}});
     expect(conflict.status()).toBe(409);
-    await page.getByRole('button', {name: 'Publish', exact: true}).click();
-    const modal = page.getByRole('dialog', {name: 'Publish', exact: true});
+    const modal = await openPublish(page);
     await modal.getByRole('group', {name: 'Files', exact: true}).getByLabel('Word', {exact: true}).uncheck();
     await modal.getByRole('group', {name: 'Files', exact: true}).getByLabel('PDF', {exact: true}).uncheck();
     await modal.getByRole('group', {name: 'Include notes', exact: true}).getByLabel('Editorial comments', {exact: true}).check();
@@ -72,7 +72,7 @@ for (const actual of [false, true]) {
     await expect(preview.locator('.note-calls a').first()).toHaveAttribute('href', /^#note-/);
     await expect(preview.locator('.unit .target').first()).toHaveText(initial.draft.text + ' Local edit proof.');
     await page.screenshot({path: `test-results/completed-${actual ? 'blazing' : 'fixture'}-publication.png`});
-    await modal.getByRole('button', {name:'Close', exact:true}).click();
+    // Notes opens over Publish, as every place opens over the mode on screen.
     await menuCommand(page, 'Notes');
     await expect(page.getByRole('region', {name: 'Notes', exact: true}).locator('.thread-pane')).toBeVisible();
     expect(errors).toEqual([]);

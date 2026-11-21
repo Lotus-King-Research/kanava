@@ -35,9 +35,13 @@ test('one 52 px bar names the text, its edition and progress, and always marks t
   await expect(modes(page).getByRole('button', {name: 'Translate', exact: true})).toHaveAttribute('aria-current', 'page');
   await expect(bar(page).locator('.bar-draft')).toBeHidden();
   await selectView(page, 'reader'); await expect(bar(page).locator('.bar-draft')).toBeVisible();
-  await modes(page).getByRole('button', {name: 'Publish', exact: true}).click(); await expect(page.locator('.publication-workspace')).toBeVisible();
+  // Publish is a mode too: Esc stays in it, and Read takes the text back.
+  const publish = page.getByRole('region', {name: 'Publish', exact: true});
+  await modes(page).getByRole('button', {name: 'Publish', exact: true}).click(); await expect(publish).toBeVisible();
   await expect(modes(page).getByRole('button', {name: 'Publish', exact: true})).toHaveAttribute('aria-current', 'page');
-  await page.keyboard.press('Escape'); await expect(page.locator('.publication-workspace')).toHaveCount(0);
+  await expect(modes(page).getByRole('button', {name: 'Read', exact: true})).not.toHaveAttribute('aria-current', 'page');
+  await page.keyboard.press('Escape'); await expect(publish).toBeVisible();
+  await modes(page).getByRole('button', {name: 'Read', exact: true}).click(); await expect(publish).toBeHidden();
   await expect(modes(page).getByRole('button', {name: 'Read', exact: true})).toHaveAttribute('aria-current', 'page');
   // Each thing once: Appearance only in Settings, one Project settings, and no Manage library.
   await expect(page.getByRole('button', {name: 'Appearance', exact: true})).toHaveCount(0);

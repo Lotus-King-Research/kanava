@@ -253,31 +253,6 @@
   .step-status { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) 0; }
   .step-status small { flex-basis: 100%; }
 
-  /* Publication. */
-  .publication-workspace.modal { display: flex; flex-direction: column; width: min(var(--workspace-width), 96vw); height: 92dvh; max-height: 96dvh; overflow: hidden; }
-  .publication-grid { display: grid; flex: 1; grid-template-columns: minmax(var(--measure-menu), var(--inspector-width)) minmax(0, 1fr); gap: var(--space-6); min-height: 0; }
-  /* The scrolling columns keep a focus ring's width inside them, without moving their content. */
-  .publication-options { overflow: auto; margin: calc(var(--space-1) * -1); padding: var(--space-1) var(--space-2) var(--space-1) var(--space-1); }
-  .publication-controls { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; margin: 0; padding: 0; border: 0; }
-  .publication-controls:disabled { opacity: .65; }
-  .publication-controls > button { align-self: flex-start; }
-  .publication-controls > button.quiet { margin-inline-start: calc(var(--button-inset) * -1); }
-  .publication-checks { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: var(--space-2) 0; padding: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-control); }
-  .publication-checks label { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1); }
-  .publication-checks input { width: auto; min-height: 0; accent-color: var(--accent); }
-  .publication-output { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; min-height: 0; }
-  .publication-result { max-height: 35%; overflow: auto; margin: calc(var(--space-1) * -1); padding: var(--space-1); }
-  .publication-result h3 { margin: 0 0 var(--space-2); }
-  .publication-preview { flex: 1; width: 100%; min-height: 15rem; border: 1px solid var(--border); border-radius: var(--radius-container); background: var(--ground); }
-  .publication-history { display: flex; flex-direction: column; gap: var(--space-2); }
-  .publication-history-item { display: flex; flex-direction: column; gap: var(--space-1); width: 100%; padding: var(--space-2) var(--space-3); text-align: left; white-space: normal; }
-  .publication-history-item.selected { border-color: var(--accent-text); }
-  .publication-downloads { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: var(--space-2) 0; }
-  .publication-download { padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-control); text-decoration: none; }
-  .publication-download:hover { background: var(--control); }
-  .publication-findings { padding-left: var(--space-6); overflow-wrap: anywhere; }
-  .publication-findings li { margin-bottom: var(--space-2); }
-
   /* Glossary and guideline collections (policies.ts). */
   .glossary-entries { margin-bottom: var(--entry-spacing); }
   .glossary-entry { padding: var(--space-2) 0; border-bottom: 1px solid var(--hairline); }
@@ -314,8 +289,6 @@
 
   @media (width < 900px) {
     .text-scroll { padding-inline: var(--space-2); }
-    .publication-grid { grid-template-columns: minmax(var(--measure-field), 35%) minmax(0, 1fr); }
-    .publication-workspace.modal { --modal-padding: var(--space-2); }
     .policy-conflict-values { grid-template-columns: 1fr; }
   }
 }
