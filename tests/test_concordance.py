@@ -6,7 +6,7 @@ import pytest
 import test_external_reviews as protocol
 from fastapi.testclient import TestClient
 
-from kanava import agent_cli
+from kanava import agent_cli, concordance
 from kanava.api import create_app
 from kanava.backups import audit_database
 from kanava.concordance_index import INDEX_NAME, build_index
@@ -300,6 +300,28 @@ def test_independent_usage_recognizes_short_complete_repeats(tmp_path, short):
     with TestClient(create_app(directory, enable_workers=False), base_url='http://127.0.0.1') as client:
         request = {'text': original, 'focus': short, 'limit': 2, 'prefer_independent_usage': True,
                    'tests': [{'id': 'usage', 'kind': 'construction', 'sequence': [{'form': short}]}]}
+        reply = client.post('/api/concordance/query', json=request, headers={'X-Kanava-Client': 'test'})
+        hits = reply.raise_for_status().json()['tests'][0]['hits']
+        assert [(hit['pin']['path'], hit['target_line_repeated']) for hit in hits] == [
+            ('other.md', False), ('original.md', True)]
+
+
+@pytest.mark.parametrize(('line', 'original', 'other', 'flank'), [
+    ('རིགས། ལྔར།', 'རིགས། ལྔར།', 'རིགས་ལྔར།', 140),
+    ('རིགས།', 'ཕུང་པོ། རིགས། ལྔར།', 'ཕུང་པོ་ རིགས་ ལྔར།', 0),
+])
+def test_short_repeat_preserves_clause_edges(tmp_path, monkeypatch, line, original, other, flank):
+    monkeypatch.setattr(concordance, 'PASSAGE_CONTEXT', flank)
+    corpus = tmp_path / 'corpus'
+    corpus.mkdir()
+    markdown(corpus / 'original.md', original, 'original')
+    markdown(corpus / 'other.md', other, 'other')
+    directory = tmp_path / 'library'
+    build_index(corpus, directory)
+    request = {'text': line + '\n' + line, 'focus': 'རིགས', 'focus_occurrence': 2,
+               'limit': 2, 'prefer_independent_usage': True,
+               'tests': [{'id': 'usage', 'kind': 'construction', 'sequence': [{'form': 'རིགས'}]}]}
+    with TestClient(create_app(directory, enable_workers=False), base_url='http://127.0.0.1') as client:
         reply = client.post('/api/concordance/query', json=request, headers={'X-Kanava-Client': 'test'})
         hits = reply.raise_for_status().json()['tests'][0]['hits']
         assert [(hit['pin']['path'], hit['target_line_repeated']) for hit in hits] == [

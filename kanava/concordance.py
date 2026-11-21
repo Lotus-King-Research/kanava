@@ -324,29 +324,50 @@ def _syllables(text):
 
 
 def _target_line(seed):
-    if seed.focus is None:
-        return _syllables(seed.text)
-    start, end = seed.focus
-    offset, lines = 0, []
-    for line in seed.text.splitlines(keepends=True):
-        next_offset = offset + len(line)
-        if start < next_offset:
-            lines.append(line)
-        if end <= next_offset:
-            break
-        offset = next_offset
-    return _syllables("".join(lines))
+    text = seed.text
+    if seed.focus is not None:
+        start, end = seed.focus
+        offset, lines = 0, []
+        for line in text.splitlines(keepends=True):
+            next_offset = offset + len(line)
+            if start < next_offset:
+                lines.append(line)
+            if end <= next_offset:
+                break
+            offset = next_offset
+        text = "".join(lines)
+    syllables = _syllables(text)
+    clauses = _clause_units(CLAUSE_BOUNDARY.split(text)) if len(syllables) <= 2 else ()
+    return syllables, clauses
+
+
+def _clause_units(clauses):
+    return tuple(words for clause in clauses if (words := _syllables(clause)))
+
+
+def _at_clause_edge(body, offset, step):
+    while 0 <= offset < len(body):
+        char = body[offset]
+        if char in CLAUSE_SEPARATORS:
+            return True
+        if not char.isspace() and char not in "་༌":
+            return False
+        offset += step
+    return True
 
 
 def _repeats(source, body, first, last, units):
-    if not source:
+    syllables, clauses = source
+    if not syllables:
         return False
-    if len(source) <= 2:
-        clauses = CLAUSE_BOUNDARY.split(body[first:last])
-        start = int(first > 0 and body[first - 1] not in CLAUSE_SEPARATORS)
-        end = len(clauses) - int(last < len(body) and body[last] not in CLAUSE_SEPARATORS)
-        return any(_syllables(clause) == source for clause in clauses[start:end])
-    return any(units[start:start + len(source)] == source for start in range(len(units) - len(source) + 1))
+    if clauses:
+        visible = CLAUSE_BOUNDARY.split(body[first:last])
+        start = int(not _at_clause_edge(body, first - 1, -1))
+        end = len(visible) - int(not _at_clause_edge(body, last, 1))
+        units = _clause_units(visible[start:end])
+    pattern = clauses or syllables
+    width = len(pattern)
+    return any(units[start:start + width] == pattern for start in range(len(units) - width + 1))
 
 
 def _context_span(body, start, end):
@@ -364,15 +385,17 @@ def _independent_usage(db, ranked, source, limit):
         body = document_body(hit.document_id)
         first, last = _context_span(body, hit.start, hit.end)
         context = _syllables(body[first:last])
-        if context in seen:
+        repeated = _repeats(source, body, first, last, context)
+        signature = context, repeated
+        if signature in seen:
             duplicates.append(hit)
-        elif _repeats(source, body, first, last, context):
+        elif repeated:
             repeats.append(hit)
         else:
             distinct.append(hit)
             if len(distinct) == limit:
                 return distinct
-        seen.add(context)
+        seen.add(signature)
     return (distinct + repeats + duplicates)[:limit]
 
 
