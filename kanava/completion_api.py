@@ -252,8 +252,8 @@ def register_completion_routes(app, services):
         return desk.resume(services, project_id)
 
     @app.get('/api/library/desk')
-    def library_desk(ids: str = ''):
-        return desk.desk(services, ids.split(','))
+    def library_desk(ids: str = '', overview: bool = False):
+        return desk.desk(services, ids.split(','), overview)
 
     @app.get('/api/projects/{project_id}/place')
     def project_place(project_id: str):

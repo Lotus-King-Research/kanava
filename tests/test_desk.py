@@ -119,6 +119,79 @@ def test_desk_routes(tmp_path):
         assert client.post(f'/api/projects/{pid}/processing/resume', headers={**headers, 'X-Operation-Id': 'desk-resume'}).json() == {'resumed': 0}
         assert client.get('/api/projects/project_missing/status', headers=headers).status_code == 404
         assert client.get(f'/api/projects/{pid}/place', headers=headers).json()['place']['view'] == 'editor'
+        overview = client.get(f'/api/library/desk?ids={pid}&overview=true', headers=headers).json()['projects'][pid]['overview']
+        assert (overview['with_text'], overview['accepted'], overview['ready'], overview['total']) == (8, 8, 0, 8)
+
+
+def test_overview_uses_editor_counts_for_blank_drafts_and_human_ready(library):
+    s, project = library
+    pid = project['project']['project_id']
+    eid = edition(desk.status(s, pid), 'readable')['translation_edition_id']
+    s.editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'overview-ready')
+    s.editor.save(eid, 2, DraftSave(operation_id='overview-empty', client_id='test', expected_sequence=0,
+                                  expected_parent_revision=1, text=''))
+    summary = desk.desk(s, [pid], overview=True)['projects'][pid]
+    assert (summary['overview']['with_text'], summary['overview']['accepted'], summary['overview']['ready']) == (7, 8, 1)
+    assert summary['overview']['draft'] == 1
+    assert summary['overview']['untranslated'] == 1
+    for item in summary['editions']:
+        assert item['counts'] == s.reading.index(item['translation_edition_id'])['counts']
+        assert item['ready'] == item['counts']['ready']
+    # The normal desk poll stays lightweight and does not add management details.
+    assert 'overview' not in desk.desk(s, [pid])['projects'][pid]
+    with pytest.raises(KanavaError):
+        desk.desk(s, [f'project_{i}' for i in range(41)], overview=True)
+
+
+def test_overview_counts_review_obligations_once_including_archived_editions(library):
+    from kanava.completion_contracts import EditionUpdate
+    from kanava.contracts import AnnotationInput, AnnotationSave
+    from kanava.management import Management
+    from kanava.note_contracts import ThreadPost, ThreadUpdate
+
+    s, project = library
+    pid = project['project']['project_id']
+    eid = edition(desk.status(s, pid), 'readable')['translation_edition_id']
+    other = edition(desk.status(s, pid), 'close')['translation_edition_id']
+    root = s.note_threads.post(pid, ThreadPost(operation_id='overview-note', note_id='overview-note',
+        edition_id=eid, segment_id=1, body='An unresolved review question.', assigned_to='unassigned'))
+    s.note_threads.post(pid, ThreadPost(operation_id='overview-reply', note_id='overview-reply',
+        edition_id=eid, parent_id=root['annotation_id'], body='A reply is not another obligation.'))
+    closed = s.note_threads.post(pid, ThreadPost(operation_id='overview-closed', note_id='overview-closed',
+        edition_id=eid, body='Completed question.', assigned_to='reviewer'))
+    s.note_threads.update(pid, closed['annotation_id'], ThreadUpdate(operation_id='overview-close', edition_id=eid,
+        expected_revision=closed['entity_version'], state='completed'))
+    s.note_threads.post(pid, ThreadPost(operation_id='overview-archived-note', note_id='overview-archived-note',
+        edition_id=other, segment_id=1, body='Keep this obligation after archiving.', assigned_to='reviewer'))
+    with s.workspace.repo.connection() as db:
+        value, version = s.workspace.repo.entity(db, other, kind='translation_edition')
+    Management(s).update_edition(other, EditionUpdate(operation_id='overview-archive', expected_version=version,
+        name=value['name'], archived=True))
+    s.annotations.save(pid, 'overview-apparatus', AnnotationSave(operation_id='overview-apparatus', expected_revision=0,
+        annotation=AnnotationInput(type='pedurma', body='Source apparatus is not a review task.')))
+    summary = desk.desk(s, [pid], overview=True)['projects'][pid]
+    assert summary['overview']['open_threads'] == 2
+    assert summary['overview']['assignments'] == {'reviewer': 1, 'translator': 0, 'unassigned': 1}
+    assert summary['overview']['total'] == 4
+    assert summary['overview']['last_activity_at'] >= root['updated_at']
+
+
+def test_overview_reports_draft_text_without_claiming_acceptance(library):
+    from kanava.contracts import EditionCreate
+
+    s, project = library
+    pid = project['project']['project_id']
+    source = project['source_edition']
+    result = s.projects.add_edition(pid, EditionCreate(name='Imported draft', language='en', purpose='custom',
+        source_edition_id=source['source_edition_id'], text_version_id=source['active_text_version_id']), 'overview-draft-edition')
+    eid = result['edition']['translation_edition_id']
+    s.editor.save(eid, 1, DraftSave(operation_id='overview-imported-text', client_id='test', expected_sequence=0,
+                                  expected_parent_revision=0, text='Existing translation text.'))
+    summary = desk.desk(s, [pid], overview=True)['projects'][pid]
+    draft = next(e for e in summary['editions'] if e['translation_edition_id'] == eid)
+    assert (draft['accepted'], draft['ready'], draft['counts']['draft'], draft['counts']['untranslated']) == (0, 0, 1, 3)
+    assert summary['overview']['with_text'] == 9
+    assert summary['overview']['accepted'] == 8
 
 
 def test_unsegmented_status_tracks_the_requested_source(tmp_path):

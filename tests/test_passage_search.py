@@ -71,6 +71,13 @@ def test_policy_updates_use_applicable_changes_and_explicit_human_acknowledgemen
     s.policies.save('changed', PolicyInput(name='Changed term', scope='global', entries=[GlossaryEntry(entry_id='y', headword='བོད་', preferred='Tibet')]), 'changed')
     assert ids(s, eid, 'policy_updates') == [1] and ids(s, eid, 'not_ready') == [1]
     assert ids(s, eid, 'ready') == [2]
+    # The project overview must withhold the same stale Ready mark as the editor.
+    from kanava import desk
+    with s.workspace.repo.connection() as db:
+        pid = s.workspace.edition(db, eid).project_id
+    summary = desk.desk(s, [pid], overview=True)['projects'][pid]
+    current = next(item for item in summary['editions'] if item['translation_edition_id'] == eid)
+    assert current['ready'] == 1 and current['counts']['policy_updates'] == 1
     s.editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'review-new-policy')
     assert ids(s, eid, 'ready') == [1, 2] and ids(s, eid, 'policy_updates') == []
 

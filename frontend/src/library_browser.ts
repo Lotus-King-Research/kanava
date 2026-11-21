@@ -12,6 +12,8 @@ export interface LibraryHost {
   focusOpened?():void;
   /** Starts a new translation. */
   create():unknown;
+  /** Opens the library's project overview in the work area. */
+  projects():Promise<void>;
   /** Texts opened most recently first, for the Continue card. */
   recent():string[];
 }
@@ -28,7 +30,7 @@ export class LibraryBrowser {
   async mount() {
     this.search.type='search';this.search.setAttribute('aria-label','Search texts');this.search.autocomplete='off';
     this.list.setAttribute('aria-label','Texts');this.count.setAttribute('role','status');this.continued.setAttribute('aria-label','Continue');this.continued.hidden=true;
-    const find=el('div','library-find');find.append(this.search,button('Import completed work',()=>{completedImport(this.host);},'library-new'),button('New translation',()=>{void this.host.create();},'library-new'));
+    const find=el('div','library-find');find.append(this.search,button('Import completed work',()=>{completedImport(this.host);},'library-new'),button('Projects',()=>this.host.projects(),'library-new'),button('New translation',()=>{void this.host.create();},'library-new'));
     this.root.classList.add('library-browser');this.root.replaceChildren(this.continued,find,this.count,this.list,this.footer);
     this.search.oninput=()=>{clearTimeout(this.timer);this.ticket++;this.list.inert=true;this.footer.replaceChildren();this.footer.inert=true;this.root.setAttribute('aria-busy','true');this.timer=window.setTimeout(()=>void this.load().catch(report),180);};
     this.search.onkeydown=event=>{if(event.isComposing)return;if(event.key==='ArrowDown'){event.preventDefault();this.list.querySelector<HTMLButtonElement>('button')?.focus();}else if(event.key==='Enter'){event.preventDefault();clearTimeout(this.timer);const query=this.search.value;void this.load().then(()=>{if(this.search.value===query&&!this.list.inert&&this.root.isConnected)this.list.querySelector<HTMLButtonElement>('button')?.click();}).catch(report);}};

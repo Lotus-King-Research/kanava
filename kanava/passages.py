@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter
+from contextlib import nullcontext
 
 from .errors import fail
 from .integrity import digest, json_bytes
@@ -61,12 +62,13 @@ class Passages:
     def __init__(self, services):
         self.s, self.w, self.r = services, services.workspace, services.workspace.repo
 
-    def index(self, edition_id, query='', scope='all', status='all'):
+    def index(self, edition_id, query='', scope='all', status='all', *, db=None, include_items=True):
         if scope not in SCOPES or status not in {'all', *FILTERS}:
             fail('SCHEMA_INVALID', 'Choose an available search scope and passage status.')
-        with self.r.connection() as db:
+        with (nullcontext(db) if db is not None else self.r.connection()) as db:
             # Policy, heads, drafts, annotations and review events describe one read snapshot.
-            db.execute('BEGIN')
+            if not db.in_transaction:
+                db.execute('BEGIN')
             edition = self.w.edition(db, edition_id)
             policy = self.s.policies.effective(db, edition)
             current_ref = digest(json_bytes(policy))
@@ -80,7 +82,7 @@ class Passages:
                 return every_passage or any(term in source for term in terms)
 
             note_matches = set()
-            if scope in {'all', 'annotations'}:
+            if scope == 'annotations' or query and scope == 'all':
                 for note in self.r.entities(db, 'annotation', edition.project_id):
                     if note['text_version_id'] != edition.text_version_id or note['translation_edition_id'] not in {None, edition_id} or note['segment_id'] is None:
                         continue
@@ -152,7 +154,7 @@ class Passages:
                     policy_updates=policy_changed, not_ready=not ready, ready=ready)
                 for key, value in flags.items():
                     counts[key] += int(value)
-                if status != 'all' and not flags[status]:
+                if not include_items or status != 'all' and not flags[status]:
                     continue
                 content = json.loads(row['source_content']) if row['source_content'] else None
                 items.append({'segment_id': row['segment_id'], 'source_length': len(source), 'target_length': len(target),
