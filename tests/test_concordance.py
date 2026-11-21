@@ -247,3 +247,33 @@ def test_hosted_github_sync_initializes_the_selected_library_and_recovers(tmp_pa
         assert (recovered['update_mode'], recovered['documents_indexed'], recovered['documents_reused']) == ('incremental', 2, 1)
         assert reads == ['added.md', 'source.md']
         assert client.get('/api/concordance').json()['documents'] == 3
+
+
+def test_independent_usage_prefers_new_context_and_marks_recurrence(tmp_path):
+    original = 'རིགས་ལྔར་སྨིན་ནས་འགྲོ།'
+    other = 'ཕུང་པོ་རིགས་ལྔར་སྨིན་པ།'
+    corpus = tmp_path / 'corpus'
+    corpus.mkdir()
+    for name, body in [('a', original), ('b', original), ('c', other), ('d', other)]:
+        markdown(corpus / (name + '.md'), body, name)
+    directory = tmp_path / 'library'
+    build_index(corpus, directory)
+    with TestClient(create_app(directory, enable_workers=False), base_url='http://127.0.0.1') as client:
+        tests = [{'id': 'maturation', 'kind': 'construction', 'sequence': [{'form': 'རིགས་ལྔར་སྨིན'}]}]
+        request = {'text': original, 'focus': 'རིགས་ལྔར་སྨིན', 'limit': 2, 'tests': tests}
+        headers = {'X-Kanava-Client': 'test'}
+        ordinary = client.post('/api/concordance/query', json=request, headers=headers).raise_for_status().json()
+        assert [hit['pin']['path'] for hit in ordinary['tests'][0]['hits']] == ['a.md', 'b.md']
+        assert all('target_line_repeated' not in hit for hit in ordinary['tests'][0]['hits'])
+
+        selected = client.post('/api/concordance/query', json=request | {'prefer_independent_usage': True},
+                               headers=headers).raise_for_status().json()['tests'][0]['hits']
+        assert [(hit['pin']['path'], hit['target_line_repeated']) for hit in selected] == [
+            ('c.md', False), ('a.md', True)]
+        assert [hit['tibetan'] for hit in selected] == [other, original]
+
+        witness_request = request | {'tests': [{'id': 'witness', 'kind': 'witness'}]}
+        normal = client.post('/api/concordance/query', json=witness_request, headers=headers).raise_for_status().json()
+        opted = client.post('/api/concordance/query', json=witness_request | {'prefer_independent_usage': True},
+                            headers=headers).raise_for_status().json()
+        assert [hit['pin'] for hit in normal['tests'][0]['hits']] == [hit['pin'] for hit in opted['tests'][0]['hits']]

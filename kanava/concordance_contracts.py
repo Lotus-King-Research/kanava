@@ -64,6 +64,8 @@ class ConcordanceQuery(Model):
     scope: ConcordanceScope = Field(default_factory=ConcordanceScope)
     tests: list[ConcordanceTest] = Field(default_factory=list, max_length=5)
     limit: Annotated[int, Field(ge=1, le=5)] = 5
+    prefer_independent_usage: bool = Field(default=False, strict=True,
+        description="Rank distinct construction contexts before occurrences that repeat the target line.")
 
     @model_validator(mode="after")
     def valid_query(self):
