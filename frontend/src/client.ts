@@ -36,8 +36,10 @@ export function details(lines: (string | Node)[], label = 'Details') {
   return box;
 }
 export function field(label: string, control: HTMLElement, hint?: string) {
-  const wrap = el('label', 'field'); const name = el('span', 'field-label', label); name.id = 'label-' + crypto.randomUUID(); control.setAttribute('aria-labelledby', name.id); wrap.append(name, control); if (hint) { const help = el('small', '', hint); help.id = 'hint-' + crypto.randomUUID(); control.setAttribute('aria-describedby', help.id); wrap.append(help); } return wrap;
+  const wrap = el('label', 'field'); const name = el('span', 'field-label', label); name.id = 'label-' + crypto.randomUUID(); control.setAttribute('aria-labelledby', name.id); wrap.append(name, control); if (control instanceof HTMLInputElement && control.type === 'checkbox') wrap.classList.add('field-switch'); if (hint) { const help = el('small', '', hint); help.id = 'hint-' + crypto.randomUUID(); control.setAttribute('aria-describedby', help.id); wrap.append(help); } return wrap;
 }
+/** A dialog's actions: they stay in view at the foot of a long form. */
+export function dialogActions(...actions: HTMLElement[]) { const node = el('div', 'dialog-actions'); node.append(...actions); return node; }
 export function input(value = '', placeholder = '') { const node = el('input'); node.value = value; node.placeholder = placeholder; return node; }
 export function select(options: {label: string; value: string}[], value: string) { const node = el('select'); for (const option of options) { const child = el('option', '', option.label); child.value = option.value; node.append(child); } node.value = value; return node; }
 const fields = 'input:not([type=hidden]):not([type=file]):not([disabled]), select:not([disabled]), textarea:not([disabled]), [contenteditable="true"]';

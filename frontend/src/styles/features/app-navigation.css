@@ -156,16 +156,9 @@
   .text-scroll > .reader-recovery:not(:empty) { display: block; margin-bottom: var(--space-4); padding: var(--space-2) var(--space-4); border: 1px solid var(--border); color: var(--accent-text); }
 
   /* The Library, a desk (H3): where you left off, then every text with its titles, progress per edition,
-     last edit and processing. In the dialog everything scrolls together under a sticky search, so the
-     entries and the search field keep one width, and the dialog is only as tall as what it holds. */
-  .library-home { width: min(var(--measure-dialog-wide), 100%); margin: var(--space-8) auto; padding: 0 var(--space-4); }
-  .library-home > h1 { margin-bottom: var(--space-6); }
-  .library-dialog.modal.wide { display: flex; flex-direction: column; max-height: 86dvh; padding-bottom: 0; overflow: hidden; }
-  .library-dialog > .modal-header { flex: none; }
+     last edit and processing. Everything scrolls together under a sticky search. */
   .library-browser { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-  .library-dialog .library-browser { margin-inline: calc(var(--modal-padding) * -1); padding: 0 var(--modal-padding) var(--modal-padding); overflow: auto; overscroll-behavior: contain; }
   .library-find { position: sticky; top: 0; z-index: var(--layer-raised); display: flex; flex-wrap: wrap; gap: var(--space-2); padding-block: var(--space-2); background: var(--ground); }
-  .library-dialog .library-find { background: var(--overlay); }
   .library-find > input { flex: 1 1 15rem; min-width: 0; min-height: var(--control-lg); padding: 0 var(--space-3); }
   .library-find > .library-new { flex: none; min-height: var(--control-lg); }
   .library-count { flex: none; margin: var(--space-2) 0; font-size: var(--text-sm); }
@@ -223,7 +216,6 @@
     .bar-mode[aria-current=page]::after { inset-block-end: calc((var(--space-1) + 2 * 1px) * -1); }
     .chip-text { display: none; }
     .workbench-body > .workspace > .text-scroll { padding-top: var(--space-4); }
-    .library-dialog.modal.wide { --modal-padding: var(--space-4); }
     .library-text.project-link { grid-template-columns: minmax(0, 1fr); }
     .library-home { padding-inline: var(--space-2); }
   }

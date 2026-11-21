@@ -1,4 +1,4 @@
-import {legacyNotes, menuCommand} from './navigation_helpers';
+import {legacyNotes, menuCommand, openSettings} from './navigation_helpers';
 import {chooseProject} from './navigation_helpers';
 import {test, expect, type Page} from '@playwright/test';
 const headers = {'X-Kanava-Client': 'qc-regression'};
@@ -56,13 +56,13 @@ test('QC accepting an engine candidate refreshes a clean phonetic session', asyn
 test('QC reverting the inspector width before the debounce leaves no phantom recovery copy', async ({page}) => {
   const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
   await page.goto('/'); await chooseProject(page, new RegExp(p.project.title));
-  const layout = page.getByRole('dialog',{name:'Workspace layout',exact:true}), save = async () => {await page.keyboard.press('Escape');await expect(layout).toHaveCount(0);await expect(page.locator('.bar-save')).toHaveAttribute('data-state','saved');};
+  const layout = page.getByRole('region', {name: 'Settings', exact: true}), save = async () => {await page.keyboard.press('Escape');await expect(layout).toHaveCount(0);await expect(page.locator('.bar-save')).toHaveAttribute('data-state','saved');};
   try {
-    await menuCommand(page, 'Workspace'); await save();
-    await menuCommand(page, 'Workspace');
+    await openSettings(page, 'Workspace'); await save();
+    await openSettings(page, 'Workspace');
     const width=layout.getByLabel('Inspector width',{exact:true});
     await width.fill('500');await width.dispatchEvent('input'); await save();
-    await menuCommand(page, 'Workspace');
+    await openSettings(page, 'Workspace');
     await layout.getByLabel('Inspector width',{exact:true}).evaluate((node:HTMLInputElement)=>{
       const value=node.value;node.value='600';node.dispatchEvent(new Event('input',{bubbles:true}));
       node.value=value;node.dispatchEvent(new Event('input',{bubbles:true}));
@@ -78,7 +78,7 @@ test('QC reverting the inspector width before the debounce leaves no phantom rec
     await expect(page.locator('.inspector')).toHaveCSS('width', '500px');
   } finally {
     // The width is shared by every project: put the default back for the tests that follow.
-    await page.keyboard.press('Escape'); await menuCommand(page, 'Workspace');
+    await page.keyboard.press('Escape'); await openSettings(page, 'Workspace');
     await page.getByRole('button', {name: 'Use the default width', exact: true}).click(); await save();
   }
 });

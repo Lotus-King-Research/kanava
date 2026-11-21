@@ -2,6 +2,12 @@
   .projects-view { display: flex; flex-direction: column; gap: var(--space-4); }
   .projects-toolbar, .projects-paging { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); }
   .projects-status { margin: 0; }
+  .projects-tools { display: flex; align-items: center; gap: var(--space-4); }
+  .projects-archived { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--muted); font-size: var(--text-sm); font-weight: normal; cursor: pointer; }
+  .projects-names { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
+  .projects-title[lang=bo] { font-size: var(--text-bo-sm); line-height: var(--leading-bo); }
+  .projects-english { color: var(--muted); font-weight: normal; }
+  .projects-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-4); }
   .projects-table-scroll { flex: none; overflow-x: auto; }
   .projects-table { width: 100%; min-inline-size: var(--measure-dialog-wide); border-collapse: collapse; font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
   .projects-table :is(th, td) { padding: var(--space-3) var(--space-2); border-bottom: 1px solid var(--hairline); text-align: start; vertical-align: middle; }

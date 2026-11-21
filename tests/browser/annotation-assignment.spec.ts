@@ -5,7 +5,7 @@ const roles=(root:Locator)=>({ai:root.getByRole('button',{name:'Assign to Transl
 // The passage conversation's new thread, and the project notes' composer, which keeps the classic assignment icons.
 const pane=(page:Page)=>page.locator('#passage-inspector .conversation');
 const start=(page:Page)=>pane(page).locator('.conv-start');
-const notesComposer=(page:Page)=>page.getByRole('dialog',{name:'Notes',exact:true}).locator('.thread-pane > .thread-composer');
+const notesComposer=(page:Page)=>page.getByRole('region', {name: 'Notes', exact: true}).locator('.thread-pane > .thread-composer');
 async function annotations(page:Page){await page.locator('.pair-row[data-segment="1"]').hover();await page.locator('.pair-row[data-segment="1"]').getByRole('button',{name:'Annotations',exact:true}).click();await expect(start(page)).toBeVisible();}
 async function open(page:Page){
   const project=await(await page.request.post('/__test/alignment/project',{headers})).json();
@@ -32,7 +32,7 @@ test('a new thread asks no one until you ask the translator, and the project not
   await ai.click();await unassigned(notesComposer(page));await expect(notesComposer(page)).toContainText('Unassigned');
   await human.click();await expect(human).toHaveAttribute('aria-pressed','true');await expect(ai).toHaveAttribute('aria-pressed','false');
   await expect(human).toHaveAttribute('data-tooltip','Unassign Reviewer');await human.click();await unassigned(notesComposer(page));
-  await expect(page.getByRole('dialog',{name:'Notes',exact:true}).locator('.thread-assignment')).toHaveText('Reviewer');
+  await expect(page.getByRole('region', {name: 'Notes', exact: true}).locator('.thread-assignment')).toHaveText('Reviewer');
 });
 
 test('saved assignments change without editing the post, and Unassign cancels pending translator work',async({page})=>{

@@ -70,7 +70,8 @@ test('a delayed unresolved response cannot navigate a different edition', async 
   await page.getByLabel('Translation edition', {exact: true}).selectOption(other);
   const first = page.getByRole('textbox', {name: 'Translation passage 1', exact: true}); await first.fill('Another edition remains here.');
   await expect(page.locator('[data-segment="1"] .save-status')).toHaveAttribute('data-activity','saved'); release();
-  await menuCommand(page, 'Processing history');
+  await menuCommand(page, 'Processing'); await expect(page.getByRole('region', {name: 'Processing', exact: true})).toBeVisible();
+  await page.keyboard.press('Escape');
   await expect(first).toHaveText('Another edition remains here.'); await expect(page.locator('[data-segment="1"]')).toHaveClass(/active/);
 });
 

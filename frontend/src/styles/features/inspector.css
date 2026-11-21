@@ -77,16 +77,10 @@
   .words-phonetics .pane-section-header button { min-height: var(--control-sm); font-size: var(--text-sm); }
   .translation-history .translation-preview { font-size: var(--note-size); }
 
-  /* Glossary and guideline collections take the whole text area. */
+  /* Places take the whole text area (places.css). */
   .fullscreen-view { position: absolute; inset: 0; z-index: var(--layer-pane); display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--ground); outline: none; }
-  .fullscreen-body { padding: var(--space-6); }
-  .fullscreen-body > .policy-pane { max-inline-size: var(--measure-dialog-wide); margin-inline: auto; }
-
-  /* Tools that are not about a passage open as dialogs. */
-  .tool-dialog .dialog-body { min-width: 0; }
 
   @media (width < 900px) {
     .inspector-resize { display: none; }
-    .fullscreen-body { padding: var(--space-4) var(--space-2); }
   }
 }

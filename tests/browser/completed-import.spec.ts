@@ -35,7 +35,7 @@ test('inspection is read-only; explicit Import opens the returned project and cl
   let imports = 0;
   await page.route(importURL, route => {imports++; expect(route.request().postDataJSON().package).toEqual(packageData()); return route.fulfill({json: receipt});});
   await page.goto('/'); await chooseProject(page, new RegExp(current.project.title)); await page.locator('.bar-title').click();
-  const library = page.getByRole('dialog', {name: 'Library', exact: true});
+  const library = page.getByRole('region', {name: 'Library', exact: true});
   await expect(library.getByRole('button', {name: 'New translation', exact: true})).toBeVisible();
   await library.getByRole('button', {name: 'Import completed work', exact: true}).click();
   await expect(file(page)).toBeFocused(); await file(page).setInputFiles(upload()); await expect(submit(page)).toBeDisabled();

@@ -46,17 +46,17 @@ test('⌘K lists every command with its keys, and every control in the bar, the 
   expect(keys['history.back']).toMatch(/^(⌘\[|Ctrl\+\[)$/);
   expect(keys['region.next']).toMatch(/^F6 · /);
   expect(keys['text.larger']).toMatch(/^(⌘⌥=|Ctrl\+Alt\+=)$/);
-  expect(keys['appearance']).toMatch(/^(⌘⌥,|Ctrl\+Alt\+,)$/);
+  expect(keys['settings']).toMatch(/^(⌘⌥,|Ctrl\+Alt\+,)$/);
   // Words find commands by what they do; Enter runs the first.
   await page.keyboard.type('translation guidelines');
   await expect(dialog.getByRole('option').first()).toHaveAttribute('data-entry', 'guidelines');
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('region', {name: 'Translation guidelines', exact: true})).toBeVisible();
+  await expect(page.getByRole('region', {name: 'Guidelines', exact: true})).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('region', {name: 'Translation guidelines', exact: true})).toHaveCount(0);
-  // The Keyboard shortcuts dialog is generated from the same registry.
+  await expect(page.getByRole('region', {name: 'Guidelines', exact: true})).toHaveCount(0);
+  // The Keyboard shortcuts section of Settings is generated from the same registry.
   await page.keyboard.press('ControlOrMeta+Slash');
-  const help = page.getByRole('dialog', {name: 'Keyboard shortcuts', exact: true});
+  const help = page.getByRole('region', {name: 'Settings', exact: true}).getByRole('region', {name: 'Keyboard shortcuts', exact: true});
   await expect(help).toContainText('Go to a text, passage or term'); await expect(help).toContainText('Larger text');
   await page.keyboard.press('Escape');
 });
@@ -217,16 +217,15 @@ test('every form dialog opens with focus on its first field, and Close comes las
     expect(last, title).toBe('Close');
     return modal;
   };
-  for (const [command, title] of [['Add edition', 'Add translation edition'], ['New translation', 'New translation'], ['Source editions', 'Source editions'], ['Workspace', 'Workspace layout'], ['Publish', 'Publish']] as const) {
+  for (const [command, title] of [['Add edition', 'Add translation edition'], ['New translation', 'New translation'], ['Source editions', 'Source editions'], ['Publish', 'Publish']] as const) {
     await palette(page, command); await first(title);
     await page.keyboard.press('Escape'); await expect(page.getByRole('dialog', {name: title, exact: true})).toHaveCount(0);
   }
-  // Content that arrives after the dialog opens still takes focus.
-  await palette(page, 'Projects and editions');
-  const manage = await first('Projects and editions');
-  await expect(manage.getByLabel('Title', {exact: true}).first()).toBeFocused();
-  await manage.getByRole('button', {name: 'Add target language', exact: true}).click();
-  await first('Add target language'); await page.keyboard.press('Escape');
+  // Project settings is a place; its own dialogs still take focus and close back to it.
+  await palette(page, 'Project settings');
+  const manage = page.getByRole('region', {name: 'Project settings', exact: true}); await expect(manage.getByLabel('Title', {exact: true}).first()).toBeVisible();
+  await manage.getByRole('button', {name: 'Add target language…', exact: true}).click();
+  await first('Add target language'); await page.keyboard.press('Escape'); await expect(manage).toBeVisible();
   await page.keyboard.press('Escape'); await expect(manage).toHaveCount(0);
   // Link, from a selection with ⌘K.
   // Select the first word ("Celestial"): the translation is shorter than its column, so a click at its centre lands after the text.

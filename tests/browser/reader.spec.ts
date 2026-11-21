@@ -1,4 +1,4 @@
-import {chooseProject, goToPassage, menuCommand, showRail} from './navigation_helpers';
+import {chooseProject, goToPassage, menuCommand, showRail, openSettings} from './navigation_helpers';
 import {test, expect} from '@playwright/test';
 import {selectView} from './view_helpers';
 
@@ -43,11 +43,11 @@ test('reader typography preserves a Tibetan selection and logical scroll anchor'
   await source.evaluate(node => { const range = document.createRange(); range.selectNodeContents(node); const selected = getSelection()!; selected.removeAllRanges(); selected.addRange(range); });
   const before = await source.evaluate(node => { const range = document.createRange(); range.setStart(node.firstChild!, 0); range.collapse(true); return range.getBoundingClientRect().top; });
   expect(before).toBeGreaterThan(0);
-  await menuCommand(page, 'Appearance');
+  await openSettings(page, 'Appearance');
   await page.getByLabel('Edit appearance for').selectOption('reader');
   const size = page.locator('[data-parameter="bo-size"] input[type="number"]'); await size.fill('38'); await size.press('Tab');
   await expect(source).toHaveCSS('font-size', '38px');
-  await page.getByRole('dialog', {name: 'Appearance'}).getByRole('button', {name: 'Close', exact: true}).click();
+  await page.getByRole('region', {name: 'Settings', exact: true}).getByRole('button', {name: 'Close settings', exact: true}).click();
   await expect.poll(() => page.evaluate(() => getSelection()?.toString())).toBe('ཆོས་ཀྱི་དབྱིངས།');
   await expect.poll(async () => Math.abs(await source.evaluate(node => { const range = document.createRange(); range.setStart(node.firstChild!, 0); range.collapse(true); return range.getBoundingClientRect().top; }) - before)).toBeLessThan(12);
   // The native selection must remain attached when distant virtual rows appear or disappear.

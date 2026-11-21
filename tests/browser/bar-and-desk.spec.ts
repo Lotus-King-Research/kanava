@@ -1,5 +1,5 @@
 import {test, expect, type Page} from '@playwright/test';
-import {chooseProject, goToPassage, menuCommand, showRail} from './navigation_helpers';
+import {chooseProject, goToPassage, menuCommand, openSettings, showRail} from './navigation_helpers';
 import {selectView} from './view_helpers';
 
 // Stage 5 (#9): one bar, visible status, the outline rail, the Library as a desk, the quiet Reader,
@@ -39,16 +39,16 @@ test('one 52 px bar names the text, its edition and progress, and always marks t
   await expect(modes(page).getByRole('button', {name: 'Publish', exact: true})).toHaveAttribute('aria-current', 'page');
   await page.keyboard.press('Escape'); await expect(page.locator('.publication-workspace')).toHaveCount(0);
   await expect(modes(page).getByRole('button', {name: 'Read', exact: true})).toHaveAttribute('aria-current', 'page');
-  // Each thing once: Appearance only in the menu, one Projects and editions, and no Manage library.
+  // Each thing once: Appearance only in Settings, one Project settings, and no Manage library.
   await expect(page.getByRole('button', {name: 'Appearance', exact: true})).toHaveCount(0);
   await page.getByRole('button', {name: 'Application menu', exact: true}).click();
   const menu = page.getByRole('menu', {name: 'Application menu', exact: true});
   const items = await menu.getByRole('menuitem').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')));
-  expect(new Set(items).size).toBe(items.length); expect(items).toContain('Projects and editions'); expect(items).not.toContain('Manage library');
+  expect(new Set(items).size).toBe(items.length); expect(items).toContain('Project settings'); expect(items).not.toContain('Manage library');
   await page.keyboard.press('Escape');
   // With no text open there is nothing to translate, read or publish.
   const context = await browser.newContext(); const library = await context.newPage(); await library.goto('/');
-  await expect(library.getByRole('searchbox', {name: 'Search texts', exact: true})).toBeVisible();
+  await expect(library.getByRole('searchbox', {name: 'Search projects', exact: true})).toBeVisible();
   await expect(library.locator('.bar-modes button')).toHaveCount(0); await expect(library.getByRole('button', {name: 'Publish', exact: true})).toHaveCount(0);
   await context.close();
 });
@@ -68,7 +68,7 @@ test('processing is visible at all times, and blocked work shows a chip with Ret
   await retry.click(); await expect(page.getByText('Started the stopped work again.', {exact: true})).toBeVisible();
   await expect(chip).toHaveText(/Processing off/); await expect(retry).toBeHidden();
   // The history is a dialog, one line per run.
-  await menuCommand(page, 'Processing history'); const history = page.getByRole('dialog', {name: 'Processing history', exact: true});
+  await menuCommand(page, 'Processing'); const history = page.getByRole('region', {name: 'Processing', exact: true});
   const line = history.locator('.run-card').first().locator('.run-line'); await expect(line).toBeVisible();
   expect((await line.boundingBox())!.height).toBeLessThan(40);
   await expect(history).not.toContainText(/bounded|pipeline|\bjob\b/i);
@@ -85,16 +85,16 @@ test('one save state in the bar, edits save themselves, and no Save buttons rema
   // The library out of reach is Offline; back in reach, Saved.
   await context.setOffline(true); await expect(save).toHaveText('Offline'); await context.setOffline(false); await expect(save).toHaveText('Saved');
   // Project details save as you type, and the bar follows.
-  await menuCommand(page, 'Projects and editions'); const manage = page.getByRole('dialog', {name: 'Projects and editions', exact: true});
+  await menuCommand(page, 'Project settings'); const manage = page.getByRole('region', {name: 'Project settings', exact: true});
   await expect(manage.getByRole('button', {name: /^Save/})).toHaveCount(0);
-  const card = manage.locator(`[data-project="${p.project.project_id}"]`); await expect(card).toHaveAttribute('aria-current', 'true');
+  const card = manage.locator(`[data-project="${p.project.project_id}"]`); await expect(card).toBeVisible();
   const renamed = 'Renamed while typing ' + p.project.project_id;
   const patched = page.waitForResponse(r => r.url().endsWith(`/projects/${p.project.project_id}/management`) && r.request().method() === 'PATCH');
   await card.getByLabel('Title', {exact: true}).fill(renamed); expect((await patched).ok()).toBeTruthy();
   await expect(bar(page).locator('.bar-title-text')).toHaveText(renamed);
   await page.keyboard.press('Escape'); await expect(manage).toHaveCount(0);
-  for (const [command, name] of [['Backups', 'Library backups'], ['Workspace', 'Workspace layout']]) {
-    await menuCommand(page, command); const modal = page.getByRole('dialog', {name, exact: true});
+  for (const command of ['Backups', 'Workspace']) {
+    const modal = await openSettings(page, command);
     await expect(modal).toBeVisible(); await expect(modal.getByRole('button', {name: /^Save/})).toHaveCount(0);
     await page.keyboard.press('Escape'); await expect(modal).toHaveCount(0);
   }
@@ -129,21 +129,20 @@ test('the Library opens with a Continue card, and every text shows both titles, 
   const p = await rhythm(page);
   const saved = page.waitForResponse(r => r.url().includes('/editing-position') && r.request().method() === 'PUT');
   await goToPassage(page, 12); await saved;
-  await bar(page).locator('.bar-title').click(); const library = page.getByRole('dialog', {name: 'Library', exact: true});
+  await bar(page).locator('.bar-title').click(); const library = page.getByRole('region', {name: 'Library', exact: true});
   const card = library.locator('.continue-card');
   await expect(card).toContainText(p.project.title); await expect(card).toContainText('A Bank of Clouds in the Sky');
   await expect(card.locator('.continue-place')).toContainText(/^Passage 1\d of 22 · Readable \(en\) · /);
-  const search = library.getByRole('searchbox', {name: 'Search texts', exact: true}); await search.fill(p.project.title);
+  const search = library.getByRole('searchbox', {name: 'Search projects', exact: true}); await search.fill(p.project.title);
   await expect(library.locator('.library-continue')).toBeHidden();
   const entry = library.locator(`.library-text[data-project="${p.project.project_id}"]`);
   await expect(entry.locator('.library-english')).toHaveText('A Bank of Clouds in the Sky');
   await expect(entry.locator('.library-edition')).toHaveCount(2); await expect(entry.locator('.library-edition').first()).toContainText('Readable · en');
   await expect(entry.locator('.library-edition').first()).toContainText('0 / 22 Ready'); await expect(entry.locator('.library-edited')).toContainText('Edited');
   await expect(entry.locator('.library-status')).toHaveText(/Processing off|Idle/);
-  // Entries line up with the search row, and the dialog is only as tall as what it holds.
+  // Entries line up with the search row.
   const row = (await library.locator('.library-find').boundingBox())!, box = (await entry.boundingBox())!;
   expect(Math.abs(row.x - box.x)).toBeLessThan(1); expect(Math.abs(row.x + row.width - box.x - box.width)).toBeLessThan(1);
-  expect((await library.boundingBox())!.height).toBeLessThan(560);
   // Creating is the one explicit action, and its button says what it creates.
   await library.getByRole('button', {name: 'New translation', exact: true}).click();
   await expect(page.getByRole('dialog', {name: 'New translation', exact: true}).getByRole('button', {name: 'Create translation', exact: true})).toBeVisible();
@@ -182,6 +181,6 @@ test('the surface speaks the translator’s language, and hashes wait behind Det
   const entry = page.locator('.version-entry').first(); await expect(entry).toBeVisible();
   await expect(entry.locator('.version-hash code')).toBeHidden(); expect(await page.locator('#passage-inspector').innerText()).not.toMatch(words);
   await entry.locator('details.version-details > summary').click(); await expect(entry.locator('.version-hash code')).toHaveText(/^[0-9a-f]{64}$/);
-  await bar(page).locator('.bar-title').click(); await expect(page.getByRole('dialog', {name: 'Library', exact: true}).locator('.library-text').first()).toBeVisible();
-  expect(await page.getByRole('dialog', {name: 'Library', exact: true}).innerText()).not.toMatch(words);
+  await bar(page).locator('.bar-title').click(); await expect(page.getByRole('region', {name: 'Library', exact: true}).locator('.library-text').first()).toBeVisible();
+  expect(await page.getByRole('region', {name: 'Library', exact: true}).innerText()).not.toMatch(words);
 });

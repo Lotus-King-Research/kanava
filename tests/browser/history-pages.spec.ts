@@ -10,7 +10,7 @@ test('processing history pages every run and lazily pages exact stage records', 
     if (url.pathname.endsWith('/steps-page')) stageRequests++;
   });
   await page.goto('/'); await chooseProject(page, new RegExp(project.project.title));
-  await menuCommand(page, 'Processing history');
+  await menuCommand(page, 'Processing');
   await expect(page.locator('.run-card')).toHaveCount(20); expect(stageRequests).toBe(0);
   // One line per run; a run's steps open under it on demand, forty at a time.
   const first = page.locator('.run-card').first();
@@ -31,6 +31,6 @@ test('processing history pages every run and lazily pages exact stage records', 
   await page.locator('.processing-workbench').dispatchEvent('kanava:processing-updated'); await refreshed;
   await expect(page.locator('.run-card')).toHaveCount(66); await expect(first.locator('.step-status')).toHaveCount(85);
   // It stays current on its own: there is no Refresh button.
-  await expect(page.getByRole('dialog', {name: 'Processing history', exact: true}).getByRole('button', {name: /Refresh/})).toHaveCount(0);
+  await expect(page.getByRole('region', {name: 'Processing', exact: true}).getByRole('button', {name: /Refresh/})).toHaveCount(0);
   expect(legacy).toEqual([]);
 });

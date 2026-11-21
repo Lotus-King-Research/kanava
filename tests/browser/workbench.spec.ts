@@ -1,4 +1,4 @@
-import {chooseProject, menuCommand} from './navigation_helpers';
+import {chooseProject, menuCommand, openSettings} from './navigation_helpers';
 import {test, expect} from '@playwright/test';
 
 test('inline draft, local persistence, typography controls and exact source branching', async ({page}) => {
@@ -11,7 +11,7 @@ test('inline draft, local persistence, typography controls and exact source bran
   await expect(page.locator('.segment-row').first().locator('.save-status')).toHaveAttribute('data-activity','saved');
   await page.reload();
   await expect(page.getByRole('textbox', {name: 'Translation passage 1', exact: true})).toHaveText('Tibetan writing.');
-  await menuCommand(page, 'Appearance');
+  await openSettings(page, 'Appearance');
   const boSize = page.locator('[data-parameter="bo-size"] input[type="number"]');
   await boSize.fill('29'); await boSize.press('Tab');
   await expect(page.locator('.source-text').first()).toHaveCSS('font-size', '29px');
@@ -96,7 +96,7 @@ test('processing mode is selectable at import and editable in project settings',
   await expect(modal).toBeHidden();
   await expect(page.locator('.bar-title-text')).toHaveText('Batch settings fixture');
 
-  await menuCommand(page, 'Projects and editions');
+  await menuCommand(page, 'Project settings');
   const card = page.locator(`[data-project="${project.project_id}"]`);
   const saved = page.waitForResponse(r => r.url().endsWith(`/projects/${project.project_id}/management`) && r.request().method() === 'PATCH');
   await card.getByLabel('Processing mode', {exact: true}).selectOption('whole');

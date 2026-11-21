@@ -11,13 +11,13 @@ test('context overflow retains full source, editable drafts and explicit resume 
   const target = page.getByRole('textbox', {name: 'Translation passage 1', exact: true});
   await target.fill('Still editable: 🪷 e\u0301');
   await expect(page.locator('[data-segment="1"] .save-status')).toHaveAttribute('data-activity','saved');
-  await menuCommand(page, 'Processing history');
+  await menuCommand(page, 'Processing');
   const card = page.locator(`[data-job="${p.job_id}"]`);
   await expect(card).toContainText('Blocked · passage too long');
   await expect(card).toContainText('The passage, glossary, and guidelines exceed the model’s context limit.');
   await page.reload();
   await expect(target).toHaveText('Still editable: 🪷 e\u0301');
-  await menuCommand(page, 'Processing history');
+  await menuCommand(page, 'Processing');
   await expect(card).toContainText('Blocked · passage too long');
   await card.getByRole('button', {name: 'Resume', exact: true}).click();
   await expect(card).toContainText('Waiting');
@@ -25,6 +25,7 @@ test('context overflow retains full source, editable drafts and explicit resume 
   const source = (await (await page.request.get(`/api/sources/${version}`)).json()).version;
   expect(source.source_sha256).toBe(p.source_sha256);
   expect(Array.from(source.source_text).length).toBe(p.source_scalars);
+  await page.keyboard.press('Escape'); await expect(page.getByRole('region', {name: 'Processing', exact: true})).toHaveCount(0);
   await expect(target).toHaveText('Still editable: 🪷 e\u0301');
 });
 

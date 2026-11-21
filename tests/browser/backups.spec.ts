@@ -1,11 +1,11 @@
-import {chooseProject, menuCommand} from './navigation_helpers';
+import {chooseProject, menuCommand, openSettings} from './navigation_helpers';
 import {test, expect} from '@playwright/test';
 
 test('GUI backup and portable restore retain an unsent editing session after flush', async ({page}) => {
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
   await page.goto('/'); await chooseProject(page, /Typography and editing fixture/);
   await page.locator('.target-text[contenteditable]').first().fill('A draft retained in a portable backup.');
-  await menuCommand(page, 'Backups');
+  await openSettings(page, 'Backups');
   await expect(page.getByText('No successful backup yet.', {exact: true})).toBeVisible();
   const backupResponse = page.waitForResponse(r => r.url().endsWith('/api/backups') && r.request().method() === 'POST');
   await page.getByRole('button', {name: 'Back up now', exact: true}).click(); const backup = await (await backupResponse).json();
@@ -25,17 +25,17 @@ test('GUI backup and portable restore retain an unsent editing session after flu
   expect(restored.jobs.some((j: {state: string}) => j.state === 'paused')).toBeTruthy();
   expect(restored.jobs.every((j: {state: string}) => !['queued','running'].includes(j.state))).toBeTruthy();
   await page.screenshot({path: 'test-results/backup-restore.png', fullPage: true});
-  await page.reload(); await menuCommand(page, 'Backups');
+  await page.reload(); await openSettings(page, 'Backups');
   await expect(page.locator(`[data-task="${restore.task_id}"]`)).toContainText('Restore · completed');
   expect(errors).toEqual([]);
   // Restore the editable fixture used by the independent research tests.
-  await page.getByRole('button', {name: 'Close', exact: true}).click();
+  await page.getByRole('button', {name: 'Close settings', exact: true}).click();
   await page.locator('.target-text[contenteditable]').first().fill('Tibetan text.');
   await page.keyboard.press('ControlOrMeta+s');
 });
 
 test('background status polling cannot override another window’s backup settings', async ({page}) => {
-  await page.goto('/'); await menuCommand(page, 'Backups');
+  await page.goto('/'); await openSettings(page, 'Backups');
   const original = await (await page.request.get('/api/backups')).json();
   // Another window changes the interval first; this window's edit then saves itself against the older version.
   const changed = await page.request.put('/api/backups/preferences', {headers: {'X-Kanava-Client': 'second-window'}, data: {expected_version: original.version, data: {...original.preferences, interval_minutes: 240}}}); expect(changed.ok()).toBeTruthy();

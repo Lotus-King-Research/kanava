@@ -1,0 +1,65 @@
+/* Places the menu opens (main.ts placeHeader): every place has the same header, and its content keeps one
+   measure unless it is a table. Settings list their sections beside the section that is open. */
+@layer features {
+  .fullscreen-body { padding: var(--space-6); }
+  .fullscreen-view:not([data-view=library], [data-view=settings]) .fullscreen-body > *,
+  .place-body[data-layout=list] > .library-list,
+  .fullscreen-body[data-layout=list] > .library-list { max-inline-size: var(--measure-dialog-wide); margin-inline: auto; }
+
+  .fullscreen-header .pane-context[lang=bo] { line-height: 1.6; }
+
+  /* The Library home is the Library place shown without Close. */
+  .library-home { display: flex; flex-direction: column; min-height: 100%; outline: none; }
+  .library-home > .place-body { flex: 1; padding: var(--space-6); }
+
+  /* Two or more mutually exclusive layouts, pressed like a toolbar. */
+  .segmented { display: inline-flex; flex: none; gap: var(--space-1); border: 1px solid var(--hairline); border-radius: var(--radius-control); }
+  .segmented > .segment { min-height: var(--control-sm); padding: 0 var(--space-3); border: 0; border-radius: var(--radius-control); color: var(--muted); background: transparent; font-size: var(--text-sm); }
+  .segmented > .segment:hover { color: var(--ink); background: var(--control-hover); }
+  .segmented > .segment[aria-pressed=true] { color: var(--ink); background: var(--control); }
+
+  /* Settings: the sections, then the open section at the form measure. */
+  .fullscreen-view[data-view=settings] .fullscreen-body { display: grid; grid-template-columns: 12rem minmax(0, var(--measure-dialog)); justify-content: center; align-items: start; gap: var(--space-8); }
+  .settings-nav { position: sticky; top: 0; display: flex; flex-direction: column; gap: var(--space-1); }
+  .settings-link { justify-content: flex-start; min-height: var(--control-md); padding: 0 var(--space-3); color: var(--muted); text-align: start; }
+  .settings-link:hover { color: var(--ink); }
+  .settings-link[aria-current=page] { color: var(--ink); background: var(--marker) left center / var(--indicator) calc(100% - var(--radius-control) * 2) no-repeat, var(--control); }
+  .settings-content { min-width: 0; }
+  .settings-title { margin: 0 0 var(--space-4); font-family: var(--font-display); font-size: var(--display-sm); font-weight: var(--heading-weight); }
+  .settings-panel > :first-child { margin-top: 0; }
+
+  /* Project settings: titled sections separated by rules, actions in a row. */
+  .project-settings { display: flex; flex-direction: column; }
+  .settings-section { padding-block: var(--space-6); border-bottom: 1px solid var(--hairline); }
+  .settings-section:first-child { padding-top: 0; }
+  .settings-section:last-child { border-bottom: 0; }
+  .settings-heading { margin: 0 0 var(--space-1); font-family: var(--font-display); font-size: var(--display-sm); font-weight: var(--heading-weight); }
+  .settings-lead { margin: 0 0 var(--space-4); font-size: var(--text-sm); }
+  .settings-item { padding-block: var(--space-4); border-top: 1px solid var(--hairline); }
+  .settings-item > h4 { margin: 0 0 var(--space-3); }
+  .settings-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); }
+  .settings-add { margin-top: var(--space-4); }
+  .settings-notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-6); padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-container); background: var(--raised); }
+  .settings-notice > p { margin: 0; }
+
+  /* Every on/off field is a switch: the label, then the switch at the end of the row, the hint below. */
+  .field.field-switch { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-1) var(--space-4); }
+  .field.field-switch > small { grid-column: 1 / -1; }
+  .field-switch > input[type=checkbox], .projects-archived > input[type=checkbox] {
+    display: inline-flex; flex: none; align-items: center; inline-size: 2rem; block-size: 1.125rem; padding-inline: var(--space-1);
+    border: 1px solid var(--hairline); border-radius: var(--radius-control); background: var(--control); appearance: none; cursor: pointer;
+  }
+  .field-switch > input[type=checkbox]::after, .projects-archived > input[type=checkbox]::after { content: ''; flex: none; inline-size: 0.75rem; block-size: 0.75rem; border-radius: 50%; background: var(--muted); }
+  .field-switch > input[type=checkbox]:checked, .projects-archived > input[type=checkbox]:checked { justify-content: flex-end; border-color: var(--accent); background: var(--accent); }
+  .field-switch > input[type=checkbox]:checked::after, .projects-archived > input[type=checkbox]:checked::after { background: var(--on-accent, var(--ground)); }
+  .field-switch > input[type=checkbox]:disabled { opacity: .5; cursor: default; }
+
+  /* A dialog's actions stay at its foot while a long form scrolls. */
+  .dialog-actions { position: sticky; bottom: calc(var(--modal-padding, 0) * -1); z-index: var(--layer-raised); display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); margin: var(--space-4) calc(var(--modal-padding, 0) * -1) calc(var(--modal-padding, 0) * -1); padding: var(--space-3) var(--modal-padding, 0) var(--modal-padding, 0); border-top: 1px solid var(--hairline); background: var(--overlay); }
+
+  @media (width < 900px) {
+    .fullscreen-body, .library-home > .place-body { padding: var(--space-4) var(--space-2); }
+    .fullscreen-view[data-view=settings] .fullscreen-body { grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
+    .settings-nav { position: static; flex-flow: row wrap; }
+  }
+}

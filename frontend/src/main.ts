@@ -6,13 +6,13 @@ import {EditorialPane, type Note, type NoteInput} from './editorial';
 import {ThreadPane} from './note_threads';
 import {TranslationVersionsPane} from './translation_versions';
 import {flushThreadInput,threadComposing} from './thread_composer';
-import {ManagementDialog, compareSource} from './management';
+import {ProjectSettings, compareSource} from './management';
 import {ProjectsView} from './projects_view';
 import {autoFixRounds, processingControls} from './processing_controls';
 import {pipelineControls, pipelineDefaults, pipelineStages, type PipelineStage} from './project_pipeline';
 import {projectSearch, type ProjectMatch} from './project_search';
 import {phoneticEditor, flushPhonetics, pendingPhonetics, phoneticComposing} from './phonetic_editing';
-import {loadWorkspace, updateWorkspace, flushWorkspace, workspacePending, workspaceDialog} from './workspace_preferences';
+import {loadWorkspace, updateWorkspace, flushWorkspace, workspacePending, workspacePanel} from './workspace_preferences';
 import {flushPolicies, pendingPolicies, policyComposing} from './policy_drafts';
 import {clearAlignmentHighlight, highlightAlignment} from './alignment_selection';
 import {alignmentProposals} from './alignment_proposals';
@@ -54,7 +54,7 @@ import {Publications} from './publications';
 import {layouts, TextViewport, type Item, type ReadingPosition, type ViewUnit} from './viewport';
 import {SourceEditor, type SourceDraftState} from './source_editor';
 import {sourceHeader, sourceObject} from './source_content';
-import {api, button, clientId, dialog, el, field, input, notify, operation, report, select} from './client';
+import {api, button, clientId, dialog, dialogActions, el, field, input, notify, operation, report, select} from './client';
 import {motion} from './motion';
 import {stamped} from './dates';
 import {DraftSession, pendingDrafts, forgetPending, undoPassage} from './drafts';
@@ -72,6 +72,23 @@ const editionLabel = (edition: Edition) => `${/^(readable|word) translation$/i.t
 type Place = {project: string; edition: string; view: 'editor' | 'reader'; segment: number | null; position: ReadingPosition | null};
 /** A history entry: the place, and how many entries Kanava has added before it. */
 type Visit = {kanava: Place; depth: number};
+/** The places the menu opens over the text area. */
+type View = 'library' | 'glossary' | 'guidelines' | 'notes' | 'processing' | 'project' | 'settings';
+const placeTitles: Record<View, string> = {library: 'Library', glossary: 'Glossary', guidelines: 'Guidelines', notes: 'Notes', processing: 'Processing', project: 'Project settings', settings: 'Settings'};
+/** Menu commands whose item is marked while their place is open. */
+const menuPlaces: Record<string, View> = {library: 'library', glossary: 'glossary', guidelines: 'guidelines', notes: 'notes', 'processing.history': 'processing', manage: 'project', settings: 'settings'};
+type SettingsSection = 'appearance' | 'workspace' | 'ai-review' | 'dictionaries' | 'backups' | 'shortcuts';
+const settingsSections: [SettingsSection, string][] = [['appearance', 'Appearance'], ['workspace', 'Workspace'], ['ai-review', 'AI review'], ['dictionaries', 'Dictionaries'], ['backups', 'Backups'], ['shortcuts', 'Keyboard shortcuts']];
+type LibraryLayout = 'list' | 'table';
+const libraryLayout = (): LibraryLayout => {try {return recoveryStorage.getItem('kanava-library-layout') === 'table' ? 'table' : 'list';} catch {return 'list';}};
+const rememberLibraryLayout = (layout: LibraryLayout) => {try {recoveryStorage.setItem('kanava-library-layout', layout);} catch { /* The list stays the default. */ }};
+/** One header for every place: its title, whose it is, its own actions, and Close when it covers the text. */
+function placeHeader(title: string, context: string, close?: () => unknown) {
+  const header = el('header', 'pane-header fullscreen-header'), titles = el('div', 'pane-heading'), actions = el('div', 'pane-actions');
+  titles.append(el('h2', 'pane-title', title)); if (context) {const line = el('p', 'pane-context', context); if (/[ༀ-࿿]/u.test(context)) line.lang = 'bo'; titles.append(line);}
+  if (close) actions.append(iconButton('close', `Close ${title.toLowerCase()}`, () => {void close();}));
+  header.append(titles, actions); return {header, actions};
+}
 const modKey = mac ? '⌘' : 'Ctrl+';
 /** A choice this window keeps across a reload, where session storage is available. */
 const remembered = (key: string) => { try { return sessionStorage.getItem(key) === 'on'; } catch { return false; } };
@@ -100,7 +117,7 @@ class Workbench {
   private readonly root = document.querySelector<HTMLElement>('#app')!;
   private readonly appbar=el('header','app-bar'); private readonly body=el('div','workbench-body');
   private menu:FloatingPanel|null=null; private styles:FloatingPanel|null=null;
-  private libraryBrowser:LibraryBrowser|null=null; private libraryModal:HTMLDialogElement|null=null;
+  private libraryBrowser:LibraryBrowser|null=null;
   private editingSelection:{eid:string;id:number;range:TextSelection;text:string}|null=null;
   private readonly main = el('main', 'workspace'); private readonly top = el('header', 'workspace-header');
   private readonly scroll = el('section', 'text-scroll'); private readonly inspector = el('aside', 'inspector');
@@ -113,8 +130,11 @@ class Workbench {
   private readonly footStanding = el('p', 'inspector-standing'); private readonly footSentence = el('p', 'inspector-sentence');
   private readonly reviseButton = button('Ask the translator to revise', () => this.requestFix(), 'inspector-link'); private readonly fixControl = button('Pause', () => this.controlFix(), 'inspector-link'); private readonly pin = iconButton('pin', 'Keep the pane beside the text', () => this.togglePin());
   private readonly previous = iconButton('up', 'Previous passage', () => this.stepPassage(-1)); private readonly next = iconButton('down', 'Next passage', () => this.stepPassage(1));
-  private fullscreen: {name: 'glossary' | 'guidelines' | 'projects'; root: HTMLElement; body: HTMLElement; inspector: boolean; focus: HTMLElement | null; anchor: {id: number; top: number; scroll: number} | null} | null = null;
+  private fullscreen: {name: View; root: HTMLElement; body: HTMLElement; project?: string; dispose?: () => void; inspector: boolean; focus: HTMLElement | null; anchor: {id: number; top: number; scroll: number} | null} | null = null;
   private projectsView: ProjectsView | null = null;
+  /** Shows the Library in a layout, wherever it is shown now: the home page or its view over a text. */
+  private libraryRender: ((layout: LibraryLayout) => Promise<void>) | null = null;
+  private settingsSection: SettingsSection = 'appearance'; private settingsShow: ((section: SettingsSection) => Promise<void>) | null = null;
   private leaving: Workbench['fullscreen'] = null;
   private wordsTimer = 0; private readonly edge = el('div', 'inspector-resize');
   // The command layer: one registry for the palette, the keyboard, tooltips and the shortcuts dialog.
@@ -307,24 +327,25 @@ class Workbench {
       {id: 'text.wider', title: 'Wider translation measure', group: 'Text', aliases: ['Line length', 'Column width'], when: () => !!this.appearance.parameters.length, run: () => this.measureStep(1)},
       {id: 'text.narrower', title: 'Narrower translation measure', group: 'Text', aliases: ['Line length', 'Column width'], when: () => !!this.appearance.parameters.length, run: () => this.measureStep(-1)},
       {id: 'text.measure', title: 'Default translation measure', group: 'Text', aliases: ['Line length', 'Column width'], when: () => !!this.appearance.parameters.length, run: () => this.measureStep(0)},
-      {id: 'appearance', title: 'Appearance', group: 'Text', chords: [{key: 'Comma', mod: true, alt: true}], anywhere: true, aliases: ['Settings', 'Typography', 'Colours', 'Fonts'], run: () => this.openPanel('appearance')},
-      {id: 'ai-review.settings', title: 'AI review settings', group: 'Library', aliases: ['Gemini API key', 'Hydrogen'], run: () => this.aiReviewSettings()},
+      {id: 'settings', title: 'Settings', group: 'Library', chords: [{key: 'Comma', mod: true, alt: true}], anywhere: true, aliases: ['Preferences', 'Options'], run: () => this.openSettings()},
+      {id: 'appearance', title: 'Appearance', group: 'Text', aliases: ['Settings', 'Typography', 'Colours', 'Fonts'], run: () => this.openSettings('appearance')},
+      {id: 'ai-review.settings', title: 'AI review settings', group: 'Library', aliases: ['Gemini API key', 'Hydrogen'], run: () => this.openSettings('ai-review')},
       {id: 'glossary', title: 'Glossary', group: 'Project', aliases: ['Terms', 'Glossary collections'], when: open, run: () => this.openPanel('glossary')},
       {id: 'guidelines', title: 'Guidelines', group: 'Project', aliases: ['Translation guidelines', 'Style and voice'], when: open, run: () => this.openPanel('guidelines')},
       {id: 'processing', title: 'Processing status', group: 'Project', aliases: ['What the AI is doing', 'Retry', 'Blocked'], when: () => !!this.chipPanel, run: () => {this.renderChipPanel(); return this.chipPanel?.set(true, true);}},
-      {id: 'processing.history', title: 'Processing history', group: 'Project', aliases: ['Runs', 'Jobs', 'Processing'], when: open, run: () => this.openPanel('processing')},
+      {id: 'processing.history', title: 'Processing', group: 'Project', aliases: ['Processing history', 'Runs', 'Jobs'], when: open, run: () => this.openFullscreen('processing')},
       {id: 'notes', title: 'Notes', group: 'Project', aliases: ['Project notes', 'All notes', 'Threads'], when: open, run: () => this.projectNotes()},
-      {id: 'workspace', title: 'Workspace', group: 'Project', aliases: ['Inspector width', 'Layout'], when: open, run: () => this.workspace()},
-      {id: 'manage', title: 'Projects and editions', group: 'Library', aliases: ['Manage', 'Manage library', 'Archive', 'Rename', 'Editions'], run: () => this.manage(!this.project)},
-      {id: 'projects', title: 'Projects', group: 'Library', aliases: ['Project overview', 'Project status', 'Review backlog'], run: () => this.openFullscreen('projects')},
+      {id: 'workspace', title: 'Workspace', group: 'Library', aliases: ['Inspector width', 'Layout'], run: () => this.openSettings('workspace')},
+      {id: 'manage', title: 'Project settings', group: 'Project', aliases: ['Projects and editions', 'Manage', 'Archive', 'Rename', 'Editions', 'Add target language'], when: open, run: () => this.openFullscreen('project')},
+      {id: 'projects', title: 'Library table', group: 'Library', aliases: ['Projects', 'Project overview', 'Project status', 'Review backlog'], run: () => this.openLibrary('table')},
       {id: 'edition.add', title: 'Add edition', group: 'Project', aliases: ['New translation edition'], when: text, run: () => this.editionDialog()},
       {id: 'source', title: 'Source editions', group: 'Project', aliases: ['Edit the source', 'Original source'], when: text, detail: () => this.project?.source_editions.find(item => item.source_edition_id === this.edition?.source_edition_id)?.name ?? '', run: () => this.sourceDialog()},
       {id: 'publish', title: 'Publish', group: 'Project', aliases: ['Export', 'PDF', 'EPUB'], when: text, run: () => this.publish()},
-      {id: 'library', title: 'Library', group: 'Library', aliases: ['Texts', 'Open a text'], run: () => this.openLibrary()},
+      {id: 'library', title: 'Library', group: 'Library', aliases: ['Projects', 'Texts', 'Open a project'], run: () => this.openLibrary()},
       {id: 'new', title: 'New translation', group: 'Library', aliases: ['Import a text'], run: () => this.importDialog()},
-      {id: 'backups', title: 'Backups', group: 'Library', run: () => this.openPanel('backups')},
-      {id: 'dictionaries', title: 'Dictionaries', group: 'Library', aliases: ['Padma', 'Dictionary sources'], run: () => this.openPanel('dictionaries')},
-      {id: 'shortcuts', title: 'Keyboard shortcuts', group: 'Help', chords: [{key: 'Slash', mod: true}], anywhere: true, aliases: ['Keys', 'Help'], run: () => keyboardHelp(this.commands)},
+      {id: 'backups', title: 'Backups', group: 'Library', aliases: ['Library backups'], run: () => this.openSettings('backups')},
+      {id: 'dictionaries', title: 'Dictionaries', group: 'Library', aliases: ['Padma', 'Dictionary sources'], run: () => this.openSettings('dictionaries')},
+      {id: 'shortcuts', title: 'Keyboard shortcuts', group: 'Help', chords: [{key: 'Slash', mod: true}], anywhere: true, aliases: ['Keys', 'Help'], run: () => this.openSettings('shortcuts')},
       {id: 'menu', title: 'Application menu', group: 'Help', run: () => this.menu?.toggle()},
     );
   }
@@ -625,51 +646,68 @@ class Workbench {
     }, {once: true});
     await opening;
   }
-  private async aiReviewSettings() {
+  /** The AI review model's sign-in or API key, in Settings. The key is never shown again once saved. */
+  private async aiReviewPanel(container: HTMLElement) {
     const settings = await api<{configured: boolean; transport?: 'antigravity'}>('/settings/ai-review');
-    const modal = dialog('AI review settings');
     if (settings.transport === 'antigravity') {
-      modal.append(el('p', '', 'Gemini 4 Hydrogen · XHigh'),
-        el('p', '', 'Kanava uses the managed Google sign-in through Antigravity.'));
-      return;
+      container.append(el('p', '', 'Gemini 4 Hydrogen · XHigh'), el('p', 'muted', 'Kanava uses the managed Google sign-in through Antigravity.'));
+      return undefined;
     }
+    const state = el('p', '', settings.configured ? 'Gemini 4 Hydrogen · API key configured' : 'Gemini 4 Hydrogen · API key required');
     const key = input('', settings.configured ? 'Enter a new key to replace the saved key' : 'Enter a Gemini API key');
     key.type = 'password'; key.autocomplete = 'off'; key.spellcheck = false;
     const save = button('Save API key', async () => {
       save.disabled = true;
       try {
         await api('/settings/ai-review', 'PUT', {api_key: key.value.trim()});
-        key.value = ''; modal.close(); notify('Gemini API key saved.');
+        key.value = ''; key.placeholder = 'Enter a new key to replace the saved key'; state.textContent = 'Gemini 4 Hydrogen · API key configured'; notify('Gemini API key saved.');
       } finally {save.disabled = !key.value.trim();}
     }, 'primary');
     save.disabled = true; key.oninput = () => {save.disabled = !key.value.trim();};
     key.onkeydown = event => {if (event.key === 'Enter' && !save.disabled) save.click();};
-    modal.addEventListener('close', () => {key.value = '';});
-    modal.append(el('p', '', settings.configured ? 'Gemini 4 Hydrogen · API key configured' : 'Gemini 4 Hydrogen · API key required'),
-      field('Gemini API key', key), save);
+    container.append(state, field('Gemini API key', key), save);
+    return () => {key.value = '';};
   }
-  private workspace() {this.appearance.retainCaret(); workspaceDialog(this.appearance, () => {this.appearance.restoreCaret();});}
   private async flush(includeAppearance = false) { await flushThreadInput(); await this.glossaryTable?.flush(); await flushPhonetics(); await flushWorkspace(); await flushPolicies(); await this.sourceEditor?.flush(); await this.viewport?.flush(); await Promise.all([...this.sessions.values()].map(s => s.flush()).concat(includeAppearance ? [this.appearance.save()] : [])); if ([...this.sessions.values()].some(s => s.conflicted)) throw new Error('Passage changed elsewhere. Draft stored in this browser.'); }
   private async reloadLibrary() {this.projects=await api<Project[]>('/projects');}
-  private async openLibrary() {
-    if(this.libraryModal?.open){this.libraryBrowser?.focus();return;}
-    if(!this.project&&this.libraryBrowser){this.libraryBrowser.focus();return;}
-    const modal=dialog('Library',true),content=el('div');this.libraryModal=modal;modal.classList.add('library-dialog');modal.append(content);
-    // The text already open only needs the dialog out of the way.
-    const browser=new LibraryBrowser(content,this.project?.project.project_id??null,this.libraryHost(async (id,reopen)=>{if(reopen||id!==this.project?.project.project_id)await this.goToText(id);if(modal.open)await new Promise<void>(resolve=>{modal.addEventListener('close',()=>resolve(),{once:true});modal.close();});}));this.libraryBrowser=browser;
-    modal.addEventListener('close',()=>{browser.dispose();if(this.libraryModal===modal)this.libraryModal=null;});
-    let fade=modal.animate({opacity:[0,1],transform:['translateY(-6px)','translateY(0)']},motion()),closing=false;
-    const close=modal.close.bind(modal);modal.close=(value?:string)=>{if(closing||!modal.open)return;closing=true;modal.inert=true;const opacity=Number(getComputedStyle(modal).opacity);fade.cancel();fade=modal.animate({opacity:[opacity,0],transform:['translateY(0)','translateY(-4px)']},{...motion(),fill:'forwards'});void fade.finished.catch(()=>{}).then(()=>close(value));};
-    modal.addEventListener('cancel',event=>{event.preventDefault();modal.close();});
-    await browser.mount();browser.focus();
+  /** The Library: its view over the open project, or the home page when none is open. */
+  private async openLibrary(layout?: LibraryLayout) {
+    if (this.project) {await this.openFullscreen('library', {layout}); return;}
+    if (this.fullscreen) await this.closeFullscreen();
+    if (layout && layout !== libraryLayout()) await this.libraryRender?.(layout);
+    else (this.libraryBrowser?.focus() ?? this.scroll.querySelector<HTMLElement>('.library-home')?.focus({preventScroll: true}));
+  }
+  /** Opens a project chosen in the Library; the project already open only needs the Library out of the way. */
+  private async openFromLibrary(id: string, reopen = false) {
+    if (!this.projects.some(project => project.project_id === id)) await this.reloadLibrary();
+    if (reopen || id !== this.project?.project.project_id) await this.goToText(id);
+    if (this.fullscreen?.name === 'library') await this.closeFullscreen();
+  }
+  /** The Library's two layouts share one place: a list to open a project, and a table to compare them. */
+  private async libraryPlace(body: HTMLElement, actions: HTMLElement, layout = libraryLayout()) {
+    const choices = el('div', 'segmented'); choices.setAttribute('role', 'group'); choices.setAttribute('aria-label', 'Library layout');
+    let ticket = 0;
+    const render = async (next: LibraryLayout) => {
+      const own = ++ticket; rememberLibraryLayout(next);
+      for (const choice of choices.querySelectorAll<HTMLElement>('[data-layout]')) choice.setAttribute('aria-pressed', String(choice.dataset.layout === next));
+      this.libraryBrowser?.dispose(); this.libraryBrowser = null; this.projectsView?.dispose(); this.projectsView = null;
+      const content = el('div', next === 'table' ? 'library-table' : 'library-list'); body.replaceChildren(content); body.dataset.layout = next;
+      if (next === 'table') {const view = new ProjectsView(content, {open: id => this.openFromLibrary(id), settings: id => this.openFullscreen('project', {project: id}).then(() => {})}); this.projectsView = view; await view.mount(); return;}
+      const browser = new LibraryBrowser(content, this.project?.project.project_id ?? null, this.libraryHost((id, reopen) => this.project ? this.openFromLibrary(id, reopen) : this.goToText(id))); this.libraryBrowser = browser;
+      await browser.mount(); if (own === ticket && body.isConnected && !body.closest('[inert]')) browser.focus();
+    };
+    for (const [value, label] of [['list', 'List'], ['table', 'Table']] as [LibraryLayout, string][]) {const choice = button(label, () => render(value), 'segment'); choice.dataset.layout = value; choices.append(choice);}
+    actions.prepend(choices); this.libraryRender = render;
+    await render(layout);
   }
   private syncToolbar() {
     const eid=this.edition?.translation_edition_id;
     const selection=this.editingSelection,session=selection?this.sessions.get(selection.id):null;
     const exact=!!selection&&selection.eid===eid&&!!session&&session.node.isConnected&&!session.conflicted&&readText(session.node)===selection.text;
     if(!exact)this.bubble.hide();
-    // The menu marks the Glossary or Guidelines view that is open (C2).
-    for(const control of this.menu?.body.querySelectorAll<HTMLElement>('[data-panel]')??[])control.setAttribute('aria-current',String(this.fullscreen?.name===control.dataset.panel));
+    // The menu marks the place that is open (C2): the Library home counts as the Library.
+    const here:View|null=this.fullscreen?.name==='project'&&this.fullscreen.project!==this.project?.project.project_id?null:this.fullscreen?.name??(this.project?null:'library');
+    for(const control of this.menu?.body.querySelectorAll<HTMLElement>('[data-panel]')??[])control.setAttribute('aria-current',String(here===control.dataset.panel));
   }
   private formatSelection(command:'bold'|'italic'|'link') {
     const selection=this.editingSelection;if(!selection||selection.eid!==this.edition?.translation_edition_id||this.view!=='editor')return;
@@ -684,16 +722,17 @@ class Workbench {
     if (this.edition?.translation_edition_id !== eid) return;
     await this.openInspector('words', 'research'); if (keyboard && this.inspectorMotion.open) this.tabs.get('words')?.focus({preventScroll: true});
   }
-  private empty() {if(this.focusMode)void this.setFocus(false);this.layout.view='other';this.layout.update();this.renderHeader();this.scroll.replaceChildren();const section=el('section','library-home'),content=el('div');section.append(el('h1','','Library'),content);this.scroll.append(section);this.libraryBrowser?.dispose();this.libraryBrowser=new LibraryBrowser(content,null,this.libraryHost(id=>this.goToText(id)));void this.libraryBrowser.mount().catch(report);}
+  private empty() {
+    if(this.focusMode)void this.setFocus(false);this.layout.view='other';this.layout.update();this.renderHeader();this.scroll.replaceChildren();
+    // The home page is the Library, with the same header as every place.
+    const section=el('section','library-home'),{header,actions}=placeHeader('Library',''),body=el('div','place-body');section.tabIndex=-1;section.setAttribute('aria-label','Library');section.append(header,body);this.scroll.append(section);
+    void this.libraryPlace(body,actions).catch(report);
+  }
   private get recentKey() {return `kanava-recent:${this.appearance.libraryId}`;}
   /** Texts opened most recently first, for the Library's Continue card. */
   private recent(): string[] {try {const value = JSON.parse(recoveryStorage.getItem(this.recentKey) ?? '[]'); return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];} catch {return [];}}
   private rememberText(id: string) {try {recoveryStorage.setItem(this.recentKey, JSON.stringify([id, ...this.recent().filter(item => item !== id)].slice(0, 8)));} catch { /* The Library falls back to the text edited last. */ }}
-  private libraryHost(open: (id: string, reopen?: boolean) => Promise<void>) {return {open: async (id: string, reopen = false) => {if (!this.projects.some(project => project.project_id === id)) await this.reloadLibrary(); await open(id, reopen);}, focusOpened: () => this.appbar.querySelector<HTMLElement>('.bar-title')?.focus({preventScroll: true}), create: () => this.commands.run('new'), recent: () => this.recent(), projects: async () => {
-    const modal = this.libraryModal;
-    if (modal?.open) await new Promise<void>(resolve => {modal.addEventListener('close', () => resolve(), {once: true}); modal.close();});
-    await this.openFullscreen('projects');
-  }};}
+  private libraryHost(open: (id: string, reopen?: boolean) => Promise<void>) {return {open: async (id: string, reopen = false) => {if (!this.projects.some(project => project.project_id === id)) await this.reloadLibrary(); await open(id, reopen);}, focusOpened: () => this.appbar.querySelector<HTMLElement>('.bar-title')?.focus({preventScroll: true}), create: () => this.commands.run('new'), recent: () => this.recent()};}
   private async importDialog() {
     const dictionaryAccess = await api<DictionaryAccess>('/dictionaries/access');
     const dictionaries = dictionaryChoices(dictionaryAccess);
@@ -730,7 +769,7 @@ class Workbench {
         pipeline[stage] = enabled;
         limit.hidden = !pipeline.auto_fix;
         return enabled;
-      }), limit, dictionaries.root, submit);
+      }), limit, dictionaries.root, dialogActions(submit));
   }
   private async openProject(id: string, link?: ProjectLink, recoverSurface = false) {
     await this.closeGlossaryTable(false);
@@ -749,7 +788,7 @@ class Workbench {
     this.active = null; this.activeState = null; this.editingSelection=null; this.selected = null; this.status = null; this.statusSignature = ''; recoveryStorage.setItem('kanava-project', id); this.rememberText(id); this.renderHeader();
     // The bar's progress and processing status arrive at once rather than on the next poll.
     void this.pollProcessing().catch(() => {});
-    if (!this.edition) { this.viewport?.dispose(); this.viewport = null; this.sessions.clear(); this.top.replaceChildren(button('Projects and editions', () => this.manage(), 'primary')); this.scroll.replaceChildren(el('p', 'muted', 'Every edition of this text is archived. Restore one in Projects and editions.')); return; }
+    if (!this.edition) { this.viewport?.dispose(); this.viewport = null; this.sessions.clear(); this.top.replaceChildren(button('Project settings', () => {void this.openFullscreen('project');}, 'primary')); this.scroll.replaceChildren(el('p', 'muted', 'Every edition of this project is archived. Restore one in Project settings.')); return; }
     // Explicit edition/view links show the requested surface; the stored source draft remains recoverable.
     const explicitView = !!(link?.edition || link?.view) && !recoverSurface;
     if (saved.sourceDraftId && !explicitView) { const draft = await api<SourceDraftState>(`/source-drafts/${saved.sourceDraftId}`); if (draft.project_id === id && draft.state === 'editing') { await this.startSourceDraft(draft); return; } }
@@ -812,15 +851,16 @@ class Workbench {
     const glass = iconButton('search', '', () => {}).querySelector('svg')!; command.append(glass, el('span', 'bar-command-text', 'Search or run a command'), el('kbd', 'bar-command-keys', this.commands.shortcut('palette')));
     command.setAttribute('aria-label', 'Search or run a command'); command.addEventListener('click', () => this.palette()); delete command.dataset.shortcut;
     const menu = bind(iconButton('menu', 'Application menu', () => this.menu?.toggle()), 'menu'); this.menu = new FloatingPanel(menu, 'Application menu', true); this.menu.body.classList.add('app-menu');
-    // Each thing once: places and texts, then this text's resources, then settings, then the library's upkeep.
-    // Focus mode and Daylight are states, so the menu shows them checked while they are on.
+    // Each item says what opens, and every item works where it is shown: the Library, then this project's places
+    // (only while one is open), then the states the menu checks, then the settings that apply everywhere.
     const daylight = () => resolveTheme(this.theme()) === 'daylight';
-    const sections: [string, string, (() => boolean)?, (() => unknown)?][][] = [
-      [['Library', 'library'], ['Projects', 'projects'], ['New translation', 'new']],
-      project ? [['Glossary', 'glossary'], ['Guidelines', 'guidelines'], ['Notes', 'notes'], ['Projects and editions', 'manage']] : [['Projects and editions', 'manage']],
-      [...(project ? [['Focus mode', 'focus', () => this.focusMode]] as [string, string, () => boolean][] : []), ['Daylight', 'theme.daylight', daylight, () => this.appearance.choose('theme', daylight() ? 'dark' : 'daylight')], ['Appearance', 'appearance'], ['Workspace', 'workspace'], ['AI review settings', 'ai-review.settings'], ['Keyboard shortcuts', 'shortcuts']],
-      [['Processing history', 'processing.history'], ['Backups', 'backups'], ['Dictionaries', 'dictionaries']],
-      ...(hostedAccount ? [[['Sign out', 'account.signout', undefined, async () => {await this.flush(true); await signOut();}]] as [string, string, (() => boolean)?, (() => unknown)?][]] : []),
+    type Item = [string, string, (() => boolean)?, (() => unknown)?];
+    const sections: Item[][] = [
+      [['Library', 'library'], ['New translation…', 'new']],
+      ...(project ? [[['Glossary', 'glossary'], ['Guidelines', 'guidelines'], ['Notes', 'notes'], ['Processing', 'processing.history'], ['Project settings', 'manage']] as Item[]] : []),
+      [...(project ? [['Focus mode', 'focus', () => this.focusMode]] as Item[] : []), ['Daylight theme', 'theme.daylight', daylight, () => this.appearance.choose('theme', daylight() ? 'dark' : 'daylight')]],
+      [['Settings', 'settings'], ['Keyboard shortcuts', 'shortcuts']],
+      ...(hostedAccount ? [[['Sign out', 'account.signout', undefined, async () => {await this.flush(true); await signOut();}]] as Item[]] : []),
     ];
     this.menuChecks.clear();
     sections.forEach((items, index) => {
@@ -828,7 +868,7 @@ class Workbench {
       for (const [label, id, checked, run] of items) {
         const item = bind(button(label, async () => {await this.menu?.set(false, true); await (run ? run() : this.commands.run(id));}, 'quiet'), id); item.setAttribute('role', checked ? 'menuitemcheckbox' : 'menuitem'); item.setAttribute('aria-label', label);
         if (checked) this.menuChecks.set(item, checked);
-        if (id === 'glossary' || id === 'guidelines' || id === 'projects') item.dataset.panel = id;
+        const place = menuPlaces[id]; if (place) item.dataset.panel = place;
         const keys = this.commands.shortcut(id); if (keys) item.append(el('kbd', 'menu-keys', keys)); this.menu!.body.append(item);
       }
     });
@@ -953,24 +993,33 @@ class Workbench {
       if (!current() || this.viewport !== viewport) return;const node = this.scroll.querySelector<HTMLElement>(`[data-segment="${id}"] .target-text`); if (position && node) { node.focus({preventScroll: true}); if (selected) restoreSelection(node, selected); } }
     } finally { if (controls) controls.hidden = false; }
   }
-  private async manage(library = false, projectId?: string) {
-    await this.flush();
-    await new ManagementDialog(projectId ? await api<ProjectDetail>(`/projects/${projectId}`) : library ? null : this.project, {renamed: async id => {
-      await this.reloadLibrary(); if (this.project?.project.project_id !== id) return;
+  /** What Project settings changes in the rest of the workbench. */
+  private projectSettingsHost() {
+    return {renamed: async (id: string) => {
+      await this.reloadLibrary();
+      if (this.fullscreen?.name === 'project' && this.fullscreen.project === id) {const context = this.fullscreen.root.querySelector('.pane-context'); if (context) context.textContent = this.projects.find(p => p.project_id === id)?.title ?? '';}
+      if (this.project?.project.project_id !== id) return;
       const detail = await api<ProjectDetail>(`/projects/${id}`); if (this.project?.project.project_id !== id) return;
       this.project = detail; this.edition = detail.editions.find(e => e.translation_edition_id === this.edition?.translation_edition_id) ?? this.edition; this.renameBar();
-    }, refresh: async id => {
+    }, changed: async (id: string, archived?: boolean) => {
       await this.flush(); await this.reloadLibrary();
-      const next = id ?? this.projects.find(p => !p.archived && p.project_id === this.project?.project.project_id)?.project_id ?? this.projects.find(p => !p.archived)?.project_id;
-      if (next) await this.openProject(next);
-      else { this.viewport?.dispose(); this.viewport = null; this.sessions.clear(); this.project = null; this.edition = null; this.top.replaceChildren(); void this.closePanel(false); this.empty(); }
-    }}).open();
+      if (this.project?.project.project_id === id && archived) {
+        // The open project went to the archive: open another, or the Library when none is left.
+        await this.closeFullscreen(false);
+        const next = this.projects.find(p => !p.archived)?.project_id;
+        if (next) await this.openProject(next);
+        else { this.viewport?.dispose(); this.viewport = null; this.sessions.clear(); this.project = null; this.edition = null; this.top.replaceChildren(); void this.closePanel(false); this.empty(); }
+        return;
+      }
+      if (this.project?.project.project_id === id) await this.openProject(id);
+      const view = this.fullscreen; if (view?.name === 'project' && view.project === id) await this.projectPlace(view.body, id);
+    }};
   }
   private async editionDialog() {
     if (!this.project || !this.edition) return; const project = this.project, parent = this.edition; const modal = dialog('Add translation edition'); const name = input('', 'Edition name'); const lang = input(parent.target_language);
     const purposes = project.project.include_word_translation === false ? ['readable', 'custom'] : ['close', 'readable', 'custom'];
     const purpose = select(purposes.map(x => ({label: x, value: x})), 'custom');
-    modal.append(field('Name', name), field('Language tag', lang, 'For example en, fr, de or zh.'), field('Editorial purpose', purpose), button('Create edition', async () => { await api(`/projects/${project.project.project_id}/editions`, 'POST', {name: name.value, language: lang.value, purpose: purpose.value, source_edition_id: parent.source_edition_id, text_version_id: parent.text_version_id, parent_edition_id: null}); modal.close(); await this.openProject(project.project.project_id); }, 'primary'));
+    modal.append(field('Name', name), field('Language tag', lang, 'For example en, fr, de or zh.'), field('Editorial purpose', purpose), dialogActions(button('Create edition', async () => { await api(`/projects/${project.project.project_id}/editions`, 'POST', {name: name.value, language: lang.value, purpose: purpose.value, source_edition_id: parent.source_edition_id, text_version_id: parent.text_version_id, parent_edition_id: null}); modal.close(); await this.openProject(project.project.project_id); }, 'primary')));
   }
   private async sourceDialog() {
     if (!this.edition || !this.project) return; await this.flush(); const project = await api<ProjectDetail>(`/projects/${this.project.project.project_id}`); this.project=project;
@@ -1301,10 +1350,8 @@ class Workbench {
   /** Where each tool lives now: a tab of the passage inspector, a dialog, or a full-screen view. */
   private async openPanel(name: string) {
     if (name === 'glossary' || name === 'guidelines') return this.openFullscreen(name);
-    if (name === 'appearance') return this.appearanceDialog();
-    if (name === 'processing') return this.processingDialog();
-    if (name === 'backups') return this.backupsDialog();
-    if (name === 'dictionaries') return this.dictionariesDialog();
+    if (name === 'appearance' || name === 'backups' || name === 'dictionaries') return this.openSettings(name);
+    if (name === 'processing') return this.openFullscreen('processing');
     if (name === 'notes') {await this.projectNotes(); return;}
     return this.openInspector(name === 'history' ? 'history' : name === 'annotations' || name === 'review' ? 'review' : 'words', name === 'alignment' || name === 'phonetics' || name === 'research' ? name : '');
   }
@@ -1513,7 +1560,7 @@ class Workbench {
   private answersKey = '';
   private words(state: SegmentState) {
     const selection = this.wordsSelection(state), answers = selectionAnswers({editionId: this.edition!.translation_edition_id, segmentId: this.active!, state, selection,
-      addTerm: (tibetan, english) => this.addTerm(tibetan, english), catalogue: () => this.dictionariesDialog(), open: entry => this.openOrigin(entry)});
+      addTerm: (tibetan, english) => this.addTerm(tibetan, english), catalogue: () => this.openSettings('dictionaries').then(() => {}), open: entry => this.openOrigin(entry)});
     this.answersKey = selection ? `${selection.side}:${selection.start}:${selection.end}:${selection.text}` : ''; return answers;
   }
   /** Words answers the selection first; the AI commands, the alignment editor and Phonetics follow. */
@@ -1584,7 +1631,6 @@ class Workbench {
     await Promise.all([pane.mount(), this.historyPanel(this.inspectorBody)]);
   }
 
-  private toolDialog(title: string, name: string) {const modal = dialog(title, true), body = el('div', 'dialog-body'); modal.classList.add('tool-dialog', name); modal.append(body); return {modal, body};}
   /** The passage the Appearance preview shows: the active one, or the first in view. */
   private sample() {
     const id = this.active ?? this.viewport?.segmentId, row = id ? this.scroll.querySelector<HTMLElement>(`[data-segment="${id}"]`) : null;
@@ -1592,24 +1638,49 @@ class Workbench {
     if (!id || !source || !target) return undefined;
     return {label: `Passage ${String(id).padStart(2, '0')}`, source: readText(source), target: readText(target), phonetic: this.phonetics.get(id)?.output_text ?? ''};
   }
-  private appearanceDialog() {
-    this.appearance.retainCaret(); const {modal, body} = this.toolDialog('Appearance', 'appearance-dialog');
-    this.appearance.panel(body, this.sample());
-    modal.addEventListener('close', () => {void this.appearance.save().catch(report); this.appearance.restoreCaret();});
+  private openSettings(section?: SettingsSection) {return this.openFullscreen('settings', {section});}
+  /** Settings that apply to the whole library, one section at a time beside a list of every section. */
+  private async settingsPlace(body: HTMLElement, view: NonNullable<Workbench['fullscreen']>, section = this.settingsSection) {
+    const nav = el('nav', 'settings-nav'), content = el('div', 'settings-content'); nav.setAttribute('aria-label', 'Settings sections');
+    body.replaceChildren(nav, content);
+    let leave: (() => void) | undefined, ticket = 0;
+    const show = async (next: SettingsSection) => {
+      const own = ++ticket; leave?.(); leave = undefined; this.settingsSection = next;
+      for (const link of nav.querySelectorAll<HTMLElement>('[data-section]')) {if (link.dataset.section === next) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current');}
+      const title = settingsSections.find(([key]) => key === next)![1], panel = el('section', 'settings-panel');
+      panel.setAttribute('aria-label', title); panel.dataset.section = next; content.replaceChildren(el('h3', 'settings-title', title), panel);
+      const done = await this.settingsPanel(next, panel);
+      if (own === ticket && this.fullscreen === view) leave = done; else done?.();
+    };
+    for (const [key, title] of settingsSections) {const link = button(title, () => show(key), 'quiet settings-link'); link.dataset.section = key; nav.append(link);}
+    this.settingsShow = show; view.dispose = () => {leave?.(); leave = undefined; ticket++; if (this.settingsShow === show) this.settingsShow = null;};
+    await show(section);
   }
-  private async processingDialog() {const {body} = this.toolDialog('Processing history', 'processing-dialog'); await this.processingPanel(body);}
-  private async backupsDialog() {await this.flush(); const {body} = this.toolDialog('Library backups', 'backups-dialog'); await new BackupPane().mount(body, () => this.flush(true));}
-  private async dictionariesDialog() {const {body} = this.toolDialog('Padma dictionaries', 'dictionaries-dialog'); await new DictionaryPane().mount(body);}
-  /** The project's notes, in a dialog; choosing a thread opens its passage's Notes tab. */
-  private async projectNotes(legacy = false) {
-    if (!this.project || !this.edition) return null;
-    const project = this.project.project.project_id, edition = this.edition, {modal, body} = this.toolDialog('Notes', 'notes-dialog');
-    if (legacy) {await this.legacyNotesPanel(body); return modal;}
-    const root = el('section', 'notes-workbench'); body.append(root);
+  private async settingsPanel(section: SettingsSection, panel: HTMLElement): Promise<(() => void) | undefined> {
+    const saveAppearance = () => {void this.appearance.save().catch(report);};
+    if (section === 'appearance') {this.appearance.panel(panel, this.sample()); return saveAppearance;}
+    if (section === 'workspace') {workspacePanel(panel, this.appearance); return saveAppearance;}
+    if (section === 'ai-review') return this.aiReviewPanel(panel);
+    if (section === 'dictionaries') {await new DictionaryPane().mount(panel); return undefined;}
+    if (section === 'backups') {await this.flush(); await new BackupPane().mount(panel, () => this.flush(true)); return undefined;}
+    keyboardHelp(this.commands, panel); return undefined;
+  }
+  /** The project's notes; choosing a thread opens its passage's Review tab. */
+  private projectNotes(legacy = false) {return this.openFullscreen('notes', {legacy});}
+  private async notesPlace(body: HTMLElement, view: NonNullable<Workbench['fullscreen']>, legacy = false) {
+    if (!this.project || !this.edition) return;
+    if (legacy) {await this.legacyNotesPanel(body); return;}
+    const project = this.project.project.project_id, edition = this.edition, root = el('section', 'notes-workbench'); body.replaceChildren(root);
     const pane = new ThreadPane(root, {projectId: project, editionId: edition.translation_edition_id, libraryId: this.appearance.libraryId, segmentId: null,
       prepare: async () => {await this.flush(); if (this.project?.project.project_id !== project || this.edition?.translation_edition_id !== edition.translation_edition_id) throw new Error('Draft retained. Reopen its project and edition to post.');},
-      allNotes: async () => {}, navigate: async note => {modal.close(); await this.showNote(note);}, advanced: area => this.legacyNotesPanel(area)});
-    modal.addEventListener('close', () => pane.dispose()); await pane.mount(); return modal;
+      allNotes: async () => {}, navigate: async note => {await this.closeFullscreen(false); await this.showNote(note);}, advanced: area => this.legacyNotesPanel(area)});
+    view.dispose = () => pane.dispose(); await pane.mount();
+  }
+  private async projectPlace(body: HTMLElement, id: string) {
+    const detail = await api<ProjectDetail>(`/projects/${id}`);
+    if (this.fullscreen?.body !== body) return;
+    const root = el('div'); body.replaceChildren(root);
+    await new ProjectSettings(root, detail, this.projectSettingsHost()).mount();
   }
   /** Opens a note's passage at its Notes tab. */
   private async showNote(note: Note) {
@@ -1623,51 +1694,65 @@ class Workbench {
     const bounds = this.scroll.getBoundingClientRect(), row = [...this.scroll.querySelectorAll<HTMLElement>('.segment-row')].find(node => node.getBoundingClientRect().bottom > bounds.top);
     return row ? {id: Number(row.dataset.segment), top: row.getBoundingClientRect().top - bounds.top, scroll: this.scroll.scrollTop} : null;
   }
-  /** Library and policy subviews take the text area. Esc returns to the same passage, selection and place. */
-  private async openFullscreen(name: 'glossary' | 'guidelines' | 'projects') {
-    if (name !== 'projects' && (!this.project || !this.edition)) return;
-    if (this.fullscreen?.name === name) {this.fullscreen.root.focus({preventScroll: true}); return;}
+  /** Places take the text area, each with one header: what it is, whose it is, and Close. Esc returns to the
+   * same passage, selection and place. A place that belongs to a project needs that project open. */
+  private async openFullscreen(name: View, options: {project?: string; section?: SettingsSection; layout?: LibraryLayout; legacy?: boolean} = {}): Promise<boolean> {
+    if ((name === 'glossary' || name === 'guidelines' || name === 'notes' || name === 'processing') && (!this.project || !this.edition)) return false;
+    const project = name === 'project' ? options.project ?? this.project?.project.project_id : undefined;
+    if (name === 'project' && !project) return false;
+    const already = () => this.fullscreen?.name === name && this.fullscreen.project === project && !options.legacy;
+    if (already()) {
+      if (options.section) await this.settingsShow?.(options.section);
+      if (options.layout) await this.libraryRender?.(options.layout);
+      this.fullscreen!.root.focus({preventScroll: true}); return true;
+    }
     // A view still fading out goes at once; the new view takes over what it was to restore.
     const leaving = this.leaving; if (leaving) {leaving.root.remove(); this.leaving = null;}
-    if (name === 'projects') await this.flush(); else await flushPolicies();
+    if (name === 'project') await this.flush(); else await flushPolicies();
     await this.closeGlossaryTable(false);
-    if (this.fullscreen?.name === name) {this.fullscreen.root.focus({preventScroll: true}); return;}
+    if (already()) {this.fullscreen!.root.focus({preventScroll: true}); return true;}
     const previous = this.fullscreen ?? leaving, anchor = previous ? previous.anchor : this.scrollAnchor(), focus = previous ? previous.focus : document.activeElement as HTMLElement | null, inspector = previous ? previous.inspector : this.inspectorMotion.open;
     if (this.fullscreen) await this.closeFullscreen(false, true); else if (!leaving) this.appearance.retainCaret();
-    const title = name === 'projects' ? 'Projects' : name === 'glossary' ? 'Glossary' : 'Translation guidelines', root = el('section', 'fullscreen-view'), header = el('header', 'pane-header fullscreen-header'), titles = el('div', 'pane-heading'), actions = el('div', 'pane-actions'), body = el('div', 'pane-body fullscreen-body');
+    const title = placeTitles[name], context = name === 'project' ? this.projects.find(p => p.project_id === project)?.title ?? (project === this.project?.project.project_id ? this.project!.project.title : '') : name === 'library' || name === 'settings' ? '' : this.project!.project.title;
+    const root = el('section', 'fullscreen-view'), body = el('div', 'pane-body fullscreen-body'), {header, actions} = placeHeader(title, context, () => this.closeFullscreen());
     root.dataset.view = name; root.setAttribute('role', 'region'); root.setAttribute('aria-label', title); root.tabIndex = -1;
-    titles.append(el('h2', 'pane-title', title), el('p', 'pane-context', name === 'projects' ? 'Library overview' : this.project!.project.title));
-    if (name === 'glossary') {const info = iconButton('info', 'About Glossary', () => {body.querySelector('.glossary-pane')?.dispatchEvent(new Event('glossary:help'));}); info.classList.add('glossary-info'); info.setAttribute('aria-pressed', 'false'); info.setAttribute('aria-expanded', 'false'); actions.append(info);}
-    actions.append(iconButton('close', name === 'projects' ? 'Close projects' : name === 'glossary' ? 'Close glossary' : 'Close guidelines', () => this.closeFullscreen())); header.append(titles, actions); root.append(header, body);
-    this.fullscreen = {name, root, body, inspector, focus, anchor};
+    if (name === 'glossary') {const info = iconButton('info', 'About Glossary', () => {body.querySelector('.glossary-pane')?.dispatchEvent(new Event('glossary:help'));}); info.classList.add('glossary-info'); info.setAttribute('aria-pressed', 'false'); info.setAttribute('aria-expanded', 'false'); actions.prepend(info);}
+    root.append(header, body);
+    const view: NonNullable<Workbench['fullscreen']> = {name, root, body, project, inspector, focus, anchor}; this.fullscreen = view;
     this.top.inert = this.scroll.inert = true; this.top.setAttribute('aria-hidden', 'true'); this.scroll.setAttribute('aria-hidden', 'true');
     if (this.inspectorMotion.open) void this.inspectorMotion.set(false);
     this.main.append(root); this.syncToolbar();
     if (!previous) root.animate({opacity: [0, 1], transform: ['translateY(4px)', 'translateY(0)']}, motion());
-    if (name === 'projects') {
-      this.projectsView = new ProjectsView(body, {open: async id => {
-        if (id === this.project?.project.project_id) await this.closeFullscreen();
-        else {await this.reloadLibrary(); await this.goToText(id);}
-      }, settings: id => this.manage(false, id)});
-      await this.projectsView.mount();
-    } else await this.policyPanel(body, name);
+    if (name === 'library') {view.dispose = () => {this.libraryBrowser?.dispose(); this.libraryBrowser = null; this.projectsView?.dispose(); this.projectsView = null;}; await this.libraryPlace(body, actions, options.layout);}
+    else if (name === 'settings') await this.settingsPlace(body, view, options.section);
+    else if (name === 'notes') await this.notesPlace(body, view, options.legacy);
+    else if (name === 'processing') await this.processingPanel(body);
+    else if (name === 'project') await this.projectPlace(body, project!);
+    else await this.policyPanel(body, name);
     if (this.fullscreen?.root === root && !root.contains(document.activeElement)) root.focus({preventScroll: true});
+    return true;
   }
   private async closeFullscreen(restore = true, switching = false) {
     const view = this.fullscreen; if (!view) return;
     await flushPolicies(); if (this.fullscreen !== view) return;
-    if (view.name === 'projects') {this.projectsView?.dispose(); this.projectsView = null;}
+    view.dispose?.(); view.dispose = undefined;
     this.fullscreen = null; this.glossaryPane = null; view.root.inert = true;
-    if (restore) {this.leaving = view; await view.root.animate({opacity: [1, 0], transform: ['translateY(0)', 'translateY(3px)']}, motion('fast')).finished.catch(() => {});}
+    // The text comes back at once, with its place, caret and focus; the view fades out over it, inert.
+    const fade = restore ? view.root.animate({opacity: [1, 0], transform: ['translateY(0)', 'translateY(3px)']}, motion('fast')).finished.catch(() => {}) : null;
+    if (restore) this.leaving = view;
+    if (!switching) {
+      this.top.inert = this.scroll.inert = false; this.top.removeAttribute('aria-hidden'); this.scroll.removeAttribute('aria-hidden');
+      if (restore) {
+        const anchor = view.anchor, row = anchor ? this.scroll.querySelector<HTMLElement>(`[data-segment="${anchor.id}"]`) : null;
+        if (anchor && row) this.scroll.scrollTop += row.getBoundingClientRect().top - this.scroll.getBoundingClientRect().top - anchor.top; else if (anchor) this.scroll.scrollTop = anchor.scroll;
+        if (!this.appearance.restoreCaret() && view.focus?.isConnected && !view.focus.closest('[inert]')) view.focus.focus({preventScroll: true});
+      } else document.dispatchEvent(new CustomEvent('kanava:retain-selection', {detail: null}));
+    }
+    await fade;
     view.root.remove(); if (this.leaving === view) this.leaving = null; this.syncToolbar();
     // A view opened while this one faded out has taken over.
-    if (switching || this.fullscreen) return;
-    this.top.inert = this.scroll.inert = false; this.top.removeAttribute('aria-hidden'); this.scroll.removeAttribute('aria-hidden');
-    if (!restore) {document.dispatchEvent(new CustomEvent('kanava:retain-selection', {detail: null})); return;}
-    const anchor = view.anchor, row = anchor ? this.scroll.querySelector<HTMLElement>(`[data-segment="${anchor.id}"]`) : null;
-    if (anchor && row) this.scroll.scrollTop += row.getBoundingClientRect().top - this.scroll.getBoundingClientRect().top - anchor.top; else if (anchor) this.scroll.scrollTop = anchor.scroll;
+    if (switching || this.fullscreen || !restore) return;
     if (view.inspector && this.active) {await this.inspectorMotion.set(true); await this.renderPanel(); this.syncPairControls();}
-    if (!this.appearance.restoreCaret() && view.focus?.isConnected && !view.focus.closest('[inert]')) view.focus.focus({preventScroll: true});
   }
   private disposeBoundaries() {
     this.styles?.dispose(); this.styles = null;
@@ -2040,7 +2125,7 @@ class Workbench {
       this.glossaryPane=new GlossaryPane(root,this.project.project.project_id,this.edition,this.appearance.libraryId,{
         table:(id,entry)=>this.openGlossaryTable(id,entry),
         legacy:node=>this.mountPolicy(node,'glossary'),
-        dictionaries:()=>this.dictionariesDialog(),
+        dictionaries:()=>this.openSettings('dictionaries').then(()=>{}),
       });
       await this.glossaryPane.mount();return;
     }

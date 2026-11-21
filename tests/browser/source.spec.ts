@@ -1,4 +1,4 @@
-import {chooseProject, goToPassage, menuCommand} from './navigation_helpers';
+import {chooseProject, goToPassage, menuCommand, openSettings} from './navigation_helpers';
 import {selectView} from './view_helpers';
 import {test, expect, type Page} from '@playwright/test';
 import {writeFile} from 'node:fs/promises';
@@ -74,10 +74,10 @@ test('advancing a derived source retains earlier translations and permits switch
 });
 
 test('source editing uses editor typography and preserves a Tibetan selection through live controls',async({page})=>{
-  await fixture(page);await menuCommand(page, 'Appearance');await page.getByLabel('Edit appearance for',{exact:true}).selectOption('editor');const size=page.locator('[data-parameter="bo-size"] input[type="number"]');await size.fill('30');await size.press('Tab');await expect(page.locator('[data-segment="1"] .source-text')).toHaveCSS('font-size','30px');
-  // Appearance is a dialog: close it to switch views, then reopen it.
-  const close=()=>page.getByRole('dialog',{name:'Appearance'}).getByRole('button',{name:'Close',exact:true}).click();
-  await close();await page.getByRole('button',{name:'Read',exact:true}).click();await expect(page.locator('.text-scroll.continuous-reader[data-mounted="true"]')).toBeVisible();await menuCommand(page, 'Appearance');await page.getByLabel('Edit appearance for',{exact:true}).selectOption('reader');await size.fill('34');await size.press('Tab');await expect(page.locator('[data-segment="1"] .source-text')).toHaveCSS('font-size','34px');await close();const source=await edit(page);await expect(source).toHaveCSS('font-size','30px');
+  await fixture(page);await openSettings(page, 'Appearance');await page.getByLabel('Edit appearance for',{exact:true}).selectOption('editor');const size=page.locator('[data-parameter="bo-size"] input[type="number"]');await size.fill('30');await size.press('Tab');await expect(page.locator('[data-segment="1"] .source-text')).toHaveCSS('font-size','30px');
+  // Appearance is in Settings, over the text: close it to switch views, then reopen it.
+  const close=()=>page.getByRole('region', {name: 'Settings', exact: true}).getByRole('button',{name:'Close settings',exact:true}).click();
+  await close();await page.getByRole('button',{name:'Read',exact:true}).click();await expect(page.locator('.text-scroll.continuous-reader[data-mounted="true"]')).toBeVisible();await openSettings(page, 'Appearance');await page.getByLabel('Edit appearance for',{exact:true}).selectOption('reader');await size.fill('34');await size.press('Tab');await expect(page.locator('[data-segment="1"] .source-text')).toHaveCSS('font-size','34px');await close();const source=await edit(page);await expect(source).toHaveCSS('font-size','30px');
   await source.evaluate(node=>{node.focus();const range=document.createRange();range.setStart(node.firstChild!,0);range.setEnd(node.firstChild!,4);getSelection()!.removeAllRanges();getSelection()!.addRange(range);});
-  await menuCommand(page, 'Appearance');await page.getByLabel('Edit appearance for',{exact:true}).selectOption('editor');await size.fill('32');await size.press('Tab');await expect(source).toHaveCSS('font-size','32px');await close();await expect.poll(()=>page.evaluate(()=>getSelection()!.toString())).toBe('བོད་');await expect(source).toBeFocused();
+  await openSettings(page, 'Appearance');await page.getByLabel('Edit appearance for',{exact:true}).selectOption('editor');await size.fill('32');await size.press('Tab');await close();await expect(source).toHaveCSS('font-size','32px');await expect.poll(()=>page.evaluate(()=>getSelection()!.toString())).toBe('བོད་');await expect(source).toBeFocused();
 });

@@ -1,4 +1,4 @@
-import {legacyNotes, menuCommand} from './navigation_helpers';
+import {legacyNotes, menuCommand, openSettings} from './navigation_helpers';
 import {legacyGlossary} from './navigation_helpers';
 import {chooseProject} from './navigation_helpers';
 import {test, expect, type Page} from '@playwright/test';
@@ -37,8 +37,8 @@ test('editorial notes support lifecycle, replies, bounded history and project an
 
 test('edition copies and archive restoration preserve independent drafts and human readiness', async ({page}) => {
   const p = await open(page);
-  await menuCommand(page, 'Projects and editions');
-  await page.getByRole('button', {name: 'Duplicate edition', exact: true}).first().click();
+  await menuCommand(page, 'Project settings');
+  await page.getByRole('button', {name: 'Duplicate edition…', exact: true}).first().click();
   const duplicate = page.getByRole('dialog', {name: 'Duplicate translation edition'});
   await duplicate.getByLabel('New edition name', {exact: true}).fill('Independent editorial copy');
   await duplicate.getByRole('button', {name: 'Create independent edition', exact: true}).click();
@@ -47,13 +47,13 @@ test('edition copies and archive restoration preserve independent drafts and hum
   const copy = detail.editions.find((e: {name: string}) => e.name === 'Independent editorial copy');
   const state = await (await page.request.get(`/api/editions/${copy.translation_edition_id}/segments/1`)).json();
   expect(state.head).toBeNull(); expect(state.ready).toBeFalsy(); expect(state.draft.text).toBe('Tibetan text.');
-  await menuCommand(page, 'Projects and editions');
-  const section = page.getByRole('dialog', {name: 'Projects and editions'}).locator('section').filter({has: page.getByRole('heading', {name: 'Independent editorial copy', exact: true})});
+  await menuCommand(page, 'Project settings');
+  const section = page.getByRole('region', {name: 'Project settings', exact: true}).locator('article').filter({has: page.getByRole('heading', {name: 'Independent editorial copy', exact: true})});
   await section.getByRole('button', {name: 'Archive edition', exact: true}).click();
   await page.getByRole('dialog', {name: 'Archive this edition?', exact: true}).getByRole('button', {name: 'Archive edition', exact: true}).click();
   // The bar is rebuilt once the archive is saved; its edition menu no longer offers the copy.
   await expect(page.getByLabel('Translation edition', {exact: true}).locator('option', {hasText: 'Independent editorial copy'})).toHaveCount(0);
-  await menuCommand(page, 'Projects and editions');
+  await menuCommand(page, 'Project settings');
   await page.getByRole('button', {name: 'Restore edition', exact: true}).click();
   await page.getByRole('dialog', {name: 'Restore this edition?', exact: true}).getByRole('button', {name: 'Restore edition', exact: true}).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -82,7 +82,7 @@ test('project search opens the exact repeated Unicode occurrence and project-lev
   await search.getByRole('button', {name: 'Search entire project', exact: true}).click();
   await search.getByRole('button', {name: 'annotations match at 14', exact: true}).click();
   // A project-level note opens in the Notes dialog.
-  await expect(page.getByRole('dialog', {name: 'Notes', exact: true}).locator('mark')).toHaveText('unique marker');
+  await expect(page.getByRole('region', {name: 'Notes', exact: true}).locator('mark')).toHaveText('unique marker');
 });
 
 test('the inspector width and edition choice recover in a fresh browser', async ({page, browser}) => {
@@ -90,7 +90,7 @@ test('the inspector width and edition choice recover in a fresh browser', async 
   await page.getByLabel('Translation edition', {exact: true}).selectOption(p.editions[0].translation_edition_id);
   // The Workspace dialog sets the one inspector width, the inspector-width appearance parameter.
   const width = async (value: string) => {
-    await menuCommand(page, 'Workspace'); const modal = page.getByRole('dialog', {name: 'Workspace layout'});
+    await openSettings(page, 'Workspace'); const modal = page.getByRole('region', {name: 'Settings', exact: true});
     await modal.getByLabel('Inspector width', {exact: true}).evaluate((node, value) => {const range = node as HTMLInputElement; range.value = value; range.dispatchEvent(new Event('input', {bubbles: true}));}, value);
     const saved = page.waitForResponse(r => r.url().endsWith('/api/appearance/preferences') && r.request().method() === 'PUT');
     // The width saves as it changes, like every Appearance setting.

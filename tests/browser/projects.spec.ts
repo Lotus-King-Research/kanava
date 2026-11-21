@@ -13,6 +13,11 @@ async function projectRow(view: Locator, id: string) {
   for (let page = 0; page < pages && !await row.isVisible(); page++) await view.getByRole('button', {name: 'Next projects', exact: true}).click();
   await expect(row).toBeVisible(); return row;
 }
+/** The Library place, in its table layout. */
+async function projectsTable(page: Page) {
+  await menuCommand(page, 'Library'); const view = page.getByRole('region', {name: 'Library', exact: true}); await expect(view).toBeVisible();
+  await view.getByRole('group', {name: 'Library layout', exact: true}).getByRole('button', {name: 'Table', exact: true}).click(); return view;
+}
 async function open(page: Page) {
   const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
   await page.goto('/'); await chooseProject(page, new RegExp(p.project.title)); return p;
@@ -32,9 +37,7 @@ test('Projects is separate from settings and returns to the exact working draft'
     operation_id: crypto.randomUUID(), note_id: crypto.randomUUID(), edition_id: p.editions[0].translation_edition_id,
     body: 'A reply.', assigned_to: 'reviewer', parent_id: note.annotation_id,
   }}); expect(reply.ok()).toBeTruthy();
-  await menuCommand(page, 'Projects');
-  const view = page.getByRole('region', {name: 'Projects', exact: true}); await expect(view).toBeVisible();
-  await expect(page.getByRole('dialog', {name: 'Projects and editions', exact: true})).toHaveCount(0);
+  const view = await projectsTable(page); await expect(view).toBeVisible();
   const row = await projectRow(view, p.project.project_id);
   await expect(row.locator('td').nth(0)).toHaveText('8 / 8');
   await expect(row.locator('td').nth(1)).toHaveText('8');
@@ -45,34 +48,36 @@ test('Projects is separate from settings and returns to the exact working draft'
   await expect(detail.getByRole('heading', {name: 'Project settings', exact: true})).toBeVisible();
   await expect(detail).toContainText('No usage recorded');
   await page.screenshot({path: 'test-results/projects-wide.png'});
-  await detail.getByRole('button', {name: 'Project and edition settings', exact: true}).click();
-  await expect(page.getByRole('dialog', {name: 'Projects and editions', exact: true})).toBeVisible();
-  await page.keyboard.press('Escape'); await expect(view).toBeVisible();
-  await view.getByRole('button', {name: 'Close projects', exact: true}).click();
-  await expect(view).toHaveCount(0); await expect(target).toHaveText('A preserved working draft.');
+  await detail.getByRole('button', {name: 'Project settings', exact: true}).click();
+  const settings = page.getByRole('region', {name: 'Project settings', exact: true});
+  await expect(settings).toBeVisible(); await expect(view).toHaveCount(0);
+  await settings.getByRole('button', {name: 'Close project settings', exact: true}).click();
+  await expect(settings).toHaveCount(0); await expect(target).toHaveText('A preserved working draft.');
   await expect.poll(() => page.evaluate(() => getSelection()?.toString())).toBe('preserved');
-  await menuCommand(page, 'Projects and editions');
-  await expect(page.getByRole('dialog', {name: 'Projects and editions', exact: true})).toBeVisible();
+  await menuCommand(page, 'Project settings');
+  await expect(settings).toBeVisible();
 });
 
-test('the Library button opens Projects from home and from an open text', async ({page}) => {
+test('the Library shows its table at home and over an open project, and keeps the layout', async ({page}) => {
   await page.goto('/');
-  await page.locator('.library-browser').getByRole('button', {name: 'Projects', exact: true}).evaluate(node => {node.click(); node.click();});
-  const view = page.getByRole('region', {name: 'Projects', exact: true}); await expect(view).toBeVisible();
+  const home = page.locator('.library-home'), layout = (root: Locator) => root.getByRole('group', {name: 'Library layout', exact: true});
+  await layout(home).getByRole('button', {name: 'Table', exact: true}).evaluate(node => {(node as HTMLButtonElement).click(); (node as HTMLButtonElement).click();});
+  await expect(home.getByRole('table', {name: 'Projects', exact: true})).toBeVisible();
+  await expect(layout(home).getByRole('button', {name: 'Table', exact: true})).toHaveAttribute('aria-pressed', 'true');
+  await layout(home).getByRole('button', {name: 'List', exact: true}).click(); await expect(home.getByRole('searchbox', {name: 'Search projects', exact: true})).toBeVisible();
+  const p = await open(page); await page.locator('.bar-title').click();
+  const view = page.getByRole('region', {name: 'Library', exact: true}); await expect(view).toBeVisible();
+  await layout(view).getByRole('button', {name: 'Table', exact: true}).click();
   await expect(view.getByRole('table', {name: 'Projects', exact: true})).toBeVisible();
   await page.keyboard.press('Escape'); await expect(view).toHaveCount(0);
-  const p = await open(page); await page.locator('.bar-title').click();
-  const library = page.getByRole('dialog', {name: 'Library', exact: true});
-  await library.getByRole('button', {name: 'Projects', exact: true}).click();
-  await expect(library).toHaveCount(0); await expect(view).toBeVisible();
+  await page.locator('.bar-title').click(); await expect(view.getByRole('table', {name: 'Projects', exact: true})).toBeVisible();
   await (await projectRow(view, p.project.project_id)).getByRole('button').click();
   await view.locator('#project-detail-' + p.project.project_id).getByRole('button', {name: 'Open project', exact: true}).click();
   await expect(view).toHaveCount(0); await expect(page.locator('#app')).toHaveAttribute('data-project', p.project.project_id);
 });
 
 test('refresh retains expanded rows, exposes failures, and narrow tables stay inside the work area', async ({page}) => {
-  const p = await open(page); await menuCommand(page, 'Projects');
-  const view = page.getByRole('region', {name: 'Projects', exact: true});
+  const p = await open(page); const view = await projectsTable(page);
   const toggle = (await projectRow(view, p.project.project_id)).getByRole('button'); await toggle.click();
   const details = view.locator('#project-detail-' + p.project.project_id);
   await expect(details.getByRole('heading', {name: 'Project settings', exact: true})).toBeVisible();
@@ -106,7 +111,7 @@ test('refresh retains expanded rows, exposes failures, and narrow tables stay in
   const size = await page.evaluate(() => ({width: innerWidth, page: document.documentElement.scrollWidth}));
   expect(size.page).toBeLessThanOrEqual(size.width);
   await page.screenshot({path: 'test-results/projects-narrow.png'});
-  await view.getByRole('button', {name: 'Close projects', exact: true}).click(); await expect(view).toHaveCount(0);
+  await view.getByRole('button', {name: 'Close library', exact: true}).click(); await expect(view).toHaveCount(0);
 });
 
 test('a pending expanded row finishes loading while paged out', async ({page}) => {
@@ -116,8 +121,7 @@ test('a pending expanded row finishes loading while paged out', async ({page}) =
       title: 'Pagination fixture ' + crypto.randomUUID(), text: 'བོད།', auto_process: false,
     }}); expect(created.ok()).toBeTruthy();
   }
-  await menuCommand(page, 'Projects');
-  const view = page.getByRole('region', {name: 'Projects', exact: true});
+  const view = await projectsTable(page);
   await expect(view.getByRole('button', {name: 'Next projects', exact: true})).toBeVisible();
   const row = view.locator('tr[data-project]:visible').first(), id = await row.getAttribute('data-project');
   let entered!: () => void, release!: () => void, fulfilled!: () => void;
@@ -135,8 +139,7 @@ test('a pending expanded row finishes loading while paged out', async ({page}) =
 });
 
 test('background refresh preserves a focused details retry until focus moves away', async ({page}) => {
-  const p = await open(page); await page.clock.install(); await menuCommand(page, 'Projects');
-  const view = page.getByRole('region', {name: 'Projects', exact: true});
+  const p = await open(page); await page.clock.install(); const view = await projectsTable(page);
   const row = await projectRow(view, p.project.project_id);
   let reads = 0;
   await page.route('**/api/projects/' + p.project.project_id, route => {
@@ -157,8 +160,7 @@ test('background refresh preserves a focused details retry until focus moves awa
 
 test('background refresh preserves a selection spanning two project details', async ({page}) => {
   const another = await page.request.post('/__test/alignment/project', {headers}); expect(another.ok()).toBeTruthy();
-  await open(page); await page.clock.install(); await menuCommand(page, 'Projects');
-  const view = page.getByRole('region', {name: 'Projects', exact: true}); await loaded(view);
+  await open(page); await page.clock.install(); const view = await projectsTable(page); await loaded(view);
   const rows = view.locator('tr[data-project]:visible'), ids: string[] = [];
   for (let index = 0; index < 2; index++) ids.push((await rows.nth(index).getAttribute('data-project'))!);
   async function describe(id: string, description: string) {
@@ -194,8 +196,7 @@ test('background refresh preserves a selection spanning two project details', as
 test('refresh replaces the empty state when projects become available', async ({page}) => {
   await open(page);
   await page.route('**/api/projects', route => route.fulfill({json: []}));
-  await menuCommand(page, 'Projects');
-  const view = page.getByRole('region', {name: 'Projects', exact: true});
+  const view = await projectsTable(page);
   await expect(view).toContainText('No projects yet.');
   await page.unroute('**/api/projects');
   await view.getByRole('button', {name: 'Refresh', exact: true}).click();

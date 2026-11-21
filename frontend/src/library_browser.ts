@@ -12,8 +12,6 @@ export interface LibraryHost {
   focusOpened?():void;
   /** Starts a new translation. */
   create():unknown;
-  /** Opens the library's project overview in the work area. */
-  projects():Promise<void>;
   /** Texts opened most recently first, for the Continue card. */
   recent():string[];
 }
@@ -28,9 +26,9 @@ export class LibraryBrowser {
   private count=el('p','library-count muted');private footer=el('div','library-paging');private ticket=0;private timer=0;private selecting=false;
   constructor(private root:HTMLElement,private current:string|null,private host:LibraryHost) {}
   async mount() {
-    this.search.type='search';this.search.setAttribute('aria-label','Search texts');this.search.autocomplete='off';
-    this.list.setAttribute('aria-label','Texts');this.count.setAttribute('role','status');this.continued.setAttribute('aria-label','Continue');this.continued.hidden=true;
-    const find=el('div','library-find');find.append(this.search,button('Import completed work',()=>{completedImport(this.host);},'library-new'),button('Projects',()=>this.host.projects(),'library-new'),button('New translation',()=>{void this.host.create();},'library-new'));
+    this.search.type='search';this.search.setAttribute('aria-label','Search projects');this.search.autocomplete='off';
+    this.list.setAttribute('aria-label','Projects');this.count.setAttribute('role','status');this.continued.setAttribute('aria-label','Continue');this.continued.hidden=true;
+    const find=el('div','library-find');find.append(this.search,button('Import completed work',()=>{completedImport(this.host);},'library-new'),button('New translation',()=>{void this.host.create();},'library-new'));
     this.root.classList.add('library-browser');this.root.replaceChildren(this.continued,find,this.count,this.list,this.footer);
     this.search.oninput=()=>{clearTimeout(this.timer);this.ticket++;this.list.inert=true;this.footer.replaceChildren();this.footer.inert=true;this.root.setAttribute('aria-busy','true');this.timer=window.setTimeout(()=>void this.load().catch(report),180);};
     this.search.onkeydown=event=>{if(event.isComposing)return;if(event.key==='ArrowDown'){event.preventDefault();this.list.querySelector<HTMLButtonElement>('button')?.focus();}else if(event.key==='Enter'){event.preventDefault();clearTimeout(this.timer);const query=this.search.value;void this.load().then(()=>{if(this.search.value===query&&!this.list.inert&&this.root.isConnected)this.list.querySelector<HTMLButtonElement>('button')?.click();}).catch(report);}};
@@ -50,7 +48,7 @@ export class LibraryBrowser {
       const result=await api<Page>('/library?'+new URLSearchParams({query,offset:String(offset),limit:'40'}));
       if(ticket!==this.ticket||!this.root.isConnected)return;
       if(!offset)this.list.replaceChildren();this.footer.replaceChildren();
-      this.count.textContent=`${result.total} ${result.total===1?'text':'texts'}${query?' found':''}`;
+      this.count.textContent=`${result.total} ${result.total===1?'project':'projects'}${query?' found':''}`;
       const entries=new Map<string,HTMLElement>();
       for(const project of result.entries) {
         const choice=button('',()=>this.choose(choice,project.project_id),'project-link library-text'+(project.project_id===this.current?' selected':''));
@@ -61,8 +59,8 @@ export class LibraryBrowser {
         const state=el('span','library-state');state.id=`library-state-${project.project_id}`;choice.setAttribute('aria-describedby',state.id);
         choice.append(names,state);this.list.append(choice);entries.set(project.project_id,choice);
       }
-      if(!result.total)this.list.append(el('p','library-empty muted',query?'No texts match this search. Try a title, author, or a phrase from the source or translation.':'Library empty. Select New translation to add a Tibetan text.'));
-      if(result.next_offset!==null)this.footer.append(button('More texts',()=>this.load(result.next_offset!),'quiet'));
+      if(!result.total)this.list.append(el('p','library-empty muted',query?'No projects match this search. Try a title, author, or a phrase from the source or translation.':'No projects yet. Select New translation to add a Tibetan text.'));
+      if(result.next_offset!==null)this.footer.append(button('More projects',()=>this.load(result.next_offset!),'quiet'));
       void this.summarise(entries,ticket,!offset&&!query).catch(()=>{});
     } catch(error) {
       if(ticket!==this.ticket||!this.root.isConnected)return;
