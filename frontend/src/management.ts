@@ -40,7 +40,8 @@ export class ProjectSettings {
   private sections = new Map<ProjectSection, HTMLElement>();
   /** Pipeline switches write one after another, so each response carries the newest project version (#146). */
   private stages: Promise<unknown> = Promise.resolve();
-  /** The pipeline write in flight: the project's other settings wait for it, so they send the version it returns. */
+  /** The pipeline write in flight, until its answer is applied: the project's other settings wait for it, so they send
+   * the version and the Auto-fix switch it returns (#152). */
   private stageWrite: Promise<unknown> | null = null;
   constructor(private root: HTMLElement, private detail: ProjectDetail, private host: Host) {}
   async mount() {
@@ -58,7 +59,8 @@ export class ProjectSettings {
     const pipeline = pipelineControls(state, (stage, enabled) => this.setStage(stage, enabled, () => saving?.flush()), {rounds: project.auto_fix?.rounds, disabled: project.archived});
     saving = this.save(autosave([title, author, description, ...processing.fields, pipeline.rounds], async () => {
       await this.stageWrite?.catch(() => {});
-      const saved = await api<Project>(`/projects/${project.project_id}/management`, 'PATCH', {operation_id: operation(), expected_version: project.entity_version, title: title.value, author: author.value, description: description.value, archived: project.archived, processing: processing.value(), auto_fix: {enabled: state.auto_fix, rounds: Number(pipeline.rounds.value)}});
+      // Auto-fix on or off is the saved pipeline's, which a switch's write has applied by now; the switch follows it.
+      const saved = await api<Project>(`/projects/${project.project_id}/management`, 'PATCH', {operation_id: operation(), expected_version: project.entity_version, title: title.value, author: author.value, description: description.value, archived: project.archived, processing: processing.value(), auto_fix: {enabled: detail.pipeline.auto_fix, rounds: Number(pipeline.rounds.value)}});
       Object.assign(project, {title: saved.title, author: saved.author, description: saved.description, processing: saved.processing, auto_fix: saved.auto_fix, entity_version: saved.entity_version});
       await this.host.renamed(project.project_id);
     }, {valid: () => !!title.value.trim(), invalid: 'a project needs a title.', within: root}));
@@ -96,14 +98,14 @@ export class ProjectSettings {
     const detail = this.detail, project = detail.project;
     // The project's other settings save first, so both writes see the same version.
     await settle();
-    const request = api<Pick<ProjectDetail, 'project' | 'pipeline'>>(`/projects/${project.project_id}/pipeline`, 'PATCH', {operation_id: operation(), stage, enabled});
-    this.stageWrite = request;
-    try {
-      const saved = await request;
+    const write = (async () => {
+      const saved = await api<Pick<ProjectDetail, 'project' | 'pipeline'>>(`/projects/${project.project_id}/pipeline`, 'PATCH', {operation_id: operation(), stage, enabled});
       detail.pipeline = saved.pipeline; Object.assign(project, {auto_fix: saved.project.auto_fix, entity_version: saved.project.entity_version});
       this.host.pipeline(project.project_id, saved);
-      return saved.pipeline[stage];
-    } finally { if (this.stageWrite === request) this.stageWrite = null; }
+      return saved;
+    })();
+    this.stageWrite = write;
+    try { return (await write).pipeline[stage]; } finally { if (this.stageWrite === write) this.stageWrite = null; }
   }
 
   private async sources(container: HTMLElement) {

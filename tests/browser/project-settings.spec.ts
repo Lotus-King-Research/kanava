@@ -72,3 +72,23 @@ test('pipeline switches pressed quickly save in order, and the project then save
   expect(detail.pipeline.final_edit).toBe(true); expect(detail.pipeline.auto_fix).toBe(true); expect(detail.project.title).toBe(`${p.project.title} renamed`);
   expect(conflicts).toEqual([]);
 });
+
+/** A setting that saves while Auto-fix's switch is still being written sends the switch's new value, so the project's
+ * save never turns Auto-fix back (#152). */
+test('a setting saved while Auto-fix is being switched keeps Auto-fix as switched', async ({page}) => {
+  const p = await (await page.request.post('/__test/source/project', {headers: {'X-Kanava-Client': 'settings-tests'}})).json();
+  // Auto-fix's answer is held back long enough for the title's autosave to start meanwhile.
+  await page.route('**/api/projects/*/pipeline', async route => {const response = await route.fetch(); await new Promise(resolve => setTimeout(resolve, 1500)); await route.fulfill({response});});
+  await page.goto('/'); await chooseProject(page, new RegExp(p.project.title));
+  await menuCommand(page, 'Project settings');
+  const settings = page.getByRole('region', {name: 'Project settings', exact: true});
+  const fix = settings.getByRole('region', {name: 'Processing', exact: true}).getByRole('switch', {name: 'Auto-fix', exact: true});
+  await expect(fix).toHaveAttribute('aria-checked', 'false');
+  const saved = page.waitForResponse(response => response.url().endsWith('/management') && response.request().method() === 'PATCH');
+  await fix.click(); await settings.getByLabel('Title', {exact: true}).first().fill(`${p.project.title} while switching`);
+  const request = (await saved).request();
+  expect(request.postDataJSON().auto_fix.enabled).toBe(true);
+  await expect(fix).toHaveAttribute('aria-checked', 'true');
+  const detail = await (await page.request.get(`/api/projects/${p.project.project_id}`)).json();
+  expect(detail.pipeline.auto_fix).toBe(true); expect(detail.project.auto_fix.enabled).toBe(true); expect(detail.project.title).toBe(`${p.project.title} while switching`);
+});
