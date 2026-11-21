@@ -184,6 +184,37 @@
   },
   "additionalProperties": false,
   "properties": {
+    "project_id": {
+      "anyOf": [
+        {
+          "maxLength": 160,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Project Id"
+    },
+    "agent_role": {
+      "anyOf": [
+        {
+          "enum": [
+            "translator",
+            "reviewer",
+            "editor"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Agent Role"
+    },
     "segment": {
       "anyOf": [
         {
@@ -258,6 +289,15 @@
       },
       "maxItems": 5,
       "title": "Tests",
+      "type": "array"
+    },
+    "complementary_tests": {
+      "description": "Alternative evidence searches that can add up to two distinct hits to the shared result budget.",
+      "items": {
+        "$ref": "#/$defs/ConcordanceTest"
+      },
+      "maxItems": 3,
+      "title": "Complementary Tests",
       "type": "array"
     },
     "limit": {

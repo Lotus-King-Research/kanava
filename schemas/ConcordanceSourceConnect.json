@@ -1,0 +1,30 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "url": {
+      "maxLength": 512,
+      "minLength": 1,
+      "title": "Url",
+      "type": "string"
+    },
+    "project_id": {
+      "anyOf": [
+        {
+          "maxLength": 160,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Project Id"
+    }
+  },
+  "required": [
+    "url"
+  ],
+  "title": "ConcordanceSourceConnect",
+  "type": "object"
+}

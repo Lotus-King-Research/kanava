@@ -192,7 +192,7 @@ def test_connected_github_corpora_search_by_project_and_retain_source_pins(revie
     def sync_index(directory, repository, **kwargs):
         calls.append((directory, repository))
         corpus = tmp_path / repository.rsplit("/", 1)[-1]
-        corpus.mkdir()
+        corpus.mkdir(exist_ok=True)
         word = {"example/one": "དམར", "example/two": "སེར"}[repository]
         markdown(corpus / "same.md", f"གང་ལ་སྣང་བ་{word}།")
         manifest = build_index(corpus, directory, repository=repository, source_revision="b" * 40)
@@ -235,6 +235,11 @@ def test_connected_github_corpora_search_by_project_and_retain_source_pins(revie
     with pytest.raises(KanavaError) as error:
         app.state.services.concordance.retain(pins)
     assert error.value.code == "CONCORDANCE_STALE"
+    directory, _ = next(item for item in calls if item[1] == "example/one")
+    (directory / INDEX_NAME).unlink()
+    restored = create_app(library, enable_workers=False).state.services.concordance.sources
+    assert restored.run_next() and not restored.run_next()
+    assert [name for _, name in calls].count("example/one") == 2
 
 
 def test_concordance_pin_survives_index_rebuild_and_can_be_cited(review_work, tmp_path):

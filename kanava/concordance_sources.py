@@ -33,7 +33,7 @@ def github_repository(url):
                 or (parts.scheme == "ssh" and parts.netloc.lower() == "git@github.com")):
             fail("CONCORDANCE_INPUT", "Use the root URL of a GitHub repository.")
         slug = parts.path.strip("/")
-    slug = slug.removesuffix(".git").lower()
+    slug = slug.lower().removesuffix(".git")
     if not REPOSITORY.fullmatch(slug) or any(part in {".", ".."} for part in slug.split("/")):
         fail("CONCORDANCE_INPUT", "Use the root URL of a GitHub repository.")
     return slug
@@ -131,7 +131,8 @@ class ConcordanceSources:
         with self.repo.connection() as db:
             rows = self.repo.entities(db, KIND)
         checked_at = time()
-        due = [row for row in rows if row["state"] == "syncing" or row["next_check_at"] <= checked_at]
+        due = [row for row in rows if row["state"] == "syncing" or row["next_check_at"] <= checked_at or (
+            row["state"] == "ready" and not (self.root / row["source_id"] / INDEX_NAME).is_file())]
         if not due:
             return False
         source = min(due, key=lambda row: (row["next_check_at"], row["source_id"]))
