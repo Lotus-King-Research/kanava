@@ -137,3 +137,56 @@ def test_adjacent_atoms_shortlist_observed_sequences_before_candidate_cap(tmp_pa
                "sequence": [{"form": "བསོད་ནམས"}, {"form": "དང"}, {"form": "ལས"}]}]}).json()["tests"][0]
     assert result["windows_examined"] == 1 and not result["truncated"]
     assert result["hits"][0]["locator"]["path"] == "b.md"
+
+
+def test_hosted_github_sync_initializes_the_selected_library_and_recovers(tmp_path, monkeypatch, capsys):
+    import subprocess
+
+    from kanava import concordance_repository, server_cli
+    from kanava.accounts import Accounts
+
+    origin = tmp_path / 'tracked-corpus'
+    origin.mkdir()
+
+    def git(*args):
+        return subprocess.check_output(['git', '-C', str(origin), *args], text=True).strip()
+
+    def commit():
+        git('add', '--', 'source.md')
+        git('-c', 'user.name=Corpus test', '-c', 'user.email=corpus@example.test', 'commit', '-qm', 'Corpus revision')
+        return git('rev-parse', 'HEAD')
+
+    git('init', '-q')
+    markdown(origin / 'source.md', GRAMMAR)
+    first = commit()
+    repository = 'example/corpus'
+    assert concordance_repository._connection(repository, None, None)[0] == 'https://github.com/example/corpus.git'
+    monkeypatch.setattr(concordance_repository, '_connection', lambda *_: (origin.as_uri(), {'GIT_ALLOW_PROTOCOL': 'file'}))
+    root = tmp_path / 'server'
+    owner = Accounts(root).create('translator', 'test-only-long-password')
+    directory = root / 'accounts' / owner / 'library'
+    app = create_app(directory, enable_workers=False)
+    client = TestClient(app, base_url='http://127.0.0.1')
+    args = ['--root', str(root), 'concordance-sync', 'translator', '--library', 'library', '--github', repository]
+    assert server_cli.main([*args[:-3], 'another-library', '--github', repository]) == 1
+    assert json.loads(capsys.readouterr().out)['code'] == 'LIBRARY_MISSING'
+
+    assert server_cli.main(args) == 0
+    manifest = json.loads(capsys.readouterr().out)
+    assert manifest['source_revision'] == first and manifest['rebuilt'] and manifest['index_seconds'] > 0
+    assert (directory / 'concordance-sources' / repository / first / 'source.md').read_bytes() == (origin / 'source.md').read_bytes()
+    assert client.get('/api/concordance').json()['source_revision'] == first
+
+    assert server_cli.main(args) == 0
+    assert not json.loads(capsys.readouterr().out)['rebuilt']
+    (origin / 'source.md').write_text('---\nid: broken\nbody_sha256: invalid\n---\n\n' + GRAMMAR)
+    commit()
+    assert server_cli.main(args) == 1
+    assert json.loads(capsys.readouterr().out)['code'] == 'CONCORDANCE_INPUT'
+    assert client.get('/api/concordance').json()['source_revision'] == first
+
+    markdown(origin / 'source.md', CARRIER)
+    repaired = commit()
+    assert server_cli.main(args) == 0
+    assert json.loads(capsys.readouterr().out)['source_revision'] == repaired
+    assert client.get('/api/concordance').json()['source_revision'] == repaired

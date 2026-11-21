@@ -1,0 +1,117 @@
+"""Provision a library's concordance from a GitHub source repository."""
+from __future__ import annotations
+
+from contextlib import closing
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import sqlite3
+import subprocess
+from tempfile import TemporaryDirectory
+from time import monotonic
+
+from .backups import fsync_directory
+from .concordance_index import GIT_COMMIT, INDEX_NAME, INDEX_VERSION, REPOSITORY, build_index, tokenizer_manifest
+from .errors import fail
+
+SOURCE_DIRECTORY = 'concordance-sources'
+
+
+def add_github_options(parser, sources=None):
+    target = parser if sources is None else sources
+    target.add_argument('--github', metavar='OWNER/REPO', required=sources is None,
+                        help='GitHub repository containing the corpus Markdown.')
+    parser.add_argument('--ref', default='HEAD', help='GitHub source ref (default: repository HEAD).')
+    parser.add_argument('--ssh-key', type=Path, help='Private read-only deploy key for a private repository.')
+    parser.add_argument('--known-hosts', type=Path, help='Trusted GitHub SSH host keys, used with --ssh-key.')
+
+
+def _git(directory, env, *args):
+    try:
+        result = subprocess.run(['git', '-C', str(directory), '-c', 'core.hooksPath=/dev/null',
+                                 '-c', 'submodule.recurse=false', *args], env=env, capture_output=True,
+                                check=True, timeout=300)
+    except (OSError, subprocess.SubprocessError):
+        fail('CONCORDANCE_FETCH', 'Could not fetch the configured GitHub corpus. Check the ref and repository access.')
+    return result.stdout.decode('ascii', errors='replace').strip()
+
+
+def _connection(repository, ssh_key, known_hosts):
+    env = {key: value for key, value in os.environ.items() if not key.startswith('GIT_')}
+    env.update(GIT_TERMINAL_PROMPT='0', GIT_ASKPASS='/usr/bin/false', GIT_LFS_SKIP_SMUDGE='1')
+    if not ssh_key and not known_hosts:
+        env['GIT_ALLOW_PROTOCOL'] = 'https'
+        return f'https://github.com/{repository}.git', env
+    if not (ssh_key and known_hosts and ssh_key.is_file() and known_hosts.is_file()):
+        fail('CONCORDANCE_INPUT', 'Supply both the private deploy key and the trusted GitHub host-key file.')
+    env.update(GIT_ALLOW_PROTOCOL='ssh', GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull,
+               GIT_SSH_COMMAND=shlex.join(['ssh', '-F', os.devnull, '-i', str(ssh_key.resolve()),
+                   '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
+                   '-o', f'UserKnownHostsFile={known_hosts.resolve()}']))
+    return f'git@github.com:{repository}.git', env
+
+
+def _published_index(library, repository, revision):
+    path = library / INDEX_NAME
+    if path.is_file():
+        try:
+            with closing(sqlite3.connect(path.as_uri() + '?mode=ro&immutable=1', uri=True)) as db:
+                row = db.execute('SELECT data FROM manifest').fetchone()
+                value = json.loads(row[0]) if row is not None else None
+                if isinstance(value, dict) and value.get('repository') == repository and (
+                    value.get('source_revision') == revision and value.get('index_version') == INDEX_VERSION
+                    and value.get('tokenizer') == tokenizer_manifest()
+                ):
+                    return value
+        except (sqlite3.Error, ValueError, TypeError):
+            pass  # An invalid derived index can be rebuilt from the verified checkout.
+    return None
+
+
+def sync_index(library: Path, repository: str, *, ref='HEAD', ssh_key=None, known_hosts=None):
+    """Fetch one Git revision, retain its checkout, and atomically publish its index."""
+    if not REPOSITORY.fullmatch(repository) or any(part in {'.', '..'} for part in repository.split('/')):
+        fail('CONCORDANCE_INPUT', 'Use a GitHub repository in owner/name form.')
+    if ref != 'HEAD' and not GIT_COMMIT.fullmatch(ref) and not re.fullmatch(r'refs/(?:heads|tags)/[\w./-]+', ref, re.ASCII):
+        fail('CONCORDANCE_INPUT', 'Use HEAD, a fully qualified branch or tag, or a full Git commit SHA.')
+    url, env = _connection(repository, ssh_key, known_hosts)
+    library = library.expanduser().resolve()
+    root = library / SOURCE_DIRECTORY
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    started = monotonic()
+    with (root / '.build.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            fail('CONCORDANCE_RUNNING', 'A GitHub corpus build already owns this library.', 409)
+        parent = root / repository.lower()
+        parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with TemporaryDirectory(prefix='.fetch-', dir=root) as scratch:
+            checkout = Path(scratch) / 'checkout'
+            checkout.mkdir(mode=0o700)
+            _git(checkout, env, 'init', '--quiet', '--template=')
+            _git(checkout, env, 'fetch', '--quiet', '--depth=1', '--no-tags', '--', url, ref)
+            revision = _git(checkout, env, 'rev-parse', '--verify', 'FETCH_HEAD^{commit}')
+            source = parent / revision
+            if not source.exists():
+                _git(checkout, env, 'checkout', '--quiet', '--detach', revision)
+                checkout.rename(source)
+                fsync_directory(parent)
+            else:
+                if _git(source, env, 'rev-parse', '--verify', 'HEAD') != revision or _git(
+                    source, env, 'status', '--porcelain', '--untracked-files=all'
+                ):
+                    fail('CONCORDANCE_SOURCE', 'The retained corpus checkout differs from its pinned Git revision.')
+        fetched = monotonic()
+        manifest = _published_index(library, repository, revision)
+        rebuilt = manifest is None
+        if rebuilt:
+            manifest = build_index(source, library, repository=repository, source_revision=revision)
+        ended = monotonic()
+        return {**manifest, 'source_directory': str(source), 'index_path': str(library / INDEX_NAME),
+                'rebuilt': rebuilt, 'fetch_seconds': round(fetched - started, 3),
+                'index_seconds': round(ended - fetched, 3) if rebuilt else 0.0,
+                'elapsed_seconds': round(ended - started, 3)}

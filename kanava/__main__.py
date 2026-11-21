@@ -17,17 +17,28 @@ def main():
 
     if sys.argv[1:2] == ["concordance-index"]:
         from .concordance_index import build_index
+        from .concordance_repository import add_github_options, sync_index
         from .errors import KanavaError
 
         parser = argparse.ArgumentParser(prog="kanava concordance-index",
                                          description="Install a read-only Tibetan corpus index in a Kanava library.")
-        parser.add_argument("--corpus", type=Path, required=True, help="Local directory of Tibetan Markdown sources.")
+        sources = parser.add_mutually_exclusive_group(required=True)
+        sources.add_argument("--corpus", type=Path, help="Local directory of Tibetan Markdown sources.")
+        add_github_options(parser, sources)
         parser.add_argument("--library", type=Path, required=True, help="Destination Kanava library.")
         parser.add_argument("--repository", help="GitHub owner/name for source links.")
         parser.add_argument("--source-revision", help="Full Git commit of the supplied Markdown for source links.")
         args = parser.parse_args(sys.argv[2:])
         try:
-            result = build_index(args.corpus, args.library, repository=args.repository, source_revision=args.source_revision)
+            if args.github:
+                if args.repository or args.source_revision:
+                    parser.error('--github determines the repository and source revision from Git.')
+                result = sync_index(args.library, args.github, ref=args.ref, ssh_key=args.ssh_key,
+                                    known_hosts=args.known_hosts)
+            else:
+                if args.ref != 'HEAD' or args.ssh_key or args.known_hosts:
+                    parser.error('--ref and SSH options are only used with --github.')
+                result = build_index(args.corpus, args.library, repository=args.repository, source_revision=args.source_revision)
         except KanavaError as exc:
             print(json.dumps({"error": exc.payload()}, ensure_ascii=False), file=sys.stderr)
             return 1

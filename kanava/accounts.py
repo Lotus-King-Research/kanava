@@ -128,7 +128,7 @@ class Accounts:
                        (hashlib.sha256(token.encode()).hexdigest(), account_id, kind, time.time() + days * 86400))
         return token
 
-    def _agent_library(self, account_id: str, library: str):
+    def existing_library(self, account_id: str, library: str) -> Path:
         if (not isinstance(library, str) or not library or library in {'.', '..'}
                 or any(c in '/\\' or ord(c) < 32 or ord(c) == 127 for c in library)):
             fail('LIBRARY_INVALID', 'Choose an existing account library.')
@@ -139,6 +139,7 @@ class Accounts:
         database = owner / library / 'kanava.sqlite3'
         if not database.is_file() or not database.resolve().is_relative_to(owner):
             fail('LIBRARY_MISSING', 'The named account library does not exist.', 404)
+        return database.parent
 
     @staticmethod
     def _agent_metadata(row):
@@ -162,7 +163,7 @@ class Accounts:
                 fail('ACCOUNT_MISSING', 'The account does not exist.', 404)
             if not account['enabled']:
                 fail('ACCOUNT_DISABLED', 'The account is disabled.', 403)
-            self._agent_library(account_id, library)
+            self.existing_library(account_id, library)
             db.execute('INSERT INTO agent_grants(id,account_id,library,label,hash,created_at) VALUES(?,?,?,?,?,?)',
                        (grant['id'], account_id, library, grant['label'], hashlib.sha256(token.encode()).hexdigest(), stamp))
             db.commit()
@@ -198,7 +199,7 @@ class Accounts:
             if not grant:
                 return None
             try:
-                self._agent_library(grant['account_id'], grant['library'])
+                self.existing_library(grant['account_id'], grant['library'])
             except (KanavaError, ValueError, OSError):
                 return None
             # Coarsen activity bookkeeping; every request still checks revocation.
