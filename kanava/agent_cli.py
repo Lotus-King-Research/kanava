@@ -16,6 +16,7 @@ import httpx
 from pydantic import ValidationError
 
 from . import agent_connections, agent_review
+from .concordance_output import compact_concordance
 from .contracts import DraftSave, PublicationRequest
 
 
@@ -60,6 +61,7 @@ def _parser():
     concordance = commands.add_parser("concordance", help="Find citable Tibetan witnesses and constructions. See schema ConcordanceQuery.")
     concordance.add_argument("--input", type=Path, required=True)
     concordance.add_argument("--base-url", default=argparse.SUPPRESS)
+    concordance.add_argument("--compact", action="store_true", help="Use compact evidence output for agent context.")
     for action in ('inspect', 'validate', 'import', 'export'):
         command = commands.add_parser('completed-' + action,
             help='Completed-work package: ' + ('export retained ORIGINAL input (native edits/history use backup).' if action == 'export' else action + ' through the native API; no translation jobs.'))
@@ -519,8 +521,9 @@ def _execute(client, args):
     if args.command == "api-get":
         return _request(client, "GET", args.path)
     if args.command == "concordance":
-        return _request(client, "POST", "/api/concordance/query",
-                        json=json.loads(args.input.read_text(encoding="utf-8")))
+        result = _request(client, "POST", "/api/concordance/query",
+                          json=json.loads(args.input.read_text(encoding="utf-8")))
+        return compact_concordance(result) if args.compact else result
     if args.command == "review-key-set":
         if args.key_file.stat().st_mode & 0o077:
             raise AgentError("FILE_ERROR", "The key file must be owner-only.")
@@ -604,7 +607,8 @@ def main(argv=None):
                 if connection.profile:
                     agent_connections.verify(client, connection, _request)
                 result = _execute(client, args)
-        print(json.dumps(result, ensure_ascii=False))
+        separators = (",", ":") if args.command == "concordance" and args.compact else None
+        print(json.dumps(result, ensure_ascii=False, separators=separators))
         return int(isinstance(result, dict) and (result.get("state") in {"blocked", "revision_required"}
                    or result.get("timed_out", False) or result.get("job_state") in {"blocked", "failed", "cancelled"}))
     except (AgentError, agent_connections.ConnectionError) as exc:

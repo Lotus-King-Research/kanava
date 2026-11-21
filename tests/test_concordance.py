@@ -45,21 +45,24 @@ def test_concordance_cli_finds_both_kinds_and_retains_exact_provenance(tmp_path,
     body = "<!-- source-page: 3b -->\n" + CARRIER + "\n" + GRAMMAR
     markdown(corpus / "record.md", body)
     directory = tmp_path / "library"
-    client = TestClient(create_app(directory, enable_workers=False), base_url="http://127.0.0.1")
+    app = create_app(directory, enable_workers=False)
+    client = TestClient(app, base_url="http://127.0.0.1")
     assert client.get("/api/concordance").json() == {"available": False}
     manifest = build_index(corpus, directory, repository="example/corpus", source_revision=COMMIT)
-    monkeypatch.setattr(agent_cli.httpx, "Client", lambda **kwargs: client)
+    monkeypatch.setattr(agent_cli.httpx, "Client", lambda **kwargs:
+                        TestClient(app, base_url=kwargs["base_url"], headers=kwargs["headers"]))
     payload = tmp_path / "query.json"
     payload.write_text(json.dumps({"text": QUERY, "focus": "ཀུན་སྣང", "scope": {"source_id": "record"},
         "tests": [{"id": "wording", "kind": "witness"},
                   {"id": "instrumental", "kind": "construction",
                    "sequence": [{"form": "གང"}, {"lemma": "གིས"}, {"form": "མཛད"}]},
                   {"id": "locative", "kind": "construction",
-                   "sequence": [{"form": "གང"}, {"gap": 2}, {"particle": "ལ"}, {"form": "སྣང"}]}]},
+                   "sequence": [{"form": "གང"}, {"gap": 2}, {"particle": "ལ"}, {"form": "སྣང"}]},
+                  {"id": "absent", "kind": "construction", "sequence": [{"form": "མཚོ་སྔོན"}]}]},
         ensure_ascii=False))
     assert agent_cli.main(["--no-profile", "concordance", "--input", str(payload)]) == 0
     response = json.loads(capsys.readouterr().out)
-    wording, instrumental, locative = response["tests"]
+    wording, instrumental, locative, absent = response["tests"]
     assert response["corpus_revision"] == manifest["corpus_revision"]
     hit = wording["hits"][0]
     assert hit["locator"]["first_source_page"] == "3b"
@@ -70,7 +73,35 @@ def test_concordance_cli_finds_both_kinds_and_retains_exact_provenance(tmp_path,
     assert [(c["source_text"], c["corpus_text"]) for c in hit["changes"] if c["touches_focus"]] == [("སྣང", "སང")]
     assert instrumental["hits"][0]["cues"][1]["text"] == "གིས་"
     assert len(locative["hits"]) == 1 and locative["hits"][0]["cues"][1]["text"] == "ལ་"
+    assert absent["hits"] == [] and absent["match_found"] is False
     assert client.get("/api/schemas/ConcordanceQuery").status_code == 200
+
+    assert agent_cli.main(["--no-profile", "concordance", "--input", str(payload), "--compact"]) == 0
+    compact = json.loads(capsys.readouterr().out)
+    assert compact["corpus_revision"] == response["corpus_revision"]
+    assert compact["scope"] == response["scope"]
+    document, = compact["documents"]
+    assert document["title_bo"] == "བོད་ཡིག"
+    assert compact["repository_url"] == "https://github.com/example/corpus"
+    assert compact["tests_without_displayed_hits"] == {"no_match": ["absent"]}
+    for full_test, compact_test in zip((wording, instrumental, locative), compact["tests"], strict=True):
+        assert all(compact_test[field] == full_test[field] for field in ("id", "kind", "truncated"))
+        for original, excerpt in zip(full_test["hits"], compact_test["hits"], strict=True):
+            assert excerpt["tibetan"] == original["tibetan"] and excerpt["context_start"] == original["context_start"]
+            assert excerpt["document"] == 0
+            left, right = excerpt["match_span"]
+            assert original["pin"] == {"corpus_revision": compact["corpus_revision"], "path": document["path"],
+                                       "document_sha256": document["sha256"], "start": left, "end": right}
+    assert compact["tests"][0]["hits"][0]["pages"][0] == "3b"
+    assert compact["tests"][0]["hits"][0]["focal_changes"] == [{"target": "སྣང", "witness": "སང"}]
+    assert compact["tests"][1]["hits"][0]["matched_cues"][1] == "གིས་"
+
+    request = json.loads(payload.read_text(encoding="utf-8"))
+    payload.write_text(json.dumps(request | {"limit": 1}, ensure_ascii=False), encoding="utf-8")
+    assert agent_cli.main(["--no-profile", "concordance", "--input", str(payload), "--compact"]) == 0
+    limited = json.loads(capsys.readouterr().out)
+    assert limited["tests_without_displayed_hits"] == {"match_found": ["instrumental", "locative"],
+                                                        "no_match": ["absent"]}
 
 
 def test_bad_corpus_body_hash_preserves_installed_index(tmp_path):
