@@ -5,11 +5,11 @@ import {writeFile} from 'node:fs/promises';
 import {cpus, platform, totalmem} from 'node:os';
 const ctrl=process.platform==='darwin'?'Meta':'Control';
 async function fixture(page:Page){const p=await(await page.request.post('/__test/source/project',{headers:{'X-Kanava-Client':'source-tests'}})).json();await page.goto('/');await chooseProject(page, new RegExp(p.project.title));return p;}
-/** Source editions is a command (⌘K); its entry names the source edition in use. */
+/** Source editions is a command (⌘K) into Project settings' Sources; its entry names the source edition in use. */
 async function sources(page:Page,current:string,open=true){
   await page.keyboard.press('ControlOrMeta+k');await page.keyboard.type('Source editions');const option=page.getByRole('dialog',{name:'Command palette'}).getByRole('option').first();
   await expect(option).toContainText('Source editions');await expect(option).toContainText(current);
-  await page.keyboard.press(open?'Enter':'Escape');if(open)await expect(page.getByRole('dialog',{name:'Source editions',exact:true})).toBeVisible();
+  await page.keyboard.press(open?'Enter':'Escape');if(open)await expect(page.getByRole('region',{name:'Project settings',exact:true}).getByRole('heading',{name:'Sources',exact:true})).toBeFocused();
 }
 async function edit(page:Page){await sources(page,'Original source');await page.getByRole('button',{name:'Edit source',exact:true}).click();const target=page.getByRole('textbox',{name:'Source draft passage 1',exact:true});await expect(target).toBeVisible();return target;}
 async function saved(page:Page){await expect(page.locator('.source-edit-status')).toHaveText('Source draft saved');}
@@ -28,7 +28,7 @@ test('inline source drafts autosave, reload, split/join and checkpoint exact lin
   const original=await(await page.request.get(`/api/sources/${p.source_edition.active_text_version_id}`)).json();const child=await(await page.request.get(`/api/sources/${source.active_text_version_id}`)).json();expect(original.version.source_text).toBe('བོད་ ཡིག།\n\nཆོས་ཀྱི་དབྱིངས།');expect(child.version.source_text).toBe(text+'\n\nཆོས་ཀྱི་དབྱིངས།');
   const lineage=await(await page.request.get(`/api/sources/${source.active_text_version_id}/lineage`)).json();expect(lineage.entries).toEqual([{parent_segment_ids:[1,2],child_segment_ids:[1,2],relation:'split_merged'}]);
   const selected=await page.getByLabel('Translation edition',{exact:true}).inputValue();expect(detail.editions.find((e:any)=>e.translation_edition_id===selected).text_version_id).toBe(source.active_text_version_id);expect((await(await page.request.get(`/api/editions/${selected}/segments/1`)).json()).head).toBeNull();
-  await sources(page,'Edited source');await page.getByText('Source correspondence',{exact:true}).click();await expect(page.getByRole('dialog')).toContainText('1, 2 → 1, 2 · split merged');expect(errors).toEqual([]);
+  await sources(page,'Edited source');const edited=page.locator('.source-edition-entry').filter({has:page.getByLabel('Source edition',{exact:true})});await edited.getByText('Source correspondence',{exact:true}).click();await expect(edited).toContainText('1, 2 → 1, 2 · split merged');expect(errors).toEqual([]);
 });
 
 test('source undo spans passages and native Tibetan composition never saves an intermediate reading',async({page})=>{

@@ -1,5 +1,5 @@
 import {el, field, select} from './client';
-import type {AutoFixSettings, ProcessingSettings} from './types';
+import type {ProcessingSettings} from './types';
 
 export function processingControls(settings?: ProcessingSettings, hint?: string) {
   const mode = select([
@@ -32,20 +32,7 @@ export function processingControls(settings?: ProcessingSettings, hint?: string)
   };
 }
 
-
+/** How many times Auto-fix may repeat a correction for one passage and edition. */
 export function autoFixRounds(initial = 3) {
   return select([1, 2, 3, 4, 5].map(n => ({value: String(n), label: String(n)})), String(initial));
-}
-
-export function autoFixControls(settings?: AutoFixSettings) {
-  const enabled = el('input'); enabled.type = 'checkbox'; enabled.checked = settings?.enabled ?? false;
-  const rounds = autoFixRounds(settings?.rounds);
-  const limit = field('Maximum correction repeats per passage and edition', rounds);
-  const sync = () => {limit.hidden = !enabled.checked;};
-  enabled.addEventListener('change', sync); sync();
-  const container = el('div', 'form-columns');
-  container.append(field('Auto-fix AI review findings', enabled,
-    'Includes uncertain reviews. At the limit, keep remaining findings and continue to final editing.'), limit);
-  return {container, fields: [enabled, rounds],
-    value: (): AutoFixSettings => ({enabled: enabled.checked, rounds: Number(rounds.value)})};
 }
