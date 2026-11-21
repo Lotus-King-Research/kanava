@@ -19,11 +19,11 @@ python -m kanava.server_cli concordance-sync USER --library library \
   --ssh-key /run/kanava-corpus-key --known-hosts /run/kanava-known-hosts
 ```
 
-Use `--ref` for a fully qualified branch or tag such as `refs/heads/main`, or a full commit SHA. Existing local corpora still use `--corpus /path/to/corpus`, with optional `--repository OWNER/REPO --source-revision SHA` for GitHub citations. A GitHub sync reports the commit and fetch and index times. Run it again to refresh the source or recover a missing index.
+Use `--ref` for a fully qualified branch or tag such as `refs/heads/main`, or a full commit SHA. Existing local corpora still use `--corpus /path/to/corpus`, with optional `--repository OWNER/REPO --source-revision SHA` for GitHub citations. A GitHub sync reports the commit, update mode, documents indexed, documents reused and elapsed times. The first sync builds the index. Later syncs compare the pinned Git trees, index added or edited Markdown, and remove deleted contributions. Unchanged Markdown keeps its existing tokens and postings.
 
 The index verifies declared Markdown body hashes and retains provenance, including the edition, attribution, and source-page anchors where supplied. Original Tibetan and its Unicode scalar offsets survive normalization. The positional search index uses syllables and shads for surface forms and the pinned Botok dictionary for lemma and particle annotations. Botok coverage counts disclose lines processed without affix splitting and lines available through surface matching only.
 
-The checkout and index are library-local. Rebuilding replaces the index atomically after a successful build. During a rebuild or after a failed fetch or build, the previous index stays available. Native backups retain cited review excerpts. After a restore, sync the corpus again to recreate the derived index.
+The checkout and index are library-local. An incremental refresh stages a copy of the current SQLite index before applying edits, so readers continue using a consistent source revision. Rebuilding replaces the index atomically after a successful build. During a rebuild or after a failed fetch or build, the previous index stays available. Native backups retain cited review excerpts. After a restore, sync the corpus again to recreate the derived index.
 
 ## Query the corpus
 

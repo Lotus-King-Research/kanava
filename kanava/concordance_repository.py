@@ -14,7 +14,7 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 
 from .backups import fsync_directory
-from .concordance_index import GIT_COMMIT, INDEX_NAME, INDEX_VERSION, REPOSITORY, build_index, tokenizer_manifest
+from .concordance_index import GIT_COMMIT, INDEX_NAME, INDEX_VERSION, REPOSITORY, build_index, refresh_index, tokenizer_manifest
 from .errors import fail
 
 SOURCE_DIRECTORY = 'concordance-sources'
@@ -36,7 +36,7 @@ def _git(directory, env, *args):
                                 check=True, timeout=300)
     except (OSError, subprocess.SubprocessError):
         fail('CONCORDANCE_FETCH', 'Could not fetch the configured GitHub corpus. Check the ref and repository access.')
-    return result.stdout.decode('ascii', errors='replace').strip()
+    return os.fsdecode(result.stdout)
 
 
 def _connection(repository, ssh_key, known_hosts):
@@ -54,7 +54,7 @@ def _connection(repository, ssh_key, known_hosts):
     return f'git@github.com:{repository}.git', env
 
 
-def _published_index(library, repository, revision):
+def _published_index(library, repository):
     path = library / INDEX_NAME
     if path.is_file():
         try:
@@ -62,13 +62,68 @@ def _published_index(library, repository, revision):
                 row = db.execute('SELECT data FROM manifest').fetchone()
                 value = json.loads(row[0]) if row is not None else None
                 if isinstance(value, dict) and value.get('repository') == repository and (
-                    value.get('source_revision') == revision and value.get('index_version') == INDEX_VERSION
+                    GIT_COMMIT.fullmatch(str(value.get('source_revision'))) and value.get('index_version') == INDEX_VERSION
                     and value.get('tokenizer') == tokenizer_manifest()
                 ):
                     return value
         except (sqlite3.Error, ValueError, TypeError):
             pass  # An invalid derived index can be rebuilt from the verified checkout.
     return None
+
+
+def _markdown_tree(source, env):
+    entries = {}
+    for line in _git(source, env, 'ls-tree', '-rz', 'HEAD').split('\0'):
+        if not line:
+            continue
+        header, name = line.split('\t', 1)
+        if header.startswith(('100644 blob ', '100755 blob ')) and name.endswith('.md'):
+            entries[name] = header.rsplit(' ', 1)[-1]
+    return entries
+
+
+def _changes(previous, source, env):
+    old, new = _markdown_tree(previous, env), _markdown_tree(source, env)
+    return {name: name in new for name in old.keys() | new.keys() if old.get(name) != new.get(name)}
+
+
+def _remote_revision(directory, env, url, ref):
+    if GIT_COMMIT.fullmatch(ref):
+        return ref
+    if ref == 'HEAD' or ref.startswith('refs/heads/'):
+        result = _git(directory, env, 'ls-remote', '--exit-code', '--', url, ref)
+        revision, _, target = result.rstrip('\n').partition('\t')
+        if target == ref and GIT_COMMIT.fullmatch(revision):
+            return revision
+    return None
+
+
+def _check_checkout(source, revision, env):
+    if _git(source, env, 'rev-parse', '--verify', 'HEAD').strip() != revision or _git(
+        source, env, 'status', '--porcelain', '--untracked-files=all'
+    ):
+        fail('CONCORDANCE_SOURCE', 'The retained corpus checkout differs from its pinned Git revision.')
+
+
+def _fetch_checkout(parent, root, env, url, ref):
+    revision = _remote_revision(parent, env, url, ref)
+    if revision and (source := parent / revision).exists():
+        _check_checkout(source, revision, env)
+        return revision, source
+    with TemporaryDirectory(prefix='.fetch-', dir=root) as scratch:
+        checkout = Path(scratch) / 'checkout'
+        checkout.mkdir(mode=0o700)
+        _git(checkout, env, 'init', '--quiet', '--template=')
+        _git(checkout, env, 'fetch', '--quiet', '--depth=1', '--no-tags', '--', url, revision or ref)
+        revision = _git(checkout, env, 'rev-parse', '--verify', 'FETCH_HEAD^{commit}').strip()
+        source = parent / revision
+        if source.exists():
+            _check_checkout(source, revision, env)
+        else:
+            _git(checkout, env, 'checkout', '--quiet', '--detach', revision)
+            checkout.rename(source)
+            fsync_directory(parent)
+    return revision, source
 
 
 def sync_index(library: Path, repository: str, *, ref='HEAD', ssh_key=None, known_hosts=None):
@@ -89,29 +144,27 @@ def sync_index(library: Path, repository: str, *, ref='HEAD', ssh_key=None, know
             fail('CONCORDANCE_RUNNING', 'A GitHub corpus build already owns this library.', 409)
         parent = root / repository.lower()
         parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with TemporaryDirectory(prefix='.fetch-', dir=root) as scratch:
-            checkout = Path(scratch) / 'checkout'
-            checkout.mkdir(mode=0o700)
-            _git(checkout, env, 'init', '--quiet', '--template=')
-            _git(checkout, env, 'fetch', '--quiet', '--depth=1', '--no-tags', '--', url, ref)
-            revision = _git(checkout, env, 'rev-parse', '--verify', 'FETCH_HEAD^{commit}')
-            source = parent / revision
-            if not source.exists():
-                _git(checkout, env, 'checkout', '--quiet', '--detach', revision)
-                checkout.rename(source)
-                fsync_directory(parent)
-            else:
-                if _git(source, env, 'rev-parse', '--verify', 'HEAD') != revision or _git(
-                    source, env, 'status', '--porcelain', '--untracked-files=all'
-                ):
-                    fail('CONCORDANCE_SOURCE', 'The retained corpus checkout differs from its pinned Git revision.')
+        revision, source = _fetch_checkout(parent, root, env, url, ref)
         fetched = monotonic()
-        manifest = _published_index(library, repository, revision)
-        rebuilt = manifest is None
-        if rebuilt:
-            manifest = build_index(source, library, repository=repository, source_revision=revision)
+        manifest = _published_index(library, repository)
+        indexed = removed = 0
+        mode = 'unchanged'
+        if manifest is None or manifest['source_revision'] != revision:
+            previous = parent / manifest['source_revision'] if manifest else None
+            if previous and (previous / '.git').is_dir() and _git(
+                previous, env, 'rev-parse', '--verify', 'HEAD'
+            ).strip() == manifest['source_revision']:
+                changes = _changes(previous, source, env)
+                manifest, indexed, removed = refresh_index(source, library, repository, revision, manifest, changes)
+                mode = 'incremental'
+            else:
+                manifest = build_index(source, library, repository=repository, source_revision=revision)
+                indexed = manifest['documents']
+                mode = 'full'
         ended = monotonic()
         return {**manifest, 'source_directory': str(source), 'index_path': str(library / INDEX_NAME),
-                'rebuilt': rebuilt, 'fetch_seconds': round(fetched - started, 3),
-                'index_seconds': round(ended - fetched, 3) if rebuilt else 0.0,
+                'rebuilt': mode != 'unchanged', 'update_mode': mode, 'documents_indexed': indexed,
+                'documents_reused': manifest['documents'] - indexed, 'documents_removed': removed,
+                'fetch_seconds': round(fetched - started, 3),
+                'index_seconds': round(ended - fetched, 3) if mode != 'unchanged' else 0.0,
                 'elapsed_seconds': round(ended - started, 3)}

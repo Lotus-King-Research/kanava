@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 import os
 import re
+from shutil import copyfile
 import sqlite3
 from bisect import bisect_left, bisect_right
+from collections import Counter
 from contextlib import closing
 from importlib.metadata import version
 from pathlib import Path
@@ -162,7 +164,14 @@ def _annotations(text, units):
     return annotations, word_only, surface_only
 
 
-def _index_document(db, root, path, document):
+def _window_terms(units, words):
+    values = [unit[0] for unit in units]
+    terms = {f"form:{value}" for value in values if value not in SHADS} | pair_terms(values)
+    terms.update(term for _, _, _, _, lemma, particle in words for term in (lemma, particle) if term)
+    return terms
+
+
+def _index_document(db, root, path, document, delta):
     sha, metadata, body, first_line = document
     relative = path.relative_to(root).as_posix()
     unit_list = surface_units(body)
@@ -176,34 +185,112 @@ def _index_document(db, root, path, document):
          metadata.get("id"), metadata.get("collection"), first_line, body),
     ).lastrowid
     annotation_starts = [row[0] for row in annotations]
-    windows = 0
     for begin in range(0, len(unit_list), WINDOW_STEP):
         end = min(len(unit_list), begin + WINDOW_SIZE)
         units = unit_list[begin:end]
-        values = [u[0] for u in units]
         first = bisect_right(annotation_starts, begin - 1)
         last = bisect_right(annotation_starts, end - 1)
         words = [(a - begin, b - begin, start, stop, lemma, particle)
                  for a, b, start, stop, lemma, particle in annotations[first:last] if b <= end]
-        terms = {f"form:{value}" for value in values if value not in SHADS} | pair_terms(values)
-        terms.update(term for _, _, _, _, lemma, particle in words for term in (lemma, particle) if term)
+        terms = _window_terms(units, words)
+        if delta is not None:
+            delta.update(terms)
         window_id = db.execute(
             "INSERT INTO windows(document_id,data) VALUES (?,?)",
             (document_id, json.dumps([units, words], ensure_ascii=False, separators=(",", ":"))),
         ).lastrowid
         db.executemany("INSERT INTO postings(term,window_id) VALUES (?,?)",
                        ((term, window_id) for term in sorted(terms)))
-        windows += 1
         if end == len(unit_list):
             break
-    return relative, sha, windows, len(unit_list), word_only, surface_only
 
 
 def tokenizer_manifest():
     return {"engine": "botok", "version": version("botok"), "dictionary_sha256": PACK_SHA}
 
 
+def _inventory(db):
+    """Recover manifest counts from the persisted windows, including version 2 indexes."""
+    rows = db.execute("""
+        SELECT d.path, d.sha, d.metadata, totals.windows, w.data
+        FROM documents d
+        JOIN (
+            SELECT document_id, count(*) AS windows, max(id) AS last_window
+            FROM windows GROUP BY document_id
+        ) totals ON totals.document_id=d.id
+        JOIN windows w ON w.id=totals.last_window
+    """)
+    inventory = []
+    for path, sha, meta, windows, last in rows:
+        metadata = json.loads(meta)
+        units, _ = json.loads(last)
+        inventory.append((path, sha, windows, (windows - 1) * WINDOW_STEP + len(units),
+                          metadata.get("botok_word_only_lines", 0), metadata.get("botok_surface_only_lines", 0)))
+    return sorted(inventory, key=lambda row: Path(row[0]))
+
+
+def _remove_document(db, path, delta):
+    item = db.execute("SELECT id FROM documents WHERE path=?", (path,)).fetchone()
+    if item is None:
+        return False
+    doc_id, = item
+    for window_id, data in db.execute("SELECT id,data FROM windows WHERE document_id=?", (doc_id,)):
+        terms = _window_terms(*json.loads(data))
+        delta.subtract(terms)
+        db.executemany("DELETE FROM postings WHERE term=? AND window_id=?", ((term, window_id) for term in terms))
+    db.execute("DELETE FROM windows WHERE document_id=?", (doc_id,))
+    db.execute("DELETE FROM documents WHERE id=?", (doc_id,))
+    return True
+
+
+def _indexable(path, corpus):
+    return (path.is_file() and not path.is_symlink()
+            and not any(part.startswith(".") for part in path.relative_to(corpus).parts))
+
+
+def _populate(db, corpus, previous, changes):
+    indexed = removed = 0
+    if previous is None:
+        db.executescript(SCHEMA)
+        db.execute("CREATE INDEX windows_by_document ON windows(document_id)")
+        for path in sorted(corpus.rglob("*.md")):
+            if _indexable(path, corpus) and (document := _read_markdown(path)) is not None:
+                _index_document(db, corpus, path, document, None)
+                indexed += 1
+        db.execute("INSERT INTO frequencies SELECT term,count(*) FROM postings GROUP BY term")
+    else:
+        current = json.loads(db.execute("SELECT data FROM manifest").fetchone()[0])
+        if current != previous:
+            fail("CONCORDANCE_RUNNING", "The corpus index changed during sync. Retry the refresh.", 409)
+        db.execute("CREATE INDEX IF NOT EXISTS windows_by_document ON windows(document_id)")
+        delta = Counter()
+        for name, incoming in sorted(changes.items()):
+            existed = _remove_document(db, name, delta)
+            path = corpus / name
+            if incoming and _indexable(path, corpus) and (document := _read_markdown(path)) is not None:
+                _index_document(db, corpus, path, document, delta)
+                indexed += 1
+            elif existed:
+                removed += 1
+        db.executemany("""
+            INSERT INTO frequencies(term,windows) VALUES (?,?)
+            ON CONFLICT(term) DO UPDATE SET windows=windows+excluded.windows
+        """, sorted((term, change) for term, change in delta.items() if change))
+        db.executemany("DELETE FROM frequencies WHERE term=? AND windows=0",
+                       ((term,) for term, change in delta.items() if change < 0))
+    return indexed, removed
+
+
 def build_index(corpus: Path, library: Path, *, repository=None, source_revision=None):
+    return _publish_index(corpus, library, repository, source_revision)[0]
+
+
+def refresh_index(corpus, library, repository, source_revision, previous, changes):
+    """Apply changed relative Markdown paths to a staged copy of the published index."""
+    return _publish_index(corpus, library, repository, source_revision, previous, changes)
+
+
+def _publish_index(corpus, library, repository, source_revision, previous=None, changes=None):
     corpus, library = corpus.resolve(), library.expanduser().resolve()
     if not corpus.is_dir():
         fail("CONCORDANCE_INPUT", "Choose an existing directory containing Markdown corpus files.")
@@ -214,18 +301,13 @@ def build_index(corpus: Path, library: Path, *, repository=None, source_revision
     with NamedTemporaryFile(prefix="concordance-", suffix=".sqlite3", dir=library, delete=False) as output:
         temporary = Path(output.name)
     try:
-        inventory = []
+        if previous is not None:
+            copyfile(index, temporary)
         with closing(sqlite3.connect(temporary)) as db, db:
-            db.executescript(SCHEMA)
-            for path in sorted(corpus.rglob("*.md")):
-                if path.is_symlink() or not path.is_file() or any(x.startswith(".") for x in path.relative_to(corpus).parts):
-                    continue
-                document = _read_markdown(path)
-                if document is not None:
-                    inventory.append(_index_document(db, corpus, path, document))
+            indexed, removed = _populate(db, corpus, previous, changes)
+            inventory = _inventory(db)
             if not inventory:
                 fail("CONCORDANCE_INPUT", "No Tibetan Markdown files with YAML frontmatter were found.")
-            db.execute("INSERT INTO frequencies SELECT term,count(*) FROM postings GROUP BY term")
             manifest = {"index_version": INDEX_VERSION, "repository": repository, "source_revision": source_revision,
                         "tokenizer": tokenizer_manifest(),
                         "documents": len(inventory), "windows": sum(row[2] for row in inventory),
@@ -233,6 +315,7 @@ def build_index(corpus: Path, library: Path, *, repository=None, source_revision
                         "botok_word_only_lines": sum(row[4] for row in inventory),
                         "botok_surface_only_lines": sum(row[5] for row in inventory)}
             manifest["corpus_revision"] = digest(json_bytes([manifest, inventory]))
+            db.execute("DELETE FROM manifest")
             db.execute("INSERT INTO manifest VALUES (?)", (json.dumps(manifest, ensure_ascii=False),))
         with temporary.open("rb") as handle:
             os.fsync(handle.fileno())
@@ -240,4 +323,4 @@ def build_index(corpus: Path, library: Path, *, repository=None, source_revision
         fsync_directory(library)
     finally:
         temporary.unlink(missing_ok=True)
-    return manifest
+    return manifest, indexed, removed
