@@ -199,6 +199,10 @@ def _index_document(db, root, path, document):
     return relative, sha, windows, len(unit_list), word_only, surface_only
 
 
+def tokenizer_manifest():
+    return {"engine": "botok", "version": version("botok"), "dictionary_sha256": PACK_SHA}
+
+
 def build_index(corpus: Path, library: Path, *, repository=None, source_revision=None):
     corpus, library = corpus.resolve(), library.expanduser().resolve()
     if not corpus.is_dir():
@@ -223,7 +227,7 @@ def build_index(corpus: Path, library: Path, *, repository=None, source_revision
                 fail("CONCORDANCE_INPUT", "No Tibetan Markdown files with YAML frontmatter were found.")
             db.execute("INSERT INTO frequencies SELECT term,count(*) FROM postings GROUP BY term")
             manifest = {"index_version": INDEX_VERSION, "repository": repository, "source_revision": source_revision,
-                        "tokenizer": {"engine": "botok", "version": version("botok"), "dictionary_sha256": PACK_SHA},
+                        "tokenizer": tokenizer_manifest(),
                         "documents": len(inventory), "windows": sum(row[2] for row in inventory),
                         "syllables_and_marks": sum(row[3] for row in inventory),
                         "botok_word_only_lines": sum(row[4] for row in inventory),

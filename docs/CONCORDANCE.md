@@ -4,19 +4,26 @@ Agents, translators, and editors can look for wording variants and observable gr
 
 ## Install a corpus revision
 
-Run as the Kanava library owner. Use a clean checkout of Dzogchen-Corpus for GitHub citations.
+Run as the Kanava library owner. Kanava fetches the GitHub repository's default branch, retains the exact checkout, and builds the index in the selected library.
 
 ```sh
-kanava concordance-index --corpus /path/to/Dzogchen-Corpus \
-  --library /path/to/library \
-  --repository Lotus-King-Research/Dzogchen-Corpus \
-  --source-revision "$(git -C /path/to/Dzogchen-Corpus rev-parse HEAD)"
+kanava concordance-index --github Lotus-King-Research/Dzogchen-Corpus --library /path/to/library
 kanava agent --no-profile api-get /api/concordance
 ```
 
+For a hosted account, run the same operation through the server operator CLI. Use a GitHub deploy key with read access to the corpus repository and the server's trusted GitHub host keys.
+
+```sh
+python -m kanava.server_cli concordance-sync USER --library library \
+  --github Lotus-King-Research/Dzogchen-Corpus \
+  --ssh-key /run/kanava-corpus-key --known-hosts /run/kanava-known-hosts
+```
+
+Use `--ref` for a fully qualified branch or tag such as `refs/heads/main`, or a full commit SHA. Existing local corpora still use `--corpus /path/to/corpus`, with optional `--repository OWNER/REPO --source-revision SHA` for GitHub citations. A GitHub sync reports the commit and fetch and index times. Run it again to refresh the source or recover a missing index.
+
 The index verifies declared Markdown body hashes and retains provenance, including the edition, attribution, and source-page anchors where supplied. Original Tibetan and its Unicode scalar offsets survive normalization. The positional search index uses syllables and shads for surface forms and the pinned Botok dictionary for lemma and particle annotations. Botok coverage counts disclose lines processed without affix splitting and lines available through surface matching only.
 
-The index is library-local. Rebuilding replaces it atomically. Native backups retain cited review excerpts. To recover search on a restored library, regenerate its index from the source checkout.
+The checkout and index are library-local. Rebuilding replaces the index atomically after a successful build. During a rebuild or after a failed fetch or build, the previous index stays available. Native backups retain cited review excerpts. After a restore, sync the corpus again to recreate the derived index.
 
 ## Query the corpus
 

@@ -11,6 +11,7 @@ from pathlib import Path
 from .accounts import Accounts
 from .api import create_app
 from .backups import hash_file
+from .concordance_repository import add_github_options, sync_index
 from .errors import KanavaError, fail
 from .file_backups import export_library, restore_library, write_changed
 from .integrity import json_bytes
@@ -132,6 +133,10 @@ def main(argv=None):
     attach = commands.add_parser('import-library')
     attach.add_argument('username')
     attach.add_argument('library', type=Path)
+    concordance = commands.add_parser('concordance-sync', help='Build or refresh an account library’s GitHub corpus.')
+    concordance.add_argument('username')
+    concordance.add_argument('--library', required=True)
+    add_github_options(concordance)
     export = commands.add_parser('backup')
     export.add_argument('--checkout', required=True, type=Path)
     restore = commands.add_parser('restore')
@@ -174,6 +179,12 @@ def main(argv=None):
             # Install runtime state only after lossless native verification.
             create_app(destination, enable_workers=False)
             result = {'library': str(destination), 'database_sha256': hash_file(destination / 'kanava.sqlite3')}
+        elif args.command == 'concordance-sync':
+            account = next((a for a in accounts.list() if a['username'] == args.username), None)
+            if not account:
+                fail('ACCOUNT_MISSING', 'The account does not exist.', 404)
+            library = accounts.existing_library(account['id'], args.library)
+            result = sync_index(library, args.github, ref=args.ref, ssh_key=args.ssh_key, known_hosts=args.known_hosts)
         elif args.command == 'backup':
             result = backup(args.root, args.checkout)
         else:
