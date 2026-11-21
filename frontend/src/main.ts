@@ -7,6 +7,7 @@ import {ThreadPane} from './note_threads';
 import {TranslationVersionsPane} from './translation_versions';
 import {flushThreadInput,threadComposing} from './thread_composer';
 import {ManagementDialog, compareSource} from './management';
+import {ProjectsView} from './projects_view';
 import {autoFixRounds, processingControls} from './processing_controls';
 import {pipelineControls, pipelineDefaults, pipelineStages, type PipelineStage} from './project_pipeline';
 import {projectSearch, type ProjectMatch} from './project_search';
@@ -112,7 +113,8 @@ class Workbench {
   private readonly footStanding = el('p', 'inspector-standing'); private readonly footSentence = el('p', 'inspector-sentence');
   private readonly reviseButton = button('Ask the translator to revise', () => this.requestFix(), 'inspector-link'); private readonly fixControl = button('Pause', () => this.controlFix(), 'inspector-link'); private readonly pin = iconButton('pin', 'Keep the pane beside the text', () => this.togglePin());
   private readonly previous = iconButton('up', 'Previous passage', () => this.stepPassage(-1)); private readonly next = iconButton('down', 'Next passage', () => this.stepPassage(1));
-  private fullscreen: {name: 'glossary' | 'guidelines'; root: HTMLElement; body: HTMLElement; inspector: boolean; focus: HTMLElement | null; anchor: {id: number; top: number; scroll: number} | null} | null = null;
+  private fullscreen: {name: 'glossary' | 'guidelines' | 'projects'; root: HTMLElement; body: HTMLElement; inspector: boolean; focus: HTMLElement | null; anchor: {id: number; top: number; scroll: number} | null} | null = null;
+  private projectsView: ProjectsView | null = null;
   private leaving: Workbench['fullscreen'] = null;
   private wordsTimer = 0; private readonly edge = el('div', 'inspector-resize');
   // The command layer: one registry for the palette, the keyboard, tooltips and the shortcuts dialog.
@@ -314,6 +316,7 @@ class Workbench {
       {id: 'notes', title: 'Notes', group: 'Project', aliases: ['Project notes', 'All notes', 'Threads'], when: open, run: () => this.projectNotes()},
       {id: 'workspace', title: 'Workspace', group: 'Project', aliases: ['Inspector width', 'Layout'], when: open, run: () => this.workspace()},
       {id: 'manage', title: 'Projects and editions', group: 'Library', aliases: ['Manage', 'Manage library', 'Archive', 'Rename', 'Editions'], run: () => this.manage(!this.project)},
+      {id: 'projects', title: 'Projects', group: 'Library', aliases: ['Project overview', 'Project status', 'Review backlog'], run: () => this.openFullscreen('projects')},
       {id: 'edition.add', title: 'Add edition', group: 'Project', aliases: ['New translation edition'], when: text, run: () => this.editionDialog()},
       {id: 'source', title: 'Source editions', group: 'Project', aliases: ['Edit the source', 'Original source'], when: text, detail: () => this.project?.source_editions.find(item => item.source_edition_id === this.edition?.source_edition_id)?.name ?? '', run: () => this.sourceDialog()},
       {id: 'publish', title: 'Publish', group: 'Project', aliases: ['Export', 'PDF', 'EPUB'], when: text, run: () => this.publish()},
@@ -686,7 +689,11 @@ class Workbench {
   /** Texts opened most recently first, for the Library's Continue card. */
   private recent(): string[] {try {const value = JSON.parse(recoveryStorage.getItem(this.recentKey) ?? '[]'); return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];} catch {return [];}}
   private rememberText(id: string) {try {recoveryStorage.setItem(this.recentKey, JSON.stringify([id, ...this.recent().filter(item => item !== id)].slice(0, 8)));} catch { /* The Library falls back to the text edited last. */ }}
-  private libraryHost(open: (id: string, reopen?: boolean) => Promise<void>) {return {open: async (id: string, reopen = false) => {if (!this.projects.some(project => project.project_id === id)) await this.reloadLibrary(); await open(id, reopen);}, focusOpened: () => this.appbar.querySelector<HTMLElement>('.bar-title')?.focus({preventScroll: true}), create: () => this.commands.run('new'), recent: () => this.recent()};}
+  private libraryHost(open: (id: string, reopen?: boolean) => Promise<void>) {return {open: async (id: string, reopen = false) => {if (!this.projects.some(project => project.project_id === id)) await this.reloadLibrary(); await open(id, reopen);}, focusOpened: () => this.appbar.querySelector<HTMLElement>('.bar-title')?.focus({preventScroll: true}), create: () => this.commands.run('new'), recent: () => this.recent(), projects: async () => {
+    const modal = this.libraryModal;
+    if (modal?.open) await new Promise<void>(resolve => {modal.addEventListener('close', () => resolve(), {once: true}); modal.close();});
+    await this.openFullscreen('projects');
+  }};}
   private async importDialog() {
     const dictionaryAccess = await api<DictionaryAccess>('/dictionaries/access');
     const dictionaries = dictionaryChoices(dictionaryAccess);
@@ -809,7 +816,7 @@ class Workbench {
     // Focus mode and Daylight are states, so the menu shows them checked while they are on.
     const daylight = () => resolveTheme(this.theme()) === 'daylight';
     const sections: [string, string, (() => boolean)?, (() => unknown)?][][] = [
-      [['Library', 'library'], ['New translation', 'new']],
+      [['Library', 'library'], ['Projects', 'projects'], ['New translation', 'new']],
       project ? [['Glossary', 'glossary'], ['Guidelines', 'guidelines'], ['Notes', 'notes'], ['Projects and editions', 'manage']] : [['Projects and editions', 'manage']],
       [...(project ? [['Focus mode', 'focus', () => this.focusMode]] as [string, string, () => boolean][] : []), ['Daylight', 'theme.daylight', daylight, () => this.appearance.choose('theme', daylight() ? 'dark' : 'daylight')], ['Appearance', 'appearance'], ['Workspace', 'workspace'], ['AI review settings', 'ai-review.settings'], ['Keyboard shortcuts', 'shortcuts']],
       [['Processing history', 'processing.history'], ['Backups', 'backups'], ['Dictionaries', 'dictionaries']],
@@ -821,7 +828,7 @@ class Workbench {
       for (const [label, id, checked, run] of items) {
         const item = bind(button(label, async () => {await this.menu?.set(false, true); await (run ? run() : this.commands.run(id));}, 'quiet'), id); item.setAttribute('role', checked ? 'menuitemcheckbox' : 'menuitem'); item.setAttribute('aria-label', label);
         if (checked) this.menuChecks.set(item, checked);
-        if (id === 'glossary' || id === 'guidelines') item.dataset.panel = id;
+        if (id === 'glossary' || id === 'guidelines' || id === 'projects') item.dataset.panel = id;
         const keys = this.commands.shortcut(id); if (keys) item.append(el('kbd', 'menu-keys', keys)); this.menu!.body.append(item);
       }
     });
@@ -946,9 +953,9 @@ class Workbench {
       if (!current() || this.viewport !== viewport) return;const node = this.scroll.querySelector<HTMLElement>(`[data-segment="${id}"] .target-text`); if (position && node) { node.focus({preventScroll: true}); if (selected) restoreSelection(node, selected); } }
     } finally { if (controls) controls.hidden = false; }
   }
-  private async manage(library = false) {
+  private async manage(library = false, projectId?: string) {
     await this.flush();
-    await new ManagementDialog(library ? null : this.project, {renamed: async id => {
+    await new ManagementDialog(projectId ? await api<ProjectDetail>(`/projects/${projectId}`) : library ? null : this.project, {renamed: async id => {
       await this.reloadLibrary(); if (this.project?.project.project_id !== id) return;
       const detail = await api<ProjectDetail>(`/projects/${id}`); if (this.project?.project.project_id !== id) return;
       this.project = detail; this.edition = detail.editions.find(e => e.translation_edition_id === this.edition?.translation_edition_id) ?? this.edition; this.renameBar();
@@ -1616,31 +1623,40 @@ class Workbench {
     const bounds = this.scroll.getBoundingClientRect(), row = [...this.scroll.querySelectorAll<HTMLElement>('.segment-row')].find(node => node.getBoundingClientRect().bottom > bounds.top);
     return row ? {id: Number(row.dataset.segment), top: row.getBoundingClientRect().top - bounds.top, scroll: this.scroll.scrollTop} : null;
   }
-  /** Glossary and guideline collections take the whole text area. Esc returns to the same passage, selection and place in the text. */
-  private async openFullscreen(name: 'glossary' | 'guidelines') {
-    if (!this.project || !this.edition) return;
+  /** Library and policy subviews take the text area. Esc returns to the same passage, selection and place. */
+  private async openFullscreen(name: 'glossary' | 'guidelines' | 'projects') {
+    if (name !== 'projects' && (!this.project || !this.edition)) return;
     if (this.fullscreen?.name === name) {this.fullscreen.root.focus({preventScroll: true}); return;}
     // A view still fading out goes at once; the new view takes over what it was to restore.
     const leaving = this.leaving; if (leaving) {leaving.root.remove(); this.leaving = null;}
-    await flushPolicies(); await this.closeGlossaryTable(false);
+    if (name === 'projects') await this.flush(); else await flushPolicies();
+    await this.closeGlossaryTable(false);
+    if (this.fullscreen?.name === name) {this.fullscreen.root.focus({preventScroll: true}); return;}
     const previous = this.fullscreen ?? leaving, anchor = previous ? previous.anchor : this.scrollAnchor(), focus = previous ? previous.focus : document.activeElement as HTMLElement | null, inspector = previous ? previous.inspector : this.inspectorMotion.open;
     if (this.fullscreen) await this.closeFullscreen(false, true); else if (!leaving) this.appearance.retainCaret();
-    const title = name === 'glossary' ? 'Glossary' : 'Translation guidelines', root = el('section', 'fullscreen-view'), header = el('header', 'pane-header fullscreen-header'), titles = el('div', 'pane-heading'), actions = el('div', 'pane-actions'), body = el('div', 'pane-body fullscreen-body');
+    const title = name === 'projects' ? 'Projects' : name === 'glossary' ? 'Glossary' : 'Translation guidelines', root = el('section', 'fullscreen-view'), header = el('header', 'pane-header fullscreen-header'), titles = el('div', 'pane-heading'), actions = el('div', 'pane-actions'), body = el('div', 'pane-body fullscreen-body');
     root.dataset.view = name; root.setAttribute('role', 'region'); root.setAttribute('aria-label', title); root.tabIndex = -1;
-    titles.append(el('h2', 'pane-title', title), el('p', 'pane-context', this.project.project.title));
+    titles.append(el('h2', 'pane-title', title), el('p', 'pane-context', name === 'projects' ? 'Library overview' : this.project!.project.title));
     if (name === 'glossary') {const info = iconButton('info', 'About Glossary', () => {body.querySelector('.glossary-pane')?.dispatchEvent(new Event('glossary:help'));}); info.classList.add('glossary-info'); info.setAttribute('aria-pressed', 'false'); info.setAttribute('aria-expanded', 'false'); actions.append(info);}
-    actions.append(iconButton('close', name === 'glossary' ? 'Close glossary' : 'Close guidelines', () => this.closeFullscreen())); header.append(titles, actions); root.append(header, body);
+    actions.append(iconButton('close', name === 'projects' ? 'Close projects' : name === 'glossary' ? 'Close glossary' : 'Close guidelines', () => this.closeFullscreen())); header.append(titles, actions); root.append(header, body);
     this.fullscreen = {name, root, body, inspector, focus, anchor};
     this.top.inert = this.scroll.inert = true; this.top.setAttribute('aria-hidden', 'true'); this.scroll.setAttribute('aria-hidden', 'true');
     if (this.inspectorMotion.open) void this.inspectorMotion.set(false);
     this.main.append(root); this.syncToolbar();
     if (!previous) root.animate({opacity: [0, 1], transform: ['translateY(4px)', 'translateY(0)']}, motion());
-    await this.policyPanel(body, name);
+    if (name === 'projects') {
+      this.projectsView = new ProjectsView(body, {open: async id => {
+        if (id === this.project?.project.project_id) await this.closeFullscreen();
+        else {await this.reloadLibrary(); await this.goToText(id);}
+      }, settings: id => this.manage(false, id)});
+      await this.projectsView.mount();
+    } else await this.policyPanel(body, name);
     if (this.fullscreen?.root === root && !root.contains(document.activeElement)) root.focus({preventScroll: true});
   }
   private async closeFullscreen(restore = true, switching = false) {
     const view = this.fullscreen; if (!view) return;
     await flushPolicies(); if (this.fullscreen !== view) return;
+    if (view.name === 'projects') {this.projectsView?.dispose(); this.projectsView = null;}
     this.fullscreen = null; this.glossaryPane = null; view.root.inert = true;
     if (restore) {this.leaving = view; await view.root.animate({opacity: [1, 0], transform: ['translateY(0)', 'translateY(3px)']}, motion('fast')).finished.catch(() => {});}
     view.root.remove(); if (this.leaving === view) this.leaving = null; this.syncToolbar();

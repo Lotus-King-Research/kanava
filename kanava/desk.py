@@ -11,6 +11,7 @@ import json
 import re
 
 from .errors import KanavaError, fail
+from .storage import now
 
 ACTIVE = ('running', 'queued', 'paused', 'blocked', 'failed')
 # The job that best describes what is happening now: work under way, then work that needs you.
@@ -167,20 +168,84 @@ def place(services, project_id):
         return summary
 
 
-def desk(services, project_ids):
+def _overview(services, db, project, summary):
+    """Current-source coverage and project review debt in the same read snapshot as the desk."""
+    from .passages import FILTERS, Passages
+
+    project_id = summary['project_id']
+    source = db.execute("SELECT data FROM entities WHERE id=? AND kind='source_edition'",
+                        (project['selected_source_edition_id'],)).fetchone()
+    source = json.loads(source[0]) if source else {}
+    version = source.get('active_text_version_id')
+    current = [e for e in summary['editions'] if e['source_edition_id'] == project['selected_source_edition_id']
+               and e['text_version_id'] == version]
+    totals = dict.fromkeys(('total', 'with_text', 'accepted', *FILTERS), 0)
+    for edition in current:
+        counts = Passages(services).index(edition['translation_edition_id'], db=db, include_items=False)['counts']
+        edition['counts'] = counts
+        # Use the same policy-aware, attributed Ready count as the editor.
+        edition['ready'] = counts['ready']
+        totals['total'] += edition['total'] or 0
+        totals['with_text'] += (edition['total'] or 0) - counts['untranslated']
+        totals['accepted'] += edition['accepted']
+        for key in FILTERS:
+            totals[key] += counts[key]
+    if not current or any(e['total'] is None for e in current):
+        totals['total'] = None
+
+    assignments = dict.fromkeys(('reviewer', 'translator', 'unassigned'), 0)
+    for row in db.execute("""SELECT COALESCE(json_extract(data,'$.assigned_to'),'reviewer') assigned_to,count(*) total
+            FROM entities WHERE kind='annotation' AND project_id=?
+            AND json_extract(data,'$.type') IN ('editorial','research')
+            AND json_extract(data,'$.parent_annotation_id') IS NULL AND json_extract(data,'$.state')='open'
+            GROUP BY assigned_to""", (project_id,)):
+        assignments[row['assigned_to']] = row['total']
+    # A thread is a project obligation even when attached to an older source or archived edition.
+    # Count roots once; additional passage attachments and replies do not create extra obligations.
+    latest = db.execute('SELECT max(updated_at) FROM entities WHERE project_id=?', (project_id,)).fetchone()[0]
+    last_job = db.execute('SELECT max(updated_at) FROM jobs WHERE project_id=?', (project_id,)).fetchone()[0]
+    activity = max(filter(None, (project.get('updated_at'), latest, last_job, summary['last_edited_at'])), default=None)
+    attention = []
+    jobs = summary['processing']['counts']
+    for state in ('blocked', 'failed', 'paused'):
+        if jobs[state]:
+            attention.append(f"{jobs[state]} {state} job{'s' if jobs[state] != 1 else ''}")
+    if not current:
+        attention.append('No current translation editions')
+    elif totals['total'] is None:
+        attention.append('Source not segmented')
+    for key, text in (('alignment', 'need alignment'), ('draft', 'unaccepted drafts'),
+                      ('untranslated', 'untranslated passages'), ('ai_findings', 'passages with AI findings'),
+                      ('policy_updates', 'passages with policy updates')):
+        if totals[key]:
+            attention.append(f'{totals[key]} {text}')
+    priority = (0 if any(jobs[state] for state in ('blocked', 'failed', 'paused')) else
+                1 if jobs['running'] or jobs['queued'] else 2 if sum(assignments.values()) or attention else 3)
+    summary['editions'] = current
+    summary['overview'] = {**totals, 'open_threads': sum(assignments.values()), 'assignments': assignments,
+                           'last_activity_at': activity, 'attention': attention, 'priority': priority,
+                           'source_name': source.get('name'), 'archived': project.get('archived', False)}
+    return summary
+
+
+def desk(services, project_ids, overview=False):
     """The Library's view of a page of texts, one query set per text."""
     ids = [value for value in dict.fromkeys(project_ids) if value]
-    if len(ids) > 100:
-        fail('SCHEMA_INVALID', 'Ask for at most 100 texts at a time.')
+    limit = 40 if overview else 100
+    if len(ids) > limit:
+        fail('SCHEMA_INVALID', f'Ask for at most {limit} texts at a time.')
     r = services.workspace.repo
     with r.connection() as db:
         db.execute('BEGIN')
+        as_of = now()
         result = {}
         for project_id in ids:
             row = db.execute("SELECT data FROM entities WHERE id=? AND kind='project'", (project_id,)).fetchone()
             if row:
-                result[project_id] = _summary(services, db, project_id, json.loads(row['data']))
-        return {'projects': result}
+                project = json.loads(row['data'])
+                summary = _summary(services, db, project_id, project)
+                result[project_id] = _overview(services, db, project, summary) if overview else summary
+        return {'projects': result, **({'as_of': as_of} if overview else {})}
 
 
 def resume(services, project_id):

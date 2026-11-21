@@ -11,6 +11,7 @@
 @import './features/workbench.css';
 @import './features/pair-flow.css';
 @import './features/app-navigation.css';
+@import './features/projects.css';
 @import './features/translation-versions.css';
 @import './features/inspector.css';
 @import './features/note-threads.css';
