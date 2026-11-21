@@ -22,9 +22,14 @@ test('project, reader and publication appearance inherit independently and named
   const reopen = async (view: 'Reader' | 'Editor') => { await page.keyboard.press('Escape'); await expect(page.locator('dialog[open]')).toHaveCount(0); await page.getByRole('button',{name:view === 'Reader' ? 'Read' : 'Translate',exact:true}).click(); await openSettings(page, 'Appearance'); };
   await reopen('Reader'); await layer.selectOption('reader'); await change(page,'bo-size','32');
   await expect(page.locator('.source-text').first()).toHaveCSS('font-size','32px');
-  await reopen('Editor'); await layer.selectOption('publication'); await change(page,'bo-size','18');
+  // Publication typography has one home, in Publish beside the publication's preview; Settings links to it.
+  await reopen('Editor'); await expect(layer.locator('option[value="publication"]')).toHaveCount(0);
+  await page.getByRole('button',{name:'Open publication typography',exact:true}).click();
+  const publish = page.getByRole('region',{name:'Publish',exact:true}); await expect(publish).toBeVisible();
+  await expect(publish.getByLabel('Edit appearance for',{exact:true})).toHaveCount(0);
+  await change(page,'bo-size','18');
   await expect(page.locator('.source-text').first()).toHaveCSS('font-size','30px');
-  await expect(page.locator('.sample-tibetan')).toHaveCSS('font-size','18px');
+  await expect(publish.frameLocator('iframe').locator('.unit .source').first()).toHaveCSS('font-size','18px');
   await page.getByText('Named presets',{exact:true}).click(); await page.getByRole('button',{name:'Create preset',exact:true}).click();
   await page.getByLabel('Preset name',{exact:true}).fill('Pocket edition'); await page.getByRole('dialog',{name:'New appearance preset',exact:true}).getByRole('button',{name:'Create preset',exact:true}).click();
   await page.getByText('Named presets',{exact:true}).click(); await page.getByRole('button',{name:'Rename preset',exact:true}).click();
@@ -33,8 +38,10 @@ test('project, reader and publication appearance inherit independently and named
   await page.getByRole('dialog',{name:'Duplicate appearance preset',exact:true}).getByRole('button',{name:'Create copy',exact:true}).click();
   await expect(page.getByRole('dialog',{name:'Duplicate appearance preset',exact:true})).toHaveCount(0);
   const context = await (await page.request.get('/api/appearance/context?project_id='+project)).json(); expect(context.presets.map((p:{name:string})=>p.name)).toEqual(expect.arrayContaining(['Pocket reading','Pocket reading copy']));
-  await page.reload(); await openSettings(page, 'Appearance');
-  await expect(layer).toHaveValue('publication'); await expect(page.locator('.sample-tibetan')).toHaveCSS('font-size','18px');
+  // The link reopens Publish, whose typography kept its value; Settings is back on the layer it edited last.
+  await page.reload(); await expect(publish).toBeVisible();
+  await publish.getByText('Typography',{exact:true}).click(); await expect(publish.locator('[data-parameter="bo-size"] input[type="number"]')).toHaveValue('18');
+  await openSettings(page, 'Appearance'); await expect(layer).toHaveValue('reader');
   await layer.selectOption('project'); await page.getByRole('button',{name:'Inherit Tibetan Text size',exact:true}).click();
   await expect(page.locator('.source-text').first()).toHaveCSS('font-size','28px');
   await page.screenshot({path:'test-results/appearance-inheritance.png',fullPage:true});

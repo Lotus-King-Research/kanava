@@ -1,0 +1,63 @@
+/* Publish (publications.ts), the mode beside Translate and Read. It takes the text area, over the rail and the
+   inspector: the setup on the left with Create publication always at its foot, the preview on the right. Below
+   900 px the columns stack and the view scrolls as one. */
+@layer features {
+  .publish-view { position: absolute; inset: 0; z-index: var(--layer-pane); display: grid; grid-template-columns: minmax(var(--measure-menu), var(--measure-popover)) minmax(0, 1fr); min-width: 0; min-height: 0; background: var(--ground); outline: none; }
+
+  /* The setup scrolls; its actions stay at its foot. */
+  .publish-setup { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-inline-end: 1px solid var(--hairline); }
+  .publish-setup-body { flex: 1; min-height: 0; overflow: auto; padding: var(--space-6); }
+  .publish-title { margin-bottom: var(--space-4); }
+  .publication-controls { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; margin: 0; padding: 0; border: 0; }
+  .publication-controls:disabled { opacity: .65; }
+  .publication-checks { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); margin: 0; padding: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-control); }
+  .publication-checks label { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1); }
+  .publication-checks input { width: auto; min-height: 0; accent-color: var(--accent); }
+  .publish-typography, .publish-section { margin-top: var(--space-6); padding-top: var(--space-4); border-top: 1px solid var(--hairline); }
+  .publish-typography > summary { font-weight: var(--weight-strong); cursor: pointer; }
+  .publish-typography-lead { margin: var(--space-2) 0 var(--space-3); font-size: var(--text-sm); }
+  .publish-section > h3 { margin: 0 0 var(--space-3); font-size: var(--text-md); }
+  .publication-tasks > .completion-card { margin-block: 0 var(--space-2); padding: var(--space-3); }
+  .publication-tasks .completion-card > p { margin: 0 0 var(--space-1); }
+  .publication-tasks .completion-card > .panel-actions { margin: 0; }
+  .publication-history { display: flex; flex-direction: column; gap: var(--space-2); }
+  .publication-history-item { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1); width: 100%; min-height: 0; padding: var(--space-2) var(--space-3); text-align: start; white-space: normal; }
+  .publication-history-item.selected { border-color: var(--accent-text); }
+
+  .publish-actions { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3) var(--space-6) var(--space-4); border-top: 1px solid var(--hairline); background: var(--ground); }
+  .publish-actions > button.primary { align-self: stretch; }
+  .publish-status { margin: 0; font-size: var(--text-sm); overflow-wrap: anywhere; }
+  .publish-status:empty, .publish-findings:empty { display: none; }
+  .publish-findings { max-block-size: 12rem; overflow: auto; font-size: var(--text-sm); }
+
+  /* The preview: what it shows and its controls above the frame, which takes the rest of the height. */
+  .publish-preview { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; min-height: 0; padding: var(--space-6); }
+  .publish-preview-header { display: flex; flex: none; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--space-2) var(--space-4); max-block-size: 40%; overflow: auto; }
+  .publish-preview-titles { min-width: 0; }
+  .publish-preview-titles > p { margin: var(--space-1) 0 0; }
+  .publish-preview-titles > p:empty { display: none; }
+  .publish-preview-tools, .publication-pages { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+  .publication-result h3 { margin: 0; font-size: var(--text-md); }
+  .publication-result > p { margin: var(--space-1) 0 0; }
+  .publication-preview { flex: 1; width: 100%; min-height: 15rem; border: 1px solid var(--border); border-radius: var(--radius-container); background: var(--ground); }
+  .publication-downloads { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: var(--space-2) 0; }
+  .publication-download { padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-control); text-decoration: none; }
+  .publication-download:hover { background: var(--control); }
+  .publication-findings { padding-left: var(--space-6); overflow-wrap: anywhere; }
+  .publication-findings li { margin-bottom: var(--space-2); }
+
+  /* Settings › Appearance points to Publish for the publication's typography. */
+  .appearance-publication { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin-bottom: var(--space-4); }
+  .appearance-publication > p { margin: 0; }
+
+  @media (width < 900px) {
+    .publish-view { grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; align-content: start; overflow: auto; }
+    .publish-setup, .publish-preview { min-height: auto; }
+    .publish-setup { border-inline-end: 0; border-bottom: 1px solid var(--hairline); }
+    .publish-setup-body { overflow: visible; padding: var(--space-4) var(--space-2); }
+    .publish-actions { position: sticky; bottom: 0; z-index: var(--layer-raised); padding-inline: var(--space-2); }
+    .publish-preview { padding: var(--space-4) var(--space-2); }
+    .publish-preview-header { max-block-size: none; }
+    .publication-preview { flex: none; block-size: 80dvh; }
+  }
+}

@@ -19,6 +19,8 @@ export class Appearance {
   private statusNode = el('p', 'muted'); private message = 'Saved'; private preview = el('div'); private selectedPreset = '';
   private bookmark: Range | null = null; private backward = false; private scrollRevision = 0; private sampleText: Sample | undefined;
   private layerWrite: {layer: Layer; timer: number} | null = null; private layerFlight: Promise<void> | null = null;
+  /** Settings › Appearance offers Publish's typography from here; Publish itself edits it. */
+  private publishLink: (() => unknown) | undefined;
   get libraryId() { return this.context.library_id; }
   get pending() { return this.dirty || !!this.layerWrite || !!this.layerFlight; }
   async load() {
@@ -53,15 +55,28 @@ export class Appearance {
       } catch { this.message = 'A local recovery copy could not be applied. It remains in browser storage.'; }
     }
   }
+  /** Publish's typography: the publication layer alone, judged in Publish's own preview. */
   async publicationPanel(container: HTMLElement) {
-    await this.save(); this.editing = 'publication'; recoveryStorage.setItem(this.scopeKey(), this.editing);
+    await this.save(); if (this.editing !== 'publication') recoveryStorage.setItem(this.viewScopeKey(), this.editing);
+    this.editing = 'publication'; recoveryStorage.setItem(this.scopeKey(), this.editing);
     this.install(this.context); this.apply(); this.panel(container);
+  }
+  /** Settings › Appearance: Global, the project and each view. Publication typography is in Publish, which this links to. */
+  async viewPanel(container: HTMLElement, sample?: Sample, publish?: () => unknown) {
+    if (this.editing === 'publication') {
+      await this.save(); const previous = recoveryStorage.getItem(this.viewScopeKey()) as Layer | null, view = this.context.view as Layer;
+      this.editing = previous && previous !== 'publication' && this.context.layers[previous] ? previous : this.context.layers[view] && view !== 'publication' ? view : 'global';
+      recoveryStorage.setItem(this.scopeKey(), this.editing); this.install(this.context); this.apply();
+    }
+    this.publishLink = publish; this.panel(container, sample);
   }
   private valid(key: string, value: string | number) {
     const p = this.parameters.find(p => p.key === key); if (!p) return false;
     return p.type === 'number' ? typeof value === 'number' && Number.isFinite(value) && value >= p.minimum && value <= p.maximum : p.type === 'select' ? p.options!.includes(String(value)) : typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
   }
   private scopeKey() { return `kanava-appearance-scope:${this.context.library_id}:${this.context.project_id ?? 'global'}`; }
+  /** The layer Settings edited last, kept while Publish edits the publication layer. */
+  private viewScopeKey() { return `${this.scopeKey()}:view`; }
   private cacheKey() { return `kanava-appearance:${this.context.library_id}:${this.context.layers[this.editing]!.scope}`; }
   private cache() { try { if (this.dirty) recoveryStorage.setItem(this.cacheKey(), JSON.stringify({version: this.version, data: {...this.saved, values: this.values}, touched: [...this.touched]})); else recoveryStorage.removeItem(this.cacheKey()); } catch { this.message = 'Browser recovery storage is unavailable. Keep this window open until settings are saved.'; } }
   private order(layer: Layer): Layer[] { return layer === 'global' ? ['global'] : layer === 'project' ? ['global', 'project'] : ['global', 'project', layer]; }
@@ -196,15 +211,24 @@ export class Appearance {
     }, 'primary')); name.focus();
   }
   panel(container: HTMLElement, sample?: Sample) {
-    if (sample) this.sampleText = sample; this.panelNode = container; container.replaceChildren(); const scopes = Object.keys(this.context.layers) as Layer[];
-    const layer = select(scopes.map(value => ({value, label: names[value]})), this.editing); layer.onchange = () => void (async () => { const target = layer.value as Layer; await this.save(); this.editing = target; recoveryStorage.setItem(this.scopeKey(), target); this.install(this.context); this.apply(); this.panel(container); })().catch(error => { layer.value = this.editing; report(error); });
-    container.append(field('Edit appearance for', layer), el('p', 'muted', 'Global → project → view. Each control shows its inherited value or override. Publication has its own preview.'));
+    if (sample) this.sampleText = sample; this.panelNode = container; container.replaceChildren();
+    // The publication layer is edited in Publish, beside the publication's own preview; everything else is edited here.
+    const publication = this.editing === 'publication', scopes = (Object.keys(this.context.layers) as Layer[]).filter(value => value !== 'publication');
+    if (!publication) {
+      const layer = select(scopes.map(value => ({value, label: names[value]})), this.editing); layer.onchange = () => void (async () => { const target = layer.value as Layer; await this.save(); this.editing = target; recoveryStorage.setItem(this.scopeKey(), target); recoveryStorage.setItem(this.viewScopeKey(), target); this.install(this.context); this.apply(); this.panel(container); })().catch(error => { layer.value = this.editing; report(error); });
+      container.append(field('Edit appearance for', layer), el('p', 'muted', 'Global → project → view. Each control shows its inherited value or override.'));
+      if (this.context.layers.publication) {
+        const pointer = el('div', 'appearance-publication'); pointer.append(el('p', 'muted', 'Publication typography is set in Publish, beside the publication’s preview.'));
+        if (this.publishLink) pointer.append(button('Open publication typography', () => {void this.publishLink?.();}));
+        container.append(pointer);
+      }
+    }
     this.statusNode = el('p', 'muted'); const compare = button('Compare local and saved settings', () => this.compare(), 'quiet appearance-conflict'); container.append(this.statusNode, compare);
-    // The preview shows the passage you are working on, so a change is judged on your own text.
+    // The preview shows the passage you are working on, so a change is judged on your own text. Publish has the publication's own.
     const shown = this.sampleText ?? {label: '', source: 'ཆོས་ཀྱི་དབྱིངས།', target: 'The expanse of reality.', phonetic: 'chö kyi ying'};
     this.preview = el('div', 'appearance-preview'); this.preview.append(el('p', 'caption', names[this.editing] + ' preview' + (shown.label ? ' · ' + shown.label : '')), el('p', 'sample-tibetan', shown.source), el('p', 'sample-target', shown.target || 'Not translated yet'));
     if (shown.phonetic) this.preview.append(el('p', 'sample-phonetic', shown.phonetic));
-    this.preview.querySelector('.sample-tibetan')!.setAttribute('lang', 'bo'); container.append(this.preview);
+    this.preview.querySelector('.sample-tibetan')!.setAttribute('lang', 'bo'); if (!publication) container.append(this.preview);
     const presetBox = el('details', 'appearance-presets'); presetBox.append(el('summary', '', 'Named presets'));
     const presets = this.context.presets.filter(p => !p.archived); if (!presets.some(p => p.preset_id === this.selectedPreset)) this.selectedPreset = presets[0]?.preset_id ?? '';
     const menu = select(presets.map(p => ({value: p.preset_id, label: `${p.name} · ${p.project_id ? 'project' : 'shared'} · ${p.purpose}`})), this.selectedPreset); menu.onchange = () => { this.selectedPreset = menu.value; };

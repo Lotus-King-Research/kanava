@@ -2,6 +2,7 @@ import {test, expect} from '@playwright/test';
 import {readdir, readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {goToPassage, showRail, textReady} from './navigation_helpers';
+import {openPublish} from './view_helpers';
 
 const cases = [{adapter:'tashi-v1', pairs:117, notes:80}, {adapter:'pearls-v1', pairs:674, notes:2597}, {adapter:'root-v1', pairs:2667, notes:0}];
 const headers = {'X-Kanava-Client':'agent-cli'};
@@ -57,8 +58,7 @@ for (const example of cases) test(`actual ${example.adapter}: prepared file impo
     expect(response.ok(),await response.text()).toBeTruthy();const preview=await response.json();
     expect(preview.html).toContain('data:image/png;base64,');
     expect(preview.html).not.toContain('![Native Sanskrit title');
-    await page.getByRole('button',{name:'Publish',exact:true}).click();
-    const publication=page.getByRole('dialog',{name:'Publish',exact:true});
+    const publication=await openPublish(page);
     await publication.getByLabel('Editorial comments',{exact:true}).check();
     await publication.getByRole('group',{name:'Files',exact:true}).getByLabel('Word',{exact:true}).uncheck();
     await publication.getByRole('group',{name:'Files',exact:true}).getByLabel('PDF',{exact:true}).uncheck();

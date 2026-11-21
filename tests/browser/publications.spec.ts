@@ -1,4 +1,5 @@
-import {chooseProject} from './navigation_helpers';
+import {chooseProject, menuCommand} from './navigation_helpers';
+import {openPublish, selectView} from './view_helpers';
 import {test, expect} from '@playwright/test';
 import {writeFile} from 'node:fs/promises';
 
@@ -63,52 +64,106 @@ test('publication GUI saves current text, keeps old previews, gates final, and e
   test.setTimeout(90000);
   await page.goto('/');
   await chooseProject(page, /Typography and editing fixture/);
+  await selectView(page, 'editor');
   const editor = page.getByRole('textbox', {name: 'Translation passage 1', exact: true});
   await editor.fill('The exact draft at publication time.');
-  await page.getByRole('button', {name: 'Publish', exact: true}).click();
-  const modal = page.getByRole('dialog', {name: 'Publish', exact: true});
-  await modal.getByRole('group', {name: 'Files', exact: true}).getByLabel('Word', {exact: true}).uncheck();
-  await modal.getByRole('group', {name: 'Files', exact: true}).getByLabel('PDF', {exact: true}).uncheck();
-  await modal.getByRole('button', {name: 'Publication typography'}).click();
-  const typography = page.getByRole('dialog', {name: 'Publication typography', exact: true});
-  await expect(typography.getByLabel('Edit appearance for')).toHaveValue('publication');
+  const view = await openPublish(page);
+  const status = view.locator('.publish-actions').getByRole('status'), preview = view.frameLocator('iframe');
+  await view.getByRole('group', {name: 'Files', exact: true}).getByLabel('Word', {exact: true}).uncheck();
+  await view.getByRole('group', {name: 'Files', exact: true}).getByLabel('PDF', {exact: true}).uncheck();
+  // Publication typography is a section of Publish, on the publication layer alone, and the preview follows it.
+  await expect(preview.locator('.unit .target').first()).toHaveText('The exact draft at publication time.');
+  await view.getByText('Typography', {exact: true}).click();
+  const typography = view.locator('.publish-typography');
+  await expect(typography.getByLabel('Edit appearance for')).toHaveCount(0);
+  await expect(typography.locator('[data-parameter="target-size"] .parameter-origin')).toContainText(/Publication override|Inherited/);
   await typography.locator('[data-parameter="target-size"] input[type="number"]').fill('22');
   await typography.locator('[data-parameter="target-size"] input[type="number"]').press('Tab');
-  await typography.getByRole('button', {name: 'Close', exact: true}).click();
-  await modal.getByRole('button', {name: 'Create publication', exact: true}).click();
-  await expect(modal.getByRole('status')).toHaveText('Publication saved.', {timeout: 45000});
-  const preview = modal.frameLocator('iframe');
+  await expect(preview.locator('.unit .target').first()).toHaveCSS('font-size', '22px');
+  await view.getByRole('button', {name: 'Create publication', exact: true}).click();
+  await expect(status).toHaveText('Publication saved.', {timeout: 45000});
   await expect(preview.locator('.unit .target').first()).toHaveText('The exact draft at publication time.');
   await expect(preview.locator('.unit .target').first()).toHaveCSS('font-size', '22px');
   await expect(preview.locator('.unit .source')).toHaveCount(4);
-  const firstText = modal.getByRole('link', {name: 'Text', exact: true}); const firstURL = await firstText.getAttribute('href');
+  const firstText = view.getByRole('link', {name: 'Text', exact: true}); const firstURL = await firstText.getAttribute('href');
   const downloadPromise = page.waitForEvent('download'); await firstText.click();
   const download = await downloadPromise; expect(download.suggestedFilename()).toMatch(/\.txt$/);
-  await modal.getByLabel('Publication status').selectOption('final');
-  await expect(modal.locator('.publication-result h3')).toHaveText('Final preview · Translation + Tibetan');
+  await view.getByLabel('Publication status').selectOption('final');
+  await expect(view.locator('.publication-result h3')).toHaveText('Final preview · Translation + Tibetan');
   await expect(preview.locator('.draft-status,.unit-state')).toHaveCount(0);
-  await expect(modal.locator('.publication-result').getByText(/unresolved checks/)).toBeVisible();
-  await expect(modal.getByRole('link', {name: 'Text', exact: true})).toHaveCount(0);
-  await modal.getByRole('button', {name: 'Create publication', exact: true}).click();
-  await expect(modal.getByRole('status')).toContainText('Final');
-  await expect(modal.getByRole('alert').getByText(/unresolved checks/)).toBeVisible();
-  await modal.locator('.publication-history-item').filter({hasText: 'Draft'}).first().click();
-  await expect(modal.getByRole('link', {name: 'Text', exact: true})).toHaveAttribute('href', firstURL!);
+  await expect(view.locator('.publication-result').getByText(/unresolved checks/)).toBeVisible();
+  await expect(view.getByRole('link', {name: 'Text', exact: true})).toHaveCount(0);
+  await view.getByRole('button', {name: 'Create publication', exact: true}).click();
+  await expect(status).toContainText('Final');
+  await expect(view.getByRole('alert').getByText(/unresolved checks/)).toBeVisible();
+  await view.locator('.publication-history-item').filter({hasText: 'Draft'}).first().click();
+  await expect(view.getByRole('link', {name: 'Text', exact: true})).toHaveAttribute('href', firstURL!);
   await expect(preview.locator('.draft-status')).toBeVisible();
-  await modal.getByLabel('Layout', {exact: true}).selectOption('source');
-  await expect(modal.getByLabel('Translation edition', {exact: true})).toBeDisabled();
-  await modal.getByRole('button', {name: 'Create publication', exact: true}).click();
-  await expect(modal.getByRole('status')).toHaveText('Publication saved.', {timeout: 45000});
+  await view.getByLabel('Layout', {exact: true}).selectOption('source');
+  await expect(view.getByLabel('Translation edition', {exact: true})).toBeDisabled();
+  await view.getByRole('button', {name: 'Create publication', exact: true}).click();
+  await expect(status).toHaveText('Publication saved.', {timeout: 45000});
   await expect(preview.locator('.unit .source')).toHaveCount(4); await expect(preview.locator('.unit .target')).toHaveCount(0);
-  await expect(modal.locator('.publication-result h3')).toHaveText('Final · Tibetan');
+  await expect(view.locator('.publication-result h3')).toHaveText('Final · Tibetan');
   await page.screenshot({path: 'test-results/publication-workspace.png'});
-  await modal.getByRole('button', {name: 'Close', exact: true}).click();
+  await selectView(page, 'editor'); await expect(view).toBeHidden();
   await editor.fill('A later draft does not change that publication.');
-  await page.getByRole('button', {name: 'Publish', exact: true}).click();
-  await modal.locator('.publication-history-item').filter({hasText: 'Draft'}).first().click();
+  await openPublish(page);
+  await view.locator('.publication-history-item').filter({hasText: 'Draft'}).first().click();
   await expect(preview.locator('.unit .target').first()).toHaveText('The exact draft at publication time.');
-  // Restore the shared editing fixture; subsequent memory tests intentionally inspect its latest draft.
-  await modal.getByRole('button', {name: 'Close', exact: true}).click();
+  // Restore the shared editing fixture and its typography; subsequent tests inspect its latest draft.
+  await view.getByRole('button', {name: 'Inherit Translation Text size', exact: true}).click();
+  await view.getByLabel('Layout', {exact: true}).selectOption('target_source'); await view.getByLabel('Publication status').selectOption('draft');
+  await selectView(page, 'editor');
   await editor.fill('Tibetan text.');
   await expect(page.locator('.segment-row').first().locator('.save-status')).toHaveAttribute('data-activity','saved');
+});
+
+test('Publish is a mode: its URL, its place and its exports survive switching modes, and it stacks when narrow', async ({page}) => {
+  test.setTimeout(90000);
+  await page.goto('/');
+  await chooseProject(page, /Typography and editing fixture/);
+  await selectView(page, 'reader');
+  const view = await openPublish(page), status = view.locator('.publish-actions').getByRole('status');
+  await expect(page).toHaveURL(/[?&]view=publish\b/);
+  // Setup on the left with Create publication in view; the live preview on the right, drawn on its own.
+  const setup = view.getByRole('region', {name: 'Publication setup', exact: true}), output = view.getByRole('region', {name: 'Preview', exact: true});
+  const create = view.getByRole('button', {name: 'Create publication', exact: true});
+  const [left, right] = [await setup.boundingBox(), await output.boundingBox()];
+  expect(left!.x + left!.width).toBeLessThanOrEqual(right!.x + 1); expect(Math.abs(left!.y - right!.y)).toBeLessThan(2);
+  await expect(create).toBeInViewport();
+  await expect(view.getByText(/^Unsaved · passages 1–4 of 4/)).toBeVisible({timeout: 25000});
+  await expect(view.frameLocator('iframe').locator('.unit')).toHaveCount(4);
+  // Esc stays in the mode; a place opens over it and closes back to it.
+  await page.keyboard.press('Escape'); await expect(view).toBeVisible();
+  await menuCommand(page, 'Glossary'); const glossary = page.getByRole('region', {name: 'Glossary', exact: true});
+  await expect(glossary).toBeVisible(); await expect(view).toBeHidden();
+  await page.keyboard.press('Escape'); await expect(glossary).toHaveCount(0); await expect(view).toBeVisible();
+  await expect(page.locator('.bar-modes').getByRole('button', {name: 'Publish', exact: true})).toHaveAttribute('aria-current', 'page');
+  // An export started here keeps going while you read; on return its task and its publication are in Publish.
+  const before = await view.locator('.publication-history-item').count();
+  await view.getByLabel('Layout', {exact: true}).selectOption('target');
+  await create.click(); await expect(status).not.toBeEmpty();
+  await selectView(page, 'reader'); await expect(view).toBeHidden(); await expect(page).toHaveURL(/[?&]view=reader\b/);
+  await openPublish(page);
+  await expect(status).toHaveText('Publication saved.', {timeout: 45000});
+  await expect(view.locator('.publication-history-item')).toHaveCount(before + 1);
+  await expect(view.locator('.publication-tasks .completion-card').first()).toContainText('completed');
+  await expect(view.getByLabel('Layout', {exact: true})).toHaveValue('target');
+  // The mode is in the URL: a reload comes back to Publish over the text's own mode.
+  await page.reload(); await expect(view).toBeVisible();
+  await expect(page.locator('.bar-modes').getByRole('button', {name: 'Publish', exact: true})).toHaveAttribute('aria-current', 'page');
+  await page.locator('.bar-modes').getByRole('button', {name: 'Read', exact: true}).click();
+  await expect(page.locator('.text-scroll.continuous-reader[data-mounted="true"]')).toBeVisible(); await expect(view).toBeHidden();
+  // At 390 px the columns stack, setup above the preview, and nothing scrolls sideways.
+  await page.setViewportSize({width: 390, height: 844});
+  try {
+    await openPublish(page);
+    const [top, bottom] = [await setup.boundingBox(), await output.boundingBox()];
+    expect(top!.y + top!.height).toBeLessThanOrEqual(bottom!.y + 1); expect(top!.width).toBeGreaterThan(300);
+    expect(await view.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await expect(create).toBeInViewport();
+    await page.screenshot({path: 'test-results/publication-narrow.png'});
+  } finally { await page.setViewportSize({width: 1920, height: 1000}); }
+  await selectView(page, 'editor');
 });

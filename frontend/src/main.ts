@@ -68,8 +68,10 @@ type WordsFocus = '' | 'research' | 'alignment' | 'phonetics';
 const inspectorTabs: [InspectorTab, string][] = [['review', 'Review'], ['words', 'Words'], ['history', 'History']];
 /** An edition in the bar: the two default editions need only their first word beside the title, Readable · en and Word · en. */
 const editionLabel = (edition: Edition) => `${/^(readable|word) translation$/i.test(edition.name) ? edition.name.split(' ')[0] : edition.name} · ${edition.target_language}`;
-/** Where the reader was: a project, an edition, a view and a place in the text. Back and forward return to these. */
-type Place = {project: string; edition: string; view: 'editor' | 'reader'; segment: number | null; position: ReadingPosition | null};
+/** The modes in the bar: Translate and Read show the text; Publish has a view of its own over it. */
+type Mode = 'editor' | 'reader' | 'publish';
+/** Where the reader was: a project, an edition, a mode and a place in the text. Back and forward return to these. */
+type Place = {project: string; edition: string; view: Mode; segment: number | null; position: ReadingPosition | null};
 /** A history entry: the place, and how many entries Kanava has added before it. */
 type Visit = {kanava: Place; depth: number};
 /** The places the menu opens over the text area. */
@@ -151,7 +153,9 @@ class Workbench {
   // The bar (stage 5): where you are, the mode, and what is happening.
   private status: TextStatus | null = null; private statusSignature = ''; private chip: HTMLButtonElement | null = null; private chipRetry: HTMLButtonElement | null = null; private chipPanel: FloatingPanel | null = null;
   private saveControl: HTMLButtonElement | null = null; private barProgress: {meter: HTMLProgressElement; text: HTMLElement; draft: HTMLElement} | null = null; private barSubtitle: HTMLElement | null = null;
-  private publishing = false; private reviewShown = false;
+  /** Publish (publications.ts): the open project's view, kept while other modes are shown, and whether it is the mode now.
+   * `view` stays the text's own mode, Translate or Read, which the text keeps under Publish. */
+  private publication: Publications | null = null; private publishing = false; private publishInspector = false; private reviewShown = false;
   // The outline rail (stage 5) and every passage of the text for its map, whatever the find shows.
   private readonly rail = new OutlineRail({
     go: id => this.goToPassage(id, false), unresolved: direction => this.moveUnresolved(direction), finding: direction => this.moveFinding(direction),
@@ -208,9 +212,10 @@ class Workbench {
       if (document.querySelector('dialog[open], .floating-panel:popover-open:not([inert])')) return;
       // Editors with keys of their own, a full-screen view and source editing take only the commands that work anywhere.
       const target = event.target instanceof HTMLElement ? event.target : null;
-      const restricted = !!this.fullscreen || !!this.sourceEditor || !!target?.closest('[data-policy-field], .phonetic-editing, .glossary-pane, .thread-pane, .version-inspector, .words-lookup');
+      const restricted = !!this.fullscreen || this.publishing || !!this.sourceEditor || !!target?.closest('[data-policy-field], .phonetic-editing, .glossary-pane, .thread-pane, .version-inspector, .words-lookup');
       if (this.commands.handle(event, restricted)) return;
-      if (event.key === 'Escape' && !document.querySelector('dialog[open]')) {if (this.fullscreen) {void this.closeFullscreen().catch(report); return;} if (this.boundary?.wanted && (!this.inspectorMotion.open || this.boundary.disclosure.node.contains(document.activeElement))) void this.closeWordBoundaries(); else if (this.focusMode && !this.inspectorMotion.open) void this.setFocus(false); else void this.closePanel();}
+      // Esc closes a place, returning to the mode under it; Publish is a mode, so it stays.
+      if (event.key === 'Escape' && !document.querySelector('dialog[open]')) {if (this.fullscreen) {void this.closeFullscreen().catch(report); return;} if (this.publishing) return; if (this.boundary?.wanted && (!this.inspectorMotion.open || this.boundary.disclosure.node.contains(document.activeElement))) void this.closeWordBoundaries(); else if (this.focusMode && !this.inspectorMotion.open) void this.setFocus(false); else void this.closePanel();}
     });
     // Back and forward (⌘[ ⌘], or the browser's own) return to the places jumps left.
     window.addEventListener('popstate', event => {
@@ -267,7 +272,8 @@ class Workbench {
   }
   /** Every command, once: the palette lists these, the keyboard reaches them, tooltips show their keys. */
   private registerCommands() {
-    const open = () => !!this.project && !!this.edition, text = () => open() && !this.sourceEditor && !this.fullscreen && !this.glossaryTable, editor = () => text() && this.view === 'editor';
+    // The modes switch wherever the text area is not covered by a place; the text's own commands need the text on screen.
+    const open = () => !!this.project && !!this.edition, modes = () => open() && !this.sourceEditor && !this.fullscreen && !this.glossaryTable, text = () => modes() && !this.publishing, editor = () => text() && this.view === 'editor';
     const passage = () => text() && !!this.active, eid = () => this.edition!.translation_edition_id;
     const tab = (name: InspectorTab) => ({keyboard}: {keyboard: boolean}) => this.openTab(name, this.active!, eid(), '', keyboard);
     const undoable = (redo: boolean) => editor() && undoPassage(eid(), redo) !== null;
@@ -312,8 +318,8 @@ class Workbench {
       {id: 'edit.italic', title: 'Italic', group: 'Edit', keys: `${modKey}I`, when: () => this.formattable(), run: () => this.formatSelection('italic')},
       {id: 'edit.link', title: 'Link', group: 'Edit', keys: `${modKey}K with a selection`, when: () => this.formattable(), run: () => this.formatSelection('link')},
       {id: 'save', title: 'Save now', group: 'Edit', chords: [{key: 's', mod: true}], anywhere: true, aliases: ['Save drafts and appearance', 'Flush'], run: () => this.saveAction()},
-      {id: 'view.editor', title: 'Translate', group: 'View', aliases: ['Editor', 'Edit', 'Translation mode'], when: text, run: () => this.view === 'editor' ? undefined : this.switchView('editor')},
-      {id: 'view.reader', title: 'Read', group: 'View', aliases: ['Reader', 'Reading mode'], when: text, run: () => this.view === 'reader' ? undefined : this.switchView('reader')},
+      {id: 'view.editor', title: 'Translate', group: 'View', aliases: ['Editor', 'Edit', 'Translation mode'], when: modes, run: () => this.view === 'editor' && !this.publishing ? undefined : this.switchView('editor')},
+      {id: 'view.reader', title: 'Read', group: 'View', aliases: ['Reader', 'Reading mode'], when: modes, run: () => this.view === 'reader' && !this.publishing ? undefined : this.switchView('reader')},
       {id: 'contents.toggle', title: 'Show or hide contents', group: 'View', aliases: ['Hide contents', 'Show contents', 'Collapse contents', 'Sidebar', 'Outline'], when: () => text() && this.layout.rail !== 'none', run: () => this.toggleRail()},
       {id: 'focus', title: 'Focus mode', group: 'View', chords: [{key: 'Period', mod: true}], aliases: ['Hide the bar', 'Distraction free', 'Typewriter', 'Zen'], when: () => this.focusMode || text(), run: () => this.setFocus(!this.focusMode)},
       {id: 'theme.daylight', title: 'Daylight theme', group: 'View', aliases: ['Light theme', 'Bright room', 'Theme'], when: () => this.theme() !== 'daylight', run: () => this.appearance.choose('theme', 'daylight')},
@@ -342,7 +348,7 @@ class Workbench {
       {id: 'edition.add', title: 'Add edition', group: 'Project', aliases: ['New translation edition'], when: () => open() && !this.sourceEditor && !this.project!.project.archived, run: () => this.projectSettingsAt('editions', settings => settings.addEdition())},
       {id: 'language.add', title: 'Add language', group: 'Project', aliases: ['Add target language', 'New target language'], when: () => open() && !this.sourceEditor && !this.project!.project.archived, run: () => this.projectSettingsAt('editions', settings => settings.addLanguage())},
       {id: 'source', title: 'Source editions', group: 'Project', aliases: ['Edit the source', 'Original source'], when: () => open() && !this.sourceEditor, detail: () => this.project?.source_editions.find(item => item.source_edition_id === this.edition?.source_edition_id)?.name ?? '', run: () => this.projectSettingsAt('sources')},
-      {id: 'publish', title: 'Publish', group: 'Project', aliases: ['Export', 'PDF', 'EPUB'], when: text, run: () => this.publish()},
+      {id: 'publish', title: 'Publish', group: 'View', aliases: ['Export', 'PDF', 'EPUB', 'Publishing mode', 'Publication'], when: modes, run: () => this.publish()},
       {id: 'library', title: 'Library', group: 'Library', aliases: ['Projects', 'Texts', 'Open a project'], run: () => this.openLibrary()},
       {id: 'new', title: 'New translation', group: 'Library', aliases: ['Import a text'], run: () => this.importDialog()},
       {id: 'backups', title: 'Backups', group: 'Library', aliases: ['Library backups'], run: () => this.openSettings('backups')},
@@ -421,7 +427,7 @@ class Workbench {
   }
   private async goToPassage(id: number, level = true) {
     await this.jump(async () => {
-      await this.closeGlossaryTable(false); await this.closeFullscreen(false);
+      await this.closeGlossaryTable(false); await this.leavePublish(false); await this.closeFullscreen(false);
       if (!this.viewport?.contains(id)) await this.applyFind({...this.findState, query: '', filter: 'all'});
       await this.viewport?.jump(id); await this.activate(id); if (this.view === 'editor' && level) this.passageLevel(id);
     });
@@ -434,17 +440,18 @@ class Workbench {
     if (link.edition && !this.project.editions.some(edition => edition.translation_edition_id === link.edition && edition.project_id === link.project && !edition.archived)) throw new Error('This linked edition is unavailable in the requested project.');
     await this.flush(); await this.closeGlossaryTable(false); await this.closeFullscreen(false);
     if (link.edition) await this.switchEdition(link.edition);
-    if (link.view && link.view !== this.view) await this.switchView(link.view);
+    if (link.view === 'publish') await this.publish();
+    else if (link.view && (this.publishing || link.view !== this.view)) await this.switchView(link.view);
   }
   private async switchEdition(id: string) {
     const project = this.project, next = project?.editions.find(e => e.translation_edition_id === id && !e.archived); if (!project || !next || this.edition?.translation_edition_id === id) return;
-    await this.jump(async () => {await this.flush(); if (this.project !== project) return; this.edition = next; this.active = null; this.activeState = null; this.editingSelection = null; this.rememberView(); this.renderHeader(); if (this.inspectorMotion.open) await this.renderPanel(); await this.loadRows();});
+    await this.jump(async () => {await this.flush(); if (this.project !== project) return; this.edition = next; this.active = null; this.activeState = null; this.editingSelection = null; this.publication?.follow(project, next); this.rememberView(); this.renderHeader(); if (this.inspectorMotion.open) await this.renderPanel(); await this.loadRows();});
   }
 
   // Back and forward: each jump leaves an entry in the window's history for where you were.
   private place(): Place | null {
     if (!this.project || !this.edition || this.sourceEditor) return null;
-    return {project: this.project.project.project_id, edition: this.edition.translation_edition_id, view: this.view, segment: this.active, position: this.viewport?.location() ?? null};
+    return {project: this.project.project.project_id, edition: this.edition.translation_edition_id, view: this.publishing ? 'publish' : this.view, segment: this.active, position: this.viewport?.location() ?? null};
   }
   private remember(push = false) {
     const place = this.place();
@@ -480,26 +487,29 @@ class Workbench {
       const edition = this.project?.editions.find(item => item.translation_edition_id === place.edition && !item.archived);
       if (!edition) throw new Error('This history entry’s edition is unavailable in the requested project.');
       await this.switchEdition(edition.translation_edition_id);
-      if (place.view !== this.view) await this.switchView(place.view);
+      // A Publish entry keeps the text's own mode and place under it.
+      const publish = place.view === 'publish';
+      if (!publish && (this.publishing || place.view !== this.view)) await this.switchView(place.view);
       // A place outside the current find is shown by showing every passage again.
       const target = place.position?.segment_id ?? place.segment;
       if (target && this.viewport && !this.viewport.contains(target) && this.searching) await this.clearFind();
-      const viewport = this.viewport; if (!viewport) return;
-      if (place.position && viewport.contains(place.position.segment_id)) await viewport.jump(place.position.segment_id, place.position);
-      else if (place.segment && viewport.contains(place.segment)) await viewport.jump(place.segment);
-      if (place.segment && viewport.contains(place.segment)) {await this.activate(place.segment); if (level && this.view === 'editor') this.passageLevel(place.segment, false);}
+      const viewport = this.viewport;
+      if (viewport && place.position && viewport.contains(place.position.segment_id)) await viewport.jump(place.position.segment_id, place.position);
+      else if (viewport && place.segment && viewport.contains(place.segment)) await viewport.jump(place.segment);
+      if (viewport && place.segment && viewport.contains(place.segment)) {await this.activate(place.segment); if (level && this.view === 'editor' && !publish) this.passageLevel(place.segment, false);}
+      if (publish) await this.publish();
     } finally {this.restoring = false;}
   }
 
   // Regions: F6 (or ⌘⌥.) moves between the bar, the toolbar, the text or a full-screen view, and the inspector.
   private regions() {
     const list = [this.appbar]; if (this.glossaryTable) return [...list, this.glossaryTable.root];
-    if (this.fullscreen) list.push(this.fullscreen.root); else {if (this.top.childElementCount) list.push(this.top); if (this.layout.rail !== 'none' && this.rail.node.checkVisibility()) list.push(this.rail.node); list.push(this.scroll);}
+    if (this.fullscreen) list.push(this.fullscreen.root); else if (this.publishing && this.publication) list.push(this.publication.root); else {if (this.top.childElementCount) list.push(this.top); if (this.layout.rail !== 'none' && this.rail.node.checkVisibility()) list.push(this.rail.node); list.push(this.scroll);}
     if (this.inspectorMotion.open) list.push(this.inspector); return list;
   }
   private cycleRegion(direction: number) {
     const list = this.regions(), at = list.findIndex(region => region.contains(document.activeElement));
-    this.enterRegion(at < 0 ? this.fullscreen?.root ?? this.scroll : list[(at + direction + list.length) % list.length]);
+    this.enterRegion(at < 0 ? this.fullscreen?.root ?? (this.publishing ? this.publication?.root : undefined) ?? this.scroll : list[(at + direction + list.length) % list.length]);
   }
   private enterRegion(region: HTMLElement) {
     // The inspector is entered at its selected tab, unless focus was last on something inside the tab.
@@ -666,15 +676,48 @@ class Workbench {
     const id = this.active, eid = this.edition?.translation_edition_id, row = id ? this.sessions.get(id)?.row : undefined, control = id ? this.scroll.querySelector<HTMLButtonElement>(`.pair-row[data-segment="${id}"] .style-action`) : null;
     if (id && eid && row && control) await this.changeFormatting(value, control, row, eid);
   }
+  /** Publish, the mode beside Translate and Read: its view takes the text area, over the rail and the inspector, and
+   * keeps its setup, preview and exports while you work in the other modes. The text stays where it was under it. */
   private async publish() {
-    if (!this.project || !this.edition) return;
-    const publications = new Publications(this.project, this.edition, () => this.flush(true), this.appearance), opening = publications.open();
-    this.publishing = true; this.renderHeader();
-    publications.modal.addEventListener('close', () => {
-      this.publishing = false; this.renderHeader();
-      if (document.activeElement === document.body) this.appbar.querySelector<HTMLElement>('[data-command="publish"]')?.focus({preventScroll: true});
-    }, {once: true});
-    await opening;
+    if (!this.project || !this.edition || this.sourceEditor) return;
+    await this.closeGlossaryTable(false); await this.closeFullscreen(false);
+    const project = this.project, edition = this.edition; if (!project || !edition) return;
+    if (this.publication && this.publication.projectId !== project.project.project_id) this.closePublish();
+    const view = this.publication ??= new Publications(project, edition, () => this.flush(true), this.appearance);
+    if (!view.root.isConnected) this.body.append(view.root);
+    if (!this.publishing) {
+      this.appearance.retainCaret(); this.publishInspector = this.inspectorMotion.open;
+      if (this.inspectorMotion.open) void this.inspectorMotion.set(false);
+      this.bubble.hide(); this.publishing = true; this.renderHeader();
+      if (!this.restoring && !this.jumping) this.remember();
+    }
+    await this.syncPublish();
+    if (this.publishing && !this.appbar.contains(document.activeElement) && !view.root.contains(document.activeElement)) view.root.focus({preventScroll: true});
+  }
+  /** Shows Publish while it is the mode and no place covers it. The text stays out of reach under Publish or a place over
+   * it; the rail and the inspector only under Publish itself, so a place over Publish has the rail beside it as anywhere. */
+  private async syncPublish() {
+    const view = this.publication, shown = this.publishing && !this.fullscreen && !this.glossaryTable;
+    for (const node of [this.rail.node, this.inspectorMotion.shell]) {node.inert = shown; if (shown) node.setAttribute('aria-hidden', 'true'); else node.removeAttribute('aria-hidden');}
+    if (this.publishing) {this.top.inert = this.scroll.inert = true; this.top.setAttribute('aria-hidden', 'true'); this.scroll.setAttribute('aria-hidden', 'true');}
+    else if (!this.fullscreen && !this.glossaryTable) {this.top.inert = this.scroll.inert = false; this.top.removeAttribute('aria-hidden'); this.scroll.removeAttribute('aria-hidden');}
+    if (!view) return;
+    if (shown) await view.show(); else view.hide();
+  }
+  /** Leaves Publish for the text's own mode. With restore, the text takes back its caret and the inspector that was open. */
+  private async leavePublish(restore = true) {
+    if (!this.publishing) return;
+    const focused = !!this.publication?.root.contains(document.activeElement);
+    this.publishing = false; await this.syncPublish(); this.renderHeader();
+    const inspector = this.publishInspector; this.publishInspector = false;
+    if (!restore) return;
+    if (!this.appearance.restoreCaret() && focused) this.appbar.querySelector<HTMLElement>(`[data-command="${this.view === 'reader' ? 'view.reader' : 'view.editor'}"]`)?.focus({preventScroll: true});
+    if (inspector && this.active) {await this.inspectorMotion.set(true); await this.renderPanel(); this.syncPairControls();}
+  }
+  /** The project closed: its Publish view goes with it. Exports it started keep running and show when it opens again. */
+  private closePublish() {
+    this.publication?.dispose(); this.publication = null;
+    if (this.publishing) {this.publishing = false; this.publishInspector = false; void this.syncPublish();}
   }
   /** The AI review model's sign-in or API key, in Settings. The key is never shown again once saved. */
   private async aiReviewPanel(container: HTMLElement) {
@@ -753,7 +796,7 @@ class Workbench {
     await this.openInspector('words', 'research'); if (keyboard && this.inspectorMotion.open) this.tabs.get('words')?.focus({preventScroll: true});
   }
   private empty() {
-    if(this.focusMode)void this.setFocus(false);this.layout.view='other';this.layout.update();this.renderHeader();this.scroll.replaceChildren();
+    this.closePublish(); if(this.focusMode)void this.setFocus(false);this.layout.view='other';this.layout.update();this.renderHeader();this.scroll.replaceChildren();
     // The home page is the Library, with the same header as every place.
     const section=el('section','library-home'),{header,actions}=placeHeader('Library',''),body=el('div','place-body');section.tabIndex=-1;section.setAttribute('aria-label','Library');section.append(header,body);this.scroll.append(section);
     void this.libraryPlace(body,actions).catch(report);
@@ -797,7 +840,7 @@ class Workbench {
   private async openProject(id: string, link?: ProjectLink, recoverSurface = false) {
     await this.closeGlossaryTable(false);
     clearAlignmentHighlight();
-    await this.flush(); if(this.project?.project.project_id!==id){await this.closeFullscreen(false);await this.closePanel(false);this.clearInspector();this.findOpen=false;} this.sourceEditor?.dispose(); this.sourceEditor = null; const sequence = ++this.loadSequence; const project = await api<ProjectDetail>(`/projects/${id}`); if (sequence !== this.loadSequence) return;
+    await this.flush(); if(this.project?.project.project_id!==id){await this.closeFullscreen(false);this.closePublish();await this.closePanel(false);this.clearInspector();this.findOpen=false;} this.sourceEditor?.dispose(); this.sourceEditor = null; const sequence = ++this.loadSequence; const project = await api<ProjectDetail>(`/projects/${id}`); if (sequence !== this.loadSequence) return;
     const linkedEdition = link?.edition ? project.editions.find(e => e.translation_edition_id === link.edition && e.project_id === id && !e.archived) : null;
     if (link && (project.project.project_id !== id || project.project.archived || link.edition && !linkedEdition)) throw new Error('This linked project or edition is unavailable in the current library.');
     let saved: {view?: 'editor' | 'reader'; editionId?: string; projectSourceId?: string; projectSourceVersion?: string; sourceDraftId?: string | null; searchQuery?:string; searchScope?:string; passageFilter?:string} = {};
@@ -805,10 +848,13 @@ class Workbench {
     const portable = await loadWorkspace(id, this.appearance.libraryId); if (sequence !== this.loadSequence) return;
     if (portable.version > 0 || portable.preferences.editionId) saved = {...portable.preferences, editionId: portable.preferences.editionId ?? undefined, projectSourceId: portable.preferences.projectSourceId ?? undefined, projectSourceVersion: portable.preferences.projectSourceVersion ?? undefined};
     this.searchQuery=typeof saved.searchQuery==='string'?saved.searchQuery:'';this.searchScope=scopes.some(([value])=>value===saved.searchScope)?saved.searchScope!:'all';this.passageFilter=passageFilters.some(([value])=>value===saved.passageFilter)?saved.passageFilter!:'all';
-    this.view = link?.view ?? (saved.view === 'reader' ? 'reader' : 'editor');
+    // A Publish link opens the text in its own mode under Publish.
+    this.view = link?.view === 'editor' || link?.view === 'reader' ? link.view : saved.view === 'reader' ? 'reader' : 'editor';
     await this.appearance.setContext(id, this.view); if (sequence !== this.loadSequence) return;
     this.project = project; this.edition = linkedEdition ?? (saved.projectSourceId === project.project.selected_source_edition_id && saved.projectSourceVersion === project.source_editions.find(s => s.source_edition_id === project.project.selected_source_edition_id)?.active_text_version_id ? project.editions.find(e => !e.archived && e.translation_edition_id === saved.editionId) : null) ?? project.editions.find(e => !e.archived && e.source_edition_id === project.project.selected_source_edition_id && e.text_version_id === project.source_editions.find(s => s.source_edition_id === project.project.selected_source_edition_id)?.active_text_version_id && e.purpose === 'readable') ?? project.editions.find(e => !e.archived) ?? null;
-    this.active = null; this.activeState = null; this.editingSelection=null; this.selected = null; this.status = null; this.statusSignature = ''; recoveryStorage.setItem('kanava-project', id); this.rememberText(id); this.renderHeader();
+    this.active = null; this.activeState = null; this.editingSelection=null; this.selected = null; this.status = null; this.statusSignature = ''; recoveryStorage.setItem('kanava-project', id); this.rememberText(id);
+    if (this.edition) this.publication?.follow(project, this.edition); else this.closePublish();
+    this.renderHeader();
     // The bar's progress and processing status arrive at once rather than on the next poll.
     void this.pollProcessing().catch(() => {});
     if (!this.edition) { this.viewport?.dispose(); this.viewport = null; this.sessions.clear(); this.top.replaceChildren(button('Project settings', () => {void this.openFullscreen('project');}, 'primary')); this.scroll.replaceChildren(el('p', 'muted', 'Every edition of this project is archived. Restore one in Project settings.')); return; }
@@ -816,6 +862,7 @@ class Workbench {
     const explicitView = !!(link?.edition || link?.view) && !recoverSurface;
     if (saved.sourceDraftId && !explicitView) { const draft = await api<SourceDraftState>(`/source-drafts/${saved.sourceDraftId}`); if (draft.project_id === id && draft.state === 'editing') { await this.startSourceDraft(draft); return; } }
     await this.loadRows();
+    if (link?.view === 'publish' && this.project?.project.project_id === id) {await this.publish(); return;}
     const tableId=recoveryStorage.getItem(this.glossaryTableKey());if(tableId&&!explicitView&&this.project?.project.project_id===id)await this.openGlossaryTable(tableId);
   }
   /** One bar (stage 5): which text, edition and progress on the left; Translate · Read · Publish in the
@@ -920,7 +967,7 @@ class Workbench {
       meter.max = Math.max(1, total); meter.value = ready; text.textContent = total ? `${ready} / ${total} Ready` : '';
       meter.hidden = !total; meter.setAttribute('aria-valuetext', `${ready} of ${total} passages Ready`);
       // In Read mode a text that is not all Ready says so (spec §19): the Reader shows the working text.
-      draft.hidden = !(this.view === 'reader' && total && ready < total);
+      draft.hidden = !(this.view === 'reader' && !this.publishing && total && ready < total);
     }
     if (this.chip) {
       const {text, tone} = describe(status?.processing ?? null);
@@ -978,14 +1025,17 @@ class Workbench {
     try { recoveryStorage.setItem(`kanava-workspace:${this.appearance.libraryId}:${this.project.project.project_id}`, JSON.stringify(value)); }
     catch { notify('View settings could not be saved in this browser.', true); }
   }
-  /** Changes run one after another, so a second press waits for the first; the mode buttons stay usable and keep focus. */
-  private switchView(view: 'editor' | 'reader', position?: ReadingPosition) {
+  /** Changes run one after another, so a second press waits for the first; the mode buttons stay usable and keep focus.
+   * From Publish, the text comes back in the mode asked for, where it was. */
+  private switchView(view: 'editor' | 'reader' | 'publish', position?: ReadingPosition) {
+    if (view === 'publish') return this.publish();
     const project = this.project?.project.project_id, edition = this.edition?.translation_edition_id;
     const change = this.viewFlight.catch(() => {}).then(async () => {
       if (this.sourceEditor || this.project?.project.project_id !== project || this.edition?.translation_edition_id !== edition) return;
+      const publishing = this.publishing; await this.leavePublish(view === this.view && !position);
       // Keep native mode-transition/recovery timing; changing mode updates this
       // bookmark rather than introducing an extra navigation jump.
-      await this.changeView(view, position);
+      if (!publishing || view !== this.view || position) await this.changeView(view, position);
       if (!this.restoring && !this.jumping) this.remember();
     });
     this.viewFlight = change; return change;
@@ -1026,7 +1076,7 @@ class Workbench {
         await this.closeFullscreen(false);
         const next = this.projects.find(p => !p.archived)?.project_id;
         if (next) await this.openProject(next);
-        else { this.viewport?.dispose(); this.viewport = null; this.sessions.clear(); this.project = null; this.edition = null; this.top.replaceChildren(); void this.closePanel(false); this.empty(); }
+        else { this.closePublish(); this.viewport?.dispose(); this.viewport = null; this.sessions.clear(); this.project = null; this.edition = null; this.top.replaceChildren(); void this.closePanel(false); this.empty(); }
         return;
       }
       if (this.project?.project.project_id === id) await this.openProject(id);
@@ -1045,11 +1095,13 @@ class Workbench {
       } else await this.openProject(id);
       await this.startSourceDraft(draft, passage);
     }, showSource: async (id: string, sourceId: string, version: string) => {
-      await this.closeFullscreen(false); await this.openProject(id);
+      await this.closeFullscreen(false); await this.leavePublish(false); await this.openProject(id);
       const project = this.project; if (project?.project.project_id !== id) return;
       const editions = project.editions.filter(e => e.source_edition_id === sourceId && !e.archived);
       const chosen = editions.find(e => e.text_version_id === version && e.purpose === 'readable') ?? editions.find(e => e.text_version_id === version);
-      if (chosen && this.edition?.translation_edition_id !== chosen.translation_edition_id) {await this.flush(); this.edition = chosen; this.rememberView(); this.renderHeader(); await this.loadRows();}
+      // Never another version in its place: one with no unarchived edition says so.
+      if (!chosen) {notify('No unarchived edition translates that source version. Restore one in Project settings › Editions.', true); return;}
+      if (this.edition?.translation_edition_id !== chosen.translation_edition_id) {await this.flush(); this.edition = chosen; this.publication?.follow(project, chosen); this.rememberView(); this.renderHeader(); await this.loadRows();}
     }, policies: async (id: string, editionId: string, place: 'glossary' | 'guidelines') => {
       if (this.project?.project.project_id !== id) await this.openProject(id);
       if (this.project?.project.project_id !== id) return;
@@ -1063,7 +1115,7 @@ class Workbench {
     const settings = this.projectSettings; if (settings && then) await then(settings);
   }
   private async startSourceDraft(draft:SourceDraftState,passage?:number) {
-    await this.closeFullscreen(false);
+    await this.closeFullscreen(false); await this.leavePublish(false);
     if(!this.project||!this.edition||draft.project_id!==this.project.project.project_id)return;
     await this.flush();this.viewport?.dispose();this.viewport=null;this.sessions.clear();this.sourceEditor?.dispose();this.disposeBoundaries();await this.closePanel(false);this.clearInspector();
     this.edition=this.project.editions.find(e=>e.source_edition_id===draft.parent_source_edition_id&&e.text_version_id===draft.base_text_version_id&&e.purpose==='readable')??this.edition;
@@ -1663,6 +1715,8 @@ class Workbench {
     return {label: `Passage ${String(id).padStart(2, '0')}`, source: readText(source), target: readText(target), phonetic: this.phonetics.get(id)?.output_text ?? ''};
   }
   private openSettings(section?: SettingsSection) {return this.openFullscreen('settings', {section});}
+  /** Publication typography has one home, in Publish beside its preview. */
+  private async publicationTypography() {await this.publish(); if (this.publishing) await this.publication?.openTypography();}
   /** Settings that apply to the whole library, one section at a time beside a list of every section. */
   private async settingsPlace(body: HTMLElement, view: NonNullable<Workbench['fullscreen']>, section = this.settingsSection) {
     const nav = el('nav', 'settings-nav'), content = el('div', 'settings-content'); nav.setAttribute('aria-label', 'Settings sections');
@@ -1682,7 +1736,7 @@ class Workbench {
   }
   private async settingsPanel(section: SettingsSection, panel: HTMLElement): Promise<(() => void) | undefined> {
     const saveAppearance = () => {void this.appearance.save().catch(report);};
-    if (section === 'appearance') {this.appearance.panel(panel, this.sample()); return saveAppearance;}
+    if (section === 'appearance') {await this.appearance.viewPanel(panel, this.sample(), this.project && this.edition ? () => this.publicationTypography() : undefined); return saveAppearance;}
     if (section === 'workspace') {workspacePanel(panel, this.appearance); return saveAppearance;}
     if (section === 'ai-review') return this.aiReviewPanel(panel);
     if (section === 'dictionaries') {await new DictionaryPane().mount(panel); return undefined;}
@@ -1747,7 +1801,7 @@ class Workbench {
     if (name === 'glossary') {const info = iconButton('info', 'About Glossary', () => {body.querySelector('.glossary-pane')?.dispatchEvent(new Event('glossary:help'));}); info.classList.add('glossary-info'); info.setAttribute('aria-pressed', 'false'); info.setAttribute('aria-expanded', 'false'); actions.prepend(info);}
     root.append(header, body);
     const view: NonNullable<Workbench['fullscreen']> = {name, root, body, project, inspector, focus, anchor}; this.fullscreen = view;
-    this.top.inert = this.scroll.inert = true; this.top.setAttribute('aria-hidden', 'true'); this.scroll.setAttribute('aria-hidden', 'true');
+    this.top.inert = this.scroll.inert = true; this.top.setAttribute('aria-hidden', 'true'); this.scroll.setAttribute('aria-hidden', 'true'); void this.syncPublish();
     if (this.inspectorMotion.open) void this.inspectorMotion.set(false);
     this.main.append(root); this.syncToolbar();
     if (!previous) root.animate({opacity: [0, 1], transform: ['translateY(4px)', 'translateY(0)']}, motion());
@@ -1769,7 +1823,12 @@ class Workbench {
     // The text comes back at once, with its place, caret and focus; the view fades out over it, inert.
     const fade = restore ? view.root.animate({opacity: [1, 0], transform: ['translateY(0)', 'translateY(3px)']}, motion('fast')).finished.catch(() => {}) : null;
     if (restore) this.leaving = view;
-    if (!switching) {
+    // Over Publish, the place closes back to Publish, where it was.
+    if (!switching && this.publishing) {
+      await this.syncPublish();
+      const publish = this.publication?.root;
+      if (restore && publish && !this.fullscreen) (view.focus?.isConnected && publish.contains(view.focus) ? view.focus : publish).focus({preventScroll: true});
+    } else if (!switching) {
       this.top.inert = this.scroll.inert = false; this.top.removeAttribute('aria-hidden'); this.scroll.removeAttribute('aria-hidden');
       if (restore) {
         const anchor = view.anchor, row = anchor ? this.scroll.querySelector<HTMLElement>(`[data-segment="${anchor.id}"]`) : null;
@@ -1780,7 +1839,7 @@ class Workbench {
     await fade;
     view.root.remove(); if (this.leaving === view) this.leaving = null; this.syncToolbar();
     // A view opened while this one faded out has taken over.
-    if (switching || this.fullscreen || !restore) return;
+    if (switching || this.fullscreen || !restore || this.publishing) return;
     if (view.inspector && this.active) {await this.inspectorMotion.set(true); await this.renderPanel(); this.syncPairControls();}
   }
   private disposeBoundaries() {
@@ -2045,6 +2104,7 @@ class Workbench {
     const hash = [...new Uint8Array(bytes)].map(value => value.toString(16).padStart(2,'0')).join('');
     if (hash !== match.text_sha256 || (match.kind === 'target' && ((state.head?.revision ?? 0) !== match.revision || (state.draft?.sequence ?? null) !== match.draft_sequence))) throw new Error('The text changed since this search. Search again.');
     if (this.project?.project.project_id !== match.project_id) return;
+    await this.leavePublish(false); this.publication?.follow(this.project, edition);
     this.edition = edition; this.active = null; this.activeState = null; this.searchQuery = ''; this.searchScope = 'all'; this.passageFilter = 'all'; this.findOpen = false; this.view = 'editor';
     await this.appearance.setContext(match.project_id, 'editor'); this.renderHeader(); await this.loadRows();
     if (this.project?.project.project_id !== match.project_id || this.edition?.translation_edition_id !== edition.translation_edition_id) return;
@@ -2066,6 +2126,7 @@ class Workbench {
     const hash = [...new Uint8Array(bytes)].map(value => value.toString(16).padStart(2,'0')).join('');
     if (hash !== note.anchor_text_sha256) throw new Error('Note attached to an earlier text. Select the text again to reattach.');
     if (this.project?.project.project_id !== projectId) return;
+    await this.leavePublish(false); this.publication?.follow(this.project, edition);
     this.edition = edition; this.searchQuery = ''; this.passageFilter = 'all'; this.searchScope = 'all'; this.findOpen = false;
     this.active = null; this.activeState = null; this.view = 'editor';
     await this.appearance.setContext(projectId, 'editor'); this.renderHeader(); await this.loadRows();
@@ -2127,7 +2188,7 @@ class Workbench {
     await this.flush();this.tableFocus=document.activeElement as HTMLElement;this.tableInspector=this.inspectorMotion.open;
     const table=new GlossaryTable(policyId,this.appearance.libraryId,this.edition.target_language,()=>this.closeGlossaryTable());
     this.glossaryTable=table;recoveryStorage.setItem(this.glossaryTableKey(),policyId);this.top.inert=true;this.scroll.inert=true;this.top.setAttribute('aria-hidden','true');this.scroll.setAttribute('aria-hidden','true');
-    this.main.append(table.root);if(this.fullscreen)this.fullscreen.root.inert=true;void this.inspectorMotion.set(false);this.syncToolbar();
+    this.main.append(table.root);if(this.fullscreen)this.fullscreen.root.inert=true;void this.inspectorMotion.set(false);void this.syncPublish();this.syncToolbar();
     table.root.animate({opacity:[0,1],transform:['translateY(4px)','translateY(0)']},motion());
     try{await table.mount();if(entryId)table.focusEntry(entryId);}catch(error){await this.closeGlossaryTable(false);throw error;}
     }finally{this.tableOpening=false;}
@@ -2142,7 +2203,7 @@ class Workbench {
     await table.root.animate({opacity:[1,0],transform:['translateY(0)','translateY(3px)']},motion('fast')).finished;
     table.dispose();recoveryStorage.removeItem(this.glossaryTableKey());this.glossaryTable=null;
     // The table may have opened over the Glossary view, which then takes the text area back.
-    if(this.fullscreen)this.fullscreen.root.inert=false;else{this.top.inert=false;this.scroll.inert=false;this.top.removeAttribute('aria-hidden');this.scroll.removeAttribute('aria-hidden');}
+    if(this.fullscreen)this.fullscreen.root.inert=false;else if(this.publishing)await this.syncPublish();else{this.top.inert=false;this.scroll.inert=false;this.top.removeAttribute('aria-hidden');this.scroll.removeAttribute('aria-hidden');}
     if(restore&&this.tableInspector&&!this.fullscreen){await this.inspectorMotion.set(true);await this.renderPanel();}
     if(restore)(this.tableFocus?.isConnected?this.tableFocus:this.main.querySelector<HTMLElement>('.glossary-edit-collection'))?.focus({preventScroll:true});this.syncToolbar();
     }finally{this.tableClosing=false;}

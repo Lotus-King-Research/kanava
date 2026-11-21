@@ -11,7 +11,9 @@ test('project link syntax rejects ambiguous or unsafe identifiers and unsupporte
   expect(readProjectLink(origin)).toBeNull();
   expect(readProjectLink(origin + '?project=project_one')).toEqual({project: 'project_one'});
   expect(readProjectLink(origin + '?project=project_one&edition=edition_two&view=reader')).toEqual({project: 'project_one', edition: 'edition_two', view: 'reader'});
-  for (const query of ['project=', 'edition=edition_one', 'project=../path', 'project=a%2Fb', 'project=a&edition=', 'project=a&view=', 'project=a&view=publish', 'project=a&project=b', 'project=a&edition=b&edition=c', 'project=a&view=reader&view=editor', 'project=' + 'x'.repeat(161)]) expect(() => readProjectLink(origin + '?' + query)).toThrow('Invalid project link');
+  // Publish is a mode beside Translate and Read, so it has a link of its own.
+  expect(readProjectLink(origin + '?project=project_one&view=publish')).toEqual({project: 'project_one', view: 'publish'});
+  for (const query of ['project=', 'edition=edition_one', 'project=../path', 'project=a%2Fb', 'project=a&edition=', 'project=a&view=', 'project=a&view=print', 'project=a&project=b', 'project=a&edition=b&edition=c', 'project=a&view=reader&view=editor', 'project=' + 'x'.repeat(161)]) expect(() => readProjectLink(origin + '?' + query)).toThrow('Invalid project link');
 });
 
 test('project link serialization preserves unrelated query and fragment state', () => {
@@ -65,7 +67,7 @@ test('invalid syntax, unavailable projects and cross-project or archived edition
   await page.goto(link(first)); await at(page, first, eid, 'reader');
   // Explicit links do not rewrite saved workspace preferences. Establish the fallback through native controls.
   await selectView(page, 'editor'); await selectView(page, 'reader');
-  for (const query of ['?project=../outside&view=reader', `?project=${first.project.project_id}&view=publish`,
+  for (const query of ['?project=../outside&view=reader', `?project=${first.project.project_id}&view=print`,
     `?project=${first.project.project_id}&view=reader&view=editor`, '?project=project_unavailable&view=reader',
     `?project=${first.project.project_id}&edition=${second.editions[0].translation_edition_id}&view=reader`]) {
     await page.evaluate(url => {history.pushState(null, '', url); dispatchEvent(new PopStateEvent('popstate', {state: null}));}, '/' + query);
