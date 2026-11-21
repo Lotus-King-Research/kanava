@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from functools import lru_cache
 
+from .concordance_contracts import ConcordanceEvidencePin
 from .errors import fail
 from .integrity import digest
 from .review_contracts import FourPartReview, SegmentReviewRecord
@@ -247,6 +248,23 @@ def audit_external_reviews(db):
             require(actor_ref == value["session_ref"] and actor["reviewer_id"] == value["reviewer_id"], "a context has another reviewer.")
             binding(value["binding_ref"], run, sid)
             evidence(value["context_ref"], run, sid)
+            concordance_ref = value.get("concordance_evidence_ref")
+            require(concordance_ref == current.get("concordance_evidence_ref"), "historical concordance evidence changed.")
+            if concordance_ref:
+                cited = document(concordance_ref)
+                schema(cited)
+                entries = cited["items"]
+                require(1 <= len(entries) <= 5, "a context has an invalid concordance evidence count.")
+                for item in entries:
+                    excerpt = document(item["record_ref"])
+                    pin = ConcordanceEvidencePin.model_validate(excerpt["pin"])
+                    require(item["reference_id"] == "concordance_" + item["record_ref"]
+                            and item["kind"] == "concordance" and item["source_first"] is True
+                            and excerpt == item["content"], "concordance evidence differs from the retained excerpt.")
+                    start = excerpt["context_start"]
+                    require(excerpt["locator"]["path"] == pin.path and excerpt["match_span"] == [pin.start, pin.end]
+                            and 0 <= start <= pin.start < pin.end <= start + len(excerpt["tibetan"]),
+                            "concordance evidence has inconsistent source offsets.")
             require(value["instructions_ref"] == run["instructions_ref"], "a context has another instruction policy.")
             if value.get("reading_ref"):
                 reading = retained(value["reading_ref"], "external_review_reading")

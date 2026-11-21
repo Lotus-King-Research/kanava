@@ -1,0 +1,139 @@
+"""Concordance transport, exact source references and retention."""
+
+import json
+
+import pytest
+import test_external_reviews as protocol
+from fastapi.testclient import TestClient
+
+from kanava import agent_cli
+from kanava.api import create_app
+from kanava.backups import audit_database
+from kanava.concordance_index import INDEX_NAME, build_index
+from kanava.errors import KanavaError
+from kanava.integrity import digest
+from kanava.review_contracts import ReviewContextOpen, ReviewInitialReading, SegmentReviewSubmit
+
+review_work = protocol.review_work
+
+QUERY = "ཞེས་བཀྲ་ཤིས་མཛེས་ལྡན་དཔལ་ནམ་མཁའ་མེད་པའི་རྒྱུད་ཆེན་པོ་ལས\nདབང་པོ་ཀུན་སྣང་གི་འཁྲུལ་གཞི་བསྟན་པའི་ལེའུ་སྟེ་ལྔ་པའོ"
+CARRIER = QUERY.splitlines()[-1].replace("སྣང", "སང")
+GRAMMAR = "དེ་བཞིན་གནས་པ་གང་གིས་ལགས\nའདི་ལ་མཐུན་དཔེ་གང་གིས་མཛད\nསྒོ་ནི་འཆར་བྱེད་གང་ལ་སྣང\nགང། ལ་སྣང"
+COMMIT = "a" * 40
+
+
+def markdown(path, body, source_id="record"):
+    path.write_text(f"""---
+schema_version: 1
+id: "{source_id}"
+language: bo
+title_bo: "བོད་ཡིག"
+collection: "test"
+source:
+  edition: "Print witness"
+  locator: "catalogue"
+  license: "CC-BY-3.0"
+body_sha256: "{digest(body)}"
+---
+
+{body}""", encoding="utf-8")
+
+
+def test_concordance_cli_finds_both_kinds_and_retains_exact_provenance(tmp_path, monkeypatch, capsys):
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    body = "<!-- source-page: 3b -->\n" + CARRIER + "\n" + GRAMMAR
+    markdown(corpus / "record.md", body)
+    directory = tmp_path / "library"
+    client = TestClient(create_app(directory, enable_workers=False), base_url="http://127.0.0.1")
+    assert client.get("/api/concordance").json() == {"available": False}
+    manifest = build_index(corpus, directory, repository="example/corpus", source_revision=COMMIT)
+    monkeypatch.setattr(agent_cli.httpx, "Client", lambda **kwargs: client)
+    payload = tmp_path / "query.json"
+    payload.write_text(json.dumps({"text": QUERY, "focus": "ཀུན་སྣང", "scope": {"source_id": "record"},
+        "tests": [{"id": "wording", "kind": "witness"},
+                  {"id": "instrumental", "kind": "construction",
+                   "sequence": [{"form": "གང"}, {"lemma": "གིས"}, {"form": "མཛད"}]},
+                  {"id": "locative", "kind": "construction",
+                   "sequence": [{"form": "གང"}, {"gap": 2}, {"particle": "ལ"}, {"form": "སྣང"}]}]},
+        ensure_ascii=False))
+    assert agent_cli.main(["--no-profile", "concordance", "--input", str(payload)]) == 0
+    response = json.loads(capsys.readouterr().out)
+    wording, instrumental, locative = response["tests"]
+    assert response["corpus_revision"] == manifest["corpus_revision"]
+    hit = wording["hits"][0]
+    assert hit["locator"]["first_source_page"] == "3b"
+    assert f"/blob/{COMMIT}/record.md#L" in hit["locator"]["file_url"]
+    assert hit["locator"]["metadata"]["source"]["license"] == "CC-BY-3.0"
+    start, end = hit["match_span"]
+    assert body[start:end] == CARRIER
+    assert [(c["source_text"], c["corpus_text"]) for c in hit["changes"] if c["touches_focus"]] == [("སྣང", "སང")]
+    assert instrumental["hits"][0]["cues"][1]["text"] == "གིས་"
+    assert len(locative["hits"]) == 1 and locative["hits"][0]["cues"][1]["text"] == "ལ་"
+    assert client.get("/api/schemas/ConcordanceQuery").status_code == 200
+
+
+def test_bad_corpus_body_hash_preserves_installed_index(tmp_path):
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    path = corpus / "record.md"
+    markdown(path, GRAMMAR)
+    library = tmp_path / "library"
+    before = build_index(corpus, library)
+    path.write_text(path.read_text() + "ཆོས།")
+    with pytest.raises(KanavaError, match="body hash mismatch"):
+        build_index(corpus, library)
+    client = TestClient(create_app(library, enable_workers=False), base_url="http://127.0.0.1")
+    assert client.get("/api/concordance").json() == {"available": True, **before}
+
+
+def test_concordance_pin_survives_index_rebuild_and_can_be_cited(review_work, tmp_path):
+    services, project, _, run, sessions = review_work
+    repository = services.workspace.repo
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    markdown(corpus / "record.md", "བོད་ཡིག།\n" + GRAMMAR)
+    build_index(corpus, repository.directory)
+    client = TestClient(create_app(repository.directory, enable_workers=False), base_url="http://127.0.0.1")
+    version = project["source_edition"]["active_text_version_id"]
+    response = client.post("/api/concordance/query", headers={"X-Kanava-Client": "test"},
+        json={"segment": {"text_version_id": version, "segment_id": 1},
+              "tests": [{"id": "marker", "kind": "construction",
+                         "sequence": [{"form": "གང་ལ་སྣང"}]}]}).json()
+    hit = response["tests"][0]["hits"][0]
+    request = ReviewContextOpen(operation_id=protocol.key(), session_id=sessions["lead"],
+        expected_binding=protocol.scope(review_work)["current_binding"], concordance_pins=[hit["pin"]])
+    opened = services.external_reviews.open_context(run, 1, request)
+
+    markdown(corpus / "record.md", "བཀྲ་ཤིས།")
+    build_index(corpus, repository.directory)
+    assert services.external_reviews.open_context(run, 1, request) == opened
+    with pytest.raises(KanavaError) as error:
+        services.external_reviews.open_context(run, 1, request.model_copy(update={"operation_id": protocol.key()}))
+    assert error.value.code == "CONCORDANCE_STALE"
+    stored = next(item for item in protocol.pages(review_work, opened, "source") if item["kind"] == "concordance")
+    assert stored["content"]["pin"] == hit["pin"] and stored["content"]["tibetan"] == hit["tibetan"]
+    services.external_reviews.initial_reading(opened["context_id"], ReviewInitialReading(
+        operation_id=protocol.key(), initial_analysis="Exact Tibetan evidence supplied.", prior_exposure="none_declared"))
+    protocol.pages(review_work, opened, "reveal")
+    services.external_reviews.submit(run, 1, SegmentReviewSubmit(operation_id=protocol.key(),
+        context_id=opened["context_id"], expected_version=0, outcome="keep", severity="none", confidence=0.9,
+        cited_reference_ids=[stored["reference_id"]], **protocol.prose(1)))
+    (repository.directory / INDEX_NAME).unlink()
+    audit_database(repository.path)
+
+
+def test_adjacent_atoms_shortlist_observed_sequences_before_candidate_cap(tmp_path, monkeypatch):
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    markdown(corpus / "a.md", "བསོད་ནམས་ཡོད་པ། དང་གཞན་ལས་གཟུགས།", "a")
+    markdown(corpus / "b.md", "བསོད་ནམས་དང་ལས་ཀྱི་སྟོབས།", "b")
+    library = tmp_path / "library"
+    build_index(corpus, library)
+    monkeypatch.setattr("kanava.concordance.CANDIDATE_LIMIT", 1)
+    client = TestClient(create_app(library, enable_workers=False), base_url="http://127.0.0.1")
+    result = client.post("/api/concordance/query", headers={"X-Kanava-Client": "test"},
+        json={"text": "བསོད་ནམས་ལས", "tests": [{"id": "joined", "kind": "construction",
+               "sequence": [{"form": "བསོད་ནམས"}, {"form": "དང"}, {"form": "ལས"}]}]}).json()["tests"][0]
+    assert result["windows_examined"] == 1 and not result["truncated"]
+    assert result["hits"][0]["locator"]["path"] == "b.md"

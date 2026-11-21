@@ -9,6 +9,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
 
+from .concordance_contracts import ConcordanceEvidencePin
 from .contracts import ArtifactModel, Hash, Identity, Model, Offset, Positive, TokenUsage
 
 Prose = Annotated[str, Field(min_length=1, max_length=24000)]
@@ -77,6 +78,7 @@ class ReviewContextOpen(Model):
     purpose: Literal["review", "verification"] = "review"
     expected_subject_ref: Hash | None = None
     neighbor_radius: Annotated[int, Field(ge=0, le=10)] = 1
+    concordance_pins: list[ConcordanceEvidencePin] | None = Field(default=None, min_length=1, max_length=5)
 
 
 class ReviewContextPage(Model):

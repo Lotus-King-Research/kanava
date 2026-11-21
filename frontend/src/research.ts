@@ -1,14 +1,31 @@
 import {dictionaryEntry} from './dictionaries';
 import {stamped} from './dates';
-import {api, button, el, field, input, notify, report, select} from './client';
+import {ApiError, api, button, el, field, input, notify, report, select} from './client';
 import type {CorpusEntry, DictionaryEntry, MemoryEntry, ResearchAction, ResearchDetail, ResearchHistory} from './types';
 
 interface Origin {
   projectId: string; editionId: string; segmentId: number; language: string; selectedText: string; side: 'source' | 'target';
+  textVersionId: string;
+  sourceFocusStart?: number;
   prepare: (action: ResearchAction) => Promise<void>;
   decide: (proposalId: string, decision: 'accept' | 'decline') => Promise<void>;
   reuse: (entry: MemoryEntry) => Promise<void>;
   navigate: (entry: MemoryEntry | CorpusEntry) => Promise<void>;
+}
+interface ConcordanceHit {
+  tibetan: string;
+  context_start: number;
+  match_span: [number, number];
+  locator: {
+    path: string; first_line: number; last_line: number; file_url: string | null;
+    first_source_page: string | null; last_source_page: string | null;
+    metadata: {title?: string; title_bo?: string; title_en?: string; edition?: string; edition_id?: string;
+      source?: {edition?: string; locator?: string; credit?: string; license?: string}};
+  };
+  changes?: {source_text: string; corpus_text: string; touches_focus: boolean}[];
+}
+interface ConcordanceResult {
+  tests: {id: string; hits: ConcordanceHit[]; truncated: boolean}[];
 }
 const commands: {value: ResearchAction; label: string}[] = [
   {value: 'keyword', label: 'Research keyword'}, {value: 'suggest_translation', label: 'Suggest translation'},
@@ -20,7 +37,7 @@ export class ResearchPane {
     const preview = el('blockquote', origin.side === 'source' && origin.selectedText ? 'selection-preview tibetan' : 'selection-preview', origin.selectedText || 'Select a passage in the text to research it.');
     const actions = el('div', 'research-commands');
     const history = el('section', 'research-history');
-    const modes = select([{label: 'AI research', value: 'research'}, {label: 'Translation memory', value: 'memory'}, {label: 'Source corpus', value: 'corpus'}], 'research');
+    const modes = select([{label: 'AI research', value: 'research'}, {label: 'Translation memory', value: 'memory'}, {label: 'Source corpus', value: 'corpus'}, {label: 'Tibetan concordance', value: 'concordance'}], 'research');
     modes.setAttribute('aria-label', 'Research mode');
     const content = el('div', 'research-content');
     container.append(preview, modes, content);
@@ -61,7 +78,12 @@ export class ResearchPane {
       const run = button(command.label, async () => { run.disabled = true; try { await origin.prepare(command.value); this.positions.delete(key); showing = ''; await refresh(); } finally { run.disabled = !origin.selectedText; } }, 'research-command');
       run.disabled = !origin.selectedText; actions.append(run);
     }
-    modes.onchange = () => { content.replaceChildren(); if (modes.value === 'research') { content.append(researchContent); void refresh().catch(report); } else this.search(content, origin, modes.value === 'memory'); };
+    modes.onchange = () => {
+      content.replaceChildren();
+      if (modes.value === 'research') { content.append(researchContent); void refresh().catch(report); }
+      else if (modes.value === 'concordance') this.concordance(content, origin);
+      else this.search(content, origin, modes.value === 'memory');
+    };
     void refresh().catch(report);
   }
   private result(container: HTMLElement, detail: ResearchDetail, origin: Origin, reload: () => Promise<void>) {
@@ -94,6 +116,56 @@ export class ResearchPane {
     }
     container.append(references);
     if (!response) container.append(el('p', 'muted', `${detail.retrieval.corpus_matches} source occurrences · ${detail.retrieval.memory_matches} translation versions.`));
+  }
+  private concordance(container: HTMLElement, origin: Origin) {
+    const selected = origin.side === 'source' ? origin.selectedText : '';
+    const focus = input(selected, 'Whole passage');
+    const results = el('div', 'reference-results');
+    results.setAttribute('aria-live', 'polite');
+    const run = async () => {
+      search.disabled = true;
+      results.replaceChildren(el('p', 'muted', 'Searching Tibetan sources…'));
+      try {
+        const value = focus.value;
+        const response = await api<ConcordanceResult>('/concordance/query', 'POST', {
+          segment: {text_version_id: origin.textVersionId, segment_id: origin.segmentId},
+          ...value && {focus: value, ...value === selected && {focus_start: origin.sourceFocusStart}},
+        });
+        const hits = response.tests.flatMap(test => test.hits);
+        results.replaceChildren(...hits.map(hit => this.concordanceCard(hit)));
+        if (!hits.length) results.append(el('p', 'muted', 'No matching Tibetan passages found.'));
+        if (response.tests.some(test => test.truncated)) results.append(el('p', 'muted', 'Narrow the focus to search more precisely.'));
+      } catch (error) {
+        if (!(error instanceof ApiError)) throw error;
+        results.replaceChildren(el('p', 'muted', error.message));
+      } finally { search.disabled = false; }
+    };
+    const search = button('Find parallels', run, 'primary');
+    focus.onkeydown = event => { if (event.key === 'Enter' && !search.disabled) void run().catch(report); };
+    container.append(field('Tibetan focus', focus), search, results);
+  }
+  private concordanceCard(hit: ConcordanceHit) {
+    const {locator} = hit;
+    const {metadata} = locator;
+    const label = metadata.title_en ?? metadata.title ?? metadata.title_bo ?? locator.path;
+    const source = metadata.source;
+    const edition = source?.edition ?? metadata.edition ?? metadata.edition_id;
+    const position = locator.first_source_page ? 'Page ' + locator.first_source_page : 'Line ' + locator.first_line;
+    const passage = el('div', 'tibetan reference-source');
+    const points = Array.from(hit.tibetan), [start, end] = hit.match_span.map(n => n - hit.context_start);
+    passage.append(points.slice(0, start).join(''), el('mark', '', points.slice(start, end).join('')), points.slice(end).join(''));
+    const card = el('article', 'reference-entry');
+    card.append(el('h4', '', label), el('small', 'muted', [edition, position].filter(Boolean).join(' · ')), passage);
+    for (const change of hit.changes ?? []) {
+      if (change.touches_focus) card.append(el('p', 'tibetan', [change.source_text || '∅', change.corpus_text || '∅'].join(' → ')));
+    }
+    if (source?.credit) card.append(el('small', 'muted', [source.credit, source.license].filter(Boolean).join(' · ')));
+    if (locator.file_url) {
+      const link = el('a', 'quiet', 'Open source passage');
+      link.href = locator.file_url; link.target = '_blank'; link.rel = 'noopener noreferrer';
+      card.append(link);
+    }
+    return card;
   }
   private search(container: HTMLElement, origin: Origin, memory: boolean) {
     const query = input(origin.selectedText, 'Search library texts'); query.setAttribute('aria-label', memory ? 'Search translation memory' : 'Search source corpus');

@@ -57,6 +57,9 @@ def _parser():
     schema.add_argument("name", nargs="?", help="Native request model, for example DraftSave or ReviewCorrectionApply.")
     schema.add_argument("--base-url", default=argparse.SUPPRESS)
     agent_review.register(commands)
+    concordance = commands.add_parser("concordance", help="Find citable Tibetan witnesses and constructions. See schema ConcordanceQuery.")
+    concordance.add_argument("--input", type=Path, required=True)
+    concordance.add_argument("--base-url", default=argparse.SUPPRESS)
     for action in ('inspect', 'validate', 'import', 'export'):
         command = commands.add_parser('completed-' + action,
             help='Completed-work package: ' + ('export retained ORIGINAL input (native edits/history use backup).' if action == 'export' else action + ' through the native API; no translation jobs.'))
@@ -515,6 +518,9 @@ def _execute(client, args):
         return agent_review.execute(client, args, _request, AgentError)
     if args.command == "api-get":
         return _request(client, "GET", args.path)
+    if args.command == "concordance":
+        return _request(client, "POST", "/api/concordance/query",
+                        json=json.loads(args.input.read_text(encoding="utf-8")))
     if args.command == "review-key-set":
         if args.key_file.stat().st_mode & 0o077:
             raise AgentError("FILE_ERROR", "The key file must be owner-only.")

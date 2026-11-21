@@ -39,10 +39,14 @@ def _engine():
     return tokenizer, data
 
 
-def word_chunks(text):
+def word_tokens(text, *, split_affixes=OPTIONS["split_affixes"]):
     with LOCK:
         tokenizer, dictionary = _engine()
-        tokens = tokenizer.tokenize(text, **OPTIONS)
+        return tokenizer.tokenize(text, split_affixes=split_affixes), dictionary
+
+
+def word_chunks(text):
+    tokens, dictionary = word_tokens(text)
     chunks, cursor = [], 0
     for token in tokens:
         start, end = token.start, token.start + token.len

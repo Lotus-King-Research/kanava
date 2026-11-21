@@ -17,6 +17,7 @@ dependencies = [
   "python-docx==1.2.0",
   "fonttools>=4.58,<5",
   "botok==1.1.6",
+  "PyYAML>=6,<7",
 ]
 
 [project.optional-dependencies]
