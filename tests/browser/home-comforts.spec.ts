@@ -16,7 +16,7 @@ const focusLine = (page: Page) => scroll(page).evaluate(node => Math.round(node.
 const caretAtEnd = (text: Locator) => text.evaluate(node => { (node as HTMLElement).focus(); const range = document.createRange(); range.selectNodeContents(node); range.collapse(false); getSelection()!.removeAllRanges(); getSelection()!.addRange(range); });
 /** A command, run from the palette: in focus mode the bar's own controls are above the window's edge. */
 async function run(page: Page, title: string) {
-  await page.keyboard.press('ControlOrMeta+k'); const field = page.getByRole('combobox', {name: 'Command palette', exact: true});
+  await page.keyboard.press('ControlOrMeta+k'); const field = page.getByRole('combobox', {name: 'Search', exact: true});
   await field.fill(title); await expect(page.locator('dialog[open]').getByRole('option').first()).toContainText(title); await field.press('Enter'); await expect(field).toHaveCount(0);
 }
 const topInText = (page: Page, row: Locator) => row.evaluate(node => Math.round(node.getBoundingClientRect().top - node.closest('.text-scroll')!.getBoundingClientRect().top));
@@ -247,7 +247,7 @@ test('Tibetan in fields and in mixed text is Noto Serif Tibetan at about 1.3× t
   await page.keyboard.press('Escape'); await page.keyboard.press('ControlOrMeta+f');
   const find = page.getByRole('searchbox', {name: 'Find in text', exact: true}); await find.fill(deep);
   await expect(find).toHaveAttribute('data-script', 'bo'); await unclipped(page, find); await page.keyboard.press('Escape');
-  await page.keyboard.press('ControlOrMeta+p'); const go = page.getByRole('combobox', {name: 'Go to', exact: true});
+  await page.keyboard.press('ControlOrMeta+p'); const go = page.getByRole('combobox', {name: 'Search', exact: true});
   const height = Math.round((await go.boundingBox())!.height); await go.fill(deep);
   await expect(go).toHaveAttribute('data-script', 'bo'); expect(Math.round((await go.boundingBox())!.height), 'the field keeps its height').toBe(height); await unclipped(page, go);
   await go.fill('ནམ་མཁའ');

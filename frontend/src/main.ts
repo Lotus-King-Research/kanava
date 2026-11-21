@@ -10,7 +10,7 @@ import {ProjectSettings, type ProjectSection} from './management';
 import {ProjectsView} from './projects_view';
 import {processingControls} from './processing_controls';
 import {pipelineControls, pipelineDefaults, pipelineStages, type PipelineStage} from './project_pipeline';
-import {projectSearch, type ProjectMatch} from './project_search';
+import {matchPlace, ProjectSearch, type ProjectMatch, type ProjectQuery} from './project_search';
 import {phoneticEditor, flushPhonetics, pendingPhonetics, phoneticComposing} from './phonetic_editing';
 import {loadWorkspace, updateWorkspace, flushWorkspace, workspacePending, workspacePanel} from './workspace_preferences';
 import {flushPolicies, pendingPolicies, policyComposing} from './policy_drafts';
@@ -19,7 +19,7 @@ import {alignmentProposals} from './alignment_proposals';
 import {mappingNavigation} from './mapping_navigation';
 import {keyboardHelp} from './workbench_keys';
 import {Commands, groups, mac, type Command, type Group} from './commands';
-import {QuickOpen, score, type Entry, type Source} from './quick_open';
+import {QuickOpen, score, settled, type Entry, type Source} from './quick_open';
 import {FindBar, scopes, type Find} from './find_bar';
 import {SelectionBubble} from './selection_bubble';
 import {saveLabels, saveState, type SaveKind} from './save_state';
@@ -73,8 +73,8 @@ type Place = {project: string; edition: string; view: 'editor' | 'reader'; segme
 /** A history entry: the place, and how many entries Kanava has added before it. */
 type Visit = {kanava: Place; depth: number};
 /** The places the menu opens over the text area. */
-type View = 'library' | 'glossary' | 'guidelines' | 'notes' | 'processing' | 'project' | 'settings';
-const placeTitles: Record<View, string> = {library: 'Library', glossary: 'Glossary', guidelines: 'Guidelines', notes: 'Notes', processing: 'Processing', project: 'Project settings', settings: 'Settings'};
+type View = 'library' | 'glossary' | 'guidelines' | 'notes' | 'processing' | 'project' | 'search' | 'settings';
+const placeTitles: Record<View, string> = {library: 'Library', glossary: 'Glossary', guidelines: 'Guidelines', notes: 'Notes', processing: 'Processing', project: 'Project settings', search: 'Search', settings: 'Settings'};
 /** Menu commands whose item is marked while their place is open. */
 const menuPlaces: Record<string, View> = {library: 'library', glossary: 'glossary', guidelines: 'guidelines', notes: 'notes', 'processing.history': 'processing', manage: 'project', settings: 'settings'};
 type SettingsSection = 'appearance' | 'workspace' | 'ai-review' | 'dictionaries' | 'backups' | 'shortcuts';
@@ -109,6 +109,7 @@ class Workbench {
   private tableInspector = false;
   private tableOpening = false;
   private searchQuery=''; private searchScope='all'; private passageFilter='all';
+  private projectQuery: ProjectQuery = {query: '', scope: 'all'}; private projectSearch: ProjectSearch | null = null;
   private unresolvedFlight=false;
   private viewport: TextViewport | null = null;
   private sourceEditor: SourceEditor | null = null;
@@ -271,8 +272,8 @@ class Workbench {
     const tab = (name: InspectorTab) => ({keyboard}: {keyboard: boolean}) => this.openTab(name, this.active!, eid(), '', keyboard);
     const undoable = (redo: boolean) => editor() && undoPassage(eid(), redo) !== null;
     this.commands.add(
-      {id: 'palette', title: 'Command palette', group: 'Go', chords: [{key: 'k', mod: true}], anywhere: true, aliases: ['Search or run a command', 'Commands'], run: () => this.palette()},
-      {id: 'switcher', title: 'Go to a text, passage or term', group: 'Go', chords: [{key: 'p', mod: true}], anywhere: true, aliases: ['Switch', 'Quick open', 'Open'], run: () => this.switcher()},
+      {id: 'palette', title: 'Search', group: 'Search', chords: [{key: 'k', mod: true}], anywhere: true, aliases: ['Search or run a command', 'Command palette', 'Commands', 'Passages, notes, terms and projects'], run: () => this.palette()},
+      {id: 'switcher', title: 'Search for a passage or project', group: 'Search', chords: [{key: 'p', mod: true}], anywhere: true, aliases: ['Go to', 'Go to a passage, note, term or project', 'Switch', 'Quick open', 'Open'], run: () => this.switcher()},
       {id: 'history.back', title: 'Back', group: 'Go', chords: [{key: 'BracketLeft', mod: true}], anywhere: true, aliases: ['Previous place', 'Where I was'], run: () => this.back()},
       {id: 'history.forward', title: 'Forward', group: 'Go', chords: [{key: 'BracketRight', mod: true}], anywhere: true, aliases: ['Next place'], run: () => history.forward()},
       {id: 'region.next', title: 'Next region', group: 'Go', chords: [{key: 'F6'}, {key: 'Period', mod: true, alt: true}], anywhere: true, aliases: ['Focus the bar, the text or the inspector'], run: () => this.cycleRegion(1)},
@@ -301,10 +302,10 @@ class Workbench {
       ...passageStyles.map(([value, label]): Command => ({id: `style.${value}`, title: `Style: ${label}`, group: 'Passage', aliases: ['Passage style', 'Format'], when: () => editor() && !!this.active, run: () => this.setStyle(value)})),
       {id: 'inspector.pin', title: 'Keep the inspector beside the text', group: 'Passage', aliases: ['Pin', 'Unpin'], when: () => this.inspectorMotion.open && this.layout.crowded, run: () => this.togglePin()},
       {id: 'inspector.close', title: 'Close the inspector', group: 'Passage', keys: 'Esc', when: () => this.inspectorMotion.open, run: () => this.closePanel()},
-      {id: 'find', title: 'Find in text', group: 'Find', chords: [{key: 'f', mod: true}], keys: '/', aliases: ['Search passages', 'Filter passages'], when: text, run: () => this.openFind()},
-      {id: 'find.project', title: 'Search entire project', group: 'Find', chords: [{key: 'f', mod: true, shift: true}], aliases: ['Search all editions and notes'], when: text, run: () => this.searchProject()},
-      {id: 'find.clear', title: 'Show all passages', group: 'Find', aliases: ['Clear find', 'Clear filter'], when: () => text() && this.searching, run: () => this.clearFind()},
-      ...passageFilters.filter(([value]) => value !== 'all').map(([value, label]): Command => ({id: `filter.${value}`, title: `Show only: ${label}`, group: 'Find', aliases: ['Filter'], when: text, run: () => this.applyFind({...this.findState, filter: value})})),
+      {id: 'find', title: 'Find in text', group: 'Search', chords: [{key: 'f', mod: true}], keys: '/', aliases: ['Search passages', 'Filter passages'], when: text, run: () => this.openFind()},
+      {id: 'find.project', title: 'Search the whole project', group: 'Search', chords: [{key: 'f', mod: true, shift: true}], anywhere: true, aliases: ['Search entire project', 'Search all editions and notes', 'Project search'], when: () => open() && !this.sourceEditor, run: () => this.searchProject()},
+      {id: 'find.clear', title: 'Show all passages', group: 'Search', aliases: ['Clear find', 'Clear filter'], when: () => text() && this.searching, run: () => this.clearFind()},
+      ...passageFilters.filter(([value]) => value !== 'all').map(([value, label]): Command => ({id: `filter.${value}`, title: `Show only: ${label}`, group: 'Search', aliases: ['Filter'], when: text, run: () => this.applyFind({...this.findState, filter: value})})),
       {id: 'edit.undo', title: 'Undo', group: 'Edit', keys: `${modKey}Z`, when: () => undoable(false), run: () => this.undoEdition()},
       {id: 'edit.redo', title: 'Redo', group: 'Edit', keys: `${modKey}⇧Z`, when: () => undoable(true), run: () => this.undoEdition(true)},
       {id: 'edit.bold', title: 'Bold', group: 'Edit', keys: `${modKey}B`, when: () => this.formattable(), run: () => this.formatSelection('bold')},
@@ -350,37 +351,38 @@ class Workbench {
       {id: 'menu', title: 'Application menu', group: 'Help', run: () => this.menu?.toggle()},
     );
   }
-  /** ⌘K: every command that applies now, with its keys. */
-  private palette() {
+  /** Search (⌘K, the bar's field): one field over this text's passages, projects, glossary terms, the project's notes and
+   * every command that applies now, with a way on to the whole project. ⌘P opens the same Search with places before commands. */
+  private palette() {this.search(true);}
+  private switcher() {this.search(false);}
+  private search(commandsFirst: boolean) {
     if (this.quick.open) {this.quick.close(); return;}
-    const editions = (): Entry[] => this.project && this.edition && !this.sourceEditor ? this.project.editions.filter(e => !e.archived && e.translation_edition_id !== this.edition!.translation_edition_id)
+    const project = this.project, edition = this.edition, viewport = this.viewport, projectId = project?.project.project_id;
+    const editions = (): Entry[] => project && edition && !this.sourceEditor ? project.editions.filter(e => !e.archived && e.translation_edition_id !== edition.translation_edition_id)
       .map(e => ({id: 'edition:' + e.translation_edition_id, title: `Edition: ${e.name} · ${e.target_language}`, section: 'View', aliases: ['Switch edition', 'Translation edition'], run: () => this.switchEdition(e.translation_edition_id)})) : [];
-    const source: Source = query => {
-      const project = this.project;
+    const actions: Source = query => {
       const pipeline: Entry[] = project && !project.project.archived ? pipelineStages.map(([stage, title]) => ({
         id: 'pipeline:' + stage, title, section: 'Project pipeline', checked: () => project.pipeline[stage],
         run: () => this.setPipeline(project, stage, !project.pipeline[stage]),
       })) : [];
-      const all: Entry[] = [...pipeline, ...this.commands.available().map(command => ({id: command.id, title: command.title, detail: command.detail?.() || undefined, section: command.group, keys: this.commands.keysOf(command.id), aliases: command.aliases, run: () => this.commands.run(command.id, true)})), ...editions()];
+      const all: Entry[] = [...pipeline, ...this.commands.available().filter(command => command.id !== 'palette').map(command => ({id: command.id, title: command.title, detail: command.detail?.() || undefined, section: command.group, keys: this.commands.keysOf(command.id), aliases: command.aliases, run: () => this.commands.run(command.id, true)})), ...editions()];
       const order = (entry: Entry) => groups.indexOf(entry.section as Group);
       if (!query) return all.map((entry, index) => ({entry, index})).sort((a, b) => order(a.entry) - order(b.entry) || a.index - b.index).map(({entry}) => entry);
-      return all.map((entry, index) => ({entry, index, rank: score(query, entry.title, ...(entry.aliases ?? []), entry.section)})).filter(item => item.rank)
-        .sort((a, b) => b.rank - a.rank || a.index - b.index).map(({entry}) => ({...entry, section: entry.checked ? entry.section : 'Commands'}));
+      // With words, commands come first (they answer at once, so the list below them can fill in without moving them), and only the best few.
+      // A command found only by its group's name ranks below every command its own words match.
+      return all.map((entry, index) => ({entry, index, rank: score(query, entry.title, ...(entry.aliases ?? [])) * 2 || (score(query, entry.section) ? 1 : 0)})).filter(item => item.rank)
+        .sort((a, b) => b.rank - a.rank || a.index - b.index).slice(0, 6).map(({entry}) => ({...entry, section: entry.checked ? entry.section : 'Commands'}));
     };
-    this.quick.show({label: 'Command palette', placeholder: 'Search or run a command', empty: 'No command matches.', sources: [source]});
-  }
-  /** ⌘P: a passage by number or words, a text by title, or a glossary term. */
-  private switcher() {
-    if (this.quick.open) {this.quick.close(); return;}
-    const project = this.project, edition = this.edition, viewport = this.viewport;
+    const words = (query: string) => !!projectId && !!edition && !this.sourceEditor && Array.from(query).length >= 2 && !/^\d+$/.test(query);
+    // This text's passages: by number, or by words in the Tibetan or this edition's translation.
     const passages: Source = async (query, signal) => {
-      if (!project || !edition || !viewport || this.sourceEditor || !query) return [];
+      if (!edition || !viewport || this.sourceEditor || !query) return [];
       if (/^\d+$/.test(query)) {
         const id = Number(query); if (id < 1 || id > viewport.total) return [];
         return [{id: 'passage:' + id, title: `Passage ${id}`, section: 'Passages', detail: viewport.contains(id) ? undefined : 'Outside the current find: shows all passages', run: () => this.goToPassage(id)}];
       }
-      if (Array.from(query).length < 2) return [];
-      const page = await api<{entries: ProjectMatch[]}>(`/projects/${project.project.project_id}/search?` + new URLSearchParams({query, scope: 'all'}));
+      if (!words(query) || !await settled(signal)) return [];
+      const page = await api<{entries: ProjectMatch[]}>(`/projects/${projectId}/search?` + new URLSearchParams({query, scope: 'all'}));
       if (signal.aborted) return [];
       const found: Entry[] = [], seen = new Set<number>();
       for (const match of page.entries) {
@@ -391,16 +393,31 @@ class Workbench {
       }
       return found;
     };
-    const texts: Source = query => this.projects.filter(item => !item.archived).map((item, index) => ({item, index, rank: query ? score(query, item.title, item.author) : 1})).filter(entry => entry.rank)
-      .sort((a, b) => b.rank - a.rank || a.index - b.index).slice(0, query ? 8 : 12)
-      .map(({item}) => ({id: 'text:' + item.project_id, title: item.title, titleLang: /[ༀ-࿿]/u.test(item.title) ? 'bo' : undefined, detail: item.author || undefined, section: 'Texts', run: () => this.goToText(item.project_id)}));
+    // The project's notes, by the words in them.
+    const notes: Source = async (query, signal) => {
+      if (!words(query) || !await settled(signal)) return [];
+      const page = await api<{entries: ProjectMatch[]}>(`/projects/${projectId}/search?` + new URLSearchParams({query, scope: 'annotations', limit: '5'}));
+      if (signal.aborted) return [];
+      return page.entries.map((match, index) => ({id: `note:${match.annotation_id ?? index}:${match.field ?? ''}:${match.start}`, title: (match.preview_start > 0 ? '…' : '') + match.preview.trim(), detail: matchPlace(match), section: 'Notes', run: () => this.navigateProjectMatch(match)}));
+    };
     const terms: Source = async (query, signal) => {
-      if (!project || !edition || !query) return [];
-      const page = await api<{entries: {kind: string; collection_id: string; collection_name: string; entry_id: string; cells?: string[]}[]}>(`/projects/${project.project.project_id}/glossary/search?` + new URLSearchParams({edition_id: edition.translation_edition_id, query, collection: 'all', offset: '0', limit: '8'}));
+      if (!projectId || !edition || !query || /^\d+$/.test(query) || !await settled(signal)) return [];
+      const page = await api<{entries: {kind: string; collection_id: string; collection_name: string; entry_id: string; cells?: string[]}[]}>(`/projects/${projectId}/glossary/search?` + new URLSearchParams({edition_id: edition.translation_edition_id, query, collection: 'all', offset: '0', limit: '8'}));
       if (signal.aborted) return [];
       return page.entries.filter(entry => entry.kind === 'glossary').slice(0, 8).map(entry => ({id: 'term:' + entry.entry_id, title: entry.cells?.[0] || 'Unfinished term', titleLang: 'bo', detail: [entry.cells?.[1], entry.collection_name].filter(Boolean).join(' · '), section: 'Glossary terms', run: () => this.openGlossaryTable(entry.collection_id, entry.entry_id)}));
     };
-    this.quick.show({label: 'Go to', placeholder: 'A passage number or words, a text, or a glossary term', empty: 'Nothing matches.', sources: [passages, texts, terms]});
+    // Projects, the same search as the Library's: titles, authors and text. ⌘P lists them before anything is typed.
+    const projects: Source = async (query, signal) => {
+      if (!query && commandsFirst) return [];
+      if (/^\d+$/.test(query) && project || query && !await settled(signal)) return [];
+      const page = await api<{entries: {project_id: string; title: string; author?: string | null}[]}>('/library?' + new URLSearchParams({query, offset: '0', limit: query ? '8' : '12'}));
+      if (signal.aborted) return [];
+      return page.entries.map(item => ({id: 'project:' + item.project_id, title: item.title, titleLang: /[ༀ-࿿]/u.test(item.title) ? 'bo' : undefined, detail: item.author || undefined, section: 'Projects', run: () => this.goToText(item.project_id)}));
+    };
+    // Every edition, earlier Tibetan text and note, with scopes and paging, in its own place.
+    const whole: Source = query => query && project && !this.sourceEditor ? [{id: 'search.project', title: `Search the whole project for “${query}”`, section: 'Whole project', keys: this.commands.keysOf('find.project'), run: () => this.searchProject(query, 'all')}] : [];
+    const places = [passages, projects, terms, notes];
+    this.quick.show({label: 'Search', placeholder: 'Search passages, projects, terms, notes and commands', empty: 'Nothing matches.', sources: commandsFirst ? [actions, ...places, whole] : [...places, actions, whole]});
   }
   private async goToPassage(id: number, level = true) {
     await this.jump(async () => {
@@ -554,7 +571,19 @@ class Workbench {
     this.active = null; this.activeState = null; if (this.inspectorMotion.open) await this.renderPanel(); await this.loadRows(); this.renderFind();
   }
   private async clearFind() {this.findOpen = false; await this.applyFind({...this.findState, query: '', filter: 'all'});}
-  private async searchProject(query = this.searchQuery, scope = this.searchScope) {if (!this.project) return; await this.flush(); await projectSearch(this.project.project.project_id, match => this.navigateProjectMatch(match), {query, scope});}
+  /** Search the whole project (⌘⇧F) opens its place with the words given, else the words being found in the text, else the last search. */
+  private async searchProject(query?: string, scope?: string) {
+    if (!this.project || !this.edition || this.sourceEditor) return;
+    const find = !!this.searchQuery && query === undefined;
+    this.projectQuery = {query: query ?? (find ? this.searchQuery : this.projectQuery.query), scope: scope ?? (find ? this.searchScope : this.projectQuery.scope)};
+    if (this.fullscreen?.name === 'search' && this.projectSearch) {await this.projectSearch.show(this.projectQuery).catch(() => {}); return;}
+    await this.openFullscreen('search');
+  }
+  private async searchPlace(body: HTMLElement, view: NonNullable<Workbench['fullscreen']>) {
+    const search = new ProjectSearch(this.project!.project.project_id, this.projectQuery, match => this.navigateProjectMatch(match), state => {this.projectQuery = state;});
+    this.projectSearch = search; view.dispose = () => {search.dispose(); if (this.projectSearch === search) this.projectSearch = null;};
+    await search.mount(body).catch(() => {});
+  }
   /** No passage matches: say so, confirm the good news when a filter is empty, and offer the way back. */
   private emptyState(total: number, counts: Record<string, number>) {
     const box = el('div', 'empty-state'), query = this.searchQuery, filter = this.passageFilter, actions = el('div', 'panel-actions');
@@ -842,8 +871,8 @@ class Workbench {
     this.saveControl = bind(el('button', 'quiet bar-save'), 'save'); this.saveControl.type = 'button';
     this.saveControl.addEventListener('click', () => void this.saveAction().catch(report)); status.append(this.saveControl); this.renderSave(saveState.shown);
     const command = bind(el('button', 'bar-command'), 'palette'); command.type = 'button'; command.setAttribute('aria-haspopup', 'dialog');
-    const glass = iconButton('search', '', () => {}).querySelector('svg')!; command.append(glass, el('span', 'bar-command-text', 'Search or run a command'), el('kbd', 'bar-command-keys', this.commands.shortcut('palette')));
-    command.setAttribute('aria-label', 'Search or run a command'); command.addEventListener('click', () => this.palette()); delete command.dataset.shortcut;
+    const glass = iconButton('search', '', () => {}).querySelector('svg')!; command.append(glass, el('span', 'bar-command-text', 'Search'), el('kbd', 'bar-command-keys', this.commands.shortcut('palette')));
+    command.setAttribute('aria-label', 'Search'); command.addEventListener('click', () => this.palette()); delete command.dataset.shortcut;
     const menu = bind(iconButton('menu', 'Application menu', () => this.menu?.toggle()), 'menu'); this.menu = new FloatingPanel(menu, 'Application menu', true); this.menu.body.classList.add('app-menu');
     // Each item says what opens, and every item works where it is shown: the Library, then this project's places
     // (only while one is open), then the states the menu checks, then the settings that apply everywhere.
@@ -1695,7 +1724,7 @@ class Workbench {
   /** Places take the text area, each with one header: what it is, whose it is, and Close. Esc returns to the
    * same passage, selection and place. A place that belongs to a project needs that project open. */
   private async openFullscreen(name: View, options: {project?: string; section?: SettingsSection; projectSection?: ProjectSection; layout?: LibraryLayout; legacy?: boolean} = {}): Promise<boolean> {
-    if ((name === 'glossary' || name === 'guidelines' || name === 'notes' || name === 'processing') && (!this.project || !this.edition)) return false;
+    if ((name === 'glossary' || name === 'guidelines' || name === 'notes' || name === 'processing' || name === 'search') && (!this.project || !this.edition)) return false;
     const project = name === 'project' ? options.project ?? this.project?.project.project_id : undefined;
     if (name === 'project' && !project) return false;
     const already = () => this.fullscreen?.name === name && this.fullscreen.project === project && !options.legacy;
@@ -1727,6 +1756,7 @@ class Workbench {
     else if (name === 'notes') await this.notesPlace(body, view, options.legacy);
     else if (name === 'processing') await this.processingPanel(body);
     else if (name === 'project') {await this.projectPlace(body, project!); if (options.projectSection && this.fullscreen?.root === root) this.projectSettings?.show(options.projectSection);}
+    else if (name === 'search') await this.searchPlace(body, view);
     else await this.policyPanel(body, name);
     if (this.fullscreen?.root === root && !root.contains(document.activeElement)) root.focus({preventScroll: true});
     return true;
@@ -2010,6 +2040,7 @@ class Workbench {
     }
     const state = await api<SegmentState>(`/editions/${edition.translation_edition_id}/segments/${match.segment_id}`);
     const text = match.kind === 'source' ? state.segment.source_text : state.draft?.text ?? state.head?.target_text ?? '';
+    if (this.fullscreen) await this.closeFullscreen(false);
     const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
     const hash = [...new Uint8Array(bytes)].map(value => value.toString(16).padStart(2,'0')).join('');
     if (hash !== match.text_sha256 || (match.kind === 'target' && ((state.head?.revision ?? 0) !== match.revision || (state.draft?.sequence ?? null) !== match.draft_sequence))) throw new Error('The text changed since this search. Search again.');

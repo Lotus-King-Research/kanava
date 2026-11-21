@@ -22,7 +22,7 @@ const tibetan=(text:string)=>/[ༀ-࿿]/u.test(text);
  * titles, each edition's progress, when it was last edited, and what its processing is doing. Metadata
  * and text are searched locally; only a bounded result page is rendered, and its summaries arrive in one request. */
 export class LibraryBrowser {
-  private search=input('','Search titles, authors, or text…');private list=el('nav','library-texts');private continued=el('section','library-continue');
+  private search=input('','Search projects by title, author or text…');private list=el('nav','library-texts');private continued=el('section','library-continue');
   private count=el('p','library-count muted');private footer=el('div','library-paging');private ticket=0;private timer=0;private selecting=false;
   constructor(private root:HTMLElement,private current:string|null,private host:LibraryHost) {}
   async mount() {

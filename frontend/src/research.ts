@@ -183,7 +183,7 @@ export class ResearchPane {
       const pages = el('div', 'panel-actions'); if (offset) pages.append(button('Previous', () => run(Math.max(0, offset - 30)), 'quiet')); if (data.next_offset !== null) pages.append(button('More results', () => run(data.next_offset!), 'quiet')); results.append(pages);
     };
     container.append(field('Query', query)); if (memory) container.append(field('Matching', match), field('Target language', language, 'Leave empty for all languages.'), field('Edition filter', edition));
-    container.append(button('Search', () => run(), 'primary'), results); query.onkeydown = event => { if (event.key === 'Enter') void run().catch(report); };
+    container.append(button(memory ? 'Search translation memory' : 'Search source corpus', () => run(), 'primary'), results); query.onkeydown = event => { if (event.key === 'Enter') void run().catch(report); };
     if (query.value) void run().catch(report);
   }
   private memoryCard(entry: MemoryEntry, origin: Origin) {
