@@ -98,6 +98,6 @@ export function processingPanel(body: HTMLElement, summary: ProcessingSummary | 
     }, 'primary');
     body.append(list, retry);
   }
-  const more = el('div', 'panel-actions'); more.append(button('Processing history', async () => { await actions.history(); }, 'quiet'), button('Check the AI connection', async () => { await actions.check(); }, 'quiet'));
+  const more = el('div', 'panel-actions'); more.append(button('Open Processing', async () => { await actions.history(); }, 'quiet'), button('Check the AI connection', async () => { await actions.check(); }, 'quiet'));
   body.append(more);
 }
