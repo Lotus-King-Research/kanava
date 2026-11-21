@@ -17,7 +17,10 @@ interface UsageTotals {
 }
 interface Usage {totals: UsageTotals; by_operation: Record<string, UsageTotals>}
 interface Host {open(id: string): Promise<void>; settings(id: string): Promise<void>}
-interface Row {node: HTMLTableRowElement; detail: HTMLTableRowElement; summary: Summary; toggle: HTMLButtonElement; ticket: number}
+interface Row {
+  node: HTMLTableRowElement; detail: HTMLTableRowElement; summary: Summary; toggle: HTMLButtonElement;
+  ticket: number; loading: boolean; detailKey: string;
+}
 const format = new Intl.NumberFormat();
 const n = (value: number) => format.format(value);
 const pair = (count: number, total: number | null) => total === null ? '—' : `${n(count)} / ${n(total)}`;
@@ -31,6 +34,7 @@ export class ProjectsView {
   private timer = 0;
   private disposed = false;
   private loading = false;
+  private forceDetails = false;
   private sort = 'attention';
   private page = 0;
   private readonly paging = el('div', 'projects-paging');
@@ -56,12 +60,13 @@ export class ProjectsView {
     this.root.replaceChildren(toolbar, this.error, scroll, this.paging,
       el('p', 'muted projects-caption', 'Coverage counts passages across current editions of the selected source. Open threads count project review obligations across all source versions; replies are excluded.'));
     await this.refresh();
-    if (!this.disposed) this.timer = window.setInterval(() => {if (!document.hidden) void this.refresh();}, 15000);
+    if (!this.disposed) this.timer = window.setInterval(() => {if (!document.hidden) void this.refresh(true);}, 15000);
   }
   dispose() {this.disposed = true; clearInterval(this.timer);}
 
-  private async refresh() {
-    if (this.loading || this.disposed) return;
+  private async refresh(background = false) {
+    if (this.disposed) return;
+    if (this.loading) {if (!background) this.forceDetails = true; return;}
     this.loading = true; this.root.setAttribute('aria-busy', 'true');
     try {
       const projects = await api<Project[]>('/projects');
@@ -90,14 +95,14 @@ export class ProjectsView {
       if (asOf) this.status.append(document.createTextNode(' · Updated '), timestamp(asOf));
       // Keep focused controls and expanded details in place during background refreshes.
       if (!this.body.childElementCount) this.order();
-      else this.order(false);
+      else this.order(false, background && !this.forceDetails);
     } catch (error) {
       if (!this.disposed) {
         this.error.setAttribute('role', 'alert');
         this.error.replaceChildren(el('p', '', `Could not refresh projects. ${error instanceof Error ? error.message : ''}`), button('Retry', () => this.refresh(), 'quiet'));
         if (!this.rows.size) this.status.textContent = 'Projects unavailable';
       }
-    } finally {this.loading = false; this.root.removeAttribute('aria-busy');}
+    } finally {this.loading = false; this.forceDetails = false; this.root.removeAttribute('aria-busy');}
   }
 
   private create(summary: Summary): Row {
@@ -111,7 +116,7 @@ export class ProjectsView {
     toggle.setAttribute('aria-expanded', 'false'); toggle.setAttribute('aria-controls', cell.id);
     const heading = el('th'); heading.scope = 'row'; heading.append(toggle); node.append(heading);
     for (let column = 1; column < 7; column++) node.append(el('td'));
-    const row = {node, detail, toggle, summary, ticket: 0};
+    const row = {node, detail, toggle, summary, ticket: 0, loading: false, detailKey: ''};
     return row;
   }
 
@@ -132,7 +137,7 @@ export class ProjectsView {
     if (current) this.editions(current as HTMLElement, p);
   }
 
-  private order(reorder = true) {
+  private order(reorder = true, background = false) {
     const rows = [...this.rows.values()];
     if (reorder || !this.body.childElementCount) {
       const compare = (a: Row, b: Row) => this.sort === 'title' ? a.summary.title.localeCompare(b.summary.title)
@@ -142,6 +147,7 @@ export class ProjectsView {
       rows.sort((a, b) => compare(a, b) || a.summary.title.localeCompare(b.summary.title));
       this.body.replaceChildren(...rows.flatMap(row => [row.node, row.detail]));
     } else {
+      this.body.querySelector('.projects-empty')?.remove();
       for (const row of rows) if (!row.node.isConnected) this.body.append(row.node, row.detail);
     }
     const ordered = [...this.body.querySelectorAll<HTMLTableRowElement>('tr[data-project]')];
@@ -149,8 +155,9 @@ export class ProjectsView {
     ordered.forEach((node, index) => {
       const row = this.rows.get(node.dataset.project!)!, visible = index >= this.page * 40 && index < (this.page + 1) * 40;
       node.hidden = !visible; row.detail.hidden = !visible || row.toggle.getAttribute('aria-expanded') !== 'true';
+      if (!row.detail.hidden) void this.loadDetails(row, true, background);
     });
-    if (!rows.length) {const empty = el('tr'), cell = el('td', 'muted', 'No projects yet. Create a translation in Library.'); cell.colSpan = 7; empty.append(cell); this.body.replaceChildren(empty);}
+    if (!rows.length) {const empty = el('tr', 'projects-empty'), cell = el('td', 'muted', 'No projects yet. Create a translation in Library.'); cell.colSpan = 7; empty.append(cell); this.body.replaceChildren(empty);}
     for (const [key, th] of this.headings) {if (key === this.sort) th.setAttribute('aria-sort', key === 'title' ? 'ascending' : key === 'attention' ? 'other' : 'descending'); else th.removeAttribute('aria-sort');}
     this.paging.replaceChildren();
     if (ordered.length > 40) {
@@ -161,6 +168,9 @@ export class ProjectsView {
   }
 
   private editions(container: HTMLElement, summary: Summary) {
+    const content = JSON.stringify([summary.editions, summary.overview.open_threads, summary.overview.assignments]);
+    if (container.dataset.content === content) return;
+    container.dataset.content = content;
     container.replaceChildren(el('h3', '', 'Editions & review'));
     for (const e of summary.editions) {
       container.append(el('h4', '', `${e.name} · ${e.target_language}`), el('p', '', e.total === null ? 'No segmented passages' :
@@ -171,18 +181,27 @@ export class ProjectsView {
     container.append(el('p', '', `${n(o.open_threads)} open threads · ` + Object.entries(o.assignments).map(([who, count]) => `${n(count)} ${who === 'unassigned' ? who : 'for ' + who}`).join(' · ')));
   }
 
-  private async loadDetails(row: Row) {
+  private async loadDetails(row: Row, refresh = false, background = false) {
+    if (background && row.loading) return;
     const id = row.summary.project_id, cell = row.detail.cells[0];
     const ticket = ++row.ticket;
+    row.loading = true;
     const policyEditions = row.summary.editions;
-    cell.replaceChildren(el('p', 'muted', 'Loading project details…'));
+    if (!refresh) row.detailKey = '';
+    if (!refresh || !row.detailKey) cell.replaceChildren(el('p', 'muted', 'Loading project details…'));
     try {
       const [detail, usage, jobs, contexts] = await Promise.all([
         api<ProjectDetail>(`/projects/${id}`), api<Usage>(`/projects/${id}/token-usage?limit=1`),
         api<{items: {kind: string; state: string; updated_at: string}[]}>(`/projects/${id}/jobs-page?limit=1`),
         Promise.all(policyEditions.map(e => api<{effective: {collections: {name: string; revision: number}[]}}>(`/editions/${e.translation_edition_id}/policy-context?summary=true`))),
       ]);
-      if (this.disposed || row.detail.hidden || ticket !== row.ticket) return;
+      if (this.disposed || row.toggle.getAttribute('aria-expanded') !== 'true' || ticket !== row.ticket) return;
+      cell.querySelector('.projects-detail-error')?.remove();
+      const key = JSON.stringify([detail, usage, jobs, contexts]);
+      if (refresh && key === row.detailKey) return;
+      const selection = getSelection();
+      // Background reads preserve focus and selection; explicit refreshes show the new values.
+      if (background && (cell.contains(document.activeElement) || selection?.anchorNode && cell.contains(selection.anchorNode))) return;
       const columns = el('div', 'projects-details'), editions = el('section', 'projects-editions'); this.editions(editions, row.summary);
       const activity = el('section'); activity.append(el('h3', '', 'Activity & usage'));
       const latest = jobs.items[0]; if (latest) {const line = el('p', '', `${latest.kind.replaceAll('_', ' ')} · ${latest.state} · `); line.append(timestamp(latest.updated_at)); activity.append(line);}
@@ -203,11 +222,15 @@ export class ProjectsView {
       });
       settings.append(button('Project and edition settings', () => this.host.settings(id), 'quiet'));
       if (!project.archived) settings.append(button('Open project', () => this.host.open(id), 'quiet'));
-      columns.append(editions, activity, settings); cell.replaceChildren(columns);
+      columns.append(editions, activity, settings); cell.replaceChildren(columns); row.detailKey = key;
     } catch (error) {
-      if (this.disposed || row.detail.hidden || ticket !== row.ticket) return;
-      cell.replaceChildren(el('p', '', `Could not load details. ${error instanceof Error ? error.message : ''}`), button('Retry details', () => this.loadDetails(row), 'quiet'));
-    }
+      if (this.disposed || row.toggle.getAttribute('aria-expanded') !== 'true' || ticket !== row.ticket) return;
+      const message = el('div', 'projects-detail-error'); message.setAttribute('role', 'alert');
+      message.append(el('p', '', `Could not load details. ${error instanceof Error ? error.message : ''}`), button('Retry details', () => this.loadDetails(row), 'quiet'));
+      cell.querySelector('.projects-detail-error')?.remove();
+      if (!row.detailKey) cell.replaceChildren();
+      cell.append(message);
+    } finally {if (ticket === row.ticket) row.loading = false;}
   }
 
   private usage(root: HTMLElement, totals: UsageTotals) {

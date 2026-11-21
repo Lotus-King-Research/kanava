@@ -101,7 +101,7 @@ test('A new project can opt into a bounded automatically repeated correction', a
   const form = page.getByRole('dialog', {name: 'New translation', exact: true});
   const names = ['Auto-translate', 'Auto-review', 'Auto-fix', 'Final edit'];
   await expect(form.getByRole('switch')).toHaveText(names);
-  const limit = form.getByLabel('Maximum rounds per passage and edition', {exact: true});
+  const limit = form.getByLabel('Maximum correction repeats per passage and edition', {exact: true});
   await expect(limit).toBeHidden();
   await form.getByRole('switch', {name: 'Auto-fix', exact: true}).click();
   await expect(limit).toHaveValue('3');

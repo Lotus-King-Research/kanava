@@ -317,7 +317,7 @@ if __name__ == '__main__':
                     if index == 64:
                         for step in range(85):
                             services.workspace.repo.put_entity(db, identity('fixture_step_'), 'run_step',
-                                {'key': f'fixture-step-{step}', 'operation': 'fixture', 'state': 'completed', 'error': None, 'attempt_ids': []}, 0, run_id)
+                                {'key': f'fixture-step-{step}', 'operation': 'fixture', 'state': 'completed', 'request_id': None, 'error': None, 'attempt_ids': []}, 0, run_id)
             return project
 
         # Only publication work is enabled in this temporary fixture library.

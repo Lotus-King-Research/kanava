@@ -40,9 +40,10 @@ elif command == 'curl':
 '''
     for name in ['gh', 'curl', 'sleep']:
         executable = commands / name
-        executable.write_text(mock)
+        executable.write_text('#!/bin/sh\nexit 0\n' if name == 'sleep' else mock)
         executable.chmod(0o755)
-    result = subprocess.run(['bash', '-c', script], text=True, capture_output=True, timeout=10, env={
+    # Negative cases launch 36 curl fixtures; allow interpreter startup on a busy workstation.
+    result = subprocess.run(['bash', '-c', script], text=True, capture_output=True, timeout=30, env={
         **os.environ, 'PATH': str(commands) + os.pathsep + os.environ['PATH'],
         'REVISION': REVISION, 'GITHUB_REPOSITORY': 'Lotus-King-Research/kanava',
         'RELEASE_TEST_MAIN': main, 'RELEASE_TEST_SERVED': served, 'RELEASE_TEST_STATUS': status,
