@@ -195,7 +195,7 @@ export class ProjectsView {
     const id = row.summary.project_id, cell = row.detail.cells[0];
     if (background && (row.loading || this.interacting(cell))) return;
     const ticket = ++row.ticket;
-    row.loading = true;
+    row.loading = true; cell.setAttribute('aria-busy', 'true');
     const policyEditions = row.summary.editions;
     if (!refresh) row.detailKey = '';
     if (!refresh || !row.detailKey) cell.replaceChildren(el('p', 'muted', 'Loading project details…'));
@@ -240,7 +240,7 @@ export class ProjectsView {
       cell.querySelector('.projects-detail-error')?.remove();
       if (!row.detailKey) cell.replaceChildren();
       cell.append(message);
-    } finally {if (ticket === row.ticket) row.loading = false;}
+    } finally {if (ticket === row.ticket) {row.loading = false; cell.removeAttribute('aria-busy');}}
   }
 
   private usage(root: HTMLElement, totals: UsageTotals) {

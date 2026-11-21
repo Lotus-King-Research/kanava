@@ -156,6 +156,7 @@ test('background refresh preserves a focused details retry until focus moves awa
 });
 
 test('background refresh preserves a selection spanning two project details', async ({page}) => {
+  const another = await page.request.post('/__test/alignment/project', {headers}); expect(another.ok()).toBeTruthy();
   await open(page); await page.clock.install(); await menuCommand(page, 'Projects');
   const view = page.getByRole('region', {name: 'Projects', exact: true}); await loaded(view);
   const rows = view.locator('tr[data-project]:visible'), ids: string[] = [];
@@ -183,6 +184,7 @@ test('background refresh preserves a selection spanning two project details', as
   for (let index = 0; index < ids.length; index++) await describe(ids[index], `Updated project description ${index}`);
   const refreshed = page.waitForResponse(response => response.url().includes('/library/desk?') && response.url().includes('overview=true'));
   await page.clock.fastForward(15000); await refreshed; await loaded(view);
+  await expect(view.locator('.projects-detail [aria-busy="true"]')).toHaveCount(0);
   expect(await page.evaluate(() => getSelection()!.toString())).toBe(selected);
   for (let index = 0; index < ids.length; index++) await expect(view.locator('#project-detail-' + ids[index])).toContainText(`Selected project description ${index}`);
   await view.getByRole('button', {name: 'Refresh', exact: true}).click();
