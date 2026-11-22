@@ -1,0 +1,219 @@
+{
+  "$defs": {
+    "ConcordanceEvidencePin": {
+      "additionalProperties": false,
+      "properties": {
+        "corpus_revision": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Corpus Revision",
+          "type": "string"
+        },
+        "path": {
+          "maxLength": 1000,
+          "minLength": 1,
+          "title": "Path",
+          "type": "string"
+        },
+        "document_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Document Sha256",
+          "type": "string"
+        },
+        "start": {
+          "minimum": 0,
+          "title": "Start",
+          "type": "integer"
+        },
+        "end": {
+          "minimum": 1,
+          "title": "End",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "corpus_revision",
+        "path",
+        "document_sha256",
+        "start",
+        "end"
+      ],
+      "title": "ConcordanceEvidencePin",
+      "type": "object"
+    },
+    "ConcordanceSegment": {
+      "additionalProperties": false,
+      "properties": {
+        "text_version_id": {
+          "maxLength": 160,
+          "minLength": 1,
+          "title": "Text Version Id",
+          "type": "string"
+        },
+        "segment_id": {
+          "minimum": 1,
+          "title": "Segment Id",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "text_version_id",
+        "segment_id"
+      ],
+      "title": "ConcordanceSegment",
+      "type": "object"
+    },
+    "ConcordanceSourceRecord": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "maxLength": 160,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "maxLength": 160,
+          "minLength": 1,
+          "title": "Kind",
+          "type": "string"
+        },
+        "sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        },
+        "url": {
+          "maxLength": 1200,
+          "minLength": 1,
+          "title": "Url",
+          "type": "string"
+        },
+        "quotes": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "maxProperties": 12,
+          "minProperties": 1,
+          "title": "Quotes",
+          "type": "object"
+        },
+        "source_scope": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "additionalProperties": {
+                "$ref": "#/$defs/JsonValue"
+              },
+              "type": "object"
+            }
+          ],
+          "title": "Source Scope"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "maxLength": 1000,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Path"
+        },
+        "commit": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{40}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Commit"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "maxLength": 300,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Title"
+        },
+        "source_locator": {
+          "anyOf": [
+            {
+              "maxLength": 500,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Locator"
+        },
+        "transcription_pin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConcordanceEvidencePin"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "sha256",
+        "url",
+        "quotes",
+        "source_scope"
+      ],
+      "title": "ConcordanceSourceRecord",
+      "type": "object"
+    },
+    "JsonValue": {}
+  },
+  "additionalProperties": false,
+  "properties": {
+    "segment": {
+      "$ref": "#/$defs/ConcordanceSegment"
+    },
+    "source_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Source Sha256",
+      "type": "string"
+    },
+    "records": {
+      "items": {
+        "$ref": "#/$defs/ConcordanceSourceRecord"
+      },
+      "maxItems": 4,
+      "minItems": 1,
+      "title": "Records",
+      "type": "array"
+    }
+  },
+  "required": [
+    "segment",
+    "source_sha256",
+    "records"
+  ],
+  "title": "ConcordanceSegmentRecords",
+  "type": "object"
+}

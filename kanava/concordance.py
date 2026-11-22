@@ -19,6 +19,7 @@ from .concordance_contracts import (
     ConcordanceAtom,
     ConcordanceEvidencePin,
     ConcordanceQuery,
+    ConcordanceSourceRecords,
     ConcordanceTest,
 )
 from .concordance_index import (
@@ -35,7 +36,7 @@ from .concordance_index import (
 from .concordance_output import compact_concordance
 from .concordance_sources import ConcordanceSources
 from .errors import KanavaError, fail
-from .integrity import json_bytes
+from .integrity import digest, json_bytes
 
 CANDIDATE_LIMIT = 128
 SAMPLE_LIMIT = 40
@@ -504,17 +505,64 @@ class Concordance:
                 self.workspace.repo.entity(db, request.project_id, kind="project")
             if request.segment is None:
                 return request.project_id
-            version = request.segment.text_version_id
-            projects = db.execute("""
-                SELECT DISTINCT project_id FROM entities
-                WHERE (kind='translation_edition' AND json_extract(data,'$.text_version_id')=?)
-                   OR (kind='source_edition' AND (json_extract(data,'$.base_text_version_id')=?
-                       OR json_extract(data,'$.active_text_version_id')=?))
-                """, (version, version, version)).fetchall()
-            inferred = projects[0][0] if len(projects) == 1 else None
+            projects = self._segment_projects(db, request.segment.text_version_id)
+            inferred = next(iter(projects)) if len(projects) == 1 else None
             if request.project_id is not None and inferred is not None and request.project_id != inferred:
                 fail("CONCORDANCE_PROJECT", "The fixed source segment belongs to a different project.")
             return request.project_id or inferred
+
+    @staticmethod
+    def _segment_projects(db, version):
+        return {row[0] for row in db.execute("""
+            SELECT DISTINCT project_id FROM entities
+            WHERE (kind='translation_edition' AND json_extract(data,'$.text_version_id')=?)
+               OR (kind='source_edition' AND (json_extract(data,'$.base_text_version_id')=?
+                   OR json_extract(data,'$.active_text_version_id')=?))
+            """, (version, version, version))}
+
+    @staticmethod
+    def _source_records_key(segment):
+        return f"concordance_source_records:{segment.text_version_id}:{segment.segment_id}"
+
+    def register_source_records(self, project_id, request: ConcordanceSourceRecords):
+        repo = self.workspace.repo
+        with repo.transaction() as db:
+            repo.entity(db, project_id, kind="project")
+            seen, changes, total = set(), [], 0
+            for item in request.segments:
+                binding = item.segment
+                key = self._source_records_key(binding)
+                if key in seen:
+                    fail("CONCORDANCE_SOURCE", "Each segment needs one source record list.")
+                seen.add(key)
+                if project_id not in self._segment_projects(db, binding.text_version_id):
+                    fail("CONCORDANCE_PROJECT", "The fixed source segment belongs to a different project.")
+                segment = self.workspace.segment(db, binding.text_version_id, binding.segment_id)
+                if segment.source_sha256 != item.source_sha256:
+                    fail("CONCORDANCE_STALE", "The source record does not match the fixed segment.", 409)
+                records = [record.model_dump(mode="json", exclude_unset=True) for record in item.records]
+                if len(json_bytes(records)) > 65536:
+                    fail("CONCORDANCE_SOURCE", "Source records exceed 64 KiB for this segment.", 413)
+                refs = [repo.artifact(db, record) for record in records]
+                total += len(refs)
+                value = {"source_sha256": item.source_sha256, "record_refs": refs}
+                previous, version = repo.setting(db, project_id, key)
+                if previous != value:
+                    repo.save_setting(db, project_id, key, value, version)
+                    changes.append({"segment": binding.model_dump(), **value})
+            if changes:
+                self.workspace.audit(db, project_id, "concordance.source_records_registered", {"segments": changes})
+        return {"project_id": project_id, "segments": len(seen), "records": total, "updated_segments": len(changes)}
+
+    def _source_records(self, project_id, segment, seed):
+        if not project_id or segment is None:
+            return []
+        repo = self.workspace.repo
+        with repo.connection() as db:
+            retained, _ = repo.setting(db, project_id, self._source_records_key(segment))
+            if retained is None or retained["source_sha256"] != digest(seed.text):
+                return []
+            return [repo.document(db, ref) | {"record_ref": ref} for ref in retained["record_refs"]]
 
     def record_rejected_query(self, body, representation, response):
         try:
@@ -567,10 +615,11 @@ class Concordance:
             indexes = self._indexes(stack, project_id)
             responses = [self._search_index(db, manifest, tests, extra_tests, request, seed, sample, source_line)
                          for db, manifest in indexes]
-            if len(responses) == 1:
-                return responses[0]
             manifests = [manifest for _, manifest in indexes]
-            return self._combine_corpora(responses, manifests, request.limit)
+            result = responses[0] if len(responses) == 1 else self._combine_corpora(responses, manifests, request.limit)
+        if records := self._source_records(project_id, request.segment, seed):
+            result["source_records"] = records
+        return result
 
     def _search_index(self, db, manifest, tests, extra_tests, request, seed, sample, source_line):
         results, matches = self._run_tests(db, tests, request, seed, sample, source_line)

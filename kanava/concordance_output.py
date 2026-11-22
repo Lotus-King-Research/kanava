@@ -57,6 +57,8 @@ def compact_concordance(result):
         compact["scope"] = result["scope"]
     if result["source"]["text_version_id"]:
         compact["source"] = result["source"]
+    if result.get("source_records"):
+        compact["source_records"] = result["source_records"]
     if repository_url:
         compact["repository_url"] = repository_url
     if corpora:

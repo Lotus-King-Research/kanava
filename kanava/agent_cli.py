@@ -62,6 +62,9 @@ def _parser():
     concordance.add_argument("--input", type=Path, required=True)
     concordance.add_argument("--base-url", default=argparse.SUPPRESS)
     concordance.add_argument("--compact", action="store_true", help="Use compact evidence output for agent context.")
+    concordance_records = commands.add_parser("concordance-register-records", help="Register citable records on fixed project segments.")
+    concordance_records.add_argument("--project-id", required=True)
+    concordance_records.add_argument("--input", type=Path, required=True)
     for action in ('inspect', 'validate', 'import', 'export'):
         command = commands.add_parser('completed-' + action,
             help='Completed-work package: ' + ('export retained ORIGINAL input (native edits/history use backup).' if action == 'export' else action + ' through the native API; no translation jobs.'))
@@ -524,6 +527,9 @@ def _execute(client, args):
         path = "/api/concordance/query" + ("?format=compact" if args.compact else "")
         result = _request(client, "POST", path, json=json.loads(args.input.read_text(encoding="utf-8")))
         return compact_concordance(result) if args.compact and "documents" not in result else result
+    if args.command == "concordance-register-records":
+        return _request(client, "POST", f"/api/projects/{_id(args.project_id)}/concordance/records",
+                        json=json.loads(args.input.read_text(encoding="utf-8")))
     if args.command == "review-key-set":
         if args.key_file.stat().st_mode & 0o077:
             raise AgentError("FILE_ERROR", "The key file must be owner-only.")

@@ -39,6 +39,10 @@ Provide a fixed source segment by `text_version_id` and `segment_id`, or exact T
 
 Translators, reviewers, and editors use this same operation. Supply `project_id` to include a project's connected corpora with the shared and organization sources. Kanava can infer the project from a uniquely bound segment. Record your role in `agent_role` using `translator`, `reviewer`, or `editor`.
 
+Fixed segment requests also return any registered `source_records` in both response formats. Each record preserves its exact quotes, locator, scope, and immutable `record_ref`. Use the scope to distinguish printed wording, annotations, and comparable readings. `GET /api/artifacts/{record_ref}` retrieves the retained record.
+
+Register records through `POST /api/projects/{project_id}/concordance/records` or `kanava agent concordance-register-records --project-id PROJECT_ID --input records.json`. Use `kanava agent schema ConcordanceSourceRecords` for the input. Each entry in `segments` identifies a fixed segment, its `source_sha256`, and up to four records for that locus. Resubmitting the same records is idempotent. Updated lists retain their earlier artifacts and audit history.
+
 For a contested reading, outline the alternatives and write a named test for each observable cue. This example asks for variants of the disputed ending and for each of two ways the absences can be written.
 
 ```json
