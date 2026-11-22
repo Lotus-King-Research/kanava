@@ -74,6 +74,7 @@ When window.final is true, cover every supplied atom and set defer_from to null.
 Set defer_from to null when you cover the whole window. Do not shorten or add a passage merely to fill the window. Do not reproduce source text.
 Use previous_passage only for context. Reuse its list_item_id if its list item continues, and use the first atom ID as a string for any new list item.
 """ + SEGMENT_RULES
+REPAIR_WORKERS = 2
 SEGMENTATION_WINDOW_ATOMS = 4096
 SEGMENTATION_PROMPT_HEADROOM = 4096  # Request metadata and bounded room for repair diagnostics.
 LINE_STYLE_PROMPT = """Style the supplied Tibetan passages. Each [line number, exact text] in source_lines is one fixed passage.
@@ -167,6 +168,8 @@ class Pipeline:
         self.thread = None
         self.worker_error = None
         self._lock = None
+        self._repair_lock = threading.Lock()
+        self._repair_projects: set[str] = set()
 
     @contextmanager
     def ownership(self):
@@ -208,14 +211,15 @@ class Pipeline:
             if self.stopping.is_set():
                 return
             self.recover_jobs()
-            with ThreadPoolExecutor(max_workers=1, thread_name_prefix='kanava-repair') as pool:
-                repair = pool.submit(self._work, repairs=True)
+            with ThreadPoolExecutor(max_workers=REPAIR_WORKERS, thread_name_prefix='kanava-repair') as pool:
+                repairs = [pool.submit(self._work, repairs=True) for _ in range(REPAIR_WORKERS)]
                 try:
                     self._work(repairs=False)
                 finally:
                     self.stopping.set()
                     self.wake.set()
-                    repair.result()
+                    for repair in repairs:
+                        repair.result()
 
     def _work(self, *, repairs):
         next_recovery_check = 0.0
@@ -441,21 +445,34 @@ class Pipeline:
                        (updated.state, json_bytes(updated.error).decode() if updated.error else None, updated_at, run.job_id))
             return updated
 
-    def run_next(self, *, repairs=None):
-        next_job = f"""SELECT j.* FROM jobs j WHERE j.state='queued'
-            AND j.kind IN ('pipeline','research','alignment','review','annotation','passage_fix')
-            AND (j.kind!='alignment' OR json_extract(j.payload,'$.available_at')<=?)
-            AND coalesce(json_extract(j.payload,'$.review_retry_at'),0)<=?
+    def _claim_next(self, repairs):
+        # Only corrections with a retained run have occupied a slot. Use their
+        # last activity to give waiting projects a turn before continuing a backlog.
+        next_job = f"""WITH repair_history AS (
+                SELECT previous.project_id, max(previous.updated_at) AS last_served
+                FROM jobs previous JOIN entities run ON run.id=previous.run_id
+                WHERE :repairs IS NOT 0 AND previous.kind='passage_fix'
+                AND previous.project_id IN (SELECT project_id FROM jobs WHERE state='queued' AND kind='passage_fix')
+                GROUP BY previous.project_id
+            )
+            SELECT j.* FROM jobs j LEFT JOIN repair_history h ON j.kind='passage_fix' AND h.project_id=j.project_id
+            WHERE j.state='queued' AND j.kind IN ('pipeline','research','alignment','review','annotation','passage_fix')
+            AND (j.kind!='alignment' OR json_extract(j.payload,'$.available_at')<=:now)
+            AND coalesce(json_extract(j.payload,'$.review_retry_at'),0)<=:epoch
             AND (j.kind!='review' OR {REVIEW_JOB_AVAILABLE})
-            AND (? IS NULL OR (j.kind='passage_fix') = ?)
+            AND (:repairs IS NULL OR (j.kind='passage_fix') = :repairs)
+            AND (j.kind!='passage_fix' OR j.project_id NOT IN (SELECT value FROM json_each(:active_projects)))
             ORDER BY CASE j.kind WHEN 'annotation' THEN 0 WHEN 'research' THEN 0 WHEN 'alignment' THEN 1
-                                 WHEN 'review' THEN 2 WHEN 'passage_fix' THEN 2 ELSE 3 END,j.created_at,j.id LIMIT 1"""
+                                 WHEN 'review' THEN 2 WHEN 'passage_fix' THEN 2 ELSE 3 END,
+                     max(j.created_at, coalesce(h.last_served,j.created_at)),j.created_at,j.id LIMIT 1"""
+        active_projects = sorted(self._repair_projects) if repairs is not False else []
         with self.r.transaction() as db:
-            row = db.execute(next_job, (now(), time.time(), repairs, repairs)).fetchone()
+            row = db.execute(next_job, {'now': now(), 'epoch': time.time(), 'repairs': repairs,
+                                        'active_projects': json.dumps(active_projects)}).fetchone()
             if row is None and repairs is not True:
                 row = self.final_edits.next_job(db)
             if not row:
-                return False
+                return None
             payload = json.loads(row['payload'])
             if payload.get('review_format_retries') and payload.pop('review_retry_at', None) is not None:
                 db.execute('UPDATE jobs SET payload=? WHERE id=?', (json_bytes(payload).decode(), row['id']))
@@ -476,6 +493,18 @@ class Pipeline:
                 version = 0
             self.r.put_entity(db, run.pipeline_run_id, 'pipeline_run', run, version, run.project_id)
             db.execute("UPDATE jobs SET state='running',error=NULL,updated_at=? WHERE id=?", (now(), run.job_id))
+        return row, run, payload
+
+    def run_next(self, *, repairs=None):
+        with (self._repair_lock if repairs is not False else nullcontext()):
+            claimed = self._claim_next(repairs)
+            if claimed is None:
+                return False
+            row, run, payload = claimed
+            repair_project = run.project_id if row['kind'] == 'passage_fix' else None
+            if repair_project is not None:
+                # A pause can change the job's state before its execution returns.
+                self._repair_projects.add(repair_project)
         try:
             with self.r.connection() as db:
                 profile = ExecutionProfile.from_retained(self.r.document(db, run.execution_profile_ref))
@@ -526,6 +555,9 @@ class Pipeline:
             except Interrupted:
                 pass
         finally:
+            if repair_project is not None:
+                with self._repair_lock:
+                    self._repair_projects.remove(repair_project)
             if self.stopping.is_set():
                 with self.r.transaction() as db:
                     row = db.execute('SELECT state FROM jobs WHERE id=?', (run.job_id,)).fetchone()

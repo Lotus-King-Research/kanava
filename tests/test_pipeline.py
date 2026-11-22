@@ -635,6 +635,68 @@ def parallel_project(tmp_path, width, segments):
     return services, project
 
 
+def queue_project_corrections(services, title, segments):
+    project = services.projects.create(ProjectCreate(title=title,
+        text='\n\n'.join(['བོད་ ཡིག།'] * segments), auto_fix={'enabled': True, 'rounds': 1}), title)
+    assert services.pipeline.run_next(repairs=False)
+    return project['project']['project_id']
+
+
+def test_corrections_start_in_another_project_and_keep_a_paused_claim_reserved(tmp_path, monkeypatch):
+    services = Services(tmp_path)
+    worker = services.pipeline
+    worker.cli = FixtureCli(services)
+    older = queue_project_corrections(services, 'Older project', 2)
+    newer = queue_project_corrections(services, 'Newer project', 1)
+    entered = {older: threading.Event(), newer: threading.Event()}
+    claimed = {}
+    release, resumed = threading.Event(), threading.Event()
+    process = worker.fixes.process
+
+    def hold_first_correction(run, profile, preflight, payload):
+        if run.project_id not in claimed:
+            claimed[run.project_id] = run.job_id
+            entered[run.project_id].set()
+            assert release.wait(15)
+        process(run, profile, preflight, payload)
+        if run.job_id == claimed.get(older):
+            resumed.set()
+
+    monkeypatch.setattr(worker.fixes, 'process', hold_first_correction)
+    worker.start()
+    try:
+        assert entered[older].wait(10)
+        assert entered[newer].wait(10), 'An older project must not occupy every correction slot.'
+        older_job = claimed[older]
+        assert worker.detail(older_job)['job']['state'] == 'running'
+        worker.control(older_job, 'pause', expected_state='running')
+        worker.control(older_job, 'resume', expected_state='paused')
+        assert not worker.run_next(repairs=True), 'The paused worker must return before its project is claimed again.'
+        assert worker.detail(older_job)['job']['state'] == 'queued'
+        release.set()
+        assert resumed.wait(10)
+        assert worker.detail(older_job)['job']['state'] == 'completed'
+    finally:
+        release.set()
+        worker.stop()
+
+
+def test_correction_turns_use_retained_job_history(tmp_path):
+    services = Services(tmp_path)
+    worker = services.pipeline
+    worker.cli = FixtureCli(services)
+    older = queue_project_corrections(services, 'Older project', 2)
+    newer = queue_project_corrections(services, 'Newer project', 1)
+    assert worker.run_next(repairs=True)
+    with services.workspace.repo.connection() as db:
+        assert [row['project_id'] for row in db.execute("SELECT project_id FROM jobs WHERE kind='passage_fix' AND state='completed'")] == [older]
+    restarted = Pipeline(services, worker.cli)
+    assert restarted.run_next(repairs=True)
+    with services.workspace.repo.connection() as db:
+        assert [row['project_id'] for row in db.execute("SELECT project_id FROM jobs WHERE kind='passage_fix' AND state='queued'")] == [older]
+        assert db.execute("SELECT state FROM jobs WHERE project_id=? AND kind='passage_fix'", (newer,)).fetchone()[0] == 'completed'
+
+
 def test_new_batches_keep_translating_while_review_and_repair_run(tmp_path):
     services = Services(tmp_path)
     project = services.projects.create(ProjectCreate(title='Overlapping stages',
