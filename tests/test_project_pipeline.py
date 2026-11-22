@@ -101,8 +101,11 @@ def test_legacy_paused_initial_job_and_explicit_manual_pause(app):
 
 def test_final_edit_carries_open_comments_and_keeps_reviewed_text(app):
     client, pipeline = app
-    project = create(client, final_edit=True, include_word_translation=True)
+    project = create(client, fully_automatic=True, auto_fix={'rounds': 5}, include_word_translation=True)
     pid = project['project']['project_id']
+    assert client.get(f'/api/projects/{pid}/pipeline').json() == {
+        'auto_translate': True, 'auto_review': True, 'auto_fix': True, 'final_edit': True}
+    assert project['project']['auto_fix'] == {'enabled': True, 'rounds': 5}
     edition = next(e for e in project['editions'] if e['purpose'] == 'readable')
     eid, version = edition['translation_edition_id'], edition['text_version_id']
     note_path = f'/api/projects/{pid}/annotations/note-final-edit'

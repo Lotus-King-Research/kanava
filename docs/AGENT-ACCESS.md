@@ -58,6 +58,11 @@ When no Reference dictionaries are allowed, the policy states: “Use the Organi
 
 ### Project pipeline
 
+For a new fully automatic project, pass `--fully-automatic` to `kanava agent translate` or `prepare`.
+It turns on Auto-translate, Auto-review, Auto-fix, and Final edit. Use `--auto-fix ROUNDS` to change
+the correction limit. `prepare` keeps processing paused. The native `POST /api/projects` request
+accepts `"fully_automatic": true`.
+
 Translator, reviewer, and editor agents can use `kanava agent concordance --input query.json --compact` for the same source evidence. Include the project and the acting role. Complementary tests let an agent check a different cue in the same request. [Tibetan concordance](CONCORDANCE.md)
 
 Read the project's switches with `kanava agent pipeline PROJECT_ID`. Set one with

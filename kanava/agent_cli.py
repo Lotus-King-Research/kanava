@@ -90,6 +90,8 @@ def _parser():
     for command in (translate, prepare):
         command.add_argument("--word-translation", action="store_true", default=None,
                              help="Include Word translation during project setup.")
+        command.add_argument("--fully-automatic", action="store_true",
+                             help="Enable Auto-translate, Auto-review, Auto-fix, and Final edit.")
         command.add_argument("--auto-fix", nargs="?", const=3, type=int, choices=range(1, 6), metavar="ROUNDS",
                              help="Automatically correct AI findings; default 3 rounds when enabled.")
     start = commands.add_parser("start", help="Translate the selected source of an existing project.")
@@ -264,13 +266,19 @@ def _prepare(client, args):
     previous_job = _request(client, "GET", f"/api/jobs/{_id(prior['result']['job_id'])}/summary")["job"] if prior["found"] else None
     source = {"url": args.url} if args.url is not None else {"text": args.text.read_bytes().decode("utf-8")}
     rounds = args.auto_fix
-    retained = prior["result"]["project"].get("auto_fix") if prior["found"] else None
-    auto_fix = {"enabled": True, "rounds": rounds} if rounds is not None else retained
+    retained = prior["result"]["project"] if prior["found"] else {}
+    auto_fix = {"enabled": True, "rounds": rounds} if rounds is not None else retained.get("auto_fix")
     include_word = args.word_translation
-    if include_word is None and prior["found"]:
-        include_word = prior["result"]["project"].get("include_word_translation")
+    if include_word is None:
+        include_word = retained.get("include_word_translation")
+    stages = {key: retained[key] for key in ("auto_translate", "auto_review") if key in retained}
+    if retained.get("final_edit_cycle"):
+        stages["final_edit"] = True
+    if args.fully_automatic:
+        stages["fully_automatic"] = True
     project = _request(client, "POST", "/api/projects", operation_id=_key(args.operation_id, "import"),
                        json={**source, "auto_process": False, "max_parallel_segments": _parallel(args, previous_job),
+                             **stages,
                              **({"auto_fix": auto_fix} if auto_fix else {}),
                              **({"include_word_translation": include_word} if include_word is not None else {}),
                              **_processing(args, prior)})

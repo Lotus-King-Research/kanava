@@ -28,36 +28,53 @@ export function pipelineSummary(state: PipelineState) {
   return on.length ? on.join(' · ') : 'Every stage is off';
 }
 
-/** The one set of pipeline controls (New translation and Project settings): a switch per stage, and Auto-fix's
- * rounds beside it while Auto-fix is on. `rounds` is the select's starting value; read it from `.rounds`. */
-export function pipelineControls(state: PipelineState, toggle: (stage: PipelineStage, enabled: boolean) => boolean | Promise<boolean>, options: {rounds?: number; disabled?: boolean} = {}) {
+/** Pipeline settings save each switch through `toggle`. A new project edits the switches together in the form. */
+export function pipelineControls(state: PipelineState, toggle?: (stage: PipelineStage, enabled: boolean) => boolean | Promise<boolean>, options: {rounds?: number; disabled?: boolean} = {}) {
   const section = el('section', 'pipeline-controls');
   section.setAttribute('aria-label', 'Pipeline');
   section.append(el('h4', 'pipeline-heading', 'Pipeline'));
+  const allEnabled = () => pipelineStages.every(([key]) => state[key]);
+  const automatic = toggle ? null : el('input');
+  if (automatic) {
+    automatic.type = 'checkbox';
+    automatic.disabled = !!options.disabled;
+    automatic.onchange = () => {
+      for (const [key] of pipelineStages) state[key] = automatic.checked;
+      sync();
+    };
+    const preset = field('Fully automatic', automatic, 'Turn all pipeline stages on or off together.');
+    preset.classList.add('pipeline-preset');
+    section.append(preset);
+  }
   const rounds = autoFixRounds(options.rounds);
   const limit = field('Auto-fix rounds', rounds, 'Correction repeats per passage and edition, uncertain reviews included. At the limit, remaining findings stay and final editing goes ahead.');
   limit.classList.add('pipeline-rounds');
-  const sync = () => {limit.hidden = !state.auto_fix;};
-  for (const [key, label] of pipelineStages) {
+  const rows = pipelineStages.map(([key, label]) => {
     const track = pipelineSwitch(state[key]);
     const row = button('', async () => {
       row.setAttribute('aria-busy', 'true');
       try {
-        const enabled = await toggle(key, row.getAttribute('aria-checked') !== 'true');
-        state[key] = enabled;
-        row.setAttribute('aria-checked', String(enabled));
-        track.dataset.on = String(enabled);
+        const enabled = !state[key];
+        state[key] = toggle ? await toggle(key, enabled) : enabled;
         sync();
       } finally {row.removeAttribute('aria-busy');}
     }, 'quiet pipeline-row');
     row.setAttribute('role', 'switch');
-    row.setAttribute('aria-checked', String(state[key]));
     row.disabled = !!options.disabled;
     row.append(el('span', '', label), track);
     section.append(row);
     if (key === 'auto_fix') section.append(limit);
+    return {key, row, track};
+  });
+  function sync() {
+    for (const {key, row, track} of rows) {
+      row.setAttribute('aria-checked', String(state[key]));
+      track.dataset.on = String(state[key]);
+    }
+    if (automatic) automatic.checked = allEnabled();
+    limit.hidden = !state.auto_fix;
   }
   rounds.disabled = !!options.disabled;
   sync();
-  return {section, rounds};
+  return {section, rounds, get fullyAutomatic() {return allEnabled();}};
 }
