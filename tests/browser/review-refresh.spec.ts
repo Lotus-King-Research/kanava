@@ -101,9 +101,23 @@ test('A new project can opt into a bounded automatically repeated correction', a
   const form = page.getByRole('dialog', {name: 'New translation', exact: true});
   const names = ['Auto-translate', 'Auto-review', 'Auto-fix', 'Final edit'];
   await expect(form.getByRole('switch')).toHaveText(names);
+  const automatic = form.getByRole('checkbox', {name: 'Fully automatic', exact: true});
   const limit = form.getByLabel('Auto-fix rounds', {exact: true});
+  await expect(automatic).not.toBeChecked();
   await expect(limit).toBeHidden();
-  await form.getByRole('switch', {name: 'Auto-fix', exact: true}).click();
+  await automatic.check();
+  await expect(form.getByRole('switch', {checked: true})).toHaveText(names);
+  await automatic.uncheck();
+  await expect(form.getByRole('switch', {checked: false})).toHaveText(names);
+  await expect(limit).toBeHidden();
+  await automatic.check();
+  const finalEdit = form.getByRole('switch', {name: 'Final edit', exact: true});
+  await finalEdit.click();
+  await expect(automatic).not.toBeChecked();
+  await expect(form.getByRole('switch', {checked: true})).toHaveText(names.slice(0, 3));
+  await finalEdit.click();
+  await expect(automatic).toBeChecked();
+  await finalEdit.click();
   await expect(limit).toHaveValue('3');
   await limit.selectOption('5');
   await form.getByRole('textbox', {name: 'Tibetan source', exact: true}).fill('བོད་ཡིག།');
@@ -111,6 +125,7 @@ test('A new project can opt into a bounded automatically repeated correction', a
   await form.getByRole('button', {name: 'Create translation', exact: true}).click();
   const {project} = await (await created).json();
   expect(project.auto_fix).toEqual({enabled: true, rounds: 5});
+  expect(project.final_edit_cycle).toBeUndefined();
   // The bar's popover shows the pipeline and links to Project settings, which changes it.
   const chip = page.getByRole('button', {name: 'Processing off', exact: true});
   await chip.click();

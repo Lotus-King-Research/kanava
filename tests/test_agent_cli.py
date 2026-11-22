@@ -120,6 +120,25 @@ def test_translate_installs_exact_policy_before_processing_and_retry_does_not_re
         assert db.execute("SELECT count(*) FROM ready WHERE ready=1").fetchone()[0] == 0
 
 
+@pytest.mark.parametrize("command,rounds,job_state", [("translate", 3, "queued"), ("prepare", 5, "paused")])
+def test_fully_automatic_project_creation_and_retry(native_cli, capsys, command, rounds, job_state):
+    _, policy = native_cli
+    args = ["--no-profile", command, *translate(policy)[1:]]
+    preset = ["--fully-automatic"]
+    if command == "prepare":
+        preset += ["--auto-fix", str(rounds)]
+    assert agent_cli.main([*args, *preset]) == 0
+    first = json.loads(capsys.readouterr().out)
+    assert first["job_state"] == job_state
+    assert agent_cli.main(["--no-profile", "api-get", f"/api/projects/{first['project_id']}"]) == 0
+    detail = json.loads(capsys.readouterr().out)
+    assert detail["pipeline"] == {"auto_translate": True, "auto_review": True, "auto_fix": True, "final_edit": True}
+    assert detail["project"]["auto_fix"] == {"enabled": True, "rounds": rounds}
+    assert agent_cli.main(args) == 0
+    assert json.loads(capsys.readouterr().out) == first
+    assert agent_cli.main([*args, "--auto-fix", "4"]) == 1
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "IDEMPOTENCY_CONFLICT"
+
 
 @pytest.mark.parametrize("concurrent_action,expected_state,exit_code", [("cancel", "cancelled", 1), ("resume", "queued", 0)])
 def test_translate_resume_respects_concurrent_job_control(native_cli, capsys, monkeypatch, concurrent_action, expected_state, exit_code):

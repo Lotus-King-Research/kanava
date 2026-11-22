@@ -816,17 +816,19 @@ class Workbench {
     const lineBreaks = field('Keep source line breaks', keepLines, 'Each nonblank line becomes one passage. Kanava identifies titles, headings, and verse.');
     const url = input('', 'https://www.lotsawahouse.org/bo/…'); url.type = 'url'; url.hidden = true; mode.onchange = () => { text.hidden = lineBreaks.hidden = mode.value !== 'paste'; url.hidden = mode.value !== 'url'; };
     const metadata = el('div', 'form-columns'); metadata.append(field('Title', title), field('Author', author));
-    const processing = processingControls(), pipeline = pipelineDefaults(), controls = pipelineControls(pipeline, (_stage, enabled) => enabled);
+    const processing = processingControls(), pipeline = pipelineDefaults(), controls = pipelineControls(pipeline);
     const includeWord = el('input'); includeWord.type = 'checkbox';
     const submit = button('Create translation', async () => {
       submit.disabled = true;
       try {
+        const stages = controls.fullyAutomatic ? {fully_automatic: true} : {
+          auto_translate: pipeline.auto_translate, auto_review: pipeline.auto_review, final_edit: pipeline.final_edit,
+        };
         const result = await api<{project: Project}>('/projects', 'POST', {
           title: title.value, author: author.value, text: mode.value === 'paste' ? readText(text) : null,
           url: mode.value === 'url' ? url.value : null, preserve_source_lines: mode.value === 'paste' && keepLines.checked,
           target_language: 'en', include_word_translation: includeWord.checked, processing: processing.value(),
-          auto_translate: pipeline.auto_translate, auto_review: pipeline.auto_review, final_edit: pipeline.final_edit,
-          auto_fix: {enabled: pipeline.auto_fix, rounds: Number(controls.rounds.value)},
+          ...stages, auto_fix: {enabled: pipeline.auto_fix, rounds: Number(controls.rounds.value)},
           reference_dictionaries: dictionaries.value(),
         });
         modal.close(); await this.reloadLibrary(); await this.openProject(result.project.project_id);

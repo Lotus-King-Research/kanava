@@ -570,6 +570,7 @@ class PassageFixInput(Model):
 
 class ProjectCreate(Model):
     reference_dictionaries: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
+    fully_automatic: bool = Field(default=False, exclude=True, description="Enable all pipeline stages and preserve the Auto-fix round limit.")
     auto_fix: AutoFixSettings | None = Field(default=None, exclude_if=lambda value: value is None)
     auto_translate: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     auto_review: bool = Field(default=True, exclude_if=lambda value: value is True)
@@ -586,6 +587,16 @@ class ProjectCreate(Model):
     # Omit the legacy default from retained payloads so pre-existing import retries remain valid.
     auto_process: bool = Field(default=True, exclude_if=lambda value: value is True)
     max_parallel_segments: int = Field(default=1, ge=1, le=16, exclude_if=lambda value: value == 1)
+
+    @model_validator(mode="after")
+    def apply_pipeline_preset(self):
+        # Retain the effective switches in operation receipts so equivalent requests replay.
+        if self.fully_automatic:
+            self.auto_translate = True
+            self.auto_review = True
+            self.auto_fix = (self.auto_fix or AutoFixSettings()).model_copy(update={"enabled": True})
+            self.final_edit = True
+        return self
 
 
 class EditionCreate(Model):
