@@ -20,7 +20,7 @@ from .annotations import Annotations
 from .appearance_settings import AppearanceSettings
 from .backups import MAX_ARCHIVE, Backups, fsync_directory
 from .concordance import Concordance
-from .concordance_contracts import ConcordanceQuery, ConcordanceSourceConnect
+from .concordance_contracts import ConcordanceQuery, ConcordanceSourceConnect, ConcordanceSourceRecords
 from .contracts import (
     AlignmentDecision,
     AlignmentRepairInput,
@@ -905,6 +905,10 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     @app.post("/api/concordance/query")
     def concordance_query(body: ConcordanceQuery, representation: Literal["full", "compact"] = Query("full", alias="format")):
         return services.concordance.query(body, representation=representation)
+
+    @app.post("/api/projects/{project_id}/concordance/records")
+    def register_concordance_source_records(project_id: str, body: ConcordanceSourceRecords):
+        return services.concordance.register_source_records(project_id, body)
 
     @app.get("/api/concordance/history")
     def concordance_history(project_id: str | None = None, before: int | None = Query(None, ge=1),

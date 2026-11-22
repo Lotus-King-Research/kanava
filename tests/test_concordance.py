@@ -10,6 +10,7 @@ from kanava import agent_cli, concordance
 from kanava.api import create_app
 from kanava.backups import audit_database
 from kanava.concordance_index import INDEX_NAME, build_index
+from kanava.contracts import ProjectCreate
 from kanava.errors import KanavaError
 from kanava.integrity import digest
 from kanava.review_contracts import ReviewContextOpen, ReviewInitialReading, SegmentReviewSubmit
@@ -176,6 +177,48 @@ def test_concordance_history_retains_the_exact_compact_response_and_actor(review
     assert rejected.status_code == 422
     entry, = client.get("/api/concordance/history", params={"project_id": pid, "limit": 1}).json()["items"]
     assert entry["request"] == invalid and entry["response"] == rejected.json()
+
+
+def test_concordance_source_records_bind_to_the_exact_project_segment(review_work, tmp_path):
+    services, project, eid, *_ = review_work
+    library = services.workspace.repo.directory
+    corpus = tmp_path / "source-record-corpus"
+    corpus.mkdir()
+    markdown(corpus / "record.md", GRAMMAR)
+    build_index(corpus, library)
+    other = services.projects.create(ProjectCreate(title="Other project", text="བོད་ ཡིག།", auto_process=False), protocol.key())
+    other_id = other["project"]["project_id"]
+    client = TestClient(create_app(library, enable_workers=False), base_url="http://127.0.0.1",
+                        headers={"X-Kanava-Client": "agent-cli"})
+    pid = project["project"]["project_id"]
+    path = f"/api/projects/{pid}/concordance/records"
+    fixed = client.get(f"/api/editions/{eid}/segments/1").raise_for_status().json()["segment"]
+    binding = {key: fixed[key] for key in ("text_version_id", "segment_id")}
+    record = {"id": "fixture-annotation", "kind": "print_annotation", "url": "https://iiif.bdrc.io/folio",
+              "sha256": "a" * 64, "quotes": {"carrier": "བོད་", "annotation": "ཡིག"},
+              "source_scope": "Smaller note at the fixture locus", "source_locator": "p. 1, row 2"}
+    entry = {"segment": binding, "source_sha256": fixed["source_sha256"], "records": [record]}
+    body = {"segments": [entry]}
+    assert client.post(f"/api/projects/{other_id}/concordance/records", json=body).status_code == 422
+    assert client.post(path, json={"segments": [entry | {"source_sha256": "0" * 64}]}).status_code == 409
+    assert client.post(path, json=body).raise_for_status().json() == {
+        "project_id": pid, "segments": 1, "records": 1, "updated_segments": 1,
+    }
+    assert client.post(path, json=body).raise_for_status().json()["updated_segments"] == 0
+    for role in ("translator", "reviewer", "editor"):
+        query = {"segment": binding, "agent_role": role}
+        full = client.post("/api/concordance/query", json=query).raise_for_status().json()
+        compact = client.post("/api/concordance/query?format=compact", json=query).raise_for_status().json()
+        selected, = full["source_records"]
+        assert compact["source_records"] == [selected]
+        assert {k: v for k, v in selected.items() if k != "record_ref"} == record
+        assert client.get(f"/api/artifacts/{selected['record_ref']}").raise_for_status().json() == record
+        event, = client.get("/api/concordance/history", params={"project_id": pid, "limit": 1}).json()["items"]
+        assert event["request"] == query and event["response"] == compact
+    unbound = client.post("/api/concordance/query", json={"text": fixed["source_text"], "project_id": pid})
+    assert "source_records" not in unbound.raise_for_status().json()
+    different_segment = client.post("/api/concordance/query", json={"segment": binding | {"segment_id": 2}})
+    assert "source_records" not in different_segment.raise_for_status().json()
 
 
 def test_connected_github_corpora_search_by_project_and_retain_source_pins(review_work, tmp_path, monkeypatch):

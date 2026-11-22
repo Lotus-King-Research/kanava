@@ -1,8 +1,9 @@
 """The bounded, source-only concordance query language."""
 
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
-from pydantic import Field, model_validator
+from pydantic import Field, JsonValue, field_validator, model_validator
 
 from .contracts import Hash, Identity, Model, Offset, Positive
 
@@ -102,3 +103,35 @@ class ConcordanceEvidencePin(Model):
         if not self.start < self.end <= self.start + 4000:
             raise ValueError("A concordance citation needs a nonempty source span of up to 4,000 characters.")
         return self
+
+
+class ConcordanceSourceRecord(Model):
+    id: Identity
+    kind: Identity
+    sha256: Hash
+    url: Annotated[str, Field(min_length=1, max_length=1200)]
+    quotes: Annotated[dict[str, JsonValue], Field(min_length=1, max_length=12)]
+    source_scope: str | dict[str, JsonValue]
+    path: Annotated[str, Field(min_length=1, max_length=1000)] | None = None
+    commit: Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")] | None = None
+    title: Annotated[str, Field(max_length=300)] | None = None
+    source_locator: Annotated[str, Field(max_length=500)] | None = None
+    transcription_pin: ConcordanceEvidencePin | None = None
+
+    @field_validator("url")
+    @classmethod
+    def source_link(cls, value):
+        url = urlsplit(value)
+        if url.scheme != "https" or not url.hostname or url.username is not None or url.password is not None:
+            raise ValueError("Source records need an HTTPS citation without credentials.")
+        return value
+
+
+class ConcordanceSegmentRecords(Model):
+    segment: ConcordanceSegment
+    source_sha256: Hash
+    records: Annotated[list[ConcordanceSourceRecord], Field(min_length=1, max_length=4)]
+
+
+class ConcordanceSourceRecords(Model):
+    segments: Annotated[list[ConcordanceSegmentRecords], Field(min_length=1, max_length=50)]
