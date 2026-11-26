@@ -66,6 +66,34 @@ test('⌘K Search lists every command with its keys, and every control in the ba
   await page.keyboard.press('Escape');
 });
 
+test('⌘P cannot run a pipeline command while projects are still loading', async ({page}) => {
+  await rhythm(page);
+  let release!: () => void, started!: () => void, completed!: () => void;
+  const held = new Promise<void>(resolve => {release = resolve;});
+  const requested = new Promise<void>(resolve => {started = resolve;});
+  const done = new Promise<void>(resolve => {completed = resolve;});
+  await page.route('**/api/library?*', async route => {started(); await held; try {await route.continue();} finally {completed();}});
+  try {
+    await page.keyboard.press('ControlOrMeta+p'); await requested;
+    const dialog = page.getByRole('dialog', {name: 'Search', exact: true});
+    await page.keyboard.press('Enter');
+    await expect(dialog.getByRole('option')).toHaveCount(0);
+    release();
+    await expect(dialog.getByRole('group').first()).toHaveAccessibleName('Projects');
+  } finally {release(); await done; await page.unroute('**/api/library?*');}
+});
+
+test('project search retains edits and clearing when closed before the debounce', async ({page}) => {
+  await rhythm(page);
+  const search = page.getByRole('region', {name: 'Search', exact: true});
+  const query = search.getByRole('searchbox', {name: 'Search the whole project', exact: true});
+  await page.keyboard.press('ControlOrMeta+Shift+f');
+  await query.fill('recent words'); await page.keyboard.press('Escape');
+  await page.keyboard.press('ControlOrMeta+Shift+f'); await expect(query).toHaveValue('recent words');
+  await query.fill(''); await page.keyboard.press('Escape');
+  await page.keyboard.press('ControlOrMeta+Shift+f'); await expect(query).toHaveValue('');
+});
+
 test('⌘P opens the same Search with places first: a passage by number or by its words, a glossary term, and another project', async ({page}) => {
   const {p} = await rhythm(page);
   const term = 'Switcher term ' + crypto.randomUUID().slice(0, 8);
