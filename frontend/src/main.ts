@@ -1450,7 +1450,7 @@ class Workbench {
   private binding() {return `${this.tab}:${this.edition?.translation_edition_id}:${this.active}`;}
   /** Tab content belongs to one project's passage: it goes when the project changes or source editing begins. */
   private clearInspector() {
-    this.conversation?.dispose(); this.conversation = null; this.versionsPane?.dispose(); this.versionsPane = null; this.answers?.dispose(); this.answers = null;
+    this.conversation?.dispose(); this.conversation = null; this.summary = null; this.versionsPane?.dispose(); this.versionsPane = null; this.answers?.dispose(); this.answers = null;
     this.inspectorBody.replaceChildren(); this.renderedPanel = ''; this.renderedState = '';
   }
   private async openInspector(tab: InspectorTab, focus: WordsFocus = '') {
@@ -1472,7 +1472,7 @@ class Workbench {
   }
   private async renderPanel() {
     if (!this.inspectorMotion.open) return;
-    this.conversation?.dispose(); this.conversation = null; this.versionsPane?.dispose(); this.versionsPane = null; this.answers?.dispose(); this.answers = null;
+    this.conversation?.dispose(); this.conversation = null; this.summary = null; this.versionsPane?.dispose(); this.versionsPane = null; this.answers?.dispose(); this.answers = null;
     const replacement = el('div', 'inspector-body pane-body'); replacement.id = 'inspector-tabpanel'; replacement.setAttribute('role', 'tabpanel'); replacement.setAttribute('aria-labelledby', `inspector-tab-${this.tab}`);
     this.inspectorBody.replaceWith(replacement); this.inspectorBody = replacement;
     if (this.active && this.edition && this.activeState?.segment.segment_id !== this.active) await this.activate(this.active, false);
@@ -2064,7 +2064,7 @@ class Workbench {
     const eid=this.edition?.translation_edition_id;if(!eid||this.noteCountBusy||!force&&this.noteCountEdition===eid&&Date.now()-this.noteCountAt<3500)return;
     this.noteCountBusy=true;
     try{const result=await api<{counts:{segment_id:number;total:number;open:number}[]}>(`/editions/${eid}/note-counts`);
-      if(this.edition?.translation_edition_id!==eid)return;this.noteCountEdition=eid;this.noteCountAt=Date.now();this.noteCounts=new Map(result.counts.map(r=>[r.segment_id,r]));this.syncPairControls();
+      if(this.edition?.translation_edition_id!==eid)return;this.noteCountEdition=eid;this.noteCountAt=Date.now();this.noteCounts=new Map(result.counts.map(r=>[r.segment_id,r]));this.syncPairControls();this.syncInspector();
     }finally{this.noteCountBusy=false;}
   }
   private async legacyNotesPanel(container: HTMLElement) {

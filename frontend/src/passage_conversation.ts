@@ -112,20 +112,24 @@ class ThreadView {
   private head = el('div', 'conv-thread-head'); private body = el('div', 'conv-thread-body');
   private messages = el('div', 'conv-messages'); private foot = el('div', 'conv-thread-foot');
   private editBox = el('div'); private replyBox = el('div', 'conv-reply-box'); private actionsBox = el('div', 'conv-thread-actions'); private replying = el('p', 'conv-replying');
-  private signature = ''; private expanded = false; private unfolded = false; private more = false; private busy = false;
+  private signature = ''; private expanded = false; private unfolded = false; private more = false; private busy = false; private deferred = false;
   private composer: ThreadComposer | null = null; private composerFor = ''; private replyParent: string | null = null; private editing: ThreadComposer | null = null;
   private shown = new Set<string>(); private nodes = new Map<string, HTMLElement>();
   thread: Thread;
   constructor(private owner: PassageConversation, thread: Thread) {
     this.thread = thread; this.root.dataset.thread = thread.key;
     this.foot.append(this.editBox, this.replyBox, this.actionsBox); this.body.append(this.messages, this.foot); this.root.append(this.head, this.body);
+    this.messages.addEventListener('focusout', () => queueMicrotask(() => {
+      if (this.deferred && !this.busy && !this.messages.contains(document.activeElement)) {this.deferred = false; this.update(this.thread, true);}
+    }));
     this.update(thread, true);
   }
   update(thread: Thread, force = false) {
     const signature = thread.signature + (this.expanded ? ':x' : '') + (this.unfolded ? ':u' : '') + (this.more ? ':m' : '');
     if (!force && signature === this.signature) {this.thread = thread; return;}
     // A decision in progress, or focus on a message's control, keeps the messages still until the next update.
-    if (!force && (this.busy || this.messages.contains(document.activeElement) && thread.open === this.thread.open)) {this.thread = thread; return;}
+    if (!force && (this.busy || this.messages.contains(document.activeElement) && thread.open === this.thread.open)) {this.thread = thread; this.deferred = true; return;}
+    this.deferred = false;
     this.thread = thread; this.signature = signature;
     this.root.dataset.state = thread.open ? 'open' : 'done'; this.root.dataset.turn = thread.turn ?? '';
     if (thread.note) {this.root.dataset.status = noteState(thread.note); this.root.dataset.assigned = thread.note.assigned_to ?? 'reviewer';}
@@ -221,7 +225,7 @@ class ThreadView {
     } else {this.replyParent = null; this.dropComposer();}
     if (reply.length !== this.replyBox.childNodes.length || reply.some((node, index) => this.replyBox.childNodes[index] !== node)) this.replyBox.replaceChildren(...reply);
     const actions = el('div', 'conv-actions'), assigned = note.assigned_to ?? 'reviewer', task = note.task, rows: Node[] = [];
-    const act = (label: string, run: () => Promise<void>, className = 'conv-link') => {
+    const act = (label: string, run: () => Promise<unknown>, className = 'conv-link') => {
       const control = button(label, async () => {
         if (this.busy) return; this.busy = true; actions.querySelectorAll('button').forEach(b => b.disabled = true);
         try {await run();} finally {this.busy = false; this.update(this.thread, true);}
@@ -237,13 +241,14 @@ class ThreadView {
     } else actions.append(act('Reopen', () => this.owner.changeNote(note, {state: 'open'})));
     const toggle = button(this.more ? 'Less' : 'More', () => {this.more = !this.more; this.update(this.thread, true);}, 'conv-link conv-more');
     toggle.setAttribute('aria-expanded', String(this.more)); actions.append(toggle);
+    if (this.owner.hasMoreComments(note.annotation_id)) actions.append(act('Load more replies', () => this.owner.loadMoreComments(note.annotation_id)));
     if (task?.error && thread.open && assigned === 'translator') rows.push(el('p', 'conv-error', task.error.message));
     rows.push(actions);
     if (this.more) {
       const extra = el('div', 'conv-actions conv-extra');
       extra.append(button('Edit the first post', () => this.edit(note), 'conv-link'), button('Post history', () => postHistory(this.owner.host.projectId, note), 'conv-link'));
       if (thread.open) extra.append(button('Close without completing…', () => closeReasonDialog(async reason => {
-        await this.owner.changeNote(note, {state: 'closed', reason}, note.entity_version); return true;
+        return this.owner.changeNote(note, {state: 'closed', reason}, note.entity_version);
       }), 'conv-link'));
       if (thread.open && assigned !== 'unassigned') extra.append(act('Unassign', () => this.owner.changeNote(note, {assigned_to: 'unassigned'})));
       rows.push(extra);
@@ -281,8 +286,8 @@ export class PassageConversation {
   private doneList = el('div', 'conv-threads'); private empty = el('p', 'conv-empty'); private colophon = el('div', 'conv-colophon');
   private problem = el('p', 'conv-error'); private overflow = el('p', 'conv-aside', 'Older threads on this passage are in All project notes.'); private views = new Map<string, ThreadView>();
   private revisions: Revision[] = []; private notes: ThreadNote[] = []; private moreNotes = false;
-  private comments = new Map<string, {key: string; entries: ThreadNote[]; more: boolean}>();
-  private alive = true; private timer = 0; private historyKey = ''; private stateKey = ''; private notesKey = ''; private notesTicket = 0; private reveal = '';
+  private comments = new Map<string, {key: string; entries: ThreadNote[]; nextAfter: number | null}>();
+  private alive = true; private timer = 0; private historyKey = ''; private stateKey = ''; private stateTicket = 0; private notesKey = ''; private notesTicket = 0; private reveal = '';
   private external: ExternalReviewPane; private advanced = el('div', 'conv-advanced'); private advancedLoaded = false;
   private readonly seenKey: string;
   constructor(readonly host: ConversationHost, private state: SegmentState) {
@@ -306,7 +311,11 @@ export class PassageConversation {
   }
   async mount() {
     this.render();
-    await Promise.all([this.loadHistory(), this.loadNotes()]).catch(error => this.fail(error));
+    const ticket = ++this.stateTicket;
+    try {
+      const [history] = await Promise.all([this.loadHistory(this.state), this.loadNotes()]);
+      if (this.alive && ticket === this.stateTicket && history) {this.historyKey = history.key; this.revisions = history.revisions;}
+    } catch (error) {this.fail(error);}
     this.render(); this.poll();
   }
   focusComposer() {this.composer.focus();}
@@ -336,20 +345,22 @@ export class PassageConversation {
   private fail(error: unknown) {this.problem.textContent = error instanceof Error ? error.message : 'The conversation could not refresh.'; this.problem.hidden = false;}
   async refresh() {await Promise.all([this.refreshState(), this.refreshNotes()]);}
   private async refreshState() {
+    const ticket = ++this.stateTicket;
     const state = await api<SegmentState>(`/editions/${this.host.editionId}/segments/${this.host.segmentId}`);
-    if (!this.alive) return;
+    if (!this.alive || ticket !== this.stateTicket) return;
     const key = JSON.stringify([state.head?.revision, state.draft?.sequence, state.head?.translation_issues, state.validation_findings, state.reviews,
       state.proposals, state.terminology_findings, state.fix, state.ready, state.needs_policy_review]);
     if (key === this.stateKey) return;
-    this.stateKey = key; this.state = state; this.host.changed(state);
-    await this.loadHistory(); this.render();
+    const history = await this.loadHistory(state);
+    if (!this.alive || ticket !== this.stateTicket) return;
+    if (history) {this.historyKey = history.key; this.revisions = history.revisions;}
+    this.stateKey = key; this.state = state; this.host.changed(state); this.render();
   }
-  private async loadHistory() {
-    const key = JSON.stringify([this.state.head?.revision ?? 0, this.state.reviews.length]);
-    if (key === this.historyKey) return;
+  private async loadHistory(state: SegmentState) {
+    const key = JSON.stringify([state.head?.revision ?? 0, state.reviews.length]);
+    if (key === this.historyKey) return null;
     const revisions = await api<Revision[]>(`/editions/${this.host.editionId}/segments/${this.host.segmentId}/history`);
-    if (!this.alive) return;
-    this.historyKey = key; this.revisions = [...revisions].sort((a, b) => a.revision - b.revision);
+    return {key, revisions: [...revisions].sort((a, b) => a.revision - b.revision)};
   }
   async refreshNotes() {this.notesKey = ''; await this.loadNotes(); this.render();}
   private async loadNotes() {
@@ -364,33 +375,47 @@ export class PassageConversation {
     } while (before && entries.length < 100);
     const key = JSON.stringify(entries.map(note => [note.annotation_id, note.entity_version, note.reply_count, note.activity, note.task?.state, note.task?.updated_at]));
     if (key === this.notesKey) return;
-    await Promise.all(entries.map(note => this.loadComments(note)));
+    const comments = await Promise.all(entries.map(note => this.loadComments(note)));
     if (!this.alive || ticket !== this.notesTicket) return;
+    entries.forEach((note, index) => this.comments.set(note.annotation_id, comments[index]));
     this.notes = entries; this.moreNotes = page.next_before !== null; this.notesKey = key; this.render();
   }
   private async loadComments(note: ThreadNote) {
     const key = JSON.stringify([note.entity_version, note.reply_count, note.activity]);
-    if (this.comments.get(note.annotation_id)?.key === key) return;
-    if (!note.reply_count) {this.comments.set(note.annotation_id, {key, entries: [], more: false}); return;}
+    const cached = this.comments.get(note.annotation_id);
+    if (cached?.key === key) return cached;
+    if (!note.reply_count) return {key, entries: [], nextAfter: null};
     const entries: ThreadNote[] = []; let after = 0, next: number | null = null;
     do {
       const page = await api<Comments>(`/projects/${this.host.projectId}/threads/${note.annotation_id}/comments?after=${after}`);
       entries.push(...page.entries); next = page.next_after; after = next ?? 0;
     } while (after && entries.length < 200);
-    this.comments.set(note.annotation_id, {key, entries, more: next !== null});
+    return {key, entries, nextAfter: next};
+  }
+  hasMoreComments(id: string) {return this.comments.get(id)?.nextAfter != null;}
+  async loadMoreComments(id: string) {
+    const current = this.comments.get(id);
+    if (!current || current.nextAfter === null) return;
+    const page = await api<Comments>(`/projects/${this.host.projectId}/threads/${id}/comments?after=${current.nextAfter}`);
+    if (!this.alive || this.comments.get(id) !== current) return;
+    this.comments.set(id, {...current, entries: [...current.entries, ...page.entries], nextAfter: page.next_after});
+    this.render();
   }
 
   /* Acting on a note: the same thread operations as the project notes. */
   async changeNote(stale: Note, patch: Record<string, unknown>, expectedRevision?: number) {
     const note = this.notes.find(item => item.annotation_id === stale.annotation_id) ?? stale;
     expectedRevision ??= note.entity_version;
+    let changed = false;
     try {
       await this.host.prepare();
       await api(`/projects/${this.host.projectId}/threads/${note.annotation_id}`, 'PATCH', {operation_id: operation(),
         edition_id: note.translation_edition_id ?? this.host.editionId, expected_revision: expectedRevision, ...patch});
       document.dispatchEvent(new Event('kanava:notes-changed'));
+      changed = true;
     } catch (error) {report(error);}
     await this.refreshNotes();
+    return changed;
   }
   async retryNote(stale: Note) {
     const note = this.notes.find(item => item.annotation_id === stale.annotation_id) ?? stale;
@@ -468,7 +493,7 @@ export class PassageConversation {
         const proposal = finding?.suggestion ? state.proposals.find(p => !matched.has(p.proposal_id) && p.reason === finding.note && p.new_text === finding.suggestion
           && (finding.target_spans.length !== 1 || p.start === finding.target_spans[0].start && p.end === finding.target_spans[0].end)) : undefined;
         if (proposal) matched.add(proposal.proposal_id);
-        const taken = proposal?.state === 'accepted', key = `finding:${review.review_event_id ?? r}:${index}`, version = `${proposal?.state ?? ''}:${hash(current)}:${ready}:${fixing ?? ''}`;
+        const taken = proposal?.state === 'accepted', key = `finding:${review.review_event_id ?? r}:${index}`, version = `${proposal?.state ?? ''}:${hash(current)}:${hash(JSON.stringify([finding, review.outcome, meta, collections, review.policy_outdated]))}:${ready}:${fixing ?? ''}`;
         threads.push({key, open: true, created: review.created_at ?? head?.created_at ?? '', order: index,
           anchor: finding ? {en: head ? spanText(head.target_text, finding.target_spans) || undefined : undefined, bo: this.tibetan(finding.source_token_ids) || undefined} : {whole: true},
           state: taken && !fixing && !ready ? {text: 'Wording taken'} : openState(), turn: settledTurn(taken ? null : 'you'),
@@ -491,7 +516,7 @@ export class PassageConversation {
       const key = `checks:${head?.revision ?? 0}`;
       threads.push({key, open: true, created: head?.created_at ?? '', order: 200, anchor: {whole: true}, state: openState(), turn: settledTurn('you'),
         signature: JSON.stringify([checks, ready, fixing]),
-        messages: checks.map((check, index) => ({key: `${key}:${index}`, who: 'checks' as Who, what: check.what, body: () => [prose(check.text)]}))});
+        messages: checks.map((check, index) => ({key: `${key}:${index}:${hash(JSON.stringify(check))}`, who: 'checks' as Who, what: check.what, body: () => [prose(check.text)]}))});
     }
     // Earlier rounds, each told from the finding to the revision and the next review. A suggestion made in a round that
     // a later revision answered belongs to that round's thread, not to the open ones.
@@ -588,7 +613,7 @@ export class PassageConversation {
     })];
     return {key: `note:${note.annotation_id}`, open: status === 'open', created: note.created_at ?? note.updated_at, order: 0, anchor, state, turn, note, messages,
       writing: writing ? 'The translator is writing…' : undefined,
-      signature: JSON.stringify([note, comments.map(c => [c.annotation_id, c.entity_version]), ready, state])};
+      signature: JSON.stringify([note, comments.map(c => [c.annotation_id, c.entity_version]), this.comments.get(note.annotation_id)?.nextAfter, ready, state])};
   }
   private proposalNode(proposal: Proposal, current: string, editor: boolean, earlier = false) {
     const box = el('div', 'conv-proposal'), settled = proposal.state === 'accepted' || proposal.state === 'declined';
@@ -637,8 +662,8 @@ export class PassageConversation {
       sentences.push(latest.outcome === 'pass' ? 'The latest review passed.' : latest.outcome === 'uncertain' ? `The reviewer is uncertain${n ? ` about ${counted(n, 'point', 'points')}` : ''}.`
         : `The latest review asks for changes${n ? ` in ${counted(n, 'place', 'places')}` : ''}.`);
     } else if (rounds.length) sentences.push('The current wording has not been reviewed yet.');
-    if (!state.ready && latest?.policy_outdated) sentences.push('That review was made under earlier glossary or guideline instructions.');
     else sentences.push('It has not been reviewed yet.');
+    if (!state.ready && latest?.policy_outdated) sentences.push('That review was made under earlier glossary or guideline instructions.');
     const editor = state.proposals.filter(p => finalEdit(p));
     if (editor.some(p => p.state === 'pending')) sentences.push('The editor suggests a final wording.');
     else if (editor.some(p => p.state === 'accepted')) sentences.push('You took the editor’s final wording.');
