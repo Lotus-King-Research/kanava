@@ -653,9 +653,12 @@ class Concordance:
                 combined["match_found"] |= test["match_found"]
 
         def candidates(supplemental):
-            streams = [[(test["id"], hit) for test in response["tests"]
-                        if test.get("complementary", False) == supplemental for hit in test["hits"]]
-                       for response in responses]
+            def per_corpus(response):
+                tests = [test for test in response["tests"] if test.get("complementary", False) == supplemental]
+                for hits in zip_longest(*(test["hits"] for test in tests)):
+                    yield from ((test["id"], hit) for test, hit in zip(tests, hits, strict=True) if hit is not None)
+
+            streams = [per_corpus(response) for response in responses]
             for group in zip_longest(*streams):
                 yield from (item for item in group if item is not None)
 
