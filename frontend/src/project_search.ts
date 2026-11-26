@@ -66,7 +66,10 @@ export class ProjectSearch {
     this.state = {...state, scope: scopes.some(([value]) => value === state.scope) ? state.scope : 'all'}; this.field.value = this.state.query; this.choice.set(this.state.scope);
     this.field.focus({preventScroll: true}); return this.search();
   }
-  dispose() {this.alive = false; clearTimeout(this.timer); this.flight++;}
+  dispose() {
+    if (this.field.value !== this.state.query) {this.state = {...this.state, query: this.field.value}; this.change(this.state);}
+    this.alive = false; clearTimeout(this.timer); this.flight++;
+  }
   private async search(cursor?: Results['next'], generation?: number) {
     const ticket = ++this.flight, query = this.field.value; clearTimeout(this.timer);
     if (query !== this.state.query) {this.state = {...this.state, query}; this.change(this.state);}

@@ -278,6 +278,56 @@ def test_concordance_source_records_bind_to_the_exact_project_segment(review_wor
     assert "source_records" not in different_segment.raise_for_status().json()
 
 
+def test_multiple_corpora_preserve_competing_tests_under_the_global_limit():
+    def hit(corpus, reading, index):
+        return {"pin": {"document_sha256": f"{corpus}-{reading}-{index}"}, "match_span": [0, 1]}
+
+    def response(corpus):
+        return {"indexed_documents": 5, "botok_word_only_lines": 0, "botok_surface_only_lines": 0,
+                "tests": [{"id": reading, "windows_examined": 5, "truncated": False, "match_found": True,
+                           "hits": [hit(corpus, reading, index) for index in range(count)]}
+                          for reading, count in (("a", 3), ("b", 2))]}
+
+    manifests = [{"repository": corpus, "source_revision": corpus, "corpus_revision": corpus, "documents": 5}
+                 for corpus in ("first", "second")]
+    combined = concordance.Concordance._combine_corpora(
+        [response("first"), response("second")], manifests, 5)
+    hits = {test["id"]: test["hits"] for test in combined["tests"]}
+    assert len(hits["a"]) + len(hits["b"]) == 5
+    assert hits["a"] and hits["b"]
+    assert {hit["pin"]["document_sha256"].split("-")[0] for group in hits.values() for hit in group} == {
+        "first", "second"}
+
+
+def test_multiple_corpora_return_competing_readings_through_api(review_work, tmp_path, monkeypatch):
+    services, *_ = review_work
+    library = services.workspace.repo.directory
+
+    def corpus(name):
+        directory = tmp_path / name
+        directory.mkdir()
+        for index, word in enumerate(("དཀར", "དཀར", "དཀར", "དམར", "དམར")):
+            markdown(directory / f"{index}.md", f"གང་ལ་སྣང་བ་{word}། {name} {index}", f"{name}-{index}")
+        return directory
+
+    build_index(corpus("first"), library, repository="example/first", source_revision=COMMIT)
+    second = corpus("second")
+    monkeypatch.setattr("kanava.concordance_sources.sync_index", lambda directory, repository, **kwargs:
+        build_index(second, directory, repository=repository, source_revision="b" * 40)
+        | {"update_mode": "full", "documents_indexed": 5, "index_seconds": 0})
+    app = create_app(library, enable_workers=False)
+    client = TestClient(app, base_url="http://127.0.0.1", headers={"X-Kanava-Client": "agent-cli"})
+    client.post("/api/concordance/sources", json={"url": "https://github.com/example/second"}).raise_for_status()
+    assert app.state.services.concordance.sources.run_next()
+    query = {"text": "སྣང་བ་གསལ།", "limit": 5, "tests": [
+        {"id": reading, "kind": "construction", "sequence": [{"form": word}]}
+        for reading, word in (("a", "དཀར"), ("b", "དམར"))]}
+    for suffix in ("", "?format=compact"):
+        result = client.post(f"/api/concordance/query{suffix}", json=query).raise_for_status().json()
+        assert sum(len(test["hits"]) for test in result["tests"]) == 5
+        assert all(test["hits"] for test in result["tests"])
+
+
 def test_connected_github_corpora_search_by_project_and_retain_source_pins(review_work, tmp_path, monkeypatch):
     services, project, *_ = review_work
     library = services.workspace.repo.directory
