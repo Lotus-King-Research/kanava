@@ -142,7 +142,7 @@ class Workbench {
   private wordsTimer = 0; private readonly edge = el('div', 'inspector-resize');
   // The command layer: one registry for the palette, the keyboard, tooltips and the shortcuts dialog.
   private readonly commands = new Commands(); private readonly quick = new QuickOpen(); private findBar: FindBar | null = null; private findOpen = false;
-  private pipelineWrite = 0; private pipelineSaving = false;
+  private pipelineWrite = 0; private pipelineSaving = false; private pipelineFlight: Promise<unknown> = Promise.resolve();
   private readonly bubble = new SelectionBubble(command => this.formatSelection(command), command => command === 'link' ? `${modKey}K` : this.commands.shortcut(`edit.${command}`));
   private readonly regionFocus = new Map<HTMLElement, HTMLElement>(); private historyTimer = 0; private restoring = false; private jumping = false; private bubbleFrame = 0;
   private depth = 0; private departure: Place | null = null;
@@ -369,7 +369,7 @@ class Workbench {
     const actions = (query: string): Entry[] => {
       const pipeline: Entry[] = project && !project.project.archived ? pipelineStages.map(([stage, title]) => ({
         id: 'pipeline:' + stage, title, section: 'Project pipeline', checked: () => project.pipeline[stage],
-        run: () => this.setPipeline(project, stage, !project.pipeline[stage]),
+        run: () => this.setPipeline(project, stage),
       })) : [];
       const all: Entry[] = [...pipeline, ...this.commands.available().filter(command => command.id !== 'palette').map(command => ({id: command.id, title: command.title, detail: command.detail?.() || undefined, section: command.group, keys: this.commands.keysOf(command.id), aliases: command.aliases, run: () => this.commands.run(command.id, true)})), ...editions()];
       const order = (entry: Entry) => groups.indexOf(entry.section as Group);
@@ -991,21 +991,24 @@ class Workbench {
       check: async () => {const result = await api<{cli_version: string; authentication: string}>('/execution/preflight'); notify(`The AI is connected (${result.cli_version}).`);},
       changed: () => this.pollProcessing()});
   }
-  private async setPipeline(project: ProjectDetail, stage: PipelineStage, enabled: boolean) {
-    if (this.pipelineSaving || this.project !== project) return project.pipeline[stage];
-    this.pipelineSaving = true;
-    this.pipelineWrite++;
-    try {
-      const saved = await api<Pick<ProjectDetail, 'project' | 'pipeline'>>(`/projects/${project.project.project_id}/pipeline`, 'PATCH',
-        {operation_id: operation(), stage, enabled});
-      project.pipeline = saved.pipeline;
-      project.project = saved.project;
-      if (this.project === project) this.renderChipPanel();
-      return saved.pipeline[stage];
-    } finally {
-      this.pipelineSaving = false;
-      void this.pollProcessing().catch(() => {});
-    }
+  private setPipeline(project: ProjectDetail, stage: PipelineStage) {
+    const change = this.pipelineFlight.catch(() => {}).then(async () => {
+      if (this.project !== project) return project.pipeline[stage];
+      this.pipelineSaving = true; this.pipelineWrite++;
+      try {
+        const saved = await api<Pick<ProjectDetail, 'project' | 'pipeline'>>(`/projects/${project.project.project_id}/pipeline`, 'PATCH',
+          {operation_id: operation(), stage, enabled: !project.pipeline[stage]});
+        project.pipeline = saved.pipeline;
+        project.project = saved.project;
+        if (this.project === project) this.renderChipPanel();
+        return saved.pipeline[stage];
+      } finally {
+        this.pipelineSaving = false;
+        void this.pollProcessing().catch(() => {});
+      }
+    });
+    this.pipelineFlight = change;
+    return change;
   }
   /** The one save state (H2). Selecting it saves now, or shows the passage to decide about. */
   private renderSave(kind: SaveKind) {

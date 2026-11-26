@@ -579,7 +579,7 @@ class Pipeline:
         if db.execute("SELECT 1 FROM jobs WHERE id=?", (job_id,)).fetchone():
             return
         if refresh and db.execute("""SELECT 1 FROM jobs WHERE project_id=? AND kind='review'
-                AND state IN ('queued','running') AND json_extract(payload,'$.pair_revision_id')=?
+                AND state IN ('queued','running','paused') AND json_extract(payload,'$.pair_revision_id')=?
                 AND coalesce(json_extract(payload,'$.policy_snapshot_ref'),?)=?""",
                 (pair.project_id, pair.pair_revision_id, pair.policy_snapshot_ref, refresh['policy_snapshot_ref'])).fetchone():
             return
