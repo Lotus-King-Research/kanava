@@ -83,6 +83,18 @@ test('⌘P cannot run a pipeline command while projects are still loading', asyn
   } finally {release(); await done; await page.unroute('**/api/library?*');}
 });
 
+test('⌘P still offers commands when the library lookup fails', async ({page}) => {
+  await rhythm(page);
+  await page.route('**/api/library?*', route => route.fulfill({status: 503, json: {detail: 'library unavailable'}}));
+  await page.keyboard.press('ControlOrMeta+p');
+  const dialog = page.getByRole('dialog', {name: 'Search', exact: true});
+  await expect(dialog.getByRole('option').first()).toBeVisible();
+  await page.keyboard.type('translation guidelines');
+  await expect(dialog.getByRole('option').first()).toHaveAttribute('data-entry', 'guidelines');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('region', {name: 'Guidelines', exact: true})).toBeVisible();
+});
+
 test('project search retains edits and clearing when closed before the debounce', async ({page}) => {
   await rhythm(page);
   const search = page.getByRole('region', {name: 'Search', exact: true});

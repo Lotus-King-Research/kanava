@@ -423,8 +423,14 @@ class Workbench {
     // Every edition, earlier Tibetan text and note, with scopes and paging, in its own place.
     const whole: Source = query => query && project && !this.sourceEditor ? [{id: 'search.project', title: `Search the whole project for “${query}”`, section: 'Whole project', keys: this.commands.keysOf('find.project'), run: () => this.searchProject(query, 'all')}] : [];
     const switcherProjects: Source = async (query, signal) => {
-      const found = await projects(query, signal);
-      return query ? found : [...found, ...actions(query)];
+      try {
+        const found = await projects(query, signal);
+        return query ? found : [...found, ...actions(query)];
+      } catch (error) {
+        if (query) throw error;
+        if (signal.aborted) return [];
+        report(error); return actions(query);
+      }
     };
     const places = [passages, projects, terms, notes];
     this.quick.show({label: 'Search', placeholder: 'Search passages, projects, terms, notes and commands', empty: 'Nothing matches.', sources: commandsFirst ? [actions, ...places, whole] : [passages, switcherProjects, terms, notes, query => query ? actions(query) : [], whole]});
