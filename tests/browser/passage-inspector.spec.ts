@@ -239,7 +239,7 @@ test('one dictionary lookup, in Words, and one catalogue, in a dialog', async ({
   await open(page); await tool(page, 4, 'Alignment');
   await expect(page.getByRole('searchbox', {name: 'Dictionary query', exact: true})).toHaveCount(1); await expect(page.getByLabel('Lookup mode', {exact: true})).toHaveCount(1);
   await page.locator('.words-research > summary').click();
-  await expect(page.getByLabel('Research mode').locator('option')).toHaveText(['AI research', 'Translation memory', 'Source corpus']);
+  await expect(page.getByLabel('Research mode').locator('option')).toHaveText(['AI research', 'Translation memory', 'Source corpus', 'Tibetan concordance']);
   await page.locator('.words-dictionary').getByRole('button', {name: 'Manage', exact: true}).click();
   const catalogue = page.getByRole('region', {name: 'Settings', exact: true}); await expect(catalogue.locator('.dictionary-source').first()).toBeVisible();
   await expect(catalogue.getByRole('searchbox', {name: 'Dictionary query'})).toHaveCount(0); await expect(catalogue.getByRole('button', {name: /Look up/})).toHaveCount(0);
