@@ -377,7 +377,13 @@ export class PassageConversation {
     if (key === this.notesKey) return;
     const comments = await Promise.all(entries.map(note => this.loadComments(note)));
     if (!this.alive || ticket !== this.notesTicket) return;
-    entries.forEach((note, index) => this.comments.set(note.annotation_id, comments[index]));
+    entries.forEach((note, index) => {
+      const loaded = comments[index], current = this.comments.get(note.annotation_id);
+      // Keep replies paged in while another thread's refresh was in flight.
+      if (!current || current.key !== loaded.key || current.entries.length < loaded.entries.length) {
+        this.comments.set(note.annotation_id, loaded);
+      }
+    });
     this.notes = entries; this.moreNotes = page.next_before !== null; this.notesKey = key; this.render();
   }
   private async loadComments(note: ThreadNote) {
