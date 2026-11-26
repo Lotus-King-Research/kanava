@@ -30,7 +30,7 @@ def main():
         parser.add_argument("--source-revision", help="Full Git commit of the supplied Markdown for source links.")
         args = parser.parse_args(sys.argv[2:])
         try:
-            if args.github:
+            if args.github is not None:
                 if args.repository or args.source_revision:
                     parser.error('--github determines the repository and source revision from Git.')
                 result = sync_index(args.library, args.github, ref=args.ref, ssh_key=args.ssh_key,

@@ -1,6 +1,7 @@
 """Concordance transport, exact source references and retention."""
 
 import json
+from pathlib import Path
 
 import pytest
 import test_external_reviews as protocol
@@ -38,6 +39,41 @@ body_sha256: "{digest(body)}"
 ---
 
 {body}""", encoding="utf-8")
+
+
+def test_github_sync_rejects_ignored_markdown_before_rebuilding(tmp_path, monkeypatch):
+    import subprocess
+
+    from kanava import concordance_repository
+
+    origin = tmp_path / "corpus"
+    origin.mkdir()
+    subprocess.run(["git", "-C", str(origin), "init", "-q"], check=True)
+    (origin / ".gitignore").write_text("ignored.md\n")
+    markdown(origin / "source.md", GRAMMAR)
+    subprocess.run(["git", "-C", str(origin), "add", "--all"], check=True)
+    subprocess.run(["git", "-C", str(origin), "-c", "user.name=Corpus test", "-c", "user.email=test@example.invalid",
+                    "commit", "-qm", "Corpus revision"], check=True)
+    revision = subprocess.check_output(["git", "-C", str(origin), "rev-parse", "HEAD"], text=True).strip()
+    monkeypatch.setattr(concordance_repository, "_connection", lambda *_: (origin.as_uri(), {"GIT_ALLOW_PROTOCOL": "file"}))
+    library = tmp_path / "library"
+    installed = concordance_repository.sync_index(library, "example/corpus", ref=revision)
+    retained = Path(installed["source_directory"])
+    markdown(retained / "ignored.md", "བཀྲ་ཤིས།", "ignored")
+    index = library / INDEX_NAME
+    index.write_bytes(b"invalid existing index")
+    with pytest.raises(KanavaError) as error:
+        concordance_repository.sync_index(library, "example/corpus", ref=revision)
+    assert error.value.code == "CONCORDANCE_SOURCE"
+    assert index.read_bytes() == b"invalid existing index"
+
+
+def test_empty_github_source_is_a_structured_input_error(tmp_path, monkeypatch, capsys):
+    from kanava import __main__ as cli
+
+    monkeypatch.setattr("sys.argv", ["kanava", "concordance-index", "--github", "", "--library", str(tmp_path)])
+    assert cli.main() == 1
+    assert json.loads(capsys.readouterr().err)["error"]["code"] == "CONCORDANCE_INPUT"
 
 
 def test_concordance_cli_finds_both_kinds_and_retains_exact_provenance(tmp_path, monkeypatch, capsys):
