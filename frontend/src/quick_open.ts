@@ -51,7 +51,7 @@ export class QuickOpen {
     field.setAttribute('role', 'combobox'); field.setAttribute('aria-expanded', 'true'); field.setAttribute('aria-autocomplete', 'list'); field.setAttribute('aria-label', options.label);
     list.id = 'quick-open-list-' + crypto.randomUUID(); list.setAttribute('role', 'listbox'); list.setAttribute('aria-label', options.label); field.setAttribute('aria-controls', list.id);
     status.setAttribute('role', 'status'); node.append(field, list, status); document.body.append(node);
-    let entries: Entry[] = [], active = 0, ticket = 0, controller = new AbortController(), chosen = false, toggling = false;
+    let entries: Entry[] = [], active = 0, ticket = 0, controller = new AbortController(), chosen = false;
     const options_ = () => [...list.querySelectorAll<HTMLElement>('[role=option]')];
     const mark = (index: number) => {
       const all = options_(); if (!all.length) { field.removeAttribute('aria-activedescendant'); return; }
@@ -101,11 +101,9 @@ export class QuickOpen {
     // Focus goes back where it was before the entry runs, so an entry that opens something can move it on.
     // (The close event comes later, so it must not move focus again.)
     const choose = async (index: number) => {
-      const entry = entries[index]; if (!entry || chosen || toggling) return;
+      const entry = entries[index]; if (!entry || chosen) return;
       if (entry.checked) {
-        toggling = true;
-        try {await entry.run(); if (node.open) render();}
-        finally {toggling = false;}
+        await entry.run(); if (node.open) render();
         return;
       }
       chosen = true;

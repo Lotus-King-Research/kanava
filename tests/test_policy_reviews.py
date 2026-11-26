@@ -5,7 +5,7 @@ from test_pipeline import FixtureCli
 from test_research_memory import library as library
 
 from kanava.api import Services
-from kanava.contracts import DraftSave, GlossaryEntry, PolicyInput, ReadyInput
+from kanava.contracts import DraftSave, GlossaryEntry, PolicyInput, ProjectPipelineUpdate, ReadyInput
 from kanava.integrity import digest, json_bytes
 from kanava.pipeline import Pipeline
 from kanava.storage import identity
@@ -78,6 +78,20 @@ def test_policy_change_reviews_current_instructions_without_changing_accepted_te
         assert (
             db.execute("SELECT count(*) FROM ready WHERE ready=1").fetchone()[0] == 1
         )  # Historical evidence remains.
+
+
+def test_reenabling_auto_review_respects_a_manually_paused_review(library):
+    s, project, _, _ = library
+    policy(s, project)
+    original, = jobs(s)
+    worker = Pipeline(s, FixtureCli(s))
+    worker.control(original['id'], 'pause', expected_state='queued')
+    project_id = project['project']['project_id']
+    for enabled in (False, True):
+        s.management.update_pipeline(project_id, ProjectPipelineUpdate(
+            operation_id=f'toggle-review-{enabled}', stage='auto_review', enabled=enabled))
+    assert [(job['id'], job['state']) for job in jobs(s)] == [(original['id'], 'paused')]
+    assert not worker.run_next()
 
 
 def test_unrelated_term_and_metadata_changes_do_not_queue_reviews(library):
