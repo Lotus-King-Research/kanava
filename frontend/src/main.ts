@@ -366,7 +366,7 @@ class Workbench {
     const project = this.project, edition = this.edition, viewport = this.viewport, projectId = project?.project.project_id;
     const editions = (): Entry[] => project && edition && !this.sourceEditor ? project.editions.filter(e => !e.archived && e.translation_edition_id !== edition.translation_edition_id)
       .map(e => ({id: 'edition:' + e.translation_edition_id, title: `Edition: ${e.name} · ${e.target_language}`, section: 'View', aliases: ['Switch edition', 'Translation edition'], run: () => this.switchEdition(e.translation_edition_id)})) : [];
-    const actions: Source = query => {
+    const actions = (query: string): Entry[] => {
       const pipeline: Entry[] = project && !project.project.archived ? pipelineStages.map(([stage, title]) => ({
         id: 'pipeline:' + stage, title, section: 'Project pipeline', checked: () => project.pipeline[stage],
         run: () => this.setPipeline(project, stage, !project.pipeline[stage]),
@@ -422,8 +422,12 @@ class Workbench {
     };
     // Every edition, earlier Tibetan text and note, with scopes and paging, in its own place.
     const whole: Source = query => query && project && !this.sourceEditor ? [{id: 'search.project', title: `Search the whole project for “${query}”`, section: 'Whole project', keys: this.commands.keysOf('find.project'), run: () => this.searchProject(query, 'all')}] : [];
+    const switcherProjects: Source = async (query, signal) => {
+      const found = await projects(query, signal);
+      return query ? found : [...found, ...actions(query)];
+    };
     const places = [passages, projects, terms, notes];
-    this.quick.show({label: 'Search', placeholder: 'Search passages, projects, terms, notes and commands', empty: 'Nothing matches.', sources: commandsFirst ? [actions, ...places, whole] : [...places, actions, whole]});
+    this.quick.show({label: 'Search', placeholder: 'Search passages, projects, terms, notes and commands', empty: 'Nothing matches.', sources: commandsFirst ? [actions, ...places, whole] : [passages, switcherProjects, terms, notes, query => query ? actions(query) : [], whole]});
   }
   private async goToPassage(id: number, level = true) {
     await this.jump(async () => {
