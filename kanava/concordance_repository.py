@@ -124,7 +124,7 @@ def _remote_revision(directory, env, url, ref):
 
 def _check_checkout(source, revision, env):
     if _git(source, env, 'rev-parse', '--verify', 'HEAD').strip() != revision or _git(
-        source, env, 'status', '--porcelain', '--untracked-files=all'
+        source, env, 'status', '--porcelain', '--untracked-files=all', '--ignored'
     ):
         fail('CONCORDANCE_SOURCE', 'The retained corpus checkout differs from its pinned Git revision.')
 
