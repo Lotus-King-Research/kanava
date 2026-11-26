@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from kanava import agent_cli, concordance
 from kanava.api import create_app
 from kanava.backups import audit_database
-from kanava.concordance_index import INDEX_NAME, build_index
+from kanava.concordance_index import INDEX_NAME, PAGE_MARK, build_index
 from kanava.contracts import ProjectCreate
 from kanava.errors import KanavaError
 from kanava.integrity import digest
@@ -38,6 +38,27 @@ body_sha256: "{digest(body)}"
 ---
 
 {body}""", encoding="utf-8")
+
+
+@pytest.mark.parametrize(("first_break", "second_break"), [("\n", "\n"), ("\r\n", "\r\n"), ("\n", "\r\n")])
+def test_page_locators_keep_lf_crlf_and_mixed_endings(tmp_path, first_break, second_break):
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    body = (f"<!-- source-page: 3b -->{first_break}བོད།{first_break}"
+            f"<!-- source-page: 4a --> \t{second_break}ཆོས།")
+    markdown(corpus / "record.md", body)
+    library = tmp_path / "library"
+    build_index(corpus, library, repository="example/corpus", source_revision=COMMIT)
+    client = TestClient(create_app(library, enable_workers=False), base_url="http://127.0.0.1",
+                        headers={"X-Kanava-Client": "agent-cli"})
+    query = {"text": "ཆོས།", "tests": [{"id": "wording", "kind": "witness"}]}
+    full = client.post("/api/concordance/query", json=query).raise_for_status().json()["tests"][0]["hits"][0]
+    compact = client.post("/api/concordance/query?format=compact", json=query).raise_for_status().json()["tests"][0]["hits"][0]
+    assert full["locator"]["first_source_page"] == full["locator"]["last_source_page"] == "4a"
+    assert compact["pages"] == ["4a", "4a"]
+    start, end = full["match_span"]
+    assert body[start:end] == "ཆོས།"
+    assert PAGE_MARK.findall("<!-- source-page: eof --> \t") == ["eof"]
 
 
 def test_concordance_cli_finds_both_kinds_and_retains_exact_provenance(tmp_path, monkeypatch, capsys):
