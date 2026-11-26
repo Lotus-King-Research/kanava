@@ -3,6 +3,38 @@ import {openPublish, selectView} from './view_helpers';
 import {test, expect} from '@playwright/test';
 import {writeFile} from 'node:fs/promises';
 
+test('returning from Publish through another text mode restores the inspector', async ({page}) => {
+  await page.goto('/'); await chooseProject(page, /Typography and editing fixture/);
+  await page.getByRole('textbox', {name: 'Translation passage 1', exact: true}).click();
+  await page.keyboard.press('ControlOrMeta+Alt+r');
+  const inspector = page.locator('#passage-inspector');
+  await expect(inspector).toBeVisible();
+  await openPublish(page); await expect(inspector).toBeHidden();
+  await selectView(page, 'reader'); await expect(inspector).toBeVisible();
+});
+
+test('changing edition while Publish is hidden resets the live preview page', async ({page}) => {
+  await page.goto('/'); await chooseProject(page, /Typography and editing fixture/);
+  const starts: number[] = [];
+  await page.route('**/publication-preview?*', async route => {
+    const start = Number(new URL(route.request().url()).searchParams.get('start')); starts.push(start);
+    await route.fulfill({json: {html: '<html><body>preview</body></html>', total_units: 60,
+      shown_units: 30, next_start: start ? null : 30, diagnostics: []}});
+  });
+  const view = await openPublish(page);
+  await view.getByRole('button', {name: 'Next preview passages', exact: true}).click();
+  await expect(view.getByText('Unsaved · passages 31–60 of 60')).toBeVisible();
+  await selectView(page, 'editor');
+  const edition = page.getByRole('banner', {name: 'Application bar'}).getByLabel('Translation edition', {exact: true});
+  const current = await edition.inputValue();
+  const other = await edition.locator('option').evaluateAll((options, value) =>
+    (options as HTMLOptionElement[]).find(option => option.value !== value)!.value, current);
+  await edition.selectOption(other);
+  await openPublish(page);
+  await expect(view.getByText('Unsaved · passages 1–30 of 60')).toBeVisible();
+  expect(starts.at(-1)).toBe(0);
+});
+
 // Independent file rendering and the publication workbench exercise the same retained document.
 test('all five HTML, DOCX and PDF layouts render from frozen text with offline Tibetan fonts', async ({page, browser}) => {
   test.setTimeout(90000);
@@ -143,8 +175,17 @@ test('Publish is a mode: its URL, its place and its exports survive switching mo
   // An export started here keeps going while you read; on return its task and its publication are in Publish.
   const before = await view.locator('.publication-history-item').count();
   await view.getByLabel('Layout', {exact: true}).selectOption('target');
-  await create.click(); await expect(status).not.toBeEmpty();
-  await selectView(page, 'reader'); await expect(view).toBeHidden(); await expect(page).toHaveURL(/[?&]view=reader\b/);
+  let release!: () => void, started!: () => void, completed!: () => void, observed = false;
+  const held = new Promise<void>(resolve => {release = resolve;});
+  const requested = new Promise<void>(resolve => {started = resolve;});
+  const done = new Promise<void>(resolve => {completed = resolve;});
+  await page.route('**/publication-documents', async route => {
+    observed = true; started(); await held; try {await route.continue();} finally {completed();}
+  });
+  try {
+    await create.click(); await requested; await expect(status).toHaveText('Capturing the complete text…');
+    await selectView(page, 'reader'); await expect(view).toBeHidden(); await expect(page).toHaveURL(/[?&]view=reader\b/);
+  } finally {release(); if (observed) await done; await page.unroute('**/publication-documents');}
   await openPublish(page);
   await expect(status).toHaveText('Publication saved.', {timeout: 45000});
   await expect(view.locator('.publication-history-item')).toHaveCount(before + 1);

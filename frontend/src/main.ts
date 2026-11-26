@@ -1034,10 +1034,14 @@ class Workbench {
     const project = this.project?.project.project_id, edition = this.edition?.translation_edition_id;
     const change = this.viewFlight.catch(() => {}).then(async () => {
       if (this.sourceEditor || this.project?.project.project_id !== project || this.edition?.translation_edition_id !== edition) return;
-      const publishing = this.publishing; await this.leavePublish(view === this.view && !position);
+      const publishing = this.publishing, inspector = publishing && this.publishInspector;
+      await this.leavePublish(view === this.view && !position);
       // Keep native mode-transition/recovery timing; changing mode updates this
       // bookmark rather than introducing an extra navigation jump.
       if (!publishing || view !== this.view || position) await this.changeView(view, position);
+      if (inspector && !this.inspectorMotion.open && this.active && this.project?.project.project_id === project && this.edition?.translation_edition_id === edition) {
+        await this.inspectorMotion.set(true); await this.renderPanel(); this.syncPairControls();
+      }
       if (!this.restoring && !this.jumping) this.remember();
     });
     this.viewFlight = change; return change;

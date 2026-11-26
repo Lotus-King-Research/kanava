@@ -106,7 +106,7 @@ export class Publications {
     this.source.value = [...this.source.options].some(o => o.value === source) ? source : edition.source_edition_id;
     if (moved) this.edition.value = '';
     this.editions(moved ? edition.translation_edition_id : undefined);
-    if (moved && this.live) this.schedulePreview();
+    if (moved && this.live) {this.start = 0; this.schedulePreview();}
   }
   /** Opens the typography section, as Settings › Appearance does for a publication. */
   async openTypography() {
