@@ -34,7 +34,7 @@ UNIT = re.compile(r"[\u0f00\u0f35\u0f37\u0f39\u0f40-\u0f6c\u0f71-\u0fbc]+|[‡ºç‡º
 FRONTMATTER = re.compile(r"\A---[ \t]*\r?\n(.*?)^(?:---|\.\.\.)[ \t]*(?:\r?\n|\Z)", re.M | re.S)
 REPOSITORY = re.compile(r"[\w.-]+/[\w.-]+", re.ASCII)
 GIT_COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
-PAGE_MARK = re.compile(r"(?m)^<!-- source-page: ([^\r\n<>]{1,80}) -->[ \t]*$")
+PAGE_MARK = re.compile(r"(?m)^<!-- source-page: ([^\r\n<>]{1,80}) -->[ \t]*\r?$")
 METADATA = ("id", "title", "title_bo", "title_en", "title_wylie", "work_id", "edition_id", "edition",
             "witness", "collection", "series", "genre", "period", "volume", "folio", "page",
             "coverage", "source_url", "text_version_id")
