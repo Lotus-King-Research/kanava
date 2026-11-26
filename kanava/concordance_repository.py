@@ -1,20 +1,28 @@
 """Provision a library's concordance from a GitHub source repository."""
 from __future__ import annotations
 
-from contextlib import closing
 import fcntl
 import json
 import os
-from pathlib import Path
 import re
 import shlex
 import sqlite3
 import subprocess
+from contextlib import closing
+from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
 
 from .backups import fsync_directory
-from .concordance_index import GIT_COMMIT, INDEX_NAME, INDEX_VERSION, REPOSITORY, build_index, refresh_index, tokenizer_manifest
+from .concordance_index import (
+    GIT_COMMIT,
+    INDEX_NAME,
+    INDEX_VERSION,
+    REPOSITORY,
+    build_index,
+    refresh_index,
+    tokenizer_manifest,
+)
 from .errors import fail
 from .integrity import digest
 

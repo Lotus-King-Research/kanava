@@ -5,13 +5,13 @@ from __future__ import annotations
 import json
 import os
 import re
-from shutil import copyfile
 import sqlite3
 from bisect import bisect_left, bisect_right
 from collections import Counter
 from contextlib import closing
 from importlib.metadata import version
 from pathlib import Path
+from shutil import copyfile
 from tempfile import NamedTemporaryFile
 from unicodedata import normalize
 
