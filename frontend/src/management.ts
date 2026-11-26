@@ -109,6 +109,23 @@ export class ProjectSettings {
     try { return (await write).pipeline[stage]; } finally { if (this.stageWrite === write) this.stageWrite = null; }
   }
 
+  private selectSource(sourceId: string, version: string) {
+    const change = this.stages.catch(() => {}).then(async () => {
+      const project = this.detail.project;
+      await Promise.all(this.saves.map(save => save.flush()));
+      const write = (async () => {
+        const saved = await api<Project>(`/projects/${project.project_id}`, 'PATCH', {expected_version: project.entity_version,
+          title: project.title, author: project.author, description: project.description, archived: project.archived, selected_source_edition_id: sourceId});
+        Object.assign(project, saved);
+      })();
+      this.stageWrite = write;
+      try {await write;} finally {if (this.stageWrite === write) this.stageWrite = null;}
+      await Promise.all(this.saves.map(save => save.flush()));
+      await this.host.showSource(project.project_id, sourceId, version);
+    });
+    this.stages = change; return change;
+  }
+
   private async sources(container: HTMLElement) {
     const detail = this.detail, project = detail.project;
     const drafts = project.archived ? [] : await api<SourceDraftState[]>(`/projects/${project.project_id}/source-drafts`);
@@ -131,10 +148,8 @@ export class ProjectSettings {
         }, 'primary'));
         // Only versions an unarchived edition translates can be shown; an archived edition is restored under Editions first (#146).
         const editions = detail.editions.filter(e => e.source_edition_id === source.source_edition_id && !e.archived), versions = [...new Set(editions.map(e => e.text_version_id))];
-        for (const [index, version] of versions.entries()) actions.append(button(version === source.active_text_version_id ? 'Use this source edition' : `Open earlier source · ${index + 1}`, async () => {
-          await api(`/projects/${project.project_id}`, 'PATCH', {expected_version: project.entity_version, title: project.title, author: project.author, description: project.description, archived: project.archived, selected_source_edition_id: source.source_edition_id});
-          await this.host.showSource(project.project_id, source.source_edition_id, version);
-        }, 'quiet'));
+        for (const [index, version] of versions.entries()) actions.append(button(version === source.active_text_version_id ? 'Use this source edition' : `Open earlier source · ${index + 1}`,
+          () => this.selectSource(source.source_edition_id, version), 'quiet'));
       }
       actions.append(button('Compare with ancestor', () => compareSource(project.project_id, source.active_text_version_id), 'quiet'));
       item.append(actions, this.lineage(source.active_text_version_id));

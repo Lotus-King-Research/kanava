@@ -92,3 +92,56 @@ test('a setting saved while Auto-fix is being switched keeps Auto-fix as switche
   const detail = await (await page.request.get(`/api/projects/${p.project.project_id}`)).json();
   expect(detail.pipeline.auto_fix).toBe(true); expect(detail.project.auto_fix.enabled).toBe(true); expect(detail.project.title).toBe(`${p.project.title} while switching`);
 });
+
+test('source selection waits for a pending pipeline change and project autosave', async ({page}) => {
+  const p = await (await page.request.post('/__test/source/project', {headers: {'X-Kanava-Client': 'settings-tests'}})).json();
+  const project = p.project.project_id, conflicts: string[] = [];
+  let release!: () => void, started!: () => void, completed!: () => void;
+  const held = new Promise<void>(resolve => {release = resolve;});
+  const requested = new Promise<void>(resolve => {started = resolve;});
+  const done = new Promise<void>(resolve => {completed = resolve;});
+  await page.route(`**/api/projects/${project}/pipeline`, async route => {
+    const response = await route.fetch(); started(); await held;
+    try {await route.fulfill({response});} finally {completed();}
+  });
+  page.on('response', response => {if (response.status() === 409) conflicts.push(response.url());});
+  try {
+    await page.goto('/'); await chooseProject(page, new RegExp(p.project.title)); await menuCommand(page, 'Project settings');
+    const settings = page.getByRole('region', {name: 'Project settings', exact: true});
+    await settings.getByRole('region', {name: 'Processing', exact: true}).getByRole('switch', {name: 'Auto-fix', exact: true}).click();
+    await requested;
+    await settings.getByLabel('Title', {exact: true}).first().fill(`${p.project.title} edited`);
+    const selected = page.waitForResponse(response => response.url().endsWith(`/projects/${project}`) && response.request().method() === 'PATCH');
+    await settings.getByRole('button', {name: 'Use this source edition', exact: true}).click();
+    release(); await done;
+    expect((await selected).ok()).toBeTruthy();
+    await expect.poll(async () => (await (await page.request.get(`/api/projects/${project}`)).json()).project.title).toBe(`${p.project.title} edited`);
+    expect(conflicts).toEqual([]);
+  } finally {release(); await done; await page.unroute(`**/api/projects/${project}/pipeline`);}
+});
+
+test('edits made while source selection is in flight use the updated version', async ({page}) => {
+  const p = await (await page.request.post('/__test/source/project', {headers: {'X-Kanava-Client': 'settings-tests'}})).json();
+  const project = p.project.project_id, conflicts: string[] = [];
+  let release!: () => void, started!: () => void, completed!: () => void;
+  const held = new Promise<void>(resolve => {release = resolve;});
+  const requested = new Promise<void>(resolve => {started = resolve;});
+  const done = new Promise<void>(resolve => {completed = resolve;});
+  await page.route(`**/api/projects/${project}`, async route => {
+    if (route.request().method() !== 'PATCH') {await route.continue(); return;}
+    const response = await route.fetch(); started(); await held;
+    try {await route.fulfill({response});} finally {completed();}
+  });
+  page.on('response', response => {if (response.status() === 409) conflicts.push(response.url());});
+  try {
+    await page.goto('/'); await chooseProject(page, new RegExp(p.project.title)); await menuCommand(page, 'Project settings');
+    const settings = page.getByRole('region', {name: 'Project settings', exact: true});
+    await settings.getByRole('button', {name: 'Use this source edition', exact: true}).click(); await requested;
+    const saved = page.waitForResponse(response => response.url().endsWith('/management') && response.request().method() === 'PATCH');
+    await settings.getByLabel('Title', {exact: true}).first().fill(`${p.project.title} after selection`);
+    await page.waitForTimeout(800); release(); await done;
+    expect((await saved).ok()).toBeTruthy();
+    await expect.poll(async () => (await (await page.request.get(`/api/projects/${project}`)).json()).project.title).toBe(`${p.project.title} after selection`);
+    expect(conflicts).toEqual([]);
+  } finally {release(); await done; await page.unroute(`**/api/projects/${project}`);}
+});
