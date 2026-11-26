@@ -66,6 +66,71 @@ test('⌘K Search lists every command with its keys, and every control in the ba
   await page.keyboard.press('Escape');
 });
 
+test('rapid pipeline changes both persist while the first request is pending', async ({page}) => {
+  const {p} = await rhythm(page), project = p.project.project_id;
+  let release!: () => void, started!: () => void, completed!: () => void, observed = false;
+  const held = new Promise<void>(resolve => {release = resolve;});
+  const requested = new Promise<void>(resolve => {started = resolve;});
+  const done = new Promise<void>(resolve => {completed = resolve;});
+  await page.route(`**/projects/${project}/pipeline`, async route => {
+    if (observed) {await route.continue(); return;}
+    observed = true; started(); await held; try {await route.continue();} finally {completed();}
+  });
+  try {
+    await page.keyboard.press('ControlOrMeta+k');
+    await page.getByRole('combobox', {name: 'Search', exact: true}).fill('pipeline');
+    await page.locator('[data-entry="pipeline:auto_translate"]').click(); await requested;
+    await page.locator('[data-entry="pipeline:auto_review"]').click();
+    release(); await done;
+    await expect.poll(async () => {
+      const detail = await (await page.request.get(`/api/projects/${project}`)).json();
+      return [detail.pipeline.auto_translate, detail.pipeline.auto_review];
+    }).toEqual([false, false]);
+  } finally {release(); if (observed) await done; await page.unroute(`**/projects/${project}/pipeline`);}
+});
+
+test('two rapid changes to the same pipeline stage toggle it twice', async ({page}) => {
+  const {p} = await rhythm(page), project = p.project.project_id;
+  let release!: () => void, started!: () => void, completed!: () => void, requests = 0;
+  const held = new Promise<void>(resolve => {release = resolve;});
+  const requested = new Promise<void>(resolve => {started = resolve;});
+  const done = new Promise<void>(resolve => {completed = resolve;});
+  await page.route(`**/projects/${project}/pipeline`, async route => {
+    if (++requests > 1) {await route.continue(); return;}
+    started(); await held; try {await route.continue();} finally {completed();}
+  });
+  try {
+    await page.keyboard.press('ControlOrMeta+k');
+    await page.getByRole('combobox', {name: 'Search', exact: true}).fill('pipeline');
+    const option = page.locator('[data-entry="pipeline:auto_translate"]');
+    await option.click(); await requested; await option.click(); release(); await done;
+    await expect.poll(() => requests).toBe(2);
+    await expect.poll(async () => (await (await page.request.get(`/api/projects/${project}`)).json()).pipeline.auto_translate).toBe(true);
+  } finally {release(); if (requests) await done; await page.unroute(`**/projects/${project}/pipeline`);}
+});
+
+test('a failed pipeline change does not discard the next queued change', async ({page}) => {
+  const {p} = await rhythm(page), project = p.project.project_id;
+  let release!: () => void, started!: () => void, completed!: () => void, requests = 0;
+  const held = new Promise<void>(resolve => {release = resolve;});
+  const requested = new Promise<void>(resolve => {started = resolve;});
+  const done = new Promise<void>(resolve => {completed = resolve;});
+  await page.route(`**/projects/${project}/pipeline`, async route => {
+    if (++requests > 1) {await route.continue(); return;}
+    started(); await held; try {await route.fulfill({status: 503, json: {detail: 'unavailable'}});} finally {completed();}
+  });
+  try {
+    await page.keyboard.press('ControlOrMeta+k');
+    await page.getByRole('combobox', {name: 'Search', exact: true}).fill('pipeline');
+    await page.locator('[data-entry="pipeline:auto_translate"]').click(); await requested;
+    await page.locator('[data-entry="pipeline:auto_review"]').click(); release(); await done;
+    await expect.poll(async () => {
+      const detail = await (await page.request.get(`/api/projects/${project}`)).json();
+      return [detail.pipeline.auto_translate, detail.pipeline.auto_review];
+    }).toEqual([true, false]);
+  } finally {release(); if (requests) await done; await page.unroute(`**/projects/${project}/pipeline`);}
+});
+
 test('⌘P cannot run a pipeline command while projects are still loading', async ({page}) => {
   await rhythm(page);
   let release!: () => void, started!: () => void, completed!: () => void;
