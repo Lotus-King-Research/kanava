@@ -235,3 +235,44 @@ test('what arrived since you last looked is marked, and your own words never are
   const card = conversation(page).locator('.conv-thread[data-status=completed]'); await card.locator('.conv-thread-line').click();
   await expect(card.locator('.conv-new')).toHaveCount(1); await expect(card.locator('.conv-new + .conv-message')).toContainText('Translator');
 });
+
+test('a refresh of another thread does not discard replies loaded concurrently', async ({page}) => {
+  const {pid, eid} = await open(page), first = await note(page, pid, eid, 'Long cached thread.');
+  const second = await note(page, pid, eid, 'Another changing thread.');
+  let phase = 0, release!: () => void, started!: () => void, completed!: () => void;
+  const held = new Promise<void>(resolve => {release = resolve;});
+  const requested = new Promise<void>(resolve => {started = resolve;});
+  const done = new Promise<void>(resolve => {completed = resolve;});
+  await page.route(`**/projects/${pid}/threads?*`, async route => {
+    const response = await route.fetch(), result = await response.json();
+    for (const thread of result.entries) {
+      if (thread.annotation_id === first.annotation_id) thread.reply_count = 205;
+      if (thread.annotation_id === second.annotation_id && phase) {thread.reply_count = 1; thread.entity_version += 1;}
+    }
+    await route.fulfill({response, json: result});
+  });
+  await page.route(`**/projects/${pid}/threads/${first.annotation_id}/comments?*`, async route => {
+    const after = Number(new URL(route.request().url()).searchParams.get('after')), end = Math.min(after + 50, 205);
+    const entries = Array.from({length: end - after}, (_, index) => ({...first,
+      annotation_id: `reply-${after + index + 1}`, parent_annotation_id: first.annotation_id,
+      body: `Reply ${after + index + 1}`, reply_count: 0}));
+    await route.fulfill({json: {thread: first, entries, next_after: end < 205 ? end : null}});
+  });
+  await page.route(`**/projects/${pid}/threads/${second.annotation_id}/comments?*`, async route => {
+    started(); await held;
+    try {await route.fulfill({json: {thread: second, entries: [{...second, annotation_id: 'other-reply',
+      parent_annotation_id: second.annotation_id, body: 'Other reply', reply_count: 0}], next_after: null}});}
+    finally {completed();}
+  });
+  try {
+    await show(page);
+    const thread = conversation(page).locator('.conv-thread').filter({hasText: 'Long cached thread.'});
+    await expect(thread.getByRole('button', {name: 'Load more replies', exact: true})).toBeVisible();
+    phase = 1; await requested;
+    await thread.getByRole('button', {name: 'Load more replies', exact: true}).click();
+    await expect(thread).toContainText('Reply 205');
+    release(); await done; await page.waitForTimeout(300);
+    await expect(thread).toContainText('Reply 205');
+    await expect(thread.getByRole('button', {name: 'Load more replies', exact: true})).toHaveCount(0);
+  } finally {release();}
+});
