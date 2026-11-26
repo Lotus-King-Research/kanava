@@ -36,6 +36,7 @@ test('a review round is told as one thread: the finding, the revision and the ne
   await page.reload(); await show(page);
   await expect(conversation(page).locator('.conv-overview')).toContainText('the reviewer reviewed it in two rounds');
   await expect(conversation(page).locator('.conv-overview')).toContainText('The latest review passed.');
+  await expect(conversation(page).locator('.conv-overview')).not.toContainText('It has not been reviewed yet.');
   const round = conversation(page).locator('.conv-thread[data-state=done]').filter({hasText: 'Round one'});
   await expect(round.locator('.conv-state')).toHaveText('You changed it');
   await round.locator('.conv-thread-line').click();
@@ -46,6 +47,134 @@ test('a review round is told as one thread: the finding, the revision and the ne
   await expect(messages.nth(2)).toContainText('passed it'); await expect(messages.nth(2)).toContainText('round two');
   await expect(foot(page).locator('.inspector-standing')).toHaveText('Ready for your review');
   await expect(foot(page).locator('.inspector-sentence')).toHaveText('Nothing is open.');
+});
+
+test('a failed close keeps the reason dialog and its text', async ({page}) => {
+  const {pid, eid} = await open(page); await note(page, pid, eid, 'A thread to close.'); await show(page);
+  const thread = conversation(page).locator('.conv-thread').filter({hasText: 'A thread to close.'});
+  await thread.getByRole('button', {name: 'More', exact: true}).click();
+  await thread.getByRole('button', {name: 'Close without completing…', exact: true}).click();
+  const modal = page.getByRole('dialog', {name: 'Close without completion'}), reason = modal.getByLabel('Reason for closing');
+  await reason.fill('Keep this explanation');
+  await page.route(`**/projects/${pid}/threads/*`, route => route.request().method() === 'PATCH'
+    ? route.fulfill({status: 503, json: {detail: 'unavailable'}}) : route.continue());
+  await modal.getByRole('button', {name: 'Close annotation', exact: true}).click();
+  await expect(modal).toBeVisible(); await expect(reason).toHaveValue('Keep this explanation');
+  await page.unroute(`**/projects/${pid}/threads/*`);
+  await modal.getByRole('button', {name: 'Close annotation', exact: true}).click();
+  await expect(modal).toBeHidden(); await expect(thread).toHaveAttribute('data-status', 'closed');
+});
+
+test('leaving Review does not retain its old empty summary after a new note', async ({page}) => {
+  const {pid, eid} = await open(page);
+  expect((await page.request.post(`/__test/review/${eid}/1?outcome=pass`, {headers})).ok()).toBeTruthy();
+  await show(page);
+  await expect(foot(page).locator('.inspector-sentence')).toHaveText('Nothing is open.');
+  await page.getByRole('tab', {name: /^Words/}).click();
+  await note(page, pid, eid, 'A new finding while Words is open.');
+  await page.evaluate(() => document.dispatchEvent(new Event('kanava:notes-changed')));
+  await expect(foot(page).locator('.inspector-sentence')).not.toHaveText('Nothing is open.', {timeout: 10000});
+});
+
+test('changed check messages replace cached text without a new revision', async ({page}) => {
+  const {eid} = await open(page); let message = 'Original check message';
+  await page.route(`**/editions/${eid}/segments/1`, async route => {
+    const response = await route.fetch(), state = await response.json();
+    state.validation_findings = [{code: 'fixture', message}];
+    await route.fulfill({response, json: state});
+  });
+  await show(page); await expect(conversation(page)).toContainText(message);
+  message = 'Updated check message';
+  await expect(conversation(page)).toContainText(message, {timeout: 10000});
+  await expect(conversation(page)).not.toContainText('Original check message');
+});
+
+test('a refresh deferred by focused controls renders when focus leaves', async ({page}) => {
+  const {eid} = await open(page);
+  expect((await page.request.post(`/__test/review/${eid}/1`, {headers})).ok()).toBeTruthy();
+  let message = 'Review the proposed wording in this retained fixture.';
+  await page.route(`**/editions/${eid}/segments/1`, async route => {
+    const response = await route.fetch(), state = await response.json();
+    if (state.reviews.length) state.reviews[0].findings[0].note = message;
+    await route.fulfill({response, json: state});
+  });
+  await show(page); const thread = conversation(page).locator('.conv-thread').filter({hasText: message});
+  await thread.getByRole('button', {name: 'Use this wording', exact: true}).focus();
+  message = 'Updated review finding';
+  await page.waitForTimeout(2500);
+  await page.getByRole('tab', {name: /^Review/}).focus();
+  await expect(conversation(page)).toContainText(message, {timeout: 5000});
+});
+
+test('a failed history read retries without another state change', async ({page}) => {
+  const {eid} = await open(page); await show(page); let attempts = 0;
+  await page.route(`**/editions/${eid}/segments/1/history`, async route => {
+    if (++attempts === 1) await route.fulfill({status: 503, json: {detail: 'unavailable'}});
+    else await route.continue();
+  });
+  expect((await page.request.post(`/__test/review/${eid}/1?outcome=pass`, {headers})).ok()).toBeTruthy();
+  await expect(conversation(page).locator('.conv-overview')).toContainText('The latest review passed.', {timeout: 10000});
+  expect(attempts).toBeGreaterThanOrEqual(2);
+});
+
+test('a long conversation can load replies beyond the first 200', async ({page}) => {
+  const {pid, eid} = await open(page), root = await note(page, pid, eid, 'Long thread.');
+  await page.route(`**/projects/${pid}/threads?*`, async route => {
+    const response = await route.fetch(), result = await response.json();
+    const thread = result.entries.find((item: any) => item.annotation_id === root.annotation_id);
+    if (thread) thread.reply_count = 205;
+    await route.fulfill({response, json: result});
+  });
+  await page.route(`**/projects/${pid}/threads/${root.annotation_id}/comments?*`, async route => {
+    const after = Number(new URL(route.request().url()).searchParams.get('after'));
+    if (after === 200) await new Promise(resolve => setTimeout(resolve, 2500));
+    const end = Math.min(after + 50, 205);
+    const entries = Array.from({length: end - after}, (_, index) => ({...root,
+      annotation_id: `reply-${after + index + 1}`, parent_annotation_id: root.annotation_id,
+      body: `Reply ${after + index + 1}`, reply_count: 0}));
+    await route.fulfill({json: {thread: root, entries, next_after: end < 205 ? end : null}});
+  });
+  await show(page);
+  const thread = conversation(page).locator('.conv-thread').filter({hasText: 'Long thread.'});
+  await expect(thread.getByRole('button', {name: 'Load more replies', exact: true})).toHaveCount(1);
+  await thread.getByRole('button', {name: 'Load more replies', exact: true}).click();
+  await expect(thread).toContainText('Reply 205');
+  await expect(thread.getByRole('button', {name: 'Load more replies', exact: true})).toHaveCount(0);
+});
+
+test('a slower comments refresh cannot replace newer replies', async ({page}) => {
+  const {pid, eid} = await open(page), root = await note(page, pid, eid, 'Racing thread.');
+  let phase = 0, release!: () => void, started!: () => void, completed!: () => void;
+  const held = new Promise<void>(resolve => {release = resolve;});
+  const requested = new Promise<void>(resolve => {started = resolve;});
+  const done = new Promise<void>(resolve => {completed = resolve;});
+  await page.route(`**/projects/${pid}/threads?*`, async route => {
+    const response = await route.fetch(), result = await response.json();
+    const thread = result.entries.find((item: any) => item.annotation_id === root.annotation_id);
+    if (thread && phase) {thread.reply_count = phase; thread.entity_version += phase;}
+    await route.fulfill({response, json: result});
+  });
+  await page.route(`**/projects/${pid}/threads/${root.annotation_id}/comments?*`, async route => {
+    const generation = phase;
+    if (generation === 1) {started(); await held;}
+    const reply = {...root, annotation_id: `reply-${generation}`, parent_annotation_id: root.annotation_id,
+      body: generation === 1 ? 'Older reply' : 'Newer reply', reply_count: 0, entity_version: generation};
+    try {await route.fulfill({json: {thread: root, entries: [reply], next_after: null}});}
+    finally {if (generation === 1) completed();}
+  });
+  try {
+    await show(page);
+    const thread = conversation(page).locator('.conv-thread').filter({hasText: 'Racing thread.'});
+    await expect(thread.getByRole('textbox', {name: 'Reply in this thread', exact: true})).toBeVisible();
+    phase = 1; await requested; phase = 2;
+    await thread.getByRole('textbox', {name: 'Reply in this thread', exact: true}).fill('Actual response');
+    await thread.getByRole('button', {name: 'Reply', exact: true}).click();
+    await expect(thread).toContainText('Newer reply');
+    release(); await done;
+    expect((await page.request.post(`/__test/review/${eid}/1?outcome=pass`, {headers})).ok()).toBeTruthy();
+    await expect(conversation(page).locator('.conv-overview')).toContainText('The latest review passed.', {timeout: 10000});
+    await expect(thread).toContainText('Newer reply'); await expect(thread).not.toContainText('Older reply');
+  } finally {release();}
 });
 
 test('the editor’s final pass arrives as a question and a wording, each its own thread', async ({page}) => {
@@ -91,6 +220,11 @@ test('what arrived since you last looked is marked, and your own words never are
   const {pid, eid} = await open(page);
   const asked = await note(page, pid, eid, 'Please tighten this line.', 'translator');
   await show(page); await expect(conversation(page).locator('.conv-new')).toHaveCount(0);
+  await row(page).hover(); await row(page).getByRole('button', {name: 'Annotations', exact: true}).click(); await expect(page.locator('.inspector')).toBeHidden();
+  await page.waitForTimeout(30);
+  await note(page, pid, eid, 'My own new words.');
+  await show(page); await expect(conversation(page)).toContainText('My own new words.');
+  await expect(conversation(page).locator('.conv-new')).toHaveCount(0);
   await row(page).hover(); await row(page).getByRole('button', {name: 'Annotations', exact: true}).click(); await expect(page.locator('.inspector')).toBeHidden();
   // The fixture worker takes the oldest queued job first, so run it until this thread's answer arrives.
   await expect.poll(async () => {
