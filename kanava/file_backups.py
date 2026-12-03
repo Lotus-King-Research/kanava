@@ -6,9 +6,10 @@ import re
 import shutil
 import sqlite3
 import tempfile
+from contextlib import closing
 from pathlib import Path
 
-from .backups import FONTS, audit_database, expected_schema, hash_file, publish_directory
+from .backups import FONTS, audit_database, audit_snapshot, expected_schema, hash_file, publish_directory
 from .errors import fail
 from .integrity import digest, json_bytes
 from .storage import Repository
@@ -30,7 +31,7 @@ def write_changed(path: Path, data: bytes):
 
 
 def export_library(directory: Path, destination: Path):
-    """Use an online SQLite checkpoint; never combine rows from different transactions."""
+    """Audit and export the same WAL read transaction without copying the entire database."""
     directory, destination = Path(directory), Path(destination)
     files, tables = {}, {}
 
@@ -38,37 +39,34 @@ def export_library(directory: Path, destination: Path):
         write_changed(destination / name, data)
         files[name] = {'sha256': digest(data), 'size': len(data)}
 
-    with tempfile.TemporaryDirectory(prefix='kanava-files-') as tmp:
-        snapshot = Path(tmp) / 'kanava.sqlite3'
-        with sqlite3.connect(directory / 'kanava.sqlite3') as source, sqlite3.connect(snapshot) as target:
-            source.backup(target)
-        audit = audit_database(snapshot)
-        with sqlite3.connect(snapshot) as db:
-            db.row_factory = sqlite3.Row
-            for table in sorted({name for (kind, name) in expected_schema() if kind == 'table' and not name.startswith('memory_')} - {'sqlite_sequence'}):
-                info = db.execute(f'PRAGMA table_info("{table}")').fetchall()
-                if not info:
+    database = (directory / 'kanava.sqlite3').resolve().as_uri()
+    with closing(sqlite3.connect(database + '?mode=ro', uri=True)) as db:
+        db.execute('BEGIN')
+        audit = audit_snapshot(db)
+        for table in sorted({name for (kind, name) in expected_schema() if kind == 'table' and not name.startswith('memory_')} - {'sqlite_sequence'}):
+            info = db.execute(f'PRAGMA table_info("{table}")').fetchall()
+            if not info:
+                continue
+            columns = [row[1] for row in info]
+            keys = [row[1] for row in sorted(info, key=lambda x: x[5]) if row[5]]
+            paths = []
+            for row in db.execute(f'SELECT rowid AS _rowid_,* FROM "{table}" ORDER BY rowid'):
+                data = dict(row)
+                if table == 'metadata' and data['key'].startswith(('memory_', 'project_search_')):
                     continue
-                columns = [row[1] for row in info]
-                keys = [row[1] for row in sorted(info, key=lambda x: x[5]) if row[5]]
-                paths = []
-                for row in db.execute(f'SELECT rowid AS _rowid_,* FROM "{table}" ORDER BY rowid'):
-                    data = dict(row)
-                    if table == 'metadata' and data['key'].startswith(('memory_', 'project_search_')):
-                        continue
-                    key = [data[k] for k in keys] or [data['_rowid_']]
-                    row_name = str(key[0]) if len(key) == 1 and re.fullmatch(r'[A-Za-z0-9_-]{1,120}', str(key[0])) else digest(json_bytes(key))
-                    name = f'rows/{table}/{row_name}.json'
-                    if table == 'artifacts':
-                        media = data['media_type'].split(';')[0]
-                        extension = {'application/json': 'json', 'application/schema+json': 'json',
-                                     'text/plain': 'txt', 'text/html': 'html', 'application/x-ndjson': 'jsonl'}.get(media, 'bin')
-                        artifact_name = f'artifacts/{data["hash"][:2]}/{data["hash"]}.{extension}'
-                        retain(artifact_name, bytes(data.pop('content')))
-                        data['content_file'] = artifact_name
-                    retain(name, json_bytes(data))
-                    paths.append(name)
-                tables[table] = {'columns': columns, 'rows': paths}
+                key = [data[k] for k in keys] or [data['_rowid_']]
+                row_name = str(key[0]) if len(key) == 1 and re.fullmatch(r'[A-Za-z0-9_-]{1,120}', str(key[0])) else digest(json_bytes(key))
+                name = f'rows/{table}/{row_name}.json'
+                if table == 'artifacts':
+                    media = data['media_type'].split(';')[0]
+                    extension = {'application/json': 'json', 'application/schema+json': 'json',
+                                 'text/plain': 'txt', 'text/html': 'html', 'application/x-ndjson': 'jsonl'}.get(media, 'bin')
+                    artifact_name = f'artifacts/{data["hash"][:2]}/{data["hash"]}.{extension}'
+                    retain(artifact_name, bytes(data.pop('content')))
+                    data['content_file'] = artifact_name
+                retain(name, json_bytes(data))
+                paths.append(name)
+            tables[table] = {'columns': columns, 'rows': paths}
         for sha, size in audit['objects'].items():
             data = (directory / 'resources' / 'objects' / sha).read_bytes()
             if digest(data) != sha or size is not None and len(data) != size:
