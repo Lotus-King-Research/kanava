@@ -65,3 +65,111 @@ def test_failed_push_is_retried_without_new_library_changes(git_library, tmp_pat
     result = backup(root, checkout)
     assert result['state'] == 'completed'
     assert result['commit'] == committed == git(remote, 'rev-parse', 'refs/heads/main')
+
+
+def test_large_legacy_checkpoints_resume_without_rewriting_history(git_library, monkeypatch, tmp_path):
+    from kanava import git_checkpoints as transport
+    from kanava.file_backups import restore_library
+
+    root, checkout, remote = git_library
+    first = backup(root, checkout)["commit"]
+    directory = next((checkout / "accounts").glob("*/library"))
+    original = json.loads((directory / "manifest.json").read_bytes())
+    commits = []
+    for n in range(4):
+        manifest = {**original, "extra": str(n) + "a" * (5 * 1024**2)}
+        (directory / "manifest.json").write_text(json.dumps(manifest))
+        git(checkout, "add", "accounts")
+        git(checkout, "commit", "-qm", f"Checkpoint {n}")
+        commits.append(git(checkout, "rev-parse", "HEAD"))
+    monkeypatch.setattr(transport, "LIMIT", 1024**2)
+    monkeypatch.setattr(transport, "BATCH", 2)
+    push = transport.push
+    calls = []
+
+    def interrupt(checkout, batch):
+        calls.append(batch)
+        if len(calls) == 2:
+            raise subprocess.TimeoutExpired("git", 180)
+        push(checkout, batch)
+
+    monkeypatch.setattr(transport, "push", interrupt)
+    with pytest.raises(subprocess.TimeoutExpired):
+        transport.publish(checkout)
+    halfway = git(remote, "rev-parse", "main")
+    assert halfway == calls[0][-1]
+    monkeypatch.setattr(transport, "push", push)
+    published = transport.publish(checkout)
+    assert transport.publish(checkout) == published == git(remote, "rev-parse", "main")
+    assert git(checkout, "rev-parse", "HEAD") == commits[-1]
+    assert git(remote, "rev-list", "--count", first + "..main") == "4"
+    assert git(remote, "rev-list", "--count", halfway + "..main") == "2"
+    clone = tmp_path / "remote-copy"
+    git(tmp_path, "clone", "-b", "main", str(remote), str(clone))
+    copied = clone / directory.relative_to(checkout)
+    for n, point in enumerate(git(clone, "rev-list", "--reverse", first + "..main").splitlines()):
+        git(clone, "checkout", "-q", point)
+        assert git(clone, "log", "-1", "--format=%B").endswith("Kanava-Source: " + commits[n])
+        assert transport.load_manifest(copied) == {**original, "extra": str(n) + "a" * (5 * 1024**2)}
+    assert restore_library(copied, tmp_path / "restored")["library_id"] == original["library_id"]
+    next((copied / transport.PARTS).iterdir()).write_bytes(b"broken")
+    with pytest.raises(KanavaError) as exc:
+        restore_library(copied, tmp_path / "broken")
+    assert exc.value.code == "BACKUP_INTEGRITY"
+    # A new small checkpoint can still follow the projected history.
+    next_commit = backup(root, checkout)["commit"]
+    assert git(remote, "rev-parse", "main^") == published
+    assert git(remote, "rev-parse", "main") == next_commit
+
+
+def test_new_split_export_is_restorable_and_does_not_need_projection(git_library, monkeypatch, tmp_path):
+    from kanava import git_checkpoints as transport
+    from kanava.file_backups import restore_library
+
+    root, checkout, remote = git_library
+    monkeypatch.setattr(transport, "LIMIT", 2048)
+    result = backup(root, checkout)
+    directory = next((checkout / "accounts").glob("*/library"))
+    assert (directory / transport.PARTS).is_dir()
+    assert result["commit"] == git(checkout, "rev-parse", "HEAD") == git(remote, "rev-parse", "main")
+    restore_library(directory, tmp_path / "recovered")
+
+
+def test_diverged_remote_is_never_replaced(git_library, tmp_path):
+    from kanava.git_checkpoints import publish
+
+    root, checkout, remote = git_library
+    backup(root, checkout)
+    other = tmp_path / "other"
+    git(tmp_path, "clone", "-b", "main", str(remote), str(other))
+    git(other, "-c", "user.name=Other", "-c", "user.email=other@example.invalid",
+        "commit", "--allow-empty", "-qm", "Independent checkpoint")
+    git(other, "push", "origin", "main")
+    with pytest.raises(subprocess.CalledProcessError):
+        publish(checkout)
+    assert git(remote, "rev-parse", "main") == git(other, "rev-parse", "HEAD")
+
+
+def test_timed_out_batch_splits_in_order_and_preserves_every_checkpoint(git_library, monkeypatch):
+    from kanava import git_checkpoints as transport
+
+    root, checkout, remote = git_library
+    backup(root, checkout)
+    pending = []
+    for n in range(3):
+        git(checkout, "commit", "--allow-empty", "-qm", f"Checkpoint {n}")
+        pending.append(git(checkout, "rev-parse", "HEAD"))
+    original = subprocess.run
+    sent = []
+
+    def timeout_once(command, **kwargs):
+        if "push" in command:
+            sent.append(command[-1].split(":")[0])
+            if len(sent) == 1:
+                raise subprocess.TimeoutExpired(command, 180)
+        return original(command, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", timeout_once)
+    assert transport.publish(checkout) == pending[-1]
+    assert sent == [pending[-1], pending[0], pending[-1]]
+    assert git(remote, "rev-parse", "main") == pending[-1]

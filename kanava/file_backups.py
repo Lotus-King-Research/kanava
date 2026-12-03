@@ -11,6 +11,7 @@ from pathlib import Path
 
 from .backups import FONTS, audit_database, audit_snapshot, expected_schema, hash_file, publish_directory
 from .errors import fail
+from .git_checkpoints import load_manifest, manifest_files
 from .integrity import digest, json_bytes
 from .storage import Repository
 
@@ -90,9 +91,11 @@ def export_library(directory: Path, destination: Path):
         # Manifest is published last. Git commits only after every account has been exported successfully.
         manifest = {'format': FORMAT, 'schema_version': 1, 'library_id': audit['library_id'],
                     'counts': audit['counts'], 'tables': tables, 'files': files}
-        write_changed(destination / 'manifest.json', json_bytes(manifest))
+        retained = set(files)
+        for name, data in manifest_files(json_bytes(manifest)):
+            write_changed(destination / name, data)
+            retained.add(name)
         # Prune superseded projections, preserving immutable revisions still in the snapshot.
-        retained = set(files) | {'manifest.json'}
         for path in destination.rglob('*'):
             if path.is_file() and path.relative_to(destination).as_posix() not in retained:
                 path.unlink()
@@ -103,7 +106,7 @@ def restore_library(source: Path, destination: Path):
     source, destination = Path(source).resolve(), Path(destination).resolve()
     if destination.exists():
         fail('RESTORE_DESTINATION', 'Restore requires a new, empty destination.', 409)
-    manifest = json.loads((source / 'manifest.json').read_bytes())
+    manifest = load_manifest(source)
     if manifest.get('format') != FORMAT or manifest.get('schema_version') != 1:
         fail('BACKUP_SCHEMA', 'Unsupported individual-file backup format.')
     schemas = expected_schema()

@@ -14,6 +14,7 @@ from .backups import hash_file
 from .concordance_repository import add_github_options, sync_index
 from .errors import KanavaError, fail
 from .file_backups import export_library, restore_library, write_changed
+from .git_checkpoints import publish
 from .integrity import json_bytes
 
 
@@ -67,10 +68,10 @@ def _backup(root: Path, checkout: Path):
         if changed:
             subprocess.run(['git', '-C', str(checkout), 'commit', '-q', '-m', 'Checkpoint Kanava account work'], check=True)
         # Push even with no new changes: failed earlier pushes must be retried.
-        subprocess.run(['git', '-C', str(checkout), 'push', '-q', 'origin', 'HEAD:main'], check=True, timeout=180)
+        published = publish(checkout)
         import time
         result = {'state': 'completed', 'completed_at': time.time(), 'accounts': summaries,
-                  'commit': subprocess.check_output(['git', '-C', str(checkout), 'rev-parse', 'HEAD'], text=True).strip()}
+                  'commit': published}
         write_changed(root / 'git-backup-status.json', json_bytes(result))
         return result
     except Exception as exc:
