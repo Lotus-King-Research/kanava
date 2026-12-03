@@ -1,4 +1,5 @@
 import {api, button, clientId, dialog, dialogActions, el, field, input, notify, operation, report, select} from './client';
+import {hostedAccount} from './account';
 import {autosave, type Autosave} from './autosave';
 import {mountConcordanceSources} from './concordance_sources';
 import {mountDictionaryAccess} from './dictionary_access';
@@ -14,7 +15,7 @@ type PolicyContext = {effective: {collections: {name: string; revision: number}[
 type LineagePage = {entries: {parent_segment_ids: number[]; child_segment_ids: number[]; relation: string}[]; total: number; next_after: number | null};
 
 /** Project settings' sections, in order. Commands open the place at one of them. */
-export const projectSections = [['project', 'Project'], ['processing', 'Processing'], ['sources', 'Sources'], ['editions', 'Editions'], ['archive', 'Archive']] as const;
+export const projectSections = [['project', 'Project'], ['access', 'Access'], ['processing', 'Processing'], ['sources', 'Sources'], ['editions', 'Editions'], ['archive', 'Archive']] as const;
 export type ProjectSection = typeof projectSections[number][0];
 
 interface Host {
@@ -50,7 +51,8 @@ export class ProjectSettings {
     root.classList.add('project-settings'); root.replaceChildren(); root.dataset.project = project.project_id;
     if (project.archived) {
       const notice = el('section', 'settings-notice');
-      notice.append(el('p', '', 'Archived. Hidden from the Library until restored.'), button('Restore project', () => this.archive(false), 'primary'));
+      notice.append(el('p', '', 'Archived. Hidden from the Library until restored.'));
+      if (!detail.shared_by) notice.append(button('Restore project', () => this.archive(false), 'primary'));
       root.append(notice);
     }
     const title = input(project.title), author = input(project.author), description = input(project.description);
@@ -68,6 +70,7 @@ export class ProjectSettings {
 
     const about = this.section('project', 'Changes save as you type.');
     about.append(field('Title', title), field('Author', author), field('Description', description));
+    if (hostedAccount) this.mountAccess();
 
     const run = this.section('processing', project.archived ? 'Restore the project to switch its pipeline stages.' : 'Mode, batch size and Auto-fix rounds apply to new runs. Pipeline switches take effect at once.');
     run.append(processing.container, pipeline.section);
@@ -75,7 +78,59 @@ export class ProjectSettings {
 
     await this.sources(this.section('sources', project.archived ? 'Restore the project to edit its sources.' : 'The Tibetan each edition translates. Source edits save as a draft.'));
     await this.editions(this.section('editions', 'Each edition is one translation of a source, with its own glossary and guidelines.'));
-    if (!project.archived) this.section('archive', 'Archived projects are hidden from the Library and can be restored from its table.').append(button('Archive project…', () => this.archive(true), 'quiet'));
+    if (!project.archived && !detail.shared_by) this.section('archive', 'Archived projects are hidden from the Library and can be restored from its table.').append(button('Archive project…', () => this.archive(true), 'quiet'));
+  }
+  private mountAccess() {
+    const sharedBy = this.detail.shared_by;
+    const section = this.section('access', sharedBy ? `${sharedBy} owns this project. You have editor access.` : 'Add an existing Kanava account by username.');
+    if (sharedBy) return;
+    const path = `/projects/${this.detail.project.project_id}/access`;
+    const people = el('div'), status = el('p', 'muted'), form = el('form', 'settings-actions');
+    status.setAttribute('role', 'status');
+    const username = input();
+    username.required = true;
+    username.maxLength = 100;
+    username.autocomplete = 'off';
+    const add = el('button', 'primary', 'Add editor');
+    add.type = 'submit';
+    let loading = 0;
+    const load = async () => {
+      const request = ++loading;
+      const {owner, editors} = await api<{owner: string; editors: {id: string; username: string; enabled: number}[]}>(path);
+      if (request !== loading || !section.isConnected) return;
+      people.replaceChildren(el('p', '', `${owner} · Owner`));
+      for (const editor of editors) {
+        const row = el('div', 'settings-item settings-actions');
+        const remove = button('Remove', async () => {
+          remove.disabled = true;
+          try {
+            await api(`${path}/${encodeURIComponent(editor.id)}`, 'DELETE');
+            await load();
+            status.textContent = `Removed access for ${editor.username}.`;
+          } finally {remove.disabled = false;}
+        }, 'quiet');
+        remove.setAttribute('aria-label', `Remove access for ${editor.username}`);
+        row.append(el('span', '', `${editor.username} · Editor${editor.enabled ? '' : ' · Disabled'}`), remove);
+        people.append(row);
+      }
+    };
+    form.append(field('Username', username), add);
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      if (add.disabled || !username.value.trim()) return;
+      add.disabled = true;
+      void (async () => {
+        try {
+          const name = username.value.trim();
+          await api(path, 'PUT', {username: name});
+          username.value = '';
+          await load();
+          status.textContent = `Granted editor access to ${name}.`;
+        } finally {add.disabled = false;}
+      })().catch(report);
+    });
+    section.append(people, form, status);
+    void load().catch(report);
   }
   /** Brings one section into view and moves focus to its heading. */
   show(section: ProjectSection) {
@@ -194,7 +249,7 @@ export class ProjectSettings {
       const actions = el('div', 'settings-actions');
       if (!project.archived && !edition.archived) actions.append(
         button('Edit glossary', () => this.host.policies(project.project_id, edition.translation_edition_id, 'glossary'), 'quiet'),
-        button('Edit guidelines', () => this.host.policies(project.project_id, edition.translation_edition_id, 'guidelines'), 'quiet'));
+        button(this.detail.shared_by ? 'View guidelines' : 'Edit guidelines', () => this.host.policies(project.project_id, edition.translation_edition_id, 'guidelines'), 'quiet'));
       actions.append(button(edition.archived ? 'Restore edition' : 'Archive edition', async () => {
         const confirm = dialog(edition.archived ? 'Restore this edition?' : 'Archive this edition?');
         confirm.append(el('p', '', edition.name), dialogActions(button(edition.archived ? 'Restore edition' : 'Archive edition', async () => {

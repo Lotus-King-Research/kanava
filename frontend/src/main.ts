@@ -351,6 +351,7 @@ class Workbench {
       {id: 'notes', title: 'Notes', group: 'Project', aliases: ['Project notes', 'All notes', 'Threads'], when: open, run: () => this.projectNotes()},
       {id: 'workspace', title: 'Workspace', group: 'Library', aliases: ['Inspector width', 'Layout'], run: () => this.openSettings('workspace')},
       {id: 'manage', title: 'Project settings', group: 'Project', aliases: ['Projects and editions', 'Manage', 'Archive', 'Rename', 'Editions', 'Pipeline', 'Processing mode', 'Auto-fix rounds'], when: open, run: () => this.openFullscreen('project')},
+      {id: 'manage.access', title: 'Project access', group: 'Project', aliases: ['Share project', 'Add editor'], when: () => !!hostedAccount && open(), run: () => this.projectSettingsAt('access')},
       {id: 'projects', title: 'Library table', group: 'Library', aliases: ['Projects', 'Project overview', 'Project status', 'Review backlog'], run: () => this.openLibrary('table')},
       {id: 'edition.add', title: 'Add edition', group: 'Project', aliases: ['New translation edition'], when: () => open() && !this.sourceEditor && !this.project!.project.archived, run: () => this.projectSettingsAt('editions', settings => settings.addEdition())},
       {id: 'language.add', title: 'Add language', group: 'Project', aliases: ['Add target language', 'New target language'], when: () => open() && !this.sourceEditor && !this.project!.project.archived, run: () => this.projectSettingsAt('editions', settings => settings.addLanguage())},
@@ -2320,10 +2321,22 @@ class Workbench {
         table:(id,entry)=>this.openGlossaryTable(id,entry),
         legacy:node=>this.mountPolicy(node,'glossary'),
         dictionaries:()=>this.openSettings('dictionaries').then(()=>{}),
+        shared:!!this.project.shared_by,
       });
       await this.glossaryPane.mount();return;
     }
-    await this.mountPolicy(root,name);
+    if (this.project.shared_by) {
+      const {effective} = await api<{effective: {collections: {policy_id: string; name: string}[]; guidelines: {collection_id: string; sections: Record<string, string>}[]}}>(`/editions/${this.edition.translation_edition_id}/policy-context?summary=true`);
+      for (const guide of effective.guidelines) {
+        const section = el('section', 'settings-section');
+        section.append(el('h3', 'settings-heading', effective.collections.find(item => item.policy_id === guide.collection_id)?.name ?? 'Guidelines'));
+        for (const [label, text] of Object.entries(guide.sections)) {
+          section.append(el('h4', '', label[0].toUpperCase() + label.slice(1)), el('p', 'thread-prose', text));
+        }
+        root.append(section);
+      }
+      if (!effective.guidelines.length) root.append(el('p', 'muted', 'No guidelines apply to this edition.'));
+    } else await this.mountPolicy(root,name);
   }
   private async mountPolicy(root:HTMLElement, mode:string) {
     const pane = new PolicyPane(root, mode, this.project!.project.project_id, this.edition!, this.appearance.libraryId, async mode => {await this.openPanel(mode);if(mode==='glossary')await this.glossaryPane?.showLegacy();}, async impact => {

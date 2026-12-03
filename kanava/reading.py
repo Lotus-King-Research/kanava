@@ -46,7 +46,7 @@ class Reading:
     def position(self, edition_id, view='reader'):
         with self.r.connection() as db:
             self.w.edition(db, edition_id)
-            data, version = self.r.setting(db, edition_id, view + '_position', None)
+            data, version = self.r.setting(db, edition_id, self.r.personal_key(view + '_position'), None)
             return {'position': data, 'version': version}
 
     def save_position(self, edition_id, request: ReadingPositionSave, view='reader'):
@@ -56,5 +56,5 @@ class Reading:
                 fail('TARGET_MISMATCH', 'The reading position belongs to a different source version.')
             self.w.segment(db, edition.text_version_id, request.position.segment_id)
             value = request.position.model_dump()
-            version = self.r.save_setting(db, edition_id, view + '_position', value, request.expected_version)
+            version = self.r.save_setting(db, edition_id, self.r.personal_key(view + '_position'), value, request.expected_version)
             return {'position': value, 'version': version}

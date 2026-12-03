@@ -14,6 +14,7 @@ from .errors import KanavaError, fail
 from .storage import identity
 
 _PASSWORD_SLOTS = threading.BoundedSemaphore(2)
+_ACCOUNT_INVENTORY = 'SELECT id,username,enabled,created_at,library FROM accounts ORDER BY id'
 
 
 def password_hash(password: str, salt: bytes | None = None) -> str:
@@ -54,6 +55,11 @@ class Accounts:
                     library TEXT NOT NULL, label TEXT NOT NULL, hash TEXT UNIQUE NOT NULL,
                     created_at REAL NOT NULL, last_used_at REAL, revoked_at REAL);
                 CREATE INDEX IF NOT EXISTS agent_grants_account ON agent_grants(account_id,created_at);
+                CREATE TABLE IF NOT EXISTS project_editors(
+                    owner_id TEXT NOT NULL REFERENCES accounts(id), owner_library TEXT NOT NULL, project_id TEXT NOT NULL,
+                    member_id TEXT NOT NULL REFERENCES accounts(id), member_library TEXT NOT NULL,
+                    PRIMARY KEY(owner_id,owner_library,project_id,member_id),
+                    UNIQUE(member_id,member_library,project_id), CHECK(owner_id<>member_id));
                 CREATE TABLE IF NOT EXISTS login_attempts(ip TEXT NOT NULL, attempted_at REAL NOT NULL);
                 CREATE INDEX IF NOT EXISTS login_attempt_ip ON login_attempts(ip,attempted_at);
             ''')
@@ -74,7 +80,7 @@ class Accounts:
 
     def list(self):
         with self.connection() as db:
-            return [dict(row) for row in db.execute('SELECT id,username,enabled,created_at,library FROM accounts ORDER BY id')]
+            return [dict(row) for row in db.execute(_ACCOUNT_INVENTORY)]
 
     def create(self, username: str, password: str, *, account_id=None):
         username = username.strip().lower()
@@ -229,3 +235,53 @@ class Accounts:
     def select_library(self, account_id, name):
         with self.connection() as db:
             db.execute('UPDATE accounts SET library=? WHERE id=?', (name, account_id))
+
+    def project_editors(self, owner_id, library, project_id):
+        with self.connection() as db:
+            return [dict(row) for row in db.execute('''
+                SELECT a.id,a.username,a.enabled FROM project_editors e JOIN accounts a ON a.id=e.member_id
+                WHERE e.owner_id=? AND e.owner_library=? AND e.project_id=? ORDER BY a.username
+            ''', (owner_id, library, project_id))]
+
+    def add_project_editor(self, owner_id, library, project_id, username):
+        with self.connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            member = db.execute('SELECT id,library FROM accounts WHERE username=? AND enabled=1',
+                                (username.strip().lower(),)).fetchone()
+            if not member or member['id'] == owner_id:
+                fail('PROJECT_EDITOR_INVALID', 'Enter the username of another active Kanava account.', 404)
+            try:
+                db.execute('''INSERT INTO project_editors VALUES(?,?,?,?,?)
+                    ON CONFLICT(owner_id,owner_library,project_id,member_id) DO NOTHING''',
+                           (owner_id, library, project_id, member['id'], member['library']))
+            except sqlite3.IntegrityError:
+                fail('PROJECT_EDITOR_CONFLICT', 'This account already has access to a project with this identity.', 409)
+            db.commit()
+
+    def remove_project_editor(self, owner_id, library, project_id, member_id):
+        with self.connection() as db:
+            db.execute('DELETE FROM project_editors WHERE owner_id=? AND owner_library=? AND project_id=? AND member_id=?',
+                       (owner_id, library, project_id, member_id))
+
+    def shared_projects(self, member_id, library):
+        with self.connection() as db:
+            return [dict(row) for row in db.execute('''
+                SELECT e.owner_id,e.owner_library,e.project_id,a.username AS owner
+                FROM project_editors e JOIN accounts a ON a.id=e.owner_id
+                WHERE e.member_id=? AND e.member_library=? AND a.enabled=1
+                ORDER BY e.owner_id,e.owner_library,e.project_id
+            ''', (member_id, library))]
+
+    def backup_identities(self):
+        with self.connection() as db:
+            db.execute('BEGIN')
+            accounts = [dict(row) for row in db.execute(_ACCOUNT_INVENTORY)]
+            editors = [dict(row) for row in db.execute('SELECT * FROM project_editors ORDER BY owner_id,owner_library,project_id,member_id')]
+            return accounts, editors
+
+    def restore_project_access(self, entries):
+        with self.connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            db.executemany('INSERT INTO project_editors VALUES(:owner_id,:owner_library,:project_id,:member_id,:member_library)',
+                           entries)
+            db.commit()

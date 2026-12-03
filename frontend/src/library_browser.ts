@@ -56,6 +56,7 @@ export class LibraryBrowser {
         const names=el('span','library-names'),title=el('span','project-title',project.title);if(tibetan(project.title))title.lang='bo';
         names.append(title);if(project.author){const author=el('small','library-author muted',project.author);if(tibetan(project.author))author.lang='bo';names.append(author);}
         if(project.description)names.append(el('small','library-description muted',project.description));
+        if(project.shared_by)names.append(el('small','library-author muted',`Shared by ${project.shared_by}`));
         const state=el('span','library-state');state.id=`library-state-${project.project_id}`;choice.setAttribute('aria-describedby',state.id);
         choice.append(names,state);this.list.append(choice);entries.set(project.project_id,choice);
       }

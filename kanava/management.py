@@ -6,7 +6,7 @@ from contextlib import nullcontext
 from .contracts import AutoFixSettings, DraftSave, Mark, Project, SourceEdition
 from .errors import fail
 from .integrity import digest, json_bytes
-from .storage import identity, now
+from .storage import SHARED_PROJECT, identity, now
 
 
 class Management:
@@ -40,6 +40,8 @@ class Management:
                 fail('SCHEMA_INVALID', 'The project needs a title.')
             if version != request.expected_version:
                 fail('REVISION_CONFLICT', 'The project changed in another window.', 409)
+            if SHARED_PROJECT.get() and request.archived != project.archived:
+                fail('PROJECT_OWNER_REQUIRED', 'Only the owner can archive or restore the project.', 403)
             for name in ('title', 'author', 'description', 'archived'):
                 setattr(project, name, getattr(request, name))
             if request.processing is not None:
@@ -172,7 +174,8 @@ class Management:
         from .completion_contracts import WorkspacePreferences
         with self.r.transaction() as db:
             self.r.entity(db, project_id, Project, 'project')
-            data, version = self.r.setting(db, project_id, 'workspace', {})
+            key = self.r.personal_key('workspace')
+            data, version = self.r.setting(db, project_id, key, {})
             if request is not None:
                 prefs = request.preferences
                 if prefs.editionId and self.w.edition(db, prefs.editionId).project_id != project_id:
@@ -201,7 +204,7 @@ class Management:
                     if draft['project_id'] != project_id:
                         fail('TARGET_MISMATCH', 'The workspace draft belongs to another project.')
                 data = prefs.model_dump()
-                version = self.r.save_setting(db, project_id, 'workspace', data, request.expected_version)
+                version = self.r.save_setting(db, project_id, key, data, request.expected_version)
             return {'preferences': WorkspacePreferences.model_validate(data).model_dump(), 'version': version}
 
     def source_comparison(self, project_id, version_id, after=0, limit=40):

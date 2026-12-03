@@ -322,9 +322,9 @@ class SourceEditing:
                     fail('TARGET_MISMATCH', 'The position belongs to another source draft.')
                 self._visible_segments(db, draft, [request.position.segment_id])
                 value = request.position.model_dump()
-                version = self.r.save_setting(db, draft_id, 'source_position', value, request.expected_version)
+                version = self.r.save_setting(db, draft_id, self.r.personal_key('source_position'), value, request.expected_version)
             else:
-                value, version = self.r.setting(db, draft_id, 'source_position', None)
+                value, version = self.r.setting(db, draft_id, self.r.personal_key('source_position'), None)
             return {'position': value, 'version': version}
 
     def rename(self, source_id, request: SourceEditionRename):

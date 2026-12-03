@@ -7,6 +7,7 @@ from .contracts import DictionaryResource, Identity, Model, Offset
 from .errors import KanavaError, fail
 from .glossary_tables import FIELDS, _state, cells
 from .integrity import strict_text
+from .storage import SHARED_PROJECT
 from .vendor.padma.utils.check_if_wylie import check_if_wylie
 
 
@@ -16,7 +17,12 @@ class GlossarySelection(Model):
 
 
 def _editable(policy, project_id, edition_id):
-    return policy['scope'] == 'global' or policy['scope_id'] in (project_id, edition_id)
+    return policy['scope_id'] in (project_id, edition_id) or policy['scope'] == 'global' and not SHARED_PROJECT.get()
+
+
+def _visible(policy, project_id, edition_id, applied):
+    return (not SHARED_PROJECT.get() or policy['scope_id'] in (project_id, edition_id)
+            or policy['policy_id'] in applied)
 
 
 def overview(services, project_id, edition_id):
@@ -38,6 +44,8 @@ def overview(services, project_id, edition_id):
             selected = candidates[0]['policy_id']
         collections = []
         for policy in policies:
+            if not _visible(policy, project_id, edition_id, applied):
+                continue
             table, _ = r.setting(db, policy['policy_id'], 'glossary_table', {})
             collections.append({'id': policy['policy_id'], 'name': policy['name'], 'kind': 'glossary',
                 'scope': policy['scope'], 'scope_id': policy['scope_id'], 'active': policy['active'],
@@ -46,7 +54,12 @@ def overview(services, project_id, edition_id):
                 'incomplete': len(table.get('incomplete_rows', [])), 'in_use': policy['policy_id'] in applied and (not version or policy['policy_id'] == selected or policy['scope'] == 'edition')})
         catalog = services.dictionaries.catalog(db)
         if catalog:
+            from .dictionary_access import allowed
+
+            visible_sources = allowed(r, db, project_id) if SHARED_PROJECT.get() else None
             for source in catalog.entries:
+                if visible_sources is not None and source.label not in visible_sources:
+                    continue
                 binding, _ = services.dictionaries.binding(db, catalog.catalog_id, source.label)
                 resource = r.load(db, binding['resource_id'], DictionaryResource, 'dictionary_resource') if binding else None
                 collections.append({'id': 'padma:' + source.label, 'name': source.title, 'kind': 'padma',
@@ -66,7 +79,9 @@ def choose(services, project_id, request, operation_id):
         r.entity(db, project_id, kind='project')
         if request.collection_id is not None:
             policy, _ = r.entity(db, request.collection_id, kind='policy')
-            if not policy['active'] or policy['scope'] not in ('global', 'project') or policy['scope'] == 'project' and policy['scope_id'] != project_id:
+            if (not policy['active'] or policy['scope'] not in ('global', 'project')
+                    or policy['scope'] == 'project' and policy['scope_id'] != project_id
+                    or SHARED_PROJECT.get() and policy['scope'] == 'global'):
                 fail('GLOSSARY_SCOPE', 'Choose an active shared glossary or one belonging to this project.')
         before = services.policies.review_context(db, 'project', project_id)
         data = {'schema_version': 1, 'collection_id': request.collection_id}
@@ -91,8 +106,11 @@ def search(services, project_id, edition_id, query='', collection='all', offset=
         if edition.project_id != project_id:
             fail('TARGET_MISMATCH', 'Search from a translation in this project.')
         policies = r.entities(db, 'policy')
+        applied = ({p['policy_id'] for p in services.policies.effective(db, edition)['collections']}
+                   if SHARED_PROJECT.get() else set())
         for policy in sorted(policies, key=lambda p: (p['name'].casefold(), p['policy_id'])):
-            if not policy['active'] or collection not in ('all', policy['policy_id']):
+            if (not policy['active'] or collection not in ('all', policy['policy_id'])
+                    or not _visible(policy, project_id, edition_id, applied)):
                 continue
             _, entries, _ = _state(services, db, policy['policy_id'])
             for index, entry in enumerate(entries):
@@ -107,7 +125,7 @@ def search(services, project_id, edition_id, query='', collection='all', offset=
         normalized = (check_if_wylie(query) or query).casefold() if query else ''
         from .dictionary_access import allowed, constrain
         from .storage import AUDIT_ACTOR
-        permitted = allowed(r, db, project_id) if AUDIT_ACTOR.get() == 'agent' else None
+        permitted = allowed(r, db, project_id) if AUDIT_ACTOR.get() == 'agent' or SHARED_PROJECT.get() else None
         if permitted is not None and collection.startswith('padma:'):
             constrain(r, db, project_id, [collection.removeprefix('padma:')])
         for source in catalog.entries if catalog else []:
@@ -194,6 +212,8 @@ def create_collection(services, project_id, request, operation_id):
         entries, rows = [], []
         if request.source_id:
             source, rows, _ = _state(services, db, request.source_id)
+            if SHARED_PROJECT.get() and (source['scope'], source['scope_id']) != ('project', project_id):
+                fail('GLOSSARY_SCOPE', 'Choose a glossary belonging to this project.')
             entries = deepcopy(source['entries'])
         collection_id = identity('glossary_')
         services.policies._save(db, collection_id, PolicyInput(name=name, scope='project', scope_id=project_id, entries=entries), notify=False)

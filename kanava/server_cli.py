@@ -55,14 +55,15 @@ def _backup(root: Path, checkout: Path):
     accounts = Accounts(root)
     try:
         # No pulls or unreviewed merges: this server is the only backup writer.
-        entries = accounts.list()
+        entries, project_editors = accounts.backup_identities()
         summaries = {}
         for account in entries:
             account_root = root / 'accounts' / account['id']
             libraries = sorted(path.parent for path in account_root.glob('*/kanava.sqlite3'))
             account['libraries'] = [path.name for path in libraries]
             summaries[account['id']] = {path.name: export_library(path, checkout / 'accounts' / account['id'] / path.name) for path in libraries}
-        write_changed(checkout / 'accounts.json', json_bytes({'format': 'kanava-accounts-1', 'accounts': entries}))
+        write_changed(checkout / 'accounts.json', json_bytes({'format': 'kanava-accounts-1', 'accounts': entries,
+                     **({'project_editors': project_editors} if project_editors else {})}))
         subprocess.run(['git', '-C', str(checkout), 'add', '--', 'accounts.json', 'accounts'], check=True)
         changed = subprocess.run(['git', '-C', str(checkout), 'diff', '--cached', '--quiet']).returncode
         if changed:
@@ -96,6 +97,7 @@ def restore_accounts(checkout: Path, destination: Path):
         stage = Path(tmp) / 'server'
         accounts = Accounts(stage)
         accounts.restore_identities(entries)
+        libraries = set()
         for account in entries:
             if not ACCOUNT_ID.fullmatch(account['id']):
                 fail('BACKUP_SCHEMA', 'Unsafe account identity in backup.')
@@ -104,6 +106,11 @@ def restore_accounts(checkout: Path, destination: Path):
                     fail('BACKUP_SCHEMA', 'Unsafe library identity in backup.')
                 source = checkout / 'accounts' / account['id'] / name
                 restore_library(source, stage / 'accounts' / account['id'] / name)
+                libraries.add((account['id'], name))
+        project_editors = manifest.get('project_editors', [])
+        if any((editor['owner_id'], editor['owner_library']) not in libraries for editor in project_editors):
+            fail('BACKUP_SCHEMA', 'A shared project library is missing from this account backup.')
+        accounts.restore_project_access(project_editors)
         publish_directory(stage, destination)
     return {'accounts': len(entries), 'destination': str(destination), 'login': 'operator-password-reset-required'}
 
