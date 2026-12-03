@@ -268,8 +268,11 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
         with r.connection() as db:
             p, version = r.entity(db, project_id, Project, "project")
             editions = r.entities(db, "translation_edition", project_id)
-            golden_versions = [item["result"]["text_version_id"]
-                               for item in r.entities(db, "golden_preparation", project_id) if item["result"]]
+            golden_versions = [row[0] for row in db.execute("""
+                SELECT json_extract(data, '$.result.text_version_id') FROM entities
+                WHERE kind='golden_preparation' AND json_extract(data, '$.project_id')=?
+                  AND json_extract(data, '$.result.text_version_id') IS NOT NULL
+            """, (project_id,))]
             return {"project": {**p.model_dump(), "entity_version": version},
                     "pipeline": services.projects.pipeline_settings(db, p),
                     "source_editions": r.entities(db, "source_edition", project_id),
