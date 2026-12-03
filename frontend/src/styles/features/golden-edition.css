@@ -70,7 +70,8 @@
   .golden-key-swatch .golden-highlight { display: block; block-size: var(--space-3); }
   .golden-key-swatch .golden-mark[data-gap=true] { font-size: var(--text-lg); }
   .golden-desk .golden-variant-panel { min-inline-size: 0; }
-  .golden-desk .pane-context[lang=bo] { font-size: var(--text-bo-sm); line-height: var(--leading-bo); }
+  .golden-variant-heading { line-height: calc(var(--text-bo-sm) * var(--leading-bo)); }
+  .golden-variant-heading[lang=bo] { font-family: var(--font-tibetan); font-size: var(--text-bo-sm); font-weight: 400; }
   .golden-sheet-close { display: none; }
   .golden-decision .field { min-inline-size: 0; margin: 0 0 var(--space-2); }
   .golden-decision :is(input, select) { inline-size: 100%; min-inline-size: 0; }

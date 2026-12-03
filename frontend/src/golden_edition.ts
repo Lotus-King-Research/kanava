@@ -474,8 +474,8 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
     panel.setAttribute('aria-label', 'Variant inspector');
     panel.dataset.open = String(sheetOpen);
     const header = el('header', 'pane-header inspector-header'), heading = el('div', 'pane-heading');
-    const panelTitle = el('h3', 'pane-title', 'Variant'), panelStatus = el('p', 'pane-context');
-    panelTitle.tabIndex = -1; heading.append(panelTitle, panelStatus);
+    const panelTitle = el('h3', 'pane-title golden-variant-heading');
+    panelTitle.tabIndex = -1; heading.append(panelTitle);
     const panelActions = el('div', 'pane-actions');
     const previousVariant = iconButton('up', 'Previous variant', () => stepVariant(-1, previousVariant));
     const nextVariant = iconButton('down', 'Next variant', () => stepVariant(1, nextVariant));
@@ -516,14 +516,21 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
     }
     function choose(next: Variant) {
       const focused = text.contains(document.activeElement);
+      const top = scroll.scrollTop;
       if (variant?.variant_id !== next.variant_id) {preview = null; reasonDraft = next.decision?.reason ?? ''; exhausted.clear();}
       variant = next; selected = next.variant_id;
       sheetOpen = true; panel.dataset.open = 'true'; update();
+      scroll.scrollTop = top;
       if (matchMedia(compact).matches) panelTitle.focus({preventScroll: true});
       else if (focused) text.querySelector<HTMLElement>('[aria-pressed=true]')?.focus({preventScroll: true});
     }
     function revealVariant() {
-      text.querySelector('[aria-pressed=true]')?.scrollIntoView({block: 'nearest', inline: 'nearest'});
+      const line = text.querySelector('[aria-pressed=true]')?.getClientRects()[0];
+      if (!line) return;
+      const top = scroll.getBoundingClientRect().top + scroll.clientTop;
+      const bottom = top + scroll.clientHeight;
+      if (line.top < top) scroll.scrollTop += line.top - top;
+      else if (line.bottom > bottom) scroll.scrollTop += line.bottom - bottom;
     }
     function nearest(window: TextWindow, from: number, step: -1 | 1) {
       const entries = step === 1 ? window.variants : [...window.variants].reverse();
@@ -622,8 +629,9 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
       updateComparison();
       body.replaceChildren(); body.scrollTop = 0; footer.replaceChildren(); footer.hidden = true;
       const locus = currentVariant?.discussion.text.trim();
-      panelStatus.textContent = locus || (currentVariant ? 'Insertion point' : '');
-      if (locus) panelStatus.lang = 'bo'; else panelStatus.removeAttribute('lang');
+      panelTitle.textContent = locus || (currentVariant ? 'Insertion point' : '');
+      panelTitle.hidden = !currentVariant;
+      if (locus) panelTitle.lang = 'bo'; else panelTitle.removeAttribute('lang');
       tabs.hidden = !currentVariant;
       if (!currentVariant) {
         body.append(el('p', 'pane-empty', page.variants.length ? 'Select a highlighted variant.' : 'No variants on this page.'));
