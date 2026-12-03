@@ -126,7 +126,8 @@
         "cli",
         "fixture",
         "gemini",
-        "antigravity"
+        "antigravity",
+        "claude"
       ],
       "title": "Transport",
       "type": "string"

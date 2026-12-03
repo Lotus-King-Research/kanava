@@ -53,7 +53,7 @@ def test_ledger_counts_physical_attempts_and_backfills_legacy_receipts(review_wo
 def test_external_usage_import_is_bound_versioned_and_counted_once(review_work, tmp_path, monkeypatch, capsys):
     services, project, _, run, sessions = review_work
     session = services.external_reviews.session(run, ReviewSessionOpen(operation_id='register-codex-proof',
-        reviewer_id='fixture-checker', external_session_id='codex-fixture', tool='codex',
+        reviewer_id='fixture-checker', external_session_id='codex-fixture', tool='codex', model='gpt-6.2-sol',
         execution_evidence='Synthetic Codex usage receipt for this integration test.'))['session_id']
     app = create_app(services.workspace.repo.directory, enable_workers=False)
     monkeypatch.setattr(agent_cli.httpx, 'Client', lambda **kwargs: TestClient(app, base_url=kwargs['base_url']))
