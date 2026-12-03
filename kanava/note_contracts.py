@@ -6,6 +6,12 @@ from pydantic import Field
 from .contracts import Identity, Model, Offset, Positive, ResearchEdit
 
 
+class SourceNoteAnchor(Model):
+    start: Offset
+    end: Offset
+    text: str
+
+
 class ThreadPost(Model):
     operation_id: Identity
     note_id: Identity
@@ -14,6 +20,7 @@ class ThreadPost(Model):
     parent_id: Identity | None = None
     body: Annotated[str, Field(min_length=1, max_length=100000)]
     assigned_to: Literal['reviewer', 'translator', 'unassigned'] = 'translator'
+    source_anchor: SourceNoteAnchor | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class ThreadUpdate(Model):

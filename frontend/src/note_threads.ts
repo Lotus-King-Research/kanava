@@ -13,7 +13,7 @@ export interface ThreadNote extends Note {reply_count:number;task:Task|null;acti
   translator_result?:{applied:boolean;stale:boolean;before:string;after:string;captured_before?:string;proposed_after?:string;draft_sequence:number|null;outcome:string}}
 interface Page {entries:ThreadNote[];total:number;next_before:number|null}
 export interface ThreadHost extends Omit<ComposeHost,'posted'> {allNotes:()=>Promise<void>;navigate:(note:Note)=>Promise<void>;advanced:(root:HTMLElement)=>Promise<void>;currentPassage?:()=>void|Promise<void>}
-const author=(note:Note)=>note.actor==='completed-package-import'?`Imported evidence · ${note.imported_note_id ?? ''}`:note.actor==='translator-ai'?'Translator · AI':'Reviewer';
+const author=(note:Note)=>note.actor==='completed-package-import'?`Imported evidence · ${note.imported_note_id ?? ''}`:note.actor==='translator-ai'?'Translator · AI':note.actor==='agent'?'Agent':'Reviewer';
 const stateOf=(note:Note)=>note.state==='resolved'?'completed':note.state;
 const assignment=(note:Note)=>note.assigned_to==='unassigned'?'Unassigned':note.assigned_to==='translator'?'Translator · AI':'Reviewer';
 /** A post's saved revisions, newest first, in a dialog. */
@@ -47,8 +47,10 @@ class ThreadCard {
     this.root.dataset.state=stateOf(note);this.root.dataset.assigned=note.assigned_to??'reviewer';
     const time=timestamp(note.created_at??note.updated_at,'muted');
     this.header.replaceChildren(el('span','thread-author',author(note)),time);
-    if(note.segment_id){const jump=button(`Passage ${String(note.segment_id).padStart(2,'0')}`,()=>this.host.navigate(note),'quiet thread-scope');jump.title=note.edition_name??'Open the attached pair';this.header.append(jump);}
-    else this.header.append(el('span','thread-scope muted','Project'));
+    if(!this.host.sourceAnchor){
+      if(note.segment_id){const jump=button(`Passage ${String(note.segment_id).padStart(2,'0')}`,()=>this.host.navigate(note),'quiet thread-scope');jump.title=note.edition_name??'Open the attached pair';this.header.append(jump);}
+      else this.header.append(el('span','thread-scope muted','Project'));
+    }
     for(const sid of note.additional_segments??[]){this.header.append(button(`Passage ${String(sid).padStart(2,'0')}`,()=>this.host.navigate({...note,segment_id:sid}),'quiet thread-scope'));}
     if(!this.editing&&(force||bodyKey(previous)!==bodyKey(note))){this.body.replaceChildren();if(note.anchor_text)this.body.append(el('blockquote',note.anchor_side==='source'?'tibetan':'',note.anchor_text));this.body.append(renderNoteBody(note));
       if(note.raw_apparatus)this.body.append(el('p','thread-prose tibetan',note.raw_apparatus));
@@ -68,7 +70,7 @@ class ThreadCard {
     const focused=this.actions.contains(document.activeElement)?document.activeElement?.getAttribute('aria-label'):null;
     this.commentsButton.disabled=this.busy;
     const roles=el('div','thread-action-group');roles.role='group';roles.setAttribute('aria-label','Thread assignment');
-    for(const [role,label] of [['reviewer','Reviewer'],['translator','Translator · AI']] as const){const control=iconButton(role,'Assign to '+label,()=>this.change({assigned_to:(this.note.assigned_to??'reviewer')===role?'unassigned':role}));const active=(this.note.assigned_to??'reviewer')===role;control.setAttribute('aria-pressed',String(active));control.removeAttribute('title');control.dataset.tooltip=active?'Unassign '+label:'Assign to '+label;roles.append(control);}
+    for(const [role,label] of [['reviewer','Reviewer'],['translator','Translator · AI']] as const){if(role==='translator'&&this.note.tags?.includes('golden-edition'))continue;const control=iconButton(role,'Assign to '+label,()=>this.change({assigned_to:(this.note.assigned_to??'reviewer')===role?'unassigned':role}));const active=(this.note.assigned_to??'reviewer')===role;control.setAttribute('aria-pressed',String(active));control.removeAttribute('title');control.dataset.tooltip=active?'Unassign '+label:'Assign to '+label;roles.append(control);}
     const states=el('div','thread-action-group');states.role='group';states.setAttribute('aria-label','Thread status');
     for(const [value,icon,label] of [['open','open','Reopen annotation'],['completed','check','Complete annotation'],['closed','close','Close without completion']] as const){const control=iconButton(icon,label,()=>value==='closed'?this.closeReason():this.change({state:value}));control.setAttribute('aria-pressed',String(stateOf(this.note)===value));control.disabled=stateOf(this.note)===value;states.append(control);}
     this.actions.replaceChildren(roles,states,el('span','spacer'),iconButton('editor','Edit original post',()=>this.editPost()),iconButton('history','Post revision history',()=>this.history()),this.commentsButton);
@@ -159,21 +161,22 @@ export class ThreadPane {
   constructor(readonly root:HTMLElement,private host:ThreadHost){this.composer=new ThreadComposer({...host,posted:()=>this.refresh()});}
   async mount(){
     this.root.classList.add('thread-pane');this.root.dataset.segment=String(this.host.segmentId??'project');
-    const top=el('div','thread-pane-rail'),context=el('span','thread-context',this.host.segmentId===null?'Project notes':`Passage ${String(this.host.segmentId).padStart(2,'0')}`),actions=el('div','thread-pane-actions');
+    const top=el('div','thread-pane-rail'),context=el('span','thread-context',this.host.sourceAnchor?'Source notes':this.host.segmentId===null?'Project notes':`Passage ${String(this.host.segmentId).padStart(2,'0')}`),actions=el('div','thread-pane-actions');
     actions.role='group';actions.setAttribute('aria-label','Notes navigation');
-    if(this.host.segmentId!==null)actions.append(iconButton('navigate','All project notes',this.host.allNotes));
+    if(this.host.segmentId!==null&&!this.host.sourceAnchor)actions.append(iconButton('navigate','All project notes',this.host.allNotes));
     const filter=iconButton('filter','Filter notes',async()=>{if(this.filters.open&&this.filters.node.contains(document.activeElement))filter.focus({preventScroll:true});filter.setAttribute('aria-expanded',String(!this.filters.open));await this.filters.set(!this.filters.open);if(this.filters.open)this.search.focus({preventScroll:true});});filter.setAttribute('aria-controls',this.filters.node.id);filter.setAttribute('aria-expanded','false');
     const info=iconButton('info','About annotations',()=>{info.setAttribute('aria-expanded',String(!this.help.open));return this.help.set(!this.help.open);});info.setAttribute('aria-controls',this.help.node.id);info.setAttribute('aria-expanded','false');
     actions.append(filter,info);top.append(context,actions);
     this.search.type='search';this.search.setAttribute('aria-label','Search annotations');this.status.setAttribute('aria-label','Annotation status filter');this.scope.setAttribute('aria-label','Show notes for');
     this.filters.content.append(this.search,this.status);if(this.host.segmentId===null)this.filters.content.append(this.scope);
-    this.help.content.append(el('p','','Project Notes lists annotations across passages.'),
+    if(this.host.sourceAnchor) this.help.content.append(el('p','','These Notes stay with the source reading in its original edition.'));
+    else this.help.content.append(el('p','','Project Notes lists annotations across passages.'),
       el('p','','Translator queues AI work. Reviewer assigns human review. Select the active assignment again to unassign.'),
       el('p','','Complete addressed requests. Close with a reason if incomplete. Reopen to request more translator work.'));
     this.summary.role='status';this.root.replaceChildren(top,this.help.node,this.filters.node,this.composer.root,this.summary,this.list,this.paging);
-    if(this.host.segmentId!==null){this.externalReviews=new ExternalReviewPane(this.host.editionId,this.host.segmentId,this.host.currentPassage);this.root.append(this.externalReviews.root);}
+    if(this.host.segmentId!==null&&!this.host.sourceAnchor){this.externalReviews=new ExternalReviewPane(this.host.editionId,this.host.segmentId,this.host.currentPassage);this.root.append(this.externalReviews.root);}
     const advancedToggle=button('References & advanced',async()=>{const open=!this.advanced.open;advancedToggle.setAttribute('aria-expanded',String(open));const moving=this.advanced.set(open);if(open&&!this.legacyLoaded){this.legacyLoaded=true;try{await this.host.advanced(this.advanced.content);}catch(error){this.legacyLoaded=false;throw error;}}await moving;},'quiet thread-advanced-toggle disclosure-toggle');
-    advancedToggle.setAttribute('aria-expanded','false');advancedToggle.setAttribute('aria-controls',this.advanced.node.id);this.root.append(advancedToggle,this.advanced.node);
+    advancedToggle.setAttribute('aria-expanded','false');advancedToggle.setAttribute('aria-controls',this.advanced.node.id);if(!this.host.sourceAnchor)this.root.append(advancedToggle,this.advanced.node);
     const changed=()=>{filter.setAttribute('aria-pressed',String(!!this.search.value||this.status.value!=='all'||this.scope.value!=='all'));this.ticket++;clearTimeout(this.debounce);this.list.inert=true;this.debounce=window.setTimeout(()=>void this.refresh().catch(report),180);};
     this.search.oninput=event=>{if(!(event as InputEvent).isComposing)changed();};this.search.addEventListener('compositionend',changed);this.status.onchange=this.scope.onchange=changed;
     await this.refresh();this.poll();
@@ -184,6 +187,7 @@ export class ThreadPane {
     const ticket=++this.ticket;this.loading=true;
     const params=new URLSearchParams({edition_id:this.host.editionId,scope:this.host.segmentId===null?this.scope.value:'pair',state:this.status.value,query:this.search.value});
     if(this.host.segmentId!==null)params.set('segment_id',String(this.host.segmentId));
+    if(this.host.sourceAnchor){params.set('source_start',String(this.host.sourceAnchor.start));params.set('source_end',String(this.host.sourceAnchor.end));}
     const wanted=before||reset?20:Math.max(20,this.cards.size);
     try{
       let cursor=before,page:Page;const entries:ThreadNote[]=[];

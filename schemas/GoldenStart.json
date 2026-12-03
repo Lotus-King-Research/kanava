@@ -1,0 +1,162 @@
+{
+  "$defs": {
+    "WitnessInput": {
+      "additionalProperties": false,
+      "properties": {
+        "witness_id": {
+          "maxLength": 160,
+          "minLength": 1,
+          "title": "Witness Id",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 240,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "source_url": {
+          "default": "",
+          "maxLength": 1500,
+          "title": "Source Url",
+          "type": "string"
+        },
+        "facsimile_url": {
+          "default": "",
+          "maxLength": 1500,
+          "title": "Facsimile Url",
+          "type": "string"
+        },
+        "locator": {
+          "default": "",
+          "maxLength": 400,
+          "title": "Locator",
+          "type": "string"
+        },
+        "text": {
+          "anyOf": [
+            {
+              "maxLength": 2000000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Text"
+        },
+        "begins_at": {
+          "default": "",
+          "maxLength": 400,
+          "title": "Begins At",
+          "type": "string"
+        },
+        "ends_at": {
+          "default": "",
+          "maxLength": 400,
+          "title": "Ends At",
+          "type": "string"
+        },
+        "include": {
+          "default": true,
+          "title": "Include",
+          "type": "boolean"
+        },
+        "extract": {
+          "default": false,
+          "title": "Extract",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "witness_id",
+        "name"
+      ],
+      "title": "WitnessInput",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "title": {
+      "maxLength": 400,
+      "minLength": 1,
+      "title": "Title",
+      "type": "string"
+    },
+    "author": {
+      "default": "",
+      "maxLength": 300,
+      "title": "Author",
+      "type": "string"
+    },
+    "work_id": {
+      "default": "",
+      "maxLength": 80,
+      "title": "Work Id",
+      "type": "string"
+    },
+    "witnesses": {
+      "items": {
+        "$ref": "#/$defs/WitnessInput"
+      },
+      "maxItems": 12,
+      "title": "Witnesses",
+      "type": "array"
+    },
+    "base_witness_id": {
+      "anyOf": [
+        {
+          "maxLength": 160,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Base Witness Id"
+    },
+    "strategy": {
+      "default": "exceptions",
+      "enum": [
+        "faithful",
+        "exceptions",
+        "eclectic"
+      ],
+      "title": "Strategy",
+      "type": "string"
+    },
+    "automatic": {
+      "items": {
+        "enum": [
+          "discover",
+          "verify",
+          "extract",
+          "collate",
+          "choose",
+          "review",
+          "handoff"
+        ],
+        "type": "string"
+      },
+      "maxItems": 7,
+      "title": "Automatic",
+      "type": "array"
+    },
+    "target_language": {
+      "default": "en",
+      "maxLength": 63,
+      "pattern": "^[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*$",
+      "title": "Target Language",
+      "type": "string"
+    }
+  },
+  "required": [
+    "title"
+  ],
+  "title": "GoldenStart",
+  "type": "object"
+}

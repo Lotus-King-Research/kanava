@@ -55,7 +55,7 @@ test('Words answers a Tibetan selection from the dictionaries, beside the AI com
   await page.keyboard.press('ControlOrMeta+Alt+r');
   await expect(page.getByLabel('Research mode')).toHaveValue('research');
   await expect(page.getByRole('button', {name: 'Lookup word', exact: true})).toBeVisible();
-  await expect(page.getByLabel('Research mode').locator('option')).toHaveText(['AI research', 'Translation memory', 'Source corpus']);
+  await expect(page.getByLabel('Research mode').locator('option')).toHaveText(['AI research', 'Translation memory', 'Source corpus', 'Tibetan concordance']);
   await expect(page.getByLabel('Dictionary query', {exact: true})).toHaveValue('བོད་');
   await expect(page.locator('.words-dictionary .dictionary-entry')).toContainText('Tibetan, the source language.');
 });

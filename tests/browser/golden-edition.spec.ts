@@ -1,0 +1,180 @@
+import {randomUUID} from 'node:crypto';
+import {expect, test} from '@playwright/test';
+
+test('Golden Edition pages at the canvas edges and keeps decisions and discussion on the selected variant', async ({page}) => {
+  const body = 'དང་པོ་ནི། རཏྣ་བྷ་ཝ་བཛྲ། དཱི་པཾ་ཀ་ར། དབྱིངས་ཉིད་རང་གྲོལ། '.repeat(40) +
+    'ཟབ་མོ་སྙིང་ཐིག་སྦས་པའི་གཏེར་དུ་བཞག །';
+  const title = 'ཆོས་ཀྱི་དབྱིངས།\n\n', opening = 'རིག་པའི་རང་བཞིན། གནས་ལུགས་འདི་ལས། ';
+  const addition = 'དྷརྨ་ཀཱིརྟི་';
+  const source = title + opening + body;
+  const other = title + addition.repeat(38) + opening.replace('རང་བཞིན', 'ངོ་བོ') + body;
+  const headers = () => ({'x-kanava-client': 'golden-workbench-test', 'x-operation-id': randomUUID()});
+  const start = await page.request.post('/api/golden-editions', {headers: headers(), data: {
+    title: 'Golden Edition browser fixture', automatic: [], base_witness_id: 'base',
+    witnesses: [
+      {witness_id: 'base', name: 'Base witness', text: source},
+      {witness_id: 'other', name: 'A witness with a long additional passage and a long name', text: other},
+    ],
+  }});
+  expect(start.ok()).toBe(true);
+  let preparation = await start.json();
+  const path = '/api/golden-editions/' + preparation.preparation_id;
+  for (const action of ['run', 'run', 'accept', 'run']) {
+    const control = await page.request.post(path + '/control', {
+      headers: headers(), data: {action, expected_version: preparation.entity_version},
+    });
+    expect(control.ok()).toBe(true);
+    if (action === 'run') {
+      const step = await page.request.post('/__test/golden-edition/run', {headers: headers()});
+      expect(await step.json()).toEqual({processed: true});
+    }
+    preparation = await (await page.request.get(path)).json();
+    expect(preparation.state, preparation.error?.message).not.toBe('blocked');
+  }
+  expect(preparation.stage).toBe('choose');
+  const window = await (await page.request.get(path + '/text')).json();
+  const insertSite = window.variants.find((site: {start: number; end: number}) => site.start === site.end);
+  const otherSite = window.variants.find((site: {start: number; end: number}) => site.start !== site.end);
+  expect(otherSite.discussion.segment_id).toBe(insertSite.discussion.segment_id);
+  for (const [site, body] of [[insertSite, 'Note at the insertion.'], [otherSite, 'Note at the other variant.']]) {
+    const note = await page.request.post('/api/projects/' + preparation.project_id + '/threads', {headers: headers(), data: {
+      note_id: randomUUID(), operation_id: randomUUID(), edition_id: preparation.discussion_edition_id,
+      segment_id: site.discussion.segment_id, body, assigned_to: 'reviewer',
+      source_anchor: {start: site.discussion.start, end: site.discussion.end, text: site.discussion.text},
+    }});
+    expect(note.ok()).toBe(true);
+  }
+  await page.emulateMedia({reducedMotion: 'reduce'});
+  await page.setViewportSize({width: 1440, height: 900});
+  await page.goto('/?project=' + preparation.project_id);
+  const place = page.getByRole('region', {name: 'Golden Edition', exact: true});
+  const inspector = place.getByRole('complementary', {name: 'Variant inspector'});
+  const insertion = place.locator(`.golden-mark[data-variant="${insertSite.variant_id}"]`);
+  const otherMark = place.locator(`.golden-mark[data-variant="${otherSite.variant_id}"]`);
+  const reader = place.locator('.golden-text');
+  const viewBar = place.locator('.fullscreen-header');
+  const witnesses = viewBar.getByRole('button', {name: 'Visible witnesses'});
+  const legendSwitch = viewBar.getByRole('switch', {name: 'Legend'});
+  const legend = place.locator('.golden-legend');
+  const alternative = inspector.locator('.golden-reading-choice[data-reading="1"]');
+  const record = inspector.getByRole('button', {name: 'Record reading'});
+  await expect(insertion).toBeVisible();
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
+  expect(await place.evaluate(node => node.getBoundingClientRect().width)).toBe(1440);
+  await expect(witnesses).toBeVisible();
+  await expect(legend).toBeHidden();
+  await legendSwitch.check();
+  await expect(legend.getByRole('listitem')).toHaveCount(7);
+  expect((await legend.boundingBox())!.y).toBeLessThan((await reader.boundingBox())!.y);
+
+  const next = place.getByRole('button', {name: 'Next page'}), previous = place.getByRole('button', {name: 'Previous page'});
+  const canvas = (await place.locator('.golden-document-body').boundingBox())!;
+  const left = (await previous.boundingBox())!, right = (await next.boundingBox())!;
+  expect(left.x + left.width).toBeLessThanOrEqual(canvas.x);
+  expect(right.x).toBeGreaterThanOrEqual(canvas.x + canvas.width);
+  expect(right.x + right.width).toBeLessThanOrEqual((await inspector.boundingBox())!.x);
+  expect(Math.abs(left.y - right.y)).toBeLessThan(1);
+  expect((await reader.boundingBox())!.width).toBeGreaterThan(700);
+  const firstText = await reader.innerText();
+  await expect(previous).toBeDisabled();
+  for (const [forward, back] of [['ArrowRight', 'ArrowLeft'], ['ArrowDown', 'ArrowUp']]) {
+    await page.keyboard.press(forward);
+    await expect(reader).not.toHaveText(firstText);
+    await expect(previous).toBeEnabled();
+    await page.keyboard.press(back);
+    await expect(reader).toHaveText(firstText);
+  }
+  await expect(legend).toBeVisible();
+  await legendSwitch.uncheck();
+  await expect(legend).toBeHidden();
+  await next.focus();
+  await page.keyboard.press('Enter');
+  await expect(reader).not.toHaveText(firstText);
+  await expect(previous).toBeEnabled();
+  await previous.click();
+  await expect(reader).toHaveText(firstText);
+
+  const checkWidth = async () => {
+    const overflow = await place.evaluate(node => [...node.querySelectorAll(
+      '.fullscreen-header, .golden-legend, .golden-desk, .golden-document-body, .golden-variant-panel, .golden-variant-panel .pane-body, .golden-decision',
+    )].map(el => el.scrollWidth - el.clientWidth));
+    expect(overflow.every(value => value <= 1)).toBe(true);
+  };
+  await insertion.click();
+  await expect(record).toBeInViewport();
+  await checkWidth();
+  await alternative.click();
+  await expect(reader).toContainText(addition);
+  expect((await (await page.request.get(path)).json()).decision_count).toBe(0);
+  await otherMark.click();
+  await expect(reader).not.toContainText(addition);
+  await expect(inspector.locator('.pane-context')).toHaveText(otherSite.discussion.text.trim());
+  const discussion = inspector.getByRole('tab', {name: 'Discussion'});
+  await inspector.getByRole('tab', {name: 'Readings'}).focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(discussion).toHaveAttribute('aria-selected', 'true');
+  await expect(inspector.getByText('Note at the other variant.')).toBeVisible();
+  await expect(inspector.getByText('Note at the insertion.')).toHaveCount(0);
+  const composer = inspector.getByLabel('Start a new thread');
+  const comment = 'Compare this reading with the facsimile.';
+  await composer.fill(comment);
+  await page.keyboard.press('ArrowLeft');
+  await expect(composer).toHaveJSProperty('selectionStart', comment.length - 1);
+  const posted = page.waitForResponse(response => response.ok() && response.request().method() === 'POST' &&
+    response.url().endsWith(`/api/projects/${preparation.project_id}/threads`));
+  await inspector.getByRole('button', {name: 'Post comment', exact: true}).click();
+  const {annotation_id: threadId} = await (await posted).json();
+  const thread = inspector.locator(`[data-thread="note:${threadId}"]`);
+  await expect(thread.getByText('Compare this reading with the facsimile.')).toBeVisible();
+  await thread.getByLabel('Reply in this thread').fill('The facsimile agrees here.');
+  await thread.getByRole('button', {name: 'Reply', exact: true}).click();
+  await expect(thread.getByText('The facsimile agrees here.')).toBeVisible();
+  await thread.getByRole('button', {name: 'Resolve', exact: true}).click();
+  await expect(thread).toHaveAttribute('data-status', 'completed');
+  await insertion.click();
+  await expect(inspector.getByText('Note at the insertion.')).toBeVisible();
+  await expect(inspector.getByText('Note at the other variant.')).toHaveCount(0);
+  await expect(thread).toHaveCount(0);
+  await witnesses.click();
+  const filters = page.getByRole('dialog', {name: 'Visible witnesses'});
+  await filters.getByRole('checkbox', {name: /long additional passage/}).uncheck();
+  await expect(insertion).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(place).toBeVisible();
+
+  await page.setViewportSize({width: 390, height: 850});
+  await page.reload();
+  await expect(insertion).toBeVisible();
+  await expect(inspector).toBeHidden();
+  await expect(witnesses).toBeInViewport();
+  await legendSwitch.check();
+  await expect(legend).toBeInViewport();
+  await checkWidth();
+  await legendSwitch.uncheck();
+  await otherMark.click();
+  await discussion.click();
+  await expect(thread).toHaveAttribute('data-status', 'completed');
+  await thread.locator('.conv-thread-line').click();
+  await expect(thread.getByText('The facsimile agrees here.')).toBeVisible();
+  await thread.getByRole('button', {name: 'Reopen', exact: true}).click();
+  await expect(thread).toHaveAttribute('data-status', 'open');
+  await inspector.getByRole('tab', {name: 'Readings'}).click();
+  await page.keyboard.press('Escape');
+  await expect(inspector).toBeHidden();
+  await insertion.click();
+  await expect(record).toBeInViewport();
+  await checkWidth();
+  await page.keyboard.press('Escape');
+  await expect(inspector).toBeHidden();
+  await expect(place).toBeVisible();
+
+  await insertion.click();
+  await alternative.click();
+  await expect(reader).toContainText(addition);
+  await inspector.getByLabel('Editorial reason').fill('Use the additional name attested here.');
+  const saved = page.waitForResponse(response => response.url().endsWith(path + '/reading') && response.ok());
+  await record.click();
+  expect((await (await saved).json()).decision_count).toBe(1);
+  await page.reload();
+  await expect(reader).toContainText(addition);
+});

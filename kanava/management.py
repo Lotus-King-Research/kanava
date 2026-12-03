@@ -1,6 +1,8 @@
 """Independent edition lifecycle, source comparison and portable workspace choices."""
 from __future__ import annotations
 
+from contextlib import nullcontext
+
 from .contracts import AutoFixSettings, DraftSave, Mark, Project, SourceEdition
 from .errors import fail
 from .integrity import digest, json_bytes
@@ -81,9 +83,9 @@ class Management:
         self.s.pipeline.wake.set()
         return result
 
-    def update_edition(self, edition_id, request):
+    def update_edition(self, edition_id, request, *, db=None):
         payload = {'edition_id': edition_id, 'request': request.model_dump()}
-        with self.r.transaction() as db:
+        with (self.r.transaction() if db is None else nullcontext(db)) as db:
             prior = self.r.operation(db, request.operation_id, payload)
             if prior is not None:
                 return prior

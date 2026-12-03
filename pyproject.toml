@@ -15,6 +15,7 @@ dependencies = [
   "beautifulsoup4>=4.13,<5",
   "regex>=2025.7,<2027",
   "python-docx==1.2.0",
+  "pypdf==6.10.0",
   "fonttools>=4.58,<5",
   "botok==1.1.6",
   "PyYAML>=6,<7",
@@ -22,7 +23,6 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
-    "pypdf==6.10.0",
     "pytest>=8.4,<10",
  "pytest-cov>=6,<8",
  "ruff>=0.12,<1",

@@ -52,6 +52,20 @@
       "title": "Schema Version",
       "type": "integer"
     },
+    "golden_preparation_id": {
+      "anyOf": [
+        {
+          "maxLength": 160,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Golden Preparation Id"
+    },
     "auto_fix": {
       "anyOf": [
         {

@@ -7,6 +7,7 @@ from .annotations import ANCHOR_FIELDS
 from .contracts import AnnotationInput, AnnotationSave
 from .errors import fail
 from .integrity import strict_text
+from .storage import AUDIT_ACTOR
 
 
 def note_input(note):
@@ -77,7 +78,8 @@ class NoteThreads:
                 'activity': f"{count}:{activity['revision']}:{activity['updated']}",
                 'edition_name': self.w.edition(db, note['translation_edition_id']).name if note.get('translation_edition_id') else None}
 
-    def list(self, project_id, edition_id, *, scope='all', segment_id=None, state='all', query='', before=0, limit=20):
+    def list(self, project_id, edition_id, *, scope='all', segment_id=None, state='all', query='', before=0,
+             limit=20, source_start=None, source_end=None):
         if scope not in {'all', 'project', 'pair'} or state not in {'all', 'open', 'completed', 'closed'} or before < 0 or not 1 <= limit <= 50:
             fail('SCHEMA_INVALID', 'Choose a valid note filter and page.')
         query = strict_text(query)
@@ -97,6 +99,12 @@ class NoteThreads:
                 args.extend([segment_id, segment_id, edition.text_version_id, edition_id])
             elif scope == 'project':
                 clauses.append("json_extract(e.data,'$.segment_id') IS NULL")
+            if source_start is not None or source_end is not None:
+                if scope != 'pair' or source_start is None or source_end is None or not 0 <= source_start <= source_end:
+                    fail('SCHEMA_INVALID', 'A source note filter needs the exact passage and range.')
+                clauses.extend(["json_extract(e.data,'$.anchor_side')='source'", "json_extract(e.data,'$.start')=?",
+                                "json_extract(e.data,'$.end')=?"])
+                args.extend([source_start, source_end])
             if state != 'all':
                 clauses.append("json_extract(e.data,'$.state') IN ('completed','resolved')" if state == 'completed' else "json_extract(e.data,'$.state')=?")
                 if state != 'completed':
@@ -147,10 +155,16 @@ class NoteThreads:
                 self.w.segment(db, edition.text_version_id, request.segment_id)
                 value.update(text_version_id=edition.text_version_id, segment_id=request.segment_id,
                              translation_edition_id=edition.translation_edition_id)
+            if request.source_anchor:
+                if request.segment_id is None or request.parent_id or request.assigned_to == 'translator':
+                    fail('TARGET_MISMATCH', 'Source commentary belongs to an exact source passage and uses editorial roles.')
+                anchor = request.source_anchor
+                value.update(start=anchor.start, end=anchor.end, anchor_text=anchor.text, tags=['golden-edition'])
             if not request.parent_id:
                 self.r.save_setting(db, request.note_id, 'annotation_edition', request.edition_id, 0)
             result = self.s.annotations.save_in(db, project_id, request.note_id, AnnotationSave(
-                operation_id='post_' + request.note_id, expected_revision=0, annotation=AnnotationInput.model_validate(value)))
+                operation_id='post_' + request.note_id, expected_revision=0, annotation=AnnotationInput.model_validate(value)),
+                actor=AUDIT_ACTOR.get())
             self.r.finish_operation(db, request.operation_id, payload, result)
         self.s.pipeline.wake.set()
         return result
@@ -165,6 +179,8 @@ class NoteThreads:
             note, version = self.r.entity(db, note_id, kind='annotation')
             if note['project_id'] != project_id:
                 fail('TARGET_MISMATCH', 'This note belongs to another project.')
+            if request.assigned_to == 'translator' and 'golden-edition' in note.get('tags', []):
+                fail('TARGET_MISMATCH', 'Source commentary uses editorial roles.')
             if note.get('parent_annotation_id') and (request.state is not None or request.assigned_to is not None):
                 fail('SCHEMA_INVALID', 'Assignment and status belong to the original post, not a comment.')
             if version != request.expected_revision:

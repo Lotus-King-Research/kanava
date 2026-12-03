@@ -150,6 +150,8 @@ class Services:
         self.annotations.on_saved = self.note_tasks.changed
         from .external_reviews import ExternalReviews
         self.external_reviews = ExternalReviews(self)
+        from .golden import GoldenEditions
+        self.golden = GoldenEditions(self)
 
 
 def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=None, enable_workers=True) -> FastAPI:
@@ -178,6 +180,8 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     completed_routes(app, services)
     from .external_review_api import routes as external_review_routes
     external_review_routes(app, services)
+    from .golden_api import routes as golden_routes
+    golden_routes(app, services)
     hosts = set(allowed_hosts or ["127.0.0.1", "localhost", "::1"])
     origins = set(allowed_origins or ["http://127.0.0.1:8743", "http://localhost:8743", "http://127.0.0.1:4173", "http://localhost:4173"])
 
@@ -263,11 +267,17 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     def project(project_id: str):
         with r.connection() as db:
             p, version = r.entity(db, project_id, Project, "project")
+            editions = r.entities(db, "translation_edition", project_id)
+            golden_versions = [row[0] for row in db.execute("""
+                SELECT json_extract(data, '$.result.text_version_id') FROM entities
+                WHERE kind='golden_preparation' AND json_extract(data, '$.project_id')=?
+                  AND json_extract(data, '$.result.text_version_id') IS NOT NULL
+            """, (project_id,))]
             return {"project": {**p.model_dump(), "entity_version": version},
                     "pipeline": services.projects.pipeline_settings(db, p),
                     "source_editions": r.entities(db, "source_edition", project_id),
                     "language_versions": r.entities(db, "language_version", project_id),
-                    "editions": r.entities(db, "translation_edition", project_id)}
+                    "editions": editions, **({"golden_versions": golden_versions} if golden_versions else {})}
 
     @app.get("/api/projects/{project_id}/translation-workflow")
     def translation_workflow(project_id: str):

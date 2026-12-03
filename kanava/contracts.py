@@ -62,6 +62,7 @@ class TextVersion(ArtifactModel):
     source_sha256: Hash
     created_at: str
     preserve_source_lines: bool = Field(default=False, exclude_if=lambda value: value is False)
+    golden_edition_ref: Hash | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class SourceAsset(Model):
@@ -675,6 +676,7 @@ class GeminiKeyInput(Model):
 
 
 class Project(ArtifactModel):
+    golden_preparation_id: Identity | None = Field(default=None, exclude_if=lambda value: value is None)
     auto_fix: AutoFixSettings | None = Field(default=None, exclude_if=lambda value: value is None)
     auto_translate: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     auto_review: bool = Field(default=True, exclude_if=lambda value: value is True)

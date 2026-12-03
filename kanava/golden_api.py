@@ -1,0 +1,41 @@
+"""Local and hosted routes for the same source preparation operations."""
+
+from fastapi import Header
+
+from .golden import GoldenChoice, GoldenControl, GoldenSources, GoldenStart
+
+
+def routes(app, services):
+    golden = services.golden
+
+    @app.get("/api/golden-editions")
+    def preparations():
+        return golden.list()
+
+    @app.post("/api/golden-editions")
+    def prepare(body: GoldenStart, x_operation_id: str = Header()):
+        return golden.create(body, x_operation_id)
+
+    @app.get("/api/golden-editions/{preparation_id}")
+    def preparation(preparation_id: str):
+        return golden.get(preparation_id)
+
+    @app.put("/api/golden-editions/{preparation_id}/sources")
+    def sources(preparation_id: str, body: GoldenSources, x_operation_id: str = Header()):
+        return golden.sources(preparation_id, body, x_operation_id)
+
+    @app.post("/api/golden-editions/{preparation_id}/control")
+    def control(preparation_id: str, body: GoldenControl, x_operation_id: str = Header()):
+        return golden.control(preparation_id, body, x_operation_id)
+
+    @app.put("/api/golden-editions/{preparation_id}/reading")
+    def reading(preparation_id: str, body: GoldenChoice, x_operation_id: str = Header()):
+        return golden.choose(preparation_id, body, x_operation_id)
+
+    @app.get("/api/golden-editions/{preparation_id}/text")
+    def text(preparation_id: str, offset: int = 0, variant_id: int | None = None):
+        return golden.window(preparation_id, offset, variant_id)
+
+    @app.get("/api/editions/{edition_id}/segments/{segment_id}/source-evidence")
+    def evidence(edition_id: str, segment_id: int):
+        return golden.evidence(edition_id, segment_id)

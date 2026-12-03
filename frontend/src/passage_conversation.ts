@@ -3,7 +3,7 @@ import {motion} from './motion';
 import {timestamp} from './dates';
 import {renderNoteBody} from './note_body';
 import {ExternalReviewPane} from './external_reviews';
-import {ThreadComposer} from './thread_composer';
+import {ThreadComposer, type SourceNoteAnchor} from './thread_composer';
 import {closeReasonDialog, postHistory, type ThreadNote} from './note_threads';
 import type {Note} from './editorial';
 import type {Proposal, SegmentState} from './types';
@@ -39,6 +39,9 @@ export interface ConversationHost {
   allNotes: () => Promise<void>;
   advanced: (root: HTMLElement) => Promise<void>;
   currentPassage: () => void | Promise<void>;
+}
+export interface VariantConversationHost extends Pick<ConversationHost, 'projectId' | 'editionId' | 'libraryId' | 'segmentId' | 'prepare'> {
+  sourceAnchor: SourceNoteAnchor;
 }
 
 const NUMBERS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
@@ -214,7 +217,7 @@ class ThreadView {
       if (!this.composer || this.composerFor !== parent.annotation_id) {
         this.dropComposer(); this.composerFor = parent.annotation_id;
         this.composer = new ThreadComposer({projectId: this.owner.host.projectId, editionId: note.translation_edition_id ?? this.owner.host.editionId,
-          libraryId: this.owner.host.libraryId, segmentId: note.segment_id, prepare: this.owner.host.prepare,
+          libraryId: this.owner.host.libraryId, segmentId: note.segment_id, prepare: this.owner.host.prepare, sourceAnchor: this.owner.sourceAnchor,
           posted: async () => {if (this.replyParent) {this.replyParent = null; this.update(this.thread, true);} await this.owner.refreshNotes();}}, parent, undefined, 'conversation');
       }
       if (parent !== note) {
@@ -233,11 +236,16 @@ class ThreadView {
       control.disabled = this.busy; return control;
     };
     if (thread.open) {
-      const ask = act('Ask the translator', () => this.owner.changeNote(note, {assigned_to: assigned === 'translator' ? 'reviewer' : 'translator'}), 'conv-toggle');
-      ask.setAttribute('aria-pressed', String(assigned === 'translator'));
-      actions.append(ask, act('Resolve', () => this.owner.changeNote(note, {state: 'completed'})));
-      if (task && ['queued', 'running'].includes(task.state)) actions.append(act('Pause the translator', () => this.owner.pauseTask(task.id)));
-      else if (task && assigned === 'translator' && ['paused', 'failed', 'blocked', 'cancelled'].includes(task.state)) actions.append(act('Try again', () => this.owner.retryNote(note)));
+      if (!this.owner.sourceAnchor) {
+        const ask = act('Ask the translator', () => this.owner.changeNote(note, {assigned_to: assigned === 'translator' ? 'reviewer' : 'translator'}), 'conv-toggle');
+        ask.setAttribute('aria-pressed', String(assigned === 'translator'));
+        actions.append(ask);
+      }
+      actions.append(act('Resolve', () => this.owner.changeNote(note, {state: 'completed'})));
+      if (!this.owner.sourceAnchor) {
+        if (task && ['queued', 'running'].includes(task.state)) actions.append(act('Pause the translator', () => this.owner.pauseTask(task.id)));
+        else if (task && assigned === 'translator' && ['paused', 'failed', 'blocked', 'cancelled'].includes(task.state)) actions.append(act('Try again', () => this.owner.retryNote(note)));
+      }
     } else actions.append(act('Reopen', () => this.owner.changeNote(note, {state: 'open'})));
     const toggle = button(this.more ? 'Less' : 'More', () => {this.more = !this.more; this.update(this.thread, true);}, 'conv-link conv-more');
     toggle.setAttribute('aria-expanded', String(this.more)); actions.append(toggle);
@@ -250,7 +258,7 @@ class ThreadView {
       if (thread.open) extra.append(button('Close without completing…', () => closeReasonDialog(async reason => {
         return this.owner.changeNote(note, {state: 'closed', reason}, note.entity_version);
       }), 'conv-link'));
-      if (thread.open && assigned !== 'unassigned') extra.append(act('Unassign', () => this.owner.changeNote(note, {assigned_to: 'unassigned'})));
+      if (thread.open && !this.owner.sourceAnchor && assigned !== 'unassigned') extra.append(act('Unassign', () => this.owner.changeNote(note, {assigned_to: 'unassigned'})));
       rows.push(extra);
     }
     this.actionsBox.replaceChildren(...rows);
@@ -259,7 +267,8 @@ class ThreadView {
   private edit(note: ThreadNote) {
     if (this.editing) {this.editing.root.remove(); this.editing = null; this.update(this.thread, true); return;}
     const editor = new ThreadComposer({projectId: this.owner.host.projectId, editionId: note.translation_edition_id ?? this.owner.host.editionId,
-      libraryId: this.owner.host.libraryId, segmentId: note.segment_id, prepare: this.owner.host.prepare, posted: () => this.owner.refreshNotes()}, undefined, note);
+      libraryId: this.owner.host.libraryId, segmentId: note.segment_id, prepare: this.owner.host.prepare,
+      sourceAnchor: this.owner.sourceAnchor, posted: () => this.owner.refreshNotes()}, undefined, note);
     editor.root.addEventListener('thread:edited', () => {this.editing?.root.remove(); this.editing = null; void this.owner.refreshNotes();});
     this.editing = editor; this.update(this.thread, true); editor.focus();
   }
@@ -286,34 +295,47 @@ export class PassageConversation {
   private doneList = el('div', 'conv-threads'); private empty = el('p', 'conv-empty'); private colophon = el('div', 'conv-colophon');
   private problem = el('p', 'conv-error'); private overflow = el('p', 'conv-aside', 'Older threads on this passage are in All project notes.'); private views = new Map<string, ThreadView>();
   private revisions: Revision[] = []; private notes: ThreadNote[] = []; private moreNotes = false;
+  private noteLimit = 100;
   private comments = new Map<string, {key: string; entries: ThreadNote[]; nextAfter: number | null}>();
   private alive = true; private timer = 0; private historyKey = ''; private stateKey = ''; private stateTicket = 0; private notesKey = ''; private notesTicket = 0; private reveal = '';
-  private external: ExternalReviewPane; private advanced = el('div', 'conv-advanced'); private advancedLoaded = false;
+  private external: ExternalReviewPane | null = null; private advanced = el('div', 'conv-advanced'); private advancedLoaded = false;
   private readonly seenKey: string;
-  constructor(readonly host: ConversationHost, private state: SegmentState) {
-    this.seenKey = `kanava-seen:${host.libraryId}:${host.editionId}:${host.segmentId}`;
+  constructor(host: ConversationHost, state: SegmentState);
+  constructor(host: VariantConversationHost);
+  constructor(readonly host: ConversationHost | VariantConversationHost, private state?: SegmentState) {
+    const anchor = this.sourceAnchor;
+    this.seenKey = `kanava-seen:${host.libraryId}:${host.editionId}:${host.segmentId}` + (anchor ? `:${anchor.start}:${anchor.end}` : '');
     let seen = ''; try {seen = localStorage.getItem(this.seenKey) ?? '';} catch {/* Without storage nothing is marked new. */}
     this.seenAt = seen;
     this.composer = new ThreadComposer({projectId: host.projectId, editionId: host.editionId, libraryId: host.libraryId, segmentId: host.segmentId,
-      prepare: host.prepare, posted: () => this.refreshNotes()}, undefined, undefined, 'conversation');
+      sourceAnchor: anchor, prepare: host.prepare, posted: () => this.refreshNotes()}, undefined, undefined, 'conversation');
     this.composer.root.classList.add('conv-start');
-    this.external = new ExternalReviewPane(host.editionId, host.segmentId, host.currentPassage);
-    const tools = el('div', 'conv-tools'), references = button('References & advanced', async () => {
-      const open = this.advanced.hidden; references.setAttribute('aria-expanded', String(open)); this.advanced.hidden = !open;
-      if (open && !this.advancedLoaded) {this.advancedLoaded = true; try {await host.advanced(this.advanced);} catch (error) {this.advancedLoaded = false; throw error;}}
-    }, 'conv-link');
-    references.setAttribute('aria-expanded', 'false'); this.advanced.hidden = true;
-    tools.append(button('All project notes', () => host.allNotes(), 'conv-link'), references);
     this.problem.hidden = true; this.problem.setAttribute('role', 'status'); this.doneGroup.hidden = true;
     this.overflow.hidden = true;
-    this.root.append(this.overview, this.composer.root, this.problem, this.empty, this.openList, this.doneGroup, this.doneList, this.overflow, this.colophon,
-      this.external.root, tools, this.advanced);
+    this.root.append(this.composer.root, this.problem, this.empty, this.openList, this.doneGroup, this.doneList, this.overflow);
+    if ('currentPassage' in host) {
+      this.external = new ExternalReviewPane(host.editionId, host.segmentId, host.currentPassage);
+      const tools = el('div', 'conv-tools'), references = button('References & advanced', async () => {
+        const open = this.advanced.hidden; references.setAttribute('aria-expanded', String(open)); this.advanced.hidden = !open;
+        if (open && !this.advancedLoaded) {this.advancedLoaded = true; try {await host.advanced(this.advanced);} catch (error) {this.advancedLoaded = false; throw error;}}
+      }, 'conv-link');
+      references.setAttribute('aria-expanded', 'false'); this.advanced.hidden = true;
+      tools.append(button('All project notes', () => host.allNotes(), 'conv-link'), references);
+      this.root.prepend(this.overview);
+      this.root.append(this.colophon, this.external.root, tools, this.advanced);
+    } else this.overflow.replaceChildren(button('Load more threads', async () => {
+      this.noteLimit += 100;
+      await this.loadNotes();
+    }, 'conv-link'));
+  }
+  get sourceAnchor() {
+    return 'sourceAnchor' in this.host ? this.host.sourceAnchor : undefined;
   }
   async mount() {
     this.render();
     const ticket = ++this.stateTicket;
     try {
-      const [history] = await Promise.all([this.loadHistory(this.state), this.loadNotes()]);
+      const [history] = await Promise.all([this.state ? this.loadHistory(this.state) : null, this.loadNotes()]);
       if (this.alive && ticket === this.stateTicket && history) {this.historyKey = history.key; this.revisions = history.revisions;}
     } catch (error) {this.fail(error);}
     this.render(); this.poll();
@@ -326,7 +348,7 @@ export class PassageConversation {
     return this.comments.get(rootId)?.entries.find(note => note.annotation_id === id);
   }
   dispose() {
-    this.alive = false; clearTimeout(this.timer); this.external.dispose();
+    this.alive = false; clearTimeout(this.timer); this.external?.dispose();
     for (const view of this.views.values()) view.dispose(); this.views.clear();
   }
 
@@ -345,6 +367,7 @@ export class PassageConversation {
   private fail(error: unknown) {this.problem.textContent = error instanceof Error ? error.message : 'The conversation could not refresh.'; this.problem.hidden = false;}
   async refresh() {await Promise.all([this.refreshState(), this.refreshNotes()]);}
   private async refreshState() {
+    if (!('changed' in this.host)) return;
     const ticket = ++this.stateTicket;
     const state = await api<SegmentState>(`/editions/${this.host.editionId}/segments/${this.host.segmentId}`);
     if (!this.alive || ticket !== this.stateTicket) return;
@@ -365,6 +388,8 @@ export class PassageConversation {
   async refreshNotes() {this.notesKey = ''; await this.loadNotes(); this.render();}
   private async loadNotes() {
     const params = new URLSearchParams({edition_id: this.host.editionId, scope: 'pair', segment_id: String(this.host.segmentId), state: 'all', query: ''});
+    const anchor = this.sourceAnchor;
+    if (anchor) {params.set('source_start', String(anchor.start)); params.set('source_end', String(anchor.end));}
     // A slower, older answer never replaces a newer one (an assignment just made, say).
     const ticket = ++this.notesTicket, entries: ThreadNote[] = []; let before = 0, page: Page;
     do {
@@ -372,8 +397,8 @@ export class PassageConversation {
       page = await api<Page>(`/projects/${this.host.projectId}/threads?${params}`);
       if (!this.alive || ticket !== this.notesTicket) return;
       entries.push(...page.entries); before = page.next_before ?? 0;
-    } while (before && entries.length < 100);
-    const key = JSON.stringify(entries.map(note => [note.annotation_id, note.entity_version, note.reply_count, note.activity, note.task?.state, note.task?.updated_at]));
+    } while (before && entries.length < this.noteLimit);
+    const key = JSON.stringify([before, entries.map(note => [note.annotation_id, note.entity_version, note.reply_count, note.activity, note.task?.state, note.task?.updated_at])]);
     if (key === this.notesKey) return;
     const comments = await Promise.all(entries.map(note => this.loadComments(note)));
     if (!this.alive || ticket !== this.notesTicket) return;
@@ -436,14 +461,15 @@ export class PassageConversation {
     await this.refreshNotes();
   }
   private async decide(proposal: Proposal, decision: 'accept' | 'decline') {
+    if (!('decide' in this.host)) return;
     try {await this.host.decide(proposal.proposal_id, decision);} catch (error) {report(error);}
     await this.refreshState().catch(report);
   }
 
   /* The threads, from the passage's state, its history and its notes. */
-  private current() {return this.state.draft?.text ?? this.state.head?.target_text ?? '';}
+  private current() {return this.state?.draft?.text ?? this.state?.head?.target_text ?? '';}
   private tibetan(ids: number[]) {
-    const tokens = this.state.source_tokens?.tokens ?? [], wanted = new Set(ids);
+    const tokens = this.state?.source_tokens?.tokens ?? [], wanted = new Set(ids);
     return tokens.filter(token => wanted.has(token.token_id)).sort((a, b) => a.start - b.start).map(token => token.text).join('').trim();
   }
   /** AI review rounds, oldest first: a review carried to a later revision without change is the same round. */
@@ -458,9 +484,9 @@ export class PassageConversation {
     const index = this.rounds().findIndex(round => round.review.review_event_id && round.review.review_event_id === (review.reused_from_review_id ?? review.review_event_id));
     return index < 0 ? this.rounds().length || 1 : index + 1;
   }
-  private fixActive() {return ['queued', 'running', 'paused', 'blocked', 'failed'].includes(this.state.fix?.state ?? '');}
+  private fixActive() {return ['queued', 'running', 'paused', 'blocked', 'failed'].includes(this.state?.fix?.state ?? '');}
   private fixWords() {
-    const fix = this.state.fix; if (!fix || !this.fixActive()) return null;
+    const fix = this.state?.fix; if (!fix || !this.fixActive()) return null;
     if (fix.state === 'paused') return 'Revision paused';
     if (fix.state === 'blocked' || fix.state === 'failed') return 'Revision stopped';
     return fix.stage === 'fix_review' ? 'Reviewer checking…' : 'Translator revising…';
@@ -478,6 +504,7 @@ export class PassageConversation {
     }
   }
   private threads(): Thread[] {
+    if (!this.state) return this.notes.map(note => this.noteThread(note, false));
     const state = this.state, head = state.head, threads: Thread[] = [], ready = state.ready;
     const fixing = this.fixWords(), current = this.current();
     const settledTurn = (turn: Thread['turn']) => ready ? null : turn;
@@ -580,7 +607,8 @@ export class PassageConversation {
     else if (assigned === 'translator') {state = noteWho(last) === 'translator' ? {text: 'Your turn', tone: 'you'} : {text: 'Waiting for the translator'}; turn = noteWho(last) === 'translator' ? 'you' : 'translator';}
     else if (noteWho(last) !== 'you') {state = {text: 'Your turn', tone: 'you'}; turn = 'you';}
     else {state = {text: 'Open'}; turn = 'open';}
-    let body = note.body, anchor: Anchor = note.anchor_text ? (note.anchor_side === 'source' ? {bo: note.anchor_text} : {en: note.anchor_text}) : {whole: true};
+    let body = note.body, anchor: Anchor = note.anchor_text ? (note.anchor_side === 'source' ? {bo: note.anchor_text} : {en: note.anchor_text})
+      : this.sourceAnchor ? {label: 'Insertion point'} : {whole: true};
     const quoted = who === 'editor' ? /^“([^”]+)”\n\n([\s\S]+)$/.exec(note.body) : null;
     if (quoted) {anchor = {en: quoted[1]}; body = quoted[2];}
     const rootMessage: Message = {key: `note:${note.annotation_id}:${note.entity_version}:${hash(JSON.stringify([note.body, note.body_marks, note.state, note.closure_reason, note.assigned_to, note.anchor_status]))}`, who, time: note.created_at ?? note.updated_at,
@@ -646,6 +674,7 @@ export class PassageConversation {
 
   /* Where the passage stands, in a sentence or two. */
   private overviewText() {
+    if (!this.state) return '';
     const state = this.state, head = state.head, revisions = this.revisions, rounds = this.rounds();
     if (!head) return state.draft?.text ? 'A working draft is waiting to be accepted. Nothing has been reviewed yet.' : 'Not translated yet.';
     const first = revisions[0] ?? head, parts: string[] = [];
@@ -679,7 +708,7 @@ export class PassageConversation {
   private colophonNodes() {
     const rounds = this.rounds().length, parts = ['translated'];
     if (rounds) parts.push(rounds === 1 ? 'reviewed once' : `reviewed in ${spell(rounds)} rounds`);
-    if (this.state.proposals.some(p => finalEdit(p) && p.state === 'accepted')) parts.push('given a final edit');
+    if (this.state?.proposals.some(p => finalEdit(p) && p.state === 'accepted')) parts.push('given a final edit');
     if (this.notes.some(note => noteWho(note) === 'you')) parts.push('settled with you');
     const open = [...this.views.values()].filter(view => view.thread.open).length;
     return [el('span', 'conv-mark'), el('p', 'conv-colophon-head', 'You marked it Ready.'),
@@ -706,12 +735,12 @@ export class PassageConversation {
     };
     place(this.openList, open); place(this.doneList, done);
     this.doneGroup.hidden = !done.length; this.overflow.hidden = !this.moreNotes;
-    this.empty.hidden = !!threads.length;
-    this.empty.textContent = this.state.head ? 'Nothing has been raised on this passage.' : 'Nothing has been said about this passage yet.';
+    this.empty.hidden = !!threads.length || !!this.sourceAnchor;
+    this.empty.textContent = this.state?.head ? 'Nothing has been raised on this passage.' : 'Nothing has been said about this passage yet.';
     this.overview.textContent = this.overviewText();
-    this.colophon.hidden = !this.state.ready; if (this.state.ready) this.colophon.replaceChildren(...this.colophonNodes());
+    this.colophon.hidden = !this.state?.ready; if (this.state?.ready) this.colophon.replaceChildren(...this.colophonNodes());
     const turns = (turn: Thread['turn']) => open.filter(thread => thread.turn === turn).length;
-    this.host.summarized({editionId: this.host.editionId, segmentId: this.host.segmentId, yours: turns('you'), translator: turns('translator'), open: turns('open'),
+    if ('summarized' in this.host) this.host.summarized({editionId: this.host.editionId, segmentId: this.host.segmentId, yours: turns('you'), translator: turns('translator'), open: turns('open'),
       writing: open.some(thread => !!thread.writing)});
     // Only what was on screen counts as seen.
     if (!this.root.closest('[hidden], [inert]')) try {localStorage.setItem(this.seenKey, new Date().toISOString());} catch {/* Seen marks are a convenience. */}

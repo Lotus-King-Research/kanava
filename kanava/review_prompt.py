@@ -178,6 +178,8 @@ def compact_review_prompt(workspace, prompt):
                 row['boundary_uncertainty'] = segment['boundary_reason']
             if pair['translation_issues']:
                 row['translation_issues'] = pair['translation_issues']
+            if member.get('golden_source') is not None:
+                row['golden_source'] = member['golden_source']
             if member['editorial_notes']:
                 note_ids = []
                 for note in member['editorial_notes']:

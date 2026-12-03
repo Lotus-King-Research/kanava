@@ -34,6 +34,9 @@
     /* The accent as a mark: a short rule at the start of a selected or current item, inset from its corners so it
        stays straight on a rounded shape (see the marker rules in components.css). */
     --marker: linear-gradient(var(--accent-text), var(--accent-text));
+    --variant-quiet: color-mix(in srgb, #ba841f 19%, var(--ground));
+    --variant-middle: color-mix(in srgb, #ba841f 34%, var(--ground));
+    --variant-dense: color-mix(in srgb, #ba841f 46%, var(--ground));
     --phonetic-ink: color-mix(in srgb, var(--ink) calc(var(--phonetic-emphasis) * 100%), var(--ground));
     --selection: color-mix(in srgb, var(--accent) calc(var(--selection-intensity) * 100%), var(--ground));
     --scrim: rgb(0 0 0 / calc(var(--shadow-intensity) + .2));

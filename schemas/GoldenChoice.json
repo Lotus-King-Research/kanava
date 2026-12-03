@@ -1,0 +1,32 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "variant_id": {
+      "minimum": 1,
+      "title": "Variant Id",
+      "type": "integer"
+    },
+    "reading": {
+      "minimum": 0,
+      "title": "Reading",
+      "type": "integer"
+    },
+    "reason": {
+      "maxLength": 2000,
+      "title": "Reason",
+      "type": "string"
+    },
+    "expected_version": {
+      "title": "Expected Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "variant_id",
+    "reading",
+    "reason",
+    "expected_version"
+  ],
+  "title": "GoldenChoice",
+  "type": "object"
+}
