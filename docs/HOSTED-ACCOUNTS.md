@@ -36,3 +36,11 @@ For a separate hosted installation, set `KANAVA_RESEND_BUNDLE_FILE` to an owner-
 Git checkpoints are successful only after push succeeds. A failed push leaves the local commit available for retry and reports failure. Work since the last successful off-server checkpoint is the recovery window; disconnected browser edits are not yet server backups. Default-library and restored-library assets are both exported.
 
 Live verification is retained in `docs/evidence/hosted-accounts.json`: HTTPS browser login and reader, browser recovery, actual Codex execution, Chromium PDF rendering, and a fresh private-Git clone rebuilt into an empty datastore. Both editions retained all 340 reviewed passages, the exact 222-entry glossary and guidelines; human Ready remained zero and the second project remained paused.
+
+## Private Git checkpoint recovery
+
+The backup writer keeps its local commits and advances the private remote by fast-forward only. It starts from the actual remote tip, sends at most eight checkpoints per push, and retries smaller groups if a batch fails. A divergent remote stops the run. The next run resumes from the last accepted checkpoint.
+
+Large library indexes are split into pieces of at most 4 MiB. Restore reassembles them in byte order and verifies the original SHA-256 before reading the index. Older single-file indexes remain supported. Use the current restore command for split indexes.
+
+For unpublished checkpoints that already contain oversized indexes, the writer creates corresponding transport commits. Each carries the original commit ID in `Kanava-Source`. The local checkout keeps its original history and records the mapping under `refs/kanava/transport/`. Preserve those refs when moving the writer. A fresh recovery from the remote only needs the checked-out files. The backup status reports the published commit ID.
