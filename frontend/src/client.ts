@@ -6,10 +6,10 @@ export class ApiError extends Error {
 export const clientId = sessionStorage.getItem('kanava-client') ?? crypto.randomUUID();
 sessionStorage.setItem('kanava-client', clientId);
 export const operation = () => crypto.randomUUID();
-export async function api<T>(path: string, method = 'GET', body?: unknown, op: string = operation()): Promise<T> {
+export async function api<T>(path: string, method = 'GET', body?: unknown, op: string = operation(), signal?: AbortSignal): Promise<T> {
   let response: Response;
   // A request the library never answers means it can't be reached; the bar then says Offline.
-  try { response = await fetch('/api' + path, { method, headers: { 'Content-Type': 'application/json', 'X-Kanava-Client': clientId, 'X-Operation-Id': op }, body: body === undefined ? undefined : JSON.stringify(body) }); }
+  try { response = await fetch('/api' + path, { method, headers: { 'Content-Type': 'application/json', 'X-Kanava-Client': clientId, 'X-Operation-Id': op }, body: body === undefined ? undefined : JSON.stringify(body), signal }); }
   catch (error) { saveState.reach(false); throw error; }
   saveState.reach(true);
   if (!response.ok) {
@@ -17,6 +17,14 @@ export async function api<T>(path: string, method = 'GET', body?: unknown, op: s
     throw new ApiError(data.code, data.message, response.status, data.diagnostics);
   }
   return response.json() as Promise<T>;
+}
+export async function startupRead<T>(path: string): Promise<T> {
+  const read = () => api<T>(path, 'GET', undefined, undefined, AbortSignal.timeout(15_000));
+  try {return await read();}
+  catch (error) {
+    if (error instanceof ApiError && ![502, 503, 504].includes(error.status)) throw error;
+    return read();
+  }
 }
 export function notify(message: string, error = false) {
   const box = document.createElement('div'); box.className = 'notice' + (error ? ' error' : ''); box.textContent = message;
