@@ -9,7 +9,8 @@ COPY . .
 RUN pip install --no-cache-dir . && npm ci --ignore-scripts && python scripts/export_contracts.py && npm run build --ignore-scripts && npm prune --omit=dev --ignore-scripts
 
 FROM python:3.12-slim-trixie
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git openssh-client curl bubblewrap \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git openssh-client curl bubblewrap procps \
+    && ps -p $$ -o command= >/dev/null \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --uid 10001 --create-home kanava
 WORKDIR /app
