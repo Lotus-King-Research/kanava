@@ -8,17 +8,20 @@ test('a custom model and its role assignments survive reopening Settings', async
   const settings = await openSettings(page, 'Models');
   try {
     await settings.getByText('Add a model manually').click();
-    await settings.getByLabel('Model name').fill('example-next');
+    await settings.getByLabel('Model name').fill('gpt-99-astra');
+    await settings.getByRole('button', {name: 'Add model', exact: true}).click();
+    await expect(settings.getByText('This model family is disabled in Kanava.')).toBeVisible();
+    await settings.getByLabel('Model name').fill('gpt-99-sol');
     await settings.getByLabel('Reasoning effort').selectOption('high');
     await settings.getByRole('button', {name: 'Add model', exact: true}).click();
-    await settings.getByLabel('Tertiary', {exact: true}).selectOption('codex/example-next/high');
+    await settings.getByLabel('Tertiary', {exact: true}).selectOption('codex/gpt-99-sol/high');
     await settings.getByLabel('Corrections and Auto-fix').selectOption('tertiary');
     await settings.getByRole('button', {name: 'Save changes'}).click();
     await expect(settings.getByRole('button', {name: 'Save changes'})).toBeDisabled();
     await expect(settings.getByText('Save or discard your changes before refreshing.')).toHaveCount(0);
     await page.reload();
     const reopened = await openSettings(page, 'Models');
-    await expect(reopened.getByLabel('Tertiary', {exact: true})).toHaveValue('codex/example-next/high');
+    await expect(reopened.getByLabel('Tertiary', {exact: true})).toHaveValue('codex/gpt-99-sol/high');
     await expect(reopened.getByLabel('Corrections and Auto-fix')).toHaveValue('tertiary');
   } finally {
     const current = await (await request.get(url)).json();

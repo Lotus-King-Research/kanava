@@ -110,7 +110,7 @@ def ledger(repo, project_id, offset, limit):
                   AND q.kind IN ('model_request','translation_request')
                 LEFT JOIN artifacts qa ON qa.hash=q.artifact_ref
                 WHERE e.kind='execution'
-                  AND json_extract(a.content,'$.transport') IN ('cli','gemini','antigravity')
+                  AND json_extract(a.content,'$.transport') IN ('cli','gemini','antigravity','claude')
                   AND json_extract(a.content,'$.batch_execution_ref') IS NULL
                   AND (? IS NULL OR json_extract(qa.content,'$.project_id')=?)""", scope):
             attempt = repo.document(db, row["artifact_ref"])

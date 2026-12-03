@@ -6,7 +6,8 @@
         "provider": {
           "enum": [
             "codex",
-            "gemini"
+            "gemini",
+            "claude"
           ],
           "title": "Provider",
           "type": "string"

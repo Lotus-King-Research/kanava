@@ -24,7 +24,7 @@ from .cli_diagnostics import (
     trace_metadata,
     transport_recovery_started,
 )
-from .contracts import ExecutionProfile, ExecutionRecord, GeminiReviewProfile
+from .contracts import ExecutionProfile, ExecutionRecord, GeminiReviewProfile, require_model
 from .domain import Workspace
 from .errors import KanavaError, fail
 from .integrity import digest, json_bytes
@@ -107,6 +107,10 @@ class Cli:
         return executable
 
     def preflight(self, profile: ExecutionProfile) -> dict:
+        require_model("claude" if profile.transport == "claude" else "codex", profile.model)
+        if profile.transport == "claude":
+            from .claude import preflight
+            return preflight(self.r, profile)
         if getattr(self.r, "hosted_root", None) and profile.executable != "codex":
             fail("EXECUTION_FORBIDDEN", "Hosted execution uses the installed Codex CLI.", 403)
         executable = self.executable(profile)
@@ -313,9 +317,15 @@ class Cli:
     def execute(self, request_id: str, operation: str, prompt: dict, output_model: type[BaseModel],
                 profile: ExecutionProfile | GeminiReviewProfile, cancel: threading.Event | None = None,
                 preflight: dict | None = None) -> Result:
+        provider = {"cli": "codex", "claude": "claude", "gemini": "gemini", "antigravity": "gemini"}
+        require_model(provider[profile.transport], profile.model)
         if operation == "review":
             from .review_prompt import compact_review_prompt
             prompt = compact_review_prompt(self.w, prompt)
+        if profile.transport == "claude":
+            from .claude import execute
+            with self.execution_slot(cancel):
+                return execute(self, request_id, operation, prompt, output_model, profile, cancel, preflight)
         if isinstance(profile, GeminiReviewProfile):
             from .gemini_review import GeminiReview
             with self.execution_slot(cancel, review=True):

@@ -513,7 +513,7 @@ class Pipeline:
             preflight_lock = threading.Lock()
 
             def preflight(selected):
-                key = (selected.model, selected.reasoning)
+                key = (selected.transport, selected.model, selected.reasoning)
                 with preflight_lock:
                     if key not in preflights:
                         preflights[key] = self.cli.preflight(selected)

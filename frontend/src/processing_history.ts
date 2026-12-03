@@ -30,7 +30,7 @@ const transportFailures: Record<string, string> = {websocket_idle_timeout: 'WebS
   stream_disconnected: 'provider stream disconnected'};
 
 function attemptDetail(attempt: ProcessingAttempt) {
-  const provider = attempt.transport === 'cli' ? 'Codex' : attempt.transport === 'gemini' ? 'Gemini' : 'AI';
+  const provider = attempt.transport === 'cli' ? 'Codex' : attempt.transport === 'claude' ? 'Claude' : ['gemini', 'antigravity'].includes(attempt.transport ?? '') ? 'Gemini' : 'AI';
   const details = [`${provider} attempt ${attempt.status}`];
   const seconds = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
   if (attempt.capacity_wait_ms != null) details.push(`waited ${seconds(attempt.capacity_wait_ms)} for capacity`);

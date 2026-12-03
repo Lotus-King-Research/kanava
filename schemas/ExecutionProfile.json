@@ -8,8 +8,11 @@
       "type": "integer"
     },
     "transport": {
-      "const": "cli",
       "default": "cli",
+      "enum": [
+        "cli",
+        "claude"
+      ],
       "title": "Transport",
       "type": "string"
     },
