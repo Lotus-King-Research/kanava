@@ -709,7 +709,9 @@ def test_new_batches_keep_translating_while_review_and_repair_run(tmp_path):
     class OverlappingCli(FixtureCli):
         def execute(self, request_id, operation, prompt, *args, **kwargs):
             context = prompt['context']
-            if operation == 'translation' and context.get('repair'):
+            first_item = context.get('items', [{}])[0]
+            member_context = {**context.get('shared', {}), **first_item.get('context', context)}
+            if operation == 'translation' and member_context.get('repair'):
                 repair_started.set()
                 assert release_all.wait(10)
             if operation == 'translation' and context.get('items', [{}])[0].get('target_segment_id') == 5:

@@ -74,6 +74,10 @@ Auto-translate governs automatic translation starts. The manual Translate untran
 command can start a specific run. Auto-review schedules AI review of accepted text, including
 outstanding reviews when switched on. Auto-fix uses the project's saved round limit and reviews
 each correction before considering another round.
+The project Processing mode and Batch size also govern automatic corrections and their
+follow-up reviews. Batch groups up to the saved number of eligible passages from one
+edition in a model request. Each passage keeps its revision, findings and round count.
+Queued work uses the setting when it starts. A manual passage fix runs on that passage.
 
 `GET /api/jobs/{job_id}/failures-page` includes provider failures observed while Codex
 is still retrying. Entries with `phase: "inference"` report the provider wait without

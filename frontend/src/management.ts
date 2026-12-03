@@ -54,7 +54,7 @@ export class ProjectSettings {
       root.append(notice);
     }
     const title = input(project.title), author = input(project.author), description = input(project.description);
-    const processing = processingControls(project.processing, 'Applies to new processing runs.');
+    const processing = processingControls(project.processing);
     const state = {...detail.pipeline};
     let saving: Autosave | null = null;
     const pipeline = pipelineControls(state, (stage, enabled) => this.setStage(stage, enabled, () => saving?.flush()), {rounds: project.auto_fix?.rounds, disabled: project.archived});
