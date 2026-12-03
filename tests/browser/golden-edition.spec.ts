@@ -7,7 +7,7 @@ test('Golden Edition pages at the canvas edges and keeps decisions and discussio
   const title = 'ཆོས་ཀྱི་དབྱིངས།\n\n', opening = 'རིག་པའི་རང་བཞིན། གནས་ལུགས་འདི་ལས། ';
   const addition = 'དྷརྨ་ཀཱིརྟི་';
   const source = title + opening + body;
-  const other = title + addition.repeat(38) + opening.replace('རང་བཞིན', 'ངོ་བོ') + body;
+  const other = title + addition.repeat(38) + opening.replace('རང་བཞིན', 'ངོ་བོ') + body.replace('གཏེར་དུ་བཞག', 'གཏེར་དུ་བཀོད');
   const headers = () => ({'x-kanava-client': 'golden-workbench-test', 'x-operation-id': randomUUID()});
   const start = await page.request.post('/api/golden-editions', {headers: headers(), data: {
     title: 'Golden Edition browser fixture', automatic: [], base_witness_id: 'base',
@@ -36,6 +36,9 @@ test('Golden Edition pages at the canvas edges and keeps decisions and discussio
   const insertSite = window.variants.find((site: {start: number; end: number}) => site.start === site.end);
   const otherSite = window.variants.find((site: {start: number; end: number}) => site.start !== site.end);
   expect(otherSite.discussion.segment_id).toBe(insertSite.discussion.segment_id);
+  const later = await (await page.request.get(path + '/text?offset=' + window.next_offset)).json();
+  const laterSite = later.variants.at(-1);
+  expect(laterSite.variant_id).toBeGreaterThan(otherSite.variant_id);
   for (const [site, body] of [[insertSite, 'Note at the insertion.'], [otherSite, 'Note at the other variant.']]) {
     const note = await page.request.post('/api/projects/' + preparation.project_id + '/threads', {headers: headers(), data: {
       note_id: randomUUID(), operation_id: randomUUID(), edition_id: preparation.discussion_edition_id,
@@ -55,9 +58,18 @@ test('Golden Edition pages at the canvas edges and keeps decisions and discussio
   const appBar = page.getByRole('banner', {name: 'Application bar'});
   const rail = page.locator('.outline-rail');
   await expect(rail).toBeVisible();
-  await appBar.locator('.bar-title').click();
   const library = page.getByRole('region', {name: 'Library', exact: true});
-  await library.locator(`button[data-project="${preparation.project_id}"]`).click();
+  const openFromLibrary = async () => {
+    await appBar.locator('.bar-title').click();
+    await library.locator(`button[data-project="${preparation.project_id}"]`).click();
+  };
+  const returnToLibrary = async () => {
+    await appBar.getByRole('button', {name: 'Library', exact: true}).click();
+    await expect(place).toBeHidden();
+    await expect(library.getByRole('searchbox', {name: 'Search projects'})).toBeFocused();
+    await expect(page).toHaveURL('/');
+  };
+  await openFromLibrary();
   const expectGoldenWorkspace = async () => {
     await expect(place.locator('.golden-text')).toBeVisible();
     await expect(appBar.locator('.bar-title-text')).toHaveText('Library');
@@ -70,6 +82,9 @@ test('Golden Edition pages at the canvas edges and keeps decisions and discussio
   await page.goBack();
   await expect(page.locator('#app')).toHaveAttribute('data-project', previousProject.project_id);
   await expect(rail).toBeVisible();
+  await openFromLibrary();
+  await expectGoldenWorkspace();
+  await returnToLibrary();
   await page.goto('/?project=' + preparation.project_id);
   await expectGoldenWorkspace();
   const inspector = place.getByRole('complementary', {name: 'Variant inspector'});
@@ -82,6 +97,9 @@ test('Golden Edition pages at the canvas edges and keeps decisions and discussio
   const legend = place.locator('.golden-legend');
   const alternative = inspector.locator('.golden-reading-choice[data-reading="1"]');
   const record = inspector.getByRole('button', {name: 'Record reading'});
+  const nextVariant = inspector.getByRole('button', {name: 'Next variant', exact: true});
+  const previousVariant = inspector.getByRole('button', {name: 'Previous variant', exact: true});
+  const selectedMark = place.locator('.golden-mark[aria-pressed=true]');
   await expect(insertion).toBeVisible();
   await expect(page.locator('dialog[open]')).toHaveCount(0);
   expect(await place.evaluate(node => node.getBoundingClientRect().width)).toBe(1440);
@@ -130,9 +148,16 @@ test('Golden Edition pages at the canvas edges and keeps decisions and discussio
   await alternative.click();
   await expect(reader).toContainText(addition);
   expect((await (await page.request.get(path)).json()).decision_count).toBe(0);
-  await otherMark.click();
+  await nextVariant.click();
   await expect(reader).not.toContainText(addition);
   await expect(inspector.locator('.pane-context')).toHaveText(otherSite.discussion.text.trim());
+  await expect(selectedMark).toHaveAttribute('data-variant', String(otherSite.variant_id));
+  await nextVariant.click();
+  await expect(selectedMark).toHaveAttribute('data-variant', String(laterSite.variant_id));
+  await expect(selectedMark).toBeInViewport();
+  await expect(nextVariant).toBeDisabled();
+  await previousVariant.click();
+  await expect(selectedMark).toHaveAttribute('data-variant', String(otherSite.variant_id));
   const discussion = inspector.getByRole('tab', {name: 'Discussion'});
   await inspector.getByRole('tab', {name: 'Readings'}).focus();
   await page.keyboard.press('ArrowRight');
@@ -155,7 +180,7 @@ test('Golden Edition pages at the canvas edges and keeps decisions and discussio
   await expect(thread.getByText('The facsimile agrees here.')).toBeVisible();
   await thread.getByRole('button', {name: 'Resolve', exact: true}).click();
   await expect(thread).toHaveAttribute('data-status', 'completed');
-  await insertion.click();
+  await previousVariant.click();
   await expect(inspector.getByText('Note at the insertion.')).toBeVisible();
   await expect(inspector.getByText('Note at the other variant.')).toHaveCount(0);
   await expect(thread).toHaveCount(0);
@@ -201,6 +226,5 @@ test('Golden Edition pages at the canvas edges and keeps decisions and discussio
   expect((await (await saved).json()).decision_count).toBe(1);
   await page.reload();
   await expect(reader).toContainText(addition);
-  await place.getByRole('button', {name: 'Close golden edition', exact: true}).click();
-  await expect(page.locator('.library-home')).toBeVisible();
+  await returnToLibrary();
 });

@@ -97,18 +97,24 @@ function highlightLegend() {
   return legend;
 }
 
+function markState(variant: Variant, hidden: ReadonlySet<string>, selected = false) {
+  const count = variant.readings.filter((reading, index) =>
+    index !== variant.reading && visibleAttestations(reading, hidden).length > 0).length;
+  const openReview = variant.needs_review ?? variant.decision === null;
+  const visible = count > 0 || variant.passage_start !== variant.passage_end && (openReview || selected);
+  return {count, openReview, visible};
+}
+
 function sourceRow(node: HTMLElement, text: string, variants: Variant[], selected: number | null,
     hidden: ReadonlySet<string>, open: (v: Variant) => void) {
   const chars = Array.from(text), parts: Node[] = [];
   let cursor = 0;
   for (const variant of variants) {
     const start = variant.passage_start, end = variant.passage_end;
-    const count = variant.readings.filter((reading, index) =>
-      index !== variant.reading && visibleAttestations(reading, hidden).length > 0).length;
-    const openReview = variant.needs_review ?? variant.decision === null;
     const isSelected = selected === variant.variant_id;
+    const {count, openReview, visible} = markState(variant, hidden, isSelected);
+    if (!visible) continue;
     const hiddenSupport = count > 0 && !visibleAttestations(variant.readings[variant.reading], hidden).length;
-    if (!count && (start === end || (!openReview && !isSelected))) continue;
     parts.push(document.createTextNode(chars.slice(cursor, start).join('')));
     const wording = chars.slice(start, end).join('');
     const mark = el('span', 'golden-mark');
@@ -321,7 +327,7 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
     await draw();
   }
 
-  async function draw() {
+  async function draw(window?: TextWindow) {
     if (!draft || disposed) return;
     const ticket = ++generation, current = draft;
     conversation?.dispose(); conversation = null;
@@ -342,7 +348,7 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
     const status = el('span', 'muted golden-status', current.result ? 'Golden Edition frozen' : stage + ' · ' + current.state);
     status.setAttribute('role', 'status');
     root.replaceChildren();
-    if (tab === 'Text') await drawText(current, active, status, ticket);
+    if (tab === 'Text') await drawText(current, active, status, ticket, window);
     else {
       if (tab === 'Sources') drawSources(current, active);
       else drawWorkflow(current, active, status);
@@ -418,9 +424,10 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
     form.append(workflow); root.append(form);
   }
 
-  async function drawText(current: Preparation, active: boolean, status: HTMLElement, ticket: number) {
+  async function drawText(current: Preparation, active: boolean, status: HTMLElement, ticket: number, loaded?: TextWindow) {
+    const reveal = jumpTo !== null;
     const params = jumpTo === null ? 'offset=' + offset : 'variant_id=' + jumpTo;
-    const page = await api<TextWindow>(route() + '/text?' + params);
+    const page = loaded ?? await api<TextWindow>(route() + '/text?' + params);
     if (ticket !== generation || disposed) return;
     jumpTo = null;
     offset = page.start;
@@ -447,7 +454,9 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
     previous.dataset.shortcut = '← / ↑'; next.dataset.shortcut = '→ / ↓';
     witnessPanel = new FloatingPanel(filters, 'Visible witnesses');
     witnessPanel.body.classList.add('golden-witness-popover');
-    witnessPanel.body.append(witnessFilter(current.witnesses, hidden, updateComparison));
+    witnessPanel.body.append(witnessFilter(current.witnesses, hidden, () => {
+      exhausted.clear(); updateComparison();
+    }));
     activity.append(status);
     if (current.result) activity.append(button('Open translation project', () => host.openProject(current.result!.project_id), 'primary'));
     if (active) activity.append(button('Pause', () => control('pause'), 'quiet'));
@@ -468,8 +477,10 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
     const panelTitle = el('h3', 'pane-title', 'Variant'), panelStatus = el('p', 'pane-context');
     panelTitle.tabIndex = -1; heading.append(panelTitle, panelStatus);
     const panelActions = el('div', 'pane-actions');
+    const previousVariant = iconButton('up', 'Previous variant', () => stepVariant(-1, previousVariant));
+    const nextVariant = iconButton('down', 'Next variant', () => stepVariant(1, nextVariant));
     const close = iconButton('close', 'Close variant inspector', closeSheet);
-    close.classList.add('golden-sheet-close'); panelActions.append(close);
+    close.classList.add('golden-sheet-close'); panelActions.append(previousVariant, nextVariant, close);
     header.append(heading, panelActions);
     const tabs = el('div', 'inspector-tabs'); tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', 'Variant inspector');
     const body = el('div', 'pane-body'), footer = el('footer', 'pane-footer inspector-footer golden-decision');
@@ -490,6 +501,8 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
     desk.append(documentPane, panel); root.append(desk);
     let variant = page.variants.find(v => v.variant_id === selected), preview: number | null = null;
     let reasonDraft = variant?.decision?.reason ?? '';
+    let stepping = false;
+    const exhausted = new Set<number>();
     const canChoose = !active && !current.result && ['choose', 'review', 'handoff'].includes(current.stage);
     panel.addEventListener('keydown', event => {
       if (event.key === 'Escape' && matchMedia(compact).matches && !event.defaultPrevented) {
@@ -503,11 +516,64 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
     }
     function choose(next: Variant) {
       const focused = text.contains(document.activeElement);
-      if (variant?.variant_id !== next.variant_id) {preview = null; reasonDraft = next.decision?.reason ?? '';}
+      if (variant?.variant_id !== next.variant_id) {preview = null; reasonDraft = next.decision?.reason ?? ''; exhausted.clear();}
       variant = next; selected = next.variant_id;
       sheetOpen = true; panel.dataset.open = 'true'; update();
       if (matchMedia(compact).matches) panelTitle.focus({preventScroll: true});
       else if (focused) text.querySelector<HTMLElement>('[aria-pressed=true]')?.focus({preventScroll: true});
+    }
+    function revealVariant() {
+      text.querySelector('[aria-pressed=true]')?.scrollIntoView({block: 'nearest', inline: 'nearest'});
+    }
+    function nearest(window: TextWindow, from: number, step: -1 | 1) {
+      const entries = step === 1 ? window.variants : [...window.variants].reverse();
+      return entries.find(site => (site.variant_id - from) * step > 0 && markState(site, hidden).visible);
+    }
+    function edge(window: TextWindow, step: -1 | 1) {
+      return (step === 1 ? window.variants.at(-1) : window.variants[0])?.variant_id;
+    }
+    function inEdition(id: number) {return id >= 1 && id <= current.variant_count;}
+    function syncVariantNavigation() {
+      for (const [step, control] of [[-1, previousVariant], [1, nextVariant]] as const) {
+        const boundary = edge(page, step);
+        control.disabled = stepping || exhausted.has(step) || (step === -1 && !variant) ||
+          boundary === undefined || !(nearest(page, variant?.variant_id ?? 0, step) || inEdition(boundary + step));
+      }
+    }
+    async function stepVariant(step: -1 | 1, control: HTMLButtonElement) {
+      if (stepping || control.disabled) return;
+      const from = variant?.variant_id ?? 0, focused = document.activeElement === control;
+      const nearby = nearest(page, from, step);
+      if (nearby) {
+        choose(nearby); revealVariant();
+        if (focused) (control.disabled ? panelTitle : control).focus({preventScroll: true});
+        return;
+      }
+      const currentEdge = edge(page, step);
+      if (currentEdge === undefined) return;
+      let boundary: number = currentEdge;
+      const hiddenBefore = JSON.stringify([...hidden]);
+      stepping = true; syncVariantNavigation();
+      try {
+        while (inEdition(boundary + step)) {
+          const anchor = boundary + step;
+          const window = await api<TextWindow>(route() + '/text?variant_id=' + anchor);
+          if (disposed || generation !== ticket || current.entity_version !== draft?.entity_version ||
+              (variant?.variant_id ?? 0) !== from || JSON.stringify([...hidden]) !== hiddenBefore) return;
+          const target = nearest(window, boundary, step);
+          if (target) {
+            jumpTo = selected = target.variant_id; readerTop = 0; sheetOpen = true;
+            await draw(window);
+            if (focused) (root.querySelector<HTMLElement>(`[aria-label="${control.getAttribute('aria-label')}"]:enabled`) ??
+              root.querySelector<HTMLElement>('.golden-variant-panel .pane-title'))?.focus({preventScroll: true});
+            return;
+          }
+          boundary = edge(window, step) ?? anchor;
+          // A clipped window can omit its anchor. Always advance at least one site.
+          if ((boundary - anchor) * step < 0) boundary = anchor;
+        }
+        exhausted.add(step);
+      } finally {stepping = false; syncVariantNavigation();}
     }
     function updateComparison() {
       const shown = variant && preview !== null ? previewReading(page, variant, preview) : page;
@@ -517,6 +583,7 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
       });
       readings.replaceChildren(...(variant ? readingRows(variant, current.witnesses, hidden,
         canChoose ? {reading: preview ?? variant.reading, choose: selectReading} : undefined) : []));
+      syncVariantNavigation();
     }
     function selectReading(reading: number) {
       if (!variant) return;
@@ -575,6 +642,7 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
       updateDecision(currentVariant);
     }
     update(); scroll.scrollTop = readerTop;
+    if (reveal) revealVariant();
   }
 
   async function start() {
