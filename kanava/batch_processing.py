@@ -67,6 +67,10 @@ def compact_context(items):
         for item in items]}
 
 
+def queued_batch_size(settings):
+    return settings.batch_size if settings and settings.mode != 'segment' else 1
+
+
 def processing_groups(segments, settings):
     if not segments:
         return []
@@ -105,7 +109,7 @@ class BatchProcessing:
                 return True
         return False
 
-    def _prepare(self, operation, instructions, requests, schema, queued_jobs=None):
+    def _prepare(self, operation, instructions, requests, schema, queued_jobs=None, *, role=None):
         contexts = []
         with self.r.connection() as db:
             for request in requests:
@@ -129,10 +133,10 @@ class BatchProcessing:
                          "For each item, use shared context together with its own context. "
                          "Return one result per item in the items array, copying each request_id. "
                          "Never merge, drop or duplicate items.")
-        return self.p._request(self.run, operation, None, instructions, compact_context(contexts), schema)
+        return self.p._request(self.run, operation, None, instructions, compact_context(contexts), schema, role=role)
 
-    def _apply(self, operation, value, execution):
-        failure = None
+    def _apply(self, operation, value, execution, *, apply_member=None, member_errors=()):
+        failure, stopped = None, {}
         with self.r.transaction() as db:
             guard = self.p.guard(self.run.job_id, halted=self.halted)
             guard(db)
@@ -173,7 +177,7 @@ class BatchProcessing:
                     for member_id in sorted(outputs.keys() - expected.keys()))
                 failure = KanavaError("RESPONSE_ENVELOPE_INVALID", "Return each requested batch item exactly once.",
                                       diagnostics=diagnostics)
-                if operation != 'review':
+                if operation != 'review' and apply_member is None:
                     raise failure
             profile_matches = self.w.execution_profile_matches(db, parent.execution_profile_ref, execution.execution_profile_ref, parent.request_id)
             if not profile_matches and operation == "review" and execution.transport in {"gemini", "antigravity", "fixture"}:
@@ -226,6 +230,9 @@ class BatchProcessing:
                             self.w.audit(db, member_id, "execution.routed", {
                                 "batch_execution_ref": parent_ref, "requested_ref": member["execution_profile_ref"],
                                 "profile_ref": child.execution_profile_ref})
+                    if apply_member:
+                        apply_member(db, result, child)
+                    elif operation == 'translation':
                         committed = self.s.translations.commit(
                             member_id, child.attempt_id, result, db=db, retain_unaligned=True)
                         if error := committed.get("alignment_error"):
@@ -239,13 +246,16 @@ class BatchProcessing:
                         self.s.editor.review(pair.pair_revision_id, result, "ai", ref, operation_id=member_id,
                                              proposals=self.p.review_proposals(pair, result, child, db=db), db=db)
                 except KanavaError as exc:
-                    if exc.code not in MEMBER_VALIDATION_ERRORS:
+                    if exc.code not in MEMBER_VALIDATION_ERRORS and exc.code not in member_errors:
                         raise
                     db.execute("ROLLBACK TO batch_member")
-                    passage = binding.get('target_segment_id') or {**batch_context['shared'], **binding['context']}['pair']['segment_id']
-                    failure = failure or KanavaError(exc.code,
-                        f"Batch item {member_id} (passage {passage}): {exc.message}",
-                        exc.status, exc.diagnostics)
+                    if exc.code in member_errors:
+                        stopped[member_id] = exc.payload()
+                    else:
+                        passage = binding.get('target_segment_id') or {**batch_context['shared'], **binding['context']}['pair']['segment_id']
+                        failure = failure or KanavaError(exc.code,
+                            f"Batch item {member_id} (passage {passage}): {exc.message}",
+                            exc.status, exc.diagnostics)
                 except ValidationError:
                     fail("VALIDATION_FAILED", "A batch member failed its passage contract.")
                 else:
@@ -253,14 +263,17 @@ class BatchProcessing:
                 db.execute("RELEASE batch_member")
             guard(db)
             result = {"execution_ref": parent_ref, "member_attempt_ids": attempts}
-            if operation == 'review':
+            if operation == 'review' or apply_member:
                 result['failed_members'] = {member_id: {} for member_id in expected
                     if not db.execute('SELECT 1 FROM operations WHERE idempotency_key=?', (member_id,)).fetchone()}
+                if stopped:
+                    result['stopped_members'] = stopped
                 if failure:
                     result['batch_error'] = failure.payload()
-                    self.w.audit(db, self.run.job_id, 'pipeline.review_batch_warning',
-                        {'severity': 'warning', 'operation': 'review', 'request_id': parent.request_id, 'error': failure.payload(),
-                         'retry_request_ids': list(result['failed_members'])})
+                    if operation == 'review':
+                        self.w.audit(db, self.run.job_id, 'pipeline.review_batch_warning',
+                            {'severity': 'warning', 'operation': 'review', 'request_id': parent.request_id, 'error': failure.payload(),
+                             'retry_request_ids': list(result['failed_members'])})
                 self.r.finish_operation(db, parent.request_id, {"attempt_id": execution.attempt_id}, result)
                 return result
             if not failure:
@@ -410,8 +423,8 @@ class BatchProcessing:
                 if db.execute("SELECT 1 FROM entities WHERE id=?", (self.p._step_id(self.run, key),)).fetchone():
                     return False
                 project, _ = self.r.entity(db, pair.project_id, Project, "project")
-                settings = project.processing
-                if settings is None or settings.mode == "segment" or settings.batch_size == 1:
+                size = queued_batch_size(project.processing)
+                if size == 1:
                     return False
                 # Different revisions of one passage may need different reviews. Process
                 # them in queue order so an equivalent earlier result can be reused.
@@ -438,7 +451,7 @@ class BatchProcessing:
                     if existing:
                         continue
                     members.append((row["id"], candidate, candidate_notes, payload["draft_sequence"]))
-                    if len(members) + 1 == settings.batch_size:
+                    if len(members) + 1 == size:
                         break
         if not resumed and not members:
             return False

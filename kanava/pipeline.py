@@ -474,26 +474,29 @@ class Pipeline:
                 row = self.final_edits.next_job(db)
             if not row:
                 return None
-            payload = json.loads(row['payload'])
-            if payload.get('review_format_retries') and payload.pop('review_retry_at', None) is not None:
-                db.execute('UPDATE jobs SET payload=? WHERE id=?', (json_bytes(payload).decode(), row['id']))
-                self.w.audit(db, row['id'], 'pipeline.retry_budget_reset', {'reason': 'Automatic review format retry.'})
-            source, _ = self.r.entity(db, payload['source_edition_id'], SourceEdition, 'source_edition')
-            if db.execute('SELECT 1 FROM entities WHERE id=?', (row['run_id'],)).fetchone():
-                run, version = self.r.entity(db, row['run_id'], PipelineRun, 'pipeline_run')
-                run.state, run.error, run.updated_at = 'running', None, now()
-            else:
-                settings, _ = self.r.setting(db, 'global', 'execution', {})
-                profile = ExecutionProfile.from_retained(settings)
-                run = PipelineRun(pipeline_run_id=row['run_id'], job_id=row['id'], project_id=row['project_id'],
-                    source_edition_id=source.source_edition_id, text_version_id=payload.get('text_version_id', source.active_text_version_id),
-                    edition_ids=payload['edition_ids'], processing=ProcessingSettings.model_validate(payload['processing']) if payload.get('processing') else None,
-                    max_parallel_segments=payload.get('max_parallel_segments', 1), execution_profile_ref=payload.get('execution_profile_ref') or self.r.artifact(db, profile), state='running',
-                    current_stage='preflight', current_segment=0, total_segments=0, completed_segments=0, failed_segments=0,
-                    error=None, created_at=now(), updated_at=now())
-                version = 0
-            self.r.put_entity(db, run.pipeline_run_id, 'pipeline_run', run, version, run.project_id)
-            db.execute("UPDATE jobs SET state='running',error=NULL,updated_at=? WHERE id=?", (now(), run.job_id))
+            return self._start_job(db, row)
+
+    def _start_job(self, db, row):
+        payload = json.loads(row['payload'])
+        if payload.get('review_format_retries') and payload.pop('review_retry_at', None) is not None:
+            db.execute('UPDATE jobs SET payload=? WHERE id=?', (json_bytes(payload).decode(), row['id']))
+            self.w.audit(db, row['id'], 'pipeline.retry_budget_reset', {'reason': 'Automatic review format retry.'})
+        source, _ = self.r.entity(db, payload['source_edition_id'], SourceEdition, 'source_edition')
+        if db.execute('SELECT 1 FROM entities WHERE id=?', (row['run_id'],)).fetchone():
+            run, version = self.r.entity(db, row['run_id'], PipelineRun, 'pipeline_run')
+            run.state, run.error, run.updated_at = 'running', None, now()
+        else:
+            settings, _ = self.r.setting(db, 'global', 'execution', {})
+            profile = ExecutionProfile.from_retained(settings)
+            run = PipelineRun(pipeline_run_id=row['run_id'], job_id=row['id'], project_id=row['project_id'],
+                source_edition_id=source.source_edition_id, text_version_id=payload.get('text_version_id', source.active_text_version_id),
+                edition_ids=payload['edition_ids'], processing=ProcessingSettings.model_validate(payload['processing']) if payload.get('processing') else None,
+                max_parallel_segments=payload.get('max_parallel_segments', 1), execution_profile_ref=payload.get('execution_profile_ref') or self.r.artifact(db, profile), state='running',
+                current_stage='preflight', current_segment=0, total_segments=0, completed_segments=0, failed_segments=0,
+                error=None, created_at=now(), updated_at=now())
+            version = 0
+        self.r.put_entity(db, run.pipeline_run_id, 'pipeline_run', run, version, run.project_id)
+        db.execute("UPDATE jobs SET state='running',error=NULL,updated_at=? WHERE id=?", (now(), run.job_id))
         return row, run, payload
 
     def run_next(self, *, repairs=None):
@@ -533,28 +536,8 @@ class Pipeline:
                 self.final_edits.process(run, profile, preflight, payload)
             else:
                 self.process(run, profile, preflight)
-        except Interrupted:
-            pass
-        except KanavaError as exc:
-            if self.stopping.is_set():
-                return True
-            try:
-                diagnostic = Diagnostic(code=exc.code, path='run', message=str(exc))
-                if row['kind'] == 'passage_fix' and exc.code in {'FIX_SUPERSEDED', 'FIX_FORMATTING'}:
-                    self._update(run, state='completed', current_stage='fix_stopped', error=diagnostic)
-                elif row['kind'] == 'final_edit' and exc.code == 'FINAL_EDIT_SUPERSEDED':
-                    self._update(run, state='cancelled', current_stage='final_edit_superseded', error=diagnostic)
-                elif exc.code in REVIEW_FORMAT_ERRORS and self._review_format_pending(run):
-                    self._update(run, state='queued', current_stage='review_retry_wait', error=None)
-                else:
-                    self._update(run, state='blocked' if exc.code in BLOCKING else 'failed', error=diagnostic)
-            except Interrupted:
-                pass
         except Exception as exc:
-            try:
-                self._update(run, state='failed', error=Diagnostic(code='INTERNAL_ERROR', path='run', message=f'{type(exc).__name__}: {exc}'))
-            except Interrupted:
-                pass
+            self._job_error(run, row['kind'], exc)
         finally:
             if repair_project is not None:
                 with self._repair_lock:
@@ -568,6 +551,34 @@ class Pipeline:
                         interrupted.state, interrupted.updated_at = 'queued', now()
                         self.r.put_entity(db, run.pipeline_run_id, 'pipeline_run', interrupted, version, run.project_id)
         return True
+
+    @contextmanager
+    def _job_errors(self, run, kind):
+        try:
+            yield
+        except Exception as exc:
+            self._job_error(run, kind, exc)
+
+    def _job_error(self, run, kind, exc):
+        if isinstance(exc, Interrupted):
+            return
+        try:
+            if isinstance(exc, KanavaError):
+                if self.stopping.is_set():
+                    return
+                diagnostic = Diagnostic(code=exc.code, path='run', message=str(exc))
+                if kind == 'passage_fix' and exc.code in {'FIX_SUPERSEDED', 'FIX_FORMATTING'}:
+                    self._update(run, state='completed', current_stage='fix_stopped', error=diagnostic)
+                elif kind == 'final_edit' and exc.code == 'FINAL_EDIT_SUPERSEDED':
+                    self._update(run, state='cancelled', current_stage='final_edit_superseded', error=diagnostic)
+                elif exc.code in REVIEW_FORMAT_ERRORS and self._review_format_pending(run):
+                    self._update(run, state='queued', current_stage='review_retry_wait', error=None)
+                else:
+                    self._update(run, state='blocked' if exc.code in BLOCKING else 'failed', error=diagnostic)
+            else:
+                self._update(run, state='failed', error=Diagnostic(code='INTERNAL_ERROR', path='run', message=f'{type(exc).__name__}: {exc}'))
+        except Interrupted:
+            pass
 
     def _review_enabled(self, db, project_id):
         return db.execute("""SELECT coalesce(json_extract(data,'$.auto_review'),1)
@@ -768,10 +779,10 @@ class Pipeline:
                     return previous_key
         return base + ':' + digest(json_bytes({'policy': policy_ref, 'notes': editorial_notes}))
 
-    def _request(self, run, operation, segment_id, instructions, context, model):
+    def _request(self, run, operation, segment_id, instructions, context, model, *, role=None):
         with self.r.transaction() as db:
             base = ExecutionProfile.from_retained(self.r.document(db, run.execution_profile_ref))
-            profile_ref = self.r.artifact(db, model_catalog.resolve(self.r, db, operation, base))
+            profile_ref = self.r.artifact(db, model_catalog.resolve(self.r, db, role or operation, base))
             request = ModelRequest(request_id=identity('request_'), operation=operation, project_id=run.project_id,
                 text_version_id=run.text_version_id, segment_id=segment_id, context_ref=self.r.artifact(db, context),
                 instructions_ref=self.r.artifact(db, {'schema_version': 1, 'instructions': instructions}),
@@ -808,22 +819,24 @@ class Pipeline:
                     return
             gemini = not gemini
 
-    def _step(self, run, key, request_factory, model, profile, preflight, apply, *, halted=None, initial_repair=None):
+    def _prepare_step(self, run, key, request_factory):
         step_id = self._step_id(run, key)
         with self.r.connection() as db:
-            exists = db.execute('SELECT 1 FROM entities WHERE id=?', (step_id,)).fetchone()
-            if exists:
-                step, _ = self.r.entity(db, step_id, RunStep, 'run_step')
-                if step.state == 'completed':
-                    return self.r.document(db, step.result_ref)
-        if not exists:
-            request = request_factory()
-            with self.r.transaction() as db:
-                step = RunStep(step_id=step_id, pipeline_run_id=run.pipeline_run_id, key=key, operation=key.split(':')[0],
-                    input_ref=self.r.reference(db, request.request_id), request_id=request.request_id, state='running',
-                    attempt_ids=[], result_ref=None, error=None, created_at=now(), updated_at=now())
-                self.r.put_entity(db, step_id, 'run_step', step, 0, run.pipeline_run_id)
+            if db.execute('SELECT 1 FROM entities WHERE id=?', (step_id,)).fetchone():
+                return self.r.entity(db, step_id, RunStep, 'run_step')[0]
+        request = request_factory()
+        with self.r.transaction() as db:
+            step = RunStep(step_id=step_id, pipeline_run_id=run.pipeline_run_id, key=key, operation=key.split(':')[0],
+                input_ref=self.r.reference(db, request.request_id), request_id=request.request_id,
+                state='running', attempt_ids=[], result_ref=None, error=None, created_at=now(), updated_at=now())
+            self.r.put_entity(db, step_id, 'run_step', step, 0, run.pipeline_run_id)
+        return step
+
+    def _step(self, run, key, request_factory, model, profile, preflight, apply, *, halted=None, initial_repair=None):
+        step = self._prepare_step(run, key, request_factory)
         with self.r.connection() as db:
+            if step.state == 'completed':
+                return self.r.document(db, step.result_ref)
             accepted = db.execute('SELECT result_ref FROM operations WHERE idempotency_key=?', (step.request_id,)).fetchone()
             if accepted:
                 result = self.r.document(db, accepted[0])
@@ -843,7 +856,8 @@ class Pipeline:
             model = SegmentationResponse
         repair = initial_repair
         is_batch = 'items' in context and 'shared' in context
-        defer_retry = is_batch and step.operation == 'translation'
+        role = 'correction' if key.startswith('translation:fix:') else step.operation
+        defer_retry = is_batch and role == 'translation'
         if is_batch and step.operation == 'review':
             companion_jobs = [(run.job_id, item['queued_job_id']) for item in context['items'] if item.get('queued_job_id')]
             if companion_jobs:
@@ -927,7 +941,6 @@ class Pipeline:
             if step.operation == 'review' and not is_batch and error['code'] in REVIEW_FORMAT_ERRORS:
                 self._review_format_wait(run, error)
             fail(error['code'], error['message'])
-        role = "correction" if key.startswith("translation:fix:") else step.operation
         for retry in range(spent, profile.retry_limit + 1):
             while (delay := retry_at - time.time()) > 0:
                 if cancel.wait(min(delay, .5)):
@@ -1004,8 +1017,8 @@ class Pipeline:
              'segment_id': request.get('segment_id', request.get('target_segment_id')),
              'attempt_id': execution.attempt_id if execution else None, 'error': error.payload()})
 
-    def _step_finish(self, step, result):
-        with self.r.transaction() as db:
+    def _step_finish(self, step, result, *, db=None):
+        with (nullcontext(db) if db is not None else self.r.transaction()) as db:
             _, version = self.r.entity(db, step.step_id, RunStep, 'run_step')
             step.state, step.error, step.updated_at = 'completed', None, now()
             step.result_ref = self.r.artifact(db, result)

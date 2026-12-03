@@ -1,24 +1,51 @@
 """Bounded correction cycles on the native worker, pinned to an attributed review."""
 import json
+import time
+from collections.abc import Callable
+from contextlib import nullcontext
+from dataclasses import dataclass
 from difflib import SequenceMatcher
+from functools import partial
 
+from .batch_processing import (
+    MEMBER_VALIDATION_ERRORS,
+    REVIEW_FORMAT_ERRORS,
+    BatchProcessing,
+    BatchResponse,
+    ReviewBatchResponse,
+    queued_batch_size,
+)
 from .contracts import (
     AnnotationInput,
     AnnotationSave,
     Draft,
     DraftCommit,
     DraftSave,
+    ExecutionProfile,
     ModelRequest,
     PairRevision,
     PipelineRun,
     Project,
     Reference,
     ReviewResponse,
+    TranslationRequest,
     TranslationResponse,
 )
-from .errors import fail
+from .errors import KanavaError, fail
 from .integrity import digest, json_bytes, strict_text
 from .storage import AUDIT_ACTOR, identity, now
+
+MEMBER_STOP_ERRORS = {'FIX_SUPERSEDED', 'FIX_FORMATTING', 'EXECUTION_CANCELLED'}
+SPLIT_BATCH_ERRORS = MEMBER_VALIDATION_ERRORS | REVIEW_FORMAT_ERRORS | {'CONTEXT_TOO_LARGE', 'REVIEW_INPUT_TRUNCATED'}
+
+
+@dataclass(frozen=True)
+class FixStep:
+    run: PipelineRun
+    key: str
+    schema: type[TranslationResponse] | type[ReviewResponse]
+    prepare: Callable
+    apply: Callable
 
 
 class PassageFixes:
@@ -269,8 +296,8 @@ class PassageFixes:
             fail('FIX_SUPERSEDED', 'The glossary or guidelines changed during correction.', 409)
         return eid, sid, draft, head
 
-    def _apply(self, run, pair, review, sequence, value, execution, automatic):
-        with self.r.transaction() as db:
+    def _apply(self, run, pair, review, sequence, value, execution, automatic, *, db=None):
+        with (nullcontext(db) if db is not None else self.r.transaction()) as db:
             request = self.r.load(db, execution.request_id, kind='translation_request')
             target = request['edition_targets'][0]
             eid, sid, draft, head = self._check(db, run, pair, review, sequence, policy_ref=target['edition_policy_ref'], automatic=automatic)
@@ -306,7 +333,135 @@ class PassageFixes:
                                  self.r.document(db, target['edition_policy_ref']), target['edition_policy_ref'])
             return result
 
+    def _companions(self, run, payload):
+        if not payload['automatic']:
+            return []
+        with self.r.transaction() as db:
+            self.p.guard(run.job_id)(db)
+            project, _ = self.r.entity(db, run.project_id, Project, 'project')
+            size = queued_batch_size(project.processing)
+            if size == 1:
+                return []
+            settings, _ = self.r.setting(db, 'global', 'execution', {})
+            current_profile = digest(json_bytes(ExecutionProfile.from_retained(settings)))
+            rows = db.execute("""SELECT j.* FROM jobs j LEFT JOIN entities r ON r.id=j.run_id
+                WHERE j.project_id=? AND j.kind='passage_fix' AND j.state='queued'
+                AND json_extract(j.payload,'$.automatic')=1
+                AND json_extract(j.payload,'$.edition_ids[0]')=?
+                AND json_extract(j.payload,'$.text_version_id')=?
+                AND coalesce(json_extract(j.payload,'$.review_retry_at'),0)<=?
+                AND coalesce(json_extract(r.data,'$.execution_profile_ref'),
+                             json_extract(j.payload,'$.execution_profile_ref'),?)=?
+                ORDER BY j.created_at,j.id LIMIT ?""", (run.project_id, run.edition_ids[0], run.text_version_id,
+                    time.time(), current_profile, run.execution_profile_ref, size - 1)).fetchall()
+            return [self.p._start_job(db, row)[1:] for row in rows]
+
+    @staticmethod
+    def _advance(cycle, result=None):
+        try:
+            return cycle.send(result)
+        except StopIteration:
+            return None
+
     def process(self, run, profile, preflight, payload):
+        companions = self._companions(run, payload)
+        cycles, pending = {}, []
+        try:
+            for member, binding in [(run, payload), *companions]:
+                with self.p._job_errors(member, 'passage_fix'):
+                    cycle = self._cycle(member, profile, binding)
+                    cycles[member.job_id] = cycle
+                    if step := self._advance(cycle):
+                        pending.append(step)
+            while pending:
+                remaining = []
+                for schema in (TranslationResponse, ReviewResponse):
+                    group = [action for action in pending if action.schema is schema]
+                    group, errors = self._batch_steps(group, profile, preflight) if len(group) > 1 else (group, {})
+                    for action in group:
+                        with self.p._job_errors(action.run, 'passage_fix'):
+                            job_id = action.run.job_id
+                            if error := errors.get(job_id):
+                                raise error
+                            result = self.p._step(action.run, action.key, action.prepare, action.schema,
+                                                  profile, preflight, action.apply)
+                            if step := self._advance(cycles[job_id], result):
+                                remaining.append(step)
+                pending = remaining
+        finally:
+            if companions:
+                with self.r.transaction() as db:
+                    for member, _ in companions:
+                        row = db.execute('SELECT id,run_id,state FROM jobs WHERE id=?', (member.job_id,)).fetchone()
+                        if row['state'] == 'running':
+                            self.p._move_job(db, row, 'queued')
+
+    def _batch_steps(self, actions, profile, preflight):
+        from .pipeline import Interrupted
+
+        translation = actions[0].schema is TranslationResponse
+        request_model = TranslationRequest if translation else ModelRequest
+        prepared, runnable = {}, []
+        for action in actions:
+            with self.p._job_errors(action.run, 'passage_fix'):
+                step = self.p._prepare_step(action.run, action.key, action.prepare)
+                with self.r.connection() as db:
+                    self.p.guard(action.run.job_id)(db)
+                    # Resume already attempted individual steps through their own retained execution.
+                    if step.state != 'completed' and not step.attempt_ids and not db.execute(
+                            "SELECT 1 FROM events WHERE entity_id=? AND kind='execution.finished'",
+                            (step.request_id,)).fetchone():
+                        request = self.r.load(db, step.request_id, request_model)
+                        prepared[step.request_id] = (action, step, request)
+                runnable.append(action)
+        if len(prepared) < 2:
+            return runnable, {}
+        prompt_refs = {request.prompt_snapshot_ref if translation else request.instructions_ref
+                       for _, _, request in prepared.values()}
+        if len(prompt_refs) != 1:
+            return runnable, {}
+        with self.r.connection() as db:
+            instructions = self.r.document(db, next(iter(prompt_refs)))['instructions']
+        owner = next(iter(prepared.values()))[0].run
+        operation = 'translation' if translation else 'review'
+        schema = BatchResponse[TranslationResponse] if translation else ReviewBatchResponse
+        batch = BatchProcessing(self.p, owner, profile, preflight)
+        key = f'{operation}:fix:batch:' + digest(json_bytes(list(prepared)))
+
+        def prepare():
+            return batch._prepare(operation, instructions, [request for _, _, request in prepared.values()], schema,
+                                  role='correction' if translation else None)
+
+        def apply_member(db, value, execution):
+            action, step, _ = prepared[execution.request_id]
+            result = action.apply(value, execution, db=db)
+            step.attempt_ids.append(execution.attempt_id)
+            self.w.audit(db, step.request_id, 'execution.finished',
+                         {'attempt_id': execution.attempt_id, 'status': 'completed', 'error': None})
+            self.p._step_finish(step, result, db=db)
+
+        try:
+            result = self.p._step(owner, key, prepare, schema, profile, preflight,
+                lambda value, execution: batch._apply(operation, value, execution,
+                    apply_member=apply_member, member_errors=MEMBER_STOP_ERRORS))
+        except Interrupted:
+            return runnable, {}
+        except KanavaError as error:
+            if error.code in SPLIT_BATCH_ERRORS or error.code == 'EXECUTION_CANCELLED':
+                # The exact per-passage requests are still available for individual execution.
+                return runnable, {}
+            if error.code == 'RATE_LIMITED' and not translation:
+                with self.r.transaction() as db:
+                    retry_at = db.execute("SELECT json_extract(payload,'$.review_retry_at') FROM jobs WHERE id=?",
+                                          (owner.job_id,)).fetchone()[0]
+                    if retry_at is not None:
+                        db.executemany("UPDATE jobs SET payload=json_set(payload,'$.review_retry_at',?) WHERE id=? AND state='running'",
+                                       ((retry_at, action.run.job_id) for action, _, _ in prepared.values()))
+            return runnable, {action.run.job_id: error for action, _, _ in prepared.values()}
+        return runnable, {prepared[request_id][0].run.job_id: KanavaError(error['code'], error['message'], 409)
+                          for request_id, error in result.get('stopped_members', {}).items()}
+
+    def _cycle(self, run, profile, payload):
         with self.r.connection() as db:
             pair = self.r.load(db, payload['initial_pair_id'], PairRevision, 'pair_revision')
             review = self.r.load(db, payload['review_event_id'], kind='review')
@@ -326,9 +481,8 @@ class PassageFixes:
                           'editorial_notes': notes, 'round': index, 'round_limit': payload['rounds']}
                 return self.s.translations.prepare([pair.translation_edition_id], pair.segment_id, identity('request_'),
                                                    profile, repair=repair)
-            result = self.p._step(run, f'translation:fix:{index}', prepare, TranslationResponse, profile, preflight,
-                                  lambda value, execution, run=run, pair=pair, review=review, sequence=sequence:
-                                  self._apply(run, pair, review, sequence, value, execution, automatic))
+            result = yield FixStep(run, f'translation:fix:{index}', TranslationResponse, prepare,
+                partial(self._apply, run, pair, review, sequence, automatic=automatic))
             completed = index
             if result['kind'] == 'unchanged':
                 stage = 'fix_unchanged'
@@ -341,17 +495,17 @@ class PassageFixes:
             with self.r.connection() as db:
                 notes = self.s.annotations.review_notes(db, pair)
 
-            def apply_review(value, execution, run=run, pair=pair, sequence=sequence):
-                def guard(db):
+            def apply_review(value, execution, *, db=None, run=run, pair=pair, sequence=sequence):
+                with (nullcontext(db) if db is not None else self.r.transaction()) as db:
                     self._check(db, run, pair, None, sequence, policy_ref=pair.policy_snapshot_ref)
                     request = self.r.load(db, execution.request_id, kind='model_request')
                     bound = self.r.document(db, request['context_ref']).get('editorial_notes', [])
                     if bound != self.s.annotations.review_notes(db, pair):
                         fail('FIX_SUPERSEDED', 'Editorial notes changed during the review.', 409)
-                return self.s.editor.review(pair.pair_revision_id, value, 'ai', self.p._execution_ref(execution),
-                    operation_id=execution.request_id, guard=guard, proposals=self.p.review_proposals(pair, value, execution))
-            review = self.p._step(run, f'review:fix:{index}', lambda run=run, pair=pair, sequence=sequence, notes=notes:
-                self.p._review_request(run, pair, sequence, pair.policy_snapshot_ref, notes), ReviewResponse, profile, preflight, apply_review)
+                    return self.s.editor.review(pair.pair_revision_id, value, 'ai', self.r.reference(db, execution.attempt_id),
+                        operation_id=execution.request_id, proposals=self.p.review_proposals(pair, value, execution, db=db), db=db)
+            review = yield FixStep(run, f'review:fix:{index}', ReviewResponse,
+                partial(self.p._review_request, run, pair, sequence, pair.policy_snapshot_ref, notes), apply_review)
             if review['outcome'] == 'pass':
                 stage = 'fix_passed'
                 break
