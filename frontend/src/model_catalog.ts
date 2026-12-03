@@ -1,4 +1,5 @@
 import {api, button, el, field, input, notify, select} from './client';
+import {exactly} from './dates';
 
 interface Choice {provider: string; model: string; reasoning: string}
 interface Catalog {
@@ -89,7 +90,7 @@ export async function modelsPanel(panel: HTMLElement) {
     slots.replaceChildren(); roles.replaceChildren(); custom.replaceChildren();
     const entries = choices();
     const options = Array.from(entries, ([value, choice]) => ({value, label: title(choice.provider) + ' · ' + label(choice)}));
-    const dates = Object.entries(saved.refreshed).map(([p, at]) => title(p) + ' refreshed ' + new Date(at).toLocaleString());
+    const dates = Object.entries(saved.refreshed).map(([p, at]) => title(p) + ' refreshed ' + exactly(at));
     count.textContent = [entries.size + ' model and effort combinations', ...dates,
       saved.claude_connected ? 'Claude Code signed in' : 'Claude Code needs sign-in on the Kanava host before use'].join(' · ');
     for (const [slot, value] of Object.entries(draft.slots)) {
