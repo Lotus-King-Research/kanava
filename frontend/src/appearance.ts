@@ -1,5 +1,5 @@
 import {recoveryStorage} from './account';
-import {api, ApiError, button, dialog, el, field, input, notify, report, select, startupRead} from './client';
+import {api, ApiError, button, dialog, el, field, input, notify, report, select, retryRead} from './client';
 import {applyTheme, resolveTheme, themeLabels} from './theme';
 import type {Parameter, Preferences, Settings, Values} from './types';
 
@@ -24,7 +24,7 @@ export class Appearance {
   get libraryId() { return this.context.library_id; }
   get pending() { return this.dirty || !!this.layerWrite || !!this.layerFlight; }
   async load() {
-    const [registry, context] = await Promise.all([startupRead<{parameters: Parameter[]}>('/appearance/registry'), startupRead<Context>('/appearance/context')]);
+    const [registry, context] = await Promise.all([retryRead<{parameters: Parameter[]}>('/appearance/registry'), retryRead<Context>('/appearance/context')]);
     this.parameters = registry.parameters; this.install(context); this.apply();
     document.addEventListener('selectionchange', () => { const selection = getSelection(); const node = (selection?.anchorNode instanceof HTMLElement ? selection.anchorNode : selection?.anchorNode?.parentElement)?.closest('[data-side]'); if (node && selection?.rangeCount) { this.bookmark = selection.getRangeAt(0).cloneRange(); this.backward = !selection.isCollapsed && selection.anchorNode === this.bookmark.endContainer && selection.anchorOffset === this.bookmark.endOffset; } });
     for (const type of ['wheel', 'touchmove']) document.addEventListener(type, () => { this.scrollRevision++; }, {passive: true});
@@ -32,7 +32,7 @@ export class Appearance {
   }
   async setContext(projectId: string | null, view: View) {
     const sequence = ++this.sequence; await this.save().catch(report);
-    const context = await api<Context>('/appearance/context?' + new URLSearchParams({...(projectId ? {project_id: projectId} : {}), view}));
+    const context = await retryRead<Context>('/appearance/context?' + new URLSearchParams({...(projectId ? {project_id: projectId} : {}), view}));
     if (sequence !== this.sequence) return;
     this.install(context); this.apply(); if (this.panelNode?.isConnected) this.panel(this.panelNode);
   }
