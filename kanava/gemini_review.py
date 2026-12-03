@@ -17,7 +17,7 @@ from pydantic import Field, ValidationError, model_validator
 
 from .batch_processing import BatchResponse, ReviewBatchResponse
 from .cli import Result
-from .contracts import ExecutionRecord, Positive, ReviewFinding, ReviewResponse
+from .contracts import ExecutionRecord, Positive, ReviewFinding, ReviewResponse, require_model
 from .errors import KanavaError, fail
 from .integrity import digest, json_bytes
 from .storage import identity, now
@@ -182,6 +182,7 @@ class GeminiReview:
         return {"model": model, "configured": True}
 
     def execute(self, request_id, prompt, output_model, profile, cancel=None):
+        require_model("gemini", profile.model)
         started, attempt_id = now(), identity("attempt_")
         prompt_bytes, request_ids = wire_prompt(prompt)
         wire_model = BatchResponse[GeminiItem] if request_ids else GeminiResponse

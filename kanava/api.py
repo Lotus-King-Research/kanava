@@ -613,19 +613,23 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     def appearance_apply_preset(preset_id: str, body: AppearancePresetApply):
         return services.appearance.apply_preset(preset_id, body)
 
+    def model_settings(data):
+        from .claude import connected
+        return {**data, "claude_connected": connected(r)}
+
     @app.get("/api/settings/models")
     def models():
         with r.connection() as db:
             catalog, version = model_catalog.load(r, db)
-        return catalog.view(version)
+        return model_settings(catalog.view(version))
 
     @app.put("/api/settings/models")
     def save_models(body: model_catalog.SaveModels):
-        return model_catalog.save(r, body)
+        return model_settings(model_catalog.save(r, body))
 
     @app.post("/api/settings/models/refresh")
     def refresh_models(body: model_catalog.RefreshModels):
-        return model_catalog.refresh(w, body.expected_version)
+        return model_settings(model_catalog.refresh(w, body.expected_version))
 
     @app.get("/api/settings/ai-review")
     def ai_review_settings():
@@ -635,6 +639,9 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
             reviewer = model_catalog.resolve(r, db, "review")
         if reviewer.transport == "cli":
             return {"model": reviewer.model, "configured": True, "transport": "cli"}
+        if reviewer.transport == "claude":
+            from .claude import connected
+            return {"model": reviewer.model, "configured": connected(r), "transport": "claude"}
         if uses_antigravity(r):
             with r.connection() as db:
                 usage, _ = r.setting(db, "global", "antigravity_usage", {})
@@ -675,10 +682,13 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
                 fail("SCHEMA_INVALID", "Invalid execution settings.", 422)
             with r.connection() as db:
                 active = model_catalog.resolve(r, db, "translation")
+                previous, _ = r.setting(db, "global", "execution", {})
             if any(field in data and getattr(supplied, field) != getattr(active, field)
-                   for field in ("model", "reasoning")):
+                   for field in ("model", "reasoning", "transport")):
                 fail("SCHEMA_INVALID", "Choose models and reasoning in Settings → Models.", 422)
             data = supplied.model_dump(exclude={"model", "reasoning"})
+            if active.transport == "claude":
+                data.update(transport="cli", executable=previous.get("executable", "codex"))
             if getattr(r, "hosted_root", None) and data["executable"] != "codex":
                 fail("EXECUTION_FORBIDDEN", "Hosted execution uses the installed Codex CLI.", 403)
         elif key == "dictionary_preferences":

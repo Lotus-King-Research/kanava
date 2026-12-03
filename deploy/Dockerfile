@@ -4,6 +4,7 @@ COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm
 WORKDIR /app
+RUN npm install --prefix /opt/claude --no-audit --no-fund @anthropic-ai/claude-code@2.1.335
 COPY . .
 RUN pip install --no-cache-dir . && npm ci --ignore-scripts && python scripts/export_contracts.py && npm run build --ignore-scripts && npm prune --omit=dev --ignore-scripts
 
@@ -14,6 +15,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 WORKDIR /app
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=build /app/node_modules /app/node_modules
+COPY --from=build /opt/claude /opt/claude
+RUN ln -s /opt/claude/node_modules/.bin/claude /usr/local/bin/claude && claude --version
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/kanava-browsers
 RUN node node_modules/playwright/cli.js install --with-deps chromium --only-shell && rm -rf /var/lib/apt/lists/*
 COPY --from=build /app/kanava /app/kanava
@@ -26,5 +29,5 @@ COPY --chmod=755 deploy/refresh-codex /usr/local/bin/kanava-refresh-codex
 USER kanava
 ENV PATH=/home/kanava/.local/bin:$PATH KANAVA_CODEX_UPDATER=/usr/local/bin/kanava-refresh-codex
 RUN "$KANAVA_CODEX_UPDATER"
-ENV KANAVA_SERVER_ROOT=/var/lib/kanava CODEX_HOME=/var/lib/kanava/codex
+ENV KANAVA_SERVER_ROOT=/var/lib/kanava CODEX_HOME=/var/lib/kanava/codex CLAUDE_CONFIG_DIR=/var/lib/kanava/claude
 CMD ["python", "-m", "kanava", "serve", "--root", "/var/lib/kanava", "--origin", "https://translate.padma.io", "--host", "0.0.0.0"]

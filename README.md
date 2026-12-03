@@ -116,7 +116,9 @@ Use [Tibetan concordance](docs/CONCORDANCE.md) to compare wording and grammatica
 
 ## Model execution
 
-Use **Settings → Models** to refresh the library catalog from the installed providers or add model names and reasoning levels manually. Choose Primary, Secondary and Tertiary once, then assign each role to a slot. Review supports Gemini and Codex. The other roles use Codex. Kanava resolves the slot before each new attempt, including retries and queued work. Completed attempts retain their original model evidence. A retired selection needs a replacement in Settings. The local API exposes the same controls through `GET/PUT /api/settings/models` and `POST /api/settings/models/refresh` with the current settings version.
+Use **Settings → Models** to refresh the library catalog from the installed providers or add model names and reasoning levels manually. Choose Primary, Secondary and Tertiary once, then assign each role to a slot. Codex accepts Sol only. Gemini accepts Hydrogen, Carbon and Neon for review. Claude Code is available to all roles except when signed out. Astra and Fable are excluded from discovery, manual choices and execution. Kanava resolves the slot before each new attempt, including retries and queued work. Completed attempts retain their original model evidence. A retired selection needs a replacement in Settings. The local API exposes the same controls through `GET/PUT /api/settings/models` and `POST /api/settings/models/refresh` with the current settings version.
+
+Claude Code requires its own subscription sign-in on the Kanava host. See [hosted setup](docs/HOSTED-ACCOUNTS.md).
 
 Kanava uses Codex CLI 0.166.0 or later with the existing ChatGPT login and delegation disabled. Source text and selected translation context are sent to the assigned provider. Model inputs, schemas, outputs, logs and validation results are retained in the library.
 

@@ -20,7 +20,7 @@ from pydantic import ValidationError
 
 from . import antigravity_inputs
 from .cli import Cli, Result
-from .contracts import Diagnostic, ExecutionRecord
+from .contracts import Diagnostic, ExecutionRecord, require_model
 from .errors import KanavaError, fail
 from .integrity import json_bytes
 from .storage import identity, now
@@ -299,6 +299,7 @@ class AntigravityReview:
         self.w, self.r = workspace, workspace.repo
 
     def execute(self, request_id, prompt, output_model, profile, cancel=None):
+        require_model("gemini", profile.model)
         selector = f"{profile.model}-{profile.reasoning}"
         started, attempt_id = now(), identity("attempt_")
         directory = self.r.directory / "runtime" / attempt_id

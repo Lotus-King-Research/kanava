@@ -9,6 +9,8 @@ interface Catalog {
   roles: Record<string, string>;
   role_labels: Record<string, string>;
   providers: Record<string, string[]>;
+  model_patterns: Record<string, string>;
+  claude_connected: boolean;
   efforts: string[];
   refreshed: Record<string, string>;
   warnings: string[];
@@ -26,7 +28,7 @@ export async function modelsPanel(panel: HTMLElement) {
   const message = el('p', 'muted'), count = el('p', 'muted');
   message.setAttribute('role', 'status');
   const custom = el('div'), addForm = el('details', 'details');
-  const provider = select([{label: 'Codex', value: 'codex'}, {label: 'Gemini', value: 'gemini'}], 'codex');
+  const provider = select(Object.keys(saved.model_patterns).map(value => ({label: title(value), value})), 'codex');
   const model = input('', 'Provider model name');
   const choices = () => new Map([...draft.available, ...draft.custom].map(c => [key(c), c]));
   const defaultEffort = () => Array.from(choices().values()).find(c => c.provider === provider.value
@@ -58,6 +60,10 @@ export async function modelsPanel(panel: HTMLElement) {
   const add = button('Add model', () => {
     const entry = {provider: provider.value, model: model.value.trim(), reasoning: effort.value};
     if (!entry.model) {model.focus(); return;}
+    if (!new RegExp(saved.model_patterns[entry.provider]).test(entry.model)) {
+      message.textContent = 'This model family is disabled in Kanava.';
+      return;
+    }
     if (choices().has(key(entry))) {message.textContent = 'This model and effort are already in the catalog.'; return;}
     draft.custom.push(entry);
     model.value = '';
@@ -84,7 +90,8 @@ export async function modelsPanel(panel: HTMLElement) {
     const entries = choices();
     const options = Array.from(entries, ([value, choice]) => ({value, label: title(choice.provider) + ' · ' + label(choice)}));
     const dates = Object.entries(saved.refreshed).map(([p, at]) => title(p) + ' refreshed ' + new Date(at).toLocaleString());
-    count.textContent = [entries.size + ' model and effort combinations', ...dates].join(' · ');
+    count.textContent = [entries.size + ' model and effort combinations', ...dates,
+      saved.claude_connected ? 'Claude Code signed in' : 'Claude Code needs sign-in on the Kanava host before use'].join(' · ');
     for (const [slot, value] of Object.entries(draft.slots)) {
       const control = select(entries.has(value) ? options : [{value, label: describe(value)}, ...options], value);
       control.onchange = () => {
@@ -117,7 +124,9 @@ export async function modelsPanel(panel: HTMLElement) {
   }
   const actions = el('div', 'settings-actions');
   actions.append(save, reset, refresh);
-  addForm.append(el('summary', '', 'Add a model manually'), field('Provider', provider), field('Model name', model),
+  addForm.append(el('summary', '', 'Add a model manually'),
+                 el('p', 'muted', 'GPT supports Sol only. Gemini supports Hydrogen, Carbon and Neon. Claude excludes Fable.'),
+                 field('Provider', provider), field('Model name', model),
                  field('Reasoning effort', effort), add);
   form.append(el('p', 'settings-lead', 'Choose three models for the library. Each role uses its assigned slot when the next attempt starts, including queued work and retries.'),
               actions, message, el('h4', '', 'Model slots'), slots, count, custom, addForm,

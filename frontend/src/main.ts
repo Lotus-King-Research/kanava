@@ -733,7 +733,11 @@ class Workbench {
   }
   /** The AI review model's sign-in or API key, in Settings. The key is never shown again once saved. */
   private async aiReviewPanel(container: HTMLElement) {
-    const settings = await api<{model: string; configured: boolean; transport?: 'antigravity' | 'cli'}>('/settings/ai-review');
+    const settings = await api<{model: string; configured: boolean; transport?: 'antigravity' | 'cli' | 'claude'}>('/settings/ai-review');
+    if (settings.transport === 'claude') {
+      container.append(el('p', '', settings.model + (settings.configured ? ' · Claude Code' : ' · Sign in to Claude Code on the Kanava host.')));
+      return;
+    }
     if (settings.transport === 'cli') {container.append(el('p', '', settings.model + ' · Codex')); return;}
     if (settings.transport === 'antigravity') {
       container.append(el('p', '', settings.model), el('p', 'muted', 'Kanava uses the managed Google sign-in through Antigravity.'));

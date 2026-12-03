@@ -12,12 +12,14 @@ from pydantic import Field, model_validator
 
 from .contracts import (
     DEFAULT_MODELS,
+    MODEL_PATTERNS,
     ExecutionProfile,
     GeminiReviewProfile,
     Model,
     ModelName,
     Offset,
     Reasoning,
+    model_allowed,
 )
 from .errors import KanavaError, fail
 from .storage import now
@@ -36,7 +38,7 @@ ROLES = {
 
 
 class Choice(Model):
-    provider: Literal["codex", "gemini"]
+    provider: Literal["codex", "gemini", "claude"]
     model: ModelName
     reasoning: Reasoning
 
@@ -45,7 +47,7 @@ class Choice(Model):
         return f"{self.provider}/{self.model}/{self.reasoning}"
 
 
-PROVIDERS = {role: ["codex", "gemini"] if role == "review" else ["codex"] for role in ROLES}
+PROVIDERS = {role: ["codex", "claude", "gemini"] if role == "review" else ["codex", "claude"] for role in ROLES}
 
 
 class Assignments(Model):
@@ -82,14 +84,14 @@ class Catalog(Assignments):
     def select(self, role):
         slot = self.roles[role]
         choice = self.choices().get(self.slots[slot])
-        if choice is None:
+        if choice is None or not model_allowed(choice.provider, choice.model):
             fail(
                 "MODEL_UNAVAILABLE",
                 f"The {slot} model is unavailable. Choose a replacement in Settings → Models.",
                 409,
             )
         if choice.provider not in PROVIDERS[role]:
-            fail("SCHEMA_INVALID", f"{ROLES[role]} requires a Codex slot.", 422)
+            fail("SCHEMA_INVALID", f"{ROLES[role]} requires a Codex or Claude slot.", 422)
         return choice
 
     def view(self, version, warnings=()):
@@ -100,14 +102,27 @@ class Catalog(Assignments):
             "efforts": list(get_args(Reasoning)),
             "role_labels": ROLES,
             "providers": PROVIDERS,
+            "model_patterns": MODEL_PATTERNS,
         }
 
 
 def load(repo, db):
     data, version = repo.setting(db, "global", "model_catalog", None)
-    if data is not None:
-        return Catalog.model_validate(data), version
     defaults = {slot: Choice(**row) for slot, row in DEFAULT_MODELS.items()}
+    if data is not None:
+        catalog = Catalog.model_validate(data)
+        catalog.available = [c for c in catalog.available if model_allowed(c.provider, c.model)]
+        catalog.custom = [c for c in catalog.custom if model_allowed(c.provider, c.model)]
+        # Older libraries have never discovered Claude. Offer the initial choice
+        # until the first successful Claude refresh, without changing any role.
+        if "claude" not in catalog.refreshed and not any(c.provider == "claude" for c in catalog.choices().values()):
+            catalog.available.extend(c for c in defaults.values() if c.provider == "claude")
+        for slot, key in catalog.slots.items():
+            parts = key.split("/")
+            if len(parts) != 3 or not model_allowed(parts[0], parts[1]):
+                # Do not silently send an existing role to another provider.
+                catalog.slots[slot] = f"unavailable/{slot}"
+        return catalog, version
     return Catalog(
         slots={s: c.key for s, c in defaults.items()},
         roles={r: "secondary" if r == "review" else "primary" for r in ROLES},
@@ -121,6 +136,8 @@ def save(repo, request):
         if version != request.expected_version:
             fail("REVISION_CONFLICT", "Models changed in another window. Reload Settings.", 409)
         catalog.slots, catalog.roles, catalog.custom = request.slots, request.roles, request.custom
+        if any(not model_allowed(c.provider, c.model) for c in catalog.custom):
+            fail("MODEL_UNAVAILABLE", "This model family is disabled in Kanava.", 422)
         if any(key not in catalog.choices() for key in catalog.slots.values()):
             fail("MODEL_UNAVAILABLE", "Choose an available model for each slot.", 422)
         for role in ROLES:
@@ -141,7 +158,12 @@ def resolve(repo, db, role, base=None, *, catalog=None):
         settings, _ = repo.setting(db, "global", "execution", {})
         base = ExecutionProfile.from_retained(settings)
     selected = {"model": choice.model, "reasoning": choice.reasoning}
+    if choice.provider == "claude":
+        return base.model_copy(update={**selected, "transport": "claude", "executable": "claude"})
     if choice.provider == "codex":
+        if base.transport == "claude":
+            settings, _ = repo.setting(db, "global", "execution", {})
+            selected.update(transport="cli", executable=settings.get("executable", "codex"))
         return base.model_copy(update=selected)
     transport = "antigravity" if uses_antigravity(repo) else "gemini"
     return GeminiReviewProfile.from_execution(base, transport).model_copy(update=selected)
@@ -228,6 +250,9 @@ def gemini_choices(workspace):
 
 
 def refresh(workspace, expected_version):
+    from .claude import choices as claude_choices
+    from .claude import connected
+
     repo = workspace.repo
     with repo.connection() as db:
         catalog, version = load(repo, db)
@@ -239,9 +264,12 @@ def refresh(workspace, expected_version):
         fail("EXECUTION_FORBIDDEN", "Hosted execution uses the installed Codex CLI.", 403)
     previous_refresh = catalog.refreshed.copy()
     warnings = []
-    for provider, choices in (("codex", codex_choices(profile)), ("gemini", gemini_choices(workspace))):
+    sources = [("codex", codex_choices(profile)), ("gemini", gemini_choices(workspace))]
+    if connected(repo):
+        sources.append(("claude", claude_choices(repo)))
+    for provider, choices in sources:
         try:
-            found = {c.key: c for c in choices}
+            found = {c.key: c for c in choices if model_allowed(c.provider, c.model)}
             if not found:
                 raise ValueError("Empty provider catalog")
         except (

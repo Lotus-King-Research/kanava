@@ -374,3 +374,17 @@ def test_image_only_source_can_retain_four_sections_without_fake_translation(cli
     record = submit(work, 1, "source_limited", decision="Preserve the image and absent transcription; this fixture does not read the image.")
     assert record["outcome"] == "source_limited" and record["binding"]["revision"] == 0
     assert services.external_reviews.status(run)["counts"]["source_limited"] == 1
+
+
+def test_external_review_rejects_disallowed_models_and_undeclared_codex(review_work):
+    services, _, _, run_id, _ = review_work
+    for tool, model in [('Codex', 'gpt-6.2-astra'), ('Codex', None), ('Claude', 'claude-fable-5'),
+                        ('external', 'GPT-6 Astra Pro'), ('Gemini', 'gemini-4-argon'), ('Codex', 'gpt-6-luna')]:
+        with pytest.raises(KanavaError, match='disabled|Declare'):
+            services.external_reviews.session(run_id, ReviewSessionOpen(
+                operation_id=key(), reviewer_id='fixture-lead', external_session_id=key(),
+                tool=tool, model=model, execution_evidence='Synthetic policy check.'))
+    accepted = services.external_reviews.session(run_id, ReviewSessionOpen(
+        operation_id=key(), reviewer_id='fixture-lead', external_session_id=key(),
+        tool='Codex', model='gpt-7-sol', execution_evidence='Synthetic policy check.'))
+    assert accepted['model'] == 'gpt-7-sol'
