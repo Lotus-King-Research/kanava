@@ -74,6 +74,29 @@ function visibleAttestations(reading: Reading, hidden: ReadonlySet<string>) {
   return reading.attestations.filter(attestation => !hidden.has(attestation.witness_id));
 }
 
+function highlightLegend() {
+  const legend = el('ul', 'golden-legend');
+  legend.id = 'golden-legend-' + crypto.randomUUID();
+  legend.setAttribute('aria-label', 'Highlight legend');
+  legend.hidden = true;
+  for (const [label, state] of [
+    ['One alternative', {density: '1'}],
+    ['Two alternatives', {density: '2'}],
+    ['Three or more alternatives', {density: '3'}],
+    ['Needs review', {density: '0', open: 'true'}],
+    ['Selected variant', {density: '0', selected: 'true'}],
+    ['Additional text', {gap: 'true'}],
+    ['Reading supported only by hidden witnesses', {density: '1', hiddenSupport: 'true'}],
+  ] as const) {
+    const item = el('li'), swatch = el('span', 'golden-key-swatch'), mark = el('span', 'golden-mark');
+    swatch.setAttribute('aria-hidden', 'true');
+    Object.assign(mark.dataset, state);
+    if (!('gap' in state)) mark.append(el('span', 'golden-highlight'));
+    swatch.append(mark); item.append(swatch, label); legend.append(item);
+  }
+  return legend;
+}
+
 function sourceRow(node: HTMLElement, text: string, variants: Variant[], selected: number | null,
     hidden: ReadonlySet<string>, open: (v: Variant) => void) {
   const chars = Array.from(text), parts: Node[] = [];
@@ -227,7 +250,15 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
     host: Host & {showProject: (id: string | null) => void}, options: GoldenPreparationOptions = {}) {
   root.classList.add('golden-workspace');
   const nav = el('nav', 'segmented'); nav.setAttribute('aria-label', 'Source preparation views'); nav.hidden = true;
-  actions.prepend(nav);
+  const viewBar = el('div', 'golden-view-bar'), viewControls = el('div', 'golden-view-controls'), activity = el('div', 'golden-view-activity');
+  const filters = button('Visible witnesses', () => witnessPanel?.toggle(), 'quiet');
+  const legend = highlightLegend(), legendToggle = el('input');
+  legendToggle.type = 'checkbox'; legendToggle.setAttribute('role', 'switch'); legendToggle.setAttribute('aria-controls', legend.id);
+  legendToggle.onchange = () => {legend.hidden = !legendToggle.checked;};
+  const legendField = field('Legend', legendToggle); legendField.classList.add('golden-legend-control');
+  viewControls.append(filters, legendField); viewControls.hidden = activity.hidden = true;
+  viewBar.append(nav, viewControls, activity); actions.prepend(viewBar);
+  const view = root.parentElement ?? root;
   const hidden = new Set<string>();
   let draft: Preparation | null = null, timer = 0, conversation: PassageConversation | null = null;
   let tab = 'Workflow', selected: number | null = null, jumpTo: number | null = null, offset = 0, discussionTab = false;
@@ -241,6 +272,23 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
     const control = button(name, async () => {tab = name; await draw();}, 'segment');
     nav.append(control); return {name, control};
   });
+
+  const pageKey = (event: KeyboardEvent) => {
+    const {key, target} = event;
+    const direction = key === 'ArrowLeft' || key === 'ArrowUp' ? 'left' : key === 'ArrowRight' || key === 'ArrowDown' ? 'right' : null;
+    if (!direction || tab !== 'Text' || event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
+        event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (!(target instanceof HTMLElement) || (target !== document.body && !view.contains(target)) ||
+        target.isContentEditable || target.closest('input:not([type=checkbox]), textarea, select, [role=tablist]') ||
+        document.querySelector('dialog[open], .floating-panel:popover-open:not([inert])')) return;
+    const turn = root.querySelector<HTMLButtonElement>(`.golden-turn[data-action="${direction}"]`);
+    if (!turn) return;
+    event.preventDefault();
+    if (event.repeat || turn.disabled) return;
+    turn.focus({preventScroll: true});
+    turn.click();
+  };
+  document.addEventListener('keydown', pageKey);
 
   async function load(id: string) {
     const result = await api<Preparation>(paths + '/' + id);
@@ -287,6 +335,8 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
       control.setAttribute('aria-pressed', String(tab === name));
     }
     root.dataset.section = tab.toLowerCase();
+    viewControls.hidden = activity.hidden = tab !== 'Text';
+    activity.replaceChildren();
     const stage = stages.find(([key]) => key === current.stage)?.[1];
     const active = ['queued', 'running'].includes(current.state);
     const status = el('span', 'muted golden-status', current.result ? 'Golden Edition frozen' : stage + ' · ' + current.state);
@@ -376,7 +426,6 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
     offset = page.start;
     if (pagingCollation !== current.collation_ref) {previousPages.clear(); pagingCollation = current.collation_ref;}
     const desk = el('div', 'golden-desk'), documentPane = el('section', 'golden-document');
-    const toolbar = el('header', 'pane-header golden-toolbar'), tools = el('div', 'golden-actions');
     const navigate = async (start: number, control: HTMLButtonElement) => {
       const focused = document.activeElement === control;
       offset = start; selected = null; readerTop = 0; sheetOpen = discussionTab = false; await draw();
@@ -393,24 +442,23 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
     });
     previous.disabled = page.start === 0; next.disabled = page.next_offset === null;
     previous.classList.add('golden-turn'); next.classList.add('golden-turn');
-    const filters = button('Visible witnesses', () => witnessPanel?.toggle(), 'quiet');
+    previous.setAttribute('aria-keyshortcuts', 'ArrowLeft ArrowUp');
+    next.setAttribute('aria-keyshortcuts', 'ArrowRight ArrowDown');
+    previous.dataset.shortcut = '← / ↑'; next.dataset.shortcut = '→ / ↓';
     witnessPanel = new FloatingPanel(filters, 'Visible witnesses');
     witnessPanel.body.classList.add('golden-witness-popover');
-    const supportKey = el('p', 'muted', 'A dashed top edge marks support from hidden witnesses only.');
-    witnessPanel.body.append(witnessFilter(current.witnesses, hidden, updateComparison),
-      el('p', 'muted', 'Deeper tint shows more alternatives. Dots mark an open decision. A corner marks additional text.'), supportKey);
-    tools.append(filters);
-    toolbar.append(tools, status);
-    if (current.result) toolbar.append(button('Open translation project', () => host.openProject(current.result!.project_id), 'primary'));
-    if (active) toolbar.append(button('Pause', () => control('pause'), 'quiet'));
-    if (current.error || current.review_issues.length) toolbar.append(button('Review findings', async () => {
+    witnessPanel.body.append(witnessFilter(current.witnesses, hidden, updateComparison));
+    activity.append(status);
+    if (current.result) activity.append(button('Open translation project', () => host.openProject(current.result!.project_id), 'primary'));
+    if (active) activity.append(button('Pause', () => control('pause'), 'quiet'));
+    if (current.error || current.review_issues.length) activity.append(button('Review findings', async () => {
       tab = 'Workflow'; await draw();
     }, 'quiet'));
 
     const canvas = el('div', 'golden-canvas'), scroll = el('div', 'pane-body golden-document-body'), reader = el('article', 'golden-reader');
     const text = el('div', 'tibetan golden-text'); text.lang = 'bo'; text.tabIndex = -1;
     reader.append(text); scroll.append(reader);
-    canvas.append(previous, scroll, next); documentPane.append(toolbar, canvas);
+    canvas.append(previous, legend, scroll, next); documentPane.append(canvas);
     scroll.addEventListener('scroll', () => {if (scroll.isConnected) readerTop = scroll.scrollTop;});
 
     const panel = el('aside', 'inspector golden-variant-panel');
@@ -467,7 +515,6 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
         const site = page.variants.find(v => v.variant_id === next.variant_id);
         if (site) choose(site);
       });
-      supportKey.hidden = !text.querySelector('[data-hidden-support="true"]');
       readings.replaceChildren(...(variant ? readingRows(variant, current.witnesses, hidden,
         canChoose ? {reading: preview ?? variant.reading, choose: selectReading} : undefined) : []));
     }
@@ -563,7 +610,10 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
     form.append(submit);
   }
   void start().catch(report);
-  return () => {disposed = true; clearTimeout(timer); conversation?.dispose(); witnessPanel?.dispose();};
+  return () => {
+    disposed = true; clearTimeout(timer); document.removeEventListener('keydown', pageKey);
+    conversation?.dispose(); witnessPanel?.dispose();
+  };
 }
 
 export async function showSourceEvidence(host: Host, projectId: string, editionId: string, segmentId: number, tibetan: string) {

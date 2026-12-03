@@ -52,11 +52,20 @@ test('Golden Edition pages at the canvas edges and keeps decisions and discussio
   const insertion = place.locator(`.golden-mark[data-variant="${insertSite.variant_id}"]`);
   const otherMark = place.locator(`.golden-mark[data-variant="${otherSite.variant_id}"]`);
   const reader = place.locator('.golden-text');
+  const viewBar = place.locator('.fullscreen-header');
+  const witnesses = viewBar.getByRole('button', {name: 'Visible witnesses'});
+  const legendSwitch = viewBar.getByRole('switch', {name: 'Legend'});
+  const legend = place.locator('.golden-legend');
   const alternative = inspector.locator('.golden-reading-choice[data-reading="1"]');
   const record = inspector.getByRole('button', {name: 'Record reading'});
   await expect(insertion).toBeVisible();
   await expect(page.locator('dialog[open]')).toHaveCount(0);
   expect(await place.evaluate(node => node.getBoundingClientRect().width)).toBe(1440);
+  await expect(witnesses).toBeVisible();
+  await expect(legend).toBeHidden();
+  await legendSwitch.check();
+  await expect(legend.getByRole('listitem')).toHaveCount(7);
+  expect((await legend.boundingBox())!.y).toBeLessThan((await reader.boundingBox())!.y);
 
   const next = place.getByRole('button', {name: 'Next page'}), previous = place.getByRole('button', {name: 'Previous page'});
   const canvas = (await place.locator('.golden-document-body').boundingBox())!;
@@ -68,6 +77,16 @@ test('Golden Edition pages at the canvas edges and keeps decisions and discussio
   expect((await reader.boundingBox())!.width).toBeGreaterThan(700);
   const firstText = await reader.innerText();
   await expect(previous).toBeDisabled();
+  for (const [forward, back] of [['ArrowRight', 'ArrowLeft'], ['ArrowDown', 'ArrowUp']]) {
+    await page.keyboard.press(forward);
+    await expect(reader).not.toHaveText(firstText);
+    await expect(previous).toBeEnabled();
+    await page.keyboard.press(back);
+    await expect(reader).toHaveText(firstText);
+  }
+  await expect(legend).toBeVisible();
+  await legendSwitch.uncheck();
+  await expect(legend).toBeHidden();
   await next.focus();
   await page.keyboard.press('Enter');
   await expect(reader).not.toHaveText(firstText);
@@ -77,7 +96,7 @@ test('Golden Edition pages at the canvas edges and keeps decisions and discussio
 
   const checkWidth = async () => {
     const overflow = await place.evaluate(node => [...node.querySelectorAll(
-      '.golden-desk, .golden-document-body, .golden-variant-panel, .golden-variant-panel .pane-body, .golden-decision',
+      '.fullscreen-header, .golden-legend, .golden-desk, .golden-document-body, .golden-variant-panel, .golden-variant-panel .pane-body, .golden-decision',
     )].map(el => el.scrollWidth - el.clientWidth));
     expect(overflow.every(value => value <= 1)).toBe(true);
   };
@@ -91,10 +110,16 @@ test('Golden Edition pages at the canvas edges and keeps decisions and discussio
   await expect(reader).not.toContainText(addition);
   await expect(inspector.locator('.pane-context')).toHaveText(otherSite.discussion.text.trim());
   const discussion = inspector.getByRole('tab', {name: 'Discussion'});
-  await discussion.click();
+  await inspector.getByRole('tab', {name: 'Readings'}).focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(discussion).toHaveAttribute('aria-selected', 'true');
   await expect(inspector.getByText('Note at the other variant.')).toBeVisible();
   await expect(inspector.getByText('Note at the insertion.')).toHaveCount(0);
-  await inspector.getByLabel('Start a new thread').fill('Compare this reading with the facsimile.');
+  const composer = inspector.getByLabel('Start a new thread');
+  const comment = 'Compare this reading with the facsimile.';
+  await composer.fill(comment);
+  await page.keyboard.press('ArrowLeft');
+  await expect(composer).toHaveJSProperty('selectionStart', comment.length - 1);
   const posted = page.waitForResponse(response => response.ok() && response.request().method() === 'POST' &&
     response.url().endsWith(`/api/projects/${preparation.project_id}/threads`));
   await inspector.getByRole('button', {name: 'Post comment', exact: true}).click();
@@ -110,7 +135,7 @@ test('Golden Edition pages at the canvas edges and keeps decisions and discussio
   await expect(inspector.getByText('Note at the insertion.')).toBeVisible();
   await expect(inspector.getByText('Note at the other variant.')).toHaveCount(0);
   await expect(thread).toHaveCount(0);
-  await place.getByRole('button', {name: 'Visible witnesses'}).click();
+  await witnesses.click();
   const filters = page.getByRole('dialog', {name: 'Visible witnesses'});
   await filters.getByRole('checkbox', {name: /long additional passage/}).uncheck();
   await expect(insertion).toHaveCount(0);
@@ -121,6 +146,11 @@ test('Golden Edition pages at the canvas edges and keeps decisions and discussio
   await page.reload();
   await expect(insertion).toBeVisible();
   await expect(inspector).toBeHidden();
+  await expect(witnesses).toBeInViewport();
+  await legendSwitch.check();
+  await expect(legend).toBeInViewport();
+  await checkWidth();
+  await legendSwitch.uncheck();
   await otherMark.click();
   await discussion.click();
   await expect(thread).toHaveAttribute('data-status', 'completed');
