@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import unquote
 
-from fastapi import FastAPI, Header, Query, Request
+from fastapi import Depends, FastAPI, Header, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -893,9 +893,14 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     def retry_backup(task_id: str):
         return services.backups.retry(task_id)
 
+    def backup_file(task_id: str):
+        with services.backups.download(task_id) as path:
+            yield path
+
+    prepared_backup = Depends(backup_file)
+
     @app.get('/api/backups/{task_id}/download')
-    def download_backup(task_id: str):
-        path = services.backups.download(task_id)
+    def download_backup(path: Path = prepared_backup):
         return FileResponse(path, media_type='application/zip', filename=path.name)
 
     @app.post('/api/backups/import')

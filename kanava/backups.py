@@ -20,7 +20,7 @@ import sys
 import tempfile
 import threading
 import zipfile
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
@@ -28,7 +28,7 @@ from types import SimpleNamespace
 
 from pydantic import ValidationError
 
-from . import __version__
+from . import __version__, incremental_backups
 from .contracts import (
     BackupFile,
     BackupManifest,
@@ -113,7 +113,12 @@ def expected_schema():
 
 def audit_database(path):
     """Hash every artifact; check authority edges and transactional query projections."""
-    db = sqlite3.connect(f"{Path(path).as_uri()}?mode=ro", uri=True)
+    with closing(sqlite3.connect(f"{Path(path).as_uri()}?mode=ro", uri=True)) as db:
+        db.execute("BEGIN")
+        return audit_snapshot(db)
+
+
+def audit_snapshot(db):
     db.row_factory = sqlite3.Row
     try:
         db.execute("PRAGMA trusted_schema=OFF")
@@ -353,8 +358,6 @@ def audit_database(path):
         }
     except (sqlite3.Error, ValueError, KeyError, TypeError) as exc:
         fail("BACKUP_INTEGRITY", f"The archive database is incomplete or unsupported: {type(exc).__name__}.")
-    finally:
-        db.close()
 
 
 class Backups:
@@ -407,6 +410,10 @@ class Backups:
         with self.r.connection() as db:
             pref, version = self.preferences(db)
         successes = [t for t in tasks if t["action"] == "create" and t["state"] == "completed"]
+        for task in successes:
+            path = Path(task["archive_path"])
+            task["available"] = path.is_file() and not path.is_symlink()
+            task["incremental"] = path.name == incremental_backups.STORE
         failures = [t for t in tasks if t["state"] == "failed"]
         git_status = None
         server_root = getattr(self.r, "hosted_server_root", None)
@@ -422,7 +429,7 @@ class Backups:
             "preferences": pref.model_dump(),
             "version": version,
             "tasks": tasks[:100],
-            "last_success": successes[0] if successes else None,
+            "last_success": next((t for t in successes if t["available"]), None),
             "last_failure": failures[0] if failures else None,
             "worker_error": self.error,
             "library": str(self.r.directory),
@@ -613,6 +620,18 @@ class Backups:
             )
         return True
 
+    def file_blocks(self, name, path, expected, block_size, entries):
+        sha, size = hashlib.sha256(), 0
+        with path.open("rb") as src:
+            while chunk := src.read(block_size):
+                self.check_stop()
+                sha.update(chunk)
+                size += len(chunk)
+                yield chunk
+        if expected and (sha.hexdigest() != expected[0] or expected[1] is not None and size != expected[1]):
+            fail("BACKUP_INTEGRITY", f"Required file {name} failed its pinned hash/size check.")
+        entries.append(BackupFile(path=name, sha256=sha.hexdigest(), size=size))
+
     def create(self, task):
         directory = self.directory(task.directory)
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -630,6 +649,9 @@ class Backups:
                 "archive_bytes": destination.stat().st_size,
                 "content_checkpoint": manifest.content_checkpoint,
             }
+        store = directory / incremental_backups.STORE
+        if task.automatic and (saved := incremental_backups.existing(store, task, self.check_stop)):
+            return saved
         with tempfile.TemporaryDirectory(prefix=".kanava-backup-", dir=directory) as tmp:
             stage = Path(tmp)
             database = stage / "kanava.sqlite3"
@@ -671,33 +693,15 @@ class Backups:
                         files.append(("runtime/" + attempt + "/" + name, copied, None))
                     except FileNotFoundError:
                         pass  # The execution finished after the logical checkpoint.
-            self.update(task.task_id, stage="writing_archive")
-            archive = stage / "archive.kanava"
-            entries = []
-            with zipfile.ZipFile(
-                archive, "x", compression=zipfile.ZIP_DEFLATED, compresslevel=1, allowZip64=True
-            ) as z:
+
+            def capture(write, block_size):
+                entries = []
                 for name, path, expected in files:
                     self.check_stop()
                     if not path.is_file() or path.is_symlink():
-                        fail(
-                            "BACKUP_DEPENDENCY_MISSING",
-                            f"Required file {name} is missing or is a symbolic link.",
-                        )
-                    sha = hashlib.sha256()
-                    size = 0
-                    with path.open("rb") as src, z.open(name, "w", force_zip64=True) as out:
-                        while chunk := src.read(1024**2):
-                            self.check_stop()
-                            out.write(chunk)
-                            sha.update(chunk)
-                            size += len(chunk)
-                    if expected and (
-                        sha.hexdigest() != expected[0] or expected[1] is not None and size != expected[1]
-                    ):
-                        fail("BACKUP_INTEGRITY", f"Required file {name} failed its pinned hash/size check.")
-                    entries.append(BackupFile(path=name, sha256=sha.hexdigest(), size=size))
-                manifest = BackupManifest(
+                        fail("BACKUP_DEPENDENCY_MISSING", f"Required file {name} is missing or is a symbolic link.")
+                    write(name, self.file_blocks(name, path, expected, block_size, entries))
+                return BackupManifest(
                     archive_id=task.task_id,
                     library_id=self.library_id,
                     app_version=__version__,
@@ -707,6 +711,22 @@ class Backups:
                     counts=audit["counts"],
                     incomplete_attempts=audit["incomplete"],
                 )
+
+            if task.automatic:
+                self.update(task.task_id, stage="saving_changes")
+                result = incremental_backups.save(store, task, capture, self.check_stop)
+                fsync_directory(directory)
+                return result
+
+            self.update(task.task_id, stage="writing_archive")
+            archive = stage / "archive.kanava"
+            with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as z:
+                def write(name, chunks):
+                    with z.open(name, "w", force_zip64=True) as out:
+                        for chunk in chunks:
+                            out.write(chunk)
+
+                manifest = capture(write, 1024**2)
                 z.writestr("manifest.json", json_bytes(manifest))
             with archive.open("rb") as handle:
                 os.fsync(handle.fileno())
@@ -901,12 +921,19 @@ class Backups:
             "destination": str(destination),
         }
 
+    @contextmanager
     def download(self, task_id):
         with self.r.connection() as db:
             task, _ = self.r.entity(db, task_id, BackupTask, "backup_task")
         if task.library_id != self.library_id or task.action != "create" or task.state != "completed":
             fail("BACKUP_NOT_FOUND", "A completed backup from this library is required.", 404)
         path = Path(task.archive_path)
+        if task.automatic and path.name == incremental_backups.STORE:
+            with tempfile.TemporaryDirectory(prefix=".kanava-download-", dir=path.parent) as tmp:
+                archive = Path(tmp) / (task_id + ".kanava")
+                incremental_backups.export(path, task_id, archive, task=task)
+                yield archive
+            return
         if path.is_symlink() or not path.is_file() or hash_file(path) != task.archive_sha256:
             fail("BACKUP_INTEGRITY", "This backup is missing or has changed since it was verified.")
-        return path
+        yield path

@@ -2,6 +2,23 @@
 
 The Backups panel provides automatic backups, a directory and interval preference, manual creation, failure/retry history, portable download and archive upload/restore. The default interval is 60 minutes after changes. Backups are written outside the live library, with no automatic deletion of older copies. Opening a restored library currently uses the normal `kanava --library` argument.
 
+## Automatic restore points
+
+The first automatic backup writes a baseline to `automatic.kanava-store`. Later backups reuse identical 64 KiB blocks and sections of the block index. Each restore point lists everything it needs. Recovering a point does not require replaying earlier changes. The displayed size added counts new compressed data and the index, excluding SQLite overhead. The worker still reads the full library and uses a temporary SQLite snapshot for consistency and validation. Allow space for that snapshot. Manual backups, earlier portable archives and downloads remain standalone `.kanava` files.
+
+Keep an independent copy of the store. Shared blocks can affect several restore points if lost. Copy it while the worker is stopped or use SQLite's online backup command for a consistent copy. If the original library is unavailable, use the installed Kanava package to list restore points and export one to a new file.
+
+```sh
+python -m kanava.incremental_backups /backup/automatic.kanava-store
+python -m kanava.incremental_backups /backup/automatic.kanava-store --point POINT_ID --output recovered.kanava
+```
+
+Open Backups and restore the exported archive into a new directory. Export checks the point, blocks and file hashes before publishing the archive. Restore performs the normal database and dependency checks. An interrupted automatic write commits neither a partial point nor its new blocks.
+
+The separate hosted Git export now audits and reads the same SQLite transaction. It writes changed files without making another full temporary database. A long export can retain WAL pages until the read transaction closes.
+
+## Portable archives
+
 The logical checkpoint is SQLite's online backup, so ongoing editing does not pause for archive compression. The archive contains the full database, every retained dictionary data/index version, pending local dictionary imports, pinned fonts and licenses, and available partial logs for unfinished CLI attempts. KVP and lookup implementations/profiles are already immutable database artifacts. The package is published atomically without replacing an existing file. Shutdown leaves incomplete work resumable; a crash after publication reconciles the existing archive.
 
 Restore verifies the declared schema and file list, SHA-256 hashes, sizes, SQLite integrity/relations, supported SQL schema, immutable record references, source reconstruction, token ownership, accepted alignment, query projections and dictionary/font dependencies before publication. Unsafe paths, duplicate/encrypted/symlink entries and undeclared files are rejected. Inputs are bounded to 64 GiB compressed/256 GiB expanded. A restored directory is published atomically with no-replace semantics; an existing directory, including an empty one created during validation, is preserved.
