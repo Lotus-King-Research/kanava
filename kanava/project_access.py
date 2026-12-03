@@ -79,7 +79,7 @@ _ENTITY_KINDS = {
     'projects': 'project', 'editions': 'translation_edition', 'source-editions': 'source_edition',
     'source-drafts': 'source_draft', 'alignment-proposals': 'alignment_request',
     'phonetic-drafts': 'phonetic_draft', 'publication-tasks': 'publication_task',
-    'golden-editions': 'golden_preparation', 'review-runs': 'review_run',
+    'review-runs': 'review_run',
     'review-records': 'segment_review', 'review-contexts': 'external_review_context', 'policies': 'policy',
 }
 _RECORD_KINDS = {'publication-documents': 'publication_document', 'publications': 'publication'}
@@ -103,7 +103,16 @@ def _project_ids(db, group, key, projects):
     """Resolve the primary resource, then check its project against the grant."""
     if group == 'settings':
         group = 'projects'
-    if group in _ENTITY_KINDS:
+    if group == 'golden-editions':
+        # A preparation is saved before its project exists, so its indexed project ID can be empty.
+        rows = db.execute("""
+            SELECT project.id FROM entities AS preparation
+            JOIN entities AS project ON project.id = json_extract(preparation.data, '$.project_id')
+              AND project.kind = 'project'
+              AND json_extract(project.data, '$.golden_preparation_id') = preparation.id
+            WHERE preparation.id = ? AND preparation.kind = 'golden_preparation'
+        """, (key,))
+    elif group in _ENTITY_KINDS:
         sql = 'SELECT project_id FROM entities WHERE id=? AND kind=?'
         if group == 'policies':
             sql += " AND json_extract(data,'$.scope') IN ('project','edition')"

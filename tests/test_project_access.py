@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 from kanava.contracts import SegmentProposal
 from kanava.hosted import COOKIE, create_hosted_app
 from tests import test_hosted as protocol
+from tests.test_golden_edition import payload as golden_payload
 from tests.test_hosted import ORIGIN, login
 
 hosted = protocol.hosted
@@ -130,3 +131,37 @@ def test_shared_glossary_and_project_notes_stay_project_bound(hosted):
     posted = editor.put(path + '/annotations/terminology-note', headers=USER, json=annotation)
     assert posted.status_code == 200, posted.text
     assert owner.get(path + '/editorial/notes/terminology-note').json()['body'] == 'Check terminology.'
+
+
+def test_shared_golden_edition_opens_after_preparation_is_linked_to_project(hosted):
+    app, owner, first, second = hosted
+    login(owner)
+    services = app.state.libraries[first, 'library'].state.services
+    payload = golden_payload([])
+    created = owner.post('/api/golden-editions', headers={**USER, 'X-Operation-Id': 'golden-prepare'}, json=payload)
+    assert created.status_code == 200, created.text
+    draft = created.json()
+    assert draft['project_id'] is None
+    golden = f"/api/golden-editions/{draft['preparation_id']}"
+    for index, action in enumerate(('run', 'run', 'accept', 'run')):
+        advanced = owner.post(golden + '/control', headers={**USER, 'X-Operation-Id': f'golden-step-{index}'},
+                              json={'expected_version': draft['entity_version'], 'action': action})
+        assert advanced.status_code == 200, advanced.text
+        if action == 'run':
+            assert services.pipeline.run_next()
+        draft = owner.get(golden).json()
+        assert draft['state'] != 'blocked', draft['error']
+    project = f"/api/projects/{draft['project_id']}"
+    expected_text = owner.get(golden + '/text')
+    assert expected_text.status_code == 200, expected_text.text
+
+    editor = TestClient(app, base_url=ORIGIN, cookies={COOKIE: app.state.accounts.issue(second, 'session')})
+    assert editor.get(golden).status_code == 404
+    assert owner.put(project + '/access', headers=USER, json={'username': 'second'}).status_code == 200
+    assert editor.get(project).json()['project']['golden_preparation_id'] == draft['preparation_id']
+    assert editor.get(golden).json() == draft
+    assert editor.get(golden + '/text').json() == expected_text.json()
+
+    assert owner.delete(f'{project}/access/{second}', headers=USER).status_code == 200
+    assert editor.get(golden).status_code == 404
+    assert editor.get(golden + '/text').status_code == 404
