@@ -780,7 +780,8 @@ class Workbench {
     if (this.project) {await this.openFullscreen('library', {layout}); return;}
     if (this.fullscreen) await this.closeFullscreen();
     if (layout && layout !== libraryLayout()) await this.libraryRender?.(layout);
-    else (this.libraryBrowser?.focus() ?? this.scroll.querySelector<HTMLElement>('.library-home')?.focus({preventScroll: true}));
+    else if (this.libraryBrowser) this.libraryBrowser.focus();
+    else this.scroll.querySelector<HTMLElement>('.library-home')?.focus({preventScroll: true});
   }
   /** Opens a project chosen in the Library; the project already open only needs the Library out of the way. */
   private async openFromLibrary(id: string, reopen = false) {
@@ -944,11 +945,13 @@ class Workbench {
     document.title = project ? `${project.project.title} — Kanava` : 'Library — Kanava'; this.main.setAttribute('aria-label', project?.project.title ?? 'Library');
     this.appbar.setAttribute('aria-label', 'Application bar');
     const place = el('div', 'bar-place');
+    const title = bind(button('', () => this.openLibrary(), 'quiet bar-title'), 'library');
+    const name = el('span', 'bar-title-text', project?.project.title ?? 'Library');
+    if (/[ༀ-࿿]/u.test(name.textContent ?? '')) name.lang = 'bo';
+    title.dataset.tooltip = 'Library'; title.setAttribute('aria-description', 'Opens the Library');
+    title.append(name); place.append(title);
     if (project) {
-      // The title opens the Library, where every text is.
-      const title = bind(el('button', 'quiet bar-title'), 'library'); title.type = 'button'; title.addEventListener('click', () => void this.openLibrary().catch(report));
-      const name = el('span', 'bar-title-text', project.project.title); if (/[ༀ-࿿]/u.test(project.project.title)) name.lang = 'bo';
-      this.barSubtitle = el('span', 'bar-subtitle'); title.append(name, this.barSubtitle); title.dataset.tooltip = 'Library'; title.setAttribute('aria-description', 'Opens the Library'); place.append(title);
+      this.barSubtitle = el('span', 'bar-subtitle'); title.append(this.barSubtitle);
       if (edition && !this.sourceEditor) {
         const editionMenu = select(project.editions.filter(e => !e.archived).map(e => ({label: editionLabel(e), value: e.translation_edition_id})), edition.translation_edition_id);
         editionMenu.className = 'edition-menu'; editionMenu.setAttribute('aria-label', 'Translation edition'); editionMenu.dataset.tooltip = `${edition.name} · ${edition.target_language}`;
@@ -961,7 +964,7 @@ class Workbench {
         meter.setAttribute('aria-label', 'Passages Ready'); draft.hidden = true; progress.append(meter, text, draft); this.barProgress = {meter, text, draft};
         place.append(editionMenu, progress);
       }
-    } else place.append(el('span', 'bar-title-text', 'Library'));
+    }
     const modes = el('nav', 'bar-modes'); modes.setAttribute('aria-label', 'Mode');
     if (this.sourceEditor) modes.append(button('Return to translations', () => this.endSourceEdit(), 'quiet'));
     else if (project && edition) {
