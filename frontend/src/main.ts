@@ -56,7 +56,7 @@ import {Publications} from './publications';
 import {layouts, TextViewport, type Item, type ReadingPosition, type ViewUnit} from './viewport';
 import {SourceEditor, type SourceDraftState} from './source_editor';
 import {sourceHeader, sourceObject} from './source_content';
-import {api, button, clientId, dialog, dialogActions, el, field, input, notify, operation, report, select} from './client';
+import {api, button, clientId, dialog, dialogActions, el, field, input, notify, operation, report, select, startupRead} from './client';
 import {motion} from './motion';
 import {stamped} from './dates';
 import {DraftSession, pendingDrafts, forgetPending, undoPassage} from './drafts';
@@ -264,7 +264,7 @@ class Workbench {
     });
     document.addEventListener('input',()=>requestAnimationFrame(()=>this.syncToolbar()));
     document.addEventListener('focusin',event=>{if(event.target instanceof HTMLElement&&event.target.closest('.thread-pane textarea,.version-inspector')){this.editingSelection=null;this.syncToolbar();}});
-    await this.appearance.load(); await this.reloadLibrary();
+    await this.appearance.load(); this.projects = await startupRead<Project[]>('/projects');
     void Promise.all([document.fonts.load('24px \"Noto Serif Tibetan\"', 'བོད་'), document.fonts.load('19px Lora', 'Translation')]).then(fonts => { if (fonts.some(f => f.length === 0)) notify('A bundled font could not load. The current display is using a fallback.', true); }).catch(report);
     try {const link = readProjectLink(); if (link) {this.restoring = true; const prior = (history.state as Visit | null)?.kanava; await this.openBookmark(link, prior?.project === link.project && prior.edition === link.edition && prior.view === link.view);}} catch (error) {report(error);} finally {this.restoring = false;}
     if (!this.project) {

@@ -1,5 +1,6 @@
 import {saveState} from './save_state';
 import {accountDatabase, hostedAccount} from './account';
+import {ApiError, startupRead} from './client';
 
 const nativeStorage = window.localStorage;
 const prefix = `kanava-account:${hostedAccount}:`;
@@ -29,12 +30,16 @@ export async function flushRecovery():Promise<void>{
 }
 export async function startHosted():Promise<void>{
   if(!hostedAccount)return;
-  const response=await fetch('/api/account/recovery');if(!response.ok)throw new Error('Sign in to restore workspace drafts.');
-  const {entries}=await response.json() as {entries:{key:string;value:Snapshot}[]};const saved=entries.find(entry=>entry.key===recoveryKey)?.value;
+  const {entries}=await startupRead<{entries:{key:string;value:Snapshot}[]}>('/account/recovery').catch(error=>{
+    if(error instanceof ApiError&&error.status===401)throw new Error('Sign in to restore workspace drafts.');
+    throw error;
+  });
+  const saved=entries.find(entry=>entry.key===recoveryKey)?.value;
   if(saved){for(const [key,value] of Object.entries(saved.local))if(nativeStorage.getItem(prefix+key)===null)nativeStorage.setItem(prefix+key,value);
     for(const snapshot of saved.databases){if(!databases.map(accountDatabase).includes(snapshot.name))continue;const db=await open(snapshot.name,snapshot.version,snapshot.stores);try{const names=[...db.objectStoreNames];const counts=await Promise.all(names.map(name=>new Promise<number>((resolve,reject)=>{const request=db.transaction(name).objectStore(name).count();request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);})));if(counts.some(count=>count>0))continue;for(const [name,definition] of Object.entries(snapshot.stores)){if(!db.objectStoreNames.contains(name))continue;const count=await new Promise<number>((resolve,reject)=>{const request=db.transaction(name).objectStore(name).count();request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});if(count)continue;await new Promise<void>((resolve,reject)=>{const tx=db.transaction(name,'readwrite'),store=tx.objectStore(name);for(const row of definition.rows){const value=row as {key:string};const key=Array.isArray(definition.keyPath)?definition.keyPath.map(field=>(row as Record<string,IDBValidKey>)[field]):definition.keyPath?(row as Record<string,IDBValidKey>)[definition.keyPath]:value.key;const existing=store.get(key);existing.onsuccess=()=>{if(!existing.result)store.put(row);};}tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);});}}finally{db.close();}}
   }
-  await flushRecovery().catch(()=>{});setInterval(()=>void flushRecovery().catch(()=>{}),2000);
+  // Restore first, then let the server copy catch up while the workbench opens.
+  void flushRecovery().catch(()=>{});setInterval(()=>void flushRecovery().catch(()=>{}),2000);
 }
 export async function signOut():Promise<void>{
   await flushRecovery();const response=await fetch('/auth/logout',{method:'POST'});if(!response.ok)throw new Error('Sign out did not complete.');active=false;location.assign('/login');
