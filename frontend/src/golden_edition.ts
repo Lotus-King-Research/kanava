@@ -50,22 +50,51 @@ function labelledLink(label: string, href: string) {
   return link;
 }
 
-function sourceRow(node: HTMLElement, text: string, variants: Variant[], selected: number | null, open: (v: Variant) => void) {
+function witnessFilter(witnesses: Witness[], hidden: Set<string>, update: () => void) {
+  const filter = el('fieldset', 'golden-witness-filter'), options = el('div', 'golden-actions');
+  filter.append(el('legend', 'field-label', 'Visible witnesses'), options);
+  for (const witness of witnesses) {
+    const toggle = el('input');
+    toggle.type = 'checkbox';
+    toggle.checked = !hidden.has(witness.witness_id);
+    toggle.onchange = () => {
+      if (toggle.checked) hidden.delete(witness.witness_id);
+      else hidden.add(witness.witness_id);
+      update();
+    };
+    options.append(field(witness.name, toggle));
+  }
+  return filter;
+}
+
+function visibleAttestations(reading: Reading, hidden: ReadonlySet<string>) {
+  return reading.attestations.filter(attestation => !hidden.has(attestation.witness_id));
+}
+
+function sourceRow(node: HTMLElement, text: string, variants: Variant[], selected: number | null,
+    hidden: ReadonlySet<string>, open: (v: Variant) => void) {
   const chars = Array.from(text), parts: Node[] = [];
   let cursor = 0;
   for (const variant of variants) {
     const start = variant.passage_start, end = variant.passage_end;
+    const count = variant.readings.filter((reading, index) =>
+      index !== variant.reading && visibleAttestations(reading, hidden).length > 0).length;
+    const openReview = variant.needs_review ?? variant.decision === null;
+    const isSelected = selected === variant.variant_id;
+    const hiddenSupport = count > 0 && !visibleAttestations(variant.readings[variant.reading], hidden).length;
+    if (!count && (start === end || (!openReview && !isSelected))) continue;
     parts.push(document.createTextNode(chars.slice(cursor, start).join('')));
-    const count = variant.readings.length - 1;
     const mark = button(chars.slice(start, end).join(''), () => open(variant), 'golden-mark');
     mark.dataset.density = String(Math.min(3, count));
     mark.dataset.gap = String(start === end);
-    const openReview = variant.needs_review ?? variant.decision === null;
     mark.dataset.open = String(openReview);
+    mark.dataset.hiddenSupport = String(hiddenSupport);
     mark.dataset.variant = String(variant.variant_id);
-    mark.setAttribute('aria-pressed', String(selected === variant.variant_id));
+    mark.setAttribute('aria-pressed', String(isSelected));
     mark.setAttribute('aria-label', (start === end ? 'Text in another witness' : mark.textContent) +
-      (count === 1 ? ', one alternative' : ', ' + count + ' alternatives') + (openReview ? ', needs review' : ', reading reviewed'));
+      (count === 1 ? ', one alternative' : ', ' + count + ' alternatives') +
+      (hiddenSupport ? ', chosen reading supported only by hidden witnesses' : '') +
+      (openReview ? ', needs review' : ', reading reviewed'));
     parts.push(mark);
     cursor = end;
   }
@@ -73,22 +102,29 @@ function sourceRow(node: HTMLElement, text: string, variants: Variant[], selecte
   node.replaceChildren(...parts);
 }
 
-function readingRows(variant: Variant, witnesses: Witness[]) {
-  return variant.readings.map((reading, index) => {
+function readingRows(variant: Variant, witnesses: Witness[], hidden: ReadonlySet<string>) {
+  const rows: HTMLElement[] = [];
+  for (const [index, reading] of variant.readings.entries()) {
+    const attestations = visibleAttestations(reading, hidden);
+    const inEdition = variant.reading === index;
+    if (!inEdition && !attestations.length) continue;
+    const text = inEdition ? reading.text : attestations[0].text;
     const card = el('div', 'golden-reading');
-    card.append(el('div', reading.text ? 'tibetan' : 'muted', reading.text || 'Text absent at this position'));
-    if (variant.reading === index) card.append(el('span', 'muted', 'In edition'));
-    for (const attestation of reading.attestations) {
+    card.append(el('div', text ? 'tibetan' : 'muted', text || 'Text absent at this position'));
+    if (inEdition) card.append(el('span', 'muted',
+      attestations.length ? 'In edition' : 'In edition · Supported only by hidden witnesses'));
+    for (const attestation of attestations) {
       const witness = witnesses.find(w => w.witness_id === attestation.witness_id);
       const row = el('p', 'muted', (witness?.name ?? attestation.witness_id) +
         (attestation.locators.length ? ' · ' + attestation.locators.join(', ') : ' · scalars ' + attestation.start + '–' + attestation.end));
       if (witness?.source_url) row.append(' ', labelledLink('Text', witness.source_url));
       if (witness?.facsimile_url) row.append(' ', labelledLink('Facsimile', witness.facsimile_url));
-      if (attestation.text !== reading.text) row.append(el('span', 'tibetan golden-attestation', attestation.text));
+      if (attestation.text !== text) row.append(el('span', 'tibetan golden-attestation', attestation.text));
       card.append(row);
     }
-    return card;
-  });
+    rows.push(card);
+  }
+  return rows;
 }
 
 function discussionPane(root: HTMLElement, host: Host, projectId: string, editionId: string, target: Discussion) {
@@ -143,6 +179,7 @@ function sourceFields(root: HTMLElement, previous: WitnessInput[] = []) {
 export function prepareGoldenEdition(host: Host, preparationId?: string) {
   const modal = dialog('Prepare source', true), root = el('div', 'golden-workspace');
   modal.append(root);
+  const hidden = new Set<string>();
   let draft: Preparation | null = null, timer = 0, notes: ThreadPane | null = null;
   let tab = 'Workflow', selected: number | null = null, offset = 0, noteTab = false;
   let generation = 0;
@@ -281,21 +318,30 @@ export function prepareGoldenEdition(host: Host, preparationId?: string) {
     (title.firstElementChild as HTMLButtonElement).disabled = page.start === 0;
     (title.lastElementChild as HTMLButtonElement).disabled = page.next_offset === null;
     const text = el('div', 'tibetan golden-text'); text.lang = 'bo';
-    const panel = el('aside', 'golden-variant-panel');
-    reader.append(title, text, el('p', 'muted', 'Deeper tint shows more alternatives. Dotted underline marks an open decision. A corner marks additional text.'));
+    const panel = el('aside', 'golden-variant-panel'), readings = el('div', 'golden-readings');
+    const legend = el('p', 'muted', 'Deeper tint shows more alternatives. Dotted underline marks an open decision. A corner marks additional text.');
+    const supportKey = el('span', '', ' A dashed top edge marks support from hidden witnesses only.');
+    legend.append(supportKey);
+    let variant = page.variants.find(v => v.variant_id === selected) ?? page.variants[0];
+    reader.append(title, witnessFilter(current.witnesses, hidden, updateComparison), text, legend);
     split.append(reader, panel); root.append(split);
-    const choose = (variant: Variant) => {selected = variant.variant_id; noteTab = false; update();};
+    const choose = (next: Variant) => {variant = next; selected = next.variant_id; noteTab = false; update();};
     const discussed = page.variants.find(v => v.discussion.notes?.some(note => note.state === 'open'));
     if (discussed) title.append(iconButton('notes', 'Open source Notes', () => {
-      selected = discussed.variant_id; noteTab = true; update();
+      variant = discussed; selected = discussed.variant_id; noteTab = true; update();
     }));
+    function updateComparison() {
+      sourceRow(text, page.text, page.variants, variant?.variant_id ?? null, hidden, choose);
+      supportKey.hidden = !text.querySelector('[data-hidden-support="true"]');
+      readings.replaceChildren(...(variant ? readingRows(variant, current.witnesses, hidden) : []));
+    }
     function update() {
       notes?.dispose(); notes = null;
-      const variant = page.variants.find(v => v.variant_id === selected) ?? page.variants[0];
-      sourceRow(text, page.text, page.variants, variant?.variant_id ?? null, choose);
+      const currentVariant = variant;
+      updateComparison();
       panel.replaceChildren();
-      if (!variant) {panel.append(el('p', 'muted', 'No variants in this passage.')); return;}
-      const status = variant.needs_review ? 'Needs review' : variant.decision ? 'Reviewed reading · ' + variant.decision.actor : 'Needs review';
+      if (!currentVariant) {panel.append(el('p', 'muted', 'No variants in this passage.')); return;}
+      const status = currentVariant.needs_review ? 'Needs review' : currentVariant.decision ? 'Reviewed reading · ' + currentVariant.decision.actor : 'Needs review';
       const nav = el('div', 'golden-actions');
       nav.append(button('Readings', () => {noteTab = false; update();}, 'quiet'),
         button('Notes', () => {noteTab = true; update();}, 'quiet'));
@@ -303,23 +349,23 @@ export function prepareGoldenEdition(host: Host, preparationId?: string) {
       if (noteTab && current.project_id && current.discussion_edition_id) {
         const thread = el('div');
         panel.append(thread);
-        notes = discussionPane(thread, host, current.project_id, current.discussion_edition_id, variant.discussion);
+        notes = discussionPane(thread, host, current.project_id, current.discussion_edition_id, currentVariant.discussion);
         return;
       }
-      const rows = readingRows(variant, current.witnesses);
+      panel.append(readings);
       const canChoose = !active && !current.result && ['choose', 'review', 'handoff'].includes(current.stage);
       if (canChoose) {
-        const reading = select(variant.readings.map((item, index) => ({value: String(index),
-          label: item.text.trim() || 'Text absent'})), String(variant.reading));
-        const reason = input(variant.decision?.reason ?? '');
-        panel.append(...rows, field('Chosen reading', reading), field('Editorial reason', reason),
+        const reading = select(currentVariant.readings.map((item, index) => ({value: String(index),
+          label: item.text.trim() || 'Text absent'})), String(currentVariant.reading));
+        const reason = input(currentVariant.decision?.reason ?? '');
+        panel.append(field('Chosen reading', reading), field('Editorial reason', reason),
           button('Record reading', async () => {
             draft = await api<Preparation>(route() + '/reading', 'PUT', {
-              expected_version: current.entity_version, variant_id: variant.variant_id, reading: Number(reading.value), reason: reason.value,
+              expected_version: current.entity_version, variant_id: currentVariant.variant_id, reading: Number(reading.value), reason: reason.value,
             });
-            selected = variant.variant_id; await draw();
+            selected = currentVariant.variant_id; await draw();
           }, 'primary'));
-      } else panel.append(...rows);
+      }
     }
     update();
   }
@@ -359,35 +405,48 @@ export async function showSourceEvidence(host: Host, projectId: string, editionI
   const evidence = await api<Evidence | null>('/editions/' + editionId + '/segments/' + segmentId + '/source-evidence');
   if (!modal.open) return;
   if (!evidence) {root.append(el('p', 'muted', 'This passage has no Golden Edition evidence.')); return;}
+  const hidden = new Set<string>();
   let active = evidence.variants[0], pane: ThreadPane | null = null;
   modal.addEventListener('close', () => pane?.dispose());
   const mode = strategies.find(item => item.value === evidence.strategy)?.label;
   const text = el('div', 'tibetan golden-text'), detail = el('aside', 'golden-variant-panel');
+  const readings = el('div', 'golden-readings');
+  const supportKey = el('p', 'muted', 'A dashed top edge marks support from hidden witnesses only.');
   text.lang = 'bo';
-  const split = el('div', 'golden-split'); split.append(text, detail);
+  const reader = el('div', 'golden-reader'), split = el('div', 'golden-split');
+  reader.append(witnessFilter(evidence.witnesses, hidden, updateComparison), text, supportKey);
+  split.append(reader, detail);
   root.append(el('p', 'muted', (mode ?? evidence.strategy) + ' · Reviewed by ' + evidence.review.actor), split);
-  function show(variant?: Variant) {
-    pane?.dispose(); pane = null;
-    detail.replaceChildren();
-    sourceRow(text, tibetan, evidence!.variants, variant?.variant_id ?? null,
-      next => {active = next; show(active);});
-    if (!variant) {
-      detail.append(el('p', 'muted', 'No alternative readings in this passage.'));
-      for (const witness of evidence!.witnesses) {
-        const row = el('p', '', witness.name);
-        if (witness.source_url) row.append(' ', labelledLink('Text', witness.source_url));
-        if (witness.facsimile_url) row.append(' ', labelledLink('Facsimile', witness.facsimile_url));
-        detail.append(row);
-      }
+  function updateComparison() {
+    sourceRow(text, tibetan, evidence!.variants, active?.variant_id ?? null, hidden, next => {active = next; show();});
+    supportKey.hidden = !text.querySelector('[data-hidden-support="true"]');
+    if (active) {
+      readings.replaceChildren(...readingRows(active, evidence!.witnesses, hidden));
       return;
     }
-    detail.append(...readingRows(variant, evidence!.witnesses));
-    if (variant.decision?.reason) detail.append(el('p', '', variant.decision.reason));
-    detail.append(button('Source Notes', () => {
-      pane?.dispose();
-      const thread = el('div'); detail.replaceChildren(button('Readings', () => show(active), 'quiet'), thread);
-      pane = discussionPane(thread, host, projectId, evidence!.discussion_edition_id, variant.discussion);
-    }, 'quiet'));
+    readings.replaceChildren();
+    for (const witness of evidence!.witnesses) {
+      if (hidden.has(witness.witness_id)) continue;
+      const row = el('p', '', witness.name);
+      if (witness.source_url) row.append(' ', labelledLink('Text', witness.source_url));
+      if (witness.facsimile_url) row.append(' ', labelledLink('Facsimile', witness.facsimile_url));
+      readings.append(row);
+    }
   }
-  show(active);
+  function show() {
+    pane?.dispose(); pane = null;
+    updateComparison();
+    detail.replaceChildren();
+    const variant = active;
+    if (variant) {
+      detail.append(readings);
+      if (variant.decision?.reason) detail.append(el('p', '', variant.decision.reason));
+      detail.append(button('Source Notes', () => {
+        pane?.dispose();
+        const thread = el('div'); detail.replaceChildren(button('Readings', show, 'quiet'), thread);
+        pane = discussionPane(thread, host, projectId, evidence!.discussion_edition_id, variant.discussion);
+      }, 'quiet'));
+    } else detail.append(el('p', 'muted', 'No alternative readings in this passage.'), readings);
+  }
+  show();
 }
