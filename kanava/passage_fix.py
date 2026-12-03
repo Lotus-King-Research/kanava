@@ -7,27 +7,32 @@ from dataclasses import dataclass
 from difflib import SequenceMatcher
 from functools import partial
 
+from pydantic import ValidationError
+
 from .batch_processing import (
     MEMBER_VALIDATION_ERRORS,
     REVIEW_FORMAT_ERRORS,
     BatchProcessing,
-    BatchResponse,
+    CorrectionBatchResponse,
     ReviewBatchResponse,
     queued_batch_size,
 )
 from .contracts import (
     AnnotationInput,
     AnnotationSave,
+    Diagnostic,
     Draft,
     DraftCommit,
     DraftSave,
     ExecutionProfile,
+    ExecutionRecord,
     ModelRequest,
     PairRevision,
     PipelineRun,
     Project,
     Reference,
     ReviewResponse,
+    RunStep,
     TranslationRequest,
     TranslationResponse,
 )
@@ -383,6 +388,8 @@ class PassageFixes:
                             job_id = action.run.job_id
                             if error := errors.get(job_id):
                                 raise error
+                            step = self.p._prepare_step(action.run, action.key, action.prepare)
+                            self._resume_batch_member(action, step, profile, preflight)
                             result = self.p._step(action.run, action.key, action.prepare, action.schema,
                                                   profile, preflight, action.apply)
                             if step := self._advance(cycles[job_id], result):
@@ -396,6 +403,86 @@ class PassageFixes:
                         if row['state'] == 'running':
                             self.p._move_job(db, row, 'queued')
 
+    def _accept_batch_member(self, db, action, step, value, execution):
+        result = action.apply(value, execution, db=db)
+        step.attempt_ids.append(execution.attempt_id)
+        self.w.audit(db, step.request_id, 'execution.finished',
+                     {'attempt_id': execution.attempt_id, 'status': 'completed', 'error': None})
+        self.p._step_finish(step, result, db=db)
+
+    def _stop_batch_member(self, db, step, error):
+        if error.code not in MEMBER_STOP_ERRORS:
+            return False
+        current, version = self.r.entity(db, step.step_id, RunStep, 'run_step')
+        if current.state != 'completed':
+            current.state, current.updated_at = 'interrupted', now()
+            current.error = Diagnostic(code=error.code, message=error.message, path=step.key)
+            self.r.put_entity(db, current.step_id, 'run_step', current, version, current.pipeline_run_id)
+        return True
+
+    def _finish_batch_step(self, db, step_id, result, execution):
+        parent, _ = self.r.entity(db, step_id, RunStep, 'run_step')
+        if parent.state != 'completed':
+            if execution.attempt_id not in parent.attempt_ids:
+                parent.attempt_ids.append(execution.attempt_id)
+            self.p._step_finish(parent, result, db=db)
+
+    def _resume_batch_member(self, action, step, profile, preflight):
+        """Apply an already delivered member before considering a new provider call."""
+        if step.state == 'completed':
+            return True
+        if step.state == 'interrupted' and step.error and step.error.code in {'FIX_SUPERSEDED', 'FIX_FORMATTING'}:
+            fail(step.error.code, step.error.message, 409)
+        with self.r.connection() as db:
+            # Match the exact child request in saved batch inputs, independent of
+            # which passages are claimed together after a restart or settings change.
+            retained = db.execute("""SELECT json_extract(response.content,'$.attempt_id') AS attempt_id,
+                    parent_step.id AS step_id, receipt.result_ref AS receipt
+                FROM jobs j JOIN entities parent_step ON parent_step.project_id=j.run_id AND parent_step.kind='run_step'
+                JOIN records request ON request.id=json_extract(parent_step.data,'$.request_id')
+                JOIN artifacts input ON input.hash=request.artifact_ref
+                JOIN artifacts context ON context.hash=json_extract(input.content,'$.context_ref')
+                JOIN events done ON done.entity_id=request.id AND done.kind='execution.finished'
+                JOIN artifacts response ON response.hash=done.artifact_ref
+                LEFT JOIN operations receipt ON receipt.idempotency_key=request.id
+                WHERE j.project_id=? AND j.kind='passage_fix'
+                  AND json_extract(parent_step.data,'$.key') LIKE ?
+                  AND json_extract(response.content,'$.status')='completed'
+                  AND EXISTS (SELECT 1 FROM json_each(context.content,'$.items') m
+                              WHERE json_extract(m.value,'$.request_id')=?)
+                ORDER BY done.sequence DESC LIMIT 1""", (action.run.project_id, f'{step.operation}:fix:batch:%', step.request_id)).fetchone()
+            if not retained:
+                return False
+            paused = step.state == 'interrupted' and step.error and step.error.code == 'EXECUTION_CANCELLED'
+            if retained['receipt'] and not paused:
+                # This member already fell through the saved batch. Retry just its own request.
+                return True
+            execution = self.r.load(db, retained['attempt_id'], ExecutionRecord, 'execution')
+            if not execution.context_verified or not execution.response_ref:
+                return False
+            schema = CorrectionBatchResponse if step.operation == 'translation' else ReviewBatchResponse
+            try:
+                response = schema.model_validate_json(self.r.content(db, execution.response_ref))
+            except ValidationError:
+                return True
+        batch = BatchProcessing(self.p, action.run, profile, preflight)
+        try:
+            with self.r.transaction() as db:
+                result = batch._apply(step.operation, response, execution, only_member=step.request_id, db=db,
+                    apply_member=lambda db, value, child: self._accept_batch_member(db, action, step, value, child),
+                    stop_member=lambda db, _, error: self._stop_batch_member(db, step, error))
+                self._finish_batch_step(db, retained['step_id'], result, execution)
+        except KanavaError as error:
+            if error.code == 'EXECUTION_CANCELLED':
+                with self.r.transaction() as db:
+                    self._stop_batch_member(db, step, error)
+            if error.code not in SPLIT_BATCH_ERRORS:
+                raise
+            return True
+        if error := result.get('stopped_members', {}).get(step.request_id):
+            fail(error['code'], error['message'], 409)
+        return True
+
     def _batch_steps(self, actions, profile, preflight):
         from .pipeline import Interrupted
 
@@ -405,10 +492,11 @@ class PassageFixes:
         for action in actions:
             with self.p._job_errors(action.run, 'passage_fix'):
                 step = self.p._prepare_step(action.run, action.key, action.prepare)
+                recovered = self._resume_batch_member(action, step, profile, preflight)
                 with self.r.connection() as db:
                     self.p.guard(action.run.job_id)(db)
                     # Resume already attempted individual steps through their own retained execution.
-                    if step.state != 'completed' and not step.attempt_ids and not db.execute(
+                    if not recovered and not step.attempt_ids and not db.execute(
                             "SELECT 1 FROM events WHERE entity_id=? AND kind='execution.finished'",
                             (step.request_id,)).fetchone():
                         request = self.r.load(db, step.request_id, request_model)
@@ -424,9 +512,11 @@ class PassageFixes:
             instructions = self.r.document(db, next(iter(prompt_refs)))['instructions']
         owner = next(iter(prepared.values()))[0].run
         operation = 'translation' if translation else 'review'
-        schema = BatchResponse[TranslationResponse] if translation else ReviewBatchResponse
+        schema = CorrectionBatchResponse if translation else ReviewBatchResponse
         batch = BatchProcessing(self.p, owner, profile, preflight)
         key = f'{operation}:fix:batch:' + digest(json_bytes(list(prepared)))
+
+        parent_step_id = self.p._step_id(owner, key)
 
         def prepare():
             return batch._prepare(operation, instructions, [request for _, _, request in prepared.values()], schema,
@@ -434,16 +524,17 @@ class PassageFixes:
 
         def apply_member(db, value, execution):
             action, step, _ = prepared[execution.request_id]
-            result = action.apply(value, execution, db=db)
-            step.attempt_ids.append(execution.attempt_id)
-            self.w.audit(db, step.request_id, 'execution.finished',
-                         {'attempt_id': execution.attempt_id, 'status': 'completed', 'error': None})
-            self.p._step_finish(step, result, db=db)
+            self._accept_batch_member(db, action, step, value, execution)
+
+        def apply(value, execution):
+            with self.r.transaction() as db:
+                result = batch._apply(operation, value, execution, db=db, apply_member=apply_member,
+                    stop_member=lambda db, member_id, error: self._stop_batch_member(db, prepared[member_id][1], error))
+                self._finish_batch_step(db, parent_step_id, result, execution)
+                return result
 
         try:
-            result = self.p._step(owner, key, prepare, schema, profile, preflight,
-                lambda value, execution: batch._apply(operation, value, execution,
-                    apply_member=apply_member, member_errors=MEMBER_STOP_ERRORS))
+            result = self.p._step(owner, key, prepare, schema, profile, preflight, apply)
         except Interrupted:
             return runnable, {}
         except KanavaError as error:

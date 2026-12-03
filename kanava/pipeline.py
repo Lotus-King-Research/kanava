@@ -1019,9 +1019,12 @@ class Pipeline:
 
     def _step_finish(self, step, result, *, db=None):
         with (nullcontext(db) if db is not None else self.r.transaction()) as db:
-            _, version = self.r.entity(db, step.step_id, RunStep, 'run_step')
+            current, version = self.r.entity(db, step.step_id, RunStep, 'run_step')
+            result_ref = self.r.artifact(db, result)
+            if current.state == 'completed' and current.result_ref == result_ref:
+                return
             step.state, step.error, step.updated_at = 'completed', None, now()
-            step.result_ref = self.r.artifact(db, result)
+            step.result_ref = result_ref
             self.r.put_entity(db, step.step_id, 'run_step', step, version, step.pipeline_run_id)
 
     def _segment_source(self, run, source, profile, preflight):
