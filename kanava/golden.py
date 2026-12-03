@@ -12,7 +12,7 @@ from . import golden_sources, model_catalog
 from .completion_contracts import EditionUpdate
 from .contracts import Identity, Language, Manifest, Model, Project, ProjectCreate, SegmentProposal
 from .errors import KanavaError, fail
-from .golden_collation import PROFILE, WitnessText, collate, edition_text, passage_variants
+from .golden_collation import LEGACY_PROFILE, PROFILE, WitnessText, collate, edition_text, passage_variants
 from .golden_evidence import discussion_notes, discussion_target, locators_at, source_evidence
 from .golden_sources import WitnessInput
 from .imports import pasted
@@ -46,7 +46,7 @@ class GoldenSources(Model):
 
 class GoldenControl(Model):
     expected_version: int
-    action: Literal["run", "pause", "accept", "configure"]
+    action: Literal["run", "pause", "accept", "configure", "recollate"]
     automatic: list[Stage] | None = Field(default=None, max_length=7)
 
 
@@ -154,13 +154,13 @@ class GoldenEditions:
             (state, json_bytes(error).decode() if error else None, now(), draft["job_id"]),
         )
 
-    def _advance(self, db, draft, version):
+    def _advance(self, db, draft, version, *, pause=False):
         index = STAGES.index(draft["stage"])
         if index + 1 == len(STAGES):
             self._status(db, draft, "completed")
         else:
             draft["stage"] = STAGES[index + 1]
-            self._status(db, draft, "queued" if draft["stage"] in draft["automatic"] else "paused")
+            self._status(db, draft, "queued" if not pause and draft["stage"] in draft["automatic"] else "paused")
         return self._save(db, draft, version)
 
     def create(self, request, operation_id):
@@ -274,6 +274,12 @@ class GoldenEditions:
             if draft["stage"] == "review":
                 self._retry_choices(draft)
             self._status(db, draft, "queued")
+        elif action == "recollate":
+            if draft["stage"] != "choose" or not draft["collation_ref"]:
+                fail("REVISION_CONFLICT", "Recollate from the reading checkpoint.", 409)
+            self._validate_recollation(db, draft)
+            draft["stage"] = "collate"
+            self._status(db, draft, "queued")
         elif draft["stage"] == "extract":
             self._editor_verify(draft)
             return self._advance(db, draft, version)
@@ -296,6 +302,15 @@ class GoldenEditions:
         else:
             fail("SCHEMA_INVALID", "Run this stage to continue.")
         return self._save(db, draft, version)
+
+    def _validate_recollation(self, db, draft):
+        notes = db.execute(
+            """SELECT 1 FROM entities WHERE kind='annotation'
+            AND json_extract(data,'$.translation_edition_id')=? LIMIT 1""",
+            (draft["discussion_edition_id"],),
+        ).fetchone()
+        if draft["decisions"] or notes:
+            fail("REVISION_CONFLICT", "Recollation would change the sites used by existing decisions or Notes.", 409)
 
     def choose(self, draft_id, request, operation_id):
         return self._mutate(draft_id, request, operation_id, self._choose)
@@ -444,11 +459,12 @@ class GoldenEditions:
             with self.r.transaction() as db:
                 if not self._guard(db, draft, version):
                     return True
+                recollating = stage == "collate" and bool(draft["project_id"])
                 if stage == "collate":
                     self._create_base(db, draft, comparison)
                 elif stage == "handoff":
                     self._handoff(db, draft)
-                self._advance(db, draft, version)
+                self._advance(db, draft, version, pause=recollating)
         except KanavaError as error:
             self._failed(draft, error.payload())
         except Exception as error:
@@ -461,6 +477,8 @@ class GoldenEditions:
         with self.r.transaction() as db:
             _, version = self.r.entity(db, draft["preparation_id"], kind=KIND)
             if self._guard(db, draft, version):
+                if draft["stage"] == "collate" and draft["project_id"]:
+                    draft["stage"] = "choose"
                 self._status(db, draft, "blocked", error)
                 self._save(db, draft, version)
 
@@ -611,6 +629,13 @@ class GoldenEditions:
 
     def _create_base(self, db, draft, comparison):
         text, variants = comparison
+        ref = self.r.artifact(db, variants)
+        if draft["project_id"]:
+            self._validate_recollation(db, draft)
+            if self.w.version(db, draft["source_version_id"]).source_text != text:
+                fail("WITNESS_ALIGNMENT", "The collation must use the existing base text.", 409)
+            draft.update(collation_ref=ref, collation_profile=PROFILE, variant_count=len(variants))
+            return
         result = self.s.projects.create(
             ProjectCreate(
                 title=draft["title"],
@@ -627,7 +652,6 @@ class GoldenEditions:
         source = result["source_edition"]
         version = self.w.version(db, source["active_text_version_id"])
         segments, parts = materialize_segments(version, _passages(text))
-        ref = self.r.artifact(db, variants)
         self.w.freeze(
             db,
             Manifest(
@@ -646,6 +670,7 @@ class GoldenEditions:
             source_version_id=version.text_version_id,
             discussion_edition_id=result["editions"][0]["translation_edition_id"],
             collation_ref=ref,
+            collation_profile=PROFILE,
             variant_count=len(variants),
         )
 
@@ -850,7 +875,7 @@ class GoldenEditions:
                 "schema_version": 1,
                 "preparation_id": draft["preparation_id"],
                 "base_version_id": base.text_version_id,
-                "decision_profile": PROFILE,
+                "decision_profile": draft.get("collation_profile", LEGACY_PROFILE),
                 "source_sha256": digest(text),
                 "strategy": draft["strategy"],
                 "base_witness_id": draft["base_witness_id"],

@@ -12,8 +12,9 @@ from .errors import fail
 
 # Delimiters, page labels and whitespace are evidence in the retained sources.
 # Only lexical syllables participate in alignment.
-SYLLABLE = re.compile(r"[\u0f40-\u0f6c\u0f71-\u0fbc]+")
-PROFILE = "tibetan-syllables-nfc/1"
+SYLLABLE = re.compile(r"ༀ|[\u0f40-\u0f6c\u0f71-\u0fbc]+")
+PROFILE = "tibetan-syllables-nfc/2"
+LEGACY_PROFILE = "tibetan-syllables-nfc/1"
 
 
 @dataclass(frozen=True)
@@ -22,6 +23,7 @@ class WitnessText:
     text: str
     syllables: list[str]
     offsets: list[int]
+    ends: list[int]
 
     @classmethod
     def from_text(cls, witness_id: str, text: str):
@@ -31,7 +33,15 @@ class WitnessText:
             text,
             [unicodedata.normalize("NFC", m[0]) for m in matches],
             [m.start() for m in matches] + [len(text)],
+            [m.end() for m in matches],
         )
+
+    def alignment_keys(self):
+        # Both spellings anchor the same syllable. Their exact forms remain separate readings.
+        return ["ༀ" if syllable == "ཨོཾ" else syllable for syllable in self.syllables]
+
+    def separator(self, index):
+        return self.text[self.ends[index - 1] : self.offsets[index]] if index else ""
 
 
 @dataclass(frozen=True)
@@ -43,7 +53,7 @@ class Alignment:
 
     @classmethod
     def compare(cls, base: WitnessText, witness: WitnessText):
-        matcher = SequenceMatcher(None, base.syllables, witness.syllables)
+        matcher = SequenceMatcher(None, base.alignment_keys(), witness.alignment_keys())
         before, after, changed = {}, {}, []
         matched = 0
         for tag, start, end, other_start, other_end in matcher.get_opcodes():
@@ -53,6 +63,8 @@ class Alignment:
                     offset = other_start + index - start
                     before.setdefault(index, offset)
                     after.setdefault(index, offset)
+                    if index < end and base.syllables[index] != witness.syllables[offset]:
+                        changed.append((index, index + 1))
             elif tag == "insert":
                 before[start], after[start] = other_start, other_end
                 changed.append((start, end))
@@ -76,23 +88,37 @@ def collate(base: WitnessText, others: list[WitnessText]) -> list[dict]:
     ranges = sorted((start, end) for alignment in alignments for start, end in alignment.changed)
     combined: list[tuple[int, int]] = []
     for start, end in ranges:
-        if combined and start <= combined[-1][1]:
+        if combined and (start < combined[-1][1] or combined[-1] == (start, end)):
             combined[-1] = (combined[-1][0], max(end, combined[-1][1]))
         else:
             combined.append((start, end))
 
-    def attestation(witness, start, end):
+    def attestation(witness, start, end, keep_separator):
         lo, hi = witness.offsets[start], witness.offsets[end]
+        if keep_separator and start:
+            lo = witness.ends[start - 1]
         return {"witness_id": witness.witness_id, "start": lo, "end": hi, "text": witness.text[lo:hi]}
 
     variants = []
-    for start, end in combined:
-        initial = attestation(base, start, end)
-        readings = {tuple(base.syllables[start:end]): {"text": initial["text"], "attestations": [initial]}}
+    for index, (start, end) in enumerate(combined):
+        slices = []
         for alignment in alignments:
-            lo, hi = alignment.before[start], alignment.after[end]
-            excerpt = attestation(alignment.witness, lo, hi)
-            key = tuple(alignment.witness.syllables[lo:hi])
+            if start == end:
+                lo, hi = alignment.before[start], alignment.after[end]
+            else:
+                # Insertions at an edge form their own site and contribute their own slice.
+                lo, hi = alignment.after[start], alignment.before[end]
+            slices.append((alignment.witness, lo, hi))
+        keep_separator = (
+            0 < start < end
+            and (index == 0 or combined[index - 1][1] < start)
+            and any(lo == hi and witness.separator(lo) != base.separator(start) for witness, lo, hi in slices)
+        )
+        initial = attestation(base, start, end, keep_separator)
+        readings = {tuple(base.syllables[start:end]): {"text": initial["text"], "attestations": [initial]}}
+        for witness, lo, hi in slices:
+            excerpt = attestation(witness, lo, hi, keep_separator)
+            key = tuple(witness.syllables[lo:hi])
             readings.setdefault(key, {"text": excerpt["text"], "attestations": []})["attestations"].append(
                 excerpt
             )

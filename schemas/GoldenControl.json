@@ -10,7 +10,8 @@
         "run",
         "pause",
         "accept",
-        "configure"
+        "configure",
+        "recollate"
       ],
       "title": "Action",
       "type": "string"

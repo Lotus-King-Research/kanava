@@ -39,6 +39,16 @@
   .golden-decision .field { min-inline-size: 0; margin: 0 0 var(--space-2); }
   .golden-decision :is(input, select) { inline-size: 100%; min-inline-size: 0; }
   .golden-reading { min-inline-size: 0; overflow-wrap: anywhere; }
+  .golden-reading-choice {
+    display: block;
+    inline-size: 100%;
+    padding-block: var(--space-1);
+    color: var(--ink);
+    text-align: start;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .golden-reading-choice[aria-pressed=true] { background: var(--selected); }
   .golden-attestation { margin-block-start: var(--space-2); font-size: var(--text-sm); }
   .golden-links { display: flex; flex-wrap: wrap; gap: var(--space-2); }
   .golden-witness-popover .golden-witness-filter { padding: 0; border: 0; }

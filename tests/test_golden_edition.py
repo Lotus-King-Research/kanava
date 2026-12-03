@@ -40,7 +40,7 @@ def api(client, method, path, body=None, operation=None, *, identity="test-edito
 def step(client, services, route, view, action):
     control = {"expected_version": view["entity_version"], "action": action}
     view = api(client, "POST", route + "/control", control)
-    if action == "run":
+    if action in {"run", "recollate"}:
         assert services.pipeline.run_next()
         view = api(client, "GET", route)
     assert view["state"] != "blocked", view["error"]
@@ -65,6 +65,21 @@ def test_collation_keeps_insertions_and_exact_attestations():
                 assert exact[a["start"] : a["end"]] == a["text"]
 
 
+def test_title_ending_and_invocation_are_independent_sites():
+    title = "རྫོགས་པ་ཆེན་པོ་སེམས་ཉིད་ངལ་གསོ་བཞུགས"
+    tail = "སིདྡྷཾ། ཚོགས་གཉིས་ས་གཞིར་རྣམ་གྲོལ་དཔག་བསམ་ཤིང༌། །"
+    base = title + "་སོ། །\n\n ཨོཾ་སྭ་སྟི་" + tail
+    alternate = title + "།\n\nༀ་སྭསྟི་" + tail
+    variants = collate(WitnessText.from_text("base", base), [WitnessText.from_text("other", alternate)])
+    assert [[r["text"] for r in site["readings"]] for site in variants] == [
+        ["་སོ། །\n\n ", "།\n\n"],
+        ["ཨོཾ་", "ༀ་"],
+        ["སྭ་སྟི་", "སྭསྟི་"],
+    ]
+    assert edition_text(base, variants, {"1": {"reading": 1}})[0] == title + "།\n\nཨོཾ་སྭ་སྟི་" + tail
+    assert edition_text(base, variants, {"2": {"reading": 1}})[0] == title + "་སོ། །\n\n ༀ་སྭ་སྟི་" + tail
+
+
 def test_same_native_notes_and_witnesses_follow_the_frozen_source(tmp_path):
     app = create_app(tmp_path, enable_workers=False)
     client = TestClient(app, base_url="http://localhost")
@@ -75,10 +90,18 @@ def test_same_native_notes_and_witnesses_follow_the_frozen_source(tmp_path):
     for action in ("run", "run", "accept", "run"):
         view = step(client, services, route, view, action)
     assert view["stage"] == "choose"
+    previous = view
+    view = step(client, services, route, view, "recollate")
+    assert (view["project_id"], view["source_version_id"], view["stage"], view["state"]) == (
+        previous["project_id"], previous["source_version_id"], "choose", "paused",
+    )
     window = api(client, "GET", route + "/text")
     variant = next(v for v in window["variants"] if v["start"] == v["end"])
     project, edition = view["project_id"], view["discussion_edition_id"]
     anchor = variant["discussion"]
+    api(client, "POST", route + "/control", {
+        "expected_version": view["entity_version"], "action": "recollate",
+    })
     note = api(
         client,
         "POST",
@@ -93,6 +116,16 @@ def test_same_native_notes_and_witnesses_follow_the_frozen_source(tmp_path):
             "source_anchor": {key: anchor[key] for key in ("start", "end", "text")},
         },
     )
+    assert services.pipeline.run_next()
+    recovered = api(client, "GET", route)
+    assert (recovered["stage"], recovered["state"], recovered["collation_ref"]) == (
+        "choose", "blocked", view["collation_ref"],
+    )
+    view = recovered
+    rejected = client.post("/api" + route + "/control", json={
+        "expected_version": view["entity_version"], "action": "recollate",
+    }, headers={"x-kanava-client": "test-editor", "x-operation-id": uuid4().hex})
+    assert rejected.status_code == 409
     view = api(
         client,
         "PUT",

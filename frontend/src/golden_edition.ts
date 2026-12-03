@@ -115,18 +115,44 @@ function sourceRow(node: HTMLElement, text: string, variants: Variant[], selecte
   node.replaceChildren(...parts);
 }
 
-function readingRows(variant: Variant, witnesses: Witness[], hidden: ReadonlySet<string>) {
+function previewReading(page: TextWindow, site: Variant, reading: number) {
+  const {passage_start: start, passage_end: end} = site;
+  const replacement = site.readings[reading].text, chars = Array.from(page.text);
+  const boundary = start + Array.from(replacement).length, delta = boundary - end;
+  return {
+    text: chars.slice(0, start).join('') + replacement + chars.slice(end).join(''),
+    variants: page.variants.map(variant => {
+      if (variant.variant_id === site.variant_id) return {...variant, reading, passage_end: boundary};
+      if (variant.variant_id < site.variant_id) return variant;
+      return {...variant, passage_start: variant.passage_start + delta, passage_end: variant.passage_end + delta};
+    }),
+  };
+}
+
+function readingRows(variant: Variant, witnesses: Witness[], hidden: ReadonlySet<string>,
+    picker?: {reading: number; choose: (reading: number) => void}) {
   const rows: HTMLElement[] = [];
   for (const [index, reading] of variant.readings.entries()) {
     const attestations = visibleAttestations(reading, hidden);
     const inEdition = variant.reading === index;
-    if (!inEdition && !attestations.length) continue;
-    const text = inEdition ? reading.text : attestations[0].text;
-    const card = el('div', 'golden-reading'), quote = el('div', text ? '' : 'muted', text || 'Text absent at this position');
+    const preview = picker?.reading === index && !inEdition;
+    if (!inEdition && !preview && !attestations.length) continue;
+    const text = inEdition || picker ? reading.text : attestations[0].text;
+    const card = el('div', 'golden-reading'), quote = el('span', text ? '' : 'muted', text || 'Text absent at this position');
     if (text) quote.lang = 'bo';
-    card.append(quote);
-    if (inEdition) card.append(el('span', 'muted',
-      attestations.length ? 'In edition' : 'In edition · Supported only by hidden witnesses'));
+    if (picker) {
+      const choose = button('', () => picker.choose(index), 'quiet golden-reading-choice');
+      choose.dataset.reading = String(index);
+      choose.setAttribute('aria-pressed', String(picker.reading === index));
+      choose.append(quote); card.append(choose);
+    } else {
+      const line = el('div'); line.append(quote); card.append(line);
+    }
+    if (inEdition) {
+      const state = variant.decision ? 'Recorded by ' + variant.decision.actor : 'In edition';
+      card.append(el('span', 'muted', attestations.length ? state : state + ' · Supported only by hidden witnesses'));
+    }
+    if (preview) card.append(el('span', 'muted', 'Preview'));
     for (const attestation of attestations) {
       const witness = witnesses.find(w => w.witness_id === attestation.witness_id);
       const row = el('div', 'golden-attestation');
@@ -398,7 +424,9 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
     });
     panel.append(header, tabs, body, footer);
     desk.append(documentPane, panel); root.append(desk);
-    let variant = page.variants.find(v => v.variant_id === selected) ?? page.variants[0];
+    let variant = page.variants.find(v => v.variant_id === selected), preview: number | null = null;
+    let reasonDraft = variant?.decision?.reason ?? '';
+    const canChoose = !active && !current.result && ['choose', 'review', 'handoff'].includes(current.stage);
     const discussed = page.variants.find(v => v.discussion.notes?.some(note => note.state === 'open'));
     if (discussed) tools.append(iconButton('notes', 'Open source Notes', () => choose(discussed, true)));
     panel.addEventListener('keydown', event => {
@@ -411,27 +439,68 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
       sheetOpen = false; panel.dataset.open = 'false';
       (text.querySelector<HTMLElement>('[aria-pressed=true]') ?? text).focus({preventScroll: true});
     }
-    function choose(next: Variant, showNotes = false) {
+    function choose(next: Variant, showNotes = noteTab) {
       const focused = text.contains(document.activeElement);
+      if (variant?.variant_id !== next.variant_id) {preview = null; reasonDraft = next.decision?.reason ?? '';}
       variant = next; selected = next.variant_id; noteTab = showNotes;
       sheetOpen = true; panel.dataset.open = 'true'; update();
       if (matchMedia(compact).matches) panelTitle.focus({preventScroll: true});
       else if (focused) text.querySelector<HTMLElement>('[aria-pressed=true]')?.focus({preventScroll: true});
     }
     function updateComparison() {
-      sourceRow(text, page.text, page.variants, variant?.variant_id ?? null, hidden, next => choose(next));
+      const shown = variant && preview !== null ? previewReading(page, variant, preview) : page;
+      sourceRow(text, shown.text, shown.variants, variant?.variant_id ?? null, hidden, next => {
+        const site = page.variants.find(v => v.variant_id === next.variant_id);
+        if (site) choose(site);
+      });
       supportKey.hidden = !text.querySelector('[data-hidden-support="true"]');
-      readings.replaceChildren(...(variant ? readingRows(variant, current.witnesses, hidden) : []));
+      readings.replaceChildren(...(variant ? readingRows(variant, current.witnesses, hidden,
+        canChoose ? {reading: preview ?? variant.reading, choose: selectReading} : undefined) : []));
+    }
+    function selectReading(reading: number) {
+      if (!variant) return;
+      const top = body.scrollTop;
+      if (reading !== (preview ?? variant.reading)) reasonDraft = reading === variant.reading ? variant.decision?.reason ?? '' : '';
+      preview = reading === variant.reading ? null : reading;
+      updateComparison(); updateDecision(variant);
+      body.scrollTop = top;
+      readings.querySelector<HTMLElement>(`[data-reading="${reading}"]`)?.focus({preventScroll: true});
+    }
+    function updateDecision(site: Variant) {
+      footer.replaceChildren(); footer.hidden = !canChoose;
+      if (!canChoose) return;
+      const reading = preview ?? site.reading;
+      const reason = input(reasonDraft);
+      const record = button('Record reading', async () => {
+        record.disabled = true;
+        try {
+          draft = await api<Preparation>(route() + '/reading', 'PUT', {
+            expected_version: current.entity_version, variant_id: site.variant_id, reading, reason: reasonDraft,
+          });
+          await draw();
+        } finally {syncRecord();}
+      }, 'primary');
+      const syncRecord = () => {record.disabled = reading !== 0 && (current.strategy === 'faithful' || !reasonDraft.trim());};
+      if (reading !== 0 && current.strategy !== 'faithful') {
+        footer.append(field('Editorial reason', reason));
+        reason.addEventListener('input', () => {reasonDraft = reason.value; syncRecord();});
+      }
+      if (reading !== 0 && current.strategy === 'faithful') footer.append(el('p', 'muted', 'This strategy keeps the base reading.'));
+      footer.append(record); syncRecord();
     }
     function update() {
       notes?.dispose(); notes = null;
       const currentVariant = variant;
       updateComparison();
       body.replaceChildren(); body.scrollTop = 0; footer.replaceChildren(); footer.hidden = true;
-      panelStatus.textContent = currentVariant?.needs_review ? 'Needs review' : currentVariant?.decision ?
-        'Reviewed reading · ' + currentVariant.decision.actor : '';
+      const locus = currentVariant?.discussion.text.trim();
+      panelStatus.textContent = locus || (currentVariant ? 'Insertion point' : '');
+      if (locus) panelStatus.lang = 'bo'; else panelStatus.removeAttribute('lang');
       tabs.hidden = !currentVariant;
-      if (!currentVariant) {body.append(el('p', 'pane-empty', 'No variants in this passage.')); return;}
+      if (!currentVariant) {
+        body.append(el('p', 'pane-empty', page.variants.length ? 'Select a highlighted variant.' : 'No variants in this passage.'));
+        return;
+      }
       for (const [index, control] of controls.entries()) {
         const selected = index === Number(noteTab);
         control.setAttribute('aria-selected', String(selected)); control.tabIndex = selected ? 0 : -1;
@@ -444,20 +513,7 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
         return;
       }
       body.append(readings);
-      const canChoose = !active && !current.result && ['choose', 'review', 'handoff'].includes(current.stage);
-      if (canChoose) {
-        const reading = select(currentVariant.readings.map((item, index) => ({value: String(index),
-          label: item.text.trim() || 'Text absent'})), String(currentVariant.reading));
-        const reason = input(currentVariant.decision?.reason ?? '');
-        footer.hidden = false;
-        footer.append(field('Chosen reading', reading), field('Editorial reason', reason),
-          button('Record reading', async () => {
-            draft = await api<Preparation>(route() + '/reading', 'PUT', {
-              expected_version: current.entity_version, variant_id: currentVariant.variant_id, reading: Number(reading.value), reason: reason.value,
-            });
-            selected = currentVariant.variant_id; await draw();
-          }, 'primary'));
-      }
+      updateDecision(currentVariant);
     }
     update(); scroll.scrollTop = readerTop;
   }

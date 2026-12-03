@@ -47,9 +47,10 @@ class ThreadCard {
     this.root.dataset.state=stateOf(note);this.root.dataset.assigned=note.assigned_to??'reviewer';
     const time=timestamp(note.created_at??note.updated_at,'muted');
     this.header.replaceChildren(el('span','thread-author',author(note)),time);
-    if(this.host.sourceAnchor) this.header.append(el('span','thread-scope muted','Source passage '+note.segment_id));
-    else if(note.segment_id){const jump=button(`Passage ${String(note.segment_id).padStart(2,'0')}`,()=>this.host.navigate(note),'quiet thread-scope');jump.title=note.edition_name??'Open the attached pair';this.header.append(jump);}
-    else this.header.append(el('span','thread-scope muted','Project'));
+    if(!this.host.sourceAnchor){
+      if(note.segment_id){const jump=button(`Passage ${String(note.segment_id).padStart(2,'0')}`,()=>this.host.navigate(note),'quiet thread-scope');jump.title=note.edition_name??'Open the attached pair';this.header.append(jump);}
+      else this.header.append(el('span','thread-scope muted','Project'));
+    }
     for(const sid of note.additional_segments??[]){this.header.append(button(`Passage ${String(sid).padStart(2,'0')}`,()=>this.host.navigate({...note,segment_id:sid}),'quiet thread-scope'));}
     if(!this.editing&&(force||bodyKey(previous)!==bodyKey(note))){this.body.replaceChildren();if(note.anchor_text)this.body.append(el('blockquote',note.anchor_side==='source'?'tibetan':'',note.anchor_text));this.body.append(renderNoteBody(note));
       if(note.raw_apparatus)this.body.append(el('p','thread-prose tibetan',note.raw_apparatus));
