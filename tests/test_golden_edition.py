@@ -108,7 +108,11 @@ def test_same_native_notes_and_witnesses_follow_the_frozen_source(tmp_path):
         view = step(client, services, route, view, action)
     assert view["result"]["project_id"] == project
     source_id = view["result"]["text_version_id"]
-    assert api(client, "GET", "/projects/" + project)["golden_versions"] == [source_id]
+    detail = api(client, "GET", "/projects/" + project)
+    assert detail["golden_versions"] == [source_id]
+    assert [item["translation_edition_id"] for item in detail["editions"] if not item["archived"]] == view[
+        "result"
+    ]["translation_edition_ids"]
     translation_id = view["result"]["translation_edition_ids"][0]
     with services.workspace.repo.connection() as db:
         source = services.workspace.version(db, source_id)

@@ -9,6 +9,7 @@ from typing import Literal
 from pydantic import Field
 
 from . import golden_sources, model_catalog
+from .completion_contracts import EditionUpdate
 from .contracts import Identity, Language, Manifest, Model, Project, ProjectCreate, SegmentProposal
 from .errors import KanavaError, fail
 from .golden_collation import PROFILE, WitnessText, collate, edition_text, passage_variants
@@ -870,6 +871,23 @@ class GoldenEditions:
             db=db,
             golden_edition_ref=evidence_ref,
         )
+        discussion_id = draft["discussion_edition_id"]
+        discussion, revision = self.r.entity(db, discussion_id, kind="translation_edition")
+        translation_exists = db.execute(
+            "SELECT 1 FROM revisions WHERE edition_id=? UNION ALL SELECT 1 FROM drafts WHERE edition_id=? LIMIT 1",
+            (discussion_id, discussion_id),
+        ).fetchone()
+        if not translation_exists:
+            self.s.management.update_edition(
+                discussion_id,
+                EditionUpdate(
+                    operation_id="archive_" + draft["preparation_id"],
+                    expected_version=revision,
+                    name=discussion["name"],
+                    archived=True,
+                ),
+                db=db,
+            )
         draft["result"] = {
             "source_edition_id": result["source_edition"]["source_edition_id"],
             "text_version_id": result["source_edition"]["active_text_version_id"],
