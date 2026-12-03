@@ -1,6 +1,6 @@
 import {recoveryStorage} from './account';
 import type {Appearance} from './appearance';
-import {api, ApiError, button, dialog, el, field, input, notify} from './client';
+import {api, ApiError, button, dialog, el, field, input, notify, retryRead} from './client';
 
 export interface WorkspacePreferences {
   view: 'editor' | 'reader'; editionId: string | null; projectSourceId: string | null;
@@ -37,7 +37,7 @@ async function mergeChoices(base: WorkspacePreferences, local: WorkspacePreferen
   });
 }
 export async function loadWorkspace(projectId: string, libraryId: string): Promise<Saved> {
-  const remote = await api<Saved>(`/projects/${projectId}/workspace`), key = `kanava-workspace-journal:${libraryId}:${projectId}`;
+  const remote = await retryRead<Saved>(`/projects/${projectId}/workspace`), key = `kanava-workspace-journal:${libraryId}:${projectId}`;
   let preferences = remote.preferences, dirty = false;
   const old = states.get(projectId);
   if (old?.dirty) { preferences = await mergeChoices(old.base, old.preferences, remote.preferences); dirty = !equal(preferences, remote.preferences); }

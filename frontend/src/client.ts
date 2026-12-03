@@ -18,7 +18,7 @@ export async function api<T>(path: string, method = 'GET', body?: unknown, op: s
   }
   return response.json() as Promise<T>;
 }
-export async function startupRead<T>(path: string): Promise<T> {
+export async function retryRead<T>(path: string): Promise<T> {
   const read = () => api<T>(path, 'GET', undefined, undefined, AbortSignal.timeout(15_000));
   try {return await read();}
   catch (error) {

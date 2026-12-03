@@ -1,4 +1,5 @@
 import {expect, test} from '@playwright/test';
+import {chooseProject, textReady} from './navigation_helpers';
 
 test('hosted startup retries transient reads and opens before uploading recovery', async ({page}) => {
   let recoveryReads = 0, registryReads = 0, recoveryUploads = 0;
@@ -32,4 +33,36 @@ test('hosted startup retries transient reads and opens before uploading recovery
   } finally {
     finishUpload();
   }
+});
+
+test('opens the Library, resumes work, and follows a bookmark while the inventory is unavailable', async ({page, context}) => {
+  const response = await page.request.post('/__test/alignment/project', {headers: {'X-Kanava-Client': 'completed-ui-tests'}});
+  expect(response.ok(), await response.text()).toBeTruthy();
+  const {project, editions} = await response.json();
+  const projectId = project.project_id;
+  const editionId = editions[0].translation_edition_id;
+  let projectReads = 0;
+  await context.route(url => url.pathname === '/api/projects', route => route.fulfill({status: 503}));
+  await page.route(url => url.pathname === `/api/projects/${projectId}`, route => {
+    if (++projectReads === 1) return route.abort();
+    return route.continue();
+  });
+
+  await page.goto('/');
+  await chooseProject(page, new RegExp(project.title));
+  await textReady(page);
+  expect(projectReads).toBeGreaterThanOrEqual(2);
+  await expect(page.locator('#app')).toHaveAttribute('data-project', projectId);
+
+  await page.goto('/');
+  await textReady(page);
+  await expect(page.locator('#app')).toHaveAttribute('data-project', projectId);
+
+  const otherTab = await context.newPage();
+  const link = new URLSearchParams({project: projectId, edition: editionId, view: 'reader'});
+  await otherTab.goto(`/?${link}`);
+  await textReady(otherTab);
+  await expect(otherTab.locator('#app')).toHaveAttribute('data-project', projectId);
+  await expect(otherTab.locator('#app')).toHaveAttribute('data-view', 'reader');
+  await expect(otherTab.getByRole('combobox', {name: 'Translation edition'})).toHaveValue(editionId);
 });

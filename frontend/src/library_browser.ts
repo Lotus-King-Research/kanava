@@ -1,4 +1,4 @@
-import {api, button, el, input, report} from './client';
+import {api, button, el, input, report, retryRead} from './client';
 import {timestamp} from './dates';
 import {describe, type EditionProgress, type TextStatus} from './processing_status';
 import type {Project} from './types';
@@ -45,7 +45,7 @@ export class LibraryBrowser {
     // A search shows only what it finds.
     this.continued.hidden=!!query||!this.continued.childElementCount;
     try {
-      const result=await api<Page>('/library?'+new URLSearchParams({query,offset:String(offset),limit:'40'}));
+      const result=await retryRead<Page>('/library?'+new URLSearchParams({query,offset:String(offset),limit:'40'}));
       if(ticket!==this.ticket||!this.root.isConnected)return;
       if(!offset)this.list.replaceChildren();this.footer.replaceChildren();
       this.count.textContent=`${result.total} ${result.total===1?'project':'projects'}${query?' found':''}`;

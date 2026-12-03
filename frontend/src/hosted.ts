@@ -1,6 +1,6 @@
 import {saveState} from './save_state';
 import {accountDatabase, hostedAccount} from './account';
-import {ApiError, startupRead} from './client';
+import {ApiError, retryRead} from './client';
 
 const nativeStorage = window.localStorage;
 const prefix = `kanava-account:${hostedAccount}:`;
@@ -30,7 +30,7 @@ export async function flushRecovery():Promise<void>{
 }
 export async function startHosted():Promise<void>{
   if(!hostedAccount)return;
-  const {entries}=await startupRead<{entries:{key:string;value:Snapshot}[]}>('/account/recovery').catch(error=>{
+  const {entries}=await retryRead<{entries:{key:string;value:Snapshot}[]}>('/account/recovery').catch(error=>{
     if(error instanceof ApiError&&error.status===401)throw new Error('Sign in to restore workspace drafts.');
     throw error;
   });

@@ -56,7 +56,7 @@ import {Publications} from './publications';
 import {layouts, TextViewport, type Item, type ReadingPosition, type ViewUnit} from './viewport';
 import {SourceEditor, type SourceDraftState} from './source_editor';
 import {sourceHeader, sourceObject} from './source_content';
-import {api, button, clientId, dialog, dialogActions, el, field, input, notify, operation, report, select, startupRead} from './client';
+import {api, ApiError, button, clientId, dialog, dialogActions, el, field, input, notify, operation, report, select, retryRead} from './client';
 import {motion} from './motion';
 import {stamped} from './dates';
 import {DraftSession, pendingDrafts, forgetPending, undoPassage} from './drafts';
@@ -264,14 +264,17 @@ class Workbench {
     });
     document.addEventListener('input',()=>requestAnimationFrame(()=>this.syncToolbar()));
     document.addEventListener('focusin',event=>{if(event.target instanceof HTMLElement&&event.target.closest('.thread-pane textarea,.version-inspector')){this.editingSelection=null;this.syncToolbar();}});
-    await this.appearance.load(); this.projects = await startupRead<Project[]>('/projects');
+    await this.appearance.load();
     void Promise.all([document.fonts.load('24px \"Noto Serif Tibetan\"', 'བོད་'), document.fonts.load('19px Lora', 'Translation')]).then(fonts => { if (fonts.some(f => f.length === 0)) notify('A bundled font could not load. The current display is using a fallback.', true); }).catch(report);
     try {const link = readProjectLink(); if (link) {this.restoring = true; const prior = (history.state as Visit | null)?.kanava; await this.openBookmark(link, prior?.project === link.project && prior.edition === link.edition && prior.view === link.view);}} catch (error) {report(error);} finally {this.restoring = false;}
-    if (!this.project) {
+    if (!this.project && !this.fullscreen) {
       const previous = recoveryStorage.getItem('kanava-project');
-      if (!this.fullscreen && previous && this.projects.some(p => !p.archived && p.project_id === previous)) await this.openProject(previous);
-      else this.empty();
+      if (previous) {
+        try {await this.openProject(previous, {project: previous}, true);}
+        catch (error) {if (!(error instanceof ApiError && error.status === 404)) report(error);}
+      }
     }
+    if (!this.project) this.empty();
     this.depth = (history.state as Visit | null)?.depth ?? 0; this.remember();
     window.setInterval(() => void this.pollProcessing().catch(() => {}), 1500);
     const pending = await pendingDrafts(); if (pending.length) notify(`${pending.length} local draft${pending.length === 1 ? '' : 's'} available for recovery. Open the corresponding passage to review.`);
@@ -454,8 +457,15 @@ class Workbench {
   private async goToText(id: string) {await this.jump(() => this.openProject(id));}
   private async openBookmark(link: ProjectLink, recoverSurface = false) {
     if (this.sourceEditor) throw new Error('Finish or leave source editing before opening a project link.');
-    if (!this.projects.some(project => project.project_id === link.project && !project.archived)) throw new Error('This linked project is unavailable in the current library.');
-    if (this.project?.project.project_id !== link.project) {await this.openProject(link.project, link, recoverSurface); return;}
+    if (this.project?.project.project_id !== link.project) {
+      try {await this.openProject(link.project, link, recoverSurface);}
+      catch (error) {
+        if (error instanceof ApiError && error.status === 404) throw new Error('This linked project is unavailable in the current library.');
+        throw error;
+      }
+      return;
+    }
+    if (this.project.project.archived) throw new Error('This linked project is unavailable in the current library.');
     if (link.edition && !this.project.editions.some(edition => edition.translation_edition_id === link.edition && edition.project_id === link.project && !edition.archived)) throw new Error('This linked edition is unavailable in the requested project.');
     await this.flush(); await this.closeGlossaryTable(false); await this.closeFullscreen(false);
     if (link.edition) await this.switchEdition(link.edition);
@@ -510,7 +520,7 @@ class Workbench {
     const level = document.activeElement instanceof HTMLElement && document.activeElement.matches('.pair-row');
     try {
       await this.flush(); await this.closeGlossaryTable(false); await this.closeFullscreen(false);
-      if (this.project?.project.project_id !== place.project) {if (!this.projects.some(item => item.project_id === place.project && !item.archived)) return; await this.openProject(place.project);}
+      if (this.project?.project.project_id !== place.project) await this.openProject(place.project, {project: place.project});
       if (this.sourceEditor) return;
       const edition = this.project?.editions.find(item => item.translation_edition_id === place.edition && !item.archived);
       if (!edition) throw new Error('This history entry’s edition is unavailable in the requested project.');
@@ -786,7 +796,6 @@ class Workbench {
   }
   /** Opens a project chosen in the Library; the project already open only needs the Library out of the way. */
   private async openFromLibrary(id: string, reopen = false) {
-    if (!this.projects.some(project => project.project_id === id)) await this.reloadLibrary();
     if (reopen || id !== this.project?.project.project_id) await this.goToText(id);
     if (this.fullscreen?.name === 'library') await this.closeFullscreen();
   }
@@ -848,7 +857,7 @@ class Workbench {
   /** Texts opened most recently first, for the Library's Continue card. */
   private recent(): string[] {try {const value = JSON.parse(recoveryStorage.getItem(this.recentKey) ?? '[]'); return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];} catch {return [];}}
   private rememberText(id: string) {try {recoveryStorage.setItem(this.recentKey, JSON.stringify([id, ...this.recent().filter(item => item !== id)].slice(0, 8)));} catch { /* The Library falls back to the text edited last. */ }}
-  private libraryHost(open: (id: string, reopen?: boolean) => Promise<void>) {return {open: async (id: string, reopen = false) => {if (!this.projects.some(project => project.project_id === id)) await this.reloadLibrary(); await open(id, reopen);}, focusOpened: () => this.appbar.querySelector<HTMLElement>('.bar-title')?.focus({preventScroll: true}), create: () => this.commands.run('new'), recent: () => this.recent()};}
+  private libraryHost(open: (id: string, reopen?: boolean) => Promise<void>) {return {open, focusOpened: () => this.appbar.querySelector<HTMLElement>('.bar-title')?.focus({preventScroll: true}), create: () => this.commands.run('new'), recent: () => this.recent()};}
   private goldenHost() {
     return {libraryId: this.appearance.libraryId, openProject: async (id: string) => {
       await this.closeFullscreen(false); await this.reloadLibrary(); await this.openProject(id);
@@ -902,15 +911,30 @@ class Workbench {
       }, 'quiet'), submit));
   }
   private async openProject(id: string, link?: ProjectLink, recoverSurface = false) {
+    const sequence = ++this.loadSequence;
+    await this.flush();
+    if (sequence !== this.loadSequence) return;
+    const project = await retryRead<ProjectDetail>(`/projects/${id}`);
+    if (sequence !== this.loadSequence) return;
+    if (link && (project.project.project_id !== id || project.project.archived)) throw new ApiError('NOT_FOUND', 'This linked project is unavailable in the current library.', 404);
+    const linkedEdition = link?.edition ? project.editions.find(e => e.translation_edition_id === link.edition && e.project_id === id && !e.archived) : null;
+    if (link?.edition && !linkedEdition) throw new Error('This linked project or edition is unavailable in the current library.');
     await this.closeGlossaryTable(false);
     clearAlignmentHighlight();
-    await this.flush(); if(this.project?.project.project_id!==id){await this.closeFullscreen(false);this.closePublish();await this.closePanel(false);this.clearInspector();this.findOpen=false;} this.sourceEditor?.dispose(); this.sourceEditor = null; const sequence = ++this.loadSequence; const project = await api<ProjectDetail>(`/projects/${id}`); if (sequence !== this.loadSequence) return;
+    if (sequence !== this.loadSequence) return;
+    if (this.project?.project.project_id !== id) {
+      await this.closeFullscreen(false);
+      this.closePublish();
+      await this.closePanel(false);
+      this.clearInspector();
+      this.findOpen = false;
+    }
+    if (sequence !== this.loadSequence) return;
+    this.sourceEditor?.dispose(); this.sourceEditor = null;
     if (project.project.golden_preparation_id && !link?.edition) {
       await this.openFullscreen('golden', {project: id, golden: {preparationId: project.project.golden_preparation_id, title: project.project.title}});
       return;
     }
-    const linkedEdition = link?.edition ? project.editions.find(e => e.translation_edition_id === link.edition && e.project_id === id && !e.archived) : null;
-    if (link && (project.project.project_id !== id || project.project.archived || link.edition && !linkedEdition)) throw new Error('This linked project or edition is unavailable in the current library.');
     let saved: {view?: 'editor' | 'reader'; editionId?: string; projectSourceId?: string; projectSourceVersion?: string; sourceDraftId?: string | null; searchQuery?:string; searchScope?:string; passageFilter?:string} = {};
     try { const parsed = JSON.parse(recoveryStorage.getItem(`kanava-workspace:${this.appearance.libraryId}:${id}`) ?? '{}'); if (parsed && typeof parsed === 'object') saved = parsed; } catch { /* Invalid navigation preferences do not block a project. */ }
     const portable = await loadWorkspace(id, this.appearance.libraryId); if (sequence !== this.loadSequence) return;
@@ -1841,6 +1865,11 @@ class Workbench {
   private async projectPlace(body: HTMLElement, id: string) {
     const detail = await api<ProjectDetail>(`/projects/${id}`);
     if (this.fullscreen?.body !== body) return;
+    const heading = this.fullscreen.root.querySelector('.pane-heading');
+    const context = heading?.querySelector<HTMLElement>('.pane-context') ?? el('p', 'pane-context');
+    context.textContent = detail.project.title;
+    if (/[ༀ-࿿]/u.test(detail.project.title)) context.lang = 'bo'; else context.removeAttribute('lang');
+    if (!context.isConnected) heading?.append(context);
     // A settings change re-reads the project and draws the place again where it was.
     const top = body.scrollTop, root = el('div'), settings = new ProjectSettings(root, detail, this.projectSettingsHost());
     this.projectSettings?.dispose(); this.projectSettings = settings; body.replaceChildren(root);
