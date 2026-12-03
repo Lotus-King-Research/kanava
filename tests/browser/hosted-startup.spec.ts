@@ -49,7 +49,7 @@ test('opens the Library, resumes work, and follows a bookmark while the inventor
   });
 
   await page.goto('/');
-  await chooseProject(page, project.title);
+  await chooseProject(page, new RegExp(project.title));
   await textReady(page);
   expect(projectReads).toBeGreaterThanOrEqual(2);
   await expect(page.locator('#app')).toHaveAttribute('data-project', projectId);
