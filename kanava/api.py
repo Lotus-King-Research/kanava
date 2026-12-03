@@ -98,7 +98,7 @@ from .realignment import Realignment
 from .research import Research
 from .resource_worker import ResourceWorker
 from .source_editing import SourceEditing
-from .storage import AUDIT_ACTOR, AUDIT_CREDENTIAL, Repository, identity, now
+from .storage import AUDIT_ACCOUNT, AUDIT_ACTOR, AUDIT_CREDENTIAL, SHARED_PROJECT, Repository, identity, now
 from .translation import Translations
 
 
@@ -196,11 +196,15 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
             return JSONResponse({"code": "CLIENT_HEADER_REQUIRED", "message": "A local client identity is required."}, status_code=403)
         actor_token = AUDIT_ACTOR.set(request.scope.get("kanava.actor") or ("agent" if request.headers.get("x-kanava-client") == "agent-cli" else "local-user"))
         credential_token = AUDIT_CREDENTIAL.set(request.scope.get("kanava.credential_id"))
+        account_token = AUDIT_ACCOUNT.set(request.scope.get("kanava.account"))
+        project_token = SHARED_PROJECT.set(request.scope.get("kanava.shared_project"))
         try:
             response = await call_next(request)
         finally:
             AUDIT_ACTOR.reset(actor_token)
             AUDIT_CREDENTIAL.reset(credential_token)
+            AUDIT_ACCOUNT.reset(account_token)
+            SHARED_PROJECT.reset(project_token)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers.setdefault("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
@@ -264,7 +268,7 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
         return services.projects.create(body, x_operation_id)
 
     @app.get("/api/projects/{project_id}")
-    def project(project_id: str):
+    def project(project_id: str, request: Request):
         with r.connection() as db:
             p, version = r.entity(db, project_id, Project, "project")
             editions = r.entities(db, "translation_edition", project_id)
@@ -277,7 +281,8 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
                     "pipeline": services.projects.pipeline_settings(db, p),
                     "source_editions": r.entities(db, "source_edition", project_id),
                     "language_versions": r.entities(db, "language_version", project_id),
-                    "editions": editions, **({"golden_versions": golden_versions} if golden_versions else {})}
+                    "editions": editions, **({"golden_versions": golden_versions} if golden_versions else {}),
+                    **({"shared_by": owner} if (owner := request.scope.get("kanava.shared_owner")) else {})}
 
     @app.get("/api/projects/{project_id}/translation-workflow")
     def translation_workflow(project_id: str):
@@ -298,6 +303,8 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     def update_project(project_id: str, body: ProjectUpdate):
         with r.transaction() as db:
             p, _ = r.entity(db, project_id, Project, "project")
+            if SHARED_PROJECT.get() and body.archived != p.archived:
+                fail("PROJECT_OWNER_REQUIRED", "Only the owner can archive or restore the project.", 403)
             source, _ = r.entity(db, body.selected_source_edition_id, SourceEdition, "source_edition")
             if source.project_id != project_id:
                 fail("TARGET_MISMATCH", "The selected source edition belongs to a different project.")

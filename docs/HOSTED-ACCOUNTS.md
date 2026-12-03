@@ -6,6 +6,14 @@ Hosted mode adds invite-only accounts around the existing library application. E
 
 Browser recovery is scoped to the account, including the glossary worker. Pending work caches are mirrored into native immutable records every two seconds while connected; failures appear in the existing save indicator. Offline keystrokes remain on their originating browser until reconnection. Sign-out flushes normal saves and recovery. Local mode does not run the recovery mirror.
 
+## Shared projects
+
+Open **Project settings → Access** and add an existing Kanava username as an editor. The project appears in that user's selected library. Both users work on the same passages, drafts, editions, and notes. Their reading position and workspace preferences are personal. The owner manages access and can archive or restore the project. Removing an editor takes effect on their next request.
+
+The hosted API uses the same project and edition IDs for both accounts. With an owner session, use `GET /api/projects/PROJECT_ID/access` to list editors, `PUT /api/projects/PROJECT_ID/access` with `{"username":"EDITOR"}` to grant access, and `DELETE /api/projects/PROJECT_ID/access/ACCOUNT_ID` to remove it. Editor access is bound to the libraries selected when it was granted. Named credentials for the editor's library can read shared passages and save drafts under the existing agent permissions.
+
+The private server checkpoint preserves project access alongside account identities. A portable library backup contains the project's native work and history. Access belongs to the original hosted library.
+
 ## Deployment
 
 `s0-control-plane/kanava/compose.yml` starts one non-root Python process with the existing native workers, a shared limit of two Codex processes, 2 CPUs and 2 GiB RAM. Node and headless Chromium preserve PDF publication; the frontend is built once. The hosted worker refreshes Codex on startup and nightly, and binds each invocation to the release checked during preflight. Its writable ChatGPT credentials directory is `/var/lib/kanava/codex`, excluded from work backups. Install or refresh that login through the CLI before running AI work.

@@ -47,7 +47,7 @@ class AppearanceSettings:
             "record_ref": row[0] if row else None,
         }
 
-    def resolve(self, db, project_id=None, view="editor", *, layers=None):
+    def resolve(self, db, project_id=None, view="editor", *, layers=None, check_layout=True):
         if view not in {"editor", "reader", "publication"}:
             fail("SCHEMA_INVALID", "Unknown appearance view.")
         order = ["global"] + (["project", view] if project_id else [])
@@ -57,7 +57,7 @@ class AppearanceSettings:
         for key in order:
             values.update(layers[key]["data"]["values"])
             origins.update({p: key for p in layers[key]["data"]["values"]})
-        appearance.validate(values, partial=False)
+        appearance.validate(values, partial=False, check_layout=check_layout)
         return {
             "schema_version": appearance.VERSION,
             "values": values,
@@ -66,22 +66,24 @@ class AppearanceSettings:
             "layers": [layers[key] for key in order],
         }
 
-    def context(self, project_id=None, view="editor"):
+    def context(self, project_id=None, view="editor", *, personal=None):
         with self.r.connection() as db:
             layers = {key: self.layer(db, project_id, key) for key in LAYERS if project_id or key == "global"}
-            effective = self.resolve(db, project_id, view, layers=layers)
             presets = [
                 p
                 for p in self.r.entities(db, "appearance_preset")
                 if p["project_id"] is None or p["project_id"] == project_id
             ]
             library = db.execute("SELECT value FROM metadata WHERE key='library_id'").fetchone()
+            if personal:
+                layers["global"] = personal["layers"]["global"]
+                presets = personal["presets"] + [preset for preset in presets if preset["project_id"] == project_id]
             return {
-                "library_id": library[0],
+                "library_id": personal["library_id"] if personal else library[0],
                 "project_id": project_id,
                 "view": view,
                 "layers": layers,
-                "effective": effective,
+                "effective": self.resolve(db, project_id, view, layers=layers, check_layout=personal is None),
                 "presets": presets,
             }
 

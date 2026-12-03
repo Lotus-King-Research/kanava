@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from kanava.api import Services, create_app
+from kanava.contracts import ProjectCreate
 from kanava.errors import KanavaError
 from kanava.file_backups import export_library, restore_library
 from kanava.server_cli import restore_accounts
@@ -67,15 +68,23 @@ def test_account_identity_recovery_requires_fresh_credentials(tmp_path):
     root = tmp_path / 'original'
     accounts = Accounts(root)
     aid = accounts.create('mikko', 'long-example-password')
+    editor = accounts.create('editor', 'other-example-password')
     library = root / 'accounts' / aid / 'library'
-    Services(library)
+    services = Services(library)
+    project = services.projects.create(ProjectCreate(title='Shared project', text='ཆོས།', auto_process=False),
+                                       'create')['project']['project_id']
+    accounts.add_project_editor(aid, 'library', project, 'editor')
     checkout = tmp_path / 'backup'
     export_library(library, checkout / 'accounts' / aid / 'library')
-    (checkout / 'accounts.json').write_bytes(json_bytes({'format': 'kanava-accounts-1', 'accounts': accounts.list()}))
+    identities, editors = accounts.backup_identities()
+    identities = [entry | {'libraries': ['library'] if entry['id'] == aid else []} for entry in identities]
+    (checkout / 'accounts.json').write_bytes(json_bytes({'format': 'kanava-accounts-1', 'accounts': identities,
+                                                       'project_editors': editors}))
     destination = tmp_path / 'recovered'
     restore_accounts(checkout, destination)
     recovered = Accounts(destination)
     assert recovered.list() == accounts.list()
+    assert recovered.shared_projects(editor, 'library') == accounts.shared_projects(editor, 'library')
     with pytest.raises(KanavaError):
         recovered.login('mikko', 'long-example-password', 'ip')
     recovered.reset('mikko', 'different-long-password')

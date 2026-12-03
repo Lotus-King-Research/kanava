@@ -39,7 +39,7 @@ from .integrity import (
     validate_tokens,
 )
 from .policies import Policies
-from .storage import AUDIT_ACTOR, identity, now
+from .storage import AUDIT_ACTOR, SHARED_PROJECT, identity, now
 from .translation import Translations
 
 REVIEW_RUBRIC = {
@@ -142,6 +142,8 @@ class Editor:
         return record_id
 
     def save(self, edition_id: str, segment_id: int, request: DraftSave) -> dict:
+        if SHARED_PROJECT.get() and request.provenance_ref:
+            fail('PROVENANCE_FORBIDDEN', 'Use a project operation to apply retained suggestions or versions.', 403)
         payload = {"edition_id": edition_id, "segment_id": segment_id, "request": request.model_dump()}
         with self.r.transaction() as db:
             previous = self.r.operation(db, request.operation_id, payload)

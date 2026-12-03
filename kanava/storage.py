@@ -22,6 +22,8 @@ SCHEMA_VERSION = 1
 # HTTP request context is copied into FastAPI worker threads; native workers use system.
 AUDIT_ACTOR = ContextVar[str]("kanava_audit_actor", default="system")
 AUDIT_CREDENTIAL = ContextVar[str | None]("kanava_audit_credential", default=None)
+AUDIT_ACCOUNT = ContextVar[str | None]("kanava_audit_account", default=None)
+SHARED_PROJECT = ContextVar[str | None]("kanava_shared_project", default=None)
 
 
 def identity(prefix: str = "") -> str:
@@ -215,8 +217,9 @@ class Repository:
     def event(self, db: sqlite3.Connection, entity_id: str, kind: str, data: dict) -> str:
         event_id = identity("evt_")
         data = {"schema_version": 1, "actor": AUDIT_ACTOR.get(), **data}
-        if getattr(self, "account_id", None):
-            data["account_id"] = self.account_id
+        account = AUDIT_ACCOUNT.get() or getattr(self, "account_id", None)
+        if account:
+            data["account_id"] = account
         data.pop("credential_id", None)
         if AUDIT_CREDENTIAL.get():
             data["credential_id"] = AUDIT_CREDENTIAL.get()
@@ -224,6 +227,10 @@ class Repository:
         db.execute("INSERT INTO events(event_id,entity_id,kind,artifact_ref,created_at) VALUES(?,?,?,?,?)",
                    (event_id, entity_id, kind, ref, now()))
         return event_id
+
+    def personal_key(self, key: str) -> str:
+        account = AUDIT_ACCOUNT.get()
+        return f"{key}:{account}" if account and SHARED_PROJECT.get() else key
 
     def entity(self, db: sqlite3.Connection, entity_id: str, model: type[T] | None = None,
                kind: str | None = None) -> tuple[T | dict, int]:

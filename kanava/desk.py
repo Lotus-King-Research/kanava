@@ -153,7 +153,7 @@ def place(services, project_id):
             fail('NOT_FOUND', 'Project not found.', 404)
         project = json.loads(row['data'])
         summary = _summary(services, db, project_id, project)
-        preferences = r.setting(db, project_id, 'workspace', {})[0] or {}
+        preferences = r.setting(db, project_id, r.personal_key('workspace'), {})[0] or {}
         view = 'reader' if preferences.get('view') == 'reader' else 'editor'
         current = summary['editions']
         selected = [edition for edition in current if edition['source_edition_id'] == project.get('selected_source_edition_id')] or current
@@ -161,7 +161,7 @@ def place(services, project_id):
                   or next((edition for edition in selected if edition['purpose'] == 'readable'), None) or (selected[0] if selected else None))
         segment = None
         if chosen:
-            position = r.setting(db, chosen['translation_edition_id'], view + '_position', None)[0]
+            position = r.setting(db, chosen['translation_edition_id'], r.personal_key(view + '_position'), None)[0]
             if isinstance(position, dict) and position.get('text_version_id') == chosen['text_version_id']:
                 segment = position.get('segment_id')
         summary['place'] = {'translation_edition_id': chosen['translation_edition_id'] if chosen else None, 'view': view, 'segment_id': segment}

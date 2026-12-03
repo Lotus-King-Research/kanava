@@ -15,7 +15,7 @@ type Overview = {collections:Collection[]; selected_id:string|null; selection_ve
 type Match = {kind:'glossary'|'padma'; collection_id:string; collection_name:string; entry_id:string; row?:number; cells?:string[]; editable:boolean} & Partial<DictionaryEntry>;
 type Results = {entries:Match[]; total:number; next_offset:number|null; unavailable:{id:string; name:string; state:string}[]};
 type Quick = {cells:string[]; attempt?:{operation_id:string; client_id:string; language:string; patches:{entry_id:string; before:null; after:string[]; after_id:null}[]}};
-interface Actions {table:(id:string,entry?:string)=>Promise<void>; legacy:(root:HTMLElement)=>Promise<PolicyPane>; dictionaries:()=>Promise<void>}
+interface Actions {table:(id:string,entry?:string)=>Promise<void>; legacy:(root:HTMLElement)=>Promise<PolicyPane>; dictionaries:()=>Promise<void>; shared?:boolean}
 
 export class GlossaryPane {
   private data!:Overview;
@@ -41,6 +41,7 @@ export class GlossaryPane {
     if(!this.root.isConnected)return;
     this.collection=this.data.selected_id??this.data.collections.find(c=>c.editable&&c.active)?.id??'';
     this.root.replaceChildren(this.content,this.help);this.help.hidden=true;this.helpText();this.render();
+    if(this.actions.shared)return;
     const [drafts,locals]=await Promise.all([
       api<{items:{id:string;name:string;policy_id:string}[];next_before:number|null}>(`/editions/${this.edition.translation_edition_id}/policy-drafts`),policyJournals(this.library)]);
     if(!this.root.isConnected)return;
@@ -73,7 +74,7 @@ export class GlossaryPane {
     })();
     manage.append(menu);
     const current=this.current;
-    manage.append(el('p','glossary-collection-state muted',!current?'Create a collection to start.':current.kind==='padma'?'Padma reference · read-only'+(current.installed?'':' · not downloaded'):current.id===this.data.selected_id?'In use for this project · '+(current.count??0)+(current.count===1?' word':' words'):current.editable?'Collection for this translation edition':'From another project · browse or copy'));
+    manage.append(el('p','glossary-collection-state muted',!current?'Create a collection to start.':current.kind==='padma'?'Padma reference · read-only'+(current.installed?'':' · not downloaded'):current.id===this.data.selected_id?'In use for this project · '+(current.count??0)+(current.count===1?' word':' words'):current.editable?'Collection for this translation edition':this.actions.shared?'Shared collection · read-only':'From another project · browse or copy'));
     if(current?.kind==='glossary'&&current.editable){
       const table=iconButton('table','Edit collection',()=>this.actions.table(current.id));table.classList.add('glossary-edit-collection');table.setAttribute('aria-pressed','false');
       table.append(el('span','','Edit table'));const open=el('div','glossary-table-launch');open.append(table,el('small','muted','All eight columns · autosaved'));manage.append(open);
@@ -93,7 +94,7 @@ export class GlossaryPane {
     }
     this.quickState=null;this.content.append(manage);
     if(current?.kind==='glossary'&&current.editable)this.quickEntry();
-    this.searchSection();this.advancedSection();
+    this.searchSection();if(!this.actions.shared)this.advancedSection();
     if(current)void this.search().catch(report);
   }
   private quickEntry(){
@@ -199,7 +200,7 @@ export class GlossaryPane {
     if(this.legacyFlight)return this.legacyFlight;if(!this.legacyPane){this.legacyFlight=this.actions.legacy(this.legacyRoot);try{this.legacyPane=await this.legacyFlight;}finally{this.legacyFlight=null;}}
     return this.legacyPane;
   }
-  async showLegacy(){const toggle=this.content.querySelector<HTMLElement>('.glossary-advanced>.glossary-disclosure-toggle');toggle?.setAttribute('aria-expanded','true');await this.advanced.set(true);const details=this.content.querySelector<HTMLDetailsElement>('.glossary-compatibility');if(details)details.open=true;await this.ensureLegacy();}
+  async showLegacy(){if(this.actions.shared)return;const toggle=this.content.querySelector<HTMLElement>('.glossary-advanced>.glossary-disclosure-toggle');toggle?.setAttribute('aria-expanded','true');await this.advanced.set(true);const details=this.content.querySelector<HTMLDetailsElement>('.glossary-compatibility');if(details)details.open=true;await this.ensureLegacy();}
   private async recover(){
     const toggle=this.content.querySelector<HTMLElement>('.glossary-advanced>.glossary-disclosure-toggle');toggle?.setAttribute('aria-expanded','true');await this.advanced.set(true);
     const details=this.content.querySelector<HTMLDetailsElement>('.glossary-compatibility');if(details)details.open=true;

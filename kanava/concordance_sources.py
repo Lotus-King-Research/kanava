@@ -80,12 +80,16 @@ class ConcordanceSources:
         return updated
 
     def list(self, project_id):
+        from .storage import SHARED_PROJECT
+
         with self.repo.connection() as db:
             if project_id is not None:
                 self.repo.entity(db, project_id, kind="project")
             rows = self.repo.entities(db, KIND)
         if project_id is not None:
             rows = [row for row in rows if row["organization"] or project_id in row["projects"]]
+        if SHARED_PROJECT.get():
+            rows = [{**row, "projects": [project_id] if project_id in row["projects"] else []} for row in rows]
         return sorted(rows, key=lambda row: row["repository"])
 
     def paths(self, project_id):

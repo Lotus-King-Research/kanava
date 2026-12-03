@@ -1,4 +1,4 @@
-"""Authenticated account routing around unchanged native library applications."""
+"""Authenticated account and project routing around native library applications."""
 from __future__ import annotations
 
 import asyncio
@@ -23,6 +23,7 @@ from .codex_updates import codex_updates
 from .errors import KanavaError, fail
 from .integrity import digest, json_bytes
 from .processing_alerts import hosted_alerts
+from .project_access import SharedProjects
 
 COOKIE = '__Host-kanava-session'
 DIST = Path(__file__).resolve().parent.parent / 'frontend' / 'dist'
@@ -51,6 +52,11 @@ class AgentGrantInput(BaseModel):
     label: str = Field(min_length=1, max_length=160)
     library: str = Field(min_length=1, max_length=160)
     persistent: bool = Field(strict=True)
+
+
+class ProjectEditorInput(BaseModel):
+    model_config = {'extra': 'forbid'}
+    username: str = Field(min_length=1, max_length=100)
 
 
 def create_hosted_app(directory, origin: str, *, enable_workers=True, max_executions=2):
@@ -85,6 +91,8 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
                 await stack.enter_async_context(inner.router.lifespan_context(inner))
                 apps[key] = inner
             return apps[key]
+
+    shared = SharedProjects(accounts, library)
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -131,6 +139,12 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
             if supplied != origin:
                 return JSONResponse({'code': 'ORIGIN_REQUIRED', 'message': 'A same-origin request is required.'}, status_code=403)
         try:
+            if (request.method, request.url.path) in {
+                ('POST', '/api/proposals/decide'), ('PUT', '/api/appearance/preferences'),
+            }:
+                authenticated(request)
+                # The outer middleware keeps the request body available to the native app.
+                request.scope['kanava.routing_body'] = await request.body()
             response = await next_call(request)
         except KanavaError as exc:
             response = JSONResponse(exc.payload(), status_code=exc.status)
@@ -230,6 +244,60 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
         account = authenticated(request, session_only=True)
         return accounts.revoke_agent(account['id'], credential_id)
 
+    async def own_library(request, *, session_only=False):
+        account = authenticated(request, session_only=session_only)
+        inner = await library(account['id'], account['library'])
+        return account, inner.state.services
+
+    @app.get('/api/projects')
+    async def project_inventory(request: Request):
+        account, services = await own_library(request)
+        return await shared.inventory(account, services)
+
+    @app.get('/api/library')
+    async def browse_library(request: Request, query: str = '', offset: int = 0, limit: int = 40):
+        account, services = await own_library(request)
+        return await shared.browse(account, services, query, offset, limit)
+
+    @app.get('/api/library/desk')
+    async def library_desk(request: Request, ids: str = '', overview: bool = False):
+        account, services = await own_library(request)
+        return await shared.desk(account, services, ids.split(','), overview)
+
+    async def managing_account(project_id, request):
+        account, services = await own_library(request, session_only=True)
+        await asyncio.to_thread(shared.require_owned, services, project_id)
+        return account
+
+    @app.get('/api/projects/{project_id}/access')
+    async def project_access(project_id: str, request: Request):
+        account = await managing_account(project_id, request)
+        editors = await asyncio.to_thread(accounts.project_editors, account['id'], account['library'], project_id)
+        return {'owner': account['username'], 'editors': editors}
+
+    @app.put('/api/projects/{project_id}/access')
+    async def add_project_editor(project_id: str, request: Request, body: ProjectEditorInput):
+        account = await managing_account(project_id, request)
+        await asyncio.to_thread(accounts.add_project_editor, account['id'], account['library'], project_id, body.username)
+        return {'granted': True}
+
+    @app.delete('/api/projects/{project_id}/access/{member_id}')
+    async def remove_project_editor(project_id: str, member_id: str, request: Request):
+        account = await managing_account(project_id, request)
+        await asyncio.to_thread(accounts.remove_project_editor, account['id'], account['library'], project_id, member_id)
+        return {'removed': True}
+
+    @app.get('/api/appearance/context')
+    async def appearance_context(request: Request, project_id: str | None = None, view: str = 'editor'):
+        account, services = await own_library(request)
+        if project_id:
+            target = await shared.resolve(account, request, services)
+            if target:
+                appearance = target[0].state.services.appearance
+                personal = await asyncio.to_thread(services.appearance.context)
+                return await asyncio.to_thread(appearance.context, project_id, view, personal=personal)
+        return await asyncio.to_thread(services.appearance.context, project_id, view)
+
     @app.put('/api/account/library')
     async def select_library(request: Request):
         account = authenticated(request)
@@ -310,6 +378,10 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
                 content = (DIST / 'index.html').read_text().replace('<head>',
                     f'<head><meta name="kanava-account" content="{html.escape(account["id"])}">')
                 return await HTMLResponse(content)(scope, receive, send)
+            if request.url.path.startswith('/api/'):
+                target = await shared.resolve(account, request, inner.state.services)
+                if target:
+                    inner, scope['kanava.shared_project'], scope['kanava.shared_owner'] = target
             await inner(scope, receive, send)
 
     app.mount('/', Dispatch())
