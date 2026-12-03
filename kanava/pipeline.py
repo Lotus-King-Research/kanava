@@ -10,6 +10,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
 
+from . import model_catalog
 from .batch_processing import REVIEW_FORMAT_ERRORS, REVIEW_JOB_AVAILABLE, BatchProcessing, processing_groups
 from .cli import (
     CODEX_SESSION_EXPIRED,
@@ -508,15 +509,15 @@ class Pipeline:
         try:
             with self.r.connection() as db:
                 profile = ExecutionProfile.from_retained(self.r.document(db, run.execution_profile_ref))
-            cached_preflight = None
+            preflights = {}
             preflight_lock = threading.Lock()
 
-            def preflight():
-                nonlocal cached_preflight
+            def preflight(selected):
+                key = (selected.model, selected.reasoning)
                 with preflight_lock:
-                    if cached_preflight is None:
-                        cached_preflight = self.cli.preflight(profile)
-                    return cached_preflight
+                    if key not in preflights:
+                        preflights[key] = self.cli.preflight(selected)
+                    return preflights[key]
 
             if row['kind'] == 'annotation':
                 self.s.note_tasks.process(self, run, profile, preflight, payload)
@@ -769,9 +770,8 @@ class Pipeline:
 
     def _request(self, run, operation, segment_id, instructions, context, model):
         with self.r.transaction() as db:
-            profile_ref = run.execution_profile_ref
-            if operation == 'review':
-                profile_ref = self.r.artifact(db, self._review_profile(self.r.document(db, profile_ref)))
+            base = ExecutionProfile.from_retained(self.r.document(db, run.execution_profile_ref))
+            profile_ref = self.r.artifact(db, model_catalog.resolve(self.r, db, operation, base))
             request = ModelRequest(request_id=identity('request_'), operation=operation, project_id=run.project_id,
                 text_version_id=run.text_version_id, segment_id=segment_id, context_ref=self.r.artifact(db, context),
                 instructions_ref=self.r.artifact(db, {'schema_version': 1, 'instructions': instructions}),
@@ -790,6 +790,23 @@ class Pipeline:
                    else GeminiReviewProfile.from_execution(ExecutionProfile.from_retained(retained)))
         # A managed switch applies to unfinished reviews without rewriting their request or sending them to the API.
         return profile.model_copy(update={'transport': 'antigravity'}) if uses_antigravity(self.r) else profile
+
+    @contextmanager
+    def _dispatch(self, request, role, base, cancel):
+        # Codex and Gemini have separate capacity limits. If the provider changed
+        # during the wait, release the old slot before waiting for the other one.
+        gemini = False
+        if role == 'review':
+            with self.r.connection() as db:
+                gemini = isinstance(model_catalog.resolve(self.r, db, role, base), GeminiReviewProfile)
+        while True:
+            capacity = self.cli.execution_slot(cancel, review=gemini) if isinstance(self.cli, Cli) else nullcontext()
+            with capacity:
+                selected = model_catalog.route(self.w, request, role, base, gemini_capacity=gemini)
+                if selected is not None:
+                    yield selected
+                    return
+            gemini = not gemini
 
     def _step(self, run, key, request_factory, model, profile, preflight, apply, *, halted=None, initial_repair=None):
         step_id = self._step_id(run, key)
@@ -813,9 +830,6 @@ class Pipeline:
                 self._step_finish(step, result)
                 return result
             request = self.r.load(db, step.request_id)
-            if step.operation == 'review':
-                profile = self._review_profile(self.r.document(db, request['execution_profile_ref']))
-                preflight = None
             if 'context_snapshot_ref' in request:
                 context = self.r.document(db, request['context_snapshot_ref'])
                 instructions = self.r.document(db, request['prompt_snapshot_ref'])['instructions']
@@ -913,8 +927,7 @@ class Pipeline:
             if step.operation == 'review' and not is_batch and error['code'] in REVIEW_FORMAT_ERRORS:
                 self._review_format_wait(run, error)
             fail(error['code'], error['message'])
-        if callable(preflight):
-            preflight = preflight()
+        role = "correction" if key.startswith("translation:fix:") else step.operation
         for retry in range(spent, profile.retry_limit + 1):
             while (delay := retry_at - time.time()) > 0:
                 if cancel.wait(min(delay, .5)):
@@ -941,8 +954,12 @@ class Pipeline:
                 self.r.put_entity(db, step.step_id, 'run_step', step, version, run.pipeline_run_id)
             execution = None
             try:
-                execution = self.cli.execute(step.request_id, step.operation, prompt, model, profile,
-                                             cancel=cancel, preflight=preflight)
+                with self._dispatch(request, role, profile, cancel) as selected:
+                    checked = None
+                    if isinstance(selected, ExecutionProfile):
+                        checked = preflight(selected) if callable(preflight) else preflight
+                    execution = self.cli.execute(step.request_id, step.operation, prompt, model, selected,
+                                                 cancel=cancel, preflight=checked)
                 step.attempt_ids.append(execution.execution.attempt_id)
                 with self.r.transaction() as db:
                     _, version = self.r.entity(db, step.step_id, RunStep, 'run_step')
@@ -1086,7 +1103,9 @@ class Pipeline:
                     request = self.r.load(db, steps[key]['request_id'], ModelRequest, 'model_request')
                     context = self.r.document(db, request.context_ref)
             else:
-                context = self._segmentation_window(text, spans, first, previous_end, previous, profile, preflight())
+                with self.r.connection() as db:
+                    selected = model_catalog.resolve(self.r, db, 'segmentation', profile)
+                context = self._segmentation_window(text, spans, first, previous_end, previous, selected, preflight(selected))
             last = context['source_atoms'][-1][0]
 
             def accept(value, execution, first=first, last=last, final=context['window']['final']):

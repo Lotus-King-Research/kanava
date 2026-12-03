@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
@@ -608,11 +610,17 @@ class EditionCreate(Model):
     parent_edition_id: Identity | None = None
 
 
+# Bootstrap new libraries and decode older artifacts. Live assignments belong to Settings.
+DEFAULT_MODELS = json.loads(Path(__file__).with_name("default_models.json").read_text())
+ModelName = Annotated[str, Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$")]
+Reasoning = Literal["minimal", "low", "medium", "high", "xhigh", "max", "ultra"]
+
+
 class ExecutionProfile(ArtifactModel):
     transport: Literal["cli"] = "cli"
     executable: str = "codex"
-    model: Literal["gpt-6.2-sol"] = "gpt-6.2-sol"
-    reasoning: Literal["max"] = "max"
+    model: ModelName = DEFAULT_MODELS["primary"]["model"]
+    reasoning: Reasoning = DEFAULT_MODELS["primary"]["reasoning"]
     timeout_seconds: Annotated[int, Field(ge=30, le=7200)] = 900
     retry_limit: Annotated[int, Field(ge=0, le=5)] = 2
     output_reserve_tokens: Annotated[int, Field(ge=4096, le=131072)] = 32768
@@ -622,16 +630,15 @@ class ExecutionProfile(ArtifactModel):
     def from_retained(cls, data: dict) -> ExecutionProfile:
         """Upgrade execution policy without rewriting immutable request/history artifacts."""
         if data.get("model") in ("gpt-6-astra", "gpt-6.1-sol"):
-            data = {**data, "model": cls.model_fields["model"].default}
-        if data.get("reasoning") == "xhigh":
-            data = {**data, "reasoning": cls.model_fields["reasoning"].default}
+            data = {**data, "model": cls.model_fields["model"].default,
+                    "reasoning": cls.model_fields["reasoning"].default}
         return cls.model_validate(data)
 
 
 class GeminiReviewProfile(ArtifactModel):
     transport: Literal["gemini", "antigravity"] = "gemini"
-    model: Literal["gemini-4-hydrogen"] = "gemini-4-hydrogen"
-    reasoning: Literal["xhigh"] = "xhigh"
+    model: ModelName = DEFAULT_MODELS["secondary"]["model"]
+    reasoning: Reasoning = DEFAULT_MODELS["secondary"]["reasoning"]
     timeout_seconds: int
     retry_limit: int
     enabled: bool

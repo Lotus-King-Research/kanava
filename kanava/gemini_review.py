@@ -17,13 +17,12 @@ from pydantic import Field, ValidationError, model_validator
 
 from .batch_processing import BatchResponse, ReviewBatchResponse
 from .cli import Result
-from .contracts import ExecutionRecord, GeminiReviewProfile, Positive, ReviewFinding, ReviewResponse
+from .contracts import ExecutionRecord, Positive, ReviewFinding, ReviewResponse
 from .errors import KanavaError, fail
 from .integrity import digest, json_bytes
 from .storage import identity, now
 from .token_usage import reported_usage
 
-MODEL = GeminiReviewProfile.model_fields["model"].default
 API_ROOT = "https://generativelanguage.googleapis.com/v1beta"
 KEY_PATTERN = re.compile(r"[A-Za-z0-9_-]{20,160}")
 MAX_OUTPUT_TOKENS = 131_072
@@ -141,21 +140,36 @@ class GeminiReview:
             fail("AUTHENTICATION_REQUIRED", "The Gemini review key file is invalid.")
         return value
 
+    def configured_model(self):
+        from . import model_catalog
+
+        with self.r.connection() as db:
+            catalog, _ = model_catalog.load(self.r, db)
+        reviewer = catalog.select("review")
+        if reviewer.provider == "gemini":
+            return reviewer.model
+        # A key can be configured before switching the review role to a Gemini slot.
+        model = next((c.model for c in catalog.choices().values() if c.provider == "gemini"), None)
+        if not model:
+            fail("MODEL_UNAVAILABLE", "Add a Gemini model in Settings first.", 409)
+        return model
+
     def settings(self):
-        return {"model": MODEL, "configured": self.key() is not None}
+        return {"model": self.configured_model(), "configured": self.key() is not None}
 
     def save_key(self, key: str):
+        model = self.configured_model()
         key = key.strip()
         if not KEY_PATTERN.fullmatch(key):
             fail("SCHEMA_INVALID", "Enter a valid Gemini API key.", 422)
         try:
             with httpx.Client(timeout=15, trust_env=False) as client:
-                result = client.get(f"{API_ROOT}/models/{MODEL}", headers={"x-goog-api-key": key})
+                result = client.get(f"{API_ROOT}/models/{model}", headers={"x-goog-api-key": key})
                 check_status(result)
-                if result.json().get("name") != f"models/{MODEL}":
-                    fail("MODEL_UNAVAILABLE", "Gemini 4 Hydrogen could not be verified.")
+                if result.json().get("name") != f"models/{model}":
+                    fail("MODEL_UNAVAILABLE", "The selected Gemini model could not be verified.")
         except (httpx.RequestError, ValueError):
-            fail("NETWORK_UNAVAILABLE", "Could not verify Gemini 4 Hydrogen with Google.", 503)
+            fail("NETWORK_UNAVAILABLE", "Could not verify the selected model with Google.", 503)
         with NamedTemporaryFile(dir=self.key_path.parent, prefix=".gemini-review-", delete=False) as file:
             temporary = Path(file.name)
             try:
@@ -165,7 +179,7 @@ class GeminiReview:
                 os.replace(temporary, self.key_path)
             finally:
                 temporary.unlink(missing_ok=True)
-        return {"model": MODEL, "configured": True}
+        return {"model": model, "configured": True}
 
     def execute(self, request_id, prompt, output_model, profile, cancel=None):
         started, attempt_id = now(), identity("attempt_")
@@ -386,8 +400,8 @@ def check_status(response):
     code, message = {
         401: ("AUTHENTICATION_REQUIRED", "Google rejected the Gemini API key."),
         402: ("BILLING_REQUIRED", "Check Gemini billing or available credits in Google AI Studio."),
-        403: ("AUTHENTICATION_REQUIRED", "The Gemini API key cannot access Hydrogen."),
-        404: ("MODEL_UNAVAILABLE", "Gemini 4 Hydrogen is unavailable for this API project."),
+        403: ("AUTHENTICATION_REQUIRED", "The Gemini API key cannot access the selected model."),
+        404: ("MODEL_UNAVAILABLE", "The selected Gemini model is unavailable for this API project."),
         408: ("EXECUTION_TIMEOUT", "Google timed out during AI review."),
         429: ("RATE_LIMITED", "Gemini API review quota is exhausted."),
         504: ("EXECUTION_TIMEOUT", "Google timed out during AI review."),

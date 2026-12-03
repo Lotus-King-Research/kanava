@@ -175,7 +175,7 @@ class BatchProcessing:
                                       diagnostics=diagnostics)
                 if operation != 'review':
                     raise failure
-            profile_matches = self.w.execution_profile_matches(db, parent.execution_profile_ref, execution.execution_profile_ref)
+            profile_matches = self.w.execution_profile_matches(db, parent.execution_profile_ref, execution.execution_profile_ref, parent.request_id)
             if not profile_matches and operation == "review" and execution.transport in {"gemini", "antigravity", "fixture"}:
                 requested = self.r.document(db, parent.execution_profile_ref)
                 if requested.get("transport") in {"cli", "gemini"}:
@@ -220,6 +220,12 @@ class BatchProcessing:
                 try:
                     ref = self.r.record(db, child.attempt_id, "execution", child)
                     if operation == "translation":
+                        # The validated parent executed every member using the same profile.
+                        member = self.r.load(db, member_id)
+                        if member["execution_profile_ref"] != child.execution_profile_ref:
+                            self.w.audit(db, member_id, "execution.routed", {
+                                "batch_execution_ref": parent_ref, "requested_ref": member["execution_profile_ref"],
+                                "profile_ref": child.execution_profile_ref})
                         committed = self.s.translations.commit(
                             member_id, child.attempt_id, result, db=db, retain_unaligned=True)
                         if error := committed.get("alignment_error"):

@@ -17,14 +17,22 @@
       "type": "string"
     },
     "model": {
-      "const": "gemini-4-hydrogen",
       "default": "gemini-4-hydrogen",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$",
       "title": "Model",
       "type": "string"
     },
     "reasoning": {
-      "const": "xhigh",
       "default": "xhigh",
+      "enum": [
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "ultra"
+      ],
       "title": "Reasoning",
       "type": "string"
     },

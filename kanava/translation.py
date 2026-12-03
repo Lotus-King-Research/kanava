@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from contextlib import nullcontext
 
+from . import model_catalog
 from .contracts import (
     ChangeRecord,
     Diagnostic,
@@ -136,7 +137,8 @@ class Translations:
                                          manifest_hash=manifest_ref, target_segment_id=segment_id, source_sha256=segment.source_sha256,
                                          source_token_snapshot_id=snapshot.token_snapshot_id, edition_targets=targets,
                                          context_snapshot_ref=context_ref, prompt_snapshot_ref=instruction_ref,
-                                         execution_profile_ref=self.r.artifact(db, execution_profile or ExecutionProfile()),
+                                         execution_profile_ref=self.r.artifact(db, model_catalog.resolve(
+                                             self.r, db, "correction" if repair else "translation", execution_profile)),
                                          target_tokenizer_profile_refs=profile_map, transliteration_profile_ref=self.w.phonetic_ref,
                                          validator_profile_ref=self.w.validator_ref,
                                          policy_snapshot_ref=self.r.artifact(db, {"schema_version": 1, "editions": policy_map}))
@@ -150,7 +152,7 @@ class Translations:
         for ref in refs:
             self.r.content(db, ref)
         attempt = self.r.load(db, attempt_id, ExecutionRecord, "execution")
-        if attempt.request_id != request.request_id or not self.w.execution_profile_matches(db, request.execution_profile_ref, attempt.execution_profile_ref):
+        if attempt.request_id != request.request_id or not self.w.execution_profile_matches(db, request.execution_profile_ref, attempt.execution_profile_ref, request.request_id):
             fail("RESPONSE_ENVELOPE_INVALID", "Execution belongs to another request or model profile.")
         if attempt.status != "completed" or attempt.exit_code != 0:
             fail("EXECUTION_INCOMPLETE", "The model execution did not complete successfully.")

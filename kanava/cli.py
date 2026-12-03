@@ -66,11 +66,12 @@ class Cli:
         self.w, self.r = workspace, workspace.repo
         self.slots = None
         self.review_slots = None
+        self.capacity = threading.local()
 
     @contextmanager
     def execution_slot(self, cancel=None, *, review=False):
         slots = self.review_slots if review and self.review_slots is not None else self.slots
-        if slots is None:
+        if slots is None or getattr(self.capacity, "held", False):
             yield
             return
         while not slots.acquire(timeout=.1):
@@ -79,8 +80,10 @@ class Cli:
         try:
             if cancel and cancel.is_set():
                 fail("EXECUTION_CANCELLED", "The AI request was cancelled.")
+            self.capacity.held = True
             yield
         finally:
+            self.capacity.held = False
             slots.release()
 
     @staticmethod
@@ -122,7 +125,7 @@ class Cli:
         if login.returncode or "Logged in using ChatGPT" not in login.stdout + login.stderr:
             fail("AUTHENTICATION_REQUIRED", CODEX_SIGN_IN_REQUIRED, 409)
         if tuple(map(int, cli_version.groups())) < (0, 166, 0):
-            fail("MODEL_UNAVAILABLE", "Sol 6.2 requires Codex CLI 0.166.0 or later. Update Codex CLI, then retry.", 409)
+            fail("MODEL_UNAVAILABLE", "Kanava requires Codex CLI 0.166.0 or later. Update Codex CLI, then retry.", 409)
         codex_directory = self.credential_file().parent
         try:
             metadata = json.loads((codex_directory / "models_cache.json").read_text())
@@ -310,10 +313,11 @@ class Cli:
     def execute(self, request_id: str, operation: str, prompt: dict, output_model: type[BaseModel],
                 profile: ExecutionProfile | GeminiReviewProfile, cancel: threading.Event | None = None,
                 preflight: dict | None = None) -> Result:
-        if isinstance(profile, GeminiReviewProfile):
-            from .gemini_review import GeminiReview
+        if operation == "review":
             from .review_prompt import compact_review_prompt
             prompt = compact_review_prompt(self.w, prompt)
+        if isinstance(profile, GeminiReviewProfile):
+            from .gemini_review import GeminiReview
             with self.execution_slot(cancel, review=True):
                 if profile.transport == "antigravity":
                     from .antigravity_review import AntigravityReview

@@ -1,4 +1,4 @@
-"""Run Hydrogen review through the managed Antigravity CLI Google session."""
+"""Run Gemini review through the managed Antigravity CLI Google session."""
 from __future__ import annotations
 
 import json
@@ -26,7 +26,6 @@ from .integrity import json_bytes
 from .storage import identity, now
 from .token_usage import reported_usage
 
-MODEL = "gemini-4-hydrogen-xhigh"
 SETTINGS = {"toolPermission": "strict", "agentMode": "", "allowNonWorkspaceAccess": False, "useG1Credits": False}
 FILE_RESPONSE_SCHEMA = {"type": "object", "properties": {"result_json": {"type": "string"}},
                         "required": ["result_json"], "additionalProperties": False}
@@ -109,7 +108,7 @@ def _failure(raw):
     if any(word in raw for word in ("quota", "resource_exhausted", "rate limit")):
         fail("RATE_LIMITED", "The Antigravity Google account has reached its review quota.")
     if any(word in raw for word in ("invalid model selection", "model not found", "model_unavailable")):
-        fail("MODEL_UNAVAILABLE", "Hydrogen XHigh is unavailable to the Antigravity Google account.")
+        fail("MODEL_UNAVAILABLE", "The selected review model is unavailable to the Antigravity Google account.")
     if "invalid arguments:" in raw:
         fail("SCHEMA_INVALID", "Antigravity rejected the review response format.")
     fail("EXECUTION_FAILED", "Antigravity did not return a successful review.")
@@ -193,14 +192,14 @@ def failure_evidence(directory, env, exit_code):
             **({"repeated_schema_rejections": max(Counter(rejected_steps.values()).values())} if rejected_steps else {})}
 
 
-def usage_status(workspace, executable, env, cancel=None):
+def usage_status(workspace, executable, env, selector, cancel=None):
     """Read the CLI's native quota command without making an inference."""
     observed = {"checked_at": now(), "available": False}
     try:
         with tempfile.TemporaryDirectory(prefix="kanava-usage-") as folder:
             output = Path(folder) / "usage.json"
             with output.open("wb") as stdout:
-                process = subprocess.Popen([executable, "-p", "/usage", "--output-format", "json", "--model", MODEL],
+                process = subprocess.Popen([executable, "-p", "/usage", "--output-format", "json", "--model", selector],
                     cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=stdout, stderr=subprocess.DEVNULL,
                     start_new_session=True)
                 deadline = time.monotonic() + 30
@@ -300,6 +299,7 @@ class AntigravityReview:
         self.w, self.r = workspace, workspace.repo
 
     def execute(self, request_id, prompt, output_model, profile, cancel=None):
+        selector = f"{profile.model}-{profile.reasoning}"
         started, attempt_id = now(), identity("attempt_")
         directory = self.r.directory / "runtime" / attempt_id
         # Preserve the compact review and the native schema used by the downstream writer.
@@ -352,7 +352,7 @@ class AntigravityReview:
             with self.r.connection() as db:
                 quota, _ = self.r.setting(db, "global", "antigravity_usage", {})
             if quota.get("exhausted") and quota.get("retry_at", 0) <= time.time():
-                quota = usage_status(self.w, executable, env, cancel)
+                quota = usage_status(self.w, executable, env, selector, cancel)
             if cancel is not None and cancel.is_set():
                 fail("EXECUTION_CANCELLED", "The AI review was cancelled.")
             if wait := quota_error(quota):
@@ -377,7 +377,7 @@ class AntigravityReview:
                             "manifest_ref": self.r.artifact(db, wire_prompt, "application/json")})
                 request_file.write_bytes(json_bytes({"event": "user", "message": {"content": wire_prompt.decode()}}) + b"\n")
                 input_arguments = ["--print", wire_prompt.decode()] if file_input else ["--input-format", "stream-json"]
-                command = [executable, "--model", MODEL, "--agent", agent_name,
+                command = [executable, "--model", selector, "--agent", agent_name,
                            *input_arguments, "--output-format", "stream-json",
                            "--disable-slash-commands", "--sandbox", "--settings", json_bytes(settings).decode(),
                            "--json-schema", str(schema_file)]
@@ -415,7 +415,7 @@ class AntigravityReview:
             if exit_code or not result or result.get("status") != "SUCCESS":
                 _failure(diagnostics.read_text(errors="replace") + " " + str((result or {}).get("error", "")))
             inits = [e["init"] for e in events if e.get("event") == "init"]
-            if (len(inits) != 1 or inits[0].get("model") != MODEL or inits[0].get("agent") != agent_name
+            if (len(inits) != 1 or inits[0].get("model") != selector or inits[0].get("agent") != agent_name
                     or inits[0].get("json_schema") != transport_schema
                     or inits[0].get("permission_mode") != permission_mode):
                 fail("CONTEXT_UNVERIFIED", "Antigravity did not confirm the review agent, model, schema, and declared permissions.")
@@ -474,7 +474,7 @@ class AntigravityReview:
                 for message in evidence["provider_errors"])
         if error and executable and error["code"] not in {"EXECUTION_CANCELLED", "EXECUTION_DISABLED"}:
             if not quota_error(quota):
-                quota = usage_status(self.w, executable, env, cancel)
+                quota = usage_status(self.w, executable, env, selector, cancel)
             if wait := quota_error(quota):
                 if error.get("diagnostics"):
                     wait["diagnostics"] = error["diagnostics"]
@@ -496,7 +496,7 @@ class AntigravityReview:
                 context_verified=value is not None,
                 context_evidence=(("The Antigravity CLI confirmed the reviewer, model and schema; every named input fragment "
                                    "was delivered byte-for-byte before the validated review." if file_input else
-                                   "The Antigravity CLI confirmed the inline review agent, pinned model and schema and returned a validated review.")
+                                   "The Antigravity CLI confirmed the inline review agent, selected model and schema and returned a validated review.")
                                   if value is not None else "Antigravity review completion was not verified."),
                 exit_code=exit_code, status=status, started_at=started, completed_at=now(),
             )
