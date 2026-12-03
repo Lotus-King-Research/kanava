@@ -4,6 +4,7 @@ import {recoveryStorage} from './account';
 import {modelsPanel} from './model_catalog';
 import {processingHistory} from './processing_history';
 import {EditorialPane, type Note, type NoteInput} from './editorial';
+import {prepareGoldenEdition, showSourceEvidence} from './golden_edition';
 import {ThreadPane} from './note_threads';
 import {TranslationVersionsPane} from './translation_versions';
 import {flushThreadInput,threadComposing} from './thread_composer';
@@ -353,6 +354,7 @@ class Workbench {
       {id: 'publish', title: 'Publish', group: 'View', aliases: ['Export', 'PDF', 'EPUB', 'Publishing mode', 'Publication'], when: modes, run: () => this.publish()},
       {id: 'library', title: 'Library', group: 'Library', aliases: ['Projects', 'Texts', 'Open a project'], run: () => this.openLibrary()},
       {id: 'new', title: 'New translation', group: 'Library', aliases: ['Import a text'], run: () => this.importDialog()},
+      {id: 'golden.prepare', title: 'Prepare a Golden Edition', group: 'Library', aliases: ['Collate source witnesses'], run: () => prepareGoldenEdition(this.goldenHost())},
       {id: 'backups', title: 'Backups', group: 'Library', aliases: ['Library backups'], run: () => this.openSettings('backups')},
       {id: 'dictionaries', title: 'Dictionaries', group: 'Library', aliases: ['Padma', 'Dictionary sources'], run: () => this.openSettings('dictionaries')},
       {id: 'shortcuts', title: 'Keyboard shortcuts', group: 'Help', chords: [{key: 'Slash', mod: true}], anywhere: true, aliases: ['Keys', 'Help'], run: () => this.openSettings('shortcuts')},
@@ -823,6 +825,23 @@ class Workbench {
   private recent(): string[] {try {const value = JSON.parse(recoveryStorage.getItem(this.recentKey) ?? '[]'); return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];} catch {return [];}}
   private rememberText(id: string) {try {recoveryStorage.setItem(this.recentKey, JSON.stringify([id, ...this.recent().filter(item => item !== id)].slice(0, 8)));} catch { /* The Library falls back to the text edited last. */ }}
   private libraryHost(open: (id: string, reopen?: boolean) => Promise<void>) {return {open: async (id: string, reopen = false) => {if (!this.projects.some(project => project.project_id === id)) await this.reloadLibrary(); await open(id, reopen);}, focusOpened: () => this.appbar.querySelector<HTMLElement>('.bar-title')?.focus({preventScroll: true}), create: () => this.commands.run('new'), recent: () => this.recent()};}
+  private goldenHost() {
+    return {libraryId: this.appearance.libraryId, openProject: async (id: string) => {
+      await this.reloadLibrary(); await this.openProject(id);
+    }};
+  }
+  private hasGoldenEvidence() {
+    return !!this.edition && !!this.project?.golden_versions?.includes(this.edition.text_version_id);
+  }
+  private async openSourceEvidence(segmentId: number, tibetan?: string) {
+    const edition = this.edition;
+    if (!edition || !this.hasGoldenEvidence()) return;
+    if (tibetan === undefined) {
+      const row = await api<SegmentState>('/editions/' + edition.translation_edition_id + '/segments/' + segmentId);
+      tibetan = row.segment.source_text;
+    }
+    await showSourceEvidence(this.goldenHost(), edition.project_id, edition.translation_edition_id, segmentId, tibetan);
+  }
   private async importDialog() {
     const dictionaryAccess = await api<DictionaryAccess>('/dictionaries/access');
     const dictionaries = dictionaryChoices(dictionaryAccess);
@@ -854,12 +873,18 @@ class Workbench {
     // The Tibetan is what a new translation starts from, so it takes focus rather than the title.
     text.autofocus = true; modal.append(metadata, field('Source', mode), text, url, lineBreaks,
       field('Include Word translation', includeWord, 'This choice is available only during project setup.'),
-      processing.container, controls.section, dictionaries.root, dialogActions(submit));
+      processing.container, controls.section, dictionaries.root, dialogActions(button('Prepare a Golden Edition', () => {
+        modal.close(); prepareGoldenEdition({...this.goldenHost(), title: title.value, author: author.value});
+      }, 'quiet'), submit));
   }
   private async openProject(id: string, link?: ProjectLink, recoverSurface = false) {
     await this.closeGlossaryTable(false);
     clearAlignmentHighlight();
     await this.flush(); if(this.project?.project.project_id!==id){await this.closeFullscreen(false);this.closePublish();await this.closePanel(false);this.clearInspector();this.findOpen=false;} this.sourceEditor?.dispose(); this.sourceEditor = null; const sequence = ++this.loadSequence; const project = await api<ProjectDetail>(`/projects/${id}`); if (sequence !== this.loadSequence) return;
+    if (project.project.golden_preparation_id && !link?.edition) {
+      prepareGoldenEdition(this.goldenHost(), project.project.golden_preparation_id);
+      return;
+    }
     const linkedEdition = link?.edition ? project.editions.find(e => e.translation_edition_id === link.edition && e.project_id === id && !e.archived) : null;
     if (link && (project.project.project_id !== id || project.project.archived || link.edition && !linkedEdition)) throw new Error('This linked project or edition is unavailable in the current library.');
     let saved: {view?: 'editor' | 'reader'; editionId?: string; projectSourceId?: string; projectSourceVersion?: string; sourceDraftId?: string | null; searchQuery?:string; searchScope?:string; passageFilter?:string} = {};
@@ -1277,7 +1302,10 @@ class Workbench {
         }
       }
       const header = sourceHeader(row.segment.source_content); if (header) article.append(header);
-      const sourceWrap = el('div', 'source-wrap'); sourceWrap.append(sourceObject(source, row.segment.source_content)); article.append(rail, sourceWrap, targetWrap); this.syncPairControls(article); if (row.segment.boundary_uncertain) article.title = row.segment.boundary_reason ?? 'Uncertain source boundary'; this.formatRow(article, row.formatting ?? row.segment.initial_formatting); return article;
+      const sourceWrap = el('div', 'source-wrap'); sourceWrap.append(sourceObject(source, row.segment.source_content));
+      if (this.hasGoldenEvidence()) sourceWrap.append(button('Source readings', () =>
+        this.openSourceEvidence(row.segment.segment_id, row.segment.source_text), 'quiet golden-source-link'));
+      article.append(rail, sourceWrap, targetWrap); this.syncPairControls(article); if (row.segment.boundary_uncertain) article.title = row.segment.boundary_reason ?? 'Uncertain source boundary'; this.formatRow(article, row.formatting ?? row.segment.initial_formatting); return article;
   }
   private linkDialog() {
     const session = this.active ? this.sessions.get(this.active) : null; if (!session || session.composing) return;
@@ -1600,7 +1628,10 @@ class Workbench {
       summarized: summary => {this.summary = summary; this.syncInspector();},
       allNotes: async () => {await this.projectNotes();}, advanced: area => this.legacyNotesPanel(area),
       currentPassage: async () => {if (this.edition?.translation_edition_id === eid) await this.viewport?.reveal(id, 'target', false);}}, state);
-    this.conversation = conversation; this.inspectorBody.append(conversation.root);
+    this.conversation = conversation;
+    if (this.hasGoldenEvidence()) this.inspectorBody.append(button('Golden Edition readings', () =>
+      this.openSourceEvidence(id, state.segment.source_text), 'quiet golden-source-link'));
+    this.inspectorBody.append(conversation.root);
     if (this.noteIntent) {conversation.show(this.noteIntent); this.noteIntent = '';}
     await conversation.mount();
     if (this.composeIntent && this.conversation === conversation) {this.composeIntent = false; conversation.focusComposer();}

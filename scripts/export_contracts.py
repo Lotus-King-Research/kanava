@@ -15,6 +15,7 @@ from kanava import (
     review_contracts,
 )
 from kanava.appearance import REGISTRY
+from kanava.golden import GoldenChoice, GoldenControl, GoldenSources, GoldenStart
 
 root = Path(__file__).resolve().parent.parent
 schema_dir = root / 'schemas'
@@ -29,6 +30,8 @@ def export(model):
 # The settings requests include their nested types. Keep the storage format private.
 export(model_catalog.SaveModels)
 export(model_catalog.RefreshModels)
+for request in (GoldenStart, GoldenSources, GoldenControl, GoldenChoice):
+    export(request)
 for module in (review_contracts, concordance_contracts, completed_contracts, note_contracts, contracts,
                completion_contracts, glossary_tables, glossary_browser):
     for _, model in inspect.getmembers(module, inspect.isclass):

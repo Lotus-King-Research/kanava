@@ -126,6 +126,14 @@ class Translations:
                        "edition_bases": bases,
                        "edition_purposes": {e.translation_edition_id: {"name": e.name, "purpose": e.purpose} for e in editions},
                        "policies": policy_bindings, "policy_documents": policy_documents}
+            if source.golden_edition_ref:
+                from .golden_evidence import source_evidence
+
+                for eid, ref in policy_map.items():
+                    effective = self.r.document(db, ref)
+                    if not effective["entries"] or not effective["guidelines"]:
+                        fail("SOURCE_POLICY_REQUIRED", "Install the selected glossary and guidelines before translating the Golden Edition.", 409)
+                context["golden_source"] = source_evidence(self.w, db, source, segment)
             if repair:
                 context["repair"] = repair
             context_ref = self.r.artifact(db, context)

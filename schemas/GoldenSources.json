@@ -1,0 +1,115 @@
+{
+  "$defs": {
+    "WitnessInput": {
+      "additionalProperties": false,
+      "properties": {
+        "witness_id": {
+          "maxLength": 160,
+          "minLength": 1,
+          "title": "Witness Id",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 240,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "source_url": {
+          "default": "",
+          "maxLength": 1500,
+          "title": "Source Url",
+          "type": "string"
+        },
+        "facsimile_url": {
+          "default": "",
+          "maxLength": 1500,
+          "title": "Facsimile Url",
+          "type": "string"
+        },
+        "locator": {
+          "default": "",
+          "maxLength": 400,
+          "title": "Locator",
+          "type": "string"
+        },
+        "text": {
+          "anyOf": [
+            {
+              "maxLength": 2000000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Text"
+        },
+        "begins_at": {
+          "default": "",
+          "maxLength": 400,
+          "title": "Begins At",
+          "type": "string"
+        },
+        "ends_at": {
+          "default": "",
+          "maxLength": 400,
+          "title": "Ends At",
+          "type": "string"
+        },
+        "include": {
+          "default": true,
+          "title": "Include",
+          "type": "boolean"
+        },
+        "extract": {
+          "default": false,
+          "title": "Extract",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "witness_id",
+        "name"
+      ],
+      "title": "WitnessInput",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "expected_version": {
+      "title": "Expected Version",
+      "type": "integer"
+    },
+    "witnesses": {
+      "items": {
+        "$ref": "#/$defs/WitnessInput"
+      },
+      "maxItems": 12,
+      "title": "Witnesses",
+      "type": "array"
+    },
+    "base_witness_id": {
+      "anyOf": [
+        {
+          "maxLength": 160,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Base Witness Id"
+    }
+  },
+  "required": [
+    "expected_version",
+    "witnesses"
+  ],
+  "title": "GoldenSources",
+  "type": "object"
+}

@@ -31,7 +31,8 @@ class Projects:
         self.r = workspace.repo
         self.on_tokenized = None
 
-    def _source(self, db, imported: Imported, parent: str | None, reason: str, *, preserve_source_lines: bool = False):
+    def _source(self, db, imported: Imported, parent: str | None, reason: str, *,
+                preserve_source_lines: bool = False, golden_edition_ref: str | None = None):
         original_ref = self.r.artifact(db, imported.text.encode(), "text/plain; charset=utf-8")
         source = SourceArtifact(source_artifact_id=identity("src_"), original_bytes_ref=original_ref,
                                 original_sha256=digest(imported.text), created_at=now())
@@ -39,7 +40,7 @@ class Projects:
         version = TextVersion(text_version_id=identity("text_"), parent_text_version_id=parent, version_reason=reason,
                               source_artifact_id=source.source_artifact_id, source_text=imported.text,
                               source_sha256=source.original_sha256, created_at=now(),
-                              preserve_source_lines=preserve_source_lines)
+                              preserve_source_lines=preserve_source_lines, golden_edition_ref=golden_edition_ref)
         self.r.record(db, version.text_version_id, "text_version", version)
         record = ImportRecord(import_id=identity("import_"), kind=imported.kind, supplied_url=imported.supplied_url,
                               final_url=imported.final_url, retrieved_at=now(), content_type=imported.content_type,
@@ -109,6 +110,8 @@ class Projects:
         source, _ = self.r.entity(db, source_edition_id, SourceEdition, "source_edition")
         payload = {"schema_version": 1, "source_edition_id": source_edition_id, "text_version_id": source.active_text_version_id, "edition_ids": edition_ids}
         project, _ = self.r.entity(db, project_id, Project, "project")
+        if project.golden_preparation_id:
+            fail("SOURCE_PREPARATION", "Finish the Golden Edition before starting translation.", 409)
         paused = not auto_process or (automatic and not self.pipeline_settings(db, project)["auto_translate"])
         state = "paused" if paused else "queued"
         payload["automatic"] = automatic
@@ -124,8 +127,12 @@ class Projects:
         self.w.audit(db, project_id, "pipeline.queued" if auto_process else "pipeline.paused", {"job_id": job_id, **payload})
         return job_id
 
-    def create(self, request: ProjectCreate, operation_id: str, imported: Imported | None = None) -> dict:
+    def create(self, request: ProjectCreate, operation_id: str, imported: Imported | None = None, *,
+               db=None, golden_preparation_id: str | None = None) -> dict:
         from .dictionary_access import KEY, require_user, validate
+        payload = request if golden_preparation_id is None else {
+            'request': request.model_dump(), 'golden_preparation_id': golden_preparation_id,
+        }
         if request.reference_dictionaries:
             require_user()
         if (request.text is None) == (request.url is None):
@@ -133,13 +140,13 @@ class Projects:
         if request.preserve_source_lines and request.text is None:
             fail("SCHEMA_INVALID", "Keeping source line breaks requires pasted text.")
         # Exact retries return the original result before making another network request.
-        with self.r.connection() as db:
-            previous = self.r.operation(db, operation_id, request)
+        with (self.r.connection() if db is None else nullcontext(db)) as read_db:
+            previous = self.r.operation(read_db, operation_id, payload)
             if previous is not None:
                 return previous
         imported = imported or (fetch_lotsawa(request.url) if request.url is not None else pasted(request.text))
-        with self.r.transaction() as db:
-            previous = self.r.operation(db, operation_id, request)
+        with (self.r.transaction() if db is None else nullcontext(db)) as db:
+            previous = self.r.operation(db, operation_id, payload)
             if previous is not None:
                 return previous
             version, import_record = self._source(db, imported, None, "Initial source import",
@@ -157,15 +164,17 @@ class Projects:
                               auto_translate=request.auto_translate, auto_review=request.auto_review,
                               final_edit_cycle=identity("cycle_") if request.final_edit else None,
                               include_word_translation=request.include_word_translation,
-                              selected_source_edition_id=source_id, created_at=now(), updated_at=now())
+                              selected_source_edition_id=source_id, golden_preparation_id=golden_preparation_id,
+                              created_at=now(), updated_at=now())
             self.r.put_entity(db, project_id, "project", project, 0, project_id)
             self.r.put_entity(db, source_id, "source_edition", source, 0, project_id)
             editions = self.default_editions(db, project, source, request.target_language)
             result = {"project": project.model_dump(), "source_edition": source.model_dump(),
                       "editions": [e.model_dump() for e in editions],
-                      "job_id": self._enqueue(db, project_id, source_id, [e.translation_edition_id for e in editions],
-                                              auto_process=request.auto_process, max_parallel_segments=request.max_parallel_segments)}
-            self.r.finish_operation(db, operation_id, request, result)
+                      "job_id": None if golden_preparation_id else self._enqueue(
+                          db, project_id, source_id, [e.translation_edition_id for e in editions],
+                          auto_process=request.auto_process, max_parallel_segments=request.max_parallel_segments)}
+            self.r.finish_operation(db, operation_id, payload, result)
             return result
 
     def add_edition(self, project_id: str, request: EditionCreate, operation_id: str):
@@ -182,20 +191,24 @@ class Projects:
             return result
 
     def derive_source(self, source_id: str, text: str, name: str, reason: str, expected_version: int,
-                      operation_id: str, proposals: list[SegmentProposal] | None = None) -> dict:
+                      operation_id: str, proposals: list[SegmentProposal] | None = None, *,
+                      db=None, golden_edition_ref: str | None = None) -> dict:
         if not name.strip() or not reason.strip():
             fail("SCHEMA_INVALID", "Source editions need a name and an explanation of the changes.")
         payload = {"source_id": source_id, "text": text, "name": name, "reason": reason,
                    "expected_version": expected_version, "proposals": [p.model_dump() for p in proposals] if proposals else None}
+        if golden_edition_ref:
+            payload["golden_edition_ref"] = golden_edition_ref
         imported = pasted(text, "source_edit")
-        with self.r.transaction() as db:
+        with (self.r.transaction() if db is None else nullcontext(db)) as db:
             previous = self.r.operation(db, operation_id, payload)
             if previous is not None:
                 return previous
             parent, entity_version = self.r.entity(db, source_id, SourceEdition, "source_edition")
             if entity_version != expected_version:
                 fail("REVISION_CONFLICT", "The source edition changed since it was opened.", 409)
-            version, record = self._source(db, imported, parent.active_text_version_id, reason)
+            version, record = self._source(db, imported, parent.active_text_version_id, reason,
+                                           golden_edition_ref=golden_edition_ref)
             child = SourceEdition(source_edition_id=identity("source_edition_"), project_id=parent.project_id,
                                   name=name, parent_source_edition_id=source_id, base_text_version_id=parent.active_text_version_id,
                                   active_text_version_id=version.text_version_id, is_original=False, created_at=now())
@@ -211,6 +224,8 @@ class Projects:
                                            segmentation_profile_ref=self.w.segmentation_ref, provenance_ref=provenance,
                                            segments=segments, source_parts=parts, created_at=now()))
             project, project_version = self.r.entity(db, parent.project_id, Project, "project")
+            if golden_edition_ref:
+                project.golden_preparation_id = None
             project.selected_source_edition_id, project.updated_at = child.source_edition_id, now()
             self.r.put_entity(db, project.project_id, "project", project, project_version, project.project_id)
             editions = []
@@ -221,7 +236,9 @@ class Projects:
                                     source_edition_id=child.source_edition_id, text_version_id=version.text_version_id,
                                     parent_edition_id=previous_edition["translation_edition_id"])))
             result = {"source_edition": child.model_dump(), "editions": [e.model_dump() for e in editions],
-                      "job_id": self._enqueue(db, parent.project_id, child.source_edition_id, [e.translation_edition_id for e in editions])}
+                      "job_id": self._enqueue(db, parent.project_id, child.source_edition_id,
+                                              [e.translation_edition_id for e in editions],
+                                              auto_process=golden_edition_ref is None)}
             self.r.finish_operation(db, operation_id, payload, result)
             return result
 

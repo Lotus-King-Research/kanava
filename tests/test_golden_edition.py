@@ -1,0 +1,213 @@
+"""The frozen source, its witnesses and its original Notes stay bound across clients."""
+
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+
+from kanava.api import create_app
+from kanava.contracts import PolicyInput, SegmentProposal
+from kanava.golden import Choices, ReviewedBatch, WitnessChecks
+from kanava.golden_collation import WitnessText, collate, edition_text
+from kanava.review_context import ReviewContext
+
+BASE = "དང་པོ་ནི། རཏྣ་བྷ་ཝ་བཛྲ། དཱི་པཾ་ཀ་ར། ཕྱྭ་པ་ཚོས་ཀྱི་སེང་གེ།"
+OTHER = "དང་པོ་ནི། རཏྣ་བྷ་བ་བཛྲ། དྷརྨ་ཀཱིརྟི། དཱི་པཾ་ཀ་ར། ཕྱ་པ་ཆོས་ཀྱི་སེང་གེ།"
+
+
+def payload(automatic):
+    return {
+        "title": "Lineage excerpt",
+        "automatic": automatic,
+        "base_witness_id": "shechen",
+        "witnesses": [
+            {"witness_id": "shechen", "name": "Shechen", "text": BASE, "locator": "p. 287"},
+            {"witness_id": "beijing", "name": "Beijing", "text": OTHER, "locator": "Opening lineage list"},
+        ],
+    }
+
+
+def api(client, method, path, body=None, operation=None, *, identity="test-editor"):
+    result = client.request(
+        method,
+        "/api" + path,
+        json=body,
+        headers={"x-kanava-client": identity, "x-operation-id": operation or uuid4().hex},
+    )
+    assert result.is_success, result.text
+    return result.json()
+
+
+def step(client, services, route, view, action):
+    control = {"expected_version": view["entity_version"], "action": action}
+    view = api(client, "POST", route + "/control", control)
+    if action == "run":
+        assert services.pipeline.run_next()
+        view = api(client, "GET", route)
+    assert view["state"] != "blocked", view["error"]
+    return view
+
+
+def test_collation_keeps_insertions_and_exact_attestations():
+    base, witness = WitnessText.from_text("shechen", BASE), WitnessText.from_text("beijing", OTHER)
+    variants = collate(base, [witness])
+    assert len(variants) == 4
+    addition = next(v for v in variants if v["start"] == v["end"])
+    assert addition["readings"][0]["text"] == ""
+    assert addition["readings"][1]["text"] == "དྷརྨ་ཀཱིརྟི། "
+    text, mapping = edition_text(BASE, variants, {str(addition["variant_id"]): {"reading": 1}})
+    assert text == BASE.replace("དཱི་", "དྷརྨ་ཀཱིརྟི། དཱི་")
+    selected = mapping[addition["variant_id"] - 1]
+    assert text[selected["start"] : selected["end"]] == addition["readings"][1]["text"]
+    for variant in variants:
+        for reading in variant["readings"]:
+            for a in reading["attestations"]:
+                exact = BASE if a["witness_id"] == "shechen" else OTHER
+                assert exact[a["start"] : a["end"]] == a["text"]
+
+
+def test_same_native_notes_and_witnesses_follow_the_frozen_source(tmp_path):
+    app = create_app(tmp_path, enable_workers=False)
+    client = TestClient(app, base_url="http://localhost")
+    services = app.state.services
+    view = api(client, "POST", "/golden-editions", payload([]), "prepare")
+    assert api(client, "POST", "/golden-editions", payload([]), "prepare") == view
+    route = "/golden-editions/" + view["preparation_id"]
+    for action in ("run", "run", "accept", "run"):
+        view = step(client, services, route, view, action)
+    assert view["stage"] == "choose"
+    window = api(client, "GET", route + "/text")
+    variant = next(v for v in window["variants"] if v["start"] == v["end"])
+    project, edition = view["project_id"], view["discussion_edition_id"]
+    anchor = variant["discussion"]
+    note = api(
+        client,
+        "POST",
+        "/projects/" + project + "/threads",
+        {
+            "operation_id": "source-thread",
+            "note_id": "lineage-thread",
+            "edition_id": edition,
+            "segment_id": anchor["segment_id"],
+            "body": "Additional name. Compare the Beijing lineage list.",
+            "assigned_to": "reviewer",
+            "source_anchor": {key: anchor[key] for key in ("start", "end", "text")},
+        },
+    )
+    view = api(
+        client,
+        "PUT",
+        route + "/reading",
+        {
+            "expected_version": view["entity_version"],
+            "variant_id": variant["variant_id"],
+            "reading": 1,
+            "reason": "Adopt the additional name attested in Beijing.",
+        },
+    )
+    for action in ("accept", "accept", "run"):
+        view = step(client, services, route, view, action)
+    assert view["result"]["project_id"] == project
+    source_id = view["result"]["text_version_id"]
+    translation_id = view["result"]["translation_edition_ids"][0]
+    with services.workspace.repo.connection() as db:
+        source = services.workspace.version(db, source_id)
+        assert source.parent_text_version_id == view["source_version_id"]
+        assert source.source_text == BASE.replace("དཱི་", "དྷརྨ་ཀཱིརྟི། དཱི་")
+        assert len(services.workspace.repo.entities(db, "project")) == 1
+        ref = source.golden_edition_ref
+    services.projects.segment(
+        source_id,
+        [
+            SegmentProposal(
+                text=source.source_text,
+                type="prose",
+                formatting="body",
+                list_item_id=None,
+                boundary_uncertain=False,
+                boundary_reason=None,
+            )
+        ],
+        ref,
+    )
+    services.projects.tokenize(source_id, 1, [source.source_text], ref)
+    evidence_path = f"/editions/{translation_id}/segments/1/source-evidence"
+    evidence = api(client, "GET", evidence_path)
+    assert api(client, "GET", evidence_path, identity="agent-cli") == evidence
+    assert evidence["text_version_id"] == source_id
+    adopted = next(v for v in evidence["variants"] if v["variant_id"] == variant["variant_id"])
+    assert adopted["discussion"]["notes"][0]["annotation_id"] == note["annotation_id"]
+    assert evidence["discussion_edition_id"] == edition
+    assert adopted["decision"]["reading"] == 1
+    assert source.source_text[adopted["passage_start"] : adopted["passage_end"]] == "དྷརྨ་ཀཱིརྟི། "
+    services.policies.save(
+        "pilot-policy",
+        PolicyInput(
+            name="Pilot policy",
+            scope="project",
+            scope_id=project,
+            guidelines={"style": "Use precise English."},
+            entries=[{"entry_id": "dharma", "headword": "ཆོས་", "preferred": "Dharma"}],
+        ),
+        "policy",
+    )
+    request = services.translations.prepare([translation_id], 1, "translate-with-evidence")
+    with services.workspace.repo.transaction() as db:
+        context = services.workspace.repo.document(db, request.context_snapshot_ref)
+        review = ReviewContext(services).build_in(db, translation_id, 1, neighbor_radius=0)
+        assert db.execute("SELECT COUNT(*) FROM ready").fetchone()[0] == 0
+    assert context["golden_source"] == evidence
+    golden = next(item for item in review["items"] if item["kind"] == "golden_source")
+    assert golden["source_first"] and golden["content"] == evidence
+
+
+def test_automatic_workflow_retains_separate_review_and_resumes(tmp_path, monkeypatch):
+    app = create_app(tmp_path, enable_workers=False)
+    services = app.state.services
+    client = TestClient(app, base_url="http://localhost")
+    calls = []
+
+    def execute(_worker, _draft, role, _instructions, context, _output):
+        calls.append(role)
+        with services.workspace.repo.transaction() as db:
+            ref = services.workspace.repo.artifact(db, {"role": role, "sequence": len(calls)})
+        if role == "verify":
+            return WitnessChecks(
+                checks=[
+                    {"witness_id": w["witness_id"], "suitable": True, "reason": "Matching lineage excerpt."}
+                    for w in context["witnesses"]
+                ]
+            ), ref
+        if role == "choose":
+            return Choices(
+                choices=[
+                    {"variant_id": v["variant_id"], "reading": 0, "reason": "Keep the base."}
+                    for v in context["variants"]
+                ]
+            ), ref
+        first = calls.count("review") == 1
+        return ReviewedBatch(
+            issues=[{"variant_id": 1, "reason": "Check the spelling."}] if first else []
+        ), ref
+
+    monkeypatch.setattr(services.golden, "_model", execute)
+    view = api(
+        client,
+        "POST",
+        "/golden-editions",
+        payload(["discover", "verify", "extract", "collate", "choose", "review", "handoff"]),
+    )
+    route = "/golden-editions/" + view["preparation_id"]
+    for _ in range(6):
+        assert services.pipeline.run_next()
+    reconsider = api(client, "GET", route)
+    assert reconsider["state"] == "queued" and reconsider["stage"] == "choose"
+    assert reconsider["review_issues"][0]["variant_id"] == 1
+    assert reconsider["decision_count"] == 3 and reconsider["result"] is None
+    assert services.pipeline.run_next()
+    assert services.pipeline.run_next()
+    review = api(client, "GET", route)
+    assert review["review"]["actor"] == "agent" and review["decision_count"] == 4
+    assert services.pipeline.run_next()
+    finished = api(client, "GET", route)
+    assert finished["state"] == "completed" and finished["review"]["execution_refs"]
+    assert calls == ["verify", "choose", "review", "choose", "review"]

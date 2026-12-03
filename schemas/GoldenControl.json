@@ -1,0 +1,50 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "expected_version": {
+      "title": "Expected Version",
+      "type": "integer"
+    },
+    "action": {
+      "enum": [
+        "run",
+        "pause",
+        "accept",
+        "configure"
+      ],
+      "title": "Action",
+      "type": "string"
+    },
+    "automatic": {
+      "anyOf": [
+        {
+          "items": {
+            "enum": [
+              "discover",
+              "verify",
+              "extract",
+              "collate",
+              "choose",
+              "review",
+              "handoff"
+            ],
+            "type": "string"
+          },
+          "maxItems": 7,
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Automatic"
+    }
+  },
+  "required": [
+    "expected_version",
+    "action"
+  ],
+  "title": "GoldenControl",
+  "type": "object"
+}

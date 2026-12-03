@@ -171,6 +171,11 @@ class ReviewContext:
                         'source_revision': imported['manifest']['source_revision'],
                         'package_id': imported['result']['package_id'], 'baseline_ref': mapping['baseline_ref'],
                     }, source_first=True, segment_id=sid, relation=relation)
+            if source.golden_edition_ref:
+                from .golden_evidence import source_evidence
+
+                add('golden_source_'+str(sid), 'golden_source', source_evidence(self.w, db, source, segment),
+                    source_first=True, segment_id=sid, relation=relation)
             if segment.source_content:
                 for asset in segment.source_content.assets:
                     self._asset(db, add, unavailable, asset.model_dump(), source_first=True,

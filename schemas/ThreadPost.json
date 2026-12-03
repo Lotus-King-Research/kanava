@@ -1,4 +1,32 @@
 {
+  "$defs": {
+    "SourceNoteAnchor": {
+      "additionalProperties": false,
+      "properties": {
+        "start": {
+          "minimum": 0,
+          "title": "Start",
+          "type": "integer"
+        },
+        "end": {
+          "minimum": 0,
+          "title": "End",
+          "type": "integer"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "start",
+        "end",
+        "text"
+      ],
+      "title": "SourceNoteAnchor",
+      "type": "object"
+    }
+  },
   "additionalProperties": false,
   "properties": {
     "operation_id": {
@@ -61,6 +89,17 @@
       ],
       "title": "Assigned To",
       "type": "string"
+    },
+    "source_anchor": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SourceNoteAnchor"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     }
   },
   "required": [

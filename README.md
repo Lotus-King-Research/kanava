@@ -114,6 +114,14 @@ Encode dictionary and corpus queries as URL parameters. For export, supply a nat
 
 Use [Tibetan concordance](docs/CONCORDANCE.md) to compare wording and grammatical constructions across a locally indexed Dzogchen corpus. Agents can pin exact hits in a source-stage review context.
 
+## Golden Edition
+
+In **New translation → Prepare a Golden Edition**, enter a BDRC work ID or supply identified Unicode witnesses. Record the opening and closing readings when the digital copy includes material outside the work. A facsimile can stay as evidence or supply Unicode through its PDF text layer. Image-only facsimiles can be paired with a page-checked transcription.
+
+Choose a faithful base, a base with documented exceptions, or an eclectic edition. The same preparation supports fully automated execution and editor checkpoints. The verifier records its witness checks, the reading agent selects attested readings, and a separate review checks the resulting choices before freezing. Use the existing Notes for passage discussion, including while agents run.
+
+**Start translation project** activates the frozen Golden Edition in the same project. Its passage evidence includes exact witness slices, source locators, the recorded decisions and the original source Notes. **Source readings** opens that evidence in the editor. Native translation and review requests, and source-first external review, receive the same evidence for the translation's pinned source version. Install the selected glossary and guidelines before starting translation.
+
 ## Model execution
 
 Use **Settings → Models** to refresh the library catalog from the installed providers or add model names and reasoning levels manually. Choose Primary, Secondary and Tertiary once, then assign each role to a slot. Codex accepts Sol only. Gemini accepts Hydrogen, Carbon and Neon for review. Claude Code is available to all roles except when signed out. Astra and Fable are excluded from discovery, manual choices and execution. Kanava resolves the slot before each new attempt, including retries and queued work. Completed attempts retain their original model evidence. A retired selection needs a replacement in Settings. The local API exposes the same controls through `GET/PUT /api/settings/models` and `POST /api/settings/models/refresh` with the current settings version.

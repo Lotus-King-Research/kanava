@@ -7,9 +7,11 @@ def register_note_routes(app, services):
 
     @app.get('/api/projects/{project_id}/threads')
     def threads(project_id: str, edition_id: str, scope: str = 'all', segment_id: int | None = None,
-                state: str = 'all', query: str = '', before: int = 0, limit: int = 20):
+                state: str = 'all', query: str = '', before: int = 0, limit: int = 20,
+                source_start: int | None = None, source_end: int | None = None):
         return notes.list(project_id, edition_id, scope=scope, segment_id=segment_id,
-                          state=state, query=query, before=before, limit=limit)
+                          state=state, query=query, before=before, limit=limit,
+                          source_start=source_start, source_end=source_end)
 
     @app.post('/api/projects/{project_id}/threads')
     def post(project_id: str, body: ThreadPost):

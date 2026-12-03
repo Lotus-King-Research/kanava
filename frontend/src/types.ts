@@ -1,10 +1,10 @@
 export interface ProcessingSettings { mode: "segment" | "batch" | "whole"; batch_size: number }
 export interface AutoFixSettings { enabled: boolean; rounds: number }
 export interface PassageFix { review_event_id: string | null; unavailable_reason: string | null; job_id: string | null; state: string | null; stage: string | null; error: string | null }
-export interface Project { auto_fix?: AutoFixSettings; processing?: ProcessingSettings; include_word_translation?: boolean; project_id: string; title: string; author: string; description: string; selected_source_edition_id: string; archived: boolean; entity_version: number }
+export interface Project { golden_preparation_id?: string; auto_fix?: AutoFixSettings; processing?: ProcessingSettings; include_word_translation?: boolean; project_id: string; title: string; author: string; description: string; selected_source_edition_id: string; archived: boolean; entity_version: number }
 export interface SourceEdition { source_edition_id: string; name: string; active_text_version_id: string; is_original: boolean; archived: boolean; entity_version: number }
 export interface Edition { archived: boolean; entity_version: number; translation_edition_id: string; project_id: string; name: string; target_language: string; source_edition_id: string; text_version_id: string; purpose: string; parent_edition_id: string | null }
-export interface ProjectDetail { project: Project; pipeline: import('./project_pipeline').PipelineState; source_editions: SourceEdition[]; editions: Edition[] }
+export interface ProjectDetail { golden_versions?: string[]; project: Project; pipeline: import('./project_pipeline').PipelineState; source_editions: SourceEdition[]; editions: Edition[] }
 export interface Token { token_id: number; start: number; end: number; text: string; kind: 'lexical' | 'punctuation' | 'whitespace' }
 export interface Alignment { source_token_ids: number[]; target_token_ids: number[]; kind: 'lexical' | 'punctuation' | 'source_implicit' | 'target_grammar' | 'transliteration'; reason: string | null; transliteration_tag: string | null; transliteration_profile_ref: string | null }
 export interface Mark { start: number; end: number; kind: 'bold' | 'italic' | 'link'; href: string | null }

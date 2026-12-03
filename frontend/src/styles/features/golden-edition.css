@@ -1,0 +1,60 @@
+@layer features {
+  .golden-workspace, .golden-reader, .golden-sources, .golden-input-list,
+  .golden-stages, .golden-variant-panel {
+    display: grid;
+    gap: var(--space-3);
+    min-inline-size: 0;
+  }
+  .golden-header > *, .golden-source-row p, .golden-reading p { margin: 0; }
+  .golden-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+  .golden-actions [aria-pressed='true'] { background: var(--selected); }
+  .golden-witness-fields, .golden-stages {
+    border: 1px solid var(--hairline);
+    padding: var(--space-3);
+  }
+  .golden-witness-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
+  .golden-split { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--space-3); align-items: start; }
+  .golden-source-row, .golden-reading { border-block-start: 1px solid var(--hairline); padding-block-start: var(--space-2); }
+  .golden-source-row > * { margin-inline-end: var(--space-2); }
+  .golden-variant-panel {
+    background: var(--raised);
+    border-radius: var(--radius-container);
+    padding: var(--space-3);
+  }
+  .golden-variant-panel h3 { margin: 0; }
+  .golden-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .golden-attestation { margin-inline-start: var(--space-2); }
+  .golden-mark {
+    display: inline;
+    position: relative;
+    min-inline-size: 0;
+    min-block-size: 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-control);
+    background: var(--variant-quiet);
+    color: var(--ink);
+    font: inherit;
+    text-align: start;
+  }
+  .golden-mark[data-density='2'] { background: var(--variant-middle); }
+  .golden-mark[data-density='3'] { background: var(--variant-dense); }
+  .golden-mark[data-open='true'] { border-block-end: 1px dotted var(--accent-text); }
+  .golden-mark[aria-pressed='true'] { outline: 1px solid var(--accent-text); }
+  .golden-mark[data-gap='true'] {
+    display: inline-block;
+    inline-size: .35em;
+    min-block-size: .55em;
+    border: 0;
+    border-inline-start: 1px solid var(--accent-text);
+    border-block-end: 1px solid var(--accent-text);
+    border-radius: 0;
+    background: transparent;
+  }
+  .golden-error { color: var(--ink); border-inline-start: 1px solid var(--accent-text); padding-inline-start: var(--space-2); }
+  .golden-source-link { justify-self: start; font-size: var(--text-sm); }
+
+  @media (width <= 900px) {
+    .golden-split, .golden-witness-fields { grid-template-columns: minmax(0, 1fr); }
+  }
+}

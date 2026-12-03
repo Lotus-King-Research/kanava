@@ -159,9 +159,9 @@ export class ThreadPane {
   constructor(readonly root:HTMLElement,private host:ThreadHost){this.composer=new ThreadComposer({...host,posted:()=>this.refresh()});}
   async mount(){
     this.root.classList.add('thread-pane');this.root.dataset.segment=String(this.host.segmentId??'project');
-    const top=el('div','thread-pane-rail'),context=el('span','thread-context',this.host.segmentId===null?'Project notes':`Passage ${String(this.host.segmentId).padStart(2,'0')}`),actions=el('div','thread-pane-actions');
+    const top=el('div','thread-pane-rail'),context=el('span','thread-context',this.host.sourceAnchor?'Source notes':this.host.segmentId===null?'Project notes':`Passage ${String(this.host.segmentId).padStart(2,'0')}`),actions=el('div','thread-pane-actions');
     actions.role='group';actions.setAttribute('aria-label','Notes navigation');
-    if(this.host.segmentId!==null)actions.append(iconButton('navigate','All project notes',this.host.allNotes));
+    if(this.host.segmentId!==null&&!this.host.sourceAnchor)actions.append(iconButton('navigate','All project notes',this.host.allNotes));
     const filter=iconButton('filter','Filter notes',async()=>{if(this.filters.open&&this.filters.node.contains(document.activeElement))filter.focus({preventScroll:true});filter.setAttribute('aria-expanded',String(!this.filters.open));await this.filters.set(!this.filters.open);if(this.filters.open)this.search.focus({preventScroll:true});});filter.setAttribute('aria-controls',this.filters.node.id);filter.setAttribute('aria-expanded','false');
     const info=iconButton('info','About annotations',()=>{info.setAttribute('aria-expanded',String(!this.help.open));return this.help.set(!this.help.open);});info.setAttribute('aria-controls',this.help.node.id);info.setAttribute('aria-expanded','false');
     actions.append(filter,info);top.append(context,actions);
@@ -171,9 +171,9 @@ export class ThreadPane {
       el('p','','Translator queues AI work. Reviewer assigns human review. Select the active assignment again to unassign.'),
       el('p','','Complete addressed requests. Close with a reason if incomplete. Reopen to request more translator work.'));
     this.summary.role='status';this.root.replaceChildren(top,this.help.node,this.filters.node,this.composer.root,this.summary,this.list,this.paging);
-    if(this.host.segmentId!==null){this.externalReviews=new ExternalReviewPane(this.host.editionId,this.host.segmentId,this.host.currentPassage);this.root.append(this.externalReviews.root);}
+    if(this.host.segmentId!==null&&!this.host.sourceAnchor){this.externalReviews=new ExternalReviewPane(this.host.editionId,this.host.segmentId,this.host.currentPassage);this.root.append(this.externalReviews.root);}
     const advancedToggle=button('References & advanced',async()=>{const open=!this.advanced.open;advancedToggle.setAttribute('aria-expanded',String(open));const moving=this.advanced.set(open);if(open&&!this.legacyLoaded){this.legacyLoaded=true;try{await this.host.advanced(this.advanced.content);}catch(error){this.legacyLoaded=false;throw error;}}await moving;},'quiet thread-advanced-toggle disclosure-toggle');
-    advancedToggle.setAttribute('aria-expanded','false');advancedToggle.setAttribute('aria-controls',this.advanced.node.id);this.root.append(advancedToggle,this.advanced.node);
+    advancedToggle.setAttribute('aria-expanded','false');advancedToggle.setAttribute('aria-controls',this.advanced.node.id);if(!this.host.sourceAnchor)this.root.append(advancedToggle,this.advanced.node);
     const changed=()=>{filter.setAttribute('aria-pressed',String(!!this.search.value||this.status.value!=='all'||this.scope.value!=='all'));this.ticket++;clearTimeout(this.debounce);this.list.inert=true;this.debounce=window.setTimeout(()=>void this.refresh().catch(report),180);};
     this.search.oninput=event=>{if(!(event as InputEvent).isComposing)changed();};this.search.addEventListener('compositionend',changed);this.status.onchange=this.scope.onchange=changed;
     await this.refresh();this.poll();
@@ -184,6 +184,7 @@ export class ThreadPane {
     const ticket=++this.ticket;this.loading=true;
     const params=new URLSearchParams({edition_id:this.host.editionId,scope:this.host.segmentId===null?this.scope.value:'pair',state:this.status.value,query:this.search.value});
     if(this.host.segmentId!==null)params.set('segment_id',String(this.host.segmentId));
+    if(this.host.sourceAnchor){params.set('source_start',String(this.host.sourceAnchor.start));params.set('source_end',String(this.host.sourceAnchor.end));}
     const wanted=before||reset?20:Math.max(20,this.cards.size);
     try{
       let cursor=before,page:Page;const entries:ThreadNote[]=[];
