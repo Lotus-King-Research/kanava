@@ -1,7 +1,7 @@
 import {el, field, select} from './client';
 import type {ProcessingSettings} from './types';
 
-export function processingControls(settings?: ProcessingSettings, hint?: string) {
+export function processingControls(settings?: ProcessingSettings) {
   const mode = select([
     {value: 'segment', label: 'Segment by segment'},
     {value: 'batch', label: 'Batch'},
@@ -24,7 +24,7 @@ export function processingControls(settings?: ProcessingSettings, hint?: string)
   size.addEventListener('input', sync);
   sync();
   const container = el('div', 'form-columns');
-  container.append(field('Processing mode', mode, hint), sizeField);
+  container.append(field('Processing mode', mode, 'Shared by Auto-translate, Auto-review and Auto-fix.'), sizeField);
   return {
     container,
     fields: [mode, size],

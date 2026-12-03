@@ -4,9 +4,10 @@ from test_manual_review import checkpoint
 from test_pipeline import FixtureCli
 from test_research_memory import library as library
 
-from kanava.api import create_app
+from kanava.api import Services, create_app
+from kanava.batch_processing import BatchProcessing
 from kanava.completion_contracts import ProjectManage
-from kanava.contracts import DraftSave, Project, TranslationIssue
+from kanava.contracts import DraftSave, Project, ProjectCreate, TranslationIssue
 from kanava.pipeline import Pipeline
 from kanava.storage import identity
 
@@ -298,3 +299,174 @@ def test_resumed_uncertainty_does_not_stop_at_an_older_unchanged_revision(librar
     assert state['reviews'][-1]['pair_revision_id'] == state['head']['pair_revision_id']
     assert resumed.detail(state['fix']['job_id'])['run']['completed_segments'] == 2
     assert [op for op, _ in fixture.calls] == ['review', 'translation', 'review', 'translation', 'review', 'review']
+
+
+@pytest.fixture
+def batched_corrections(tmp_path):
+    s = Services(tmp_path)
+    project = s.projects.create(ProjectCreate(title='Auto-fix backlog', text='\n\n'.join(['བོད་ ཡིག།'] * 5),
+        auto_fix={'enabled': True, 'rounds': 2}), 'auto-fix-backlog')
+    fixture = FixtureCli(s)
+    worker = Pipeline(s, fixture)
+    assert worker.run_next(repairs=False)
+    assert not worker.run_next(repairs=False)
+    fixture.calls.clear()
+    eid = project['editions'][0]['translation_edition_id']
+    states = {sid: s.editor.state(eid, sid) for sid in range(1, 6)}
+    assert all(state['fix']['state'] == 'queued' for state in states.values())
+    state_before = fixture.value
+
+    def value(request_id, operation, prompt, model):
+        result = state_before(request_id, operation, prompt, model)
+        context = prompt['context']
+        if 'items' in context:
+            return result
+        if operation == 'translation':
+            output, = result.outputs
+            output.target_text = f"Corrected reading {context['repair']['round']}."
+            output.alignment[0].target_spans[0].end = len(output.target_text)
+        elif context['pair']['segment_id'] not in {2, 3} or context['pair']['revision'] == 3:
+            result.outcome, result.findings = 'pass', []
+        return result
+
+    fixture.value = value
+    with TestClient(create_app(tmp_path, enable_workers=False), base_url='http://127.0.0.1',
+                    headers={'X-Kanava-Client': 'test'}) as client:
+        pid = project['project']['project_id']
+        response = client.patch(f'/api/projects/{pid}/management', json={'operation_id': 'batch-auto-fix',
+            'expected_version': 1, 'title': 'Auto-fix backlog', 'processing': {'mode': 'batch', 'batch_size': 3}})
+        assert response.is_success, response.text
+    return s, worker, fixture, eid, states
+
+
+def test_auto_fix_batches_corrections_and_reviews_with_the_saved_size(batched_corrections):
+    s, worker, fixture, eid, states = batched_corrections
+    assert worker.run_next(repairs=True)
+    assert worker.run_next(repairs=True)
+    assert not worker.run_next(repairs=True)
+    assert [(operation, len(prompt['context']['items'])) for operation, prompt in fixture.calls] == [
+        ('translation', 3), ('review', 3), ('translation', 2), ('review', 2), ('translation', 2), ('review', 2)]
+    for (operation, correction), (_, review) in zip(fixture.calls[::2], fixture.calls[1::2], strict=True):
+        assert operation == 'translation'
+        corrected = {item['target_segment_id']: item['request_id'] for item in correction['context']['items']}
+        reviewed = {pair['segment_id']: pair['request_id'] for item in review['context']['items']
+                    if (pair := item['context']['pair'])}
+        assert corrected == reviewed
+    for sid, before in states.items():
+        after = s.editor.state(eid, sid)
+        rounds = 2 if sid in {2, 3} else 1
+        assert after['head']['revision'] == before['head']['revision'] + rounds
+        assert after['fix']['stage'] == 'fix_passed' and not after['ready']
+        with s.workspace.repo.connection() as db:
+            review = s.workspace.repo.document(db, after['reviews'][-1]['execution_ref'])
+            assert review['batch_execution_ref']
+            assert after['reviews'][-1]['reviewer_kind'] == 'ai'
+
+
+def test_batched_fixes_resume_review_without_repeating_corrections(batched_corrections):
+    s, worker, fixture, eid, _ = batched_corrections
+    fixture.fail_operation = 'review'
+    assert worker.run_next(repairs=True)
+    states = [s.editor.state(eid, sid) for sid in range(1, 4)]
+    assert all(state['fix']['state'] == 'blocked' and state['head']['revision'] == 2 for state in states)
+    fixture.fail_operation = None
+    fixture.calls.clear()
+    resumed = Pipeline(s, fixture)
+    for state in states:
+        resumed.control(state['fix']['job_id'], 'retry')
+    assert resumed.run_next(repairs=True)
+    assert [operation for operation, _ in fixture.calls] == ['review', 'translation', 'review']
+    for sid in range(1, 4):
+        state = s.editor.state(eid, sid)
+        assert state['head']['revision'] == (3 if sid in {2, 3} else 2)
+        assert state['fix']['stage'] == 'fix_passed'
+
+
+@pytest.mark.parametrize('action', ['pause', 'edit', 'invalid_review', 'invalid_translation'])
+def test_batched_fix_members_keep_independent_guards_and_retries(batched_corrections, action):
+    s, worker, fixture, eid, states = batched_corrections
+    companion = states[2]['fix']['job_id']
+
+    def during(operation):
+        if operation != 'translation' or len(fixture.calls) != 1:
+            return
+        if action == 'pause':
+            worker.control(companion, 'pause', expected_state='running')
+        elif action == 'edit':
+            head = states[2]['head']
+            s.editor.save(eid, 2, DraftSave(operation_id='edit-batched-fix', client_id='test',
+                expected_sequence=0, expected_parent_revision=head['revision'], text=head['target_text'],
+                alignment=head['alignment'], marks=[{'start': 0, 'end': 7, 'kind': 'italic'}]))
+
+    def transform(operation, result):
+        if action == 'invalid_review' and operation == 'review' and len(fixture.calls) == 2:
+            result.items[1]['findings'][0]['source_token_ids'] = [999]
+        if action == 'invalid_translation' and operation == 'translation' and len(fixture.calls) == 1:
+            del result.items[1]['outputs']
+        return result
+
+    fixture.during_call, fixture.transform_result = during, transform
+    assert worker.run_next(repairs=True)
+    for sid in (1, 3):
+        state = s.editor.state(eid, sid)
+        assert state['fix']['stage'] == 'fix_passed'
+        assert state['head']['revision'] == (2 if sid == 1 else 3)
+    state = s.editor.state(eid, 2)
+    if action == 'invalid_review':
+        assert [operation for operation, _ in fixture.calls] == ['translation', 'review', 'review', 'translation', 'review']
+        assert fixture.calls[2][1]['context']['pair']['segment_id'] == 2
+        assert state['fix']['stage'] == 'fix_passed'
+    elif action == 'invalid_translation':
+        assert [operation for operation, _ in fixture.calls] == ['translation', 'translation', 'review', 'translation', 'review']
+        assert fixture.calls[1][1]['request']['target_segment_id'] == 2
+        assert state['fix']['stage'] == 'fix_passed'
+    else:
+        step, = [step for step in worker.detail(companion)['steps'] if step['key'] == 'translation:fix:1']
+        assert step['state'] == 'interrupted'
+        assert step['error']['code'] == ('EXECUTION_CANCELLED' if action == 'pause' else 'FIX_SUPERSEDED')
+        assert state['head'] == states[2]['head']
+        if action == 'pause':
+            assert state['fix']['state'] == 'paused'
+            worker.control(companion, 'resume')
+            s.management.update_project(state['head']['project_id'], ProjectManage(operation_id='resume-once',
+                expected_version=2, title='Auto-fix backlog', processing={'mode': 'segment'}))
+            fixture.calls.clear()
+            assert worker.run_next(repairs=True)
+            assert [operation for operation, _ in fixture.calls] == ['review', 'translation', 'review']
+            assert s.editor.state(eid, 2)['fix']['stage'] == 'fix_passed'
+        else:
+            assert state['fix']['stage'] == 'fix_stopped'
+            assert state['draft']['marks'][0]['kind'] == 'italic'
+
+
+@pytest.mark.parametrize('crash_operation', ['translation', 'review'])
+def test_auto_fix_replays_saved_batch_after_switching_to_single_passages(batched_corrections, monkeypatch, crash_operation):
+    s, worker, fixture, eid, states = batched_corrections
+    original_apply = BatchProcessing._apply
+
+    def lose_worker(batch, operation, value, execution, **kwargs):
+        if operation == crash_operation:
+            raise SystemExit('worker stopped after the provider saved its response')
+        return original_apply(batch, operation, value, execution, **kwargs)
+
+    with monkeypatch.context() as stopped:
+        stopped.setattr(BatchProcessing, '_apply', lose_worker)
+        with pytest.raises(SystemExit, match='provider saved its response'):
+            worker.run_next(repairs=True)
+    pid = states[1]['head']['project_id']
+    s.management.update_project(pid, ProjectManage(operation_id='one-at-a-time', expected_version=2,
+        title='Auto-fix backlog', processing={'mode': 'segment'}))
+    fixture.calls.clear()
+    resumed = Pipeline(s, fixture)
+    resumed.recover_jobs()
+    assert resumed.run_next(repairs=True)
+    assert [operation for operation, _ in fixture.calls] == (['review'] if crash_operation == 'translation' else [])
+    state = s.editor.state(eid, 1)
+    assert state['fix']['stage'] == 'fix_passed' and state['head']['revision'] == 2
+    detail = resumed.detail(state['fix']['job_id'])
+    assert all(step['state'] == 'completed' for step in detail['steps'])
+    replayed, = [step for step in detail['steps'] if step['key'] == f'{crash_operation}:fix:1']
+    with s.workspace.repo.connection() as db:
+        execution = s.workspace.repo.load(db, replayed['attempt_ids'][0], kind='execution')
+        parent = s.workspace.repo.document(db, execution['batch_execution_ref'])
+        assert parent['status'] == 'completed' and parent['operation'] == crash_operation
