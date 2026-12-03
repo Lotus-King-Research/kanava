@@ -267,7 +267,11 @@ class Workbench {
     await this.appearance.load(); await this.reloadLibrary();
     void Promise.all([document.fonts.load('24px \"Noto Serif Tibetan\"', 'བོད་'), document.fonts.load('19px Lora', 'Translation')]).then(fonts => { if (fonts.some(f => f.length === 0)) notify('A bundled font could not load. The current display is using a fallback.', true); }).catch(report);
     try {const link = readProjectLink(); if (link) {this.restoring = true; const prior = (history.state as Visit | null)?.kanava; await this.openBookmark(link, prior?.project === link.project && prior.edition === link.edition && prior.view === link.view);}} catch (error) {report(error);} finally {this.restoring = false;}
-    if (!this.project) {const previous = recoveryStorage.getItem('kanava-project'); if (previous && this.projects.some(p => !p.archived && p.project_id === previous)) await this.openProject(previous); else this.empty();}
+    if (!this.project) {
+      const previous = recoveryStorage.getItem('kanava-project');
+      if (!this.fullscreen && previous && this.projects.some(p => !p.archived && p.project_id === previous)) await this.openProject(previous);
+      else this.empty();
+    }
     this.depth = (history.state as Visit | null)?.depth ?? 0; this.remember();
     window.setInterval(() => void this.pollProcessing().catch(() => {}), 1500);
     const pending = await pendingDrafts(); if (pending.length) notify(`${pending.length} local draft${pending.length === 1 ? '' : 's'} available for recovery. Open the corresponding passage to review.`);
@@ -469,7 +473,8 @@ class Workbench {
   }
   private remember(push = false) {
     if (this.fullscreen?.name === 'golden' && this.fullscreen.project) {
-      history.replaceState({depth: this.depth}, '', projectURL({project: this.fullscreen.project}));
+      if (push) this.depth++;
+      history[push ? 'pushState' : 'replaceState']({depth: this.depth}, '', projectURL({project: this.fullscreen.project}));
       return;
     }
     const place = this.place();
@@ -490,6 +495,10 @@ class Workbench {
   /** A jump that went somewhere adds an entry; one that stayed in place does not. */
   private afterJump() {
     if (!this.jumping) return; this.jumping = false; const from = this.departure, to = this.place(); this.departure = null;
+    if (this.fullscreen?.name === 'golden' && this.fullscreen.project) {
+      this.remember(!!from && from.project !== this.fullscreen.project);
+      return;
+    }
     if (to && !(from && from.project === to.project && from.edition === to.edition && from.view === to.view && from.segment === to.segment && from.position?.segment_id === to.position?.segment_id)) this.remember(!!from);
   }
   private async jump<T>(go: () => Promise<T>) {const own = this.beforeJump(); try {return await go();} finally {if (own) this.afterJump();}}
@@ -824,6 +833,15 @@ class Workbench {
     const section=el('section','library-home'),{header,actions}=placeHeader('Library',''),body=el('div','place-body');section.tabIndex=-1;section.setAttribute('aria-label','Library');section.append(header,body);this.scroll.append(section);
     void this.libraryPlace(body,actions).catch(report);
   }
+  /** Leave the text workspace and its project controls before opening another kind of project. */
+  private showLibraryHome() {
+    this.disposeBoundaries();
+    this.viewport?.dispose(); this.viewport = null; this.sessions.clear(); this.phonetics.clear();
+    this.project = null; this.edition = null; this.active = null; this.activeState = null; this.inspected = null;
+    this.editingSelection = null; this.selected = null; this.railText = null; this.status = null; this.statusSignature = '';
+    this.findOpen = false; this.top.replaceChildren(); delete this.scroll.dataset.mounted;
+    this.clearInspector(); this.empty();
+  }
   private get recentKey() {return `kanava-recent:${this.appearance.libraryId}`;}
   /** Texts opened most recently first, for the Library's Continue card. */
   private recent(): string[] {try {const value = JSON.parse(recoveryStorage.getItem(this.recentKey) ?? '[]'); return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];} catch {return [];}}
@@ -1131,7 +1149,7 @@ class Workbench {
         await this.closeFullscreen(false);
         const next = this.projects.find(p => !p.archived)?.project_id;
         if (next) await this.openProject(next);
-        else { this.closePublish(); this.viewport?.dispose(); this.viewport = null; this.sessions.clear(); this.project = null; this.edition = null; this.top.replaceChildren(); void this.closePanel(false); this.empty(); }
+        else {await this.closePanel(false); this.showLibraryHome();}
         return;
       }
       if (this.project?.project.project_id === id) await this.openProject(id);
@@ -1853,11 +1871,21 @@ class Workbench {
     }
     // A view still fading out goes at once; the new view takes over what it was to restore.
     const leaving = this.leaving; if (leaving) {leaving.root.remove(); this.leaving = null;}
-    if (name === 'project') await this.flush(); else await flushPolicies();
+    if (name === 'project' || name === 'golden') await this.flush(); else await flushPolicies();
     await this.closeGlossaryTable(false);
     if (already()) {this.fullscreen!.root.focus({preventScroll: true}); return true;}
-    const previous = this.fullscreen ?? leaving, anchor = previous ? previous.anchor : this.scrollAnchor(), focus = previous ? previous.focus : document.activeElement as HTMLElement | null, inspector = previous ? previous.inspector : this.inspectorMotion.open;
+    const switchingToGolden = name === 'golden' && !!this.project;
+    const previous = this.fullscreen ?? leaving;
+    const anchor = switchingToGolden ? null : previous ? previous.anchor : this.scrollAnchor();
+    const focus = switchingToGolden ? null : previous ? previous.focus : document.activeElement as HTMLElement | null;
+    const inspector = !switchingToGolden && (previous ? previous.inspector : this.inspectorMotion.open);
     if (this.fullscreen) await this.closeFullscreen(false, true); else if (!leaving) this.appearance.retainCaret();
+    if (switchingToGolden) {
+      this.loadSequence++;
+      await this.closePanel(false);
+      await this.appearance.setContext(null, 'reader').catch(report);
+      this.showLibraryHome();
+    }
     const title = placeTitles[name], context = name === 'project' ? this.projects.find(p => p.project_id === project)?.title ?? (project === this.project?.project.project_id ? this.project!.project.title : '') : name === 'library' || name === 'settings' || name === 'golden' ? '' : this.project!.project.title;
     const root = el('section', 'fullscreen-view'), body = el('div', 'pane-body fullscreen-body'), {header, actions, titles} = placeHeader(title, context, () => this.closeFullscreen());
     root.dataset.view = name; root.setAttribute('role', 'region'); root.setAttribute('aria-label', title); root.tabIndex = -1;
@@ -1877,7 +1905,7 @@ class Workbench {
     else if (name === 'golden') {
       const subtitle = el('p', 'pane-context');
       titles.append(subtitle);
-      if (project) this.remember();
+      if (project && !this.jumping && !this.restoring) this.remember();
       view.dispose = prepareGoldenEdition(body, actions, subtitle, {...this.goldenHost(), showProject: id => {
         if (this.fullscreen === view && id && view.project !== id) {view.project = id; this.remember();}
       }}, options.golden);
@@ -1891,7 +1919,7 @@ class Workbench {
     await flushPolicies(); if (this.fullscreen !== view) return;
     view.dispose?.(); view.dispose = undefined;
     this.fullscreen = null; this.glossaryPane = null; view.root.inert = true;
-    if (view.name === 'golden') this.remember();
+    if (view.name === 'golden' && !this.jumping && !this.restoring) this.remember();
     // The text comes back at once, with its place, caret and focus; the view fades out over it, inert.
     const fade = restore ? view.root.animate({opacity: [1, 0], transform: ['translateY(0)', 'translateY(3px)']}, motion('fast')).finished.catch(() => {}) : null;
     if (restore) this.leaving = view;

@@ -46,8 +46,32 @@ test('Golden Edition pages at the canvas edges and keeps decisions and discussio
   }
   await page.emulateMedia({reducedMotion: 'reduce'});
   await page.setViewportSize({width: 1440, height: 900});
-  await page.goto('/?project=' + preparation.project_id);
+  const translation = await page.request.post('/__test/alignment/project', {headers: headers()});
+  expect(translation.ok()).toBe(true);
+  const {project: previousProject} = await translation.json();
+  await page.goto('/?project=' + previousProject.project_id);
+  await expect(page.locator('#app')).toHaveAttribute('data-project', previousProject.project_id);
   const place = page.getByRole('region', {name: 'Golden Edition', exact: true});
+  const appBar = page.getByRole('banner', {name: 'Application bar'});
+  const rail = page.locator('.outline-rail');
+  await expect(rail).toBeVisible();
+  await appBar.locator('.bar-title').click();
+  const library = page.getByRole('region', {name: 'Library', exact: true});
+  await library.locator(`button[data-project="${preparation.project_id}"]`).click();
+  const expectGoldenWorkspace = async () => {
+    await expect(place.locator('.golden-text')).toBeVisible();
+    await expect(appBar.locator('.bar-title-text')).toHaveText('Library');
+    await expect(appBar.getByRole('combobox', {name: 'Translation edition'})).toHaveCount(0);
+    await expect(appBar.getByRole('button', {name: 'Translate', exact: true})).toHaveCount(0);
+    await expect(rail).toBeHidden();
+    await expect(page).toHaveURL('/?project=' + preparation.project_id);
+  };
+  await expectGoldenWorkspace();
+  await page.goBack();
+  await expect(page.locator('#app')).toHaveAttribute('data-project', previousProject.project_id);
+  await expect(rail).toBeVisible();
+  await page.goto('/?project=' + preparation.project_id);
+  await expectGoldenWorkspace();
   const inspector = place.getByRole('complementary', {name: 'Variant inspector'});
   const insertion = place.locator(`.golden-mark[data-variant="${insertSite.variant_id}"]`);
   const otherMark = place.locator(`.golden-mark[data-variant="${otherSite.variant_id}"]`);
@@ -177,4 +201,6 @@ test('Golden Edition pages at the canvas edges and keeps decisions and discussio
   expect((await (await saved).json()).decision_count).toBe(1);
   await page.reload();
   await expect(reader).toContainText(addition);
+  await place.getByRole('button', {name: 'Close golden edition', exact: true}).click();
+  await expect(page.locator('.library-home')).toBeVisible();
 });
