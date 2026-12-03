@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from contextlib import contextmanager
 
-from .contracts import Proposal, ProposalDecision
+from .contracts import Proposal, ProposalDecision, require_model
 from .errors import KanavaError, fail
 from .integrity import digest, json_bytes
 from .review_contracts import (
@@ -170,6 +170,7 @@ class ExternalReviews:
                 fail("REVIEW_IDENTITY", "The reviewer is not a declared participant in this run.", 403)
             if not request.execution_evidence.strip():
                 fail("REVIEW_IDENTITY", "Retain truthful external session and execution evidence.")
+            self._check_model(request.model_dump())
             for row in db.execute("SELECT id FROM records WHERE kind='external_review_session'"):
                 previous_session = self.r.load(db, row[0], kind="external_review_session")
                 if (previous_session["run_id"] == run_id and previous_session["external_session_id"] == request.external_session_id
@@ -185,10 +186,28 @@ class ExternalReviews:
             self.r.finish_operation(db, request.operation_id, payload, result)
             return result
 
-    def _session(self, db, run, session_id):
+    @staticmethod
+    def _check_model(session):
+        # External tools declare their own identity. Apply the same family policy
+        # to new work, without rewriting old records or blocking usage reports.
+        tool = session["tool"].casefold()
+        name = (session.get("model") or "").strip().casefold()
+        if any(word in name or word in tool for word in ("astra", "fable")):
+            fail("MODEL_UNAVAILABLE", "This external reviewer is disabled in Kanava.", 409)
+        for provider, labels in (("codex", ("codex", "gpt", "openai")),
+                                 ("gemini", ("gemini", "antigravity")),
+                                 ("claude", ("claude", "anthropic"))):
+            if any(label in tool or label in name for label in labels):
+                if not name:
+                    fail("REVIEW_IDENTITY", "Declare the actual external review model.", 422)
+                require_model(provider, name)
+
+    def _session(self, db, run, session_id, *, historical=False):
         session = self.r.load(db, session_id, kind="external_review_session")
         if session["run_id"] != run["run_id"]:
             fail("REVIEW_IDENTITY", "This external session belongs to another run.", 403)
+        if not historical:
+            self._check_model(session)
         return session
 
     def report_usage(self, run_id, session_id, request):
@@ -199,7 +218,7 @@ class ExternalReviews:
             if previous is not None:
                 return previous
             run = self._run(db, run_id)
-            session = self._session(db, run, session_id)
+            session = self._session(db, run, session_id, historical=True)
             if session["external_session_id"] != request.external_session_id:
                 fail("REVIEW_IDENTITY", "The usage report belongs to a different external execution.", 409)
             if request.source == "codex_session_log" and "codex" not in session["tool"].casefold():
@@ -337,6 +356,7 @@ class ExternalReviews:
             if previous is not None:
                 return previous
             context, version = self.r.entity(db, context_id, kind="external_review_context")
+            self._check_model(self.r.document(db, context["session_ref"]))
             if request.stage == "reveal" and not context["reading_ref"]:
                 fail("REVIEW_SOURCE_FIRST", "Retain the initial source reading before revealing English and prior conclusions.", 409)
             result = self._page(db, context, request.stage, request.offset, request.limit)
@@ -353,6 +373,7 @@ class ExternalReviews:
             if previous is not None:
                 return previous
             context, version = self.r.entity(db, context_id, kind="external_review_context")
+            self._check_model(self.r.document(db, context["session_ref"]))
             if context["reading_ref"]:
                 fail("REVIEW_READING_RETAINED", "The initial reading is immutable. Open a new context for another reading.", 409)
             if context["delivered"]["source"] != list(range(len(self._parts(db, context, "source")))):
