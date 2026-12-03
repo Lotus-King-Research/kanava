@@ -99,6 +99,7 @@ test('Golden Edition pages at the canvas edges and keeps decisions and discussio
   const record = inspector.getByRole('button', {name: 'Record reading'});
   const nextVariant = inspector.getByRole('button', {name: 'Next variant', exact: true});
   const previousVariant = inspector.getByRole('button', {name: 'Previous variant', exact: true});
+  const readingHeading = inspector.getByRole('heading', {level: 3});
   const selectedMark = place.locator('.golden-mark[aria-pressed=true]');
   await expect(insertion).toBeVisible();
   await expect(page.locator('dialog[open]')).toHaveCount(0);
@@ -143,6 +144,8 @@ test('Golden Edition pages at the canvas edges and keeps decisions and discussio
     expect(overflow.every(value => value <= 1)).toBe(true);
   };
   await insertion.click();
+  await expect(readingHeading).toHaveText('Insertion point');
+  const arrowTop = (await nextVariant.boundingBox())!.y;
   await expect(record).toBeInViewport();
   await checkWidth();
   await alternative.click();
@@ -150,11 +153,13 @@ test('Golden Edition pages at the canvas edges and keeps decisions and discussio
   expect((await (await page.request.get(path)).json()).decision_count).toBe(0);
   await nextVariant.click();
   await expect(reader).not.toContainText(addition);
-  await expect(inspector.locator('.pane-context')).toHaveText(otherSite.discussion.text.trim());
+  await expect(readingHeading).toHaveText(otherSite.discussion.text.trim());
+  expect((await nextVariant.boundingBox())!.y).toBe(arrowTop);
   await expect(selectedMark).toHaveAttribute('data-variant', String(otherSite.variant_id));
   await nextVariant.click();
   await expect(selectedMark).toHaveAttribute('data-variant', String(laterSite.variant_id));
   await expect(selectedMark).toBeInViewport();
+  expect((await nextVariant.boundingBox())!.y).toBe(arrowTop);
   await expect(nextVariant).toBeDisabled();
   await previousVariant.click();
   await expect(selectedMark).toHaveAttribute('data-variant', String(otherSite.variant_id));
