@@ -93,3 +93,26 @@ def test_incomplete_browser_recovery_is_preserved_without_becoming_domain_author
     restore_library(files, tmp_path / 'recovered')
     with Services(tmp_path / 'recovered').workspace.repo.connection() as db:
         assert 'Unfinished work' in db.execute("SELECT data FROM entities WHERE kind='account_recovery'").fetchone()[0]
+
+
+def test_git_export_keeps_one_read_snapshot_during_concurrent_edit(library, tmp_path, monkeypatch):
+    from kanava import file_backups
+
+    backup, _, _ = library
+    original = file_backups.audit_snapshot
+
+    def edit_after_audit(db):
+        result = original(db)
+        with backup.r.transaction() as writer:
+            backup.r.save_setting(writer, 'global', 'during-export', {'value': 1}, 0)
+        return result
+
+    monkeypatch.setattr(file_backups, 'audit_snapshot', edit_after_audit)
+    files = tmp_path / 'files'
+    export_library(backup.r.directory, files)
+    target = tmp_path / 'recovered'
+    restore_library(files, target)
+    with Services(target).workspace.repo.connection() as db:
+        assert not db.execute("SELECT 1 FROM settings WHERE key='during-export'").fetchone()
+    with backup.r.connection() as db:
+        assert db.execute("SELECT 1 FROM settings WHERE key='during-export'").fetchone()

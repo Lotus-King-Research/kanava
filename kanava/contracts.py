@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -616,8 +617,28 @@ ModelName = Annotated[str, Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$")]
 Reasoning = Literal["minimal", "low", "medium", "high", "xhigh", "max", "ultra"]
 
 
+# These family rules apply to new choices and execution only. Historical records
+# must still decode with the original provider and model.
+MODEL_PATTERNS = {
+    "codex": r"^gpt-(?:[0-9]+(?:\.[0-9]+)*-)?sol(?:-[0-9]+)*$",
+    "gemini": r"^gemini-(?:[0-9]+(?:\.[0-9]+)*-)?(?:hydrogen|carbon|neon)(?:-(?:preview|latest|[0-9]+))*$",
+    "claude": r"^claude-(?![a-z0-9._-]*(?:astra|fable))[a-z0-9][a-z0-9._-]*$",
+}
+
+
+def model_allowed(provider: str, name: str) -> bool:
+    return provider in MODEL_PATTERNS and re.fullmatch(MODEL_PATTERNS[provider], name, re.ASCII) is not None
+
+
+def require_model(provider: str, name: str):
+    from .errors import fail
+
+    if not model_allowed(provider, name):
+        fail("MODEL_UNAVAILABLE", "This model family is disabled in Kanava.", 409)
+
+
 class ExecutionProfile(ArtifactModel):
-    transport: Literal["cli"] = "cli"
+    transport: Literal["cli", "claude"] = "cli"
     executable: str = "codex"
     model: ModelName = DEFAULT_MODELS["primary"]["model"]
     reasoning: Reasoning = DEFAULT_MODELS["primary"]["reasoning"]
@@ -782,7 +803,7 @@ class ExecutionRecord(ArtifactModel):
     attempt_id: Identity
     request_id: Identity
     operation: str
-    transport: Literal["cli", "fixture", "gemini", "antigravity"]
+    transport: Literal["cli", "fixture", "gemini", "antigravity", "claude"]
     execution_profile_ref: Hash
     prompt_ref: Hash
     response_schema_ref: Hash

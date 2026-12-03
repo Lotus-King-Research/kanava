@@ -8,6 +8,7 @@ import pytest
 from conftest import response_for, retain_execution
 from fastapi.testclient import TestClient
 
+from kanava import incremental_backups
 from kanava.api import Services, create_app
 from kanava.backups import Backups, audit_database, hash_file, publish_directory
 from kanava.contracts import BackupTask, DraftSave
@@ -398,3 +399,118 @@ def test_partial_cli_logs_restore_without_live_process_metadata(library, tmp_pat
         assert execution["status"] == "interrupted"
         assert restored.workspace.repo.content(db, execution["stderr_ref"]) == b"partial diagnostic"
         assert {row[0] for row in db.execute("SELECT state FROM jobs")} == {"paused"}
+
+
+def test_incremental_points_share_blocks_and_restore_independently(library, tmp_path):
+    b, _, eid = library
+    first = completed(b, b.enqueue("first-auto", automatic=True))
+    path = Path(first["archive_path"])
+    with b.r.transaction() as db:
+        b.r.save_setting(db, "global", "after-first", {"changed": True}, 0)
+    second = completed(b, b.enqueue("second-auto", automatic=True))
+    assert second["archive_path"] == str(path)
+    assert 0 < second["archive_bytes"] < first["archive_bytes"]
+    assert not list(path.parent.glob("*.kanava"))
+    with sqlite3.connect(path) as db:
+        indices = [json.loads(r[0]) for r in db.execute("SELECT data FROM snapshots")]
+        blocks = [{k for keys in index["blocks"].values() for k in keys} for index in indices]
+        assert blocks[0] & blocks[1] and blocks[1] - blocks[0]
+        groups = set.union(*blocks)
+        keys = set(incremental_backups.file_keys(db, groups))
+        assert db.execute("SELECT count(*) FROM blocks").fetchone()[0] == len(groups | keys)
+    for n, task in enumerate((first, second)):
+        with b.download(task["task_id"]) as archive:
+            assert archive.suffix == ".kanava"
+            uid = upload(b, archive)
+        assert not archive.exists()
+        target = tmp_path.parent / (tmp_path.name + f"-point-{n}")
+        completed(b, b.enqueue(f"restore-{n}", upload_id=uid, destination=str(target)))
+        restored = Services(target)
+        assert restored.editor.state(eid, 1)["draft"]["text"] == "Unreviewed edited text."
+        with restored.workspace.repo.connection() as db:
+            assert bool(db.execute("SELECT 1 FROM settings WHERE key='after-first'").fetchone()) == bool(n)
+
+
+def test_incremental_commit_recovery_and_corrupt_block_rejection(library):
+    b, _, _ = library
+    t = b.enqueue("recover-auto", automatic=True)
+    result = b.create(b.update(t["task_id"], state="running"))
+    restarted = Backups(b.w)
+    restarted.recover()
+    finished = completed(restarted, t)
+    assert finished["archive_sha256"] == result["archive_sha256"]
+    store = Path(result["archive_path"])
+    with sqlite3.connect(store) as db:
+        assert db.execute("SELECT count(*) FROM snapshots").fetchone()[0] == 1
+        db.execute("UPDATE blocks SET data=x'00'")
+    with pytest.raises(KanavaError) as error, restarted.download(t["task_id"]):
+        pytest.fail("Corrupt blocks must never be exported")
+    assert error.value.code == "BACKUP_INTEGRITY"
+    assert not list(store.parent.glob(".kanava-download-*"))
+    next_task = restarted.enqueue("damaged-auto", automatic=True)
+    restarted.run_next()
+    assert next(x for x in restarted.list() if x["task_id"] == next_task["task_id"])["state"] == "failed"
+    with sqlite3.connect(store) as db:
+        assert db.execute("SELECT count(*) FROM snapshots").fetchone()[0] == 1
+
+
+def test_automatic_download_is_portable_and_cleans_temporary_files(tmp_path):
+    app = create_app(tmp_path / "library", enable_workers=False)
+    b = app.state.services.backups
+    task = completed(b, b.enqueue("http-auto", automatic=True))
+    with TestClient(app, base_url="http://127.0.0.1:8743") as client:
+        response = client.get("/api/backups/" + task["task_id"] + "/download")
+    assert response.status_code == 200
+    assert task["task_id"] + ".kanava" in response.headers["content-disposition"]
+    archive = tmp_path / "portable.kanava"
+    archive.write_bytes(response.content)
+    with zipfile.ZipFile(archive) as z:
+        assert z.testzip() is None and "kanava.sqlite3" in z.namelist()
+    assert not list(Path(task["directory"]).glob(".kanava-download-*"))
+
+
+def test_store_alone_can_recover_after_loss_of_original_library(library, tmp_path, capsys):
+    b, _, _ = library
+    task = completed(b, b.enqueue("offline", automatic=True))
+    store = Path(task["archive_path"])
+    copy = tmp_path / "isolated.store"
+    copy.write_bytes(store.read_bytes())
+    incremental_backups.main([str(copy)])
+    assert task["task_id"] in capsys.readouterr().out
+    archive = tmp_path / "recovered.kanava"
+    args = [str(copy), "--point", task["task_id"], "--output", str(archive)]
+    incremental_backups.main(args)
+    stage = tmp_path / "verified"
+    stage.mkdir()
+    assert b.extract(archive, stage).archive_id == task["task_id"]
+    with pytest.raises(SystemExit):
+        incremental_backups.main(args)
+    store.unlink()
+    assert b.status()["tasks"][0]["available"] is False
+    assert b.status()["last_success"] is None
+
+
+def test_automatic_interruption_rolls_back_partial_point(library, monkeypatch):
+    b, _, _ = library
+    first = completed(b, b.enqueue("prior", automatic=True))
+    store = Path(first["archive_path"])
+    with sqlite3.connect(store) as db:
+        before = db.execute("SELECT count(*) FROM blocks").fetchone()[0]
+    second = b.enqueue("interrupted", automatic=True)
+    original = b.file_blocks
+
+    def stop_after_file(*args):
+        yield from original(*args)
+        b.stop_event.set()
+
+    monkeypatch.setattr(b, "file_blocks", stop_after_file)
+    b.run_next()
+    assert b.list()[0]["state"] == "queued"
+    with sqlite3.connect(store) as db:
+        assert db.execute("SELECT count(*) FROM snapshots").fetchone()[0] == 1
+        assert db.execute("SELECT count(*) FROM blocks").fetchone()[0] == before
+    b.stop_event.clear()
+    monkeypatch.setattr(b, "file_blocks", original)
+    completed(b, second)
+    with b.download(first["task_id"]) as archive:
+        assert archive.is_file()
