@@ -109,6 +109,10 @@ if __name__ == '__main__':
             from scripts.annotation_fixture import NoteCli
             return {'processed': Pipeline(app.state.services, NoteCli(app.state.services)).run_next()}
 
+        @app.post('/__test/golden-edition/run')
+        def run_golden_fixture():
+            return {'processed': app.state.services.golden.run_next(app.state.services.pipeline)}
+
         @app.post('/__test/appearance/project')
         def create_appearance_fixture(unique: bool = False):
             s = app.state.services

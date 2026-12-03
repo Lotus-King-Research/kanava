@@ -4,7 +4,7 @@ import {recoveryStorage} from './account';
 import {modelsPanel} from './model_catalog';
 import {processingHistory} from './processing_history';
 import {EditorialPane, type Note, type NoteInput} from './editorial';
-import {prepareGoldenEdition, showSourceEvidence} from './golden_edition';
+import {prepareGoldenEdition, showSourceEvidence, type GoldenPreparationOptions} from './golden_edition';
 import {ThreadPane} from './note_threads';
 import {TranslationVersionsPane} from './translation_versions';
 import {flushThreadInput,threadComposing} from './thread_composer';
@@ -77,8 +77,8 @@ type Place = {project: string; edition: string; view: Mode; segment: number | nu
 /** A history entry: the place, and how many entries Kanava has added before it. */
 type Visit = {kanava: Place; depth: number};
 /** The places the menu opens over the text area. */
-type View = 'library' | 'glossary' | 'guidelines' | 'notes' | 'processing' | 'project' | 'search' | 'settings';
-const placeTitles: Record<View, string> = {library: 'Library', glossary: 'Glossary', guidelines: 'Guidelines', notes: 'Notes', processing: 'Processing', project: 'Project settings', search: 'Search', settings: 'Settings'};
+type View = 'library' | 'glossary' | 'guidelines' | 'notes' | 'processing' | 'project' | 'search' | 'settings' | 'golden';
+const placeTitles: Record<View, string> = {library: 'Library', glossary: 'Glossary', guidelines: 'Guidelines', notes: 'Notes', processing: 'Processing', project: 'Project settings', search: 'Search', settings: 'Settings', golden: 'Golden Edition'};
 /** Menu commands whose item is marked while their place is open. */
 const menuPlaces: Record<string, View> = {library: 'library', glossary: 'glossary', guidelines: 'guidelines', notes: 'notes', 'processing.history': 'processing', manage: 'project', settings: 'settings'};
 type SettingsSection = 'appearance' | 'workspace' | 'models' | 'ai-review' | 'dictionaries' | 'backups' | 'shortcuts';
@@ -91,7 +91,7 @@ function placeHeader(title: string, context: string, close?: () => unknown) {
   const header = el('header', 'pane-header fullscreen-header'), titles = el('div', 'pane-heading'), actions = el('div', 'pane-actions');
   titles.append(el('h2', 'pane-title', title)); if (context) {const line = el('p', 'pane-context', context); if (/[ༀ-࿿]/u.test(context)) line.lang = 'bo'; titles.append(line);}
   if (close) actions.append(iconButton('close', `Close ${title.toLowerCase()}`, () => {void close();}));
-  header.append(titles, actions); return {header, actions};
+  header.append(titles, actions); return {header, actions, titles};
 }
 const modKey = mac ? '⌘' : 'Ctrl+';
 /** A choice this window keeps across a reload, where session storage is available. */
@@ -135,7 +135,7 @@ class Workbench {
   private readonly footStanding = el('p', 'inspector-standing'); private readonly footSentence = el('p', 'inspector-sentence');
   private readonly reviseButton = button('Ask the translator to revise', () => this.requestFix(), 'inspector-link'); private readonly fixControl = button('Pause', () => this.controlFix(), 'inspector-link'); private readonly pin = iconButton('pin', 'Keep the pane beside the text', () => this.togglePin());
   private readonly previous = iconButton('up', 'Previous passage', () => this.stepPassage(-1)); private readonly next = iconButton('down', 'Next passage', () => this.stepPassage(1));
-  private fullscreen: {name: View; root: HTMLElement; body: HTMLElement; project?: string; dispose?: () => void; inspector: boolean; focus: HTMLElement | null; anchor: {id: number; top: number; scroll: number} | null} | null = null;
+  private fullscreen: {name: View; root: HTMLElement; body: HTMLElement; project?: string; preparation?: string; dispose?: () => void; inspector: boolean; focus: HTMLElement | null; anchor: {id: number; top: number; scroll: number} | null} | null = null;
   private projectsView: ProjectsView | null = null;
   /** Shows the Library in a layout, wherever it is shown now: the home page or its view over a text. */
   private libraryRender: ((layout: LibraryLayout) => Promise<void>) | null = null;
@@ -354,7 +354,7 @@ class Workbench {
       {id: 'publish', title: 'Publish', group: 'View', aliases: ['Export', 'PDF', 'EPUB', 'Publishing mode', 'Publication'], when: modes, run: () => this.publish()},
       {id: 'library', title: 'Library', group: 'Library', aliases: ['Projects', 'Texts', 'Open a project'], run: () => this.openLibrary()},
       {id: 'new', title: 'New translation', group: 'Library', aliases: ['Import a text'], run: () => this.importDialog()},
-      {id: 'golden.prepare', title: 'Prepare a Golden Edition', group: 'Library', aliases: ['Collate source witnesses'], run: () => prepareGoldenEdition(this.goldenHost())},
+      {id: 'golden.prepare', title: 'Prepare a Golden Edition', group: 'Library', aliases: ['Collate source witnesses'], run: () => this.openFullscreen('golden')},
       {id: 'backups', title: 'Backups', group: 'Library', aliases: ['Library backups'], run: () => this.openSettings('backups')},
       {id: 'dictionaries', title: 'Dictionaries', group: 'Library', aliases: ['Padma', 'Dictionary sources'], run: () => this.openSettings('dictionaries')},
       {id: 'shortcuts', title: 'Keyboard shortcuts', group: 'Help', chords: [{key: 'Slash', mod: true}], anywhere: true, aliases: ['Keys', 'Help'], run: () => this.openSettings('shortcuts')},
@@ -468,6 +468,10 @@ class Workbench {
     return {project: this.project.project.project_id, edition: this.edition.translation_edition_id, view: this.publishing ? 'publish' : this.view, segment: this.active, position: this.viewport?.location() ?? null};
   }
   private remember(push = false) {
+    if (this.fullscreen?.name === 'golden' && this.fullscreen.project) {
+      history.replaceState({depth: this.depth}, '', projectURL({project: this.fullscreen.project}));
+      return;
+    }
     const place = this.place();
     if (!place) {
       // A guarded navigation out of source editing must not leave a URL naming another project.
@@ -827,7 +831,7 @@ class Workbench {
   private libraryHost(open: (id: string, reopen?: boolean) => Promise<void>) {return {open: async (id: string, reopen = false) => {if (!this.projects.some(project => project.project_id === id)) await this.reloadLibrary(); await open(id, reopen);}, focusOpened: () => this.appbar.querySelector<HTMLElement>('.bar-title')?.focus({preventScroll: true}), create: () => this.commands.run('new'), recent: () => this.recent()};}
   private goldenHost() {
     return {libraryId: this.appearance.libraryId, openProject: async (id: string) => {
-      await this.reloadLibrary(); await this.openProject(id);
+      await this.closeFullscreen(false); await this.reloadLibrary(); await this.openProject(id);
     }};
   }
   private hasGoldenEvidence() {
@@ -873,8 +877,8 @@ class Workbench {
     // The Tibetan is what a new translation starts from, so it takes focus rather than the title.
     text.autofocus = true; modal.append(metadata, field('Source', mode), text, url, lineBreaks,
       field('Include Word translation', includeWord, 'This choice is available only during project setup.'),
-      processing.container, controls.section, dictionaries.root, dialogActions(button('Prepare a Golden Edition', () => {
-        modal.close(); prepareGoldenEdition({...this.goldenHost(), title: title.value, author: author.value});
+      processing.container, controls.section, dictionaries.root, dialogActions(button('Prepare a Golden Edition', async () => {
+        modal.close(); await this.openFullscreen('golden', {golden: {title: title.value, author: author.value}});
       }, 'quiet'), submit));
   }
   private async openProject(id: string, link?: ProjectLink, recoverSurface = false) {
@@ -882,7 +886,7 @@ class Workbench {
     clearAlignmentHighlight();
     await this.flush(); if(this.project?.project.project_id!==id){await this.closeFullscreen(false);this.closePublish();await this.closePanel(false);this.clearInspector();this.findOpen=false;} this.sourceEditor?.dispose(); this.sourceEditor = null; const sequence = ++this.loadSequence; const project = await api<ProjectDetail>(`/projects/${id}`); if (sequence !== this.loadSequence) return;
     if (project.project.golden_preparation_id && !link?.edition) {
-      prepareGoldenEdition(this.goldenHost(), project.project.golden_preparation_id);
+      await this.openFullscreen('golden', {project: id, golden: {preparationId: project.project.golden_preparation_id, title: project.project.title}});
       return;
     }
     const linkedEdition = link?.edition ? project.editions.find(e => e.translation_edition_id === link.edition && e.project_id === id && !e.archived) : null;
@@ -1835,11 +1839,12 @@ class Workbench {
   }
   /** Places take the text area, each with one header: what it is, whose it is, and Close. Esc returns to the
    * same passage, selection and place. A place that belongs to a project needs that project open. */
-  private async openFullscreen(name: View, options: {project?: string; section?: SettingsSection; projectSection?: ProjectSection; layout?: LibraryLayout; legacy?: boolean} = {}): Promise<boolean> {
+  private async openFullscreen(name: View, options: {project?: string; section?: SettingsSection; projectSection?: ProjectSection; layout?: LibraryLayout; legacy?: boolean; golden?: GoldenPreparationOptions} = {}): Promise<boolean> {
     if ((name === 'glossary' || name === 'guidelines' || name === 'notes' || name === 'processing' || name === 'search') && (!this.project || !this.edition)) return false;
-    const project = name === 'project' ? options.project ?? this.project?.project.project_id : undefined;
+    const project = name === 'project' ? options.project ?? this.project?.project.project_id : name === 'golden' ? options.project : undefined;
     if (name === 'project' && !project) return false;
-    const already = () => this.fullscreen?.name === name && this.fullscreen.project === project && !options.legacy;
+    const already = () => this.fullscreen?.name === name && this.fullscreen.project === project && !options.legacy &&
+      (!options.golden || (options.golden.preparationId && this.fullscreen.preparation === options.golden.preparationId));
     if (already()) {
       if (options.section) await this.settingsShow?.(options.section);
       if (options.layout) await this.libraryRender?.(options.layout);
@@ -1853,12 +1858,12 @@ class Workbench {
     if (already()) {this.fullscreen!.root.focus({preventScroll: true}); return true;}
     const previous = this.fullscreen ?? leaving, anchor = previous ? previous.anchor : this.scrollAnchor(), focus = previous ? previous.focus : document.activeElement as HTMLElement | null, inspector = previous ? previous.inspector : this.inspectorMotion.open;
     if (this.fullscreen) await this.closeFullscreen(false, true); else if (!leaving) this.appearance.retainCaret();
-    const title = placeTitles[name], context = name === 'project' ? this.projects.find(p => p.project_id === project)?.title ?? (project === this.project?.project.project_id ? this.project!.project.title : '') : name === 'library' || name === 'settings' ? '' : this.project!.project.title;
-    const root = el('section', 'fullscreen-view'), body = el('div', 'pane-body fullscreen-body'), {header, actions} = placeHeader(title, context, () => this.closeFullscreen());
+    const title = placeTitles[name], context = name === 'project' ? this.projects.find(p => p.project_id === project)?.title ?? (project === this.project?.project.project_id ? this.project!.project.title : '') : name === 'library' || name === 'settings' || name === 'golden' ? '' : this.project!.project.title;
+    const root = el('section', 'fullscreen-view'), body = el('div', 'pane-body fullscreen-body'), {header, actions, titles} = placeHeader(title, context, () => this.closeFullscreen());
     root.dataset.view = name; root.setAttribute('role', 'region'); root.setAttribute('aria-label', title); root.tabIndex = -1;
     if (name === 'glossary') {const info = iconButton('info', 'About Glossary', () => {body.querySelector('.glossary-pane')?.dispatchEvent(new Event('glossary:help'));}); info.classList.add('glossary-info'); info.setAttribute('aria-pressed', 'false'); info.setAttribute('aria-expanded', 'false'); actions.prepend(info);}
     root.append(header, body);
-    const view: NonNullable<Workbench['fullscreen']> = {name, root, body, project, inspector, focus, anchor}; this.fullscreen = view;
+    const view: NonNullable<Workbench['fullscreen']> = {name, root, body, project, preparation: options.golden?.preparationId, inspector, focus, anchor}; this.fullscreen = view;
     this.top.inert = this.scroll.inert = true; this.top.setAttribute('aria-hidden', 'true'); this.scroll.setAttribute('aria-hidden', 'true'); void this.syncPublish();
     if (this.inspectorMotion.open) void this.inspectorMotion.set(false);
     this.main.append(root); this.syncToolbar();
@@ -1869,6 +1874,14 @@ class Workbench {
     else if (name === 'processing') await this.processingPanel(body);
     else if (name === 'project') {await this.projectPlace(body, project!); if (options.projectSection && this.fullscreen?.root === root) this.projectSettings?.show(options.projectSection);}
     else if (name === 'search') await this.searchPlace(body, view);
+    else if (name === 'golden') {
+      const subtitle = el('p', 'pane-context');
+      titles.append(subtitle);
+      if (project) this.remember();
+      view.dispose = prepareGoldenEdition(body, actions, subtitle, {...this.goldenHost(), showProject: id => {
+        if (this.fullscreen === view && id && view.project !== id) {view.project = id; this.remember();}
+      }}, options.golden);
+    }
     else await this.policyPanel(body, name);
     if (this.fullscreen?.root === root && !root.contains(document.activeElement)) root.focus({preventScroll: true});
     return true;
@@ -1878,6 +1891,7 @@ class Workbench {
     await flushPolicies(); if (this.fullscreen !== view) return;
     view.dispose?.(); view.dispose = undefined;
     this.fullscreen = null; this.glossaryPane = null; view.root.inert = true;
+    if (view.name === 'golden') this.remember();
     // The text comes back at once, with its place, caret and focus; the view fades out over it, inert.
     const fade = restore ? view.root.animate({opacity: [1, 0], transform: ['translateY(0)', 'translateY(3px)']}, motion('fast')).finished.catch(() => {}) : null;
     if (restore) this.leaving = view;

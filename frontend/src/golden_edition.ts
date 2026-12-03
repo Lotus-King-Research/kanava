@@ -1,6 +1,8 @@
 import {api, button, dialog, el, field, input, report, select} from './client';
 import {ThreadPane} from './note_threads';
 import {iconButton} from './navigation_icons';
+import {FloatingPanel} from './floating_panel';
+import {compact} from './breakpoints';
 import type {SourceNoteAnchor} from './thread_composer';
 
 const stages = [
@@ -42,7 +44,8 @@ interface Evidence {
   strategy: string; base_witness_id: string; witnesses: Witness[]; variants: Variant[];
   review: {actor: string}; discussion_edition_id: string;
 }
-interface Host {libraryId: string; openProject: (id: string) => Promise<void>; title?: string; author?: string}
+interface Host {libraryId: string; openProject: (id: string) => Promise<void>}
+export interface GoldenPreparationOptions {preparationId?: string; title?: string; author?: string}
 
 function labelledLink(label: string, href: string) {
   const link = el('a', '', label);
@@ -84,14 +87,24 @@ function sourceRow(node: HTMLElement, text: string, variants: Variant[], selecte
     const hiddenSupport = count > 0 && !visibleAttestations(variant.readings[variant.reading], hidden).length;
     if (!count && (start === end || (!openReview && !isSelected))) continue;
     parts.push(document.createTextNode(chars.slice(cursor, start).join('')));
-    const mark = button(chars.slice(start, end).join(''), () => open(variant), 'golden-mark');
+    const wording = chars.slice(start, end).join('');
+    const mark = el('span', 'golden-mark');
+    for (const fragment of wording.split(/(\n+)/)) {
+      if (fragment.startsWith('\n')) mark.append(fragment);
+      else if (fragment) mark.append(el('span', 'golden-highlight', fragment));
+    }
+    mark.setAttribute('role', 'button'); mark.tabIndex = 0;
+    mark.onclick = () => open(variant);
+    mark.onkeydown = event => {
+      if (event.key === 'Enter' || event.key === ' ') {event.preventDefault(); open(variant);}
+    };
     mark.dataset.density = String(Math.min(3, count));
     mark.dataset.gap = String(start === end);
     mark.dataset.open = String(openReview);
     mark.dataset.hiddenSupport = String(hiddenSupport);
     mark.dataset.variant = String(variant.variant_id);
     mark.setAttribute('aria-pressed', String(isSelected));
-    mark.setAttribute('aria-label', (start === end ? 'Text in another witness' : mark.textContent) +
+    mark.setAttribute('aria-label', (start === end ? 'Text in another witness' : wording) +
       (count === 1 ? ', one alternative' : ', ' + count + ' alternatives') +
       (hiddenSupport ? ', chosen reading supported only by hidden witnesses' : '') +
       (openReview ? ', needs review' : ', reading reviewed'));
@@ -109,17 +122,24 @@ function readingRows(variant: Variant, witnesses: Witness[], hidden: ReadonlySet
     const inEdition = variant.reading === index;
     if (!inEdition && !attestations.length) continue;
     const text = inEdition ? reading.text : attestations[0].text;
-    const card = el('div', 'golden-reading');
-    card.append(el('div', text ? 'tibetan' : 'muted', text || 'Text absent at this position'));
+    const card = el('div', 'golden-reading'), quote = el('div', text ? '' : 'muted', text || 'Text absent at this position');
+    if (text) quote.lang = 'bo';
+    card.append(quote);
     if (inEdition) card.append(el('span', 'muted',
       attestations.length ? 'In edition' : 'In edition · Supported only by hidden witnesses'));
     for (const attestation of attestations) {
       const witness = witnesses.find(w => w.witness_id === attestation.witness_id);
-      const row = el('p', 'muted', (witness?.name ?? attestation.witness_id) +
-        (attestation.locators.length ? ' · ' + attestation.locators.join(', ') : ' · scalars ' + attestation.start + '–' + attestation.end));
-      if (witness?.source_url) row.append(' ', labelledLink('Text', witness.source_url));
-      if (witness?.facsimile_url) row.append(' ', labelledLink('Facsimile', witness.facsimile_url));
-      if (attestation.text !== text) row.append(el('span', 'tibetan golden-attestation', attestation.text));
+      const row = el('div', 'golden-attestation');
+      row.append(el('p', '', witness?.name ?? attestation.witness_id));
+      row.append(el('p', 'muted', attestation.locators.length ? attestation.locators.join(', ') :
+        'Scalars ' + attestation.start + '–' + attestation.end));
+      const links = el('div', 'golden-links');
+      if (witness?.source_url) links.append(labelledLink('Text', witness.source_url));
+      if (witness?.facsimile_url) links.append(labelledLink('Facsimile', witness.facsimile_url));
+      if (links.childElementCount) row.append(links);
+      if (attestation.text !== text && attestation.text) {
+        const wording = el('p', '', attestation.text); wording.lang = 'bo'; row.append(wording);
+      }
       card.append(row);
     }
     rows.push(card);
@@ -176,19 +196,25 @@ function sourceFields(root: HTMLElement, previous: WitnessInput[] = []) {
   return () => Promise.all(editors.map(read => read()));
 }
 
-export function prepareGoldenEdition(host: Host, preparationId?: string) {
-  const modal = dialog('Prepare source', true), root = el('div', 'golden-workspace');
-  modal.append(root);
+export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, context: HTMLElement,
+    host: Host & {showProject: (id: string | null) => void}, options: GoldenPreparationOptions = {}) {
+  root.classList.add('golden-workspace');
+  const nav = el('nav', 'segmented'); nav.setAttribute('aria-label', 'Source preparation views'); nav.hidden = true;
+  actions.prepend(nav);
   const hidden = new Set<string>();
   let draft: Preparation | null = null, timer = 0, notes: ThreadPane | null = null;
-  let tab = 'Workflow', selected: number | null = null, offset = 0, noteTab = false;
-  let generation = 0;
-  modal.addEventListener('close', () => {clearTimeout(timer); notes?.dispose(); generation++;});
+  let tab = 'Workflow', selected: number | null = null, jumpTo: number | null = null, offset = 0, noteTab = false;
+  let readerTop = 0, generation = 0, disposed = false, sheetOpen = false;
+  let witnessPanel: FloatingPanel | null = null;
   const route = () => paths + '/' + draft!.preparation_id;
+  const views = ['Text', 'Sources', 'Workflow'].map(name => {
+    const control = button(name, async () => {tab = name; await draw();}, 'segment');
+    nav.append(control); return {name, control};
+  });
 
   async function load(id: string) {
     const result = await api<Preparation>(paths + '/' + id);
-    if (!modal.open) return;
+    if (disposed) return;
     draft = result;
     if (result.collation_ref) tab = 'Text';
     await draw();
@@ -196,11 +222,11 @@ export function prepareGoldenEdition(host: Host, preparationId?: string) {
 
   function poll() {
     clearTimeout(timer);
-    if (!modal.open || !draft || !['queued', 'running'].includes(draft.state)) return;
+    if (disposed || !draft || !['queued', 'running'].includes(draft.state)) return;
     timer = window.setTimeout(async () => {
       try {
         const current = await api<Preparation>(route());
-        if (!modal.open) return;
+        if (disposed) return;
         if (current.entity_version !== draft?.entity_version) {
           const firstText = !draft?.collation_ref && !!current.collation_ref;
           draft = current;
@@ -218,39 +244,29 @@ export function prepareGoldenEdition(host: Host, preparationId?: string) {
   }
 
   async function draw() {
-    if (!draft || !modal.open) return;
+    if (!draft || disposed) return;
     const ticket = ++generation, current = draft;
     notes?.dispose(); notes = null;
-    const header = el('header', 'golden-header');
-    const strategy = strategies.find(item => item.value === current.strategy)?.label ?? '';
-    header.append(el('h3', '', current.title), el('p', 'muted', strategy));
-    const nav = el('nav', 'golden-actions'); nav.setAttribute('aria-label', 'Source preparation views');
-    for (const name of current.collation_ref ? ['Text', 'Sources', 'Workflow'] : ['Sources', 'Workflow']) {
-      const view = button(name, async () => {tab = name; await draw();}, 'quiet');
-      view.setAttribute('aria-pressed', String(tab === name)); nav.append(view);
+    witnessPanel?.dispose(); witnessPanel = null;
+    host.showProject(current.project_id);
+    context.textContent = current.title;
+    if (/[ༀ-࿿]/u.test(current.title)) context.lang = 'bo'; else context.removeAttribute('lang');
+    nav.hidden = false;
+    for (const {name, control} of views) {
+      control.hidden = name === 'Text' && !current.collation_ref;
+      control.setAttribute('aria-pressed', String(tab === name));
     }
-    const activity = el('div', 'golden-actions'); activity.setAttribute('role', 'status');
+    root.dataset.section = tab.toLowerCase();
     const stage = stages.find(([key]) => key === current.stage)?.[1];
     const active = ['queued', 'running'].includes(current.state);
-    activity.append(el('span', 'muted', current.result ? 'Golden Edition frozen' : stage + ' · ' + current.state));
-    if (current.result) activity.append(button('Open translation project', async () => {
-      modal.close(); await host.openProject(current.result!.project_id);
-    }, 'primary'));
-    else activity.append(button(active ? 'Pause' : current.stage === 'handoff' ? 'Start translation project' : 'Run this step',
-      () => control(active ? 'pause' : 'run'), active ? 'quiet' : 'primary'));
-    if (!active && !current.result && ['extract', 'choose', 'review'].includes(current.stage)) {
-      const accept = current.stage === 'choose' ? 'Keep base at remaining sites' :
-        current.stage === 'review' ? 'Confirm as editor' : 'Confirm checked witnesses';
-      activity.append(button(accept, () => control('accept'), 'quiet'));
+    const status = el('span', 'muted golden-status', current.result ? 'Golden Edition frozen' : stage + ' · ' + current.state);
+    status.setAttribute('role', 'status');
+    root.replaceChildren();
+    if (tab === 'Text') await drawText(current, active, status, ticket);
+    else {
+      if (tab === 'Sources') drawSources(current, active);
+      else drawWorkflow(current, active, status);
     }
-    root.replaceChildren(header, nav, activity);
-    if (current.error) root.append(el('p', 'golden-error', current.error.message));
-    for (const issue of current.review_issues) root.append(button(issue.reason, async () => {
-      tab = 'Text'; selected = issue.variant_id || null; noteTab = false; await draw();
-    }, 'quiet'));
-    if (tab === 'Sources') drawSources(current, active);
-    else if (tab === 'Workflow') drawWorkflow(current, active);
-    else await drawText(current, active, ticket);
     poll();
   }
 
@@ -282,7 +298,22 @@ export function prepareGoldenEdition(host: Host, preparationId?: string) {
     root.append(list);
   }
 
-  function drawWorkflow(current: Preparation, active: boolean) {
+  function drawWorkflow(current: Preparation, active: boolean, status: HTMLElement) {
+    const form = el('div', 'golden-form');
+    const activity = el('div', 'golden-actions'); activity.append(status);
+    if (current.result) activity.append(button('Open translation project', () => host.openProject(current.result!.project_id), 'primary'));
+    else activity.append(button(active ? 'Pause' : current.stage === 'handoff' ? 'Start translation project' : 'Run this step',
+      () => control(active ? 'pause' : 'run'), active ? 'quiet' : 'primary'));
+    if (!active && !current.result && ['extract', 'choose', 'review'].includes(current.stage)) {
+      const accept = current.stage === 'choose' ? 'Keep base at remaining sites' :
+        current.stage === 'review' ? 'Confirm as editor' : 'Confirm checked witnesses';
+      activity.append(button(accept, () => control('accept'), 'quiet'));
+    }
+    form.append(activity);
+    if (current.error) form.append(el('p', 'golden-error', current.error.message));
+    for (const issue of current.review_issues) form.append(button(issue.reason, async () => {
+      tab = 'Text'; jumpTo = selected = issue.variant_id || null; readerTop = 0; noteTab = false; await draw();
+    }, 'quiet golden-issue'));
     const controlled = !active && !current.result;
     const automatic = new Set(current.automatic), group = el('div', 'golden-actions');
     const set = (values: Stage[]) => control('configure', values);
@@ -302,36 +333,93 @@ export function prepareGoldenEdition(host: Host, preparationId?: string) {
       };
       workflow.append(field(title, choice));
     }
-    workflow.append(el('p', 'muted', 'The independent reviewer checks the chosen readings and coverage. Translation uses the frozen source and the selected glossary and guidelines.'));
-    root.append(workflow);
+    const strategy = strategies.find(item => item.value === current.strategy)?.label ?? current.strategy;
+    workflow.append(el('p', 'muted', strategy));
+    form.append(workflow); root.append(form);
   }
 
-  async function drawText(current: Preparation, active: boolean, ticket: number) {
-    const params = selected === null ? 'offset=' + offset : 'variant_id=' + selected;
+  async function drawText(current: Preparation, active: boolean, status: HTMLElement, ticket: number) {
+    const params = jumpTo === null ? 'offset=' + offset : 'variant_id=' + jumpTo;
     const page = await api<TextWindow>(route() + '/text?' + params);
-    if (ticket !== generation || !modal.open) return;
+    if (ticket !== generation || disposed) return;
+    jumpTo = null;
     offset = page.start;
-    const split = el('div', 'golden-split'), reader = el('article', 'golden-reader');
-    const title = el('div', 'golden-actions');
-    title.append(button('Previous passage', async () => {selected = null; offset = Math.max(0, page.start - 1200); await draw();}, 'quiet'),
-      button('Next passage', async () => {if (page.next_offset !== null) {selected = null; offset = page.next_offset; await draw();}}, 'quiet'));
-    (title.firstElementChild as HTMLButtonElement).disabled = page.start === 0;
-    (title.lastElementChild as HTMLButtonElement).disabled = page.next_offset === null;
-    const text = el('div', 'tibetan golden-text'); text.lang = 'bo';
-    const panel = el('aside', 'golden-variant-panel'), readings = el('div', 'golden-readings');
-    const legend = el('p', 'muted', 'Deeper tint shows more alternatives. Dotted underline marks an open decision. A corner marks additional text.');
-    const supportKey = el('span', '', ' A dashed top edge marks support from hidden witnesses only.');
-    legend.append(supportKey);
+    const desk = el('div', 'golden-desk'), documentPane = el('section', 'golden-document');
+    const toolbar = el('header', 'pane-header golden-toolbar'), tools = el('div', 'golden-actions');
+    const navigate = async (start: number) => {
+      offset = start; selected = null; readerTop = 0; sheetOpen = noteTab = false; await draw();
+    };
+    const previous = iconButton('up', 'Previous passage', () => navigate(Math.max(0, page.start - 1200)));
+    const next = iconButton('down', 'Next passage', () => page.next_offset === null ? undefined : navigate(page.next_offset));
+    previous.disabled = page.start === 0; next.disabled = page.next_offset === null;
+    const filters = button('Visible witnesses', () => witnessPanel?.toggle(), 'quiet');
+    witnessPanel = new FloatingPanel(filters, 'Visible witnesses');
+    witnessPanel.body.classList.add('golden-witness-popover');
+    const supportKey = el('p', 'muted', 'A dashed top edge marks support from hidden witnesses only.');
+    witnessPanel.body.append(witnessFilter(current.witnesses, hidden, updateComparison),
+      el('p', 'muted', 'Deeper tint shows more alternatives. Dots mark an open decision. A corner marks additional text.'), supportKey);
+    tools.append(previous, next, filters);
+    toolbar.append(tools, status);
+    if (current.result) toolbar.append(button('Open translation project', () => host.openProject(current.result!.project_id), 'primary'));
+    if (active) toolbar.append(button('Pause', () => control('pause'), 'quiet'));
+    if (current.error || current.review_issues.length) toolbar.append(button('Review findings', async () => {
+      tab = 'Workflow'; await draw();
+    }, 'quiet'));
+
+    const scroll = el('div', 'pane-body golden-document-body'), reader = el('article', 'golden-reader');
+    const text = el('div', 'tibetan golden-text'); text.lang = 'bo'; text.tabIndex = -1;
+    reader.append(text); scroll.append(reader); documentPane.append(toolbar, scroll);
+    scroll.addEventListener('scroll', () => {if (scroll.isConnected) readerTop = scroll.scrollTop;});
+
+    const panel = el('aside', 'inspector golden-variant-panel');
+    panel.setAttribute('aria-label', 'Variant inspector');
+    panel.dataset.open = String(sheetOpen);
+    const header = el('header', 'pane-header inspector-header'), heading = el('div', 'pane-heading');
+    const panelTitle = el('h3', 'pane-title', 'Variant'), panelStatus = el('p', 'pane-context');
+    panelTitle.tabIndex = -1; heading.append(panelTitle, panelStatus);
+    const panelActions = el('div', 'pane-actions');
+    const close = iconButton('close', 'Close variant inspector', closeSheet);
+    close.classList.add('golden-sheet-close'); panelActions.append(close);
+    header.append(heading, panelActions);
+    const tabs = el('div', 'inspector-tabs'); tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', 'Variant inspector');
+    const body = el('div', 'pane-body'), footer = el('footer', 'pane-footer inspector-footer golden-decision');
+    body.id = 'golden-variant-content'; body.setAttribute('role', 'tabpanel');
+    const readings = el('div', 'golden-readings');
+    const controls = ['Readings', 'Notes'].map((label, index) => {
+      const control = button(label, () => {noteTab = index === 1; update();}, 'inspector-tab');
+      control.id = 'golden-variant-tab-' + index;
+      control.setAttribute('role', 'tab'); control.setAttribute('aria-controls', body.id); tabs.append(control); return control;
+    });
+    tabs.addEventListener('keydown', event => {
+      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+      event.preventDefault();
+      noteTab = event.key === 'Home' ? false : event.key === 'End' ? true : !noteTab;
+      update(); controls[Number(noteTab)].focus();
+    });
+    panel.append(header, tabs, body, footer);
+    desk.append(documentPane, panel); root.append(desk);
     let variant = page.variants.find(v => v.variant_id === selected) ?? page.variants[0];
-    reader.append(title, witnessFilter(current.witnesses, hidden, updateComparison), text, legend);
-    split.append(reader, panel); root.append(split);
-    const choose = (next: Variant) => {variant = next; selected = next.variant_id; noteTab = false; update();};
     const discussed = page.variants.find(v => v.discussion.notes?.some(note => note.state === 'open'));
-    if (discussed) title.append(iconButton('notes', 'Open source Notes', () => {
-      variant = discussed; selected = discussed.variant_id; noteTab = true; update();
-    }));
+    if (discussed) tools.append(iconButton('notes', 'Open source Notes', () => choose(discussed, true)));
+    panel.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && matchMedia(compact).matches && !event.defaultPrevented) {
+        event.stopPropagation(); closeSheet();
+      }
+    });
+
+    function closeSheet() {
+      sheetOpen = false; panel.dataset.open = 'false';
+      (text.querySelector<HTMLElement>('[aria-pressed=true]') ?? text).focus({preventScroll: true});
+    }
+    function choose(next: Variant, showNotes = false) {
+      const focused = text.contains(document.activeElement);
+      variant = next; selected = next.variant_id; noteTab = showNotes;
+      sheetOpen = true; panel.dataset.open = 'true'; update();
+      if (matchMedia(compact).matches) panelTitle.focus({preventScroll: true});
+      else if (focused) text.querySelector<HTMLElement>('[aria-pressed=true]')?.focus({preventScroll: true});
+    }
     function updateComparison() {
-      sourceRow(text, page.text, page.variants, variant?.variant_id ?? null, hidden, choose);
+      sourceRow(text, page.text, page.variants, variant?.variant_id ?? null, hidden, next => choose(next));
       supportKey.hidden = !text.querySelector('[data-hidden-support="true"]');
       readings.replaceChildren(...(variant ? readingRows(variant, current.witnesses, hidden) : []));
     }
@@ -339,26 +427,30 @@ export function prepareGoldenEdition(host: Host, preparationId?: string) {
       notes?.dispose(); notes = null;
       const currentVariant = variant;
       updateComparison();
-      panel.replaceChildren();
-      if (!currentVariant) {panel.append(el('p', 'muted', 'No variants in this passage.')); return;}
-      const status = currentVariant.needs_review ? 'Needs review' : currentVariant.decision ? 'Reviewed reading · ' + currentVariant.decision.actor : 'Needs review';
-      const nav = el('div', 'golden-actions');
-      nav.append(button('Readings', () => {noteTab = false; update();}, 'quiet'),
-        button('Notes', () => {noteTab = true; update();}, 'quiet'));
-      panel.append(el('h3', '', status), nav);
+      body.replaceChildren(); body.scrollTop = 0; footer.replaceChildren(); footer.hidden = true;
+      panelStatus.textContent = currentVariant?.needs_review ? 'Needs review' : currentVariant?.decision ?
+        'Reviewed reading · ' + currentVariant.decision.actor : '';
+      tabs.hidden = !currentVariant;
+      if (!currentVariant) {body.append(el('p', 'pane-empty', 'No variants in this passage.')); return;}
+      for (const [index, control] of controls.entries()) {
+        const selected = index === Number(noteTab);
+        control.setAttribute('aria-selected', String(selected)); control.tabIndex = selected ? 0 : -1;
+      }
+      body.setAttribute('aria-labelledby', controls[Number(noteTab)].id);
       if (noteTab && current.project_id && current.discussion_edition_id) {
         const thread = el('div');
-        panel.append(thread);
+        body.append(thread);
         notes = discussionPane(thread, host, current.project_id, current.discussion_edition_id, currentVariant.discussion);
         return;
       }
-      panel.append(readings);
+      body.append(readings);
       const canChoose = !active && !current.result && ['choose', 'review', 'handoff'].includes(current.stage);
       if (canChoose) {
         const reading = select(currentVariant.readings.map((item, index) => ({value: String(index),
           label: item.text.trim() || 'Text absent'})), String(currentVariant.reading));
         const reason = input(currentVariant.decision?.reason ?? '');
-        panel.append(field('Chosen reading', reading), field('Editorial reason', reason),
+        footer.hidden = false;
+        footer.append(field('Chosen reading', reading), field('Editorial reason', reason),
           button('Record reading', async () => {
             draft = await api<Preparation>(route() + '/reading', 'PUT', {
               expected_version: current.entity_version, variant_id: currentVariant.variant_id, reading: Number(reading.value), reason: reason.value,
@@ -367,26 +459,31 @@ export function prepareGoldenEdition(host: Host, preparationId?: string) {
           }, 'primary'));
       }
     }
-    update();
+    update(); scroll.scrollTop = readerTop;
   }
 
   async function start() {
-    if (preparationId) {await load(preparationId); return;}
+    if (options.preparationId) {await load(options.preparationId); return;}
     const pending = (await api<Preparation[]>(paths)).filter(item => item.state !== 'completed');
-    if (!modal.open) return;
+    if (disposed) return;
+    const form = el('div', 'golden-form');
+    root.append(form);
     if (pending.length) {
       const list = el('div', 'golden-actions');
       for (const item of pending) list.append(button('Resume ' + item.title, () => load(item.preparation_id), 'quiet'));
-      root.append(list);
+      form.append(list);
     }
-    const title = input(host.title ?? ''), author = input(host.author ?? ''), work = input('', 'WA…');
+    const title = input(options.title ?? ''), author = input(options.author ?? ''), work = input('', 'WA…');
     const strategy = select(strategies, 'exceptions');
     const mode = select([{value: 'auto', label: 'Fully automated'}, {value: 'manual', label: 'Step by step'}], 'auto');
     const base = input('');
-    root.append(field('Title', title), field('Author', author), field('BDRC work ID', work),
+    const fields = el('div', 'model-fields');
+    fields.append(field('Title', title), field('Author', author), field('BDRC work ID', work),
       field('Editorial strategy', strategy), field('Automation', mode), field('Base witness ID', base));
-    const witnesses = sourceFields(root);
-    root.append(button('Prepare Golden Edition', async () => {
+    form.append(fields);
+    const witnesses = sourceFields(form);
+    const submit = el('div', 'golden-actions');
+    submit.append(button('Prepare Golden Edition', async () => {
       const result = await api<Preparation>(paths, 'POST', {
         title: title.value, author: author.value, work_id: work.value, strategy: strategy.value,
         automatic: mode.value === 'auto' ? stages.map(([key]) => key) : [], witnesses: await witnesses(),
@@ -395,8 +492,10 @@ export function prepareGoldenEdition(host: Host, preparationId?: string) {
       draft = result;
       await draw();
     }, 'primary'));
+    form.append(submit);
   }
   void start().catch(report);
+  return () => {disposed = true; clearTimeout(timer); notes?.dispose(); witnessPanel?.dispose();};
 }
 
 export async function showSourceEvidence(host: Host, projectId: string, editionId: string, segmentId: number, tibetan: string) {
