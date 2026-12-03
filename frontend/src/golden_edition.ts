@@ -1,5 +1,5 @@
 import {api, button, dialog, el, field, input, report, select} from './client';
-import {ThreadPane} from './note_threads';
+import {PassageConversation} from './passage_conversation';
 import {iconButton} from './navigation_icons';
 import {FloatingPanel} from './floating_panel';
 import {compact} from './breakpoints';
@@ -26,7 +26,7 @@ interface Witness {
 }
 interface Reading {text: string; attestations: {witness_id: string; text: string; start: number; end: number; locators: string[]}[]}
 interface Decision {reading: number; actor: string; reason: string}
-interface Discussion extends SourceNoteAnchor {segment_id: number; notes?: {body: string; state: string}[]}
+interface Discussion extends SourceNoteAnchor {segment_id: number}
 interface Variant {
   variant_id: number; passage_start: number; passage_end: number; reading: number; needs_review?: boolean;
   readings: Reading[]; decision: Decision | null; discussion: Discussion;
@@ -174,11 +174,12 @@ function readingRows(variant: Variant, witnesses: Witness[], hidden: ReadonlySet
 }
 
 function discussionPane(root: HTMLElement, host: Host, projectId: string, editionId: string, target: Discussion) {
-  const pane = new ThreadPane(root, {
+  const pane = new PassageConversation({
     projectId, editionId, libraryId: host.libraryId, segmentId: target.segment_id,
     sourceAnchor: {start: target.start, end: target.end, text: target.text},
-    allNotes: async () => {}, navigate: async () => {}, advanced: async () => {},
+    prepare: async () => {},
   });
+  root.append(pane.root);
   void pane.mount().catch(report);
   return pane;
 }
@@ -228,9 +229,12 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
   const nav = el('nav', 'segmented'); nav.setAttribute('aria-label', 'Source preparation views'); nav.hidden = true;
   actions.prepend(nav);
   const hidden = new Set<string>();
-  let draft: Preparation | null = null, timer = 0, notes: ThreadPane | null = null;
-  let tab = 'Workflow', selected: number | null = null, jumpTo: number | null = null, offset = 0, noteTab = false;
+  let draft: Preparation | null = null, timer = 0, conversation: PassageConversation | null = null;
+  let tab = 'Workflow', selected: number | null = null, jumpTo: number | null = null, offset = 0, discussionTab = false;
   let readerTop = 0, generation = 0, disposed = false, sheetOpen = false;
+  // A page boundary can extend past the nominal length to finish a syllable.
+  const previousPages = new Map<number, number>();
+  let pagingCollation: string | null = null;
   let witnessPanel: FloatingPanel | null = null;
   const route = () => paths + '/' + draft!.preparation_id;
   const views = ['Text', 'Sources', 'Workflow'].map(name => {
@@ -257,7 +261,7 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
           const firstText = !draft?.collation_ref && !!current.collation_ref;
           draft = current;
           if (firstText) tab = 'Text';
-          if (noteTab && tab === 'Text') poll(); else await draw();
+          if (discussionTab && tab === 'Text') poll(); else await draw();
         } else poll();
       } catch (error) {report(error); poll();}
     }, 1400);
@@ -272,7 +276,7 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
   async function draw() {
     if (!draft || disposed) return;
     const ticket = ++generation, current = draft;
-    notes?.dispose(); notes = null;
+    conversation?.dispose(); conversation = null;
     witnessPanel?.dispose(); witnessPanel = null;
     host.showProject(current.project_id);
     context.textContent = current.title;
@@ -338,7 +342,7 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
     form.append(activity);
     if (current.error) form.append(el('p', 'golden-error', current.error.message));
     for (const issue of current.review_issues) form.append(button(issue.reason, async () => {
-      tab = 'Text'; jumpTo = selected = issue.variant_id || null; readerTop = 0; noteTab = false; await draw();
+      tab = 'Text'; jumpTo = selected = issue.variant_id || null; readerTop = 0; discussionTab = false; await draw();
     }, 'quiet golden-issue'));
     const controlled = !active && !current.result;
     const automatic = new Set(current.automatic), group = el('div', 'golden-actions');
@@ -370,21 +374,32 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
     if (ticket !== generation || disposed) return;
     jumpTo = null;
     offset = page.start;
+    if (pagingCollation !== current.collation_ref) {previousPages.clear(); pagingCollation = current.collation_ref;}
     const desk = el('div', 'golden-desk'), documentPane = el('section', 'golden-document');
     const toolbar = el('header', 'pane-header golden-toolbar'), tools = el('div', 'golden-actions');
-    const navigate = async (start: number) => {
-      offset = start; selected = null; readerTop = 0; sheetOpen = noteTab = false; await draw();
+    const navigate = async (start: number, control: HTMLButtonElement) => {
+      const focused = document.activeElement === control;
+      offset = start; selected = null; readerTop = 0; sheetOpen = discussionTab = false; await draw();
+      if (focused && !disposed) {
+        const same = root.querySelector<HTMLButtonElement>(`[data-action="${control.dataset.action}"]`);
+        (same && !same.disabled ? same : root.querySelector<HTMLButtonElement>('.golden-turn:not(:disabled)'))?.focus({preventScroll: true});
+      }
     };
-    const previous = iconButton('up', 'Previous passage', () => navigate(Math.max(0, page.start - 1200)));
-    const next = iconButton('down', 'Next passage', () => page.next_offset === null ? undefined : navigate(page.next_offset));
+    const previous = iconButton('left', 'Previous page', () => navigate(previousPages.get(page.start) ?? Math.max(0, page.start - 1200), previous));
+    const next = iconButton('right', 'Next page', async () => {
+      if (page.next_offset === null) return;
+      previousPages.set(page.next_offset, page.start);
+      await navigate(page.next_offset, next);
+    });
     previous.disabled = page.start === 0; next.disabled = page.next_offset === null;
+    previous.classList.add('golden-turn'); next.classList.add('golden-turn');
     const filters = button('Visible witnesses', () => witnessPanel?.toggle(), 'quiet');
     witnessPanel = new FloatingPanel(filters, 'Visible witnesses');
     witnessPanel.body.classList.add('golden-witness-popover');
     const supportKey = el('p', 'muted', 'A dashed top edge marks support from hidden witnesses only.');
     witnessPanel.body.append(witnessFilter(current.witnesses, hidden, updateComparison),
       el('p', 'muted', 'Deeper tint shows more alternatives. Dots mark an open decision. A corner marks additional text.'), supportKey);
-    tools.append(previous, next, filters);
+    tools.append(filters);
     toolbar.append(tools, status);
     if (current.result) toolbar.append(button('Open translation project', () => host.openProject(current.result!.project_id), 'primary'));
     if (active) toolbar.append(button('Pause', () => control('pause'), 'quiet'));
@@ -392,9 +407,10 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
       tab = 'Workflow'; await draw();
     }, 'quiet'));
 
-    const scroll = el('div', 'pane-body golden-document-body'), reader = el('article', 'golden-reader');
+    const canvas = el('div', 'golden-canvas'), scroll = el('div', 'pane-body golden-document-body'), reader = el('article', 'golden-reader');
     const text = el('div', 'tibetan golden-text'); text.lang = 'bo'; text.tabIndex = -1;
-    reader.append(text); scroll.append(reader); documentPane.append(toolbar, scroll);
+    reader.append(text); scroll.append(reader);
+    canvas.append(previous, scroll, next); documentPane.append(toolbar, canvas);
     scroll.addEventListener('scroll', () => {if (scroll.isConnected) readerTop = scroll.scrollTop;});
 
     const panel = el('aside', 'inspector golden-variant-panel');
@@ -411,24 +427,22 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
     const body = el('div', 'pane-body'), footer = el('footer', 'pane-footer inspector-footer golden-decision');
     body.id = 'golden-variant-content'; body.setAttribute('role', 'tabpanel');
     const readings = el('div', 'golden-readings');
-    const controls = ['Readings', 'Notes'].map((label, index) => {
-      const control = button(label, () => {noteTab = index === 1; update();}, 'inspector-tab');
+    const controls = ['Readings', 'Discussion'].map((label, index) => {
+      const control = button(label, () => {discussionTab = index === 1; update();}, 'inspector-tab');
       control.id = 'golden-variant-tab-' + index;
       control.setAttribute('role', 'tab'); control.setAttribute('aria-controls', body.id); tabs.append(control); return control;
     });
     tabs.addEventListener('keydown', event => {
       if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
       event.preventDefault();
-      noteTab = event.key === 'Home' ? false : event.key === 'End' ? true : !noteTab;
-      update(); controls[Number(noteTab)].focus();
+      discussionTab = event.key === 'Home' ? false : event.key === 'End' ? true : !discussionTab;
+      update(); controls[Number(discussionTab)].focus();
     });
     panel.append(header, tabs, body, footer);
     desk.append(documentPane, panel); root.append(desk);
     let variant = page.variants.find(v => v.variant_id === selected), preview: number | null = null;
     let reasonDraft = variant?.decision?.reason ?? '';
     const canChoose = !active && !current.result && ['choose', 'review', 'handoff'].includes(current.stage);
-    const discussed = page.variants.find(v => v.discussion.notes?.some(note => note.state === 'open'));
-    if (discussed) tools.append(iconButton('notes', 'Open source Notes', () => choose(discussed, true)));
     panel.addEventListener('keydown', event => {
       if (event.key === 'Escape' && matchMedia(compact).matches && !event.defaultPrevented) {
         event.stopPropagation(); closeSheet();
@@ -439,10 +453,10 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
       sheetOpen = false; panel.dataset.open = 'false';
       (text.querySelector<HTMLElement>('[aria-pressed=true]') ?? text).focus({preventScroll: true});
     }
-    function choose(next: Variant, showNotes = noteTab) {
+    function choose(next: Variant) {
       const focused = text.contains(document.activeElement);
       if (variant?.variant_id !== next.variant_id) {preview = null; reasonDraft = next.decision?.reason ?? '';}
-      variant = next; selected = next.variant_id; noteTab = showNotes;
+      variant = next; selected = next.variant_id;
       sheetOpen = true; panel.dataset.open = 'true'; update();
       if (matchMedia(compact).matches) panelTitle.focus({preventScroll: true});
       else if (focused) text.querySelector<HTMLElement>('[aria-pressed=true]')?.focus({preventScroll: true});
@@ -489,7 +503,7 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
       footer.append(record); syncRecord();
     }
     function update() {
-      notes?.dispose(); notes = null;
+      conversation?.dispose(); conversation = null;
       const currentVariant = variant;
       updateComparison();
       body.replaceChildren(); body.scrollTop = 0; footer.replaceChildren(); footer.hidden = true;
@@ -498,18 +512,16 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
       if (locus) panelStatus.lang = 'bo'; else panelStatus.removeAttribute('lang');
       tabs.hidden = !currentVariant;
       if (!currentVariant) {
-        body.append(el('p', 'pane-empty', page.variants.length ? 'Select a highlighted variant.' : 'No variants in this passage.'));
+        body.append(el('p', 'pane-empty', page.variants.length ? 'Select a highlighted variant.' : 'No variants on this page.'));
         return;
       }
       for (const [index, control] of controls.entries()) {
-        const selected = index === Number(noteTab);
+        const selected = index === Number(discussionTab);
         control.setAttribute('aria-selected', String(selected)); control.tabIndex = selected ? 0 : -1;
       }
-      body.setAttribute('aria-labelledby', controls[Number(noteTab)].id);
-      if (noteTab && current.project_id && current.discussion_edition_id) {
-        const thread = el('div');
-        body.append(thread);
-        notes = discussionPane(thread, host, current.project_id, current.discussion_edition_id, currentVariant.discussion);
+      body.setAttribute('aria-labelledby', controls[Number(discussionTab)].id);
+      if (discussionTab && current.project_id && current.discussion_edition_id) {
+        conversation = discussionPane(body, host, current.project_id, current.discussion_edition_id, currentVariant.discussion);
         return;
       }
       body.append(readings);
@@ -551,7 +563,7 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
     form.append(submit);
   }
   void start().catch(report);
-  return () => {disposed = true; clearTimeout(timer); notes?.dispose(); witnessPanel?.dispose();};
+  return () => {disposed = true; clearTimeout(timer); conversation?.dispose(); witnessPanel?.dispose();};
 }
 
 export async function showSourceEvidence(host: Host, projectId: string, editionId: string, segmentId: number, tibetan: string) {
@@ -561,7 +573,7 @@ export async function showSourceEvidence(host: Host, projectId: string, editionI
   if (!modal.open) return;
   if (!evidence) {root.append(el('p', 'muted', 'This passage has no Golden Edition evidence.')); return;}
   const hidden = new Set<string>();
-  let active = evidence.variants[0], pane: ThreadPane | null = null;
+  let active = evidence.variants[0], pane: PassageConversation | null = null;
   modal.addEventListener('close', () => pane?.dispose());
   const mode = strategies.find(item => item.value === evidence.strategy)?.label;
   const text = el('div', 'tibetan golden-text'), detail = el('aside', 'golden-variant-panel');
@@ -596,7 +608,7 @@ export async function showSourceEvidence(host: Host, projectId: string, editionI
     if (variant) {
       detail.append(readings);
       if (variant.decision?.reason) detail.append(el('p', '', variant.decision.reason));
-      detail.append(button('Source Notes', () => {
+      detail.append(button('Discussion', () => {
         pane?.dispose();
         const thread = el('div'); detail.replaceChildren(button('Readings', show, 'quiet'), thread);
         pane = discussionPane(thread, host, projectId, evidence!.discussion_edition_id, variant.discussion);

@@ -39,7 +39,7 @@ export class ThreadComposer {
     this.text.value=edit?.body??'';this.assigned=this.initial;this.editBase=edit?.entity_version??0;this.editOriginal=edit?.body??'';
     try{const saved=JSON.parse(recoveryStorage.getItem(this.key)??'null') as Journal|null;if(saved){this.text.value=saved.body;this.assigned=saved.assigned;this.attempt=saved.attempt;this.editBase=saved.baseRevision??this.editBase;this.editOriginal=saved.baseBody??this.editOriginal;}}catch{this.status.textContent='The local recovery copy could not be read.';}
     const rail=el('div','thread-compose-rail'),roles=el('div','thread-role-group');roles.role='group';roles.setAttribute('aria-label','New annotation assignment');
-    if(conversation){if(!parent)roles.append(this.ask);roles.setAttribute('aria-label','Who the thread goes to');}else if(!parent&&!edit&&!host.sourceAnchor)roles.append(this.reviewer,this.translator);
+    if(conversation){if(!parent&&!host.sourceAnchor)roles.append(this.ask);roles.setAttribute('aria-label','Who the thread goes to');}else if(!parent&&!edit&&!host.sourceAnchor)roles.append(this.reviewer,this.translator);
     this.conflict.hidden=true;rail.append(roles,this.status,this.conflict);if(conversation)rail.append(this.keys);rail.append(this.send);this.root.append(this.text,rail,this.hint);
     if(conversation){this.root.addEventListener('focusin',()=>this.sync());this.root.addEventListener('focusout',()=>requestAnimationFrame(()=>this.sync()));}
     this.text.addEventListener('compositionstart',()=>{this.composing=true;composingInputs.add(this.text);this.sync();});
@@ -74,7 +74,7 @@ export class ThreadComposer {
     this.hint.textContent=this.assigned==='unassigned'?'Unassigned':'Translation changes are saved as drafts.';
     if(this.variant==='conversation'&&!this.edit){
       this.ask.setAttribute('aria-pressed',String(this.assigned==='translator'));
-      if(!this.parent)this.send.textContent=this.assigned==='translator'?'Send':'Add note';
+      if(!this.parent)this.send.textContent=this.host.sourceAnchor?'Post comment':this.assigned==='translator'?'Send':'Add note';
       this.hint.textContent='The translator replies here, and any change it makes is saved as a draft.';
       // The field opens while you write in it, and stays open while it holds words or an unconfirmed post.
       this.root.toggleAttribute('data-open',this.root.contains(document.activeElement)||!!this.text.value||!!this.attempt||this.assigned!==this.initial||!!this.status.textContent&&this.status.textContent!=='Posted');

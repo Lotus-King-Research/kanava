@@ -1,8 +1,8 @@
 import {randomUUID} from 'node:crypto';
 import {expect, test} from '@playwright/test';
 
-test('Golden Edition scopes previews, decisions and Notes to the selected variant', async ({page}) => {
-  const body = 'དང་པོ་ནི། རཏྣ་བྷ་ཝ་བཛྲ། དཱི་པཾ་ཀ་ར། དབྱིངས་ཉིད་རང་གྲོལ། '.repeat(24) +
+test('Golden Edition pages at the canvas edges and keeps decisions and discussion on the selected variant', async ({page}) => {
+  const body = 'དང་པོ་ནི། རཏྣ་བྷ་ཝ་བཛྲ། དཱི་པཾ་ཀ་ར། དབྱིངས་ཉིད་རང་གྲོལ། '.repeat(40) +
     'ཟབ་མོ་སྙིང་ཐིག་སྦས་པའི་གཏེར་དུ་བཞག །';
   const title = 'ཆོས་ཀྱི་དབྱིངས།\n\n', opening = 'རིག་པའི་རང་བཞིན། གནས་ལུགས་འདི་ལས། ';
   const addition = 'དྷརྨ་ཀཱིརྟི་';
@@ -44,6 +44,7 @@ test('Golden Edition scopes previews, decisions and Notes to the selected varian
     }});
     expect(note.ok()).toBe(true);
   }
+  await page.emulateMedia({reducedMotion: 'reduce'});
   await page.setViewportSize({width: 1440, height: 900});
   await page.goto('/?project=' + preparation.project_id);
   const place = page.getByRole('region', {name: 'Golden Edition', exact: true});
@@ -56,6 +57,23 @@ test('Golden Edition scopes previews, decisions and Notes to the selected varian
   await expect(insertion).toBeVisible();
   await expect(page.locator('dialog[open]')).toHaveCount(0);
   expect(await place.evaluate(node => node.getBoundingClientRect().width)).toBe(1440);
+
+  const next = place.getByRole('button', {name: 'Next page'}), previous = place.getByRole('button', {name: 'Previous page'});
+  const canvas = (await place.locator('.golden-document-body').boundingBox())!;
+  const left = (await previous.boundingBox())!, right = (await next.boundingBox())!;
+  expect(left.x + left.width).toBeLessThanOrEqual(canvas.x);
+  expect(right.x).toBeGreaterThanOrEqual(canvas.x + canvas.width);
+  expect(right.x + right.width).toBeLessThanOrEqual((await inspector.boundingBox())!.x);
+  expect(Math.abs(left.y - right.y)).toBeLessThan(1);
+  expect((await reader.boundingBox())!.width).toBeGreaterThan(700);
+  const firstText = await reader.innerText();
+  await expect(previous).toBeDisabled();
+  await next.focus();
+  await page.keyboard.press('Enter');
+  await expect(reader).not.toHaveText(firstText);
+  await expect(previous).toBeEnabled();
+  await previous.click();
+  await expect(reader).toHaveText(firstText);
 
   const checkWidth = async () => {
     const overflow = await place.evaluate(node => [...node.querySelectorAll(
@@ -72,12 +90,26 @@ test('Golden Edition scopes previews, decisions and Notes to the selected varian
   await otherMark.click();
   await expect(reader).not.toContainText(addition);
   await expect(inspector.locator('.pane-context')).toHaveText(otherSite.discussion.text.trim());
-  await inspector.getByRole('tab', {name: 'Notes'}).click();
+  const discussion = inspector.getByRole('tab', {name: 'Discussion'});
+  await discussion.click();
   await expect(inspector.getByText('Note at the other variant.')).toBeVisible();
   await expect(inspector.getByText('Note at the insertion.')).toHaveCount(0);
+  await inspector.getByLabel('Start a new thread').fill('Compare this reading with the facsimile.');
+  const posted = page.waitForResponse(response => response.ok() && response.request().method() === 'POST' &&
+    response.url().endsWith(`/api/projects/${preparation.project_id}/threads`));
+  await inspector.getByRole('button', {name: 'Post comment', exact: true}).click();
+  const {annotation_id: threadId} = await (await posted).json();
+  const thread = inspector.locator(`[data-thread="note:${threadId}"]`);
+  await expect(thread.getByText('Compare this reading with the facsimile.')).toBeVisible();
+  await thread.getByLabel('Reply in this thread').fill('The facsimile agrees here.');
+  await thread.getByRole('button', {name: 'Reply', exact: true}).click();
+  await expect(thread.getByText('The facsimile agrees here.')).toBeVisible();
+  await thread.getByRole('button', {name: 'Resolve', exact: true}).click();
+  await expect(thread).toHaveAttribute('data-status', 'completed');
   await insertion.click();
   await expect(inspector.getByText('Note at the insertion.')).toBeVisible();
   await expect(inspector.getByText('Note at the other variant.')).toHaveCount(0);
+  await expect(thread).toHaveCount(0);
   await place.getByRole('button', {name: 'Visible witnesses'}).click();
   const filters = page.getByRole('dialog', {name: 'Visible witnesses'});
   await filters.getByRole('checkbox', {name: /long additional passage/}).uncheck();
@@ -88,6 +120,16 @@ test('Golden Edition scopes previews, decisions and Notes to the selected varian
   await page.setViewportSize({width: 390, height: 850});
   await page.reload();
   await expect(insertion).toBeVisible();
+  await expect(inspector).toBeHidden();
+  await otherMark.click();
+  await discussion.click();
+  await expect(thread).toHaveAttribute('data-status', 'completed');
+  await thread.locator('.conv-thread-line').click();
+  await expect(thread.getByText('The facsimile agrees here.')).toBeVisible();
+  await thread.getByRole('button', {name: 'Reopen', exact: true}).click();
+  await expect(thread).toHaveAttribute('data-status', 'open');
+  await inspector.getByRole('tab', {name: 'Readings'}).click();
+  await page.keyboard.press('Escape');
   await expect(inspector).toBeHidden();
   await insertion.click();
   await expect(record).toBeInViewport();

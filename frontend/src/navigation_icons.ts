@@ -38,6 +38,8 @@ export const paths = {
   sidebar: ['M2.75 3.75h14.5v12.5H2.75Z', 'M7.75 3.75v12.5'],
   up: ['M4.5 12.75 10 7.25l5.5 5.5'],
   down: ['M4.5 7.25l5.5 5.5 5.5-5.5'],
+  left: ['M12.75 4.5 7.25 10l5.5 5.5'],
+  right: ['M7.25 4.5 12.75 10l-5.5 5.5'],
   pin: ['M7.5 2.75h5M8.5 2.75v4.75L5.5 11h9l-3-3.5V2.75', 'M10 11v6.25'],
   // Passage tools: word boundaries, alignment (links crossing between the two texts), Ready and the passage style.
   boundaries: ['M3 6.5h4M3 10h4M3 13.5h4M13 6.5h4M13 10h4M13 13.5h4', 'M10 3.5v13'],
