@@ -3,11 +3,11 @@ from __future__ import annotations
 
 import json
 
+from . import model_catalog
 from .contracts import (
     AnnotationInput,
     AnnotationSave,
     DraftSave,
-    ExecutionProfile,
     Mark,
     ModelRequest,
     PipelineRun,
@@ -85,8 +85,7 @@ class NoteTasks:
             'target_segment': segment.model_dump() if segment else None, 'translation_edition_id': edition.translation_edition_id,
             'target_base': {'text': text, 'revision': head['revision'] if head else 0, 'draft_sequence': draft['sequence'] if draft else 0},
             'policy': policy}
-        settings, _ = self.r.setting(db, 'global', 'execution', {})
-        profile_ref = self.r.artifact(db, ExecutionProfile.from_retained(settings))
+        profile_ref = self.r.artifact(db, model_catalog.resolve(self.r, db, 'annotation'))
         request = ModelRequest(request_id=identity('annotation_request_'), operation='annotation', project_id=edition.project_id,
             text_version_id=edition.text_version_id, segment_id=sid, context_ref=self.r.artifact(db, context),
             instructions_ref=self.r.artifact(db, {'instructions': INSTRUCTIONS}), execution_profile_ref=profile_ref,
@@ -127,7 +126,7 @@ class NoteTasks:
                 guard(db)
             request = self.r.load(db, request_id, ModelRequest, 'model_request')
             retained = self.r.load(db, execution.attempt_id, kind='execution')
-            if retained['request_id'] != request_id or retained['status'] != 'completed' or not retained['context_verified'] or retained['response_ref'] != digest(json_bytes(response)) or not self.w.execution_profile_matches(db, request.execution_profile_ref, retained['execution_profile_ref']) or retained['response_schema_ref'] != request.response_schema_ref:
+            if retained['request_id'] != request_id or retained['status'] != 'completed' or not retained['context_verified'] or retained['response_ref'] != digest(json_bytes(response)) or not self.w.execution_profile_matches(db, request.execution_profile_ref, retained['execution_profile_ref'], request.request_id) or retained['response_schema_ref'] != request.response_schema_ref:
                 fail('RESPONSE_ENVELOPE_INVALID', 'Translator output must match its verified, retained execution.')
             context = self.r.document(db, request.context_ref)
             root, version = self.s.note_threads.root(db, context['thread_id'])

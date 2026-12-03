@@ -19,14 +19,22 @@
       "type": "string"
     },
     "model": {
-      "const": "gpt-6.2-sol",
       "default": "gpt-6.2-sol",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$",
       "title": "Model",
       "type": "string"
     },
     "reasoning": {
-      "const": "max",
       "default": "max",
+      "enum": [
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "ultra"
+      ],
       "title": "Reasoning",
       "type": "string"
     },

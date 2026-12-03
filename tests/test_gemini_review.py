@@ -24,12 +24,13 @@ from kanava.contracts import (
     SegmentProposal,
 )
 from kanava.errors import KanavaError
-from kanava.gemini_review import MODEL, GeminiItem, GeminiReview, check_status, review_value, wire_prompt
+from kanava.gemini_review import GeminiItem, GeminiReview, check_status, review_value, wire_prompt
 from kanava.pipeline import JobCancellation
 from kanava.review_prompt import _glossary, _surrounding
 from kanava.storage import identity
 from kanava.token_usage import ledger
 
+MODEL = GeminiReviewProfile.model_fields["model"].default
 KEY = "fixture-key-only-for-testing"
 
 

@@ -1,6 +1,7 @@
 import {hostedAccount} from './account';
 import {startHosted, signOut} from './hosted';
 import {recoveryStorage} from './account';
+import {modelsPanel} from './model_catalog';
 import {processingHistory} from './processing_history';
 import {EditorialPane, type Note, type NoteInput} from './editorial';
 import {ThreadPane} from './note_threads';
@@ -79,8 +80,8 @@ type View = 'library' | 'glossary' | 'guidelines' | 'notes' | 'processing' | 'pr
 const placeTitles: Record<View, string> = {library: 'Library', glossary: 'Glossary', guidelines: 'Guidelines', notes: 'Notes', processing: 'Processing', project: 'Project settings', search: 'Search', settings: 'Settings'};
 /** Menu commands whose item is marked while their place is open. */
 const menuPlaces: Record<string, View> = {library: 'library', glossary: 'glossary', guidelines: 'guidelines', notes: 'notes', 'processing.history': 'processing', manage: 'project', settings: 'settings'};
-type SettingsSection = 'appearance' | 'workspace' | 'ai-review' | 'dictionaries' | 'backups' | 'shortcuts';
-const settingsSections: [SettingsSection, string][] = [['appearance', 'Appearance'], ['workspace', 'Workspace'], ['ai-review', 'AI review'], ['dictionaries', 'Dictionaries'], ['backups', 'Backups'], ['shortcuts', 'Keyboard shortcuts']];
+type SettingsSection = 'appearance' | 'workspace' | 'models' | 'ai-review' | 'dictionaries' | 'backups' | 'shortcuts';
+const settingsSections: [SettingsSection, string][] = [['appearance', 'Appearance'], ['workspace', 'Workspace'], ['models', 'Models'], ['ai-review', 'AI review'], ['dictionaries', 'Dictionaries'], ['backups', 'Backups'], ['shortcuts', 'Keyboard shortcuts']];
 type LibraryLayout = 'list' | 'table';
 const libraryLayout = (): LibraryLayout => {try {return recoveryStorage.getItem('kanava-library-layout') === 'table' ? 'table' : 'list';} catch {return 'list';}};
 const rememberLibraryLayout = (layout: LibraryLayout) => {try {recoveryStorage.setItem('kanava-library-layout', layout);} catch { /* The list stays the default. */ }};
@@ -336,7 +337,8 @@ class Workbench {
       {id: 'text.measure', title: 'Default translation measure', group: 'Text', aliases: ['Line length', 'Column width'], when: () => !!this.appearance.parameters.length, run: () => this.measureStep(0)},
       {id: 'settings', title: 'Settings', group: 'Library', chords: [{key: 'Comma', mod: true, alt: true}], anywhere: true, aliases: ['Preferences', 'Options'], run: () => this.openSettings()},
       {id: 'appearance', title: 'Appearance', group: 'Text', aliases: ['Settings', 'Typography', 'Colours', 'Fonts'], run: () => this.openSettings('appearance')},
-      {id: 'ai-review.settings', title: 'AI review settings', group: 'Library', aliases: ['Gemini API key', 'Hydrogen'], run: () => this.openSettings('ai-review')},
+      {id: 'models.settings', title: 'Model catalog and roles', group: 'Library', aliases: ['Primary', 'Secondary', 'Tertiary'], run: () => this.openSettings('models')},
+      {id: 'ai-review.settings', title: 'AI review settings', group: 'Library', aliases: ['Gemini API key'], run: () => this.openSettings('ai-review')},
       {id: 'glossary', title: 'Glossary', group: 'Project', aliases: ['Terms', 'Glossary collections'], when: open, run: () => this.openPanel('glossary')},
       {id: 'guidelines', title: 'Guidelines', group: 'Project', aliases: ['Translation guidelines', 'Style and voice'], when: open, run: () => this.openPanel('guidelines')},
       {id: 'processing', title: 'Processing status', group: 'Project', aliases: ['What the AI is doing', 'Retry', 'Blocked'], when: () => !!this.chipPanel, run: () => {this.renderChipPanel(); return this.chipPanel?.set(true, true);}},
@@ -731,19 +733,20 @@ class Workbench {
   }
   /** The AI review model's sign-in or API key, in Settings. The key is never shown again once saved. */
   private async aiReviewPanel(container: HTMLElement) {
-    const settings = await api<{configured: boolean; transport?: 'antigravity'}>('/settings/ai-review');
+    const settings = await api<{model: string; configured: boolean; transport?: 'antigravity' | 'cli'}>('/settings/ai-review');
+    if (settings.transport === 'cli') {container.append(el('p', '', settings.model + ' · Codex')); return;}
     if (settings.transport === 'antigravity') {
-      container.append(el('p', '', 'Gemini 4 Hydrogen · XHigh'), el('p', 'muted', 'Kanava uses the managed Google sign-in through Antigravity.'));
+      container.append(el('p', '', settings.model), el('p', 'muted', 'Kanava uses the managed Google sign-in through Antigravity.'));
       return undefined;
     }
-    const state = el('p', '', settings.configured ? 'Gemini 4 Hydrogen · API key configured' : 'Gemini 4 Hydrogen · API key required');
+    const state = el('p', '', settings.configured ? settings.model + ' · API key configured' : settings.model + ' · API key required');
     const key = input('', settings.configured ? 'Enter a new key to replace the saved key' : 'Enter a Gemini API key');
     key.type = 'password'; key.autocomplete = 'off'; key.spellcheck = false;
     const save = button('Save API key', async () => {
       save.disabled = true;
       try {
         await api('/settings/ai-review', 'PUT', {api_key: key.value.trim()});
-        key.value = ''; key.placeholder = 'Enter a new key to replace the saved key'; state.textContent = 'Gemini 4 Hydrogen · API key configured'; notify('Gemini API key saved.');
+        key.value = ''; key.placeholder = 'Enter a new key to replace the saved key'; state.textContent = settings.model + ' · API key configured'; notify('Gemini API key saved.');
       } finally {save.disabled = !key.value.trim();}
     }, 'primary');
     save.disabled = true; key.oninput = () => {save.disabled = !key.value.trim();};
@@ -1757,6 +1760,7 @@ class Workbench {
     const saveAppearance = () => {void this.appearance.save().catch(report);};
     if (section === 'appearance') {await this.appearance.viewPanel(panel, this.sample(), this.project && this.edition ? () => this.publicationTypography() : undefined); return saveAppearance;}
     if (section === 'workspace') {workspacePanel(panel, this.appearance); return saveAppearance;}
+    if (section === 'models') {await modelsPanel(panel); return;}
     if (section === 'ai-review') return this.aiReviewPanel(panel);
     if (section === 'dictionaries') {await new DictionaryPane().mount(panel); return undefined;}
     if (section === 'backups') {await this.flush(); await new BackupPane().mount(panel, () => this.flush(true)); return undefined;}

@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
-from . import __version__, appearance
+from . import __version__, appearance, model_catalog
 from .annotations import Annotations
 from .appearance_settings import AppearanceSettings
 from .backups import MAX_ARCHIVE, Backups, fsync_directory
@@ -613,14 +613,32 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     def appearance_apply_preset(preset_id: str, body: AppearancePresetApply):
         return services.appearance.apply_preset(preset_id, body)
 
+    @app.get("/api/settings/models")
+    def models():
+        with r.connection() as db:
+            catalog, version = model_catalog.load(r, db)
+        return catalog.view(version)
+
+    @app.put("/api/settings/models")
+    def save_models(body: model_catalog.SaveModels):
+        return model_catalog.save(r, body)
+
+    @app.post("/api/settings/models/refresh")
+    def refresh_models(body: model_catalog.RefreshModels):
+        return model_catalog.refresh(w, body.expected_version)
+
     @app.get("/api/settings/ai-review")
     def ai_review_settings():
         from .antigravity_review import uses_antigravity
 
+        with r.connection() as db:
+            reviewer = model_catalog.resolve(r, db, "review")
+        if reviewer.transport == "cli":
+            return {"model": reviewer.model, "configured": True, "transport": "cli"}
         if uses_antigravity(r):
             with r.connection() as db:
                 usage, _ = r.setting(db, "global", "antigravity_usage", {})
-            return {"model": "gemini-4-hydrogen", "configured": True, "transport": "antigravity",
+            return {"model": reviewer.model, "configured": True, "transport": "antigravity",
                     **({"usage": usage} if usage else {})}
         return GeminiReview(w).settings()
 
@@ -637,7 +655,7 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
         with r.connection() as db:
             data, version = r.setting(db, scope, key, {})
             if scope == "global" and key == "execution":
-                data = ExecutionProfile.from_retained(data).model_dump()
+                data = model_catalog.resolve(r, db, "translation").model_dump()
             return {"data": data, "version": version}
 
     @app.put("/api/settings/{scope}/{key}")
@@ -651,7 +669,16 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
         if key == "execution":
             if scope != "global":
                 fail("SCHEMA_INVALID", "Execution settings use the global scope.")
-            data = ExecutionProfile.model_validate(data).model_dump()
+            try:
+                supplied = ExecutionProfile.model_validate(data)
+            except ValueError:
+                fail("SCHEMA_INVALID", "Invalid execution settings.", 422)
+            with r.connection() as db:
+                active = model_catalog.resolve(r, db, "translation")
+            if any(field in data and getattr(supplied, field) != getattr(active, field)
+                   for field in ("model", "reasoning")):
+                fail("SCHEMA_INVALID", "Choose models and reasoning in Settings → Models.", 422)
+            data = supplied.model_dump(exclude={"model", "reasoning"})
             if getattr(r, "hosted_root", None) and data["executable"] != "codex":
                 fail("EXECUTION_FORBIDDEN", "Hosted execution uses the installed Codex CLI.", 403)
         elif key == "dictionary_preferences":
@@ -684,6 +711,8 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
         with r.transaction() as db:
             before = services.policies.review_context(db, "project", scope) if key == "shared_policies" else {}
             version = r.save_setting(db, scope, key, data, body.expected_version)
+            if key == "execution":
+                data = model_catalog.resolve(r, db, "translation").model_dump()
             if key == "shared_policies":
                 services.pipeline.policy_changed(db, before)
             return {"data": data, "version": version}
@@ -726,8 +755,8 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     @app.get("/api/execution/preflight")
     def preflight():
         with r.connection() as db:
-            data, _ = r.setting(db, "global", "execution", {})
-        return services.pipeline.cli.preflight(ExecutionProfile.from_retained(data))
+            profile = model_catalog.resolve(r, db, "translation")
+        return services.pipeline.cli.preflight(profile)
 
     @app.get("/api/source-editions/{source_id}/phonetics")
     def phonetic_rows(source_id: str, after: int = 0, limit: int = 50):

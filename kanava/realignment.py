@@ -4,7 +4,8 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime, timedelta
 
-from .contracts import AlignmentResponse, DraftSave, ExecutionProfile, ModelRequest, PipelineRun
+from . import model_catalog
+from .contracts import AlignmentResponse, DraftSave, ModelRequest, PipelineRun
 from .errors import fail
 from .integrity import digest, json_bytes, target_tokens, validate_alignment
 from .storage import AUDIT_ACTOR, identity, now
@@ -105,8 +106,7 @@ class Realignment:
         row = db.execute('SELECT record_id FROM drafts WHERE edition_id=? AND segment_id=?', (edition.translation_edition_id, segment_id)).fetchone()
         target_ref = self.r.reference(db, row[0] if row else head['pair_revision_id'])
         request_id, job_id, run_id = identity('alignment_'), identity('job_'), identity('run_')
-        settings, _ = self.r.setting(db, 'global', 'execution', {})
-        profile_ref = self.r.artifact(db, ExecutionProfile.from_retained(settings))
+        profile_ref = self.r.artifact(db, model_catalog.resolve(self.r, db, 'alignment'))
         item = {'schema_version': 1, 'request_id': request_id, 'job_id': job_id, 'project_id': edition.project_id,
             'translation_edition_id': edition.translation_edition_id, 'text_version_id': edition.text_version_id,
             'segment_id': segment_id, 'base': base, 'target_ref': target_ref,
@@ -172,7 +172,7 @@ class Realignment:
             retained = self.r.load(db, execution.attempt_id, kind='execution')
             if (retained['request_id'] != request_id or retained['operation'] != 'alignment' or retained['status'] != 'completed'
                     or not retained['context_verified'] or retained['response_ref'] != digest(json_bytes(response))
-                    or not self.w.execution_profile_matches(db, request.execution_profile_ref, retained['execution_profile_ref']) or retained['response_schema_ref'] != request.response_schema_ref):
+                    or not self.w.execution_profile_matches(db, request.execution_profile_ref, retained['execution_profile_ref'], request.request_id) or retained['response_schema_ref'] != request.response_schema_ref):
                 fail('RESPONSE_ENVELOPE_INVALID', 'The mapping differs from its completed retained CLI response.')
             context = self.r.document(db, request.context_ref)
             item, version = self.r.entity(db, request_id, kind='alignment_request')

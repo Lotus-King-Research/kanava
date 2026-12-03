@@ -40,8 +40,15 @@ class Workspace:
             self.kvp_ref, upstream_lkt, self.phonetic_ref = retain_profiles(repository, db)
             self.phonetic_profiles = {self.kvp_ref, upstream_lkt, self.phonetic_ref}
 
-    def execution_profile_matches(self, db, requested_ref: str, actual_ref: str) -> bool:
+    def execution_profile_matches(self, db, requested_ref: str, actual_ref: str, request_id: str | None = None) -> bool:
         if requested_ref == actual_ref:
+            return True
+        # A queued request can launch after its role changes. Only trust a recorded
+        # dispatch for this request and this exact pair of profiles, even after a restart.
+        if request_id and db.execute("""SELECT 1 FROM events e JOIN artifacts a ON a.hash=e.artifact_ref
+            WHERE e.entity_id=? AND e.kind='execution.routed'
+              AND json_extract(a.content,'$.requested_ref')=? AND json_extract(a.content,'$.profile_ref')=?""",
+            (request_id, requested_ref, actual_ref)).fetchone():
             return True
         requested = self.repo.document(db, requested_ref)
         # Only the legacy model and reasoning may upgrade; all other settings stay pinned.

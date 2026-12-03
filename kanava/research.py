@@ -1,9 +1,9 @@
 """Selection-bound research; retained references and exact, optional edit proposals."""
 from __future__ import annotations
 
+from . import model_catalog
 from .contracts import (
     AnnotationInput,
-    ExecutionProfile,
     ModelRequest,
     Proposal,
     ResearchInput,
@@ -131,8 +131,7 @@ class Research:
                               'dictionary_state': dictionary_lookup['state'], 'dictionary_unavailable': dictionary_lookup['unavailable'],
                               'dictionary_query': dictionary_lookup['normalized_query'], 'dictionary_matches': dictionary_lookup['matched'],
                               'dictionary_supplied': len(seen_dictionary_rows), 'dictionary_limit': 12}}
-            settings, _ = self.r.setting(db, 'global', 'execution', {})
-            profile_ref = self.r.artifact(db, ExecutionProfile.from_retained(settings))
+            profile_ref = self.r.artifact(db, model_catalog.resolve(self.r, db, 'research'))
             model_request = ModelRequest(request_id=identity('research_'), operation='research', project_id=project_id,
                 text_version_id=edition.text_version_id, segment_id=request.segment_id, context_ref=self.r.artifact(db, context),
                 instructions_ref=self.r.artifact(db, {'schema_version': 1, 'instructions': INSTRUCTIONS}), execution_profile_ref=profile_ref,
@@ -175,7 +174,7 @@ class Research:
                 guard(db)
             request = self.r.load(db, request_id, ModelRequest, 'model_request')
             retained = self.r.load(db, execution.attempt_id, kind='execution')
-            if retained['request_id'] != request_id or retained['status'] != 'completed' or not retained['context_verified'] or retained['response_ref'] != digest(json_bytes(response)) or not self.w.execution_profile_matches(db, request.execution_profile_ref, retained['execution_profile_ref']) or retained['response_schema_ref'] != request.response_schema_ref:
+            if retained['request_id'] != request_id or retained['status'] != 'completed' or not retained['context_verified'] or retained['response_ref'] != digest(json_bytes(response)) or not self.w.execution_profile_matches(db, request.execution_profile_ref, retained['execution_profile_ref'], request.request_id) or retained['response_schema_ref'] != request.response_schema_ref:
                 fail('RESPONSE_ENVELOPE_INVALID', 'Research must match its completed retained execution and exact response.')
             context = self.r.document(db, request.context_ref)
             from .dictionary_access import execution_policy

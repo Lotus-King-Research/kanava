@@ -1,0 +1,38 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "provider": {
+      "enum": [
+        "codex",
+        "gemini"
+      ],
+      "title": "Provider",
+      "type": "string"
+    },
+    "model": {
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$",
+      "title": "Model",
+      "type": "string"
+    },
+    "reasoning": {
+      "enum": [
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "ultra"
+      ],
+      "title": "Reasoning",
+      "type": "string"
+    }
+  },
+  "required": [
+    "provider",
+    "model",
+    "reasoning"
+  ],
+  "title": "Choice",
+  "type": "object"
+}

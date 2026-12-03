@@ -252,7 +252,8 @@ def test_quota_reclassification_preserves_observed_cutoff_after_usage_refresh(tm
     state['remaining_fraction'] = .5
     file_cli.write_text(json.dumps(state))
     executable, env = connection(services.workspace.repo)
-    assert not usage_status(services.workspace, executable, env)['exhausted']
+    selector = f'{profile.model}-{profile.reasoning}'
+    assert not usage_status(services.workspace, executable, env, selector)['exhausted']
     second = reviewer.execute('quota-cutoff', {**prompt,'previous_attempt_diagnostics':{'error':first.error}},
         BatchResponse[ReviewItem], profile)
     assert second.execution.status == 'completed'

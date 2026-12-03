@@ -1,0 +1,100 @@
+{
+  "$defs": {
+    "Choice": {
+      "additionalProperties": false,
+      "properties": {
+        "provider": {
+          "enum": [
+            "codex",
+            "gemini"
+          ],
+          "title": "Provider",
+          "type": "string"
+        },
+        "model": {
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$",
+          "title": "Model",
+          "type": "string"
+        },
+        "reasoning": {
+          "enum": [
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max",
+            "ultra"
+          ],
+          "title": "Reasoning",
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "model",
+        "reasoning"
+      ],
+      "title": "Choice",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "slots": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "propertyNames": {
+        "enum": [
+          "primary",
+          "secondary",
+          "tertiary"
+        ]
+      },
+      "title": "Slots",
+      "type": "object"
+    },
+    "roles": {
+      "additionalProperties": {
+        "enum": [
+          "primary",
+          "secondary",
+          "tertiary"
+        ],
+        "type": "string"
+      },
+      "title": "Roles",
+      "type": "object"
+    },
+    "custom": {
+      "items": {
+        "$ref": "#/$defs/Choice"
+      },
+      "maxItems": 500,
+      "title": "Custom",
+      "type": "array"
+    },
+    "available": {
+      "items": {
+        "$ref": "#/$defs/Choice"
+      },
+      "title": "Available",
+      "type": "array"
+    },
+    "refreshed": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Refreshed",
+      "type": "object"
+    }
+  },
+  "required": [
+    "slots",
+    "roles",
+    "available"
+  ],
+  "title": "Catalog",
+  "type": "object"
+}

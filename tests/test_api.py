@@ -26,7 +26,7 @@ def test_local_boundary_and_typed_import_round_trip(tmp_path):
 
 
 @pytest.mark.parametrize('legacy_model', ['gpt-6-astra', 'gpt-6.1-sol'])
-def test_execution_settings_upgrade_and_enforce_sol_max(tmp_path, legacy_model):
+def test_execution_settings_upgrade_and_leave_model_selection_to_catalog(tmp_path, legacy_model):
     from kanava.contracts import ExecutionProfile
 
     app = create_app(tmp_path, enable_workers=False)
@@ -49,6 +49,7 @@ def test_execution_settings_upgrade_and_enforce_sol_max(tmp_path, legacy_model):
                               json={'expected_version': 1, 'data': settings['data']}, headers=headers)
         assert response.status_code == 200, response.text
     with repo.connection() as db:
-        assert repo.setting(db, 'global', 'execution')[0] == {**legacy, 'model': 'gpt-6.2-sol', 'reasoning': 'max'}
+        assert repo.setting(db, 'global', 'execution')[0] == {
+            k: v for k, v in legacy.items() if k not in {'model', 'reasoning'}}
         assert any(repo.document(db, row[0])['data'] == legacy for row in db.execute(
             "SELECT artifact_ref FROM records WHERE kind='settings'"))
