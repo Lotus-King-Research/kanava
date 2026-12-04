@@ -1,0 +1,118 @@
+"""storage-rebuild moves a library between storage schemas without changing any content."""
+
+import json
+
+import pytest
+from conftest import response_for, retain_execution
+
+from kanava import storage
+from kanava.backups import audit_database
+from kanava.errors import KanavaError
+from kanava.integrity import json_bytes
+from kanava.server_cli import main as server_cli
+from kanava.storage import Repository
+from kanava.storage_rebuild import PAGE_KEYS, STAGE, rebuild
+
+OTHER = 2 if storage.SCHEMA_VERSION == 1 else 1
+
+
+@pytest.fixture
+def library(work, segmented):
+    """A library with an accepted translation: requests, executions, history and settings."""
+    w, _, _, translations = work
+    request = translations.prepare([e["translation_edition_id"] for e in segmented["editions"]], 1, "request_rebuild")
+    response = response_for(request)
+    translations.commit(request.request_id, retain_execution(w, request, response), response)
+    with w.repo.transaction() as db:
+        db.execute("INSERT OR IGNORE INTO metadata VALUES('library_id','library_rebuild')")
+    return w.repo.directory, request
+
+
+def contents(directory):
+    repository = Repository(directory)
+    with repository.connection() as db:
+        refs = [row[0] for row in db.execute("SELECT hash FROM artifacts ORDER BY rowid")]
+        tables = {t: db.execute(f'SELECT rowid,* FROM "{t}" ORDER BY rowid').fetchall()
+                  for t in ("records", "events", "entities", "revisions", "heads", "settings", "jobs", "operations")}
+        return {ref: repository.content(db, ref) for ref in refs}, {t: [tuple(r) for r in rows] for t, rows in tables.items()}
+
+
+def stored(directory, ref):
+    with Repository(directory).connection() as db:
+        return bytes(db.execute("SELECT content FROM artifacts WHERE hash=?", (ref,)).fetchone()[0])
+
+
+def test_rebuild_round_trip_keeps_every_artifact_and_row(library):
+    directory, request = library
+    before = contents(directory)
+    live = rebuild(directory, schema=OTHER)
+    assert (directory / STAGE).exists() and "swapped" not in live
+    assert Repository(directory).schema == storage.SCHEMA_VERSION
+    swapped = rebuild(directory, schema=OTHER, swap=True)
+    assert swapped["swapped"] and not (directory / STAGE).exists()
+    assert Repository(directory).schema == OTHER
+    assert contents(directory) == before
+    assert (stored(directory, request.context_snapshot_ref) == b"") is (OTHER == 2)
+    audit_database(directory / "kanava.sqlite3")
+    back = rebuild(directory, schema=storage.SCHEMA_VERSION, swap=True)
+    assert back["swapped"] and Repository(directory).schema == storage.SCHEMA_VERSION
+    assert contents(directory) == before
+    assert len(list(directory.glob("kanava.sqlite3.schema*-*"))) == 2
+
+
+def test_swap_refuses_a_library_in_use(library):
+    directory, _ = library
+    with Repository(directory).connection() as db:
+        db.execute("BEGIN")
+        db.execute("SELECT count(*) FROM artifacts").fetchone()
+        with pytest.raises(KanavaError) as error:
+            rebuild(directory, schema=OTHER, swap=True)
+        db.execute("COMMIT")
+    assert error.value.code == "LIBRARY_IN_USE"
+    assert Repository(directory).schema == storage.SCHEMA_VERSION
+
+
+def test_a_later_run_copies_only_what_was_added(library):
+    directory, _ = library
+    first = rebuild(directory, schema=OTHER)
+    repository = Repository(directory)
+    with repository.connection() as db:
+        assert first["copied_artifacts"] == db.execute("SELECT count(*) FROM artifacts").fetchone()[0]
+    with repository.transaction() as db:
+        repository.record(db, "record_added", "test", {"schema_version": 1, "note": "added later"})
+    second = rebuild(directory, schema=OTHER)
+    assert second["copied_artifacts"] == 1
+    assert rebuild(directory, schema=OTHER, swap=True)["swapped"]
+
+
+def test_another_rebuild_in_progress_is_not_overwritten(library):
+    directory, _ = library
+    (directory / STAGE).mkdir()
+    (directory / STAGE / "source.json").write_text(json.dumps({"library_id": "other", "source_schema": 1, "schema": 2}))
+    with pytest.raises(KanavaError) as error:
+        rebuild(directory, schema=OTHER)
+    assert error.value.code == "REBUILD_CONFLICT"
+
+
+def test_rebuild_shares_what_the_live_writer_shares(tmp_path):
+    source = Repository(tmp_path / "library", schema=1)
+    big = {"whole_source": {"text": "བོད་" * 300}}
+    with source.transaction() as db:
+        db.execute("INSERT INTO metadata VALUES('library_id','library_classes')")
+        context = source.artifact(db, {**big, "target_segment": 1})
+        batch = source.artifact(db, {"shared": big, "items": [{"request_id": "r1"}]})
+        unreferenced = source.artifact(db, {**big, "target_segment": 2})
+        page = source.artifact(db, {key: big if key == "items" else None for key in PAGE_KEYS})
+        receipt = source.artifact(db, {"result": big})
+        source.record(db, "request_1", "model_request", {"context_ref": context})
+        source.record(db, "request_2", "model_request", {"context_ref": batch})
+        small = source.artifact(db, {"n": 1})
+        authority = source.record(db, "request_3", "model_request", {"context_ref": small, **big})
+        for key, ref in (("page", page), ("other", receipt)):
+            db.execute("INSERT INTO operations VALUES(?,?,?,?)", (key, "0" * 64, ref, "2026-12-04T00:00:00Z"))
+    assert server_cli(["storage-rebuild", str(source.directory), "--swap"]) == 0
+    assert Repository(source.directory).schema == 2
+    shared = {ref for ref in (context, batch, unreferenced, page, receipt, authority) if stored(source.directory, ref) == b""}
+    assert shared == {context, page}
+    with Repository(source.directory).connection() as db:
+        assert Repository(source.directory).content(db, context) == json_bytes({**big, "target_segment": 1})

@@ -54,3 +54,13 @@ The backup writer keeps its local commits and advances the private remote by fas
 Large library indexes are split into pieces of at most 4 MiB. Restore reassembles them in byte order and verifies the original SHA-256 before reading the index. Older single-file indexes remain supported. Use the current restore command for split indexes.
 
 For unpublished checkpoints that already contain oversized indexes, the writer creates corresponding transport commits. Each carries the original commit ID in `Kanava-Source`. The local checkout keeps its original history and records the mapping under `refs/kanava/transport/`. Preserve those refs when moving the writer. A fresh recovery from the remote only needs the checked-out files. The backup status reports the published commit ID.
+
+## Shared artifact storage
+
+Schema 2 stores each repeated piece of a library's model inputs, prompts, review contexts and review pages once, as content-addressed nodes. Artifact hashes, records, receipts and history are unchanged, and every read is checked against the artifact's SHA-256. A library moves to schema 2, or back to schema 1, by rebuilding its database file in place:
+
+1. While Kanava runs, in the Kanava container: `python -m kanava.server_cli storage-rebuild /var/lib/kanava/accounts/ACCOUNT_ID/library`. This copies the library into `storage-rebuild/` beside its database without blocking work. Run it again to catch up.
+2. Stop Kanava, then run the same command with `--swap`. It takes the database exclusively (and refuses while anything still has it open), copies what was added since, runs the full native audit, checks that every table equals the original, and moves the rebuilt database into place. The original stays beside it as `kanava.sqlite3.schema1-TIME`.
+3. Start Kanava. Agent grants, sessions and settings are unaffected because the library directory stays the same.
+
+To go back, repeat both steps with `--schema 1`. While nothing has been written since the swap, moving the kept original back into place also works. Git checkpoints of a schema-2 library use `kanava-files-2`: shared rows have no content file and each node is a `nodes/` file. Restore accepts both formats. The first automatic restore point after a swap is a full copy of the new, smaller database.
