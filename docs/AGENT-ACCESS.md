@@ -42,7 +42,7 @@ Use the existing native workflow commands and their exact revision and operation
 
 **Organization glossary** means the governing terminology supplied in the effective policy. **Reference dictionaries** are the separately installed author dictionaries. Human lookup preferences remain independent of agent permissions.
 
-In Dictionaries, set the Organization Reference dictionary allowlist. New translation setup selects a subset for the project; Projects and editions can change that selection later. Both lists default to empty. Agent access is their intersection, so an organization revocation takes effect without rewriting project selections. These selections are user-controlled; agent credentials cannot change them.
+In Dictionaries, set the Organization Reference dictionary allowlist. New project setup selects a subset for the project; Settings › Project › Processing can change that selection later. Both lists default to empty. Agent access is their intersection, so an organization revocation takes effect without rewriting project selections. These selections are user-controlled; agent credentials cannot change them.
 
 The same operations are available through the native API: `PUT /api/settings/global/reference_dictionaries` and `PUT /api/settings/PROJECT_ID/reference_dictionaries`, with `{"expected_version": 0, "data": {"sources": ["lotus_king"]}}`. Project creation accepts `reference_dictionaries: ["lotus_king"]`. Version conflicts use the existing settings guard. `GET /api/dictionaries/access?project_id=PROJECT_ID` reports configured and effective selections.
 

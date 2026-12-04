@@ -1,4 +1,4 @@
-import {chooseProject, menuCommand} from './navigation_helpers';
+import {chooseProject, menuCommand, newProject, openProjectSettings} from './navigation_helpers';
 import {test, expect, type Page} from '@playwright/test';
 const headers = {'X-Kanava-Client': 'review-refresh-fixture'};
 async function open(page: Page) {
@@ -97,8 +97,7 @@ test('the foot follows the passage after a manual save, and its correction contr
 
 test('A new project can opt into a bounded automatically repeated correction', async ({page}) => {
   await page.goto('/');
-  await page.getByRole('button', {name: 'New translation', exact: true}).click();
-  const form = page.getByRole('dialog', {name: 'New translation', exact: true});
+  const form = await newProject(page);
   const names = ['Auto-translate', 'Auto-review', 'Auto-fix', 'Final edit'];
   await expect(form.getByRole('switch')).toHaveText(names);
   const automatic = form.getByRole('checkbox', {name: 'Fully automatic', exact: true});
@@ -122,20 +121,20 @@ test('A new project can opt into a bounded automatically repeated correction', a
   await limit.selectOption('5');
   await form.getByRole('textbox', {name: 'Tibetan source', exact: true}).fill('བོད་ཡིག།');
   const created = page.waitForResponse(response => response.url().endsWith('/api/projects') && response.request().method() === 'POST');
-  await form.getByRole('button', {name: 'Create translation', exact: true}).click();
+  await form.getByRole('button', {name: 'Create project', exact: true}).click();
   const {project} = await (await created).json();
   expect(project.auto_fix).toEqual({enabled: true, rounds: 5});
   expect(project.final_edit_cycle).toBeUndefined();
-  // The bar's popover shows the pipeline and links to Project settings, which changes it.
+  // The bar's popover shows the pipeline and links to the project's Processing settings, which change it.
   const chip = page.getByRole('button', {name: 'Processing off', exact: true});
   await chip.click();
   const menu = page.getByRole('dialog', {name: 'Processing', exact: true});
   await expect(menu.getByRole('switch')).toHaveCount(0);
   await expect(menu.locator('.processing-pipeline')).toHaveText('PipelineAuto-translate · Auto-review · Auto-fix');
-  await menu.getByRole('button', {name: 'Project settings', exact: true}).click();
-  const settings = page.getByRole('region', {name: 'Project settings', exact: true});
+  await menu.getByRole('button', {name: 'Processing settings', exact: true}).click();
+  const settings = page.getByRole('region', {name: 'Settings', exact: true});
   const processing = settings.getByRole('region', {name: 'Processing', exact: true});
-  await expect(processing.getByRole('heading', {name: 'Processing', exact: true})).toBeFocused();
+  await expect(processing.getByRole('heading', {name: 'Processing', exact: true})).toBeVisible();
   await expect(processing.getByRole('switch')).toHaveText(names);
   // Auto-fix is one control, with its rounds beside it.
   await expect(settings.getByText(/Auto-fix AI review findings|Maximum correction repeats/)).toHaveCount(0);
@@ -163,7 +162,7 @@ test('A new project can opt into a bounded automatically repeated correction', a
   const stored = await (await page.request.get(`/api/projects/${project.project_id}`)).json();
   expect(stored.project.auto_fix).toEqual({enabled: true, rounds: 5});
   // The rounds save as they change, and keep Auto-fix on.
-  await menuCommand(page, 'Project settings');
+  await openProjectSettings(page, 'Processing');
   const saved = page.waitForResponse(r => r.url().endsWith(`/projects/${project.project_id}/management`) && r.request().method() === 'PATCH');
   await processing.getByLabel('Auto-fix rounds', {exact: true}).selectOption('2');
   expect((await (await saved).json()).auto_fix).toEqual({enabled: true, rounds: 2});

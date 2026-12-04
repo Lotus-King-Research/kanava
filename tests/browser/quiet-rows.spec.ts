@@ -151,7 +151,7 @@ test('word boundaries are edited on the Tibetan line itself, and saved when you 
   await expect(pair.locator('.passage-state')).toHaveAttribute('data-shape', 'alignment');
   // Saving opens the word links to look at; close them to reach the row again.
   const inspector = page.locator('#passage-inspector'); await expect(inspector).toBeVisible();
-  await inspector.getByRole('button', {name: 'Close', exact: true}).click(); await expect(inspector).toBeHidden();
+  await inspector.getByRole('button', {name: 'Close inspector', exact: true}).click(); await expect(inspector).toBeHidden();
   // Reopened, it starts from the saved grouping with nothing to recover, and Done without a change just closes.
   await pair.locator('.target-text').click(); await pair.getByRole('button', {name: 'Word boundaries', exact: true}).click();
   await expect(pair.locator('.boundary-status')).toHaveText(''); await expect.poll(words).toBe(count + 1);

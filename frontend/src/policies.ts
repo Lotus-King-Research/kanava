@@ -60,7 +60,7 @@ export class PolicyPane {
   private relevant() {return this.policies.filter(p => p.scope === 'global' || p.scope_id === this.projectId || p.scope_id === this.edition.translation_edition_id);}
   private render() {
     this.root.replaceChildren();
-    const shared = el('details', 'control-group');shared.append(el('summary', '', 'Shared glossary collections for this project'));
+    const shared = el('details', 'control-group');shared.append(el('summary', '', 'Shared collections for this project'));
     const mode = select([{value: 'all', label: 'All shared glossary collections'}, {value: 'selected', label: 'Selected glossary collections only'}], this.context.selection === null ? 'all' : 'selected');
     const choices = el('div'); const selected = new Set(this.context.selection ?? this.policies.filter(p => p.scope === 'global').map(p => p.policy_id));
     for (const policy of this.policies.filter(p => p.scope === 'global')) {

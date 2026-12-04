@@ -6,13 +6,13 @@ const row=(page:Page,id:number)=>page.locator(`.pair-row[data-segment="${id}"]`)
 // A passage's notes are threads in its Review tab, the passage conversation.
 const pane=(page:Page)=>page.locator('#passage-inspector .conversation');
 const title=(page:Page)=>page.locator('#passage-inspector .inspector-header .pane-title');
-async function pair(page:Page,id=1){await row(page,id).hover();await row(page,id).getByRole('button',{name:'Annotations',exact:true}).click();await expect(title(page)).toHaveText(`Passage ${String(id).padStart(2,'0')}`);await expect(pane(page)).toBeVisible();}
-const start=(page:Page)=>pane(page).getByRole('textbox',{name:'Start a new thread',exact:true});
+async function pair(page:Page,id=1){await row(page,id).hover();await row(page,id).getByRole('button',{name:'Review',exact:true}).click();await expect(title(page)).toHaveText(`Passage ${String(id).padStart(2,'0')}`);await expect(pane(page)).toBeVisible();}
+const start=(page:Page)=>pane(page).getByRole('textbox',{name:'New note',exact:true});
 const thread=(page:Page,text:string)=>pane(page).locator('.conv-thread').filter({hasText:text});
 async function post(page:Page,body:string){await start(page).fill(body);await pane(page).locator('.conv-start').getByRole('button',{name:'Add note',exact:true}).click();await expect(thread(page,body)).toBeVisible();}
-async function reply(card:ReturnType<typeof thread>,body:string){await card.getByRole('textbox',{name:'Reply in this thread',exact:true}).fill(body);await card.getByRole('button',{name:'Reply',exact:true}).click();await expect(card).toContainText(body);}
+async function reply(card:ReturnType<typeof thread>,body:string){await card.getByRole('textbox',{name:'Reply to this note',exact:true}).fill(body);await card.getByRole('button',{name:'Reply',exact:true}).click();await expect(card).toContainText(body);}
 const projectNotes=(page:Page)=>page.getByRole('region', {name: 'Notes', exact: true}).locator('.thread-pane');
-async function postNote(scope:ReturnType<typeof projectNotes>,body:string){const reviewer=scope.locator(':scope > .thread-composer').getByRole('button',{name:'Assign to Reviewer',exact:true});if(await reviewer.getAttribute('aria-pressed')!=='true')await reviewer.click();await scope.getByRole('textbox',{name:'Write an annotation',exact:true}).fill(body);await scope.getByRole('button',{name:'Post note',exact:true}).click();await expect(scope.locator('.thread-card').filter({hasText:body})).toBeVisible();}
+async function postNote(scope:ReturnType<typeof projectNotes>,body:string){const reviewer=scope.locator(':scope > .thread-composer').getByRole('button',{name:'Assign to Reviewer',exact:true});if(await reviewer.getAttribute('aria-pressed')!=='true')await reviewer.click();await scope.getByRole('textbox',{name:'Write a note',exact:true}).fill(body);await scope.getByRole('button',{name:'Post note',exact:true}).click();await expect(scope.locator('.thread-card').filter({hasText:body})).toBeVisible();}
 
 test('pair annotations and project Notes are two views of the same threads',async({page})=>{
   await open(page);await pair(page);await post(page,'Clarify the first passage.');
@@ -25,12 +25,12 @@ test('pair annotations and project Notes are two views of the same threads',asyn
   await postNote(notes,'Project-wide convention.');await notes.locator('.thread-card').filter({hasText:'Clarify the first passage.'}).getByRole('button',{name:'Passage 01',exact:true}).click();
   await expect(page.getByRole('region', {name: 'Notes', exact: true})).toHaveCount(0);await expect(page.getByRole('tab',{name:/^Review/})).toHaveAttribute('aria-selected','true');await expect(title(page)).toHaveText('Passage 01');await expect(thread(page,'Clarify the first passage.')).toBeVisible();
   await pair(page,2);await expect(pane(page).locator('.conv-thread[data-status]')).toHaveCount(0);await pair(page,1);await expect(pane(page).locator('.conv-thread[data-status]')).toHaveCount(1);
-  await expect(row(page,1).getByRole('button',{name:'Annotations',exact:true})).toHaveAttribute('data-open','true');
+  await expect(row(page,1).getByRole('button',{name:'Review',exact:true})).toHaveAttribute('data-open','true');
 });
 
 test('annotation toggle is reversible and unfinished text survives another row and reload',async({page})=>{
   await open(page);await pair(page);await start(page).fill('Unsent exact é བོད་ draft.');
-  await row(page,1).hover();await row(page,1).getByRole('button',{name:'Annotations',exact:true}).click();await expect(page.locator('.inspector')).toBeHidden();
+  await row(page,1).hover();await row(page,1).getByRole('button',{name:'Review',exact:true}).click();await expect(page.locator('.inspector')).toBeHidden();
   await pair(page,2);await expect(start(page)).toHaveValue('');await pair(page,1);await expect(start(page)).toHaveValue('Unsent exact é བོད་ draft.');
   await page.reload();await pair(page,1);await expect(start(page)).toHaveValue('Unsent exact é བོད་ draft.');
 });
@@ -39,8 +39,8 @@ test('open completed and closed remain distinct with a retained closure reason',
   await open(page);await pair(page);await post(page,'Resolve a wording question.');const card=thread(page,'Resolve a wording question.');
   await card.getByRole('button',{name:'Resolve',exact:true}).click();await expect(card).toHaveAttribute('data-status','completed');await expect(card.locator('.conv-state')).toHaveText('Resolved');
   await card.locator('.conv-thread-line').click();await card.getByRole('button',{name:'Reopen',exact:true}).click();await expect(card).toHaveAttribute('data-status','open');
-  await card.getByRole('button',{name:'More',exact:true}).click();await card.getByRole('button',{name:'Close without completing…',exact:true}).click();const modal=page.getByRole('dialog',{name:'Close without completion',exact:true});
-  await modal.getByRole('textbox',{name:'Reason for closing',exact:true}).fill('Duplicate of the preceding discussion.');await modal.getByRole('button',{name:'Close annotation',exact:true}).click();
+  await card.getByRole('button',{name:'More',exact:true}).click();await card.getByRole('button',{name:'Close without resolving…',exact:true}).click();const modal=page.getByRole('dialog',{name:'Close without resolving',exact:true});
+  await modal.getByRole('textbox',{name:'Reason for closing',exact:true}).fill('Duplicate of the preceding discussion.');await modal.getByRole('button',{name:'Close note',exact:true}).click();
   await expect(modal).toHaveCount(0);await expect(card).toHaveAttribute('data-status','closed');await expect(card.locator('.conv-state')).toHaveText('Closed');
   await card.locator('.conv-thread-line').click();await expect(card).toContainText('Closed: Duplicate of the preceding discussion.');
   await menuCommand(page, 'Notes');await expect(projectNotes(page).locator('.thread-card')).toHaveAttribute('data-state','closed');
@@ -60,7 +60,7 @@ test('translator assignments are automatically queued and results join the same 
 
 test('comment drafts survive background polling and no live assignment is made for reviewer notes',async({page})=>{
   await open(page);await pair(page);await post(page,'Keep this for a reviewer.');const card=thread(page,'Keep this for a reviewer.');
-  const comment=card.getByRole('textbox',{name:'Reply in this thread',exact:true});await comment.fill('Still composing…');await comment.focus();await page.waitForTimeout(4000);
+  const comment=card.getByRole('textbox',{name:'Reply to this note',exact:true});await comment.fill('Still composing…');await comment.focus();await page.waitForTimeout(4000);
   await expect(comment).toHaveValue('Still composing…');await expect(comment).toBeFocused();await expect(card.locator('.conv-writing')).toHaveCount(0);await expect(card).toHaveAttribute('data-assigned','reviewer');
 });
 
@@ -77,8 +77,8 @@ test('lost post acknowledgement replays once and does not discard newer typing',
 test('a delayed pair-note response cannot reopen a closed pane or change another edition',async({page})=>{
   await open(page);let release!:()=>void,arrived!:()=>void;const held=new Promise<void>(r=>release=r),sent=new Promise<void>(r=>arrived=r);let first=true;
   await page.route('**/api/projects/*/threads?*',async route=>{if(!first)return route.continue();first=false;const response=await route.fetch();arrived();await held;await route.fulfill({response});});
-  await row(page,1).hover();await row(page,1).getByRole('button',{name:'Annotations',exact:true}).click();await sent;await row(page,1).hover();await row(page,1).getByRole('button',{name:'Annotations',exact:true}).click();release();
-  await expect(page.locator('.inspector')).toBeHidden();await expect(row(page,1).getByRole('button',{name:'Annotations',exact:true})).toHaveAttribute('aria-expanded','false');
+  await row(page,1).hover();await row(page,1).getByRole('button',{name:'Review',exact:true}).click();await sent;await row(page,1).hover();await row(page,1).getByRole('button',{name:'Review',exact:true}).click();release();
+  await expect(page.locator('.inspector')).toBeHidden();await expect(row(page,1).getByRole('button',{name:'Review',exact:true})).toHaveAttribute('aria-expanded','false');
   await pair(page,2);await expect(title(page)).toHaveText('Passage 02');
 });
 
@@ -86,6 +86,6 @@ test('filtered notes search includes comments without turning them into duplicat
   await open(page);await pair(page);await post(page,'Original request.');await reply(thread(page,'Original request.'),'Distinctive reply phrase.');
   // Searching and filtering live in the project's notes.
   await pane(page).getByRole('button',{name:'All project notes',exact:true}).click();const notes=projectNotes(page);
-  await notes.getByRole('button',{name:'Filter notes',exact:true}).click();await notes.getByRole('searchbox',{name:'Search annotations',exact:true}).fill('distinctive');
+  await notes.getByRole('button',{name:'Filter notes',exact:true}).click();await notes.getByRole('searchbox',{name:'Search notes',exact:true}).fill('distinctive');
   await expect(notes.locator('.thread-card')).toHaveCount(1);await expect(notes.locator('.thread-card')).toContainText('Original request.');
 });

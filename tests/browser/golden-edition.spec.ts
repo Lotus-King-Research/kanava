@@ -64,7 +64,7 @@ test('Golden Edition pages at the canvas edges and keeps decisions and discussio
     await library.locator(`button[data-project="${preparation.project_id}"]`).click();
   };
   const returnToLibrary = async () => {
-    await appBar.getByRole('button', {name: 'Library', exact: true}).click();
+    await appBar.locator('.bar-title').click();
     await expect(place).toBeHidden();
     await expect(library.getByRole('searchbox', {name: 'Search projects'})).toBeFocused();
     await expect(page).toHaveURL('/');
@@ -72,7 +72,7 @@ test('Golden Edition pages at the canvas edges and keeps decisions and discussio
   await openFromLibrary();
   const expectGoldenWorkspace = async () => {
     await expect(place.locator('.golden-text')).toBeVisible();
-    await expect(appBar.locator('.bar-title-text')).toHaveText('Library');
+    await expect(appBar.locator('.bar-title-text')).toHaveText('Kanava');
     await expect(appBar.getByRole('combobox', {name: 'Translation edition'})).toHaveCount(0);
     await expect(appBar.getByRole('button', {name: 'Translate', exact: true})).toHaveCount(0);
     await expect(rail).toBeHidden();
@@ -169,18 +169,18 @@ test('Golden Edition pages at the canvas edges and keeps decisions and discussio
   await expect(discussion).toHaveAttribute('aria-selected', 'true');
   await expect(inspector.getByText('Note at the other variant.')).toBeVisible();
   await expect(inspector.getByText('Note at the insertion.')).toHaveCount(0);
-  const composer = inspector.getByLabel('Start a new thread');
+  const composer = inspector.getByLabel('New note', {exact: true});
   const comment = 'Compare this reading with the facsimile.';
   await composer.fill(comment);
   await page.keyboard.press('ArrowLeft');
   await expect(composer).toHaveJSProperty('selectionStart', comment.length - 1);
   const posted = page.waitForResponse(response => response.ok() && response.request().method() === 'POST' &&
     response.url().endsWith(`/api/projects/${preparation.project_id}/threads`));
-  await inspector.getByRole('button', {name: 'Post comment', exact: true}).click();
+  await inspector.getByRole('button', {name: 'Post note', exact: true}).click();
   const {annotation_id: threadId} = await (await posted).json();
   const thread = inspector.locator(`[data-thread="note:${threadId}"]`);
   await expect(thread.getByText('Compare this reading with the facsimile.')).toBeVisible();
-  await thread.getByLabel('Reply in this thread').fill('The facsimile agrees here.');
+  await thread.getByLabel('Reply to this note').fill('The facsimile agrees here.');
   await thread.getByRole('button', {name: 'Reply', exact: true}).click();
   await expect(thread.getByText('The facsimile agrees here.')).toBeVisible();
   await thread.getByRole('button', {name: 'Resolve', exact: true}).click();

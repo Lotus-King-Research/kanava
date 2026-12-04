@@ -1,5 +1,5 @@
 import {test, expect, type Page} from '@playwright/test';
-import {chooseProject, goToPassage, menuCommand, openSettings, showRail} from './navigation_helpers';
+import {chooseProject, goToPassage, menuCommand, openSettings, showRail, openProjectSettings} from './navigation_helpers';
 import {selectView} from './view_helpers';
 
 // Stage 5 (#9): one bar, visible status, the outline rail, the Library as a desk, the quiet Reader,
@@ -89,7 +89,7 @@ test('one save state in the bar, edits save themselves, and no Save buttons rema
   // The library out of reach is Offline; back in reach, Saved.
   await context.setOffline(true); await expect(save).toHaveText('Offline'); await context.setOffline(false); await expect(save).toHaveText('Saved');
   // Project details save as you type, and the bar follows.
-  await menuCommand(page, 'Project settings'); const manage = page.getByRole('region', {name: 'Project settings', exact: true});
+  const manage = await openProjectSettings(page);
   await expect(manage.getByRole('button', {name: /^Save/})).toHaveCount(0);
   const card = manage.locator(`[data-project="${p.project.project_id}"]`); await expect(card).toBeVisible();
   const renamed = 'Renamed while typing ' + p.project.project_id;
@@ -128,7 +128,7 @@ test('the bar redrawn while a save runs still returns to Saved: switch edition f
 test('a left outline rail shows headings, a state map and position, and the navigator popover is gone', async ({page}) => {
   await rhythm(page);
   await expect(page.getByRole('button', {name: 'Navigate passages', exact: true})).toHaveCount(0);
-  const rail = page.getByRole('complementary', {name: 'Outline', exact: true});
+  const rail = page.getByRole('complementary', {name: 'Contents', exact: true});
   await expect(page.locator('.workbench-body')).toHaveAttribute('data-rail', 'column');
   await expect(rail.getByRole('navigation', {name: 'Headings', exact: true}).getByRole('button')).toHaveText(['A Bank of Clouds in the Sky']);
   await expect(rail.locator('.rail-position')).toHaveText('1 / 22');
@@ -166,11 +166,11 @@ test('the Library opens with a Continue card, and every text shows both titles, 
   await expect(entry.locator('.library-edition').first()).toContainText('0 / 22 Ready'); await expect(entry.locator('.library-edited')).toContainText('Edited');
   await expect(entry.locator('.library-status')).toHaveText(/Processing off|Idle/);
   // Entries line up with the search row.
-  const row = (await library.locator('.library-find').boundingBox())!, box = (await entry.boundingBox())!;
+  const row = (await library.locator('.library-find').boundingBox())!, box = (await entry.locator('..').boundingBox())!;
   expect(Math.abs(row.x - box.x)).toBeLessThan(1); expect(Math.abs(row.x + row.width - box.x - box.width)).toBeLessThan(1);
-  // Creating is the one explicit action, and its button says what it creates.
-  await library.getByRole('button', {name: 'New translation', exact: true}).click();
-  await expect(page.getByRole('dialog', {name: 'New translation', exact: true}).getByRole('button', {name: 'Create translation', exact: true})).toBeVisible();
+  // Creating is the Library's one action, and its dialog's button says what it creates.
+  await library.getByRole('button', {name: 'New project', exact: true}).click();
+  await expect(page.getByRole('dialog', {name: 'New project', exact: true}).getByRole('button', {name: 'Create project', exact: true})).toBeVisible();
 });
 
 test('the Reader shows text only, with review state on demand, stanzas grouped, and a document-level draft mark', async ({page}) => {
@@ -193,7 +193,7 @@ test('the Reader shows text only, with review state on demand, stanzas grouped, 
   expect(gaps.inner).toBeGreaterThanOrEqual(12); expect(gaps.inner).toBeLessThanOrEqual(16);
   expect(gaps.line).toBeGreaterThan(gaps.inner); expect(gaps.line).toBeLessThan(gaps.apart); expect(Math.round(gaps.apart)).toBe(40);
   // Review state shown: every passage's line joins the flow; the bar says the text is a draft.
-  await (await showRail(page)).getByLabel('Show review state', {exact: true}).check();
+  await menuCommand(page, 'Show review state');
   const shown = unit(19).locator('.reading-unit-footer'); await expect(shown).toHaveCSS('position', 'static'); await expect(shown).toHaveCSS('opacity', '1');
   await expect(bar(page).locator('.bar-draft')).toHaveText(/Draft/i);
 });

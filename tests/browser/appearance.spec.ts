@@ -74,7 +74,7 @@ test('unsaved appearance recovers after network failure and reload', async ({pag
 });
 
 test('live typography retains the logical scroll anchor and restores the editing caret', async ({page}) => {
-  await open(page);await page.getByRole('button',{name:'Close settings',exact:true}).click();
+  await open(page);await page.getByRole('button',{name:'Close Settings',exact:true}).click();
   await goToPassage(page, 12);
   const editor=page.getByRole('textbox',{name:'Translation passage 12',exact:true});await editor.fill('A precise caret position.');
   await editor.evaluate(node=>{const range=document.createRange();range.setStart(node.firstChild!,9);range.collapse(true);const selection=getSelection()!;selection.removeAllRanges();selection.addRange(range);document.dispatchEvent(new Event('selectionchange'));});
@@ -96,7 +96,7 @@ test('live typography retains the logical scroll anchor and restores the editing
 });
 
 test('passage heading styles render from retained formatting and bind heading spacing', async ({page}) => {
-  await open(page);await page.getByRole('button',{name:'Close settings',exact:true}).click();
+  await open(page);await page.getByRole('button',{name:'Close Settings',exact:true}).click();
   const target=page.getByRole('textbox',{name:'Translation passage 1',exact:true});await target.fill('The expanse of reality.');
   const row=page.locator('[data-segment="1"]');await row.hover();await row.hover();await row.getByRole('button',{name:'Passage style',exact:true}).click();await page.getByRole('menu',{name:'Passage style',exact:true}).getByRole('menuitemradio',{name:'Heading 2',exact:true}).click();await expect(row).toHaveAttribute('data-format','h2');
   await expect(row.locator('.source-text')).toHaveAttribute('aria-level','2');
@@ -123,7 +123,7 @@ test('portable named preset import, apply and export use the same versioned valu
 });
 
 test('appearance preserves a backwards Tibetan selection when the panel closes', async ({page}) => {
-  await open(page);await page.getByRole('button',{name:'Close settings',exact:true}).click();
+  await open(page);await page.getByRole('button',{name:'Close Settings',exact:true}).click();
   const source=page.locator('.source-text').nth(1);await source.evaluate(node=>{getSelection()!.setBaseAndExtent(node.firstChild!,10,node.firstChild!,4);document.dispatchEvent(new Event('selectionchange'));});
   await openSettings(page, 'Appearance');await page.getByLabel('Edit appearance for',{exact:true}).selectOption('project');await change(page,'bo-size','29');
   await page.keyboard.press('Escape');const selection=await source.evaluate(node=>{const s=getSelection()!;return{anchor:s.anchorOffset,focus:s.focusOffset,inside:node.contains(s.anchorNode)&&node.contains(s.focusNode)};});

@@ -46,6 +46,8 @@ export const paths = {
   alignment: ['M2.75 4.75h3M14.25 4.75h3M2.75 15.25h3M14.25 15.25h3', 'M5.75 4.75c5 0 3.5 10.5 8.5 10.5M5.75 15.25c5 0 3.5-10.5 8.5-10.5'],
   ready: ['M10 2.75a7.25 7.25 0 1 0 0 14.5 7.25 7.25 0 0 0 0-14.5Z', 'M6.75 10.25 9 12.5l4.25-4.75'],
   style: ['M8.75 3.5h6M12.5 3.5v13M8.75 3.5v13', 'M8.75 3.5a3.25 3.25 0 0 0 0 6.5'],
+  // Settings: two sliders, each with its knob.
+  settings: ['M3.5 6h2.25M9.25 6h7.25M3.5 14h7.25M14.25 14h2.25', 'M7.5 4.25a1.75 1.75 0 1 0 0 3.5a1.75 1.75 0 1 0 0-3.5ZM12.5 12.25a1.75 1.75 0 1 0 0 3.5a1.75 1.75 0 1 0 0-3.5Z'],
 } as const;
 export type NavigationIcon = keyof typeof paths;
 /** An icon's SVG: the grid, the stroke, and a stroke width kept in screen pixels. */

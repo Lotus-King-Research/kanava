@@ -79,8 +79,9 @@ class NoteThreads:
                 'edition_name': self.w.edition(db, note['translation_edition_id']).name if note.get('translation_edition_id') else None}
 
     def list(self, project_id, edition_id, *, scope='all', segment_id=None, state='all', query='', before=0,
-             limit=20, source_start=None, source_end=None):
-        if scope not in {'all', 'project', 'pair'} or state not in {'all', 'open', 'completed', 'closed'} or before < 0 or not 1 <= limit <= 50:
+             limit=20, source_start=None, source_end=None, note_type='all'):
+        if (scope not in {'all', 'project', 'pair'} or state not in {'all', 'open', 'completed', 'closed'} or before < 0 or not 1 <= limit <= 50
+                or note_type not in {'all', 'editorial', 'research', 'pedurma'}):
             fail('SCHEMA_INVALID', 'Choose a valid note filter and page.')
         query = strict_text(query)
         if len(query) > 1000 or '\x00' in query:
@@ -105,6 +106,9 @@ class NoteThreads:
                 clauses.extend(["json_extract(e.data,'$.anchor_side')='source'", "json_extract(e.data,'$.start')=?",
                                 "json_extract(e.data,'$.end')=?"])
                 args.extend([source_start, source_end])
+            if note_type != 'all':
+                clauses.append("json_extract(e.data,'$.type')=?")
+                args.append(note_type)
             if state != 'all':
                 clauses.append("json_extract(e.data,'$.state') IN ('completed','resolved')" if state == 'completed' else "json_extract(e.data,'$.state')=?")
                 if state != 'completed':

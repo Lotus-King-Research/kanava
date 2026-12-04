@@ -1,5 +1,5 @@
 import {test, expect, type Page} from '@playwright/test';
-import {chooseProject} from './navigation_helpers';
+import {chooseProject, settingsSection} from './navigation_helpers';
 
 // Stage 4 (#8, and #3): the command layer. Every check here drives Kanava from the keyboard unless it
 // is about the pointer (tooltips, the selection bubble), and uses the synthetic rhythm fixture:
@@ -59,9 +59,9 @@ test('⌘K Search lists every command with its keys, and every control in the ba
   await page.keyboard.press('ControlOrMeta+Slash');
   const help = page.getByRole('region', {name: 'Settings', exact: true}).getByRole('region', {name: 'Keyboard shortcuts', exact: true});
   await expect(help).toContainText('Larger text');
-  // It says how searching fits together, in the names the bar and the places use.
-  const model = help.getByRole('region', {name: 'Searching', exact: true});
-  for (const words of ['Search: this text’s passages, projects, glossary terms, notes and every command', 'Search, with passages and projects before commands', 'Find in text', 'Search the whole project'])
+  // Search is one of its groups, in the names the bar, the menu and the places use.
+  const model = help.getByRole('region', {name: 'Search', exact: true});
+  for (const words of ['Search', 'Search for a passage or project', 'Find in text', 'Project search'])
     await expect(model).toContainText(words);
   await page.keyboard.press('Escape');
 });
@@ -162,7 +162,7 @@ test('⌘P still offers commands when the library lookup fails', async ({page}) 
 
 test('project search retains edits and clearing when closed before the debounce', async ({page}) => {
   await rhythm(page);
-  const search = page.getByRole('region', {name: 'Search', exact: true});
+  const search = page.getByRole('region', {name: 'Project search', exact: true});
   const query = search.getByRole('searchbox', {name: 'Search the whole project', exact: true});
   await page.keyboard.press('ControlOrMeta+Shift+f');
   await query.fill('recent words'); await page.keyboard.press('Escape');
@@ -221,7 +221,7 @@ test('⌘K Search finds passages, notes, glossary terms, projects and commands i
   await page.keyboard.type(marker);
   await expect(group('Notes')).toHaveCount(1); await expect(group('Notes')).toContainText(marker + ' note');
   await expect(group('Glossary terms')).toContainText(marker + ' term');
-  await expect(group('Whole project')).toHaveText(new RegExp(`Search the whole project for “${marker}”`));
+  await expect(group('Project search')).toHaveText(new RegExp(`Project search for “${marker}”`));
   // The text's passages by their words, and commands by what they do, come first.
   await search.getByRole('combobox').fill('Celestial palaces');
   await expect(group('Passages').first()).toContainText('Passage 13');
@@ -229,10 +229,10 @@ test('⌘K Search finds passages, notes, glossary terms, projects and commands i
   await expect(group('Projects').filter({hasText: 'Typography and editing fixture'})).toHaveCount(1);
   await search.getByRole('combobox').fill('larger text');
   await expect(search.getByRole('option').first()).toHaveAttribute('data-entry', 'text.larger');
-  // The whole project is one more row: it opens the Search place with the words.
+  // The whole project is one more row: it opens the Project search place with the words.
   await search.getByRole('combobox').fill('Virtue');
-  await group('Whole project').click();
-  const place = page.getByRole('region', {name: 'Search', exact: true});
+  await group('Project search').click();
+  const place = page.getByRole('region', {name: 'Project search', exact: true});
   await expect(place.getByRole('searchbox', {name: 'Search the whole project', exact: true})).toHaveValue('Virtue');
   await expect(place.getByRole('listitem')).toHaveCount(2);
   await expect(place.getByRole('button', {name: 'Search entire project'})).toHaveCount(0);
@@ -251,12 +251,15 @@ test('back and forward return across jumps: a passage number, a search result an
   await expect(row(page, 18)).toHaveClass(/active/); await expect(row(page, 18)).toBeFocused();
   // A result of searching the whole project.
   await page.keyboard.press('ControlOrMeta+Shift+f');
-  const search = page.getByRole('region', {name: 'Search', exact: true});
+  const search = page.getByRole('region', {name: 'Project search', exact: true});
   await expect(search.getByRole('searchbox', {name: 'Search the whole project'})).toBeFocused();
   await page.keyboard.type('Virtue'); await expect(search.getByRole('listitem').first()).toBeVisible();
   await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter');
   await expect(search).toBeHidden(); await expect(row(page, 21)).toHaveClass(/active/);
+  // Back returns to where the jump left: the results, over passage 18. Esc closes them.
   await page.keyboard.press('ControlOrMeta+BracketLeft'); await expect(row(page, 18)).toHaveClass(/active/);
+  await expect(search).toBeVisible(); await expect(search.getByRole('listitem').first()).toBeVisible();
+  await page.keyboard.press('Escape'); await expect(search).toBeHidden();
   // The next unresolved passage, from passage level.
   await text(page, 18).click(); await page.keyboard.press('Escape'); await expect(row(page, 18)).toBeFocused();
   await page.keyboard.press(']'); await expect(row(page, 19)).toBeFocused(); await expect(row(page, 19)).toHaveClass(/active/);
@@ -323,7 +326,7 @@ test('opening a pane from the keyboard moves focus into it, and one keystroke mo
   // N starts a new thread: the Review tab opens with its new-thread field focused.
   await row(page, 4).focus(); await page.keyboard.press('n');
   await expect(tab(page, 'Review')).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByRole('textbox', {name: 'Start a new thread', exact: true})).toBeFocused();
+  await expect(page.getByRole('textbox', {name: 'New note', exact: true})).toBeFocused();
 });
 
 test('tooltips name the control and its shortcut after half a second, and at once while one is showing', async ({page}) => {
@@ -353,7 +356,7 @@ test('every form dialog opens with focus on its first field, and Close comes las
   await rhythm(page);
   const first = async (title: string) => {
     const modal = page.getByRole('dialog', {name: title, exact: true}); await expect(modal).toBeVisible();
-    // [autofocus] where a dialog names its field (New translation starts from the Tibetan), otherwise the first field.
+    // [autofocus] where a dialog names its field (New project starts from the Tibetan), otherwise the first field.
     await expect.poll(() => modal.evaluate(node => {
       const fields = [...node.querySelectorAll<HTMLElement>('input:not([type=hidden]):not([type=file]):not([disabled]), select:not([disabled]), textarea:not([disabled]), [contenteditable="true"]')].filter(field => field.checkVisibility());
       const named = [...node.querySelectorAll<HTMLElement>('[autofocus]')].find(field => field.checkVisibility());
@@ -364,24 +367,25 @@ test('every form dialog opens with focus on its first field, and Close comes las
     expect(last, title).toBe('Close');
     return modal;
   };
-  await palette(page, 'New translation'); await first('New translation');
-  await page.keyboard.press('Escape'); await expect(page.getByRole('dialog', {name: 'New translation', exact: true})).toHaveCount(0);
+  await palette(page, 'New project'); await first('New project');
+  await page.keyboard.press('Escape'); await expect(page.getByRole('dialog', {name: 'New project', exact: true})).toHaveCount(0);
   // Publish is a mode, not a dialog: from the palette it takes the text area with focus, Esc keeps it, and Translate returns.
   const publish = page.getByRole('region', {name: 'Publish', exact: true});
   await palette(page, 'Publish'); await expect(publish).toBeVisible(); await expect(publish).toBeFocused();
   await page.keyboard.press('Escape'); await expect(publish).toBeVisible();
   await palette(page, 'Translate'); await expect(publish).toBeHidden(); await expect(page.locator('.text-scroll.continuous-editor[data-mounted="true"]')).toBeVisible();
-  // Project settings is a place; its own dialogs still take focus and close back to it. The palette's
+  // Project settings are Settings' Project group; their own dialogs still take focus and close back to it. The palette's
   // project commands are shortcuts into it.
-  const manage = page.getByRole('region', {name: 'Project settings', exact: true});
+  const manage = page.getByRole('region', {name: 'Settings', exact: true});
   for (const [command, title] of [['Add edition', 'Add edition'], ['Add language', 'Add language']] as const) {
     await palette(page, command); await expect(manage).toBeVisible(); await first(title);
     await page.keyboard.press('Escape'); await expect(page.getByRole('dialog', {name: title, exact: true})).toHaveCount(0); await expect(manage).toBeVisible();
     await page.keyboard.press('Escape'); await expect(manage).toHaveCount(0);
   }
-  await palette(page, 'Source editions'); await expect(manage.getByRole('heading', {name: 'Sources', exact: true})).toBeFocused();
+  await palette(page, 'Sources'); await expect(manage.getByRole('region', {name: 'Sources', exact: true})).toBeVisible();
   await page.keyboard.press('Escape'); await expect(manage).toHaveCount(0);
   await palette(page, 'Project settings'); await expect(manage.getByLabel('Title', {exact: true}).first()).toBeVisible();
+  await settingsSection(manage, 'Editions');
   await manage.getByRole('button', {name: 'Add language…', exact: true}).click();
   await first('Add language'); await page.keyboard.press('Escape'); await expect(manage).toBeVisible();
   await manage.getByRole('button', {name: 'Add edition…', exact: true}).click();
@@ -410,7 +414,7 @@ test('⌘F finds in the text with scopes and counts; empty filters confirm the g
   // Scopes are chips: the Tibetan has no "present".
   await find.getByRole('radio', {name: 'Tibetan', exact: true}).click();
   await expect(page.locator('.empty-state')).toContainText('No passage contains “present”.');
-  await expect(page.locator('.empty-state').getByRole('button', {name: 'Search the whole project', exact: true})).toBeVisible();
+  await expect(page.locator('.empty-state').getByRole('button', {name: 'Project search', exact: true})).toBeVisible();
   await find.getByRole('radio', {name: 'All', exact: true}).click();
   await expect(page.locator('.pair-row')).toHaveCount(8);
   // A filter with nothing in it says so, and offers the way back.
@@ -433,7 +437,7 @@ test('⌘F finds in the text with scopes and counts; empty filters confirm the g
   // ⌘⇧F takes the words and scope into the whole project.
   await page.keyboard.press('ControlOrMeta+f'); await page.keyboard.type('Virtue'); await page.keyboard.press('Enter');
   await page.keyboard.press('ControlOrMeta+Shift+f');
-  const search = page.getByRole('region', {name: 'Search', exact: true});
+  const search = page.getByRole('region', {name: 'Project search', exact: true});
   await expect(search.getByRole('searchbox', {name: 'Search the whole project'})).toHaveValue('Virtue');
   await expect(search.getByRole('radiogroup', {name: 'Search in'}).getByRole('radio', {name: 'All', exact: true})).toHaveAttribute('aria-checked', 'true');
   // Both editions of the fixture translate passage 21 as "Virtue!".

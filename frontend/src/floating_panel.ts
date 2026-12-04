@@ -30,7 +30,8 @@ export class FloatingPanel {
     if(!visible&&!open)return;
     this.body.style.opacity=open?'1':'0';this.body.style.transform=open?'none':'translateY(-4px)';
     this.motion=this.body.animate({opacity:[Number(opacity),open?1:0],transform:[transform,open?'translateY(0)':'translateY(-4px)']},motion());
-    if(open&&focus)(this.body.querySelector<HTMLElement>('[role=menuitemradio][aria-checked=true]')??this.body.querySelector<HTMLElement>('input, select, button')??this.body).focus({preventScroll:true});
+    // A menu of actions starts at its first; a menu of choices at the one chosen.
+    if(open&&focus)(this.body.querySelector<HTMLElement>('[role=menuitem]:not(:disabled)')??this.body.querySelector<HTMLElement>('[role=menuitemradio][aria-checked=true]')??this.body.querySelector<HTMLElement>('input, select, button')??this.body).focus({preventScroll:true});
     try{await this.motion.finished;}catch{return;}
     if(ticket!==this.epoch)return;
     if(!open){if(this.body.matches(':popover-open'))this.body.hidePopover();}

@@ -5,7 +5,7 @@ import {renderNoteBody} from './note_body';
 import {ExternalReviewPane} from './external_reviews';
 import {ThreadComposer, type SourceNoteAnchor} from './thread_composer';
 import {closeReasonDialog, postHistory, type ThreadNote} from './note_threads';
-import type {Note} from './editorial';
+import type {Note, NoteTools} from './editorial';
 import type {Proposal, SegmentState} from './types';
 
 /** The passage conversation, the Review tab: everything raised, answered, changed and checked about one passage,
@@ -37,7 +37,10 @@ export interface ConversationHost {
   changed: (state: SegmentState) => void;
   summarized: (summary: PassageSummary) => void;
   allNotes: () => Promise<void>;
-  advanced: (root: HTMLElement) => Promise<void>;
+  /** The project's References: its bibliography and witnesses. */
+  references: () => Promise<void>;
+  /** What every note can do beyond the conversation: details, history, a new anchor, variant readings. */
+  notes: NoteTools;
   currentPassage: () => void | Promise<void>;
 }
 export interface VariantConversationHost extends Pick<ConversationHost, 'projectId' | 'editionId' | 'libraryId' | 'segmentId' | 'prepare'> {
@@ -254,8 +257,13 @@ class ThreadView {
     rows.push(actions);
     if (this.more) {
       const extra = el('div', 'conv-actions conv-extra');
-      extra.append(button('Edit the first post', () => this.edit(note), 'conv-link'), button('Post history', () => postHistory(this.owner.host.projectId, note), 'conv-link'));
-      if (thread.open) extra.append(button('Close without completing…', () => closeReasonDialog(async reason => {
+      extra.append(button('Edit note', () => this.edit(note), 'conv-link'), button('Note history', () => postHistory(this.owner.host.projectId, note), 'conv-link'));
+      const tools = (this.owner.host as Partial<ConversationHost>).notes;
+      if (tools && !this.owner.sourceAnchor) {
+        extra.append(button('Edit note details', () => tools.edit(note), 'conv-link'), button('Reattach to the selected text', () => tools.reattach(note), 'conv-link'));
+        note.variants.forEach((variant, index) => extra.append(button(`Apply ${variant.witness || 'variant'} reading`, () => tools.variant(note, index), 'conv-link')));
+      }
+      if (thread.open) extra.append(button('Close without resolving…', () => closeReasonDialog(async reason => {
         return this.owner.changeNote(note, {state: 'closed', reason}, note.entity_version);
       }), 'conv-link'));
       if (thread.open && !this.owner.sourceAnchor && assigned !== 'unassigned') extra.append(act('Unassign', () => this.owner.changeNote(note, {assigned_to: 'unassigned'})));
@@ -293,12 +301,12 @@ export class PassageConversation {
   private overview = el('p', 'conv-overview'); private composer: ThreadComposer;
   private openList = el('div', 'conv-threads'); private doneGroup = el('p', 'conv-group', 'Resolved');
   private doneList = el('div', 'conv-threads'); private empty = el('p', 'conv-empty'); private colophon = el('div', 'conv-colophon');
-  private problem = el('p', 'conv-error'); private overflow = el('p', 'conv-aside', 'Older threads on this passage are in All project notes.'); private views = new Map<string, ThreadView>();
+  private problem = el('p', 'conv-error'); private overflow = el('p', 'conv-aside', 'Older notes on this passage are in All project notes.'); private views = new Map<string, ThreadView>();
   private revisions: Revision[] = []; private notes: ThreadNote[] = []; private moreNotes = false;
   private noteLimit = 100;
   private comments = new Map<string, {key: string; entries: ThreadNote[]; nextAfter: number | null}>();
   private alive = true; private timer = 0; private historyKey = ''; private stateKey = ''; private stateTicket = 0; private notesKey = ''; private notesTicket = 0; private reveal = '';
-  private external: ExternalReviewPane | null = null; private advanced = el('div', 'conv-advanced'); private advancedLoaded = false;
+  private external: ExternalReviewPane | null = null;
   private readonly seenKey: string;
   constructor(host: ConversationHost, state: SegmentState);
   constructor(host: VariantConversationHost);
@@ -308,22 +316,19 @@ export class PassageConversation {
     let seen = ''; try {seen = localStorage.getItem(this.seenKey) ?? '';} catch {/* Without storage nothing is marked new. */}
     this.seenAt = seen;
     this.composer = new ThreadComposer({projectId: host.projectId, editionId: host.editionId, libraryId: host.libraryId, segmentId: host.segmentId,
-      sourceAnchor: anchor, prepare: host.prepare, posted: () => this.refreshNotes()}, undefined, undefined, 'conversation');
+      sourceAnchor: anchor, prepare: host.prepare, posted: () => this.refreshNotes(),
+      details: 'notes' in host && host.notes ? (type, body) => (host as ConversationHost).notes.edit(undefined, undefined, {type, body}) : undefined}, undefined, undefined, 'conversation');
     this.composer.root.classList.add('conv-start');
     this.problem.hidden = true; this.problem.setAttribute('role', 'status'); this.doneGroup.hidden = true;
     this.overflow.hidden = true;
     this.root.append(this.composer.root, this.problem, this.empty, this.openList, this.doneGroup, this.doneList, this.overflow);
     if ('currentPassage' in host) {
       this.external = new ExternalReviewPane(host.editionId, host.segmentId, host.currentPassage);
-      const tools = el('div', 'conv-tools'), references = button('References & advanced', async () => {
-        const open = this.advanced.hidden; references.setAttribute('aria-expanded', String(open)); this.advanced.hidden = !open;
-        if (open && !this.advancedLoaded) {this.advancedLoaded = true; try {await host.advanced(this.advanced);} catch (error) {this.advancedLoaded = false; throw error;}}
-      }, 'conv-link');
-      references.setAttribute('aria-expanded', 'false'); this.advanced.hidden = true;
+      const tools = el('div', 'conv-tools'), references = button('References', () => host.references(), 'conv-link');
       tools.append(button('All project notes', () => host.allNotes(), 'conv-link'), references);
       this.root.prepend(this.overview);
-      this.root.append(this.colophon, this.external.root, tools, this.advanced);
-    } else this.overflow.replaceChildren(button('Load more threads', async () => {
+      this.root.append(this.colophon, this.external.root, tools);
+    } else this.overflow.replaceChildren(button('Load more notes', async () => {
       this.noteLimit += 100;
       await this.loadNotes();
     }, 'conv-link'));

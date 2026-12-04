@@ -1,4 +1,4 @@
-import {expect,type Page} from '@playwright/test';
+import {expect,type Locator,type Page} from '@playwright/test';
 
 /** The text is on screen: the editor or the Reader has mounted its passages, or source editing is open. */
 export async function textReady(page:Page,timeout=15000) {
@@ -15,7 +15,7 @@ export async function chooseProject(page:Page,name:string|RegExp,timeout=5000) {
   await expect(search).toBeVisible();
   const query=typeof name==='string'?name:name.source.replace(/\\(.)/g,'$1').replace(/^\^|\$$/g,'');
   await search.fill(query);
-  const choice=page.locator('.library-texts').getByRole('button',{name,exact:typeof name==='string'});
+  const choice=page.locator('.library-texts').getByRole('button',{name,exact:typeof name==='string'}).and(page.locator('.project-link'));
   await expect(choice).toBeVisible();await expect(page.locator('.library-browser[aria-busy="true"]')).toHaveCount(0);
   const id=await choice.getAttribute('data-project');await choice.click();
   await expect(page.locator('#app')).toHaveAttribute('data-project',id!);
@@ -35,7 +35,7 @@ export async function goToPassage(page:Page,id:number) {
 }
 /** The outline rail, open: a column where there is room, otherwise the strip opened over the text. */
 export async function showRail(page:Page) {
-  const rail=page.getByRole('complementary',{name:'Outline',exact:true});await expect(rail).toBeVisible();
+  const rail=page.getByRole('complementary',{name:'Contents',exact:true});await expect(rail).toBeVisible();
   const toggle=rail.getByRole('button',{name:'Contents',exact:true});
   if(await toggle.isVisible()&&await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
   await expect(rail.locator('.rail-legend')).toBeVisible();
@@ -44,13 +44,48 @@ export async function showRail(page:Page) {
 export async function menuCommand(page:Page,name:string) {
   const toggle=page.getByRole('button',{name:'Application menu',exact:true});
   if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
-  await page.getByRole('menuitem',{name,exact:true}).click();await expect(page.getByRole('menu',{name:'Application menu',exact:true})).toBeHidden();
+  const menu=page.getByRole('menu',{name:'Application menu',exact:true});
+  // Places and commands are menu items; Read's options, Focus mode and the theme are checkable items.
+  await menu.getByRole('menuitem',{name,exact:true}).or(menu.getByRole('menuitemradio',{name,exact:true})).or(menu.getByRole('menuitemcheckbox',{name,exact:true})).click();
+  await expect(menu).toBeHidden();
 }
-/** Settings, open at one of its sections; returns the Settings place. */
+/** New project, started one of its three ways: from the Library's New project when it is on screen, otherwise from the menu.
+ * Returns the dialog. */
+export async function newProject(page:Page,way:'Tibetan text'|'Golden Edition'|'Completed work'='Tibetan text') {
+  const create=page.getByRole('button',{name:'New project',exact:true}).first();
+  if(await create.isVisible().catch(()=>false))await create.click();else await menuCommand(page,'New project…');
+  const modal=page.getByRole('dialog',{name:'New project',exact:true});await expect(modal).toBeVisible();
+  const choice=modal.getByRole('group',{name:'Start from',exact:true}).getByRole('button',{name:way,exact:true});
+  if(await choice.getAttribute('aria-pressed')!=='true')await choice.click();
+  await expect(choice).toHaveAttribute('aria-pressed','true');
+  return modal;
+}
+/** A new note's full details, for a research reference or Pedurma apparatus, from the composer in Notes. Returns the dialog. */
+export async function newNoteDetails(page:Page,kind:'Research reference'|'Pedurma apparatus'='Research reference') {
+  await menuCommand(page,'Notes');const notes=page.getByRole('region',{name:'Notes',exact:true});await expect(notes).toBeVisible();
+  await notes.getByLabel('Kind of note',{exact:true}).selectOption({label:kind});
+  await notes.getByRole('button',{name:'Post note',exact:true}).click();
+  const modal=page.getByRole('dialog',{name:'New note',exact:true});await expect(modal).toBeVisible();return modal;
+}
+/** Settings, open at one of its sections; returns the Settings place. Project sections (General, Access, Processing,
+ * Sources, Editions) show the open project; Library and Personal sections apply beyond it. */
 export async function openSettings(page:Page,section:string) {
   await menuCommand(page,'Settings');const settings=page.getByRole('region',{name:'Settings',exact:true});await expect(settings).toBeVisible();
   await settings.getByRole('navigation',{name:'Settings sections',exact:true}).getByRole('button',{name:section,exact:true}).click();
   await expect(settings.getByRole('region',{name:section,exact:true})).toBeVisible();
+  return settings;
+}
+/** Another section of the open Settings place. */
+export async function settingsSection(settings:Locator,name:string) {
+  await settings.getByRole('navigation',{name:'Settings sections',exact:true}).getByRole('button',{name,exact:true}).click();
+  await expect(settings.getByRole('region',{name,exact:true}).first()).toBeVisible();
+}
+/** Project settings: Settings at one of the open project's sections, from the menu's Project settings. Returns the Settings place. */
+export async function openProjectSettings(page:Page,section='General') {
+  await menuCommand(page,'Project settings');const settings=page.getByRole('region',{name:'Settings',exact:true});await expect(settings).toBeVisible();
+  if(section!=='General')await settings.getByRole('navigation',{name:'Settings sections',exact:true}).getByRole('button',{name:section,exact:true}).click();
+  await expect(settings.getByRole('region',{name:section,exact:true})).toBeVisible();
+  await expect(settings.locator('.project-settings')).toBeVisible();
   return settings;
 }
 
@@ -62,9 +97,3 @@ export async function legacyGlossary(page:Page,timeout=5000) {
   if(await details.getAttribute('open')===null)await details.locator(':scope > summary').click();
 }
 
-/** Older apparatus/recovery regressions use the retained advanced notes tools. */
-export async function legacyNotes(page:Page){
-  const toggle=page.getByRole('button',{name:'References & advanced',exact:true});await expect(toggle).toBeVisible();
-  if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
-  await expect(page.locator('.editorial-workbench')).toBeVisible();
-}

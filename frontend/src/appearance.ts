@@ -89,6 +89,11 @@ export class Appearance {
     return {values, origins};
   }
   effective(key: string): string | number { return this.resolved(this.editing).values[key]; }
+  /** Another view's typography on one element: Edit source sets the source in Translate's type over any mode. */
+  scope(node: HTMLElement, layer: Layer | null) {
+    if (!layer || !this.context.project_id || layer === this.context.view) {for (const p of this.parameters) node.style.removeProperty(p.css); return;}
+    this.css(node, this.resolved(layer).values);
+  }
   private css(node: HTMLElement, values: Values) { for (const p of this.parameters) node.style.setProperty(p.css, p.type === 'number' ? values[p.key] + p.unit : String(values[p.key])); }
   apply() {
     const scroll = document.querySelector<HTMLElement>('.text-scroll'); const bounds = scroll?.getBoundingClientRect();

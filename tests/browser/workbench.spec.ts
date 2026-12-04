@@ -1,4 +1,4 @@
-import {chooseProject, menuCommand, openSettings} from './navigation_helpers';
+import {chooseProject, menuCommand, openSettings, openProjectSettings, newProject} from './navigation_helpers';
 import {test, expect} from '@playwright/test';
 
 test('inline draft, local persistence, typography controls and exact source branching', async ({page}) => {
@@ -33,6 +33,8 @@ test('inline draft, local persistence, typography controls and exact source bran
   await page.getByLabel('Editorial reason', {exact: true}).fill('Correct a transcription error');
   await page.getByRole('button', {name: 'Finish source edit', exact: true}).click();
   await page.getByRole('button', {name: 'Finish and translate', exact: true}).click();
+  // Edit source closes once the text under it is the new source's.
+  await expect(page.getByRole('region', {name: 'Edit source', exact: true})).toHaveCount(0);
   await expect(page.locator('.text-scroll.continuous-editor[data-mounted="true"]')).toBeVisible(); await sources('Edited source', false);
   const projects = await (await page.request.get('/api/projects')).json();
   const project = projects.find((p: {title: string}) => p.title === 'Typography and editing fixture');
@@ -44,12 +46,12 @@ test('inline draft, local persistence, typography controls and exact source bran
 });
 
 test('raw paste imports exact Unicode and blank style stays blank', async ({page}) => {
-  await page.goto('/'); await page.getByRole('button', {name: 'New translation', exact: false}).click();
+  await page.goto('/'); await newProject(page);
   await page.getByLabel('Title', {exact: true}).fill('Exact Unicode import');
   const text = 'བོད་ e\u0301 😃\nཆོས།'; await page.getByRole('textbox', {name: 'Tibetan source', exact: true}).fill(text);
   await expect(page.getByRole('checkbox', {name: 'Include Word translation'})).not.toBeChecked();
   const created = page.waitForResponse(r => r.url().endsWith('/api/projects') && r.request().method() === 'POST');
-  await page.getByRole('button', {name: 'Create translation', exact: true}).click();
+  await page.getByRole('button', {name: 'Create project', exact: true}).click();
   expect((await (await created).json()).editions.map((e: {purpose: string}) => e.purpose)).toEqual(['readable']);
   await expect(page.locator('.source-preview .tibetan')).toHaveText(text);
   await menuCommand(page, 'Guidelines');
@@ -61,10 +63,10 @@ test('raw paste imports exact Unicode and blank style stays blank', async ({page
 });
 
 test('clipboard import preserves BOM, CRLF, combining marks and trailing blank lines', async ({page}) => {
-  await page.goto('/');await page.getByRole('button',{name:'New translation',exact:false}).click();await page.getByLabel('Title',{exact:true}).fill('Exact clipboard bytes');
+  await page.goto('/');await newProject(page);await page.getByLabel('Title',{exact:true}).fill('Exact clipboard bytes');
   const text='\uFEFFཆོས་ e\u0301 😀\r\n\r\nབོད།\r\n\r\n';const source=page.getByRole('textbox',{name:'Tibetan source',exact:true});await source.focus();
   await source.evaluate((node,text)=>{const clipboard=new DataTransfer();clipboard.setData('text/plain',text);node.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:clipboard}));},text);
-  await page.getByRole('button',{name:'Create translation',exact:true}).click();await expect(page.locator('.source-preview .tibetan')).toBeVisible();
+  await page.getByRole('button',{name:'Create project',exact:true}).click();await expect(page.locator('.source-preview .tibetan')).toBeVisible();
   const projects=await(await page.request.get('/api/projects')).json();const project=projects.find((p:{title:string})=>p.title==='Exact clipboard bytes');const detail=await(await page.request.get(`/api/projects/${project.project_id}`)).json();
   const stored=await(await page.request.get(`/api/sources/${detail.source_editions[0].active_text_version_id}`)).json();expect(stored.version.source_text).toBe(text);
 });
@@ -72,8 +74,7 @@ test('clipboard import preserves BOM, CRLF, combining marks and trailing blank l
 
 test('processing mode is selectable at import and editable in project settings', async ({page}) => {
   await page.goto('/');
-  await page.getByRole('button', {name: 'New translation', exact: false}).click();
-  const modal = page.getByRole('dialog', {name: 'New translation', exact: true});
+  const modal = await newProject(page);
   const mode = modal.getByLabel('Processing mode', {exact: true});
   const size = modal.getByRole('slider', {name: 'Batch size', exact: true});
   await modal.getByRole('checkbox', {name: 'Include Word translation'}).check();
@@ -89,15 +90,14 @@ test('processing mode is selectable at import and editable in project settings',
   await modal.getByLabel('Title', {exact: true}).fill('Batch settings fixture');
   await modal.getByRole('textbox', {name: 'Tibetan source', exact: true}).fill('བོད།');
   const created = page.waitForResponse(r => r.url().endsWith('/api/projects') && r.request().method() === 'POST');
-  await modal.getByRole('button', {name: 'Create translation', exact: true}).click();
+  await modal.getByRole('button', {name: 'Create project', exact: true}).click();
   const {project, editions} = await (await created).json();
   expect(editions.map((e: {purpose: string}) => e.purpose)).toEqual(['close', 'readable']);
   expect(project.processing).toEqual({mode: 'batch', batch_size: 31});
   await expect(modal).toBeHidden();
   await expect(page.locator('.bar-title-text')).toHaveText('Batch settings fixture');
 
-  await menuCommand(page, 'Project settings');
-  const card = page.getByRole('region', {name: 'Project settings', exact: true}).locator(`[data-project="${project.project_id}"]`);
+  const card = (await openProjectSettings(page, 'Processing')).locator(`[data-project="${project.project_id}"]`);
   const saved = page.waitForResponse(r => r.url().endsWith(`/projects/${project.project_id}/management`) && r.request().method() === 'PATCH');
   await card.getByLabel('Processing mode', {exact: true}).selectOption('whole');
   expect((await (await saved).json()).processing).toEqual({mode: 'whole', batch_size: 31});

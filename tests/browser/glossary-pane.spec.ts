@@ -71,7 +71,7 @@ test('an uncertain quick addition replays once and keeps the next word being typ
 
 test('creating a glossary selects it for the project and all-collection search stays attributed',async({page})=>{
   const {id,p}=await open(page);const keyword="Independent term "+crypto.randomUUID();
-  await pane(page).getByRole('button',{name:'New glossary collection',exact:true}).click();
+  await pane(page).getByRole('button',{name:'New collection',exact:true}).click();
   await page.getByLabel('Glossary name',{exact:true}).fill('Second glossary');await page.getByRole('button',{name:'Create and use',exact:true}).click();
   await expect(page.locator('dialog[open]')).toHaveCount(0);const selected=await page.getByLabel('Glossary collection',{exact:true}).inputValue();expect(selected).not.toBe(id);
   await pane(page).getByLabel('Tibetan',{exact:true}).fill('ཆོས་');await pane(page).getByLabel('English',{exact:true}).fill(keyword);await pane(page).getByRole('button',{name:'Add word',exact:true}).click();
@@ -114,10 +114,10 @@ test('duplicating a collection with unfinished rows replays one atomic creation 
   const {id,p:project}=await open(page);
   await page.request.patch(`/api/policies/${id}/table`,{headers:{...headers,'X-Operation-Id':crypto.randomUUID()},data:{operation_id:crypto.randomUUID(),client_id:'fixture',language:'en',patches:[{entry_id:'unfinished',before:null,after:['','','Retained partial row','','','','',''],after_id:null}]}});
   await pane(page).getByRole('button',{name:'Advanced',exact:true}).click();
-  await pane(page).getByRole('button',{name:'Duplicate glossary collection',exact:true}).click();
+  await pane(page).getByRole('button',{name:'Duplicate collection',exact:true}).click();
   let first=true;const operations:string[]=[];
   await page.route('**/glossary/collections',async route=>{operations.push(route.request().headers()['x-operation-id']);const response=await route.fetch();if(first){first=false;await route.abort();}else await route.fulfill({response});});
-  const modal=page.getByRole('dialog',{name:'Duplicate glossary',exact:true});
+  const modal=page.getByRole('dialog',{name:'Duplicate collection',exact:true});
   await modal.getByRole('button',{name:'Duplicate and use',exact:true}).click();await expect(modal.getByRole('button',{name:'Duplicate and use',exact:true})).toBeEnabled();
   await modal.getByRole('button',{name:'Duplicate and use',exact:true}).click();await expect(modal).toHaveCount(0);
   expect(operations).toHaveLength(2);expect(operations[0]).toBe(operations[1]);

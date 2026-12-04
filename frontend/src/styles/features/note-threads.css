@@ -48,6 +48,13 @@
   .thread-paging { display: flex; justify-content: center; }
   .thread-advanced-toggle { display: flex; align-items: center; gap: var(--space-1); width: 100%; padding: var(--space-3) 0; border-width: 1px 0 0; border-top-color: var(--hairline); border-radius: 0; color: var(--muted); font-size: var(--text-sm); text-align: left; }
 
+  /* A note's kind, when it is not an editorial comment, and the choice of kind for a new note. */
+  .thread-type { color: var(--accent-text); font-size: var(--text-xs); }
+  .thread-kind { min-height: var(--control-sm); font-size: var(--text-sm); }
+  .thread-variant { min-height: var(--control-sm); font-size: var(--text-sm); }
+  .thread-references { align-self: flex-start; margin-top: var(--space-4); }
+  .thread-card[data-found=true] { outline: 1px solid var(--accent); outline-offset: var(--space-1); }
+
   .annotation-action { position: relative; }
   .annotation-action[data-has-notes=true]::before { content: ''; position: absolute; top: var(--space-1); right: var(--space-1); inline-size: var(--dot); block-size: var(--dot); border-radius: 50%; background: var(--muted); }
   .annotation-action[data-open=true]::before { background: var(--accent-text); }

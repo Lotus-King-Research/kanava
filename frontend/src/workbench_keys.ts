@@ -14,20 +14,12 @@ const surfaces: [string, [string, string][]][] = [
 /** Every command with its keys, from the same registry the palette lists. */
 export function keyboardHelp(commands: Commands, modal: HTMLElement) {
   modal.classList.add('shortcut-help');
-  // How search fits together: one Search (⌘P puts places first), Find in this text, and the whole project in its own place.
-  const model = el('dl', 'shortcut-list search-model');
-  for (const [keys, text] of [
-    [`${mod}K`, 'Search: this text’s passages, projects, glossary terms, notes and every command'],
-    [`${mod}P`, 'Search, with passages and projects before commands'],
-    [`${mod}F`, 'Find in text: show only this text’s passages that contain the words'],
-    [`${mod}⇧F`, 'Search the whole project: exact text in every edition, earlier Tibetan text and note'],
-  ]) model.append(el('dt', '', keys), el('dd', '', text));
-  const intro = el('section', 'shortcut-section'); intro.setAttribute('aria-label', 'Searching'); intro.append(el('h3', 'pane-section-label', 'Searching'), model);
-  modal.append(intro, el('p', 'muted', 'Shortcuts wait for text composition to finish.'));
+  // Each group once, from the registry: Search (⌘K, ⌘P, ⌘F, ⌘⇧F) is one of them.
+  modal.append(el('p', 'muted', 'Shortcuts wait for text composition to finish.'));
   const table = (title: string, rows: [string, string][]) => {
     const section = el('section', 'shortcut-section'), list = el('dl', 'shortcut-list');
     for (const [keys, description] of rows) list.append(el('dt', '', keys), el('dd', '', description));
-    section.append(el('h3', 'pane-section-label', title), list); modal.append(section);
+    section.setAttribute('aria-label', title); section.append(el('h3', 'pane-section-label', title), list); modal.append(section);
   };
   for (const group of groups) {
     const rows = commands.every().filter(command => command.group === group && commands.keysOf(command.id)).map(command => [commands.keysOf(command.id), command.title] as [string, string]);

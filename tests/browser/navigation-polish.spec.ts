@@ -62,7 +62,7 @@ test('switching to Read waits for pending text to save, then shows the Reader wi
   // Nothing switches while the text is still saving.
   await expect(page.getByRole('button',{name:'Read',exact:true})).not.toHaveAttribute('aria-current','page');await expect(page.locator('.continuous-editor')).toBeVisible();
   release();await expect(page.locator('.continuous-reader')).toBeVisible();const rail=await showRail(page);
-  await expect(rail.getByLabel('Reading layout',{exact:true})).toBeVisible();
+  await expect(rail).toBeVisible();await page.getByRole('button',{name:'Application menu',exact:true}).click();await expect(page.getByRole('group',{name:'Reading',exact:true})).toBeVisible();await page.keyboard.press('Escape');
   expect(await page.locator('#app').getAttribute('data-project')).toBe(p.project.project_id);
   await page.getByRole('button',{name:'Translate',exact:true}).click();await expect(target).toHaveText('Retain this pending transition.');
 });

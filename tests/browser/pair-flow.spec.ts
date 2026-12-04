@@ -20,7 +20,7 @@ test('pair row is text-first with five accessible icon toggles, a style menu and
   await expect(pair.getByRole('button', {name: 'Passage style', exact: true})).toHaveAttribute('aria-haspopup', 'menu');
   await expect(pair.locator('.phonetics, [data-reader-part="phonetic"]')).toHaveCount(0);
   await expect(pair.getByRole('button', {name: /^(Previous|Next)$/})).toHaveCount(0);
-  for (const label of ['Word boundaries', 'Alignment', 'Annotations', 'Versions', 'Mark Ready']) await expect(pair.getByRole('button', {name: label, exact: true})).toHaveAttribute('aria-pressed', 'false');
+  for (const label of ['Word boundaries', 'Alignment', 'Review', 'History', 'Mark Ready']) await expect(pair.getByRole('button', {name: label, exact: true})).toHaveAttribute('aria-pressed', 'false');
   // Status text appears only for an exception, beside the tools on one centre line.
   await expect(pair.locator('.save-status')).toHaveText(''); await pair.locator('.target-text').fill('An exception to show.');
   await expect(pair.locator('.save-status')).toHaveAttribute('data-activity', 'saved'); await expect(pair.locator('.save-status')).toHaveText('Draft · alignment needs review');
@@ -192,7 +192,7 @@ test('stacked narrow editor retains the quiet tool rail and exact toggle state',
   expect(rect.scroll).toBeLessThanOrEqual(rect.width + 1);
   await pair.hover();await pair.getByRole('button', {name: 'Alignment', exact: true}).click(); await settle(page);
   await expect(page.locator('.inspector')).toBeVisible();
-  await page.locator('.inspector-header').getByRole('button', {name: 'Close', exact: true}).click();
+  await page.locator('.inspector-header').getByRole('button', {name: 'Close inspector', exact: true}).click();
   await expect(pair.locator('.alignment-action')).toHaveAttribute('aria-pressed', 'false');
 });
 

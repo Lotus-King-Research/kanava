@@ -6,7 +6,7 @@ A local Tibetan translation workbench. A project holds one source text, its deri
 
 ## Completion workbench update
 
-**Projects** opens the library's status table from the application menu, directly below Library, or from the Projects button in Library. It separates text present, accepted translations, human Ready, open review threads, and processing issues. Expand a row for edition counts, attributed token reporting, project settings, and access to the existing Projects and editions settings dialog. Close with × or Escape to return to the same workbench position and selection.
+The **Library** has a List and a Table layout; New project, with its three ways in (a Tibetan text, a Golden Edition, completed work), is its own action in both. The Table separates text present, accepted translations, Ready, open notes, and processing issues; each row has Open and Project settings, and expands for edition counts, attributed token reporting and project details. Close with × or Escape to return to the same workbench position and selection. The [structure record](docs/STRUCTURE-20261204.md) describes the levels (bar, mode, place, dialog), the complete menu, the one Settings place and the names every surface shares.
 
 Agents can read the same overview with `GET /api/library/desk?ids=PROJECT_ID,...&overview=true` (at most 40 project IDs per snapshot). Coverage uses current editions of the selected source and the editor's policy-aware Ready checks. Open threads include unresolved editorial and research roots across all project source versions, excluding replies. Per-project token totals remain available through `GET /api/projects/PROJECT_ID/token-usage`; missing reports remain unknown.
 
@@ -116,7 +116,7 @@ Use [Tibetan concordance](docs/CONCORDANCE.md) to compare wording and grammatica
 
 ## Golden Edition
 
-In **New translation → Prepare a Golden Edition**, enter a BDRC work ID or supply identified Unicode witnesses. Record the opening and closing readings when the digital copy includes material outside the work. A facsimile can stay as evidence or supply Unicode through its PDF text layer. Image-only facsimiles can be paired with a page-checked transcription.
+In **New project → Golden Edition**, enter a BDRC work ID or supply identified Unicode witnesses. Record the opening and closing readings when the digital copy includes material outside the work. A facsimile can stay as evidence or supply Unicode through its PDF text layer. Image-only facsimiles can be paired with a page-checked transcription.
 
 Choose a faithful base, a base with documented exceptions, or an eclectic edition. The same preparation supports fully automated execution and editor checkpoints. The verifier records its witness checks, the reading agent selects attested readings, and a separate review checks the resulting choices before freezing. Use the existing Notes for passage discussion, including while agents run.
 

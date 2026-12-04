@@ -3,7 +3,7 @@ import {startHosted, signOut} from './hosted';
 import {recoveryStorage} from './account';
 import {modelsPanel} from './model_catalog';
 import {processingHistory} from './processing_history';
-import {EditorialPane, type Note, type NoteInput} from './editorial';
+import {NoteTools, type Note, type NoteInput} from './editorial';
 import {prepareGoldenEdition, showSourceEvidence, type GoldenPreparationOptions} from './golden_edition';
 import {ThreadPane} from './note_threads';
 import {TranslationVersionsPane} from './translation_versions';
@@ -33,6 +33,7 @@ import {wordAdoption} from './word_adoption';
 import {wordBoundaries} from './token_boundaries';
 import './styles/index.css';
 import {LibraryBrowser} from './library_browser';
+import {completedImportForm} from './completed_import';
 import {projectURL, readProjectLink, type ProjectLink} from './project_links';
 import {FloatingPanel} from './floating_panel';
 import {iconButton} from './navigation_icons';
@@ -42,7 +43,7 @@ import {PairDisclosure, InspectorMotion} from './surface_motion';
 import {PaneLayout} from './pane_layout';
 import {passageTerms, selectionAnswers, type WordsSelection} from './words';
 import {Appearance} from './appearance';
-import {resolveTheme} from './theme';
+import {themeLabels} from './theme';
 import {watchTibetan} from './tibetan';
 import {ResearchPane} from './research';
 import {PolicyPane} from './policies';
@@ -72,27 +73,63 @@ const inspectorTabs: [InspectorTab, string][] = [['review', 'Review'], ['words',
 const editionLabel = (edition: Edition) => `${/^(readable|word) translation$/i.test(edition.name) ? edition.name.split(' ')[0] : edition.name} · ${edition.target_language}`;
 /** The modes in the bar: Translate and Read show the text; Publish has a view of its own over it. */
 type Mode = 'editor' | 'reader' | 'publish';
-/** Where the reader was: a project, an edition, a mode and a place in the text. Back and forward return to these. */
-type Place = {project: string; edition: string; view: Mode; segment: number | null; position: ReadingPosition | null};
+/** The places over the text, as the URL and history keep them: the place, its section, a child opened from it,
+ * and the project it shows when that is not the open one (Settings for another project). */
+type Surface = {place: View; section?: string; child?: View; of?: string};
+/** Where the reader was: a project, an edition, a mode, a place in the text and the places over it. Back and forward return to these. */
+type Place = {project: string; edition: string; view: Mode; segment: number | null; position: ReadingPosition | null; surface?: Surface | null};
 /** A history entry: the place, and how many entries Kanava has added before it. */
 type Visit = {kanava: Place; depth: number};
 /** The places the menu opens over the text area. */
-type View = 'library' | 'glossary' | 'guidelines' | 'notes' | 'processing' | 'project' | 'search' | 'settings' | 'golden';
-const placeTitles: Record<View, string> = {library: 'Library', glossary: 'Glossary', guidelines: 'Guidelines', notes: 'Notes', processing: 'Processing', project: 'Project settings', search: 'Search', settings: 'Settings', golden: 'Golden Edition'};
-/** Menu commands whose item is marked while their place is open. */
-const menuPlaces: Record<string, View> = {library: 'library', glossary: 'glossary', guidelines: 'guidelines', notes: 'notes', 'processing.history': 'processing', manage: 'project', settings: 'settings'};
-type SettingsSection = 'appearance' | 'workspace' | 'models' | 'ai-review' | 'dictionaries' | 'backups' | 'shortcuts';
-const settingsSections: [SettingsSection, string][] = [['appearance', 'Appearance'], ['workspace', 'Workspace'], ['models', 'Models'], ['ai-review', 'AI review'], ['dictionaries', 'Dictionaries'], ['backups', 'Backups'], ['shortcuts', 'Keyboard shortcuts']];
+type View = 'library' | 'glossary' | 'guidelines' | 'references' | 'notes' | 'processing' | 'search' | 'source' | 'settings' | 'golden';
+const placeTitles: Record<View, string> = {library: 'Library', glossary: 'Glossary', guidelines: 'Guidelines', references: 'References', notes: 'Notes', processing: 'Processing', search: 'Project search', source: 'Edit source', settings: 'Settings', golden: 'Golden Edition'};
+const views = Object.keys(placeTitles) as View[];
+/** Places that belong to the open project and need one of its editions. */
+const projectPlaces = new Set<View>(['glossary', 'guidelines', 'references', 'notes', 'processing', 'search', 'source']);
+/** Places that show one edition's content: they follow the bar's edition. */
+const editionPlaces = new Set<View>(['glossary', 'guidelines', 'notes', 'search']);
+/** Every setting, in one place, grouped by whom it applies to: one project, every project in this library, or you. */
+type SettingsSection = 'general' | 'access' | 'processing' | 'sources' | 'editions' | 'models' | 'ai-review' | 'dictionaries' | 'backups' | 'appearance' | 'workspace' | 'shortcuts';
+type SettingsGroup = 'project' | 'library' | 'personal';
+const settingsGroups: {group: SettingsGroup; title: string; sections: [SettingsSection, string][]}[] = [
+  {group: 'project', title: 'Project', sections: [['general', 'General'], ['access', 'Access'], ['processing', 'Processing'], ['sources', 'Sources'], ['editions', 'Editions']]},
+  {group: 'library', title: 'Library', sections: [['models', 'Models'], ['ai-review', 'AI review'], ['dictionaries', 'Dictionaries'], ['backups', 'Backups']]},
+  {group: 'personal', title: 'Personal', sections: [['appearance', 'Appearance'], ['workspace', 'Workspace'], ['shortcuts', 'Keyboard shortcuts']]},
+];
+const settingsSections = settingsGroups.flatMap(group => group.sections);
+const isSettingsSection = (value: string | undefined): value is SettingsSection => !!value && settingsSections.some(([key]) => key === value);
+/** Project settings' sections each show one or more of the project settings' own parts. */
+const projectParts: Partial<Record<SettingsSection, ProjectSection[]>> = {general: ['project', 'archive'], access: ['access'], processing: ['processing'], sources: ['sources'], editions: ['editions']};
 type LibraryLayout = 'list' | 'table';
 const libraryLayout = (): LibraryLayout => {try {return recoveryStorage.getItem('kanava-library-layout') === 'table' ? 'table' : 'list';} catch {return 'list';}};
 const rememberLibraryLayout = (layout: LibraryLayout) => {try {recoveryStorage.setItem('kanava-library-layout', layout);} catch { /* The list stays the default. */ }};
-/** One header for every place: its title, whose it is, its own actions, and Close when it covers the text. */
-function placeHeader(title: string, context: string, close?: () => unknown) {
-  const header = el('header', 'pane-header fullscreen-header'), titles = el('div', 'pane-heading'), actions = el('div', 'pane-actions');
-  titles.append(el('h2', 'pane-title', title)); if (context) {const line = el('p', 'pane-context', context); if (/[ༀ-࿿]/u.test(context)) line.lang = 'bo'; titles.append(line);}
-  if (close) actions.append(iconButton('close', `Close ${title.toLowerCase()}`, () => {void close();}));
+/** The three ways to start a project, in the New project dialog. */
+type NewWay = 'text' | 'golden' | 'import';
+/** One header for every place: its title, after the place it was opened from, whose it is, its own actions, and Close. */
+function placeHeader(title: string, context: string, close?: () => unknown, parent?: {title: string; back: () => unknown}) {
+  const header = el('header', 'pane-header fullscreen-header'), titles = el('div', 'pane-heading'), actions = el('div', 'pane-actions'), heading = el('h2', 'pane-title');
+  if (parent) {
+    const up = button(parent.title, () => {void parent.back();}, 'quiet place-parent'); up.setAttribute('aria-label', `Back to ${parent.title}`);
+    heading.append(up, el('span', 'place-crumb', '›'), el('span', 'place-current', title)); header.dataset.child = 'true';
+  } else heading.textContent = title;
+  titles.append(heading); if (context) {const line = el('p', 'pane-context', context); if (/[ༀ-࿿]/u.test(context)) line.lang = 'bo'; titles.append(line);}
+  if (close) actions.append(iconButton('close', `Close ${title}`, () => {void close();}));
   header.append(titles, actions); return {header, actions, titles};
 }
+/** A place on screen: what it is, its parts, what it shows, and what closing it returns to. */
+interface PlaceView {
+  name: View; root: HTMLElement; body: HTMLElement; actions: HTMLElement; project?: string; preparation?: string; section?: string;
+  dispose?: () => void; inspector: boolean; focus: HTMLElement | null; anchor: {id: number; top: number; scroll: number} | null;
+  /** The place this one was opened from, kept as it was under it: closing returns there. */
+  parent?: PlaceView;
+  /** Whether opening it added a history entry, so that Back and Close are the same step. */
+  pushed: boolean;
+  /** The history depth of the entry opening it added: Close takes that entry away only while it is still the current one. */
+  depth: number;
+  /** A child's: the selection in its parent when it opened, given back when it closes. */
+  selection?: Range | null;
+}
+interface PlaceOptions {project?: string; section?: string; layout?: LibraryLayout; golden?: GoldenPreparationOptions; child?: boolean; history?: boolean; draft?: SourceDraftState; passage?: number; references?: 'bibliography' | 'witness'}
 const modKey = mac ? '⌘' : 'Ctrl+';
 /** A choice this window keeps across a reload, where session storage is available. */
 const remembered = (key: string) => { try { return sessionStorage.getItem(key) === 'on'; } catch { return false; } };
@@ -102,7 +139,9 @@ const passageKeys = 'J K ArrowDown ArrowUp Enter R F W N H / [ ]';
 const stateKey = (state: SegmentState | null) => state ? [state.segment.segment_id, state.head?.revision ?? 0, state.draft?.sequence ?? 0, state.ready, state.source_tokens?.token_snapshot_id ?? ''].join(':') : '';
 
 class Workbench {
-  private editorialPane: EditorialPane | null = null;
+  private notesTools: NoteTools | null = null; private noteToolsFor = ''; private threadPane: ThreadPane | null = null;
+  private referencesShow: ((kind: 'bibliography' | 'witness') => Promise<void>) | null = null;
+  private settingsReload: (() => Promise<void>) | null = null; private settingsRefreshPicker: (() => void) | null = null;
   private conversation: PassageConversation | null = null; private summary: PassageSummary | null = null; private composeIntent = false; private noteIntent = '';
   private tabIntent: {tab: InspectorTab; id: number; eid: string; focus: WordsFocus} | null = null;
   private noteCounts=new Map<number,{total:number;open:number}>();
@@ -133,25 +172,25 @@ class Workbench {
   private readonly inspectorContext = el('p', 'pane-context inspector-context'); private readonly tabs = new Map<InspectorTab, HTMLButtonElement>();
   private readonly readyButton = button('Mark Ready', () => this.footerReady(), 'primary inspector-ready');
   private readonly footStanding = el('p', 'inspector-standing'); private readonly footSentence = el('p', 'inspector-sentence');
-  private readonly reviseButton = button('Ask the translator to revise', () => this.requestFix(), 'inspector-link'); private readonly fixControl = button('Pause', () => this.controlFix(), 'inspector-link'); private readonly pin = iconButton('pin', 'Keep the pane beside the text', () => this.togglePin());
+  private readonly reviseButton = button('Ask the translator to revise', () => this.requestFix(), 'inspector-link'); private readonly fixControl = button('Pause', () => this.controlFix(), 'inspector-link'); private readonly pin = iconButton('pin', 'Keep the inspector beside the text', () => this.togglePin());
   private readonly previous = iconButton('up', 'Previous passage', () => this.stepPassage(-1)); private readonly next = iconButton('down', 'Next passage', () => this.stepPassage(1));
-  private fullscreen: {name: View; root: HTMLElement; body: HTMLElement; project?: string; preparation?: string; dispose?: () => void; inspector: boolean; focus: HTMLElement | null; anchor: {id: number; top: number; scroll: number} | null} | null = null;
+  private fullscreen: PlaceView | null = null;
   private projectsView: ProjectsView | null = null;
   /** Shows the Library in a layout, wherever it is shown now: the home page or its view over a text. */
   private libraryRender: ((layout: LibraryLayout) => Promise<void>) | null = null;
-  private settingsSection: SettingsSection = 'appearance'; private settingsShow: ((section: SettingsSection) => Promise<void>) | null = null; private projectSettings: ProjectSettings | null = null;
-  private leaving: Workbench['fullscreen'] = null;
+  private settingsSection: SettingsSection | null = null; private settingsShow: ((section: SettingsSection) => Promise<void>) | null = null; private projectSettings: ProjectSettings | null = null;
+  private leaving: PlaceView | null = null;
   private wordsTimer = 0; private readonly edge = el('div', 'inspector-resize');
   // The command layer: one registry for the palette, the keyboard, tooltips and the shortcuts dialog.
   private readonly commands = new Commands(); private readonly quick = new QuickOpen(); private findBar: FindBar | null = null; private findOpen = false;
   private pipelineWrite = 0; private pipelineSaving = false; private pipelineFlight: Promise<unknown> = Promise.resolve();
   private readonly bubble = new SelectionBubble(command => this.formatSelection(command), command => command === 'link' ? `${modKey}K` : this.commands.shortcut(`edit.${command}`));
   private readonly regionFocus = new Map<HTMLElement, HTMLElement>(); private historyTimer = 0; private restoring = false; private jumping = false; private bubbleFrame = 0;
-  private depth = 0; private departure: Place | null = null;
+  private depth = 0; private departure: Place | null = null; private skipPop = 0; private closingPlace = false;
   private historyFlight: Promise<void> = Promise.resolve(); private historyIntent = 0;
   private readonly hud = el('p', 'hud');
   // Focus mode (stage 6): the text alone, the active passage held on one line and the rest dimmed.
-  private focusMode = false; private readonly focusEdge = el('div', 'focus-edge'); private readonly menuChecks = new Map<HTMLElement, () => boolean>();
+  private focusMode = false; private readonly focusEdge = el('div', 'focus-edge'); private readonly menuChecks = new Map<HTMLElement, () => boolean>(); private readonly menuEnabled = new Map<HTMLElement, () => boolean>();
   // The bar (stage 5): where you are, the mode, and what is happening.
   private status: TextStatus | null = null; private statusSignature = ''; private chip: HTMLButtonElement | null = null; private chipRetry: HTMLButtonElement | null = null; private chipPanel: FloatingPanel | null = null;
   private saveControl: HTMLButtonElement | null = null; private barProgress: {meter: HTMLProgressElement; text: HTMLElement; draft: HTMLElement} | null = null; private barSubtitle: HTMLElement | null = null;
@@ -193,7 +232,7 @@ class Workbench {
     // An inspector floating over the text starts under the find bar, when that is open.
     new ResizeObserver(()=>this.body.style.setProperty('--workspace-top',this.top.offsetHeight+'px')).observe(this.top);
     const heading = el('header', 'pane-header inspector-header'), titles = el('div', 'pane-heading'), actions = el('div', 'pane-actions');
-    titles.append(this.inspectorTitle, this.inspectorContext); actions.append(this.commands.bind(this.previous, 'passage.previous'), this.commands.bind(this.next, 'passage.next'), this.commands.bind(this.pin, 'inspector.pin'), this.commands.bind(iconButton('close', 'Close', () => this.closePanel()), 'inspector.close')); heading.append(titles, actions);
+    titles.append(this.inspectorTitle, this.inspectorContext); actions.append(this.commands.bind(this.previous, 'passage.previous'), this.commands.bind(this.next, 'passage.next'), this.commands.bind(this.pin, 'inspector.pin'), this.commands.bind(iconButton('close', 'Close inspector', () => this.closePanel()), 'inspector.close')); heading.append(titles, actions);
     const strip = el('div', 'inspector-tabs'); strip.setAttribute('role', 'tablist'); strip.setAttribute('aria-label', 'Passage inspector');
     for (const [tab, label] of inspectorTabs) {
       const control = button('', () => this.openInspector(tab), 'inspector-tab'); control.id = `inspector-tab-${tab}`; control.dataset.tab = tab; control.setAttribute('role', 'tab'); control.setAttribute('aria-controls', 'inspector-tabpanel');
@@ -216,18 +255,23 @@ class Workbench {
       const target = event.target instanceof HTMLElement ? event.target : null;
       const restricted = !!this.fullscreen || this.publishing || !!this.sourceEditor || !!target?.closest('[data-policy-field], .phonetic-editing, .glossary-pane, .thread-pane, .version-inspector, .words-lookup');
       if (this.commands.handle(event, restricted)) return;
-      // Esc closes a place, returning to the mode under it; Publish is a mode, so it stays.
-      if (event.key === 'Escape' && !document.querySelector('dialog[open]')) {if (this.fullscreen) {void this.closeFullscreen().catch(report); return;} if (this.publishing) return; if (this.boundary?.wanted && (!this.inspectorMotion.open || this.boundary.disclosure.node.contains(document.activeElement))) void this.closeWordBoundaries(); else if (this.focusMode && !this.inspectorMotion.open) void this.setFocus(false); else void this.closePanel();}
+      // Esc closes a place, one level: a child returns to its parent, a first place to the mode under it. Publish is a mode, so it stays.
+      if (event.key === 'Escape' && !document.querySelector('dialog[open]')) {if (this.fullscreen) {void this.closePlace().catch(report); return;} if (this.publishing) return; if (this.boundary?.wanted && (!this.inspectorMotion.open || this.boundary.disclosure.node.contains(document.activeElement))) void this.closeWordBoundaries(); else if (this.focusMode && !this.inspectorMotion.open) void this.setFocus(false); else void this.closePanel();}
     });
     // Back and forward (⌘[ ⌘], or the browser's own) return to the places jumps left.
     window.addEventListener('popstate', event => {
+      // Close already did what this Back asks: the place is gone, only the count of entries follows.
+      if (this.skipPop > 0) {this.skipPop--; this.depth = (event.state as Visit | null)?.depth ?? 0; return;}
       const href = location.href, visit = event.state as Visit | null, intent = ++this.historyIntent;
       this.historyFlight = this.historyFlight.catch(report).then(async () => {
         if (intent !== this.historyIntent) return;
         try {
           const link = readProjectLink(href), place = visit?.kanava;
-          if (link && place?.project === link.project && place.edition === link.edition && place.view === link.view) await this.restorePlace(visit);
+          // Only the places over the text differ: open or close them, and leave the text where it is.
+          if (link && place && this.sameText(place)) {this.restoring = true; await this.applySurface(place.surface ?? null);}
+          else if (link && place?.project === link.project && place.edition === link.edition && place.view === link.view) await this.restorePlace(visit);
           else if (link) {this.restoring = true; clearTimeout(this.historyTimer); await this.openBookmark(link);}
+          else if (!this.project && this.fullscreen) {this.restoring = true; await this.applySurface(null);}
         } catch (error) {report(error);}
         finally {this.restoring = false; if (intent === this.historyIntent) {this.depth = visit?.depth ?? 0; this.remember();}}
       });
@@ -281,8 +325,9 @@ class Workbench {
   }
   /** Every command, once: the palette lists these, the keyboard reaches them, tooltips show their keys. */
   private registerCommands() {
-    // The modes switch wherever the text area is not covered by a place; the text's own commands need the text on screen.
-    const open = () => !!this.project && !!this.edition, modes = () => open() && !this.sourceEditor && !this.fullscreen && !this.glossaryTable, text = () => modes() && !this.publishing, editor = () => text() && this.view === 'editor';
+    // The modes work wherever a project is open: from a place, a mode closes it first. The text's own commands need the text on screen.
+    const open = () => !!this.project && !!this.edition, modes = open, text = () => open() && !this.fullscreen && !this.glossaryTable && !this.publishing, editor = () => text() && this.view === 'editor';
+    const reading = () => text() && this.view === 'reader' && !!this.viewport;
     const passage = () => text() && !!this.active, eid = () => this.edition!.translation_edition_id;
     const tab = (name: InspectorTab) => ({keyboard}: {keyboard: boolean}) => this.openTab(name, this.active!, eid(), '', keyboard);
     const undoable = (redo: boolean) => editor() && undoPassage(eid(), redo) !== null;
@@ -304,7 +349,7 @@ class Workbench {
       {id: 'ready', title: 'Mark Ready or reopen review', group: 'Passage', chords: [{key: 'Enter', mod: true, alt: true}], keys: 'R', aliases: ['Ready'], when: passage, run: () => this.markReady(this.active!)},
       {id: 'tab.review', title: 'Review tab', group: 'Passage', keys: 'F', aliases: ['Findings', 'Suggestions'], when: passage, run: tab('review')},
       {id: 'tab.words', title: 'Words tab', group: 'Passage', keys: 'W', aliases: ['Dictionaries', 'Glossary terms', 'Counterpart', 'Translation memory'], when: passage, run: tab('words')},
-      {id: 'tab.notes', title: 'Start a new thread', group: 'Passage', keys: 'N', aliases: ['Notes', 'Annotations', 'Passage notes', 'New note', 'Ask the translator'], when: passage, run: () => this.composeThread(this.active!, eid())},
+      {id: 'tab.notes', title: 'New note', group: 'Passage', keys: 'N', aliases: ['Notes', 'Annotations', 'Passage notes', 'Start a new thread', 'Ask the translator'], when: passage, run: () => this.composeThread(this.active!, eid())},
       {id: 'tab.history', title: 'History tab', group: 'Passage', keys: 'H', aliases: ['Versions', 'Revisions'], when: passage, run: tab('history')},
       {id: 'research', title: 'Research', group: 'Passage', chords: [{key: 'r', mod: true, alt: true}], aliases: ['Ask AI', 'AI commands', 'Lookup word', 'Find examples'], when: text, run: ({keyboard}) => this.keyboardResearch(keyboard)},
       {id: 'alignment', title: 'Alignment', group: 'Passage', chords: [{key: 'm', mod: true, alt: true}], aliases: ['Relationships', 'Mapping', 'Word links'], when: passage, run: ({keyboard}) => this.toggleTab('words', this.active!, eid(), 'alignment', keyboard)},
@@ -315,10 +360,10 @@ class Workbench {
       {id: 'tools', title: 'Passage tools', group: 'Passage', chords: [{key: 'p', mod: true, alt: true}], when: () => editor() && !!this.active, run: () => this.focusTools()},
       {id: 'boundaries', title: 'Word boundaries', group: 'Passage', aliases: ['Split words', 'Join words', 'Tokens'], when: () => editor() && !!this.active, run: () => this.editWordBoundaries(this.active!, eid())},
       ...passageStyles.map(([value, label]): Command => ({id: `style.${value}`, title: `Style: ${label}`, group: 'Passage', aliases: ['Passage style', 'Format'], when: () => editor() && !!this.active, run: () => this.setStyle(value)})),
-      {id: 'inspector.pin', title: 'Keep the inspector beside the text', group: 'Passage', aliases: ['Pin', 'Unpin'], when: () => this.inspectorMotion.open && this.layout.crowded, run: () => this.togglePin()},
+      {id: 'inspector.pin', title: 'Keep the inspector beside the text', group: 'Passage', aliases: ['Pin', 'Unpin', 'Float the inspector over the text', 'Dock the inspector'], when: () => this.inspectorMotion.open && this.layout.crowded, run: () => this.togglePin()},
       {id: 'inspector.close', title: 'Close the inspector', group: 'Passage', keys: 'Esc', when: () => this.inspectorMotion.open, run: () => this.closePanel()},
       {id: 'find', title: 'Find in text', group: 'Search', chords: [{key: 'f', mod: true}], keys: '/', aliases: ['Search passages', 'Filter passages'], when: text, run: () => this.openFind()},
-      {id: 'find.project', title: 'Search the whole project', group: 'Search', chords: [{key: 'f', mod: true, shift: true}], anywhere: true, aliases: ['Search entire project', 'Search all editions and notes', 'Project search'], when: () => open() && !this.sourceEditor, run: () => this.searchProject()},
+      {id: 'find.project', title: 'Project search', group: 'Search', chords: [{key: 'f', mod: true, shift: true}], anywhere: true, aliases: ['Search the whole project', 'Search entire project', 'Search all editions and notes'], when: open, run: () => this.searchProject()},
       {id: 'find.clear', title: 'Show all passages', group: 'Search', aliases: ['Clear find', 'Clear filter'], when: () => text() && this.searching, run: () => this.clearFind()},
       ...passageFilters.filter(([value]) => value !== 'all').map(([value, label]): Command => ({id: `filter.${value}`, title: `Show only: ${label}`, group: 'Search', aliases: ['Filter'], when: text, run: () => this.applyFind({...this.findState, filter: value})})),
       {id: 'edit.undo', title: 'Undo', group: 'Edit', keys: `${modKey}Z`, when: () => undoable(false), run: () => this.undoEdition()},
@@ -327,13 +372,15 @@ class Workbench {
       {id: 'edit.italic', title: 'Italic', group: 'Edit', keys: `${modKey}I`, when: () => this.formattable(), run: () => this.formatSelection('italic')},
       {id: 'edit.link', title: 'Link', group: 'Edit', keys: `${modKey}K with a selection`, when: () => this.formattable(), run: () => this.formatSelection('link')},
       {id: 'save', title: 'Save now', group: 'Edit', chords: [{key: 's', mod: true}], anywhere: true, aliases: ['Save drafts and appearance', 'Flush'], run: () => this.saveAction()},
-      {id: 'view.editor', title: 'Translate', group: 'View', aliases: ['Editor', 'Edit', 'Translation mode'], when: modes, run: () => this.view === 'editor' && !this.publishing ? undefined : this.switchView('editor')},
-      {id: 'view.reader', title: 'Read', group: 'View', aliases: ['Reader', 'Reading mode'], when: modes, run: () => this.view === 'reader' && !this.publishing ? undefined : this.switchView('reader')},
+      {id: 'view.editor', title: 'Translate', group: 'View', aliases: ['Editor', 'Edit', 'Translation mode'], when: modes, run: () => this.goToMode('editor')},
+      {id: 'view.reader', title: 'Read', group: 'View', aliases: ['Reader', 'Reading mode'], when: modes, run: () => this.goToMode('reader')},
+      {id: 'reading.review', title: 'Show review state', group: 'View', aliases: ['Reading', 'Passage state in Read', 'Review state'], when: reading, run: () => this.setReviewShown(!this.reviewShown)},
+      ...Object.entries(layouts).map(([value, label]): Command => ({id: `reading.layout.${value}`, title: `Reading layout: ${label}`, group: 'View', aliases: ['Reading', 'Read layout'], when: reading, run: () => this.setReadingLayout(value as keyof typeof layouts)})),
       {id: 'contents.toggle', title: 'Show or hide contents', group: 'View', aliases: ['Hide contents', 'Show contents', 'Collapse contents', 'Sidebar', 'Outline'], when: () => text() && this.layout.rail !== 'none', run: () => this.toggleRail()},
       {id: 'focus', title: 'Focus mode', group: 'View', chords: [{key: 'Period', mod: true}], aliases: ['Hide the bar', 'Distraction free', 'Typewriter', 'Zen'], when: () => this.focusMode || text(), run: () => this.setFocus(!this.focusMode)},
-      {id: 'theme.daylight', title: 'Daylight theme', group: 'View', aliases: ['Light theme', 'Bright room', 'Theme'], when: () => this.theme() !== 'daylight', run: () => this.appearance.choose('theme', 'daylight')},
-      {id: 'theme.dark', title: 'Dark theme', group: 'View', aliases: ['Night', 'Theme'], when: () => this.theme() !== 'dark', run: () => this.appearance.choose('theme', 'dark')},
-      {id: 'theme.system', title: 'Theme: match the system', group: 'View', aliases: ['Automatic theme', 'Theme'], when: () => this.theme() !== 'system', run: () => this.appearance.choose('theme', 'system')},
+      {id: 'theme.dark', title: 'Theme: Dark', group: 'View', aliases: ['Dark theme', 'Night'], run: () => this.appearance.choose('theme', 'dark')},
+      {id: 'theme.daylight', title: 'Theme: Daylight', group: 'View', aliases: ['Daylight theme', 'Light theme', 'Bright room'], run: () => this.appearance.choose('theme', 'daylight')},
+      {id: 'theme.system', title: 'Theme: Match the system', group: 'View', aliases: ['System theme', 'Automatic theme'], run: () => this.appearance.choose('theme', 'system')},
       {id: 'text.larger', title: 'Larger text', group: 'Text', chords: [{key: 'Equal', mod: true, alt: true}], aliases: ['Bigger text', 'Font size'], when: () => !!this.appearance.parameters.length, run: () => this.textSize(1)},
       {id: 'text.smaller', title: 'Smaller text', group: 'Text', chords: [{key: 'Minus', mod: true, alt: true}], aliases: ['Font size'], when: () => !!this.appearance.parameters.length, run: () => this.textSize(-1)},
       {id: 'text.default', title: 'Default text size', group: 'Text', chords: [{key: 'Digit0', mod: true, alt: true}], aliases: ['Reset text size'], when: () => !!this.appearance.parameters.length, run: () => this.textSize(0)},
@@ -343,30 +390,33 @@ class Workbench {
       {id: 'text.wider', title: 'Wider translation measure', group: 'Text', aliases: ['Line length', 'Column width'], when: () => !!this.appearance.parameters.length, run: () => this.measureStep(1)},
       {id: 'text.narrower', title: 'Narrower translation measure', group: 'Text', aliases: ['Line length', 'Column width'], when: () => !!this.appearance.parameters.length, run: () => this.measureStep(-1)},
       {id: 'text.measure', title: 'Default translation measure', group: 'Text', aliases: ['Line length', 'Column width'], when: () => !!this.appearance.parameters.length, run: () => this.measureStep(0)},
-      {id: 'settings', title: 'Settings', group: 'Library', chords: [{key: 'Comma', mod: true, alt: true}], anywhere: true, aliases: ['Preferences', 'Options'], run: () => this.openSettings()},
-      {id: 'appearance', title: 'Appearance', group: 'Text', aliases: ['Settings', 'Typography', 'Colours', 'Fonts'], run: () => this.openSettings('appearance')},
-      {id: 'models.settings', title: 'Model catalog and roles', group: 'Library', aliases: ['Primary', 'Secondary', 'Tertiary'], run: () => this.openSettings('models')},
-      {id: 'ai-review.settings', title: 'AI review settings', group: 'Library', aliases: ['Gemini API key'], run: () => this.openSettings('ai-review')},
-      {id: 'glossary', title: 'Glossary', group: 'Project', aliases: ['Terms', 'Glossary collections'], when: open, run: () => this.openPanel('glossary')},
-      {id: 'guidelines', title: 'Guidelines', group: 'Project', aliases: ['Translation guidelines', 'Style and voice'], when: open, run: () => this.openPanel('guidelines')},
-      {id: 'processing', title: 'Processing status', group: 'Project', aliases: ['What the AI is doing', 'Retry', 'Blocked'], when: () => !!this.chipPanel, run: () => {this.renderChipPanel(); return this.chipPanel?.set(true, true);}},
-      {id: 'processing.history', title: 'Processing', group: 'Project', aliases: ['Processing history', 'Runs', 'Jobs'], when: open, run: () => this.openFullscreen('processing')},
-      {id: 'notes', title: 'Notes', group: 'Project', aliases: ['Project notes', 'All notes', 'Threads'], when: open, run: () => this.projectNotes()},
-      {id: 'workspace', title: 'Workspace', group: 'Library', aliases: ['Inspector width', 'Layout'], run: () => this.openSettings('workspace')},
-      {id: 'manage', title: 'Project settings', group: 'Project', aliases: ['Projects and editions', 'Manage', 'Archive', 'Rename', 'Editions', 'Pipeline', 'Processing mode', 'Auto-fix rounds'], when: open, run: () => this.openFullscreen('project')},
-      {id: 'manage.access', title: 'Project access', group: 'Project', aliases: ['Share project', 'Add editor'], when: () => !!hostedAccount && open(), run: () => this.projectSettingsAt('access')},
-      {id: 'projects', title: 'Library table', group: 'Library', aliases: ['Projects', 'Project overview', 'Project status', 'Review backlog'], run: () => this.openLibrary('table')},
-      {id: 'edition.add', title: 'Add edition', group: 'Project', aliases: ['New translation edition'], when: () => open() && !this.sourceEditor && !this.project!.project.archived, run: () => this.projectSettingsAt('editions', settings => settings.addEdition())},
-      {id: 'language.add', title: 'Add language', group: 'Project', aliases: ['Add target language', 'New target language'], when: () => open() && !this.sourceEditor && !this.project!.project.archived, run: () => this.projectSettingsAt('editions', settings => settings.addLanguage())},
-      {id: 'source', title: 'Source editions', group: 'Project', aliases: ['Edit the source', 'Original source'], when: () => open() && !this.sourceEditor, detail: () => this.project?.source_editions.find(item => item.source_edition_id === this.edition?.source_edition_id)?.name ?? '', run: () => this.projectSettingsAt('sources')},
-      {id: 'publish', title: 'Publish', group: 'View', aliases: ['Export', 'PDF', 'EPUB', 'Publishing mode', 'Publication'], when: modes, run: () => this.publish()},
-      {id: 'library', title: 'Library', group: 'Library', aliases: ['Projects', 'Texts', 'Open a project'], run: () => this.openLibrary()},
-      {id: 'new', title: 'New translation', group: 'Library', aliases: ['Import a text'], run: () => this.importDialog()},
-      {id: 'golden.prepare', title: 'Prepare a Golden Edition', group: 'Library', aliases: ['Collate source witnesses'], run: () => this.openFullscreen('golden')},
-      {id: 'backups', title: 'Backups', group: 'Library', aliases: ['Library backups'], run: () => this.openSettings('backups')},
-      {id: 'dictionaries', title: 'Dictionaries', group: 'Library', aliases: ['Padma', 'Dictionary sources'], run: () => this.openSettings('dictionaries')},
+      {id: 'settings', title: 'Settings', group: 'Settings', chords: [{key: 'Comma', mod: true, alt: true}], anywhere: true, aliases: ['Preferences', 'Options'], run: () => this.openSettings()},
+      {id: 'manage', title: 'Project settings', group: 'Settings', aliases: ['Projects and editions', 'Manage', 'Archive', 'Rename', 'General'], when: () => !!this.settingsProject(), run: () => this.openSettings('general')},
+      {id: 'manage.access', title: 'Access', group: 'Settings', aliases: ['Project access', 'Share project', 'Add editor'], when: () => !!hostedAccount && !!this.settingsProject(), run: () => this.openSettings('access')},
+      {id: 'manage.processing', title: 'Processing settings', group: 'Settings', aliases: ['Pipeline', 'Processing mode', 'Auto-fix rounds', 'Batch size'], when: () => !!this.settingsProject(), run: () => this.openSettings('processing')},
+      {id: 'source', title: 'Sources', group: 'Settings', aliases: ['Source editions', 'Original source'], when: () => !!this.settingsProject(), detail: () => this.project?.source_editions.find(item => item.source_edition_id === this.edition?.source_edition_id)?.name ?? '', run: () => this.openSettings('sources')},
+      {id: 'editions', title: 'Editions', group: 'Settings', aliases: ['Translation editions', 'Languages'], when: () => !!this.settingsProject(), run: () => this.openSettings('editions')},
+      {id: 'edition.add', title: 'Add edition', group: 'Project', aliases: ['New translation edition'], when: () => open() && !this.project!.project.archived, run: () => this.projectSettingsAt('editions', settings => settings.addEdition())},
+      {id: 'language.add', title: 'Add language', group: 'Project', aliases: ['Add target language', 'New target language'], when: () => open() && !this.project!.project.archived, run: () => this.projectSettingsAt('editions', settings => settings.addLanguage())},
+      {id: 'models.settings', title: 'Models', group: 'Settings', aliases: ['Model catalog and roles', 'Primary', 'Secondary', 'Tertiary'], run: () => this.openSettings('models')},
+      {id: 'ai-review.settings', title: 'AI review', group: 'Settings', aliases: ['AI review settings', 'Gemini API key'], run: () => this.openSettings('ai-review')},
+      {id: 'dictionaries', title: 'Dictionaries', group: 'Settings', aliases: ['Padma', 'Dictionary sources'], run: () => this.openSettings('dictionaries')},
+      {id: 'backups', title: 'Backups', group: 'Settings', aliases: ['Library backups'], run: () => this.openSettings('backups')},
+      {id: 'appearance', title: 'Appearance', group: 'Settings', aliases: ['Typography', 'Colours', 'Fonts'], run: () => this.openSettings('appearance')},
+      {id: 'workspace', title: 'Workspace', group: 'Settings', aliases: ['Inspector width', 'Layout'], run: () => this.openSettings('workspace')},
+      {id: 'glossary', title: 'Glossary', group: 'Project', aliases: ['Terms', 'Glossary collections'], when: open, run: () => this.openFullscreen('glossary')},
+      {id: 'guidelines', title: 'Guidelines', group: 'Project', aliases: ['Translation guidelines', 'Style and voice'], when: open, run: () => this.openFullscreen('guidelines')},
+      {id: 'references', title: 'References', group: 'Project', aliases: ['Bibliography', 'Witnesses', 'Project bibliography', 'Project witnesses', 'Sigla'], when: open, run: () => this.openFullscreen('references')},
+      {id: 'notes', title: 'Notes', group: 'Project', aliases: ['Project notes', 'All notes', 'Threads', 'Annotations'], when: open, run: () => this.projectNotes()},
+      {id: 'processing.history', title: 'Processing', group: 'Project', aliases: ['Processing status', 'What the AI is doing', 'Retry', 'Blocked', 'Processing history', 'Runs', 'Jobs'], when: open, run: () => this.openFullscreen('processing')},
+      {id: 'source.edit', title: 'Edit source', group: 'Project', aliases: ['Edit the Tibetan', 'Source draft', 'Split or join passages', 'Resume source draft'], when: () => open() && !this.project!.project.archived, run: () => this.editSource()},
+      {id: 'publish', title: 'Publish', group: 'View', aliases: ['Export', 'PDF', 'EPUB', 'Publishing mode', 'Publication'], when: modes, run: () => this.goToMode('publish')},
+      {id: 'library', title: 'Library', group: 'Library', aliases: ['Projects', 'Texts', 'Open a project', 'Library table', 'Project overview', 'Project status', 'Review backlog'], run: () => this.openLibrary()},
+      {id: 'new', title: 'New project', group: 'Library', aliases: ['New translation', 'Import a text', 'Create a project', 'Tibetan text'], run: () => this.newProject('text')},
+      {id: 'new.golden', title: 'New project from a Golden Edition', group: 'Library', aliases: ['Prepare a Golden Edition', 'Golden Edition', 'Collate source witnesses'], run: () => this.newProject('golden')},
+      {id: 'new.import', title: 'New project from completed work', group: 'Library', aliases: ['Import completed work', 'Import a package', 'Completed work'], run: () => this.newProject('import')},
       {id: 'shortcuts', title: 'Keyboard shortcuts', group: 'Help', chords: [{key: 'Slash', mod: true}], anywhere: true, aliases: ['Keys', 'Help'], run: () => this.openSettings('shortcuts')},
-      {id: 'menu', title: 'Application menu', group: 'Help', run: () => this.menu?.toggle()},
+      {id: 'menu', title: 'Application menu', group: 'Help', run: () => this.toggleMenu()},
     );
   }
   /** Search (⌘K, the bar's field): one field over this text's passages, projects, glossary terms, the project's notes and
@@ -433,7 +483,7 @@ class Workbench {
       return page.entries.map(item => ({id: 'project:' + item.project_id, title: item.title, titleLang: /[ༀ-࿿]/u.test(item.title) ? 'bo' : undefined, detail: item.author || undefined, section: 'Projects', run: () => this.goToText(item.project_id)}));
     };
     // Every edition, earlier Tibetan text and note, with scopes and paging, in its own place.
-    const whole: Source = query => query && project && !this.sourceEditor ? [{id: 'search.project', title: `Search the whole project for “${query}”`, section: 'Whole project', keys: this.commands.keysOf('find.project'), run: () => this.searchProject(query, 'all')}] : [];
+    const whole: Source = query => query && project ? [{id: 'search.project', title: `Project search for “${query}”`, section: 'Project search', keys: this.commands.keysOf('find.project'), run: () => this.searchProject(query, 'all')}] : [];
     const switcherProjects: Source = async (query, signal) => {
       try {
         const found = await projects(query, signal);
@@ -456,49 +506,65 @@ class Workbench {
   }
   private async goToText(id: string) {await this.jump(() => this.openProject(id));}
   private async openBookmark(link: ProjectLink, recoverSurface = false) {
-    if (this.sourceEditor) throw new Error('Finish or leave source editing before opening a project link.');
     if (this.project?.project.project_id !== link.project) {
       try {await this.openProject(link.project, link, recoverSurface);}
       catch (error) {
         if (error instanceof ApiError && error.status === 404) throw new Error('This linked project is unavailable in the current library.');
         throw error;
       }
-      return;
+    } else {
+      if (this.project.project.archived) throw new Error('This linked project is unavailable in the current library.');
+      if (link.edition && !this.project.editions.some(edition => edition.translation_edition_id === link.edition && edition.project_id === link.project && !edition.archived)) throw new Error('This linked edition is unavailable in the requested project.');
+      await this.flush(); await this.closeGlossaryTable(false); await this.closeFullscreen(false);
+      if (link.edition) await this.switchEdition(link.edition);
+      if (link.view === 'publish') await this.publish();
+      else if (link.view && (this.publishing || link.view !== this.view)) await this.switchView(link.view);
     }
-    if (this.project.project.archived) throw new Error('This linked project is unavailable in the current library.');
-    if (link.edition && !this.project.editions.some(edition => edition.translation_edition_id === link.edition && edition.project_id === link.project && !edition.archived)) throw new Error('This linked edition is unavailable in the requested project.');
-    await this.flush(); await this.closeGlossaryTable(false); await this.closeFullscreen(false);
-    if (link.edition) await this.switchEdition(link.edition);
-    if (link.view === 'publish') await this.publish();
-    else if (link.view && (this.publishing || link.view !== this.view)) await this.switchView(link.view);
+    // Then the passage the link names, and the places over the text.
+    if (this.project?.project.project_id !== link.project || !this.edition) return;
+    const passage = link.passage, viewport = this.viewport;
+    if (passage && viewport && !this.publishing) {
+      if (!viewport.contains(passage) && this.searching) await this.clearFind();
+      if (this.viewport === viewport && viewport.contains(passage)) {await viewport.jump(passage); await this.activate(passage);}
+    }
+    const place = link.place as View | undefined, child = link.child as View | undefined;
+    if (place && views.includes(place)) await this.applySurface({place, ...(link.section ? {section: link.section} : {}), ...(child && views.includes(child) ? {child} : {}), ...(link.of ? {of: link.of} : {})});
+  }
+  /** Whether a history entry shows the same text as now, in the same mode and passage: only its places can differ. */
+  private sameText(place: Place) {
+    const now = this.place();
+    return !!now && now.project === place.project && now.edition === place.edition && now.view === place.view && now.segment === place.segment;
   }
   private async switchEdition(id: string) {
     const project = this.project, next = project?.editions.find(e => e.translation_edition_id === id && !e.archived); if (!project || !next || this.edition?.translation_edition_id === id) return;
-    await this.jump(async () => {await this.flush(); if (this.project !== project) return; this.edition = next; this.active = null; this.activeState = null; this.editingSelection = null; this.publication?.follow(project, next); this.rememberView(); this.renderHeader(); if (this.inspectorMotion.open) await this.renderPanel(); await this.loadRows();});
+    await this.jump(async () => {await this.flush(); if (this.project !== project) return; this.edition = next; this.active = null; this.activeState = null; this.editingSelection = null; this.publication?.follow(project, next); this.rememberView(); this.renderHeader(); if (this.inspectorMotion.open) await this.renderPanel(); await this.loadRows(); await this.refreshEditionPlaces();});
   }
 
-  // Back and forward: each jump leaves an entry in the window's history for where you were.
+  // Back and forward: each jump leaves an entry in the window's history for where you were, and so does opening a place.
   private place(): Place | null {
-    if (!this.project || !this.edition || this.sourceEditor) return null;
-    return {project: this.project.project.project_id, edition: this.edition.translation_edition_id, view: this.publishing ? 'publish' : this.view, segment: this.active, position: this.viewport?.location() ?? null};
+    if (!this.project || !this.edition) return null;
+    return {project: this.project.project.project_id, edition: this.edition.translation_edition_id, view: this.publishing ? 'publish' : this.view, segment: this.active, position: this.viewport?.location() ?? null, surface: this.surface()};
+  }
+  /** The places on screen, for the URL and history: the first place, its section and the child opened from it. */
+  private surface(): Surface | null {
+    const top = this.fullscreen; if (!top || top.name === 'golden') return null;
+    const root = top.parent ?? top, child = top.parent ? top : null;
+    // Settings is never its own child: a section and another project belong to whichever of the two is Settings.
+    const settings = root.name === 'settings' ? root : child?.name === 'settings' ? child : null, section = root.section ?? child?.section;
+    const of = settings?.project && settings.project !== this.project?.project.project_id ? settings.project : undefined;
+    return {place: root.name, ...(section ? {section} : {}), ...(child ? {child: child.name} : {}), ...(of ? {of} : {})};
   }
   private remember(push = false) {
-    if (this.fullscreen?.name === 'golden' && this.fullscreen.project) {
+    const golden = this.fullscreen?.parent ?? this.fullscreen;
+    if (golden?.name === 'golden' && golden.project) {
       if (push) this.depth++;
-      history[push ? 'pushState' : 'replaceState']({depth: this.depth}, '', projectURL({project: this.fullscreen.project}));
+      history[push ? 'pushState' : 'replaceState']({depth: this.depth}, '', projectURL({project: golden.project}));
       return;
     }
     const place = this.place();
-    if (!place) {
-      // A guarded navigation out of source editing must not leave a URL naming another project.
-      if (this.sourceEditor && this.project && this.edition) {
-        const current: Place = {project: this.project.project.project_id, edition: this.edition.translation_edition_id, view: this.view, segment: null, position: null};
-        history.replaceState({kanava: current, depth: this.depth} satisfies Visit, '', projectURL(current));
-      } else if (!this.project) history.replaceState(null, '', projectURL(null));
-      return;
-    }
+    if (!place) {if (!this.project) history.replaceState(null, '', projectURL(null)); return;}
     if (push) this.depth++;
-    history[push ? 'pushState' : 'replaceState']({kanava: place, depth: this.depth} satisfies Visit, '', projectURL(place));
+    history[push ? 'pushState' : 'replaceState']({kanava: place, depth: this.depth} satisfies Visit, '', projectURL({...place, ...place.surface, passage: place.segment}));
   }
   /** Scrolling and activation keep the current entry up to date, so Back returns to where you actually were. */
   private scheduleRemember() {if (this.jumping || this.restoring) return; clearTimeout(this.historyTimer); this.historyTimer = window.setTimeout(() => {if (!this.jumping && !this.restoring) this.remember();}, 400);}
@@ -510,18 +576,19 @@ class Workbench {
       this.remember(!!from && from.project !== this.fullscreen.project);
       return;
     }
-    if (to && !(from && from.project === to.project && from.edition === to.edition && from.view === to.view && from.segment === to.segment && from.position?.segment_id === to.position?.segment_id)) this.remember(!!from);
+    // Leaving a place is going somewhere too: Back returns to it.
+    const same = !!from && !!to && from.project === to.project && from.edition === to.edition && from.view === to.view && from.segment === to.segment && from.position?.segment_id === to.position?.segment_id;
+    if (to) this.remember(!!from && !(same && JSON.stringify(from.surface ?? null) === JSON.stringify(to.surface ?? null)));
   }
   private async jump<T>(go: () => Promise<T>) {const own = this.beforeJump(); try {return await go();} finally {if (own) this.afterJump();}}
   private back() {if (this.depth > 0) history.back(); else notify('No earlier place to go back to.');}
   private async restorePlace(visit: Visit | null) {
-    this.depth = visit?.depth ?? 0; const place = visit?.kanava; if (!place || this.sourceEditor) return;
+    this.depth = visit?.depth ?? 0; const place = visit?.kanava; if (!place) return;
     this.restoring = true; clearTimeout(this.historyTimer);
     const level = document.activeElement instanceof HTMLElement && document.activeElement.matches('.pair-row');
     try {
       await this.flush(); await this.closeGlossaryTable(false); await this.closeFullscreen(false);
       if (this.project?.project.project_id !== place.project) await this.openProject(place.project, {project: place.project});
-      if (this.sourceEditor) return;
       const edition = this.project?.editions.find(item => item.translation_edition_id === place.edition && !item.archived);
       if (!edition) throw new Error('This history entry’s edition is unavailable in the requested project.');
       await this.switchEdition(edition.translation_edition_id);
@@ -536,6 +603,7 @@ class Workbench {
       else if (viewport && place.segment && viewport.contains(place.segment)) await viewport.jump(place.segment);
       if (viewport && place.segment && viewport.contains(place.segment)) {await this.activate(place.segment); if (level && this.view === 'editor' && !publish) this.passageLevel(place.segment, false);}
       if (publish) await this.publish();
+      await this.applySurface(place.surface ?? null);
     } finally {this.restoring = false;}
   }
 
@@ -627,7 +695,7 @@ class Workbench {
     if (this.fullscreen?.name === 'search' && this.projectSearch) {await this.projectSearch.show(this.projectQuery).catch(() => {}); return;}
     await this.openFullscreen('search');
   }
-  private async searchPlace(body: HTMLElement, view: NonNullable<Workbench['fullscreen']>) {
+  private async searchPlace(body: HTMLElement, view: PlaceView) {
     const search = new ProjectSearch(this.project!.project.project_id, this.projectQuery, match => this.navigateProjectMatch(match), state => {this.projectQuery = state;});
     this.projectSearch = search; view.dispose = () => {search.dispose(); if (this.projectSearch === search) this.projectSearch = null;};
     await search.mount(body).catch(() => {});
@@ -648,7 +716,7 @@ class Workbench {
     else [title, detail] = [good[filter]?.[0] ?? 'No passages match.', `Among the ${matching} ${matching === 1 ? 'passage' : 'passages'} that contain “${query}”.`];
     actions.append(button('Show all passages', () => this.clearFind(), 'primary'));
     if (query && matching && filter !== 'all') actions.append(button(`Show the ${matching} with “${query}”`, () => this.applyFind({...this.findState, filter: 'all'}), 'quiet'));
-    else if (query) actions.append(button('Search the whole project', () => this.searchProject(), 'quiet'));
+    else if (query) actions.append(button('Project search', () => this.searchProject(), 'quiet'));
     box.setAttribute('role', 'status'); box.append(el('p', 'empty-title', title), el('p', 'muted', detail), actions); return box;
   }
 
@@ -700,7 +768,10 @@ class Workbench {
     for (const node of this.scroll.querySelectorAll<HTMLElement>('.reading-unit')) node.toggleAttribute('data-held', node.dataset.segment === id);
   }
   private theme() { return String(this.appearance.parameters.length ? this.appearance.current('theme') : 'dark'); }
-  private syncChecks() { for (const [item, checked] of this.menuChecks) item.setAttribute('aria-checked', String(checked())); }
+  private syncChecks() {
+    for (const [item, checked] of this.menuChecks) item.setAttribute('aria-checked', String(checked()));
+    for (const [item, enabled] of this.menuEnabled) {const on = enabled(); item.setAttribute('aria-disabled', String(!on)); item.dataset.tooltip = on ? '' : item.dataset.command === 'manage' ? 'Open a project first' : 'Open a project with an edition first'; if (on) delete item.dataset.tooltip;}
+  }
   private hudTimer = 0;
   private showHud(text: string) {this.hud.textContent = text; this.hud.dataset.shown = 'true'; clearTimeout(this.hudTimer); this.hudTimer = window.setTimeout(() => delete this.hud.dataset.shown, 1400);}
   private focusedDecision(label: 'Accept' | 'Decline') {
@@ -794,10 +865,10 @@ class Workbench {
     else if (this.libraryBrowser) this.libraryBrowser.focus();
     else this.scroll.querySelector<HTMLElement>('.library-home')?.focus({preventScroll: true});
   }
-  /** Opens a project chosen in the Library; the project already open only needs the Library out of the way. */
+  /** Opens a project chosen in the Library; choosing the project already open closes the Library, as Close does. */
   private async openFromLibrary(id: string, reopen = false) {
     if (reopen || id !== this.project?.project.project_id) await this.goToText(id);
-    if (this.fullscreen?.name === 'library') await this.closeFullscreen();
+    if (this.fullscreen?.name === 'library') await this.closePlace();
   }
   /** The Library's two layouts share one place: a list to open a project, and a table to compare them. */
   private async libraryPlace(body: HTMLElement, actions: HTMLElement, layout = libraryLayout()) {
@@ -808,12 +879,14 @@ class Workbench {
       for (const choice of choices.querySelectorAll<HTMLElement>('[data-layout]')) choice.setAttribute('aria-pressed', String(choice.dataset.layout === next));
       this.libraryBrowser?.dispose(); this.libraryBrowser = null; this.projectsView?.dispose(); this.projectsView = null;
       const content = el('div', next === 'table' ? 'library-table' : 'library-list'); body.replaceChildren(content); body.dataset.layout = next;
-      if (next === 'table') {const view = new ProjectsView(content, {open: id => this.openFromLibrary(id), settings: id => this.openFullscreen('project', {project: id}).then(() => {})}); this.projectsView = view; await view.mount(); return;}
+      if (next === 'table') {const view = new ProjectsView(content, {open: id => this.openFromLibrary(id), settings: id => this.openSettings('general', id).then(() => {})}); this.projectsView = view; await view.mount(); return;}
       const browser = new LibraryBrowser(content, this.project?.project.project_id ?? null, this.libraryHost((id, reopen) => this.project ? this.openFromLibrary(id, reopen) : this.goToText(id))); this.libraryBrowser = browser;
       await browser.mount(); if (own === ticket && body.isConnected && !body.closest('[inert]')) browser.focus();
     };
     for (const [value, label] of [['list', 'List'], ['table', 'Table']] as [LibraryLayout, string][]) {const choice = button(label, () => render(value), 'segment'); choice.dataset.layout = value; choices.append(choice);}
-    actions.prepend(choices); this.libraryRender = render;
+    // New project is the Library's own action, in both layouts: a Tibetan text, a Golden Edition or completed work.
+    const create = this.commands.bind(button('New project', () => this.newProject('text'), 'primary library-new-project'), 'new');
+    actions.prepend(choices, create); this.libraryRender = render;
     await render(layout);
   }
   private syncToolbar() {
@@ -821,8 +894,8 @@ class Workbench {
     const selection=this.editingSelection,session=selection?this.sessions.get(selection.id):null;
     const exact=!!selection&&selection.eid===eid&&!!session&&session.node.isConnected&&!session.conflicted&&readText(session.node)===selection.text;
     if(!exact)this.bubble.hide();
-    // The menu marks the place that is open (C2): the Library home counts as the Library.
-    const here:View|null=this.fullscreen?.name==='project'&&this.fullscreen.project!==this.project?.project.project_id?null:this.fullscreen?.name??(this.project?null:'library');
+    // The menu marks the place that is open: the Library home counts as the Library, and Settings at a project section as Project settings.
+    const top=this.fullscreen,here:string|null=top?.name==='settings'?(projectParts[top.section as SettingsSection]?'settings:project':'settings:other'):top?.name??(this.project?null:'library');
     for(const control of this.menu?.body.querySelectorAll<HTMLElement>('[data-panel]')??[])control.setAttribute('aria-current',String(here===control.dataset.panel));
   }
   private formatSelection(command:'bold'|'italic'|'link') {
@@ -857,7 +930,7 @@ class Workbench {
   /** Texts opened most recently first, for the Library's Continue card. */
   private recent(): string[] {try {const value = JSON.parse(recoveryStorage.getItem(this.recentKey) ?? '[]'); return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];} catch {return [];}}
   private rememberText(id: string) {try {recoveryStorage.setItem(this.recentKey, JSON.stringify([id, ...this.recent().filter(item => item !== id)].slice(0, 8)));} catch { /* The Library falls back to the text edited last. */ }}
-  private libraryHost(open: (id: string, reopen?: boolean) => Promise<void>) {return {open, focusOpened: () => this.appbar.querySelector<HTMLElement>('.bar-title')?.focus({preventScroll: true}), create: () => this.commands.run('new'), recent: () => this.recent()};}
+  private libraryHost(open: (id: string, reopen?: boolean) => Promise<void>) {return {open, focusOpened: () => this.appbar.querySelector<HTMLElement>('.bar-title')?.focus({preventScroll: true}), create: () => this.newProject('text'), settings: (id: string) => this.openSettings('general', id), recent: () => this.recent()};}
   private goldenHost() {
     return {libraryId: this.appearance.libraryId, openProject: async (id: string) => {
       await this.closeFullscreen(false); await this.reloadLibrary(); await this.openProject(id);
@@ -875,20 +948,31 @@ class Workbench {
     }
     await showSourceEvidence(this.goldenHost(), edition.project_id, edition.translation_edition_id, segmentId, tibetan);
   }
-  private async importDialog() {
+  /** New project: the one way in for every project, started from a Tibetan text to translate, a Golden Edition to prepare
+   * from witnesses, or completed work to import. */
+  private async newProject(way: NewWay = 'text') {
     const dictionaryAccess = await api<DictionaryAccess>('/dictionaries/access');
     const dictionaries = dictionaryChoices(dictionaryAccess);
-    const modal = dialog('New translation', true); const title = input('', 'Text title'); const author = input('', 'Author'); const mode = select([{label: 'Paste Tibetan text', value: 'paste'}, {label: 'Lotsawa House URL', value: 'url'}], 'paste');
+    const modal = dialog('New project', true);
+    const ways: [NewWay, string, string][] = [
+      ['text', 'Tibetan text', 'Paste a Tibetan text or give a Lotsawa House link. Kanava divides it into passages and starts translating.'],
+      ['golden', 'Golden Edition', 'Collate witnesses of a Tibetan text into one edited source first. Kanava makes the translation project when the edition is ready.'],
+      ['import', 'Completed work', 'Bring in a finished translation from a Kanava completed-work file.']];
+    const choices = el('div', 'segmented new-project-ways'), lead = el('p', 'muted new-project-lead');
+    choices.setAttribute('role', 'group'); choices.setAttribute('aria-label', 'Start from');
+    const title = input('', 'Text title'), author = input('', 'Author');
+    const metadata = el('div', 'form-columns'); metadata.append(field('Title', title), field('Author', author));
+    // A Tibetan text to translate.
+    const mode = select([{label: 'Paste Tibetan text', value: 'paste'}, {label: 'Lotsawa House URL', value: 'url'}], 'paste');
     const text = el('div', 'source-import tibetan editable'); text.contentEditable = 'true'; text.role = 'textbox'; text.ariaMultiLine = 'true'; text.dataset.placeholder = 'Paste the Tibetan source here…'; text.setAttribute('aria-label', 'Tibetan source');
     text.addEventListener('paste', e => { e.preventDefault(); insertPlainText(text, e.clipboardData?.getData('text/plain') ?? ''); });
     const keepLines = el('input'); keepLines.type = 'checkbox';
     const lineBreaks = field('Keep source line breaks', keepLines, 'Each nonblank line becomes one passage. Kanava identifies titles, headings, and verse.');
     const url = input('', 'https://www.lotsawahouse.org/bo/…'); url.type = 'url'; url.hidden = true; mode.onchange = () => { text.hidden = lineBreaks.hidden = mode.value !== 'paste'; url.hidden = mode.value !== 'url'; };
-    const metadata = el('div', 'form-columns'); metadata.append(field('Title', title), field('Author', author));
     const processing = processingControls(), pipeline = pipelineDefaults(), controls = pipelineControls(pipeline);
     const includeWord = el('input'); includeWord.type = 'checkbox';
-    const submit = button('Create translation', async () => {
-      submit.disabled = true;
+    const create = button('Create project', async () => {
+      create.disabled = true;
       try {
         const stages = controls.fullyAutomatic ? {fully_automatic: true} : {
           auto_translate: pipeline.auto_translate, auto_review: pipeline.auto_review, final_edit: pipeline.final_edit,
@@ -901,14 +985,32 @@ class Workbench {
           reference_dictionaries: dictionaries.value(),
         });
         modal.close(); await this.reloadLibrary(); await this.openProject(result.project.project_id);
-      } finally {submit.disabled = false;}
+      } finally {create.disabled = false;}
     }, 'primary');
+    const textPart = el('div', 'new-project-part'); textPart.dataset.way = 'text';
+    textPart.append(field('Source', mode), text, url, lineBreaks, field('Include Word translation', includeWord, 'This choice is available only during project setup.'),
+      processing.container, controls.section, dictionaries.root);
+    // A Golden Edition: its place takes the witnesses and lists the preparations already started.
+    const goldenPart = el('div', 'new-project-part'); goldenPart.dataset.way = 'golden';
+    goldenPart.append(el('p', '', 'Golden Edition opens with this title and author. Add the witnesses there, then prepare the edition. Preparations already started are listed there to resume.'));
+    const golden = button('Continue to Golden Edition', async () => {modal.close(); await this.openFullscreen('golden', {golden: {title: title.value, author: author.value}});}, 'primary');
+    // Completed work, from a Kanava file.
+    const importPart = el('div', 'new-project-part'); importPart.dataset.way = 'import';
+    completedImportForm(modal, importPart, this.libraryHost((id, reopen) => this.project ? this.openFromLibrary(id, reopen) : this.goToText(id)));
+    let footer: HTMLElement = el('div');
+    const choose = (next: NewWay, focus = true) => {
+      for (const choice of choices.querySelectorAll<HTMLElement>('[data-way]')) choice.setAttribute('aria-pressed', String(choice.dataset.way === next));
+      lead.textContent = ways.find(([key]) => key === next)![2];
+      textPart.hidden = next !== 'text'; goldenPart.hidden = next !== 'golden'; importPart.hidden = next !== 'import'; metadata.hidden = next === 'import';
+      const actions = next === 'text' ? dialogActions(create) : next === 'golden' ? dialogActions(golden) : el('div', 'new-project-actions');
+      footer.replaceWith(actions); footer = actions;
+      if (focus) (next === 'text' ? text : next === 'golden' ? title : importPart.querySelector<HTMLElement>('input[type=file]'))?.focus();
+    };
+    for (const [value, label] of ways) {const choice = button(label, () => choose(value), 'segment'); choice.dataset.way = value; choices.append(choice);}
     // The Tibetan is what a new translation starts from, so it takes focus rather than the title.
-    text.autofocus = true; modal.append(metadata, field('Source', mode), text, url, lineBreaks,
-      field('Include Word translation', includeWord, 'This choice is available only during project setup.'),
-      processing.container, controls.section, dictionaries.root, dialogActions(button('Prepare a Golden Edition', async () => {
-        modal.close(); await this.openFullscreen('golden', {golden: {title: title.value, author: author.value}});
-      }, 'quiet'), submit));
+    text.autofocus = way === 'text'; title.autofocus = way === 'golden';
+    modal.append(choices, lead, metadata, textPart, goldenPart, importPart, footer);
+    choose(way, false);
   }
   private async openProject(id: string, link?: ProjectLink, recoverSurface = false) {
     const sequence = ++this.loadSequence;
@@ -949,11 +1051,12 @@ class Workbench {
     this.renderHeader();
     // The bar's progress and processing status arrive at once rather than on the next poll.
     void this.pollProcessing().catch(() => {});
-    if (!this.edition) { this.viewport?.dispose(); this.viewport = null; this.sessions.clear(); this.top.replaceChildren(button('Project settings', () => {void this.openFullscreen('project');}, 'primary')); this.scroll.replaceChildren(el('p', 'muted', 'Every edition of this project is archived. Restore one in Project settings.')); return; }
+    if (!this.edition) { this.viewport?.dispose(); this.viewport = null; this.sessions.clear(); this.top.replaceChildren(button('Project settings', () => {void this.openSettings('editions');}, 'primary')); this.scroll.replaceChildren(el('p', 'muted', 'Every edition of this project is archived. Restore one in Project settings › Editions.')); return; }
     // Explicit edition/view links show the requested surface; the stored source draft remains recoverable.
     const explicitView = !!(link?.edition || link?.view) && !recoverSurface;
-    if (saved.sourceDraftId && !explicitView) { const draft = await api<SourceDraftState>(`/source-drafts/${saved.sourceDraftId}`); if (draft.project_id === id && draft.state === 'editing') { await this.startSourceDraft(draft); return; } }
     await this.loadRows();
+    // A source draft that was open when the project was last left opens again in Edit source, over the text.
+    if (saved.sourceDraftId && !explicitView && !link?.place && this.project?.project.project_id === id) { const draft = await api<SourceDraftState>(`/source-drafts/${saved.sourceDraftId}`).catch(() => null); if (draft?.project_id === id && draft.state === 'editing') { await this.startSourceDraft(draft); return; } }
     if (link?.view === 'publish' && this.project?.project.project_id === id) {await this.publish(); return;}
     const tableId=recoveryStorage.getItem(this.glossaryTableKey());if(tableId&&!explicitView&&this.project?.project.project_id===id)await this.openGlossaryTable(tableId);
   }
@@ -970,29 +1073,30 @@ class Workbench {
     document.title = project ? `${project.project.title} — Kanava` : 'Library — Kanava'; this.main.setAttribute('aria-label', project?.project.title ?? 'Library');
     this.appbar.setAttribute('aria-label', 'Application bar');
     const place = el('div', 'bar-place');
+    // The title opens the Library, where every project is; with no project open it names the app.
     const title = bind(button('', () => this.openLibrary(), 'quiet bar-title'), 'library');
-    const name = el('span', 'bar-title-text', project?.project.title ?? 'Library');
+    const name = el('span', 'bar-title-text', project?.project.title ?? 'Kanava');
     if (/[ༀ-࿿]/u.test(name.textContent ?? '')) name.lang = 'bo';
     title.dataset.tooltip = 'Library'; title.setAttribute('aria-description', 'Opens the Library');
     title.append(name); place.append(title);
     if (project) {
       this.barSubtitle = el('span', 'bar-subtitle'); title.append(this.barSubtitle);
-      if (edition && !this.sourceEditor) {
+      if (edition) {
         const editionMenu = select(project.editions.filter(e => !e.archived).map(e => ({label: editionLabel(e), value: e.translation_edition_id})), edition.translation_edition_id);
         editionMenu.className = 'edition-menu'; editionMenu.setAttribute('aria-label', 'Translation edition'); editionMenu.dataset.tooltip = `${edition.name} · ${edition.target_language}`;
         editionMenu.onchange = () => {
           const selected = editionMenu.value, outgoing = [...this.scroll.querySelectorAll<HTMLElement>('[contenteditable="true"]')];
           editionMenu.disabled = true; this.scroll.inert = true; outgoing.forEach(node => {node.contentEditable = 'false'; node.removeAttribute('role');});
-          void this.switchEdition(selected).finally(() => {this.scroll.inert = false; editionMenu.disabled = false; outgoing.filter(node => node.isConnected).forEach(node => {node.contentEditable = 'true'; node.role = 'textbox';});}).catch(report);
+          void this.switchEdition(selected).finally(() => {this.scroll.inert = !!this.fullscreen || this.publishing || !!this.glossaryTable; editionMenu.disabled = false; outgoing.filter(node => node.isConnected).forEach(node => {node.contentEditable = 'true'; node.role = 'textbox';});}).catch(report);
         };
         const meter = el('progress', 'bar-meter'), text = el('span', 'bar-progress-text'), draft = el('span', 'bar-draft', 'Draft'), progress = el('div', 'bar-progress');
         meter.setAttribute('aria-label', 'Passages Ready'); draft.hidden = true; progress.append(meter, text, draft); this.barProgress = {meter, text, draft};
         place.append(editionMenu, progress);
       }
     }
+    // The modes work from anywhere: over a place, a mode closes it and shows the text in that mode.
     const modes = el('nav', 'bar-modes'); modes.setAttribute('aria-label', 'Mode');
-    if (this.sourceEditor) modes.append(button('Return to translations', () => this.endSourceEdit(), 'quiet'));
-    else if (project && edition) {
+    if (project && edition) {
       for (const [label, id, current] of [['Translate', 'view.editor', this.view === 'editor' && !this.publishing], ['Read', 'view.reader', this.view === 'reader' && !this.publishing], ['Publish', 'publish', this.publishing]] as const) {
         const control = bind(el('button', 'bar-mode', label), id); control.type = 'button'; if (current) control.setAttribute('aria-current', 'page');
         control.addEventListener('click', () => void this.commands.run(id, control.matches(':focus-visible')).catch(report)); modes.append(control);
@@ -1001,7 +1105,7 @@ class Workbench {
     const status = el('div', 'bar-status');
     if (project) {
       // Processing, at a glance; its popover shows the current run and what needs you.
-      const chip = bind(el('button', 'quiet bar-chip'), 'processing'); chip.type = 'button';
+      const chip = bind(el('button', 'quiet bar-chip'), 'processing.history'); chip.type = 'button';
       chip.append(el('span', 'chip-dot'), el('span', 'visually-hidden', 'Processing: '), el('span', 'chip-text', 'Idle'));
       this.chip = chip; this.chipPanel = new FloatingPanel(chip, 'Processing'); this.chipPanel.body.classList.add('processing-popover');
       chip.addEventListener('click', () => {this.renderChipPanel(); void this.chipPanel?.toggle();});
@@ -1014,34 +1118,58 @@ class Workbench {
     const command = bind(el('button', 'bar-command'), 'palette'); command.type = 'button'; command.setAttribute('aria-haspopup', 'dialog');
     const glass = iconButton('search', '', () => {}).querySelector('svg')!; command.append(glass, el('span', 'bar-command-text', 'Search'), el('kbd', 'bar-command-keys', this.commands.shortcut('palette')));
     command.setAttribute('aria-label', 'Search'); command.addEventListener('click', () => this.palette()); delete command.dataset.shortcut;
-    const menu = bind(iconButton('menu', 'Application menu', () => this.menu?.toggle()), 'menu'); this.menu = new FloatingPanel(menu, 'Application menu', true); this.menu.body.classList.add('app-menu');
-    // Each item says what opens, and every item works where it is shown: the Library, then this project's places
-    // (only while one is open), then the states the menu checks, then the settings that apply everywhere.
-    const daylight = () => resolveTheme(this.theme()) === 'daylight';
-    type Item = [string, string, (() => boolean)?, (() => unknown)?];
-    const sections: Item[][] = [
-      [['Library', 'library'], ['New translation…', 'new']],
-      ...(project ? [[['Glossary', 'glossary'], ['Guidelines', 'guidelines'], ['Notes', 'notes'], ['Processing', 'processing.history'], ['Project settings', 'manage']] as Item[]] : []),
-      [...(project ? [['Focus mode', 'focus', () => this.focusMode]] as Item[] : []), ['Daylight theme', 'theme.daylight', daylight, () => this.appearance.choose('theme', daylight() ? 'dark' : 'daylight')]],
-      [['Settings', 'settings'], ['Keyboard shortcuts', 'shortcuts']],
-      ...(hostedAccount ? [[['Sign out', 'account.signout', undefined, async () => {await this.flush(true); await signOut();}]] as Item[]] : []),
-    ];
-    this.menuChecks.clear();
-    sections.forEach((items, index) => {
-      if (index) {const rule = el('div', 'menu-rule'); rule.setAttribute('role', 'separator'); this.menu!.body.append(rule);}
-      for (const [label, id, checked, run] of items) {
-        const item = bind(button(label, async () => {await this.menu?.set(false, true); await (run ? run() : this.commands.run(id));}, 'quiet'), id); item.setAttribute('role', checked ? 'menuitemcheckbox' : 'menuitem'); item.setAttribute('aria-label', label);
-        if (checked) this.menuChecks.set(item, checked);
-        const place = menuPlaces[id]; if (place) item.dataset.panel = place;
-        const keys = this.commands.shortcut(id); if (keys) item.append(el('kbd', 'menu-keys', keys)); this.menu!.body.append(item);
-      }
-    });
-    this.syncChecks();
+    const menu = bind(iconButton('menu', 'Application menu', () => this.toggleMenu()), 'menu'); this.menu = new FloatingPanel(menu, 'Application menu', true); this.menu.body.classList.add('app-menu');
+    this.buildMenu();
     status.append(command, menu);
     this.appbar.append(place, modes, status);
     if (focused) this.appbar.querySelector<HTMLElement>(`[data-command="${focused}"]`)?.focus({preventScroll: true});
     this.renderStatus(); this.renderFind(); this.syncToolbar();
   }
+  /** The menu is the index of everything: the Library and new projects, the open project's places and settings, every
+   * setting, and how Kanava looks. Its shape stays the same; what needs an open project waits, disabled, until one is. */
+  private buildMenu() {
+    const panel = this.menu; if (!panel) return;
+    type Item = {label: string; id: string; enabled?: () => boolean; checked?: () => boolean; radio?: boolean; run?: () => unknown; panel?: string};
+    const open = () => !!this.project && !!this.edition, text = () => open() && !this.fullscreen && !this.glossaryTable && !this.publishing;
+    const reading = this.project && this.edition && this.view === 'reader' && !this.publishing && this.viewport ? this.viewport : null;
+    const theme = (value: 'dark' | 'daylight' | 'system'): Item => ({label: themeLabels[value], id: `theme.${value}`, radio: true, checked: () => this.theme() === value, run: () => this.appearance.choose('theme', value)});
+    const sections: {label?: string; items: Item[]}[] = [
+      {items: [{label: 'Library', id: 'library', panel: 'library'}, {label: 'New project…', id: 'new'}]},
+      {label: 'Project', items: [
+        {label: 'Glossary', id: 'glossary', enabled: open, panel: 'glossary'}, {label: 'Guidelines', id: 'guidelines', enabled: open, panel: 'guidelines'},
+        {label: 'References', id: 'references', enabled: open, panel: 'references'}, {label: 'Notes', id: 'notes', enabled: open, panel: 'notes'},
+        {label: 'Processing', id: 'processing.history', enabled: open, panel: 'processing'}, {label: 'Project search', id: 'find.project', enabled: open, panel: 'search'},
+        {label: 'Edit source', id: 'source.edit', enabled: () => open() && !this.project!.project.archived, panel: 'source'},
+        {label: 'Project settings', id: 'manage', enabled: () => !!this.settingsProject(), panel: 'settings:project'}]},
+      {items: [{label: 'Settings', id: 'settings', panel: 'settings:other'}, {label: 'Keyboard shortcuts', id: 'shortcuts'}]},
+      ...(reading ? [{label: 'Reading', items: [
+        ...Object.entries(layouts).map(([value, label]): Item => ({label, id: `reading.layout.${value}`, radio: true, checked: () => this.viewport?.readingLayout === value, run: () => this.setReadingLayout(value as keyof typeof layouts)})),
+        {label: 'Show review state', id: 'reading.review', checked: () => this.reviewShown, run: () => this.setReviewShown(!this.reviewShown)}]}] : []),
+      {items: [{label: 'Focus mode', id: 'focus', checked: () => this.focusMode, enabled: () => this.focusMode || text()}]},
+      {label: 'Theme', items: [theme('dark'), theme('daylight'), theme('system')]},
+      ...(hostedAccount ? [{items: [{label: 'Sign out', id: 'account.signout', run: async () => {await this.flush(true); await signOut();}}]}] : []),
+    ];
+    this.menuChecks.clear(); this.menuEnabled.clear(); panel.body.replaceChildren();
+    sections.forEach((section, index) => {
+      if (index) {const rule = el('div', 'menu-rule'); rule.setAttribute('role', 'separator'); panel.body.append(rule);}
+      let host: HTMLElement = panel.body;
+      if (section.label) {host = el('div', 'menu-group'); host.setAttribute('role', 'group'); host.setAttribute('aria-label', section.label); const heading = el('span', 'menu-heading', section.label); heading.setAttribute('aria-hidden', 'true'); host.append(heading); panel.body.append(host);}
+      for (const item of section.items) {
+        const control = this.commands.bind(button(item.label, async () => {
+          if (control.getAttribute('aria-disabled') === 'true') return;
+          await this.menu?.set(false, true); await (item.run ? item.run() : this.commands.run(item.id));
+        }, 'quiet'), item.id);
+        control.setAttribute('role', item.radio ? 'menuitemradio' : item.checked ? 'menuitemcheckbox' : 'menuitem'); control.setAttribute('aria-label', item.label);
+        if (item.checked) this.menuChecks.set(control, item.checked);
+        if (item.enabled) this.menuEnabled.set(control, item.enabled);
+        if (item.panel) control.dataset.panel = item.panel;
+        const keys = this.commands.shortcut(item.id); if (keys) control.append(el('kbd', 'menu-keys', keys));
+        host.append(control);
+      }
+    });
+    this.syncChecks();
+  }
+  private toggleMenu() {if (!this.menu?.open) this.buildMenu(); return this.menu?.toggle();}
   /** A rename changes only names: the bar keeps its controls, and a menu or popover that is open stays open. */
   private renameBar() {
     const project = this.project; if (!project) return;
@@ -1075,7 +1203,7 @@ class Workbench {
     // The popover shows the pipeline; Project settings changes it.
     processingPanel(panel.body, this.status?.processing ?? null, {projectId: project.project.project_id, pipeline: project.pipeline,
       history: async () => {await panel.set(false); await this.commands.run('processing.history');},
-      settings: async () => {await panel.set(false); await this.openFullscreen('project', {projectSection: 'processing'});},
+      settings: async () => {await panel.set(false); await this.openSettings('processing');},
       check: async () => {const result = await api<{cli_version: string; authentication: string}>('/execution/preflight'); notify(`The AI is connected (${result.cli_version}).`);},
       changed: () => this.pollProcessing()});
   }
@@ -1102,6 +1230,8 @@ class Workbench {
   private renderSave(kind: SaveKind) {
     const control = this.saveControl; if (!control) return;
     const label = saveLabels[kind]; control.dataset.state = kind; control.textContent = label.text; control.dataset.tooltip = label.detail;
+    // With no project open there is nothing to say until something is saving or has failed.
+    control.hidden = !this.project && kind === 'saved';
     control.setAttribute('aria-label', `${label.text}. ${label.detail}`);
   }
   private async saveAction() {
@@ -1128,7 +1258,7 @@ class Workbench {
     if (view === 'publish') return this.publish();
     const project = this.project?.project.project_id, edition = this.edition?.translation_edition_id;
     const change = this.viewFlight.catch(() => {}).then(async () => {
-      if (this.sourceEditor || this.project?.project.project_id !== project || this.edition?.translation_edition_id !== edition) return;
+      if (this.project?.project.project_id !== project || this.edition?.translation_edition_id !== edition) return;
       const publishing = this.publishing, inspector = publishing && this.publishInspector;
       await this.leavePublish(view === this.view && !position);
       // Keep native mode-transition/recovery timing; changing mode updates this
@@ -1143,7 +1273,7 @@ class Workbench {
   }
   private async changeView(view: 'editor' | 'reader', position?: ReadingPosition) {
     if (!this.project || !this.edition) return; this.rememberView(view);
-    const project = this.project.project.project_id, edition = this.edition.translation_edition_id;const current = () => !this.sourceEditor && this.project?.project.project_id === project && this.edition?.translation_edition_id === edition;
+    const project = this.project.project.project_id, edition = this.edition.translation_edition_id;const current = () => this.project?.project.project_id === project && this.edition?.translation_edition_id === edition;
     const anchor = position ?? (this.view === 'reader' ? this.viewport?.location() : null); const selected = this.selected && this.selectionSegment === anchor?.segment_id && this.selectedSide === 'target' ? this.selected : null;
     const first = [...this.scroll.querySelectorAll<HTMLElement>('.segment-row')].find(node => node.getBoundingClientRect().bottom > this.scroll.getBoundingClientRect().top);
     const activeRow = this.active ? this.scroll.querySelector<HTMLElement>(`[data-segment="${this.active}"]`) : null;
@@ -1165,8 +1295,7 @@ class Workbench {
   /** What Project settings changes in the rest of the workbench. */
   private projectSettingsHost() {
     return {renamed: async (id: string) => {
-      await this.reloadLibrary();
-      if (this.fullscreen?.name === 'project' && this.fullscreen.project === id) {const context = this.fullscreen.root.querySelector('.pane-context'); if (context) context.textContent = this.projects.find(p => p.project_id === id)?.title ?? '';}
+      await this.reloadLibrary(); this.settingsRefreshPicker?.();
       if (this.project?.project.project_id !== id) return;
       const detail = await api<ProjectDetail>(`/projects/${id}`); if (this.project?.project.project_id !== id) return;
       this.project = detail; this.edition = detail.editions.find(e => e.translation_edition_id === this.edition?.translation_edition_id) ?? this.edition; this.renameBar();
@@ -1180,8 +1309,10 @@ class Workbench {
         else {await this.closePanel(false); this.showLibraryHome();}
         return;
       }
+      const shown = this.fullscreen?.name === 'settings' ? this.fullscreen : this.fullscreen?.parent?.name === 'settings' ? this.fullscreen.parent : null;
+      // The project opens again under Settings, which stays where it was and reads the project again.
       if (this.project?.project.project_id === id) await this.openProject(id);
-      const view = this.fullscreen; if (view?.name === 'project' && view.project === id) await this.projectPlace(view.body, id);
+      if (shown?.project === id) await this.settingsReload?.();
     }, pipeline: (id: string, saved: Pick<ProjectDetail, 'project' | 'pipeline'>) => {
       const project = this.project; if (project?.project.project_id !== id) return;
       this.pipelineWrite++; project.pipeline = saved.pipeline; project.project = saved.project;
@@ -1190,10 +1321,9 @@ class Workbench {
       // A new draft opens at the passage that was in view, when the draft edits the source version on screen.
       let passage: number | undefined;
       if (this.project?.project.project_id === id) {
-        const visible = this.scroll.getBoundingClientRect(), row = this.active ? this.scroll.querySelector<HTMLElement>(`[data-segment="${this.active}"]`) : null, bounds = row?.getBoundingClientRect();
-        const here = bounds && bounds.bottom > visible.top && bounds.top < visible.bottom ? this.active! : this.viewport?.segmentId;
+        const root = this.fullscreen?.parent ?? this.fullscreen, here = this.active ?? root?.anchor?.id;
         if (fresh && draft.base_text_version_id === this.edition?.text_version_id) passage = here ?? undefined;
-      } else await this.openProject(id);
+      } else {await this.closeFullscreen(false); await this.openProject(id);}
       await this.startSourceDraft(draft, passage);
     }, showSource: async (id: string, sourceId: string, version: string) => {
       await this.closeFullscreen(false); await this.leavePublish(false); await this.openProject(id);
@@ -1204,25 +1334,28 @@ class Workbench {
       if (!chosen) {notify('No unarchived edition translates that source version. Restore one in Project settings › Editions.', true); return;}
       if (this.edition?.translation_edition_id !== chosen.translation_edition_id) {await this.flush(); this.edition = chosen; this.publication?.follow(project, chosen); this.rememberView(); this.renderHeader(); await this.loadRows();}
     }, policies: async (id: string, editionId: string, place: 'glossary' | 'guidelines') => {
-      if (this.project?.project.project_id !== id) await this.openProject(id);
+      // Glossary and Guidelines open from Settings as its child: Close returns to the edition they came from.
+      if (this.project?.project.project_id !== id) {await this.closeFullscreen(false); await this.openProject(id);}
       if (this.project?.project.project_id !== id) return;
-      if (this.edition?.translation_edition_id !== editionId) {await this.closeFullscreen(false); await this.switchEdition(editionId);}
-      await this.openFullscreen(place);
+      if (this.edition?.translation_edition_id !== editionId) await this.switchEdition(editionId);
+      await this.openFullscreen(place, {child: true});
     }, current: (id: string) => this.project?.project.project_id === id ? this.edition : null};
   }
-  /** Opens Project settings for the open project at one section, then does what the command asked there. */
-  private async projectSettingsAt(section: ProjectSection, then?: (settings: ProjectSettings) => unknown) {
-    if (!await this.openFullscreen('project', {projectSection: section})) return;
+  /** Opens Settings at one of the open project's sections, then does what the command asked there. */
+  private async projectSettingsAt(section: SettingsSection, then?: (settings: ProjectSettings) => unknown) {
+    if (!await this.openSettings(section)) return;
     const settings = this.projectSettings; if (settings && then) await then(settings);
   }
-  private async startSourceDraft(draft:SourceDraftState,passage?:number) {
-    await this.closeFullscreen(false); await this.leavePublish(false);
-    if(!this.project||!this.edition||draft.project_id!==this.project.project.project_id)return;
-    await this.flush();this.viewport?.dispose();this.viewport=null;this.sessions.clear();this.sourceEditor?.dispose();this.disposeBoundaries();await this.closePanel(false);this.clearInspector();
-    this.edition=this.project.editions.find(e=>e.source_edition_id===draft.parent_source_edition_id&&e.text_version_id===draft.base_text_version_id&&e.purpose==='readable')??this.edition;
-    this.layout.view='other';this.layout.update();this.sourceEditor=new SourceEditor(this.scroll,draft,this.edition,this.appearance.libraryId,()=>this.endSourceEdit(),()=>this.rememberView());this.view='editor';await this.appearance.setContext(this.project.project.project_id,'editor');this.renderHeader();this.rememberView();await this.sourceEditor.mount(passage);
+  /** Finish or Abandon ended the source draft: the place goes, and the project opens again on the source it left. */
+  private async endSourceEdit() {
+    if (!this.project) return; const id = this.project.project.project_id, editor = this.sourceEditor;
+    await editor?.flush().catch(report);
+    // The text under Edit source changes to the new source first, then Edit source closes over it, as Close does.
+    const place = this.fullscreen?.name === 'source' ? this.fullscreen : null; if (place) {place.dispose?.(); place.dispose = undefined;}
+    if (this.sourceEditor === editor) {editor?.dispose(); this.sourceEditor = null;}
+    this.rememberView(); await this.openProject(id);
+    if (place && this.fullscreen === place) await this.closePlace();
   }
-  private async endSourceEdit(){if(!this.project)return;const id=this.project.project.project_id;await this.sourceEditor?.flush();this.sourceEditor?.dispose();this.sourceEditor=null;this.rememberView();await this.openProject(id);}
   private async loadRows(query = this.searchQuery) {
     clearAlignmentHighlight();
     if (!this.edition) return; await this.flush(); const sequence = ++this.loadSequence;
@@ -1287,11 +1420,8 @@ class Workbench {
     target?.focus({preventScroll: true});
   }
   /** In Read mode the rail holds the reading layout and whether review state shows. */
-  private railControls() {
-    const viewport = this.viewport;
-    this.rail.controls(this.view === 'reader' && viewport ? {layout: viewport.readingLayout, layouts, setLayout: layout => viewport.setLayout(layout), review: this.reviewShown,
-      setReview: shown => {this.reviewShown = shown; viewport.setReview(shown); try { recoveryStorage.setItem('kanava-reader-review', String(shown)); } catch { /* The choice lasts for this window. */ }}} : null);
-  }
+  /** The rail is the same in every mode: Read's options are in the menu and in Search. */
+  private railControls() {this.rail.controls(null);}
   private renderRow(row: Row, unit: ViewUnit) {
     const eid = this.edition!.translation_edition_id;
       const article = el('article', 'segment-row pair-row'); article.classList.toggle('active', this.active === row.segment.segment_id); article.dataset.segment = String(row.segment.segment_id); article.dataset.edition = eid; article.dataset.kind = row.segment.type; article.dataset.ready = String(unit.ready); article.dataset.findings = String(row.findings ?? 0);
@@ -1299,7 +1429,7 @@ class Workbench {
       // A row takes focus only at passage level, from the keyboard, and keeps it through a dialog or the pane; a press never lands on it.
       article.addEventListener('pointerdown', () => article.removeAttribute('tabindex'), {capture: true});
       // The gutter carries the passage's number and state. Its controls serve the pointer; the translation is the passage's one tab stop.
-      const rail = el('div', 'segment-rail'), heading = el('div', 'rail-line'), marks = el('div', 'passage-marks'); const number = button(String(row.segment.segment_id).padStart(2, '0'), () => this.activate(row.segment.segment_id), 'segment-number'); number.setAttribute('aria-label', `Inspect passage ${row.segment.segment_id}`); number.tabIndex = -1;
+      const rail = el('div', 'segment-rail'), heading = el('div', 'rail-line'), marks = el('div', 'passage-marks'); const number = button(String(row.segment.segment_id).padStart(2, '0'), () => this.activate(row.segment.segment_id), 'segment-number'); number.setAttribute('aria-label', `Select passage ${row.segment.segment_id}`); number.tabIndex = -1;
       const state = glyph('translated'); state.classList.add('passage-state'); state.setAttribute('role', 'img'); heading.append(number, state); marks.append(el('span', 'style-tag')); rail.append(heading, marks);
       const source = el('div', 'source-text tibetan'); source.lang = 'bo'; source.dataset.side = 'source'; source.textContent = row.segment.source_text; source.addEventListener('mouseup', () => void this.activate(row.segment.segment_id).catch(report));
       const targetWrap = el('div', 'target-wrap'); const target = el('div', 'target-text editable'); target.lang = this.edition!.target_language; target.dataset.side = 'target'; target.dataset.placeholder = 'No translation yet.'; target.setAttribute('aria-label', `Translation passage ${row.segment.segment_id}`);
@@ -1322,9 +1452,9 @@ class Workbench {
         const boundaries = pairTool('boundaries', 'Word boundaries', () => this.editWordBoundaries(row.segment.segment_id, eid));
         boundaries.setAttribute('aria-expanded', 'false'); boundaries.setAttribute('aria-controls', `word-boundaries-${eid}-${row.segment.segment_id}`);
         const style=pairTool('style','Passage style',()=>this.styleMenu(style,session.row,eid));style.removeAttribute('aria-pressed');style.setAttribute('aria-haspopup','menu');style.setAttribute('aria-expanded','false');
-        const annotations=pairTool('annotations','Annotations',()=>this.toggleTab('review',row.segment.segment_id,eid));
+        const annotations=pairTool('annotations','Review',()=>this.toggleTab('review',row.segment.segment_id,eid));
         annotations.setAttribute('aria-expanded','false');annotations.setAttribute('aria-controls','passage-inspector');
-        const versions=pairTool('versions','Versions',()=>this.toggleTab('history',row.segment.segment_id,eid));versions.setAttribute('aria-expanded','false');versions.setAttribute('aria-controls','passage-inspector');
+        const versions=pairTool('versions','History',()=>this.toggleTab('history',row.segment.segment_id,eid));versions.setAttribute('aria-expanded','false');versions.setAttribute('aria-controls','passage-inspector');
         tools.append(boundaries, map, annotations, versions, ready, style); tools.addEventListener('keydown', event => toolbarKey(event, tools, target)); actions.append(status, tools);
         const conflict = button('Resolve save conflict', async () => {
           if (session.failed) { await session.flush(); conflict.hidden = !session.failed && !session.conflicted; return; }
@@ -1498,10 +1628,10 @@ class Workbench {
       const alignment = open('words', 'alignment'), versions = open('history');
       toolState(row.querySelector('.source-word-action'), !!boundaries, boundaries ? 'Close word boundaries' : 'Word boundaries');
       toolState(row.querySelector('.alignment-action'), alignment, alignment ? 'Close alignment' : 'Alignment');
-      toolState(row.querySelector('.version-action'), versions, versions ? 'Close versions' : 'Translation versions');
+      toolState(row.querySelector('.version-action'), versions, versions ? 'Close history' : 'History');
       const notes=open('review');
       const control=row.querySelector<HTMLElement>('.annotation-action'),count=this.noteCountEdition===eid?this.noteCounts.get(id):undefined;
-      toolState(control,!!notes,(notes?'Close annotations':'Annotations')+(count?` · ${count.total} ${count.total===1?'thread':'threads'}, ${count.open} open`:''));
+      toolState(control,!!notes,(notes?'Close review':'Review')+(count?` · ${count.total} ${count.total===1?'note':'notes'}, ${count.open} open`:''));
       if(control){control.dataset.hasNotes=String(!!count?.total);control.dataset.open=String(!!count?.open);}
       this.syncMarks(row);
 
@@ -1676,7 +1806,7 @@ class Workbench {
         this.syncInspector();
       },
       summarized: summary => {this.summary = summary; this.syncInspector();},
-      allNotes: async () => {await this.projectNotes();}, advanced: area => this.legacyNotesPanel(area),
+      allNotes: async () => {await this.projectNotes();}, references: async () => {await this.openFullscreen('references');}, notes: this.noteTools(),
       currentPassage: async () => {if (this.edition?.translation_edition_id === eid) await this.viewport?.reveal(id, 'target', false);}}, state);
     this.conversation = conversation;
     if (this.hasGoldenEvidence()) this.inspectorBody.append(button('Golden Edition readings', () =>
@@ -1821,25 +1951,102 @@ class Workbench {
     if (!id || !source || !target) return undefined;
     return {label: `Passage ${String(id).padStart(2, '0')}`, source: readText(source), target: readText(target), phonetic: this.phonetics.get(id)?.output_text ?? ''};
   }
-  private openSettings(section?: SettingsSection) {return this.openFullscreen('settings', {section});}
+  /** Settings, at a section; a project section shows the open project, or the project asked for. Opened from the Library
+   * for one project, or from a Golden Edition, Settings is that place's child and Close returns there. */
+  private openSettings(section?: SettingsSection, project?: string) {
+    const root = this.fullscreen?.parent ?? this.fullscreen;
+    const target = project ?? (section && projectParts[section] ? this.settingsProject() ?? undefined : undefined);
+    return this.openFullscreen('settings', {section, project: target, child: root?.name === 'golden' || root?.name === 'source' || (!!project && root?.name === 'library')});
+  }
+  /** The project Project settings opens: the open project, or the project a Golden Edition place shows. */
+  private settingsProject(): string | null {
+    const root = this.fullscreen?.parent ?? this.fullscreen;
+    if (root?.name === 'golden') return root.project ?? null;
+    return this.project?.project.project_id ?? null;
+  }
   /** Publication typography has one home, in Publish beside its preview. */
-  private async publicationTypography() {await this.publish(); if (this.publishing) await this.publication?.openTypography();}
-  /** Settings that apply to the whole library, one section at a time beside a list of every section. */
-  private async settingsPlace(body: HTMLElement, view: NonNullable<Workbench['fullscreen']>, section = this.settingsSection) {
+  private async publicationTypography() {await this.goToMode('publish'); if (this.publishing) await this.publication?.openTypography();}
+  /** Every setting in one place, one section at a time beside a list of every section, grouped by whom it applies to:
+   * one project (the open one, or another chosen in the list), every project in this library, and you. */
+  private async settingsPlace(body: HTMLElement, view: PlaceView, section?: SettingsSection) {
     const nav = el('nav', 'settings-nav'), content = el('div', 'settings-content'); nav.setAttribute('aria-label', 'Settings sections');
     body.replaceChildren(nav, content);
-    let leave: (() => void) | undefined, ticket = 0;
-    const show = async (next: SettingsSection) => {
-      const own = ++ticket; leave?.(); leave = undefined; this.settingsSection = next;
-      for (const link of nav.querySelectorAll<HTMLElement>('[data-section]')) {if (link.dataset.section === next) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current');}
-      const title = settingsSections.find(([key]) => key === next)![1], panel = el('section', 'settings-panel');
-      panel.setAttribute('aria-label', title); panel.dataset.section = next; content.replaceChildren(el('h3', 'settings-title', title), panel);
-      const done = await this.settingsPanel(next, panel);
-      if (own === ticket && this.fullscreen === view) leave = done; else done?.();
+    let leave: (() => void) | undefined, ticket = 0, current: SettingsSection | null = null, mounted = false;
+    let settings: ProjectSettings | null = null, settingsFor = '';
+    const projectHost = el('div', 'settings-project');
+    const picker = el('select', 'settings-project-picker'); picker.setAttribute('aria-label', 'Project');
+    const fillPicker = () => {
+      const chosen = view.project ?? '', listed = this.projects.filter(p => !p.archived || p.project_id === chosen);
+      if (chosen && !listed.some(p => p.project_id === chosen)) listed.unshift({project_id: chosen, title: this.project?.project.project_id === chosen ? this.project.project.title : 'This project'} as Project);
+      picker.replaceChildren(...[...(chosen ? [] : [{title: 'Choose a project', project_id: ''}]), ...listed].map(p => {const option = el('option', '', p.title); option.value = p.project_id; if (/[ༀ-࿿]/u.test(p.title)) option.lang = 'bo'; return option;}));
+      picker.value = chosen; picker.disabled = !listed.length;
     };
-    for (const [key, title] of settingsSections) {const link = button(title, () => show(key), 'quiet settings-link'); link.dataset.section = key; nav.append(link);}
-    this.settingsShow = show; view.dispose = () => {leave?.(); leave = undefined; ticket++; if (this.settingsShow === show) this.settingsShow = null;};
-    await show(section);
+    const mountProject = async (id: string) => {
+      if (settings && settingsFor === id) return settings;
+      settings?.dispose(); settings = null; this.projectSettings = null; settingsFor = id;
+      projectHost.replaceChildren(el('p', 'muted', 'Loading project settings…'));
+      const detail = await api<ProjectDetail>(`/projects/${id}`);
+      if (settingsFor !== id || !view.root.isConnected) return null;
+      const root = el('div'), created = new ProjectSettings(root, detail, this.projectSettingsHost());
+      projectHost.replaceChildren(root); await created.mount();
+      if (settingsFor !== id) {created.dispose(); return null;}
+      settings = created; this.projectSettings = created; return created;
+    };
+    const show = async (next: SettingsSection) => {
+      const own = ++ticket; leave?.(); leave = undefined; current = next; this.settingsSection = next; view.section = next;
+      for (const link of nav.querySelectorAll<HTMLElement>('[data-section]')) {if (link.dataset.section === next) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current');}
+      const title = settingsSections.find(([key]) => key === next)![1], panel = el('section', 'settings-panel'), parts = projectParts[next];
+      // A project section's own parts are its regions (General, Processing…); other sections are one region each.
+      if (!parts) panel.setAttribute('aria-label', title); panel.dataset.section = next;
+      if (parts) {
+        content.replaceChildren(panel);
+        const id = view.project;
+        if (!id) panel.append(el('h3', 'settings-title', title), el('p', 'muted', this.projects.length ? 'Choose a project in the list to see its settings.' : 'No projects yet. Start one with New project.'));
+        else {panel.append(projectHost); const loaded = await mountProject(id); if (own === ticket) loaded?.only(parts);}
+      } else {
+        content.replaceChildren(el('h3', 'settings-title', title), panel);
+        const done = await this.settingsPanel(next, panel);
+        if (own === ticket && view.root.isConnected) leave = done; else done?.();
+      }
+      if (mounted && own === ticket && !this.restoring) this.remember();
+    };
+    for (const group of settingsGroups) {
+      const box = el('div', 'settings-group'); box.setAttribute('role', 'group'); box.setAttribute('aria-label', group.title);
+      box.append(el('p', 'settings-group-title', group.title));
+      if (group.group === 'project') box.append(picker);
+      for (const [key, title] of group.sections) {
+        if (key === 'access' && !hostedAccount) continue;
+        const link = button(title, () => show(key), 'quiet settings-link'); link.dataset.section = key; box.append(link);
+      }
+      nav.append(box);
+    }
+    picker.onchange = async () => {
+      const id = picker.value; if (!id || id === view.project) return;
+      view.project = id; fillPicker(); await show(current && projectParts[current] ? current : 'general');
+    };
+    fillPicker();
+    this.settingsShow = show; this.settingsRefreshPicker = fillPicker;
+    this.settingsReload = async () => {
+      if (!view.root.isConnected) return;
+      await this.reloadLibrary(); fillPicker();
+      const id = view.project, parts = current ? projectParts[current] : undefined, old = settings;
+      if (!parts) return;
+      if (!id || !old || settingsFor !== id) {await show(current!); return;}
+      // The section stays on screen while its new state loads beside it, hidden, then changes at once where it was.
+      const own = ticket, detail = await api<ProjectDetail>(`/projects/${id}`);
+      if (own !== ticket || settingsFor !== id || settings !== old || !view.root.isConnected) return;
+      const root = el('div'), created = new ProjectSettings(root, detail, this.projectSettingsHost());
+      root.hidden = true; projectHost.append(root); await created.mount();
+      if (own !== ticket || settingsFor !== id || settings !== old || !view.root.isConnected) {created.dispose(); root.remove(); return;}
+      created.only(parts); old.dispose(); settings = created; this.projectSettings = created;
+      for (const node of [...projectHost.children]) if (node !== root) node.remove();
+      root.hidden = false;
+    };
+    view.dispose = () => {
+      leave?.(); leave = undefined; ticket++; settings?.dispose(); settings = null; this.projectSettings = null;
+      if (this.settingsShow === show) {this.settingsShow = null; this.settingsReload = null; this.settingsRefreshPicker = null;}
+    };
+    await show(section ?? this.settingsSection ?? (view.project ? 'general' : 'appearance')); mounted = true;
   }
   private async settingsPanel(section: SettingsSection, panel: HTMLElement): Promise<(() => void) | undefined> {
     const saveAppearance = () => {void this.appearance.save().catch(report);};
@@ -1852,29 +2059,84 @@ class Workbench {
     keyboardHelp(this.commands, panel); return undefined;
   }
   /** The project's notes; choosing a thread opens its passage's Review tab. */
-  private projectNotes(legacy = false) {return this.openFullscreen('notes', {legacy});}
-  private async notesPlace(body: HTMLElement, view: NonNullable<Workbench['fullscreen']>, legacy = false) {
+  private projectNotes() {return this.openFullscreen('notes');}
+  private async notesPlace(body: HTMLElement, view: PlaceView) {
     if (!this.project || !this.edition) return;
-    if (legacy) {await this.legacyNotesPanel(body); return;}
     const project = this.project.project.project_id, edition = this.edition, root = el('section', 'notes-workbench'); body.replaceChildren(root);
-    const pane = new ThreadPane(root, {projectId: project, editionId: edition.translation_edition_id, libraryId: this.appearance.libraryId, segmentId: null,
+    const pane = new ThreadPane(root, {projectId: project, editionId: edition.translation_edition_id, libraryId: this.appearance.libraryId, segmentId: null, notes: this.noteTools(),
       prepare: async () => {await this.flush(); if (this.project?.project.project_id !== project || this.edition?.translation_edition_id !== edition.translation_edition_id) throw new Error('Draft retained. Reopen its project and edition to post.');},
-      allNotes: async () => {}, navigate: async note => {await this.closeFullscreen(false); await this.showNote(note);}, advanced: area => this.legacyNotesPanel(area)});
-    view.dispose = () => pane.dispose(); await pane.mount();
+      allNotes: async () => {}, references: async () => {await this.openFullscreen('references', {child: true});}, navigate: note => this.jump(async () => {await this.closeFullscreen(false); await this.showNote(note);})});
+    this.threadPane = pane; view.dispose = () => {pane.dispose(); if (this.threadPane === pane) this.threadPane = null;}; await pane.mount();
   }
-  private async projectPlace(body: HTMLElement, id: string) {
-    const detail = await api<ProjectDetail>(`/projects/${id}`);
-    if (this.fullscreen?.body !== body) return;
-    const heading = this.fullscreen.root.querySelector('.pane-heading');
-    const context = heading?.querySelector<HTMLElement>('.pane-context') ?? el('p', 'pane-context');
-    context.textContent = detail.project.title;
-    if (/[ༀ-࿿]/u.test(detail.project.title)) context.lang = 'bo'; else context.removeAttribute('lang');
-    if (!context.isConnected) heading?.append(context);
-    // A settings change re-reads the project and draws the place again where it was.
-    const top = body.scrollTop, root = el('div'), settings = new ProjectSettings(root, detail, this.projectSettingsHost());
-    this.projectSettings?.dispose(); this.projectSettings = settings; body.replaceChildren(root);
-    const view = this.fullscreen!; view.dispose = () => {settings.dispose(); if (this.projectSettings === settings) this.projectSettings = null;};
-    await settings.mount(); body.scrollTop = top;
+  /** References: the project's bibliography and its witnesses, the sources its notes cite. */
+  private async referencesPlace(body: HTMLElement, view: PlaceView, kind: 'bibliography' | 'witness') {
+    if (!this.project || !this.edition) return;
+    const tools = this.noteTools(), choices = el('div', 'segmented'), content = el('div', 'references-list');
+    choices.setAttribute('role', 'group'); choices.setAttribute('aria-label', 'References');
+    let ticket = 0;
+    const show = async (next: 'bibliography' | 'witness') => {
+      const own = ++ticket; view.section = next === 'witness' ? 'witnesses' : 'bibliography';
+      for (const choice of choices.querySelectorAll<HTMLElement>('[data-kind]')) choice.setAttribute('aria-pressed', String(choice.dataset.kind === next));
+      content.replaceChildren(); content.setAttribute('aria-label', next === 'witness' ? 'Witnesses' : 'Bibliography');
+      await tools.mountResources(content, next);
+      if (own === ticket && view.root.isConnected && this.fullscreen === view && !this.restoring && view.root.dataset.mounted) this.remember();
+    };
+    for (const [value, label] of [['bibliography', 'Bibliography'], ['witness', 'Witnesses']] as const) {const choice = button(label, () => show(value), 'segment'); choice.dataset.kind = value; choices.append(choice);}
+    content.setAttribute('role', 'region');
+    view.actions.prepend(choices); body.replaceChildren(content);
+    const golden = this.project.golden_versions?.length ? el('p', 'muted references-golden', 'Collation witnesses for the Golden Edition are in its Sources view.') : null;
+    if (golden) body.append(golden);
+    this.referencesShow = show; view.dispose = () => {ticket++; if (this.referencesShow === show) this.referencesShow = null;};
+    await show(kind); view.root.dataset.mounted = 'true';
+  }
+  /** Edit source: the project's source draft, resumed, or started from the source edition the text reads. */
+  private async editSource() {
+    if (!this.project || !this.edition || this.project.project.archived) return;
+    await this.openFullscreen('source');
+  }
+  private async sourceDraft(): Promise<SourceDraftState> {
+    const project = this.project!, edition = this.edition!;
+    const drafts = await api<SourceDraftState[]>(`/projects/${project.project.project_id}/source-drafts`);
+    const source = project.source_editions.find(s => s.source_edition_id === edition.source_edition_id) ?? project.source_editions.find(s => s.source_edition_id === project.project.selected_source_edition_id);
+    const editing = drafts.filter(d => d.state === 'editing');
+    const pending = editing.find(d => source && [d.parent_source_edition_id, d.working_source_edition_id].includes(source.source_edition_id)) ?? editing[0];
+    if (pending) return pending;
+    if (!source) throw new Error('This project has no source edition to edit.');
+    return api<SourceDraftState>(`/source-editions/${source.source_edition_id}/drafts/open`, 'POST', {operation_id: operation(), base_text_version_id: source.active_text_version_id});
+  }
+  private async startSourceDraft(draft: SourceDraftState, passage?: number) {
+    if (!this.project || draft.project_id !== this.project.project.project_id) return;
+    await this.openFullscreen('source', {draft, passage});
+  }
+  /** The source editor, in its place over the text. Close keeps the draft; Finish and Abandon end it. */
+  private async sourcePlace(body: HTMLElement, view: PlaceView, options: PlaceOptions) {
+    const project = this.project!, workspace = el('div', 'source-edit-workspace'); body.replaceChildren(workspace);
+    const draft = options.draft ?? await this.sourceDraft(); if (this.fullscreen !== view) return;
+    const source = project.source_editions.find(s => s.source_edition_id === draft.parent_source_edition_id);
+    const context = view.root.querySelector<HTMLElement>('.pane-context'); if (context && source) context.textContent = `${project.project.title} · ${source.name}`;
+    const edition = project.editions.find(e => e.source_edition_id === draft.parent_source_edition_id && e.text_version_id === draft.base_text_version_id && e.purpose === 'readable') ?? this.edition!;
+    this.sourceEditor?.dispose();
+    const editor = new SourceEditor(workspace, draft, edition, this.appearance.libraryId, () => this.endSourceEdit(), () => this.rememberView());
+    this.sourceEditor = editor; this.rememberView();
+    // The source is edited in Translate's typography, whichever mode is under it, and follows Settings while it is open.
+    const typography = () => this.appearance.scope(view.root, 'editor'); typography(); document.addEventListener('kanava:after-appearance', typography);
+    view.dispose = () => {document.removeEventListener('kanava:after-appearance', typography); void editor.flush().catch(report).finally(() => editor.dispose()); if (this.sourceEditor === editor) {this.sourceEditor = null; this.rememberView();}};
+    await editor.mount(options.passage);
+  }
+  /** A mode from anywhere: places over the text close first, then the text shows in that mode. */
+  private async goToMode(view: Mode) {
+    if (!this.project || !this.edition) return;
+    const current = view === 'publish' ? this.publishing : this.view === view && !this.publishing;
+    if (this.glossaryTable) await this.closeGlossaryTable(current);
+    if (this.fullscreen) await this.closeFullscreen(current);
+    if (current) {if (!this.restoring && !this.jumping) this.remember(); return;}
+    if (view === 'publish') await this.publish(); else await this.switchView(view);
+  }
+  /** Read's options, from the menu or Search: the reading layout and whether each passage's review state shows. */
+  private setReadingLayout(layout: keyof typeof layouts) {this.viewport?.setLayout(layout); this.syncChecks();}
+  private setReviewShown(shown: boolean) {
+    this.reviewShown = shown; this.viewport?.setReview(shown); this.syncChecks();
+    try { recoveryStorage.setItem('kanava-reader-review', String(shown)); } catch { /* The choice lasts for this window. */ }
   }
   /** Opens a note's passage at its Notes tab. */
   private async showNote(note: Note) {
@@ -1888,71 +2150,157 @@ class Workbench {
     const bounds = this.scroll.getBoundingClientRect(), row = [...this.scroll.querySelectorAll<HTMLElement>('.segment-row')].find(node => node.getBoundingClientRect().bottom > bounds.top);
     return row ? {id: Number(row.dataset.segment), top: row.getBoundingClientRect().top - bounds.top, scroll: this.scroll.scrollTop} : null;
   }
-  /** Places take the text area, each with one header: what it is, whose it is, and Close. Esc returns to the
-   * same passage, selection and place. A place that belongs to a project needs that project open. */
-  private async openFullscreen(name: View, options: {project?: string; section?: SettingsSection; projectSection?: ProjectSection; layout?: LibraryLayout; legacy?: boolean; golden?: GoldenPreparationOptions} = {}): Promise<boolean> {
-    if ((name === 'glossary' || name === 'guidelines' || name === 'notes' || name === 'processing' || name === 'search') && (!this.project || !this.edition)) return false;
-    const project = name === 'project' ? options.project ?? this.project?.project.project_id : name === 'golden' ? options.project : undefined;
-    if (name === 'project' && !project) return false;
-    const already = () => this.fullscreen?.name === name && this.fullscreen.project === project && !options.legacy &&
+  /** Places take the text area, each with one header: what it is, whose it is, and Close. A place opened from inside
+   * another is its child: the header names the parent, and Close, Esc and Back return there, as it was. A first place
+   * closes back to the same passage, selection and place in the text. A place for the project needs that project open. */
+  private async openFullscreen(name: View, options: PlaceOptions = {}): Promise<boolean> {
+    if (projectPlaces.has(name) && (!this.project || !this.edition)) return false;
+    const project = name === 'settings' ? options.project ?? this.settingsProject() ?? undefined : name === 'golden' ? options.project : undefined;
+    const top = this.fullscreen;
+    // A child opens over the place it came from, one level deep; a first place replaces whatever places are open.
+    const child = !!options.child && !!top && top.name !== name && name !== 'golden' && name !== 'library';
+    const already = () => this.fullscreen?.name === name && this.fullscreen.project === project && !options.draft &&
       (!options.golden || (options.golden.preparationId && this.fullscreen.preparation === options.golden.preparationId));
     if (already()) {
-      if (options.section) await this.settingsShow?.(options.section);
+      if (options.section) await this.placeSection(options.section);
       if (options.layout) await this.libraryRender?.(options.layout);
-      if (options.projectSection && this.projectSettings) {this.projectSettings.show(options.projectSection); return true;}
-      this.fullscreen!.root.focus({preventScroll: true}); return true;
+      this.fullscreen!.root.focus({preventScroll: true}); if (!this.restoring && !this.jumping) this.remember(); return true;
     }
     // A view still fading out goes at once; the new view takes over what it was to restore.
     const leaving = this.leaving; if (leaving) {leaving.root.remove(); this.leaving = null;}
-    if (name === 'project' || name === 'golden') await this.flush(); else await flushPolicies();
+    if (name === 'settings' || name === 'golden' || name === 'source') await this.flush(); else await flushPolicies();
     await this.closeGlossaryTable(false);
     if (already()) {this.fullscreen!.root.focus({preventScroll: true}); return true;}
     const switchingToGolden = name === 'golden' && !!this.project;
-    const previous = this.fullscreen ?? leaving;
-    const anchor = switchingToGolden ? null : previous ? previous.anchor : this.scrollAnchor();
-    const focus = switchingToGolden ? null : previous ? previous.focus : document.activeElement as HTMLElement | null;
-    const inspector = !switchingToGolden && (previous ? previous.inspector : this.inspectorMotion.open);
-    if (this.fullscreen) await this.closeFullscreen(false, true); else if (!leaving) this.appearance.retainCaret();
+    const parent = child ? (this.fullscreen!.parent ?? this.fullscreen!) : undefined;
+    // A child replaces another child; the place under both stays as it was.
+    if (child && this.fullscreen!.parent) await this.disposePlace(this.fullscreen!);
+    const previous = child ? null : this.fullscreen ?? leaving;
+    const anchor = switchingToGolden ? null : parent ? parent.anchor : previous ? previous.anchor : this.scrollAnchor();
+    const focus = switchingToGolden ? null : parent ? document.activeElement as HTMLElement | null : previous ? previous.focus : document.activeElement as HTMLElement | null;
+    const inspector = !switchingToGolden && (parent ? parent.inspector : previous ? previous.inspector : this.inspectorMotion.open);
+    const chosen = parent ? getSelection() : null, selection = chosen?.rangeCount ? chosen.getRangeAt(0).cloneRange() : null;
+    // Opening over the text, or opening a child, adds a history entry, so Back closes it; switching places replaces the entry.
+    const push = (child || !previous) && parent?.name !== 'golden' && options.history !== false && !this.restoring && !this.jumping;
+    const pushed = child ? push : previous ? previous.pushed : push;
+    if (child) {parent!.root.hidden = true; parent!.root.inert = true;}
+    else if (this.fullscreen) await this.closeFullscreen(false, true); else if (!leaving) this.appearance.retainCaret();
     if (switchingToGolden) {
       this.loadSequence++;
       await this.closePanel(false);
       await this.appearance.setContext(null, 'reader').catch(report);
       this.showLibraryHome();
     }
-    const title = placeTitles[name], context = name === 'project' ? this.projects.find(p => p.project_id === project)?.title ?? (project === this.project?.project.project_id ? this.project!.project.title : '') : name === 'library' || name === 'settings' || name === 'golden' ? '' : this.project!.project.title;
-    const root = el('section', 'fullscreen-view'), body = el('div', 'pane-body fullscreen-body'), {header, actions, titles} = placeHeader(title, context, () => this.closeFullscreen());
+    const title = placeTitles[name];
+    const context = name === 'library' || name === 'settings' || name === 'golden' ? '' : this.project?.project.title ?? '';
+    const close = () => this.closePlace();
+    const {header, actions, titles} = placeHeader(title, context, close, parent ? {title: placeTitles[parent.name], back: close} : undefined);
+    const root = el('section', 'fullscreen-view'), body = el('div', 'pane-body fullscreen-body');
     root.dataset.view = name; root.setAttribute('role', 'region'); root.setAttribute('aria-label', title); root.tabIndex = -1;
     if (name === 'glossary') {const info = iconButton('info', 'About Glossary', () => {body.querySelector('.glossary-pane')?.dispatchEvent(new Event('glossary:help'));}); info.classList.add('glossary-info'); info.setAttribute('aria-pressed', 'false'); info.setAttribute('aria-expanded', 'false'); actions.prepend(info);}
     root.append(header, body);
-    const view: NonNullable<Workbench['fullscreen']> = {name, root, body, project, preparation: options.golden?.preparationId, inspector, focus, anchor}; this.fullscreen = view;
+    const view: PlaceView = {name, root, body, actions, project, preparation: options.golden?.preparationId, inspector, focus, anchor, parent, pushed, depth: previous?.depth ?? 0, selection};
+    this.fullscreen = view;
     this.top.inert = this.scroll.inert = true; this.top.setAttribute('aria-hidden', 'true'); this.scroll.setAttribute('aria-hidden', 'true'); void this.syncPublish();
     if (this.inspectorMotion.open) void this.inspectorMotion.set(false);
     this.main.append(root); this.syncToolbar();
-    if (!previous) root.animate({opacity: [0, 1], transform: ['translateY(4px)', 'translateY(0)']}, motion());
-    if (name === 'library') {view.dispose = () => {this.libraryBrowser?.dispose(); this.libraryBrowser = null; this.projectsView?.dispose(); this.projectsView = null;}; await this.libraryPlace(body, actions, options.layout);}
-    else if (name === 'settings') await this.settingsPlace(body, view, options.section);
-    else if (name === 'notes') await this.notesPlace(body, view, options.legacy);
-    else if (name === 'processing') await this.processingPanel(body);
-    else if (name === 'project') {await this.projectPlace(body, project!); if (options.projectSection && this.fullscreen?.root === root) this.projectSettings?.show(options.projectSection);}
-    else if (name === 'search') await this.searchPlace(body, view);
-    else if (name === 'golden') {
+    if (!previous && !child) root.animate({opacity: [0, 1], transform: ['translateY(4px)', 'translateY(0)']}, motion());
+    if (name === 'golden') {
       const subtitle = el('p', 'pane-context');
       titles.append(subtitle);
-      if (project && !this.jumping && !this.restoring) this.remember();
       view.dispose = prepareGoldenEdition(body, actions, subtitle, {...this.goldenHost(), showProject: id => {
-        if (this.fullscreen === view && id && view.project !== id) {view.project = id; this.remember();}
+        if (this.fullscreen === view && id && view.project !== id) {view.project = id; this.remember(); this.goldenSettings(view);}
       }}, options.golden);
-    }
-    else await this.policyPanel(body, name);
-    if (this.fullscreen?.root === root && !root.contains(document.activeElement)) root.focus({preventScroll: true});
+      this.goldenSettings(view);
+    } else await this.mountPlace(view, options);
+    if (this.fullscreen === view && !root.contains(document.activeElement)) root.focus({preventScroll: true});
+    if (this.fullscreen === view && options.history !== false && !this.restoring && !this.jumping) {this.remember(push); if (push) view.depth = this.depth;}
     return true;
   }
-  private async closeFullscreen(restore = true, switching = false) {
+  /** What a place shows; drawn again when the edition it shows changes. */
+  private async mountPlace(view: PlaceView, options: PlaceOptions = {}) {
+    const {name, body, actions} = view;
+    if (name === 'library') {view.dispose = () => {this.libraryBrowser?.dispose(); this.libraryBrowser = null; this.projectsView?.dispose(); this.projectsView = null;}; await this.libraryPlace(body, actions, options.layout);}
+    else if (name === 'settings') await this.settingsPlace(body, view, isSettingsSection(options.section) ? options.section : undefined);
+    else if (name === 'notes') await this.notesPlace(body, view);
+    else if (name === 'processing') await this.processingPanel(body);
+    else if (name === 'search') await this.searchPlace(body, view);
+    else if (name === 'references') await this.referencesPlace(body, view, options.references ?? (options.section === 'witnesses' ? 'witness' : 'bibliography'));
+    else if (name === 'source') await this.sourcePlace(body, view, options);
+    else if (name === 'glossary' || name === 'guidelines') await this.policyPanel(body, name);
+  }
+  /** The Golden Edition's header links to its project's settings once a preparation has made the project. */
+  private goldenSettings(view: PlaceView) {
+    view.actions.querySelector('.golden-project-settings')?.remove();
+    if (!view.project) return;
+    const settings = iconButton('settings', 'Project settings', () => {void this.openSettings('general', view.project);});
+    settings.classList.add('golden-project-settings'); view.actions.insertBefore(settings, view.actions.lastElementChild);
+  }
+  /** A section of the place on screen: Settings' sections, or References' lists. */
+  private async placeSection(section: string) {
     const view = this.fullscreen; if (!view) return;
+    if (view.name === 'settings' && isSettingsSection(section)) await this.settingsShow?.(section);
+    else if (view.name === 'references' && (section === 'bibliography' || section === 'witnesses')) await this.referencesShow?.(section === 'witnesses' ? 'witness' : 'bibliography');
+  }
+  /** Places that show the bar's edition are drawn again for the edition it now shows. */
+  private async refreshEditionPlaces() {
+    for (const view of [this.fullscreen?.parent, this.fullscreen]) if (view && editionPlaces.has(view.name)) {
+      view.dispose?.(); view.dispose = undefined; view.body.replaceChildren(); if (view.name === 'glossary') this.glossaryPane = null;
+      await this.mountPlace(view, {section: view.section});
+    }
+  }
+  private async disposePlace(view: PlaceView) {
+    view.dispose?.(); view.dispose = undefined; view.root.remove();
+    if (view.name === 'glossary') this.glossaryPane = null;
+  }
+  /** Close, Esc and Back, one level: a child returns to the place it was opened from, a first place to the text. */
+  private async closePlace(fromHistory = false) {
+    const view = this.fullscreen; if (!view) return;
+    // Opening it added a history entry: the place closes at once, and Back takes the entry away; the popstate that follows
+    // finds the window already as the entry says.
+    const state = (history.state as Visit | null)?.kanava?.surface;
+    const ours = !!state && (view.parent ? state.child === view.name : state.place === view.name && !state.child);
+    const back = !fromHistory && view.pushed && ours && this.depth > 0 && this.depth === view.depth;
+    if (back) {this.skipPop++; history.back();}
+    if (!view.parent) {this.closingPlace = true; try {await this.closeFullscreen();} finally {this.closingPlace = false;} if (!fromHistory && !back && !this.restoring) this.remember(); return;}
     await flushPolicies(); if (this.fullscreen !== view) return;
+    const parent = view.parent; await this.disposePlace(view);
+    parent.root.hidden = false; parent.root.inert = false; this.fullscreen = parent; this.syncToolbar();
+    if (parent.name === 'settings') await this.settingsReload?.();
+    // Focus and the selection go back to where they were in the parent, as the source editor's caret.
+    const range = view.selection?.startContainer.isConnected && parent.root.contains(view.selection.startContainer) ? view.selection : null;
+    const start = range ? range.startContainer instanceof HTMLElement ? range.startContainer : range.startContainer.parentElement : null;
+    const target = (view.focus?.isConnected && parent.root.contains(view.focus) ? view.focus : null) ?? start?.closest<HTMLElement>('[contenteditable="true"]') ?? parent.root;
+    target.focus({preventScroll: true});
+    if (range) {const current = getSelection(); current?.removeAllRanges(); current?.addRange(range);}
+    if (!fromHistory && !back && !this.restoring) this.remember();
+  }
+  /** Shows exactly these places over the text, as a link, a reload, Back or Forward ask; history is left as it is. */
+  private async applySurface(target: Surface | null) {
+    const top = this.fullscreen, root = top?.parent ?? top;
+    if (!target) {if (top && root?.name !== 'golden') {if (top.parent) await this.closePlace(true); if (this.fullscreen) await this.closeFullscreen();} return;}
+    // The section and the other project belong to whichever place is Settings, or else to the first place.
+    const forChild = target.child === 'settings', rootOptions = forChild ? {} : {section: target.section, project: target.of};
+    if (!root || root.name !== target.place || (!forChild && target.of && root.project !== target.of)) {
+      if (!await this.openFullscreen(target.place, {...rootOptions, history: false})) return;
+    } else {
+      if (top !== root && top?.name !== target.child) await this.closePlace(true);
+      if (!forChild && target.section && root.section !== target.section) await this.placeSection(target.section);
+    }
+    const now = this.fullscreen, child = now?.parent ? now : null;
+    if (target.child && child?.name !== target.child) await this.openFullscreen(target.child, {child: true, history: false, ...(forChild ? {section: target.section, project: target.of} : {})});
+    else if (!target.child && child) await this.closePlace(true);
+  }
+  private async closeFullscreen(restore = true, switching = false) {
+    let view = this.fullscreen; if (!view) return;
+    await flushPolicies(); if (this.fullscreen !== view) return;
+    // A child goes at once; the place under it closes as a first place does.
+    if (view.parent) {const parent = view.parent; await this.disposePlace(view); parent.root.hidden = false; this.fullscreen = view = parent;}
     view.dispose?.(); view.dispose = undefined;
     this.fullscreen = null; this.glossaryPane = null; view.root.inert = true;
     if (view.name === 'golden' && !this.jumping && !this.restoring) this.remember();
+    // Closed by anything but Close (a project opened from it, a mode chosen), it leaves no entry that would open it again.
+    else if (!switching && !this.closingPlace && !this.jumping && !this.restoring && (history.state as Visit | null)?.kanava?.surface) this.remember();
     // The text comes back at once, with its place, caret and focus; the view fades out over it, inert.
     const fade = restore ? view.root.animate({opacity: [1, 0], transform: ['translateY(0)', 'translateY(3px)']}, motion('fast')).finished.catch(() => {}) : null;
     if (restore) this.leaving = view;
@@ -1967,6 +2315,7 @@ class Workbench {
         const anchor = view.anchor, row = anchor ? this.scroll.querySelector<HTMLElement>(`[data-segment="${anchor.id}"]`) : null;
         if (anchor && row) this.scroll.scrollTop += row.getBoundingClientRect().top - this.scroll.getBoundingClientRect().top - anchor.top; else if (anchor) this.scroll.scrollTop = anchor.scroll;
         if (!this.appearance.restoreCaret() && view.focus?.isConnected && !view.focus.closest('[inert]')) view.focus.focus({preventScroll: true});
+        else if (!this.project) this.scroll.querySelector<HTMLElement>('.library-home')?.focus({preventScroll: true});
       } else document.dispatchEvent(new CustomEvent('kanava:retain-selection', {detail: null}));
     }
     await fade;
@@ -2184,11 +2533,12 @@ class Workbench {
       if(this.edition?.translation_edition_id!==eid)return;this.noteCountEdition=eid;this.noteCountAt=Date.now();this.noteCounts=new Map(result.counts.map(r=>[r.segment_id,r]));this.syncPairControls();this.syncInspector();
     }finally{this.noteCountBusy=false;}
   }
-  private async legacyNotesPanel(container: HTMLElement) {
-    if (!this.project || !this.edition) return;
-    const projectId = this.project.project.project_id, edition = this.edition;
-    const ownedRoot = el('section', 'editorial-workbench'); container.replaceChildren(ownedRoot);
-    const pane = new EditorialPane(ownedRoot, {projectId, sourceId: edition.source_edition_id, libraryId: this.appearance.libraryId,
+  /** The tools every note shares, wherever it shows: its details, history, anchor and variant readings, and the project's references. */
+  private noteTools(): NoteTools {
+    const project = this.project!, projectId = project.project.project_id, edition = this.edition!;
+    const key = `${projectId}:${edition.translation_edition_id}`;
+    if (this.noteToolsFor === key && this.notesTools) return this.notesTools;
+    const tools = new NoteTools({projectId, sourceId: edition.source_edition_id, libraryId: this.appearance.libraryId,
       anchor: async () => {
         if (this.project?.project.project_id !== projectId || this.edition?.translation_edition_id !== edition.translation_edition_id) throw new Error('Return to the original project and edition before capturing an annotation.');
         await this.flush();
@@ -2205,8 +2555,9 @@ class Workbench {
       },
       openDraft: (draft, passage) => this.startSourceDraft(draft, passage),
       navigate: note => this.navigateNote(note),
+      changed: async () => {document.dispatchEvent(new Event('kanava:notes-changed')); await this.threadPane?.refresh(); await this.conversation?.refresh?.();},
     });
-    this.editorialPane = pane; await pane.mount();
+    this.notesTools = tools; this.noteToolsFor = key; return tools;
   }
   private navigateProjectMatch(match: ProjectMatch) {return this.jump(() => this.projectMatch(match));}
   private async projectMatch(match: ProjectMatch) {
@@ -2214,8 +2565,13 @@ class Workbench {
     const project = this.project;
     await this.flush();
     if (match.kind === 'annotations') {
-      if (!await this.projectNotes(true)) return;
-      await this.editorialPane?.showNote(match.annotation_id!, {field: match.field!, start: match.start, end: match.end, text_sha256: match.text_sha256});
+      // A note found by search opens where it lives: its passage's Review tab, or Notes for a note on the whole project.
+      const note = await api<Note>(`/projects/${project.project.project_id}/editorial/notes/${match.annotation_id}`);
+      if (note.segment_id && note.text_version_id) {await this.showNote(note); return;}
+      // A reply is shown in its conversation, under the note that began it.
+      let root = note; for (let depth = 0; root.parent_annotation_id && depth < 8; depth++) root = await api<Note>(`/projects/${project.project.project_id}/editorial/notes/${root.parent_annotation_id}`);
+      if (!await this.projectNotes()) return;
+      await this.threadPane?.reveal(root.annotation_id, {annotation_id: note.annotation_id, field: match.field!, start: match.start, end: match.end, text_sha256: match.text_sha256});
       return;
     }
     const edition = project.editions.find(e => match.translation_edition_id ? e.translation_edition_id === match.translation_edition_id : e.text_version_id === match.text_version_id);

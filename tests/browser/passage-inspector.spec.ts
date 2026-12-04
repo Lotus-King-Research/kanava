@@ -59,10 +59,10 @@ test('the inspector shows only the selected passage: header, tabs with counts, a
   await expect(tab(page, 'Words')).toBeFocused(); await expect(tab(page, 'Words')).toHaveAttribute('aria-selected', 'true');
   await expect(inspector(page).locator('[role=tabpanel]')).toHaveAttribute('aria-labelledby', 'inspector-tab-words');
   // Never a second side surface: every passage tool opens a tab of the same inspector.
-  await tool(page, 9, 'Versions'); await expect(tab(page, 'History')).toHaveAttribute('aria-selected', 'true');
-  await tool(page, 9, 'Annotations'); await expect(tab(page, 'Review')).toHaveAttribute('aria-selected', 'true');
+  await tool(page, 9, 'History'); await expect(tab(page, 'History')).toHaveAttribute('aria-selected', 'true');
+  await tool(page, 9, 'Review'); await expect(tab(page, 'Review')).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('.inspector-shell')).toHaveCount(1); await expect(page.locator('.versions-shell, .versions-panel')).toHaveCount(0);
-  await expect(row(page, 9).getByRole('button', {name: 'Versions', exact: true})).toHaveAttribute('aria-pressed', 'false');
+  await expect(row(page, 9).getByRole('button', {name: 'History', exact: true})).toHaveAttribute('aria-pressed', 'false');
 });
 
 test('Ready in the footer acknowledges the findings its label names', async ({page}) => {
@@ -77,7 +77,7 @@ test('Ready in the footer acknowledges the findings its label names', async ({pa
 });
 
 test('the header follows the translation as it is typed, and the counts and Ready stay', async ({page}) => {
-  await open(page); await tool(page, 4, 'Versions'); await expect(tab(page, 'History')).toHaveText('History1');
+  await open(page); await tool(page, 4, 'History'); await expect(tab(page, 'History')).toHaveText('History1');
   const target = row(page, 4).getByRole('textbox'); await target.click();
   await target.evaluate(node => { const range = document.createRange(); range.selectNodeContents(node); range.collapse(false); getSelection()!.removeAllRanges(); getSelection()!.addRange(range); });
   await page.keyboard.type(' Indeed.');
@@ -115,9 +115,9 @@ const homes: [string, (page: Page) => Promise<void>, (page: Page) => Promise<voi
     async page => {await expect(tab(page, 'Words')).toHaveAttribute('aria-selected', 'true'); await expect(page.locator('.words-alignment')).toHaveAttribute('open', ''); await expect(page.locator('.relationship')).toHaveCount(1);}],
   ['Ctrl/⌘ + Alt + M opens Words at the alignment', async page => {await row(page, 4).getByRole('textbox').click(); await page.keyboard.press('ControlOrMeta+Alt+m');},
     async page => {await expect(page.locator('.words-alignment')).toHaveAttribute('open', ''); await expect(page.locator('.token-bank')).toHaveCount(2);}],
-  ['the Annotations tool opens the conversation', page => tool(page, 4, 'Annotations'),
+  ['the Review tool opens the conversation', page => tool(page, 4, 'Review'),
     async page => {await expect(tab(page, 'Review')).toHaveAttribute('aria-selected', 'true'); await expect(title(page)).toHaveText('Passage 04'); await expect(inspector(page).locator('.conversation')).toBeVisible();}],
-  ['the Versions tool opens History', page => tool(page, 4, 'Versions'),
+  ['the History tool opens History', page => tool(page, 4, 'History'),
     async page => {await expect(tab(page, 'History')).toHaveAttribute('aria-selected', 'true'); await expect(page.getByRole('region', {name: 'Translation versions'}).locator('.version-entry')).toHaveCount(1); await expect(page.locator('.translation-history')).toContainText('Revision 1');}],
   ['the findings mark opens Review', async page => {await jump(page, 9); await row(page, 9).locator('.passage-mark[data-mark=finding]').click();},
     async page => {await expect(tab(page, 'Review')).toHaveAttribute('aria-selected', 'true'); await expect(inspector(page).locator('.conversation')).toContainText('gnosis');}],
@@ -136,19 +136,26 @@ for (const width of [1280, 1440, 1920]) test(`opening, closing and switching the
   for (const name of ['Review', 'History']) { await tab(page, name).click(); await settle(page); same(closed, await lines(page), name); }
   expect(await page.locator('.reading-canvas').evaluate(node => node.getBoundingClientRect().width)).toBe(block);
   await page.keyboard.press('Escape'); await settle(page); same(closed, await lines(page), 'closed again');
-  const mode = await page.locator('.workbench-body').getAttribute('data-pane'); expect(mode).toBe(width === 1920 ? 'beside' : 'over');
-  if (width === 1920) return;
-  // Pinned, the text block takes its narrower width once; after that the inspector's coming and going changes nothing.
-  await tool(page, 6, 'Alignment'); await inspector(page).getByRole('button', {name: 'Keep the pane beside the text', exact: true}).click();
+  const mode = await page.locator('.workbench-body').getAttribute('data-pane'); expect(mode).toBe(width === 1920 ? 'beside' : width === 1440 ? 'pinned' : 'over');
+  if (width !== 1440) return;
+  // Docked by default where the text keeps two thirds of its measure; floating is a choice, and either way the inspector's
+  // coming and going changes nothing.
+  await tool(page, 6, 'Alignment'); const pin = inspector(page).getByRole('button', {name: 'Keep the inspector beside the text', exact: true});
+  await expect(pin).toHaveAttribute('aria-pressed', 'true'); await pin.click();
+  await expect(page.locator('.workbench-body')).toHaveAttribute('data-pane', 'over'); await settle(page);
+  const floating = await lines(page); await page.keyboard.press('Escape'); await settle(page); same(floating, await lines(page), 'floating, closed');
+  await tool(page, 6, 'History'); await settle(page); same(floating, await lines(page), 'floating, reopened');
+  // Docked again, the block takes its narrower width once and ends where the inspector begins.
+  await inspector(page).getByRole('button', {name: 'Keep the inspector beside the text', exact: true}).click();
   await expect(page.locator('.workbench-body')).toHaveAttribute('data-pane', 'pinned'); await settle(page);
-  const pinned = await lines(page); await page.keyboard.press('Escape'); await settle(page); same(pinned, await lines(page), 'pinned, closed');
-  await tool(page, 6, 'Versions'); await settle(page); same(pinned, await lines(page), 'pinned, reopened');
+  const docked = await lines(page); await page.keyboard.press('Escape'); await settle(page); same(docked, await lines(page), 'docked, closed');
+  await tool(page, 6, 'History'); await settle(page);
   const text = (await page.locator('.reading-canvas').boundingBox())!, pane = (await inspector(page).boundingBox())!;
   expect(text.x + text.width).toBeLessThanOrEqual(pane.x + 1);
 });
 
 test('where there is no room the inspector floats over the text, below the bar, which stays in reach', async ({page}) => {
-  await open(page, 1440); await tool(page, 4, 'Alignment'); await settle(page);
+  await open(page, 1280); await tool(page, 4, 'Alignment'); await settle(page);
   await expect(page.locator('.workbench-body')).toHaveAttribute('data-pane', 'over');
   const shell = (await page.locator('.inspector-shell').boundingBox())!, bar = (await page.locator('.app-bar').boundingBox())!;
   expect(shell.y).toBeGreaterThanOrEqual(bar.y + bar.height - 1);
@@ -156,7 +163,10 @@ test('where there is no room the inspector floats over the text, below the bar, 
   // The bar stays in reach above it.
   await page.getByRole('button', {name: 'Application menu', exact: true}).click(); await expect(page.getByRole('menu', {name: 'Application menu', exact: true})).toBeVisible();
   await page.keyboard.press('Escape'); await expect(page.getByRole('menu', {name: 'Application menu', exact: true})).toBeHidden();
-  await inspector(page).getByRole('button', {name: 'Close', exact: true}).click(); await expect(inspector(page)).toBeHidden();
+  // Floating, it leaves the passage's own tools uncovered.
+  const tools = (await row(page, 4).getByRole('toolbar').boundingBox())!, floating = (await page.locator('.inspector-shell').boundingBox())!;
+  expect(tools.x + tools.width).toBeLessThanOrEqual(floating.x + 1);
+  await inspector(page).getByRole('button', {name: 'Close inspector', exact: true}).click(); await expect(inspector(page)).toBeHidden();
 });
 
 test('the inspector’s motion animates only transform and opacity', async ({page}) => {
@@ -182,7 +192,7 @@ test('the Review tab shows findings on open, without scrolling', async ({page}) 
 
 test('one inspector width, resized by dragging or from the keyboard, and remembered', async ({page}) => {
   try {
-    await open(page); await tool(page, 4, 'Versions'); await settle(page);
+    await open(page); await tool(page, 4, 'History'); await settle(page);
     const edge = page.getByRole('separator', {name: 'Inspector width', exact: true}), width = () => inspector(page).evaluate(node => Math.round(node.getBoundingClientRect().width));
     expect(await width()).toBe(350); await expect(edge).toHaveAttribute('aria-valuenow', '350');
     const box = (await edge.boundingBox())!, x = box.x + box.width / 2, y = box.y + box.height / 2;
@@ -196,7 +206,7 @@ test('one inspector width, resized by dragging or from the keyboard, and remembe
     // Saved as the inspector-width appearance value, it is the same width in every tab, passage and window.
     await expect.poll(async () => (await (await page.request.get('/api/appearance/context')).json()).layers.global.data.values['inspector-width']).toBe(624);
     await tab(page, 'Words').click(); expect(await width()).toBe(624);
-    await page.reload(); await tool(page, 2, 'Annotations'); await settle(page); expect(await width()).toBe(624);
+    await page.reload(); await tool(page, 2, 'Review'); await settle(page); expect(await width()).toBe(624);
   } finally { await resetWidth(page); }
 });
 
@@ -279,7 +289,7 @@ test('Esc in a glossary table cell leaves the cell, then closes the table, then 
 });
 
 test('the inspector and the full-screen views are built from the pane kit', async ({page}) => {
-  await open(page); await tool(page, 4, 'Versions'); await settle(page);
+  await open(page); await tool(page, 4, 'History'); await settle(page);
   for (const part of ['.pane-header .pane-title', '.pane-header .pane-context', '.pane-header .pane-actions', '.pane-body', '.pane-footer']) await expect(inspector(page).locator(part)).toBeVisible();
   await expect(inspector(page).locator('.pane-header')).toHaveCSS('height', '48px');
   for (const name of ['Review', 'Words', 'History']) {
