@@ -120,11 +120,15 @@ def test_policy_inputs_change_with_every_stored_input_of_the_effective_policy(li
 
     seen = [inputs()]
     assert inputs() == seen[0]
-    for scope, key, value in ((pid, 'shared_policies', []), (pid, 'glossary_selection', {'collection_id': None}),
-                              (pid, 'reference_dictionaries', {'sources': []}), ('global', 'reference_dictionaries', {'sources': []})):
-        with r.transaction() as db:
-            r.save_setting(db, scope, key, value, 0)
-        seen.append(inputs())
+    for scope, key, values in ((pid, 'shared_policies', ([], ['policy_none'])),
+                               (pid, 'glossary_selection', ({'collection_id': None}, {'collection_id': 'policy_none'})),
+                               (pid, 'reference_dictionaries', ({'sources': []}, {'sources': ['first']})),
+                               ('global', 'reference_dictionaries', ({'sources': []}, {'sources': ['first']}))):
+        # Creating a selection and updating it each give new inputs.
+        for version, value in enumerate(values):
+            with r.transaction() as db:
+                r.save_setting(db, scope, key, value, version)
+            seen.append(inputs())
     s.policies.save('policy_inputs', PolicyInput(name='Inputs', scope='project', scope_id=pid, expected_revision=0), 'policy-inputs')
     seen.append(inputs())
     s.policies.save('policy_inputs', PolicyInput(name='Inputs', scope='project', scope_id=pid, expected_revision=1,
@@ -136,6 +140,33 @@ def test_policy_inputs_change_with_every_stored_input_of_the_effective_policy(li
     s.policies.save('policy_other', PolicyInput(name='Other', scope='project', scope_id=other, expected_revision=0,
                                                 guidelines=Guidelines(style='Long sentences.')), 'policy-other')
     assert inputs() == seen[-1]
+
+
+def test_a_warm_poll_reuses_each_passages_verdict_after_a_large_glossary_change(tmp_path, monkeypatch):
+    """After a glossary loses many terms, only the first poll compares them with the approved passages."""
+    from kanava import passages
+    s = Services(tmp_path / 'library')
+    project = rhythm(s)
+    pid = project['project']['project_id']
+    eid = edition(desk.status(s, pid), 'readable')['translation_edition_id']
+    terms = [GlossaryEntry(entry_id=f'term-{i}', headword=f'ཀཀ{i}', preferred=f'word {i}') for i in range(2000)]
+    s.policies.save('policy_big', PolicyInput(name='Big', scope='project', scope_id=pid, expected_revision=0, entries=terms), 'big-1')
+    for segment_id in (2, 3, 4):
+        s.editor.ready(eid, segment_id, ReadyInput(revision=1, acknowledge_findings=True), f'big-ready-{segment_id}')
+    s.policies.save('policy_big', PolicyInput(name='Big', scope='project', scope_id=pid, expected_revision=1, entries=terms[:1]), 'big-2')
+    calls = []
+    original = passages.policy_delta
+    monkeypatch.setattr(passages, 'policy_delta', lambda before, after: calls.append(1) or original(before, after))
+    assert edition(desk.status(s, pid), 'readable')['ready'] == 3
+    assert len(calls) == 1
+    assert edition(desk.status(s, pid), 'readable')['ready'] == 3
+    assert len(calls) == 1
+    # A full cache evicts its oldest inputs without disturbing the answer.
+    monkeypatch.setattr(passages, 'CURRENT_POLICY_LIMIT', 1)
+    other = seed(s, 'Another text', 'another-big')['project']['project_id']
+    assert edition(desk.status(s, other), 'readable')['ready'] == 0
+    assert edition(desk.status(s, pid), 'readable')['ready'] == 3
+    assert len(passages.CURRENT_POLICY) == 1
 
 
 def test_the_english_title_is_the_readable_editions_first_heading(tmp_path):

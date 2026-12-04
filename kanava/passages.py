@@ -2,17 +2,19 @@
 from __future__ import annotations
 
 import json
-from collections import Counter
+from collections import Counter, OrderedDict
 from contextlib import nullcontext
 
 from .errors import fail
 from .integrity import digest, json_bytes
 
 FILTERS = ('untranslated', 'draft', 'alignment', 'ai_findings', 'policy_updates', 'not_ready', 'ready')
-# Each edition's current policy reference, and how it differs from retained snapshots, by policy inputs. The
-# bar polls Ready progress, so a large glossary is read again only after a policy or selection changes.
-CURRENT_POLICY: dict[str, dict] = {}
-CURRENT_POLICY_LIMIT = 256
+# Each edition's current policy reference by policy inputs, with each retained snapshot's verdict per passage.
+# The bar polls Ready progress, so a large glossary is read and compared again only after a policy or selection
+# changes. Verdicts, not the changed terms (possibly a whole glossary), are kept between requests.
+CURRENT_POLICY: OrderedDict[str, dict] = OrderedDict()
+CURRENT_POLICY_LIMIT = 32
+VERDICT_LIMIT = 25_000
 SCOPES = {'all', 'source', 'target', 'annotations'}
 # The latest AI review of one pair revision, for the passage filter and the editor's gutter.
 AI_REVIEW = """SELECT ar.content FROM events ev
@@ -166,7 +168,7 @@ class Passages:
                     continue
                 authority = human_ready(row, edition_id)
                 baseline = row['draft_policy'] if row['dirty'] else row['ready_policy'] if authority else row['head_policy']
-                policy_changed = outdated(baseline, source)
+                policy_changed = outdated(baseline, row['segment_id'], source)
                 ready = authority and not row['dirty'] and not policy_changed
                 review = json.loads(row['ai_review']) if row['ai_review'] else None
                 flags = dict(untranslated=not bool(target.strip()), draft=bool(row['dirty']),
@@ -190,22 +192,33 @@ class Passages:
         """Whether the policy a decision was retained under differs, for one passage's source, from the
         edition's current applicable policy."""
         key = self.s.policies.inputs(db, edition)
-        current, policy = CURRENT_POLICY.get(key), None
+        current, policy, deltas = CURRENT_POLICY.get(key), None, {}
         if current is None:
             policy = self.s.policies.effective(db, edition)
-            current = {'ref': digest(json_bytes(policy)), 'deltas': {}}
-            while len(CURRENT_POLICY) >= CURRENT_POLICY_LIMIT:
-                CURRENT_POLICY.pop(next(iter(CURRENT_POLICY)), None)
+            current = {'ref': digest(json_bytes(policy)), 'verdicts': {}}
             CURRENT_POLICY[key] = current
-        def outdated(ref, source):
+        try:
+            CURRENT_POLICY.move_to_end(key)
+            while len(CURRENT_POLICY) > CURRENT_POLICY_LIMIT:
+                CURRENT_POLICY.popitem(last=False)  # One atomic call: safe beside other request threads.
+        except KeyError:
+            pass  # Another request evicted it meanwhile; this request keeps its own copy.
+        verdicts = current['verdicts']
+        def outdated(ref, segment_id, source):
+            # A passage's source and a retained snapshot never change, so their verdict is kept for these inputs.
             nonlocal policy
             if not ref or ref == current['ref']:
                 return False
-            if ref not in current['deltas']:
-                policy = policy or self.s.policies.effective(db, edition)
-                current['deltas'][ref] = policy_delta(self.r.document(db, ref), policy)
-            every_passage, terms = current['deltas'][ref]
-            return every_passage or any(term in source for term in terms)
+            verdict = verdicts.get((ref, segment_id))
+            if verdict is None:
+                if ref not in deltas:
+                    policy = policy or self.s.policies.effective(db, edition)
+                    deltas[ref] = policy_delta(self.r.document(db, ref), policy)
+                every_passage, terms = deltas[ref]
+                verdict = every_passage or any(term in source for term in terms)
+                if len(verdicts) < VERDICT_LIMIT:
+                    verdicts[(ref, segment_id)] = verdict
+            return verdict
         return outdated
 
     def ready_count(self, edition_id, *, db):
@@ -217,7 +230,7 @@ class Passages:
         if not marked:
             return 0
         outdated = self._outdated(db, edition)
-        return sum(not outdated(row['ready_policy'], row['source_text']) for row in marked)
+        return sum(not outdated(row['ready_policy'], row['segment_id'], row['source_text']) for row in marked)
 
     def unresolved(self, edition_id, after, direction, query='', scope='all', status='all'):
         if direction not in {-1, 1} or after < 0:
