@@ -35,7 +35,8 @@ const sections = [['translation', 'Translation instructions'], ['terminology', '
 export function sharedCollections(projectId: string, edition: Edition, flush: () => Promise<void>, applied: (context: Context) => Promise<void> | void, loaded?: {policies: Policy[]; context: Context}) {
   const shared = el('details', 'control-group shared-collections'), summary = el('summary', '', 'Shared collections for this project');shared.append(summary);
   // Whether the controls hold a selection not yet applied. One changed back, or saved, is not: the section reads again.
-  let unapplied = () => false;
+  // `reads` orders the section's reads; applying a selection makes every read started before it out of date.
+  let unapplied = () => false, reads = 0;
   const fill = (policies: Policy[], context: Context) => {
     const mode = select([{value: 'all', label: 'All shared glossary collections'}, {value: 'selected', label: 'Selected glossary collections only'}], context.selection === null ? 'all' : 'selected');
     const choices = el('div'); const selected = new Set(context.selection ?? policies.filter(p => p.scope === 'global').map(p => p.policy_id));
@@ -50,7 +51,7 @@ export function sharedCollections(projectId: string, edition: Edition, flush: ()
     }
     const updateChoices = () => {choices.hidden = mode.value === 'all';};mode.onchange = updateChoices;updateChoices();
     shared.append(field('Shared collection selection', mode), choices, button('Apply shared collections', async () => {
-      await flush();shared.inert = true;try {
+      await flush();shared.inert = true;reads++;try {
         const result = await api<{selection: string[] | null; selection_version: number}>(`/projects/${projectId}/shared-policies`, 'PUT', {expected_version: context.selection_version, collection_ids: mode.value === 'all' ? null : [...selected]});
         Object.assign(context, result);notify('Shared collections updated. Affected passages are flagged for review.');
         await applied(await api<Context>(`/editions/${edition.translation_edition_id}/policy-context?summary=true`));
@@ -60,8 +61,8 @@ export function sharedCollections(projectId: string, edition: Edition, flush: ()
   if (loaded) fill(loaded.policies, loaded.context);
   else {
     // Each opening reads again, and only the latest read fills the section: one started before it was closed and opened
-    // again could leave out a collection imported meanwhile.
-    let reads = 0;
+    // again could leave out a collection imported meanwhile, and one started before a selection was applied would bring
+    // the earlier selection back.
     shared.addEventListener('toggle', () => {
       if (!shared.open || unapplied()) return;
       const read = ++reads;
@@ -247,7 +248,12 @@ export class PolicyPane {
     // In the Glossary these are its own collection actions, once, for the collection its menu shows.
     if (!this.host) {
       actions.append(button('Duplicate collection', () => {const duplicate = structuredClone(value);duplicate.policy_id = operation();duplicate.revision = 0;duplicate.name += ' copy';this.choice = duplicate.policy_id;void this.edit(duplicate).catch(report);}, 'quiet'));
-      actions.append(button('Export collection', () => exportCollection(value.name, async () => value, value.revision ? () => this.tableRows(value) : undefined), 'quiet'));
+      actions.append(button('Export collection', () => {
+        // The draft this editor holds for the collection when the export is asked for, whichever object holds it: a switch
+        // of collection, or an apply, finishing while the dialog is open does not change what it exports.
+        const draft = this.draft?.policy.policy_id === value.policy_id ? this.draft.policy : null;
+        exportCollection(value.name, async () => value, value.revision ? () => this.tableRows(value, draft) : undefined);
+      }, 'quiet'));
       if (old) actions.append(button('Revision history', () => this.history(old), 'quiet'), button('Used by', () => collectionUsage(old.policy_id), 'quiet'));
     }
     this.content.append(actions);if (copy) remember();if (focus) {restorePolicyFocus(this.content, focus);delete history.focus;}
@@ -266,14 +272,14 @@ export class PolicyPane {
   /** Export collection's CSV from Guidelines. Without a draft, the collection's table as saved now: the revision this
    * editor read may be older than rows completed in another window. With one, the table as Apply changes leaves it: this
    * draft's terms with the unfinished rows saved in the table, which stay until they are completed there. */
-  private async tableRows(value: Policy): Promise<GridRow[]> {
+  private async tableRows(value: Policy, draft: Policy | null): Promise<GridRow[]> {
     const table = await api<{rows: GridRow[]}>(`/policies/${value.policy_id}/table`);
-    if (this.draft?.policy !== value) return table.rows;
-    const cells = (entry: GlossaryEntry) => glossaryFields.map(key => entry[key] ?? ''), drafted = new Map(value.entries.map(entry => [entry.entry_id, entry]));
+    if (!draft) return table.rows;
+    const cells = (entry: GlossaryEntry) => glossaryFields.map(key => entry[key] ?? ''), drafted = new Map(draft.entries.map(entry => [entry.entry_id, entry]));
     const unfinished = (row: GridRow) => !row.cells[0].trim() || !row.cells[1].trim();
     const rows = table.rows.flatMap(row => drafted.has(row.entry_id) ? [{entry_id: row.entry_id, cells: cells(drafted.get(row.entry_id)!)}] : unfinished(row) ? [row] : []);
     const listed = new Set(rows.map(row => row.entry_id));
-    return [...rows, ...value.entries.filter(entry => !listed.has(entry.entry_id)).map(entry => ({entry_id: entry.entry_id, cells: cells(entry)}))];
+    return [...rows, ...draft.entries.filter(entry => !listed.has(entry.entry_id)).map(entry => ({entry_id: entry.entry_id, cells: cells(entry)}))];
   }
   private async migrateLegacy() {
     const prefix = `kanava-policy-draft:${this.library}:`, journals = await policyJournals(this.library);
