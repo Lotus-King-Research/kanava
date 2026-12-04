@@ -111,3 +111,37 @@ def test_moving_a_note_never_carries_its_other_passage_numbers_into_another_sour
     kept = s.annotations.save(pid, 'annotation_both', AnnotationSave(operation_id='generic-body', expected_revision=1,
         annotation=AnnotationInput(type='research', body='Both lines, one reading.', text_version_id=old['text_version_id'], segment_id=1)))
     assert kept['additional_segments'] == [2]
+
+
+def test_a_reused_request_never_carries_inherited_passages_into_another_source(joined):
+    """Inheriting the other passages fills in the saved note, not the caller's request (#213)."""
+    s, pid, version = joined
+    old = s.annotations.list(pid)[0]
+    request = AnnotationInput(type='research', body='Both lines, one reading.', text_version_id=old['text_version_id'], segment_id=1)
+    assert s.annotations.save(pid, 'annotation_both', AnnotationSave(operation_id='reuse-edit', expected_revision=1,
+                                                                     annotation=request))['additional_segments'] == [2]
+    assert 'additional_segments' not in request.model_fields_set
+    request.text_version_id, request.reattachment_reason = version, 'Passages 1 and 2 are now one passage.'
+    with pytest.raises(KanavaError) as refused:
+        s.annotations.save(pid, 'annotation_both', AnnotationSave(operation_id='reuse-move', expected_revision=2, annotation=request))
+    assert refused.value.code == 'ANNOTATION_ANCHOR_UNRESOLVED'
+
+
+def test_an_explicit_clear_is_a_different_operation_from_keeping_the_passages(joined):
+    from kanava.completion_contracts import AnnotationReattach
+    s, pid, _ = joined
+    old = s.annotations.list(pid)[0]
+    keep = AnnotationInput(type='research', body='Both lines.', text_version_id=old['text_version_id'], segment_id=1)
+    kept = s.annotations.save(pid, 'annotation_both', AnnotationSave(operation_id='same-operation', expected_revision=1, annotation=keep))
+    assert kept['additional_segments'] == [2]
+    clear = keep.model_copy(update={'additional_segments': []})
+    with pytest.raises(KanavaError) as conflict:
+        s.annotations.save(pid, 'annotation_both', AnnotationSave(operation_id='same-operation', expected_revision=1, annotation=clear))
+    assert conflict.value.code == 'IDEMPOTENCY_CONFLICT'
+    anchor = AnnotationInput(type='research', body='Both lines.', text_version_id=old['text_version_id'], segment_id=1)
+    s.editorial.reattach(pid, 'annotation_both', AnnotationReattach(operation_id='same-reattach', expected_revision=2,
+                                                                     anchor=anchor, reason='Keep both lines.'))
+    with pytest.raises(KanavaError) as conflict:
+        s.editorial.reattach(pid, 'annotation_both', AnnotationReattach(operation_id='same-reattach', expected_revision=2,
+            anchor=anchor.model_copy(update={'additional_segments': []}), reason='Keep both lines.'))
+    assert conflict.value.code == 'IDEMPOTENCY_CONFLICT'
