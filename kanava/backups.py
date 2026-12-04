@@ -28,7 +28,7 @@ from types import SimpleNamespace
 
 from pydantic import ValidationError
 
-from . import __version__, incremental_backups
+from . import __version__, artifact_nodes, incremental_backups
 from .contracts import (
     BackupFile,
     BackupManifest,
@@ -45,7 +45,7 @@ from .contracts import (
 )
 from .errors import KanavaError, fail
 from .integrity import digest, json_bytes, validate_alignment, validate_manifest, validate_tokens
-from .storage import Repository, identity, now
+from .storage import SCHEMA_VERSIONS, Repository, identity, now
 
 MAX_ARCHIVE = 64 * 1024**3
 MAX_EXPANDED = 256 * 1024**3
@@ -99,13 +99,13 @@ def checkpoint(db):
     return db.execute("SELECT coalesce(max(rowid),0) FROM records WHERE kind!='backup_task'").fetchone()[0]
 
 
-@lru_cache(maxsize=1)
-def expected_schema():
-    # Build trusted table/index/trigger definitions from this schema version.
+@lru_cache(maxsize=2)
+def expected_schema(version=1):
+    # Build trusted table/index/trigger definitions for one supported schema version.
     from .memory import Memory
 
     with tempfile.TemporaryDirectory(prefix="kanava-schema-") as tmp:
-        repository = Repository(tmp)
+        repository = Repository(tmp, schema=version)
         Memory(SimpleNamespace(repo=repository), None, None)
         with repository.connection() as db:
             return {(r[0], r[1]): r[2] for r in db.execute("SELECT type,name,sql FROM sqlite_master")}
@@ -122,7 +122,10 @@ def audit_snapshot(db):
     db.row_factory = sqlite3.Row
     try:
         db.execute("PRAGMA trusted_schema=OFF")
-        expected = expected_schema()
+        schema_version = db.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()[0]
+        if schema_version not in {str(v) for v in SCHEMA_VERSIONS}:
+            fail("BACKUP_SCHEMA", "This archive requires a different Kanava database version.")
+        expected = expected_schema(int(schema_version))
         actual = {(r[0], r[1]): r[2] for r in db.execute("SELECT type,name,sql FROM sqlite_master")}
         if any(key not in expected or expected[key] != sql for key, sql in actual.items()) or any(
             key not in actual
@@ -135,12 +138,30 @@ def audit_snapshot(db):
             or db.execute("PRAGMA foreign_key_check").fetchall()
         ):
             fail("BACKUP_INTEGRITY", "The archive database failed SQLite integrity or relation checks.")
-        if db.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()[0] != "1":
-            fail("BACKUP_SCHEMA", "This archive requires a different Kanava database version.")
         hashes = {row[0] for row in db.execute("SELECT hash FROM artifacts")}
+        shared = set()
         for row in db.execute("SELECT hash,content FROM artifacts"):
-            if digest(bytes(row[1])) != row[0]:
+            raw = bytes(row[1])
+            if not raw and schema_version != "1":
+                try:
+                    expanded = artifact_nodes.expand(db, row[0])
+                except artifact_nodes.DamagedNode:
+                    fail("BACKUP_INTEGRITY", f"Artifact {row[0]} failed its SHA-256 check.")
+                if expanded is not None:
+                    raw = expanded
+                    shared.add(row[0])
+            if digest(raw) != row[0]:
                 fail("BACKUP_INTEGRITY", f"Artifact {row[0]} failed its SHA-256 check.")
+        if schema_version != "1":
+            try:
+                artifact_nodes.check_graph(db, shared)
+            except artifact_nodes.DamagedNode as exc:
+                fail("BACKUP_INTEGRITY", f"Shared artifact storage is inconsistent: {exc}.")
+
+        def stored(ref):
+            """Verified bytes of an artifact, shared or not; None when it is absent."""
+            return artifact_nodes.read_artifact(db, ref) if ref else None
+
         objects = {}
 
         def refs(value, key=""):
@@ -181,20 +202,18 @@ def audit_snapshot(db):
 
         @lru_cache(maxsize=16)
         def profile(ref):
-            row = db.execute("SELECT content FROM artifacts WHERE hash=?", (ref,)).fetchone()
-            if row is None:
+            raw = stored(ref)
+            if raw is None:
                 fail("BACKUP_DEPENDENCY_MISSING", "A character profile is missing.")
-            return CharacterProfile.model_validate_json(row[0])
+            return CharacterProfile.model_validate_json(raw)
 
         for row in db.execute("SELECT id FROM records WHERE kind='text_version'"):
             version = TextVersion.model_validate(record(row[0]))
             artifact = record(version.source_artifact_id)
-            raw = db.execute(
-                "SELECT content FROM artifacts WHERE hash=?", (artifact["original_bytes_ref"],)
-            ).fetchone()
+            raw = stored(artifact["original_bytes_ref"])
             if (
                 raw is None
-                or bytes(raw[0]) != version.source_text.encode("utf-8")
+                or raw != version.source_text.encode("utf-8")
                 or digest(version.source_text) != version.source_sha256
                 or artifact["original_sha256"] != version.source_sha256
             ):
@@ -205,8 +224,8 @@ def audit_snapshot(db):
             from .source_content import image_media
             for segment in manifest.segments:
                 for asset in segment.source_content.assets if segment.source_content else []:
-                    raw = db.execute("SELECT content FROM artifacts WHERE hash=?", (asset.sha256,)).fetchone()
-                    if raw is None or digest(bytes(raw[0])) != asset.sha256 or not image_media(bytes(raw[0])):
+                    raw = stored(asset.sha256)
+                    if raw is None or not image_media(raw):
                         fail("BACKUP_INTEGRITY", "A source object's retained image is missing, corrupt or active content.")
         draft_layouts = set()
         for row in db.execute("SELECT id FROM records WHERE kind='source_draft'"):
@@ -214,8 +233,7 @@ def audit_snapshot(db):
             version = TextVersion.model_validate(record(draft.base_text_version_id))
             layout = (draft.base_text_version_id, draft.base_manifest_ref)
             if draft.base_manifest_ref and layout not in draft_layouts:
-                raw = db.execute('SELECT content FROM artifacts WHERE hash=?', (draft.base_manifest_ref,)).fetchone()
-                manifest = Manifest.model_validate_json(raw[0])
+                manifest = Manifest.model_validate_json(stored(draft.base_manifest_ref))
                 if manifest.text_version_id != version.text_version_id:
                     fail('BACKUP_INTEGRITY', 'A source draft identifies a different base layout.')
                 validate_manifest(version, manifest)
@@ -226,17 +244,16 @@ def audit_snapshot(db):
                     fail('BACKUP_INTEGRITY', 'A source checkpoint differs from its draft parent.')
         for row in db.execute("SELECT scope,data FROM settings WHERE key='source_lineage'"):
             ref = json.loads(row['data'])['lineage_ref']
-            raw = db.execute('SELECT content FROM artifacts WHERE hash=?', (ref,)).fetchone()
+            raw = stored(ref)
             if raw is None:
                 fail('BACKUP_DEPENDENCY_MISSING', 'Source correspondence is missing.')
-            lineage = SourceLineage.model_validate_json(raw[0])
+            lineage = SourceLineage.model_validate_json(raw)
             refs(lineage.model_dump())
             child = TextVersion.model_validate(record(lineage.child_text_version_id))
             parent = TextVersion.model_validate(record(lineage.parent_text_version_id))
             if row['scope'] != child.text_version_id or child.parent_text_version_id != parent.text_version_id:
                 fail('BACKUP_INTEGRITY', 'Source correspondence identifies a different version chain.')
-            raw_draft = db.execute('SELECT content FROM artifacts WHERE hash=?', (lineage.source_draft_ref,)).fetchone()
-            draft = SourceDraft.model_validate_json(raw_draft[0])
+            draft = SourceDraft.model_validate_json(stored(lineage.source_draft_ref))
             if draft.base_text_version_id != parent.text_version_id:
                 fail('BACKUP_INTEGRITY', 'Source correspondence differs from its retained draft.')
             if not draft.base_manifest_ref:
@@ -264,7 +281,7 @@ def audit_snapshot(db):
             if not edition_row or json.loads(edition_row[0])['project_id'] != draft.project_id:
                 fail('BACKUP_INTEGRITY', 'A policy draft belongs to a missing or different edition.')
             if draft.base_policy_ref:
-                base = json.loads(db.execute('SELECT content FROM artifacts WHERE hash=?', (draft.base_policy_ref,)).fetchone()[0])
+                base = json.loads(stored(draft.base_policy_ref))
                 if (base.get('policy_id'), base.get('revision'), base.get('scope'), base.get('scope_id')) != (draft.policy.policy_id, draft.policy.revision, draft.policy.scope, draft.policy.scope_id):
                     fail('BACKUP_INTEGRITY', 'A policy draft differs from its retained collection base.')
             elif draft.policy.revision:
@@ -340,6 +357,7 @@ def audit_snapshot(db):
                 "revisions",
                 "segments",
                 "settings",
+                *(["artifact_nodes"] if schema_version != "1" else []),
             ]
         }
         incomplete = []
@@ -350,6 +368,7 @@ def audit_snapshot(db):
             if not db.execute("SELECT 1 FROM records WHERE id=?", (value["attempt_id"],)).fetchone():
                 incomplete.append(value["attempt_id"])
         return {
+            "schema_version": int(schema_version),
             "objects": objects,
             "counts": counts,
             "checkpoint": checkpoint(db),

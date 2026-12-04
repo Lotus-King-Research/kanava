@@ -189,7 +189,7 @@ class GeminiReview:
         schema = wire_model.model_json_schema()
         with self.r.transaction() as db:
             profile_ref = self.r.artifact(db, profile)
-            prompt_ref = self.r.artifact(db, prompt_bytes, "application/json")
+            prompt_ref = self.r.artifact(db, prompt_bytes, "application/json", share=True)
             schema_ref = self.r.artifact(db, schema)
             self.w.audit(db, request_id, "execution.started", {
                 "attempt_id": attempt_id, "prompt_ref": prompt_ref, "profile_ref": profile_ref,

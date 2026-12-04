@@ -279,7 +279,7 @@ class ExternalReviews:
                 if not record or request.expected_subject_ref != self._subject(record):
                     fail("REVIEW_STALE", "Verification must identify the exact recorded decision and output.", 409)
             context = self.contexts.build_in(db, edition, segment_id, neighbor_radius=request.neighbor_radius)
-            context_ref = self.r.artifact(db, context)
+            context_ref = self.r.artifact(db, context, share=True)
             context_id = identity("review_context_")
             value = {"schema_version": 1, "context_id": context_id, "run_id": run_id,
                 "project_id": run["project_id"], "segment_id": segment_id, "session_id": request.session_id,
@@ -363,7 +363,7 @@ class ExternalReviews:
             context["delivered"][request.stage] = sorted(set(context["delivered"][request.stage]) |
                 set(range(request.offset, request.offset + len(result["items"]))))
             self.r.put_entity(db, context_id, "external_review_context", context, version, context["project_id"])
-            self.r.finish_operation(db, request.operation_id, payload, result)
+            self.r.finish_operation(db, request.operation_id, payload, result, share=True)
             return result
 
     def initial_reading(self, context_id, request: ReviewInitialReading):
@@ -402,7 +402,7 @@ class ExternalReviews:
         edition, _ = self._scope(db, run, segment_id)
         current, binding_ref = self._binding(db, edition, segment_id)
         radius = self.r.document(db, context["context_ref"])["scope"]["neighbor_radius"]
-        if binding_ref != context["binding_ref"] or self.r.artifact(db, self.contexts.build_in(db, edition, segment_id, neighbor_radius=radius)) != context["context_ref"]:
+        if binding_ref != context["binding_ref"] or self.r.artifact(db, self.contexts.build_in(db, edition, segment_id, neighbor_radius=radius), share=True) != context["context_ref"]:
             fail("REVIEW_STALE", "Text, source, alignment, relevant evidence or policy changed after this context was captured.", 409)
         return context, self._session(db, run, context["session_id"]), edition, current
 
@@ -517,7 +517,7 @@ class ExternalReviews:
                 client_id=request.session_id, proposal_ids=[proposal_id], decision="accept"))
             _, output_binding = self._binding(db, edition, segment_id)
             radius = self.r.document(db, context["context_ref"])["scope"]["neighbor_radius"]
-            output_context_ref = self.r.artifact(db, self.contexts.build_in(db, edition, segment_id, neighbor_radius=radius))
+            output_context_ref = self.r.artifact(db, self.contexts.build_in(db, edition, segment_id, neighbor_radius=radius), share=True)
             record["previous_record_ref"] = self._entity_ref(db, record["record_id"])
             record["correction"] = {"proposal_id": proposal_id, "proposal_ref": self.r.reference(db, proposal_id),
                 "session_id": request.session_id, "session_ref": self.r.reference(db, request.session_id),
@@ -575,7 +575,7 @@ class ExternalReviews:
             edition, _ = self._scope(db, run, record["segment_id"])
             _, binding = self._binding(db, edition, record["segment_id"])
             radius = self.r.document(db, context["context_ref"])["scope"]["neighbor_radius"]
-            current_context = self.r.artifact(db, self.contexts.build_in(db, edition, record["segment_id"], neighbor_radius=radius))
+            current_context = self.r.artifact(db, self.contexts.build_in(db, edition, record["segment_id"], neighbor_radius=radius), share=True)
             correction = record["correction"]
             expected_binding = correction["output_binding_ref"] if correction else context["binding_ref"]
             expected_context = correction["output_context_ref"] if correction else context["context_ref"]
@@ -589,7 +589,7 @@ class ExternalReviews:
                 shared_scope = self.r.document(db, shared_context["context_ref"])["scope"]
                 expected_shared = correction["output_context_ref"] if correction and shared_context["context_id"] == record["context_id"] else shared_context["context_ref"]
                 current_shared = self.r.artifact(db, self.contexts.build_in(db, edition, shared_context["segment_id"],
-                    neighbor_radius=shared_scope["neighbor_radius"]))
+                    neighbor_radius=shared_scope["neighbor_radius"]), share=True)
                 if current_shared != expected_shared:
                     reasons.append("shared_evidence_changed")
                 for entry in shared["bindings"]:
@@ -617,7 +617,7 @@ class ExternalReviews:
                 scope = self.r.document(db, check["context_ref"])["scope"]
                 edition = self.w.edition(db, record["translation_edition_id"])
                 stale = self.r.artifact(db, self.contexts.build_in(db, edition, record["segment_id"],
-                    neighbor_radius=scope["neighbor_radius"])) != check["context_ref"]
+                    neighbor_radius=scope["neighbor_radius"]), share=True) != check["context_ref"]
             checks.append({**check, "stale": stale})
         latest = {}
         for check in checks:

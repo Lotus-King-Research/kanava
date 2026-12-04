@@ -44,6 +44,8 @@ def export_library(directory: Path, destination: Path):
     with closing(sqlite3.connect(database + '?mode=ro', uri=True)) as db:
         db.execute('BEGIN')
         audit = audit_snapshot(db)
+        if audit['schema_version'] != 1:
+            fail('BACKUP_SCHEMA', 'Schema-2 libraries need a newer checkpoint format than kanava-files-1.')
         for table in sorted({name for (kind, name) in expected_schema() if kind == 'table' and not name.startswith('memory_')} - {'sqlite_sequence'}):
             info = db.execute(f'PRAGMA table_info("{table}")').fetchall()
             if not info:
@@ -122,7 +124,7 @@ def restore_library(source: Path, destination: Path):
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.kanava-rebuild-', dir=destination.parent) as tmp:
         stage = Path(tmp) / 'library'
-        repository = Repository(stage)
+        repository = Repository(stage, schema=1)
         with repository.connection() as db:
             db.execute('BEGIN IMMEDIATE')
             db.execute('PRAGMA defer_foreign_keys=ON')

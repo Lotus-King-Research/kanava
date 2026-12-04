@@ -190,7 +190,7 @@ class Realignment:
                 'policy': self.r.document(db, item['policy_ref']), 'phonetic_profile_ref': self.w.phonetic_ref,
                 'target_profile_ref': self.w.target_profile(db, edition.target_language), 'character_profile_ref': self.w.character_ref}
             request = ModelRequest(request_id=request_id, operation='alignment', project_id=item['project_id'],
-                text_version_id=item['text_version_id'], segment_id=item['segment_id'], context_ref=self.r.artifact(db, context),
+                text_version_id=item['text_version_id'], segment_id=item['segment_id'], context_ref=self.r.artifact(db, context, share=True),
                 instructions_ref=self.r.artifact(db, {'schema_version': 1, 'instructions': INSTRUCTIONS + (WINDOW_NOTE if window else '')}),
                 execution_profile_ref=item['execution_profile_ref'], response_schema_ref=self.r.artifact(db, AlignmentResponse.model_json_schema()), created_at=now())
             self.r.record(db, request_id, 'model_request', request)

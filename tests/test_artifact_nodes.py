@@ -1,0 +1,269 @@
+"""Shared JSON pieces in schema-2 libraries: byte-exact reads, unchanged hashes, audited storage."""
+
+import json
+import random
+import sqlite3
+
+import pytest
+
+from kanava import artifact_nodes, storage
+from kanava.artifact_nodes import THRESHOLD
+from kanava.backups import audit_database
+from kanava.errors import KanavaError
+from kanava.file_backups import export_library
+from kanava.integrity import digest, json_bytes
+from kanava.storage import Repository
+
+
+@pytest.fixture(autouse=True)
+def empty_cache():
+    """Node bytes are cached per process by hash; each test starts from the database."""
+    with artifact_nodes._cache.lock:
+        artifact_nodes._cache.items.clear()
+        artifact_nodes._cache.used = 0
+
+
+@pytest.fixture
+def repo(tmp_path):
+    repository = Repository(tmp_path / "library", schema=2)
+    with repository.transaction() as db:
+        db.execute("INSERT INTO metadata VALUES('library_id','library_test')")
+    return repository
+
+
+def store(repo, value, media_type=None, share=True):
+    with repo.transaction() as db:
+        return repo.artifact(db, value, media_type, share=share)
+
+
+def read(repo, ref):
+    with repo.connection() as db:
+        return repo.content(db, ref)
+
+
+def stored_row(repo, ref):
+    with repo.connection() as db:
+        return bytes(db.execute("SELECT content FROM artifacts WHERE hash=?", (ref,)).fetchone()[0])
+
+
+def node_count(repo):
+    with repo.connection() as db:
+        return db.execute("SELECT count(*) FROM artifact_nodes").fetchone()[0]
+
+
+def damage(repo, *statements):
+    """Simulate damaged storage: bypass the immutable-history triggers, then restore them."""
+    db = sqlite3.connect(repo.path, isolation_level=None)
+    for action in ("UPDATE", "DELETE"):
+        db.execute(f"DROP TRIGGER immutable_artifact_nodes_{action}")
+    for sql, args in statements:
+        db.execute(sql, args)
+    db.close()
+    Repository(repo.directory)
+
+
+def random_json(rng, depth=0):
+    kind = rng.choice(["str", "int", "float", "bool", "null"] + (["list", "dict"] * 3 if depth < 5 else []))
+    if kind == "str":
+        alphabet = "ab z\"\\/\n\t\x01\x1f \u0000ཀཁགང་།é😀𝄞"
+        return "".join(rng.choice(alphabet) for _ in range(rng.choice([0, 1, 7, 60, 400, 900])))
+    if kind == "int":
+        return rng.choice([0, -1, 7, 2**53 + 1, -(10**30)])
+    if kind == "float":
+        return rng.choice([0.0, -0.0, 1.5, 1e-7, 1e300, 3.141592653589793, -2.5e-12])
+    if kind == "bool":
+        return rng.random() < 0.5
+    if kind == "null":
+        return None
+    if kind == "list":
+        return [random_json(rng, depth + 1) for _ in range(rng.randrange(6))]
+    return {rng.choice(["a", "B", "ཀ", "😀", '"q"', "key "]) + str(i): random_json(rng, depth + 1) for i in range(rng.randrange(6))}
+
+
+def test_shared_artifacts_read_back_byte_exact_with_unchanged_hashes(repo):
+    rng = random.Random(20261204)
+    piece = {"source": "བོད་ཡིག་" * 40, "nested": random_json(rng)}
+    for index in range(250):
+        value = {"index": index, "document": random_json(rng), "repeated": piece}
+        ref = store(repo, value)
+        assert ref == digest(json_bytes(value))
+        assert read(repo, ref) == json_bytes(value)
+        assert store(repo, value) == ref
+        assert stored_row(repo, ref) == b""
+
+
+def test_threshold_decides_what_is_shared(repo):
+    for length, expect_shared in [(THRESHOLD - 1, False), (THRESHOLD, True)]:
+        value = {"t": "x" * (length - len(b'{"t":""}'))}
+        assert len(json_bytes(value)) == length
+        ref = store(repo, value)
+        assert (stored_row(repo, ref) == b"") is expect_shared
+        assert read(repo, ref) == json_bytes(value)
+
+
+def test_repeated_pieces_are_stored_once(repo):
+    source = {"source_text": "བོད་ཡིག་" * 2000, "segments": [{"id": i, "text": "ཆོས། " * 40} for i in range(50)]}
+    store(repo, {"whole_source": source, "target_segment": 1})
+    with repo.connection() as db:
+        first = db.execute("SELECT count(*), sum(length(body)) FROM artifact_nodes").fetchone()
+    store(repo, {"whole_source": source, "target_segment": 2})
+    with repo.connection() as db:
+        second = db.execute("SELECT count(*), sum(length(body)) FROM artifact_nodes").fetchone()
+    assert second[0] == first[0] + 1  # only the new root
+    assert second[1] - first[1] < 200
+    assert len(json_bytes(source)) > 50_000
+
+
+def test_compact_json_in_insertion_order_is_shared_exactly(repo):
+    shared = {"glossary": [{"term": f"ཆོས{i}", "english": "dharma " * 20} for i in range(20)]}
+    data = b'{"shared":' + json_bytes(shared) + b',"context":{"segment":3}}'
+    ref = store(repo, data, "application/json")
+    assert stored_row(repo, ref) == b""
+    assert read(repo, ref) == data
+
+
+def test_other_content_stays_raw(repo, tmp_path):
+    big = {"items": [{"text": "ཀ" * 100, "n": i} for i in range(20)]}
+    cases = [
+        (json.dumps(big, indent=2, ensure_ascii=False).encode(), "application/json", True),
+        (b"{" + b"x" * 1000, "application/json", True),
+        (json_bytes(big), "text/plain; charset=utf-8", True),
+        (json_bytes({**big, "unshared": True}), "application/json", False),
+        (json.dumps({"n": float("nan"), "pad": "x" * 600}).encode(), "application/json", True),
+    ]
+    before = node_count(repo)
+    for data, media, share in cases:
+        ref = store(repo, data, media, share)
+        assert stored_row(repo, ref) == data
+        assert read(repo, ref) == data
+    assert node_count(repo) == before
+    old = Repository(tmp_path / "schema1", schema=1)
+    ref = store(old, big)
+    assert stored_row(old, ref) == json_bytes(big)
+
+
+def test_repeat_unshared_write_of_shared_bytes_is_accepted(repo):
+    value = {"context": "ཀ" * 400}
+    ref = store(repo, value)
+    assert store(repo, value, share=False) == ref
+    assert stored_row(repo, ref) == b""
+
+
+def test_records_and_events_always_stay_raw(repo):
+    value = {"schema_version": 1, "body": "བོད་" * 300}
+    with repo.transaction() as db:
+        ref = repo.record(db, "record_raw", "test", value)
+    assert stored_row(repo, ref) == json_bytes(value)
+    shared = {"schema_version": 1, "body": "ཆོས་" * 300}
+    store(repo, shared)
+    with pytest.raises(KanavaError) as error, repo.transaction() as db:
+        repo.record(db, "record_shared", "test", shared)
+    assert error.value.code == "ARTIFACT_SHARED"
+
+
+def test_damaged_nodes_fail_reads(repo):
+    value = {"whole_source": {"text": "ཀ" * 2000}, "pair": {"english": "x" * 900}}
+    ref = store(repo, value)
+    with repo.connection() as db:
+        child = db.execute("SELECT hash FROM artifact_nodes WHERE hash!=? ORDER BY size LIMIT 1", (ref,)).fetchone()[0]
+        body = bytearray(db.execute("SELECT body FROM artifact_nodes WHERE hash=?", (child,)).fetchone()[0])
+    body[-2] ^= 1
+    looped = bytes((artifact_nodes.VERSION, artifact_nodes.CHILD)) + bytes.fromhex(ref)
+    for statement in [("UPDATE artifact_nodes SET body=? WHERE hash=?", (bytes(body), child)),
+                      ("DELETE FROM artifact_nodes WHERE hash=?", (child,)),
+                      ("UPDATE artifact_nodes SET body=? WHERE hash=?", (looped, ref))]:
+        damage(repo, statement)
+        with pytest.raises(KanavaError) as error:
+            read(repo, ref)
+        assert error.value.code == "HASH_MISMATCH"
+
+
+def test_nodes_are_immutable(repo):
+    store(repo, {"context": "ཀ" * 400})
+    with repo.connection() as db:
+        for statement in ("UPDATE artifact_nodes SET size=0", "DELETE FROM artifact_nodes"):
+            with pytest.raises(sqlite3.DatabaseError, match="immutable history"):
+                db.execute(statement)
+
+
+def test_artifact_size_without_reading(repo):
+    raw, shared = {"n": 1}, {"context": "ཀ" * 400}
+    with repo.transaction() as db:
+        refs = [repo.artifact(db, raw), repo.artifact(db, shared, share=True)]
+        assert [artifact_nodes.artifact_size(db, ref) for ref in refs] == [len(json_bytes(raw)), len(json_bytes(shared))]
+        assert artifact_nodes.artifact_size(db, "0" * 64) is None
+
+
+def test_schema_versions(tmp_path):
+    repository = Repository(tmp_path / "two", schema=2)
+    assert Repository(tmp_path / "two").schema == 2
+    with pytest.raises(KanavaError) as error:
+        Repository(tmp_path / "two", schema=1)
+    assert error.value.code == "SCHEMA_INVALID"
+    with repository.connection() as db:
+        db.execute("UPDATE metadata SET value='3' WHERE key='schema_version'")
+    with pytest.raises(KanavaError) as error:
+        Repository(tmp_path / "two")
+    assert error.value.code == "SCHEMA_INVALID"
+    default = Repository(tmp_path / "default")
+    assert default.schema == storage.SCHEMA_VERSION
+    with default.connection() as db:
+        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert ("artifact_nodes" in tables) is (default.schema == 2)
+
+
+def test_audit_accepts_shared_storage_and_rejects_damage(repo):
+    source = {"text": "བོད་" * 1000}
+    refs = [store(repo, {"whole_source": source, "n": n}) for n in range(3)]
+    with repo.transaction() as db:
+        repo.record(db, "record_1", "test", {"schema_version": 1, "context_ref": refs[0]})
+    audit = audit_database(repo.path)
+    assert audit["schema_version"] == 2
+    assert audit["counts"]["artifact_nodes"] == node_count(repo)
+
+    with repo.connection() as db:
+        db.execute("INSERT INTO artifact_nodes VALUES(?,?,?)",
+                   ("f" * 64, 3, bytes((artifact_nodes.VERSION, artifact_nodes.LITERAL, 3)) + b"abc"))
+    with pytest.raises(KanavaError, match="belongs to no artifact"):
+        audit_database(repo.path)
+    damage(repo, ("DELETE FROM artifact_nodes WHERE hash=?", ("f" * 64,)))
+    audit_database(repo.path)
+    with repo.connection() as db:
+        db.execute("INSERT INTO records VALUES('record_2','test',?,'2026-12-04T00:00:00Z')", (refs[1],))
+    with pytest.raises(KanavaError, match="a record is stored as shared nodes"):
+        audit_database(repo.path)
+
+
+def test_audit_rejects_a_missing_node(repo):
+    ref = store(repo, {"whole_source": {"text": "བོད་" * 1000}})
+    damage(repo, ("DELETE FROM artifact_nodes WHERE hash=?", (ref,)))
+    with pytest.raises(KanavaError, match="failed its SHA-256 check"):
+        audit_database(repo.path)
+
+
+def test_files1_checkpoints_refuse_shared_storage(repo, tmp_path):
+    store(repo, {"context": "ཀ" * 400})
+    with pytest.raises(KanavaError) as error:
+        export_library(repo.directory, tmp_path / "checkpoint")
+    assert error.value.code == "BACKUP_SCHEMA"
+
+
+@pytest.fixture
+def schema2(monkeypatch):
+    monkeypatch.setattr(storage, "SCHEMA_VERSION", 2)
+
+
+def test_translation_input_is_shared_and_the_workflow_reads_it_exactly(schema2, work, segmented):
+    from conftest import response_for, retain_execution
+
+    w, _, _, translations = work
+    assert w.repo.schema == 2
+    request = translations.prepare([e["translation_edition_id"] for e in segmented["editions"]], 1, "request_shared")
+    with w.repo.connection() as db:
+        row = db.execute("SELECT content FROM artifacts WHERE hash=?", (request.context_snapshot_ref,)).fetchone()
+        context = w.repo.content(db, request.context_snapshot_ref)
+    assert bytes(row[0]) == b"" and digest(context) == request.context_snapshot_ref
+    assert "ཆོས།".encode() in context
+    response = response_for(request)
+    result = translations.commit(request.request_id, retain_execution(w, request, response), response)
+    assert result["kind"] == "accepted" and len(result["revisions"]) == 2

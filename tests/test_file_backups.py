@@ -12,6 +12,7 @@ from kanava.server_cli import restore_accounts
 pytest_plugins = ('test_backups',)
 
 
+@pytest.mark.schema1
 def test_individual_files_rebuild_history_drafts_resources_and_search(library, tmp_path):
     backup, project, eid = library
     source = backup.r.directory
@@ -44,6 +45,7 @@ def test_individual_files_rebuild_history_drafts_resources_and_search(library, t
         assert client.get('/api/projects/' + project['project']['project_id']).status_code == 200
 
 
+@pytest.mark.schema1
 def test_corrupt_file_and_existing_destination_fail_safely(library, tmp_path):
     backup, _, _ = library
     files = tmp_path / 'files'
@@ -62,6 +64,7 @@ def test_corrupt_file_and_existing_destination_fail_safely(library, tmp_path):
     assert error.value.code == 'RESTORE_DESTINATION'
 
 
+@pytest.mark.schema1
 def test_account_identity_recovery_requires_fresh_credentials(tmp_path):
     from kanava.accounts import Accounts
     from kanava.integrity import json_bytes
@@ -108,6 +111,7 @@ def test_account_restore_reports_invalid_shared_project_access(tmp_path):
     assert not (tmp_path / 'recovered').exists()
 
 
+@pytest.mark.schema1
 def test_incomplete_browser_recovery_is_preserved_without_becoming_domain_authority(work, tmp_path):
     repo = work[0].repo
     Services(repo.directory)
@@ -121,6 +125,7 @@ def test_incomplete_browser_recovery_is_preserved_without_becoming_domain_author
         assert 'Unfinished work' in db.execute("SELECT data FROM entities WHERE kind='account_recovery'").fetchone()[0]
 
 
+@pytest.mark.schema1
 def test_git_export_keeps_one_read_snapshot_during_concurrent_edit(library, tmp_path, monkeypatch):
     from kanava import file_backups
 

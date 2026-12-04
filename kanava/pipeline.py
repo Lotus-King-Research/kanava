@@ -829,7 +829,7 @@ class Pipeline:
             base = ExecutionProfile.from_retained(self.r.document(db, run.execution_profile_ref))
             profile_ref = self.r.artifact(db, model_catalog.resolve(self.r, db, role or operation, base))
             request = ModelRequest(request_id=identity('request_'), operation=operation, project_id=run.project_id,
-                text_version_id=run.text_version_id, segment_id=segment_id, context_ref=self.r.artifact(db, context),
+                text_version_id=run.text_version_id, segment_id=segment_id, context_ref=self.r.artifact(db, context, share=True),
                 instructions_ref=self.r.artifact(db, {'schema_version': 1, 'instructions': instructions}),
                 execution_profile_ref=profile_ref, response_schema_ref=self.r.artifact(db, model.model_json_schema()), created_at=now())
             self.r.record(db, request.request_id, 'model_request', request)

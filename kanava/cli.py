@@ -344,7 +344,7 @@ class Cli:
         # Execution artifacts survive every path, including timeout, malformed output and cancellation.
         with self.r.transaction() as db:
             profile_ref = self.r.artifact(db, profile)
-            prompt_ref = self.r.artifact(db, prompt_bytes, "application/json")
+            prompt_ref = self.r.artifact(db, prompt_bytes, "application/json", share=True)
             schema_ref = self.r.artifact(db, schema_bytes, "application/schema+json")
             self.w.audit(db, request_id, "execution.started", {"attempt_id": attempt_id, "prompt_ref": prompt_ref, "profile_ref": profile_ref,
                 "response_schema_ref": schema_ref, "operation": operation, "started_at": started})

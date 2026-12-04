@@ -341,6 +341,7 @@ def test_review_status_uses_native_current_human_ready_not_historical_row(accept
         assert db.execute("SELECT ready FROM ready WHERE edition_id=? AND segment_id=1", (eid,)).fetchone()[0] == 1
 
 
+@pytest.mark.schema1
 def test_backup_empty_library_restore_keeps_records_and_exact_receipts(review_work, tmp_path):
     from kanava.file_backups import export_library, restore_library
     services, project, eid, run, sessions = review_work

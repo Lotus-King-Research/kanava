@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import mimetypes
 
+from .artifact_nodes import read_artifact
 from .completed_contracts import CompletedImport, CompletedPackage
 from .completed_validation import validate
 from .contracts import (
@@ -19,7 +20,7 @@ from .contracts import (
     Project,
     SourceEdition,
 )
-from .errors import fail
+from .errors import KanavaError, fail
 from .imports import Imported
 from .integrity import digest, json_bytes, strict_text
 from .source_content import bound_content, completed_segments, image_media, note_asset_paths
@@ -501,10 +502,13 @@ def audit_completed_packages(db):
     import json
 
     def content(ref):
-        row = db.execute("SELECT content FROM artifacts WHERE hash=?", (ref,)).fetchone()
-        if row is None or digest(bytes(row[0])) != ref:
+        try:
+            raw = read_artifact(db, ref)
+        except KanavaError:
+            raw = None
+        if raw is None:
             fail("BACKUP_INTEGRITY", "A completed-package dependency is absent or corrupt.")
-        return bytes(row[0])
+        return raw
 
     for row in db.execute("SELECT artifact_ref FROM records WHERE kind='completed_package'"):
         retained = json.loads(content(row[0]))

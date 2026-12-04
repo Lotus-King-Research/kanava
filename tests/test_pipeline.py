@@ -1480,10 +1480,10 @@ def test_legacy_translation_request_resumes_on_sol_max_without_rewriting_history
     repo = s.workspace.repo
     original = repo.artifact
 
-    def legacy_artifact(db, value, media_type=None):
+    def legacy_artifact(db, value, media_type=None, **options):
         if isinstance(value, ExecutionProfile):
             value = {**value.model_dump(), 'model': legacy_model, 'reasoning': 'xhigh'}
-        return original(db, value, media_type)
+        return original(db, value, media_type, **options)
 
     fixture.fail_operation = 'translation'
     with monkeypatch.context() as legacy:

@@ -1,11 +1,31 @@
+import os
+
 import pytest
 
+from kanava import storage
 from kanava.contracts import ExecutionRecord, ProjectCreate, SegmentProposal, TranslationResponse
 from kanava.domain import Workspace
 from kanava.policies import Policies
 from kanava.projects import Projects
 from kanava.storage import Repository, identity, now
 from kanava.translation import Translations
+
+# KANAVA_TEST_SCHEMA=2 creates every new test library at schema 2, so shared artifacts are
+# exercised by the whole suite. Libraries created by subprocesses keep the default.
+if os.environ.get("KANAVA_TEST_SCHEMA"):
+    storage.SCHEMA_VERSION = int(os.environ["KANAVA_TEST_SCHEMA"])
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "schema1: needs a schema-1 library (kanava-files-1 checkpoints)")
+
+
+def pytest_collection_modifyitems(config, items):
+    if storage.SCHEMA_VERSION != 1:
+        skip = pytest.mark.skip(reason="kanava-files-1 checkpoints only hold schema-1 libraries")
+        for item in items:
+            if "schema1" in item.keywords:
+                item.add_marker(skip)
 
 
 @pytest.fixture(autouse=True)

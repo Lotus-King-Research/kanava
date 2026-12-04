@@ -178,7 +178,7 @@ def execute(cli, request_id, operation, prompt, output_model, profile, cancel, c
     with repo.transaction() as db:
         refs = {
             "profile_ref": repo.artifact(db, profile),
-            "prompt_ref": repo.artifact(db, wire, "application/json"),
+            "prompt_ref": repo.artifact(db, wire, "application/json", share=True),
             "response_schema_ref": repo.artifact(db, json_bytes(schema), "application/schema+json"),
         }
         cli.w.audit(
