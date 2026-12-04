@@ -61,12 +61,14 @@ export async function processingHistory(root: HTMLElement, projectId: string, so
   const imported = await importedEditions(editionIds);
   for (const status of imported) root.append(importedPanel(status, refresh));
   const translatable = editionIds.filter(id => !imported.some(status => status.edition_id === id));
-  // A run's progress also updates its Imported English section in place.
+  // A run's progress also updates its Imported English section in place. Refreshes can overlap; only the
+  // newest may draw, so an answer read before the run finished never replaces a later one.
+  let importedTicket = 0;
   if (imported.length) root.addEventListener('kanava:processing-updated', () => void (async () => {
-    for (const status of await importedEditions(imported.map(item => item.edition_id))) {
-      const panel = root.querySelector<HTMLElement>(`.imported-english[data-edition="${status.edition_id}"]`);
-      if (panel && root.isConnected) panel.replaceWith(importedPanel(status, refresh));
-    }
+    const ticket = ++importedTicket;
+    const statuses = await importedEditions(imported.map(item => item.edition_id));
+    if (ticket !== importedTicket || !root.isConnected) return;
+    for (const status of statuses) root.querySelector<HTMLElement>(`.imported-english[data-edition="${status.edition_id}"]`)?.replaceWith(importedPanel(status, refresh));
   })().catch(report));
   const rows = new Map<string, {updated: string; render: (detail: RunDetail) => void}>();
   const list = el('section', 'processing-history'), footer = el('div', 'panel-actions'); list.setAttribute('aria-label', 'Runs');

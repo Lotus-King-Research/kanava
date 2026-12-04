@@ -92,7 +92,8 @@ def report(base_url, edition_id, before_path, output):
             usage = get(client, f"/projects/{status['project_id']}/token-usage?offset={offset}&limit=100")
             items += usage['items']
             offset = usage['next_offset']
-        details = [get(client, f"/jobs/{job['id']}") for job in jobs if job['kind'] == 'alignment']
+        details = [detail for detail in (get(client, f"/jobs/{job['id']}") for job in jobs if job['kind'] == 'alignment')
+                   if json.loads(detail['job']['payload']).get('imported_acceptance')]
     payload = {m['segment_id']: m['payload_sha256'] for m in before['mappings']}
     english_identical, marks_identical, accepted = [], [], []
     for old, new in zip(before['passages'], after, strict=True):
@@ -111,10 +112,14 @@ def report(base_url, edition_id, before_path, output):
         kinds[row['source_kind']] = kinds.get(row['source_kind'], 0) + 1
     steps = [step for detail in details for step in detail['steps']]
     calls = [{'key': step['key'], 'state': step['state'], 'attempts': len(step['attempt_ids'])} for step in steps]
-    items = [item for item in items if item['operation'] == 'alignment']
-    summary = usage['by_operation'].get('alignment', {'items': 0, 'coverage': {}, 'tokens': {}})
-    tokens = {field: summary['tokens'].get(field, {}).get('reported_tokens', 0)
-              for field in ('input_tokens', 'cached_input_tokens', 'uncached_input_tokens', 'output_tokens', 'reasoning_output_tokens')}
+    # A per-passage alignment an editor asked for is not part of these runs.
+    requests = {step['request_id'] for step in steps}
+    items = [item for item in items if item['operation'] == 'alignment' and item['request_id'] in requests]
+    fields = ('input_tokens', 'cached_input_tokens', 'uncached_input_tokens', 'output_tokens', 'reasoning_output_tokens')
+    tokens = {field: sum(item['tokens'][field] or 0 for item in items) for field in fields}
+    coverage = {}
+    for item in items:
+        coverage[item['usage_status']] = coverage.get(item['usage_status'], 0) + 1
     edition = next(e for e in workflow['editions'] if e['translation_edition_id'] == edition_id)
     value = {
         'edition_id': edition_id, 'project_id': status['project_id'], 'package': status['package'],
@@ -130,7 +135,7 @@ def report(base_url, edition_id, before_path, output):
         'original_export_identical': sha(canonical(export.json())) == before['export_sha256'],
         'imported_notes': {'count': len(after_notes), 'actors': sorted({n[1] for n in after_notes}),
                            'identical_to_before': after_notes == before['notes'] if 'notes' in before else None,
-                           'note_ids_match_package': sorted(n[2] for n in after_notes)
+                           'note_ids_match_package': sorted(n[2] for n in after_notes if n[2] is not None)
                            == sorted(m['note_id'] for m in package.get('note_mappings', package.get('notes', [])))},
         'heads': {'origins': sorted({r['head']['origin'] for r in accepted}),
                   'native_ai_translation_ids': sum(1 for r in accepted if r['head']['request_id'] or r['head']['attempt_id']),
@@ -145,11 +150,11 @@ def report(base_url, edition_id, before_path, output):
                      'uncommitted_drafts': edition['uncommitted_drafts'],
                      'blockers': sorted({b['code'] for b in workflow['blockers']})},
         'jobs': [{'kind': job['kind'], 'state': job['state']} for job in jobs],
-        'model_calls': {'executions': len(items), 'batch_calls': sum(1 for c in calls if ':batch:' in c['key']),
-                        'single_passage_calls': sum(1 for c in calls if ':batch:' not in c['key']),
+        'model_calls': {'executions': len(items), 'batch_steps': sum(1 for c in calls if ':batch:' in c['key']),
+                        'single_passage_steps': sum(1 for c in calls if ':batch:' not in c['key']),
                         'attempts': sum(c['attempts'] for c in calls), 'models': sorted({i['model'] for i in items}),
                         'reasoning': sorted({i['reasoning'] for i in items}),
-                        'usage_coverage': summary['coverage'], 'tokens': tokens},
+                        'usage_coverage': coverage, 'tokens': tokens},
         'runs': [{'job_id': d['job']['id'], 'state': d['job']['state'], 'created_at': d['job']['created_at'],
                   'updated_at': d['job']['updated_at'], 'stage': (d['run'] or {}).get('current_stage'),
                   # Alignment time: first model step to the last step's settlement (a queued run waits its turn).

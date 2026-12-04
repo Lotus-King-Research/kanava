@@ -21,11 +21,11 @@ In the app, **Processing** shows an **Imported English** section for each import
 
 The run is one `alignment` job owned by the pipeline worker. It reuses the existing per-passage alignment machinery: [`realignment.py`](../kanava/realignment.py) queues one retained mapping request per passage (the run owns it, so no per-passage job is added) and checks each answer against its retained execution, request and fixed token occurrences exactly as for an editor's request. [`batch_processing.py`](../kanava/batch_processing.py) sends several passages in one call, binds each answer back to its own request, and retries a passage it could not settle on its own with the batch diagnostics. Completed calls are retained: a paused, interrupted or retried run resumes from saved progress without repeating them. The run yields to queued research and thread replies.
 
-Only drafts that still hold exactly the imported English and marks qualify. A draft an editor changed after import is left for the editor and listed as changed. While a run owns an edition, tokenization does not queue per-passage alignment jobs for it.
+Only drafts that still hold exactly the imported English and marks qualify. A draft an editor changed after import, even during a run, is never sent to the model: it is left for the editor and listed as changed. Passages that failed in the last run are listed with their reason and retried by the next run (**Retry the passages that need attention**). A run that leaves any draft ends at *some passages left as drafts*, never *imported English accepted*. While a run owns an edition, tokenization does not queue per-passage alignment jobs for it.
 
 ### Bounded requests
 
-An editor's per-passage alignment request sends the whole source. A whole book cannot: Dra Thal Gyur's source (468 KB) and shared policy (321 KB) together exceed the model's context. A bulk run therefore sends `source_window`, the exact source passages around each batch (two passages on each side), with the complete retained glossary and guidelines, and says so in the instructions. A batch whose exact prompt would not fit the alignment model's context, by the CLI's own budget rule (which can use the model's extended window), is split before it is sent.
+An editor's per-passage alignment request sends the whole source. A whole book cannot: Dra Thal Gyur's source (468 KB) and shared policy (321 KB) together exceed the model's context. A bulk run therefore sends each passage's `source_window`, the exact source passages around it (two on each side), with the complete retained glossary and guidelines, and says so in the instructions. A split batch or a single-passage repair keeps each passage's own window. A batch whose exact prompt would not fit the alignment model's context, by the CLI's own budget rule (which can use the model's extended window), is split before it is sent.
 
 ## Provenance
 
@@ -42,7 +42,7 @@ The run never marks Ready (an agent cannot) and queues no AI review, even when t
 
 ## Imported English is never retranslated
 
-A translation run never translates an imported edition, however it is started: **Translate untranslated passages** (hidden when every edition is imported), `POST /api/projects/{id}/process` (refused with `IMPORTED_ENGLISH` when only imported editions are requested; imported editions are dropped otherwise), a retry from Processing history or Auto-translate. The worker drops imported editions from any queued run before translation and records `pipeline.imported_english_kept`. Passages left as drafts therefore stay exactly as imported.
+A translation run never translates an imported edition, however it is started: **Translate untranslated passages** (hidden when every edition is imported), `POST /api/projects/{id}/process` (refused with `IMPORTED_ENGLISH` when only imported editions are requested; otherwise imported editions are dropped and `pipeline.imported_english_kept` is recorded on the project), a retry from Processing history or Auto-translate. The worker drops imported editions from any queued run before translation and records `pipeline.imported_english_kept`. Passages left as drafts therefore stay exactly as imported.
 
 ## Verification
 

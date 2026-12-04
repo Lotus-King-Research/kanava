@@ -24,7 +24,7 @@ from .storage import AUDIT_ACTOR, SHARED_PROJECT, identity, now
 
 CLIENT = 'imported-acceptance'
 ACTIVE = ('queued', 'running', 'paused', 'blocked', 'failed')
-WINDOW = 2  # Exact neighbouring source passages on each side of a batch.
+WINDOW = 2  # Exact neighbouring source passages on each side of every passage.
 # A batch is split when its prompt would not fit the alignment model's context by the CLI's own budget rule
 # (which may use the model's extended window). Without model metadata (fixtures), this many context bytes.
 CONTEXT_BUDGET = 400_000
@@ -224,14 +224,18 @@ class ImportedAcceptance:
         context = {'run': run, 'edition': edition, 'package': package, 'mappings': mappings, 'settings': settings,
                    'profile': profile, 'preflight': preflight, 'pipeline': pipeline}
         with self.r.connection() as db:
-            unfinished = [step['key'] for step in self.r.entities(db, 'run_step', run.pipeline_run_id)
-                          if step['state'] != 'completed' and step['key'].startswith('alignment:')]
-        for key in sorted(unfinished):  # An interrupted call resumes before any new grouping.
-            target = key.split(':')[1]
+            steps = [step for step in self.r.entities(db, 'run_step', run.pipeline_run_id) if step['key'].startswith('alignment:')]
+            settled = {step['key']: self.r.document(db, step['result_ref']) for step in steps
+                       if step['state'] == 'completed' and step['key'].startswith('alignment:batch:')}
+        for key in sorted(step['key'] for step in steps if step['state'] != 'completed'):
+            target = key.split(':')[1]  # An interrupted call resumes before any new grouping.
             if target == 'batch':
                 self._batch(context, key, None)
             else:
                 self._single(context, self._request_id(context, int(target)), None)
+        for _key, result in sorted(settled.items()):  # A batch recorded before its repairs ran: repair those alone.
+            for request_id in result.get('failed_members', {}):
+                self._single(context, request_id, result.get('batch_error'))
         groups = self._groups(context, segment_ids)
         width = max(1, min(settings.get('parallel', 1), len(groups)))
         with ThreadPoolExecutor(max_workers=width, thread_name_prefix='kanava-imported') as pool:
@@ -260,8 +264,10 @@ class ImportedAcceptance:
                     pipeline._update(run, state='queued')
                 raise failure
         progress = self._progress(context)
+        with self.r.connection() as db:
+            remaining = any(self._passage(db, edition, mappings[sid])[0] != 'accepted' for sid in segment_ids)
         pipeline._update(run, state='completed', error=None, **progress,
-                         current_stage='imported_accepted' if not progress['failed_segments'] else 'imported_drafts_remain')
+                         current_stage='imported_drafts_remain' if remaining else 'imported_accepted')
 
     def _interactive_waiting(self):
         with self.r.connection() as db:
@@ -296,21 +302,24 @@ class ImportedAcceptance:
         return 'alignment_' + digest(f"{context['run'].job_id}:{segment_id}")[:32]
 
     def _members(self, context, group):
-        """One retained mapping request per passage, owned by this run and bound to the batch's source window."""
-        edition, run = context['edition'], context['run']
+        """One retained mapping request per passage that still holds the imported English, owned by this run.
+        Each carries its own exact source neighbourhood, so a split batch or a single-passage repair never carries
+        another passage's window. A draft an editor changed since grouping is never sent to the model."""
+        edition, run, mappings = context['edition'], context['run'], context['mappings']
         with self.r.connection() as db:
             count = db.execute('SELECT segment_count FROM manifests WHERE text_version_id=?', (edition.text_version_id,)).fetchone()[0]
-        window = {'first': max(1, group[0] - WINDOW), 'last': min(count, group[-1] + WINDOW)}
         members = []
         with self.r.transaction() as db:
             context['pipeline'].guard(run.job_id)(db)
             profile_ref = self.r.artifact(db, self._alignment_profile(db, run))
             for segment_id in group:
+                if self._passage(db, edition, mappings[segment_id])[0] != 'pending':
+                    continue
                 request_id = self._request_id(context, segment_id)
                 if not db.execute('SELECT 1 FROM entities WHERE id=?', (request_id,)).fetchone():
                     self.s.realignment._queue(db, edition, segment_id, automatic=False, owner={
                         'job_id': run.job_id, 'request_id': request_id, 'execution_profile_ref': profile_ref,
-                        'source_window': window})
+                        'source_window': {'first': max(1, segment_id - WINDOW), 'last': min(count, segment_id + WINDOW)}})
                 members.append(request_id)
         return members
 
@@ -322,7 +331,7 @@ class ImportedAcceptance:
 
     def _group(self, context, group):
         requests = [self.s.realignment.model_request(request_id) for request_id in self._members(context, group)]
-        for part in self._fit(context, requests):
+        for part in self._fit(context, requests) if requests else []:
             first, last = part[0].segment_id, part[-1].segment_id
             self._batch(context, f'alignment:batch:{first}-{last}', part)
 

@@ -100,6 +100,7 @@ def test_imported_english_is_aligned_and_committed_unchanged_with_truthful_prove
     result = imported(client, 5)
     eid, pid = result['edition_id'], result['project_id']
     before = english(s, eid, 5)
+    export = client.get(f"/api/completed-packages/{result['package_id']}/export").json()
     status = client.get(f'/api/editions/{eid}/imported-acceptance').json()
     assert status['imported'] and status['pending'] == 5 and status['accepted'] == 0
     assert status['package']['source_revision'] == 'pinned-test-commit'
@@ -111,6 +112,12 @@ def test_imported_english_is_aligned_and_committed_unchanged_with_truthful_prove
     # Three batch calls (2 + 2 + 1 passages); no per-passage jobs were queued by tokenization.
     assert [call['batch'] for call in cli.calls] == [True, True, True]
     assert sorted(len(call['members']) for call in cli.calls) == [1, 2, 2]
+    # Each passage carries its own exact neighbourhood, two passages on either side.
+    first = next(call for call in cli.calls if call['members'] and len(call['members']) == 2
+                 and call['prompt']['context']['items'][0]['context']['binding']['segment_id'] == 1)
+    windows = [(item['context']['source_window']['first_segment_id'], item['context']['source_window']['last_segment_id'])
+               for item in first['prompt']['context']['items']]
+    assert windows == [(1, 3), (1, 4)]
     with s.workspace.repo.connection() as db:
         kinds = [row[0] for row in db.execute('SELECT kind FROM jobs WHERE project_id=?', (pid,))]
         assert kinds == ['alignment']  # No AI review queued, although auto-review is on by default.
@@ -148,8 +155,8 @@ def test_imported_english_is_aligned_and_committed_unchanged_with_truthful_prove
     assert history[0]['imported']['source_pair_id'] == 'WORK-1'
     page = client.get(f'/api/editions/{eid}/segments/1/history-page').json()
     assert page['items'][0]['imported']['source_revision'] == 'pinned-test-commit'
-    # The original package export is unchanged.
-    assert client.get(f"/api/completed-packages/{result['package_id']}/export").json()['manifest']['pair_ids'][0] == 'WORK-1'
+    # The original package export is unchanged, file for file.
+    assert client.get(f"/api/completed-packages/{result['package_id']}/export").json() == export
 
     workflow = workflow_status(s, pid)
     edition = workflow['editions'][0]
@@ -223,6 +230,8 @@ def test_english_changed_after_import_is_left_for_the_editor(client):
         assert s.workspace.head(db, eid, 2) is None
         assert s.workspace.draft(db, eid, 2)['text'] == edited['text']
         assert s.workspace.head(db, eid, 1) and s.workspace.head(db, eid, 3)
+    # No passage failed, but one draft remains, so the run does not claim the edition accepted.
+    assert client.get(f'/api/editions/{eid}/imported-acceptance').json()['job']['current_stage'] == 'imported_drafts_remain'
 
 
 def test_translation_never_retranslates_or_overwrites_imported_english(client):
@@ -410,3 +419,76 @@ def test_batches_split_only_when_the_cli_budget_would_refuse_them(client, monkey
     # Without model metadata (a fixture or an unavailable preflight) the standard default applies.
     sizes.update({4: 450_000, 2: 225_000})
     assert [len(part) for part in acceptance._fit({'run': run, 'preflight': lambda _: {'fixture': True}}, [object()] * 4)] == [2, 2]
+
+
+class EditingCli(AlignCli):
+    """An editor changes one waiting passage while the first batch is with the model."""
+
+    def __init__(self, s, edition_id, segment_id):
+        super().__init__(s)
+        self.edition_id, self.segment_id, self.edited = edition_id, segment_id, False
+
+    def execute(self, request_id, operation, prompt, model, profile, **kwargs):
+        if not self.edited:
+            self.edited = True
+            state = self.s.editor.state(self.edition_id, self.segment_id)
+            self.s.editor.save(self.edition_id, self.segment_id, DraftSave(client_id='editor', operation_id=identity(),
+                text='Edited meanwhile.', expected_sequence=state['draft']['sequence'], expected_parent_revision=0))
+        return super().execute(request_id, operation, prompt, model, profile, **kwargs)
+
+
+def test_a_draft_changed_during_a_run_is_never_sent_to_the_model(client):
+    s = client.app.state.services
+    result = imported(client, 6)
+    eid = result['edition_id']
+    start(client, eid, batch_size=3, parallel=1)
+    cli = EditingCli(s, eid, 5)
+    drain(s, cli)
+    run_calls = cli.calls[:2]
+    assert [len(call['members']) for call in run_calls] == [3, 2]
+    assert all('Edited meanwhile.' not in json.dumps(call['prompt'], ensure_ascii=False) for call in run_calls)
+    status = client.get(f'/api/editions/{eid}/imported-acceptance').json()
+    assert (status['accepted'], status['changed']) == (5, 1)
+    with s.workspace.repo.connection() as db:
+        assert s.workspace.head(db, eid, 5) is None
+
+
+def test_a_batch_recorded_before_its_repairs_resumes_with_single_passage_calls(client, monkeypatch):
+    from kanava.pipeline import Interrupted
+
+    s = client.app.state.services
+    result = imported(client, 3)
+    eid = result['edition_id']
+    start(client, eid, batch_size=3, parallel=1)
+    cli = AlignCli(s, broken={2})
+    pipeline = Pipeline(s, cli)
+
+    def stop(*args, **kwargs):
+        raise Interrupted()  # The worker stopped between the batch and its repairs.
+
+    monkeypatch.setattr(s.imported_acceptance, '_single', stop)
+    pipeline.run_next()
+    monkeypatch.undo()
+    while pipeline.run_next():
+        pass
+    # The batch's unresolved passage gets its own repair calls, never a fresh batch.
+    assert [call['batch'] for call in cli.calls] == [True, False, False, False]
+    status = client.get(f'/api/editions/{eid}/imported-acceptance').json()
+    assert (status['accepted'], status['failed']) == (2, 1)
+
+
+def test_a_mixed_translation_request_records_the_imported_english_it_kept(client):
+    s = client.app.state.services
+    result = imported(client, 2)
+    eid, pid, source_id, version = result['edition_id'], result['project_id'], result['source_edition_id'], result['text_version_id']
+    added = client.post(f'/api/projects/{pid}/editions', headers={'X-Operation-Id': identity()},
+                        json={'name': 'Readable', 'source_edition_id': source_id, 'text_version_id': version})
+    assert added.status_code == 200, added.text
+    other = added.json()['edition']['translation_edition_id']
+    response = client.post(f'/api/projects/{pid}/process', headers={'X-Operation-Id': identity()},
+                           json={'source_edition_id': source_id, 'edition_ids': [eid, other]})
+    assert response.status_code == 200 and response.json()['imported_editions_kept'] == [eid]
+    with s.workspace.repo.connection() as db:
+        events = [json.loads(s.workspace.repo.content(db, row[0])) for row in db.execute(
+            "SELECT artifact_ref FROM events WHERE entity_id=? AND kind='pipeline.imported_english_kept'", (pid,))]
+    assert [event['edition_ids'] for event in events] == [[eid]] and events[0]['job_id'] == response.json()['job_id']

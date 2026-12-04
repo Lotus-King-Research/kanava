@@ -72,8 +72,8 @@
    ],
    "model_calls": {
     "executions": 26,
-    "batch_calls": 16,
-    "single_passage_calls": 5,
+    "batch_steps": 16,
+    "single_passage_steps": 5,
     "attempts": 26,
     "models": [
      "gpt-6.2-sol"
@@ -83,9 +83,7 @@
     ],
     "usage_coverage": {
      "reported": 23,
-     "partial": 0,
-     "unknown": 3,
-     "not_started": 0
+     "unknown": 3
     },
     "tokens": {
      "input_tokens": 2468995,
@@ -198,8 +196,8 @@
    ],
    "model_calls": {
     "executions": 10,
-    "batch_calls": 10,
-    "single_passage_calls": 0,
+    "batch_steps": 10,
+    "single_passage_steps": 0,
     "attempts": 10,
     "models": [
      "gpt-6.2-sol"
@@ -208,10 +206,7 @@
      "max"
     ],
     "usage_coverage": {
-     "reported": 10,
-     "partial": 0,
-     "unknown": 0,
-     "not_started": 0
+     "reported": 10
     },
     "tokens": {
      "input_tokens": 1313328,
@@ -324,8 +319,8 @@
    ],
    "model_calls": {
     "executions": 37,
-    "batch_calls": 34,
-    "single_passage_calls": 3,
+    "batch_steps": 34,
+    "single_passage_steps": 3,
     "attempts": 37,
     "models": [
      "gpt-6.2-sol"
@@ -334,10 +329,7 @@
      "max"
     ],
     "usage_coverage": {
-     "reported": 37,
-     "partial": 0,
-     "unknown": 0,
-     "not_started": 0
+     "reported": 37
     },
     "tokens": {
      "input_tokens": 5218985,
@@ -382,13 +374,13 @@
    "title": "Dra Thal Gyur",
    "source_revision": "5479e9727f16d4bd0c2a593e29ce4373f0a6494a",
    "passages": 2667,
-   "accepted": 1259,
-   "left_as_drafts": 1408,
+   "accepted": 2667,
+   "left_as_drafts": 0,
    "drafts": {
     "failed": [],
     "changed_after_import": [],
     "empty": 0,
-    "pending": 1408
+    "pending": 0
    },
    "english_byte_identical": true,
    "marks_identical": true,
@@ -413,7 +405,7 @@
      "agent"
     ],
     "native_ai_translation_ids": 0,
-    "draft_matches_head": 1259,
+    "draft_matches_head": 2667,
     "alignment_kinds": [
      "lexical",
      "punctuation",
@@ -421,30 +413,28 @@
      "target_grammar",
      "transliteration"
     ],
-    "validation_findings": 2626,
-    "terminology_findings": 636
+    "validation_findings": 5706,
+    "terminology_findings": 1474
    },
    "ready": {
     "human_ready_marked": 0,
-    "possible_for_passages": 1259
+    "possible_for_passages": 2667
    },
    "workflow": {
-    "state": "processing",
-    "translated": 1259,
+    "state": "incomplete",
+    "translated": 2667,
     "reviewed": 0,
-    "structurally_valid": 1259,
+    "structurally_valid": 2667,
     "phonetics": 2667,
-    "uncommitted_drafts": 1408,
+    "uncommitted_drafts": 0,
     "blockers": [
-     "AI_REVIEW_MISSING_OR_STALE",
-     "JOB_RUNNING",
-     "TRANSLATION_MISSING"
+     "AI_REVIEW_MISSING_OR_STALE"
     ]
    },
    "jobs": [
     {
      "kind": "alignment",
-     "state": "running"
+     "state": "completed"
     },
     {
      "kind": "alignment",
@@ -452,10 +442,10 @@
     }
    ],
    "model_calls": {
-    "executions": 67,
-    "batch_calls": 57,
-    "single_passage_calls": 6,
-    "attempts": 63,
+    "executions": 115,
+    "batch_steps": 105,
+    "single_passage_steps": 6,
+    "attempts": 115,
     "models": [
      "gpt-6.2-sol"
     ],
@@ -463,23 +453,21 @@
      "max"
     ],
     "usage_coverage": {
-     "reported": 56,
-     "partial": 0,
-     "unknown": 11,
-     "not_started": 0
+     "reported": 108,
+     "unknown": 7
     },
     "tokens": {
-     "input_tokens": 7843865,
-     "cached_input_tokens": 416384,
-     "uncached_input_tokens": 7427481,
-     "output_tokens": 1896527,
-     "reasoning_output_tokens": 827111
+     "input_tokens": 15363218,
+     "cached_input_tokens": 535808,
+     "uncached_input_tokens": 14827410,
+     "output_tokens": 3906571,
+     "reasoning_output_tokens": 1681821
     }
    },
-   "api_equivalent_cost_usd": 33.86,
-   "cost_per_passage_usd": 0.0269,
-   "run_wall_seconds": 13162,
-   "run_complete": false,
+   "api_equivalent_cost_usd": 68.77,
+   "cost_per_passage_usd": 0.0258,
+   "run_wall_seconds": 23210,
+   "run_complete": true,
    "ready_probe_on_disposable_copy": [
     {
      "segment_id": 1,
@@ -498,14 +486,24 @@
      "ready_after": true
     },
     {
-     "segment_id": 1199,
+     "segment_id": 2667,
      "human_ready_status": 200,
      "human_ready": true,
      "agent_ready_status": 403,
      "agent_code": "HUMAN_REVIEW_REQUIRED",
      "ready_after": true
     }
-   ]
+   ],
+   "final_code_run": {
+    "job_id": "job_5fafe03b2cf34ff8821a4a0418ca7c92",
+    "passages": 2571,
+    "executions": 95,
+    "uncached_input_tokens": 13379293,
+    "cached_input_tokens": 520320,
+    "output_tokens": 3667834,
+    "reasoning_output_tokens": 1534250,
+    "api_equivalent_cost_usd": 63.49
+   }
   }
  ],
  "inputs": {
@@ -555,7 +553,7 @@
    "Dra Thal Gyur": {
     "batch_size": 28,
     "parallel": 4,
-    "code": "84cbf4f (pre-rebase); first run 16 per call, cancelled after 96 passages"
+    "code": "84cbf4f (pre-rebase); a first run at 16 per call was cancelled after 96 passages"
    }
   }
  }
