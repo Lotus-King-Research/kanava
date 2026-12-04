@@ -162,6 +162,22 @@ def test_shared_golden_edition_opens_after_preparation_is_linked_to_project(host
     assert editor.get(golden).json() == draft
     assert editor.get(golden + '/text').json() == expected_text.json()
 
+    # Freezing unlinks the preparation from the project; the grant still covers it.
+    for index, action in enumerate(('accept', 'accept', 'run')):
+        advanced = owner.post(golden + '/control', headers={**USER, 'X-Operation-Id': f'golden-freeze-{index}'},
+                              json={'expected_version': draft['entity_version'], 'action': action})
+        assert advanced.status_code == 200, advanced.text
+        if action == 'run':
+            assert services.pipeline.run_next()
+        draft = owner.get(golden).json()
+        assert draft['state'] != 'blocked', draft['error']
+    assert draft['result']['project_id'] == draft['project_id']
+    assert 'golden_preparation_id' not in owner.get(project).json()['project']
+    frozen_text = owner.get(golden + '/text')
+    assert frozen_text.status_code == 200, frozen_text.text
+    assert editor.get(golden).json() == draft
+    assert editor.get(golden + '/text').json() == frozen_text.json()
+
     assert owner.delete(f'{project}/access/{second}', headers=USER).status_code == 200
     assert editor.get(golden).status_code == 404
     assert editor.get(golden + '/text').status_code == 404
