@@ -235,7 +235,8 @@ test('choosing a collection shows it in use, and an older read of the collection
   await expect(menu).toHaveValue(second);await expect(state).toHaveText('In use for this project · 0 words');
   // Copy word goes to the glossary the menu chose, not to the one the held read named.
   await pane(page).getByLabel('Search in',{exact:true}).selectOption('all');await pane(page).getByRole('searchbox',{name:'Search glossary words',exact:true}).fill('Dharma');
-  await pane(page).getByRole('button',{name:'Copy word to selected glossary',exact:true}).click();
+  // Other tests' collections hold the same word; this one's carries the name applied above.
+  await pane(page).locator('.glossary-word').filter({hasText:'Project words, renamed'}).getByRole('button',{name:'Copy word to selected glossary',exact:true}).click();
   await expect(menu).toHaveValue(second);await expect(pane(page).getByLabel('Tibetan',{exact:true})).toHaveValue('ཆོས་');
 });
 
