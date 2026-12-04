@@ -153,7 +153,8 @@ def restore_library(source: Path, destination: Path):
                         fail('BACKUP_INTEGRITY', 'A table row is not included in the checkpoint.')
                     value = json.loads((source / name).read_bytes())
                     if table == 'artifacts':
-                        content_name = value.pop('content_file')
+                        # A row without the key names no file at all; None (schema 2) means shared pieces hold it.
+                        content_name = value.pop('content_file', False)
                         if content_name is None and version >= 2:
                             value['content'] = b''
                         elif not isinstance(content_name, str) or content_name not in manifest['files']:

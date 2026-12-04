@@ -38,7 +38,8 @@ VERSION, LITERAL, CHILD = 1, 0, 1
 JSON_MEDIA = {"application/json", "application/schema+json"}
 CACHE_BYTES = 32 * 1024**2
 # The most bytes one node may expand to: SQLite's default limit for one stored value, which bounds every artifact the
-# writer could also have stored whole. A larger declared size marks a damaged node, never one to assemble.
+# writer could also have stored whole. The encoder leaves anything larger whole, so a larger declared size marks a
+# damaged node, never one to assemble.
 MAX_NODE_BYTES = 1_000_000_000
 
 
@@ -61,10 +62,10 @@ def shareable(media_type: str) -> bool:
 def encode(data: bytes) -> dict[str, tuple[int, bytes]] | None:
     """Nodes (hash -> size, body) that store data exactly, children first and the root last.
 
-    None means data stays raw: it is short, not JSON, or not compact JSON that re-emits to
-    the same bytes.
+    None means data stays raw: it is short, larger than a node may declare (MAX_NODE_BYTES),
+    not JSON, or not compact JSON that re-emits to the same bytes.
     """
-    if len(data) < THRESHOLD:
+    if not THRESHOLD <= len(data) <= MAX_NODE_BYTES:
         return None
     nodes: dict[str, tuple[int, bytes]] = {}
     try:
@@ -142,6 +143,8 @@ def _uvarint(value: int) -> bytes:
 
 def segments(body: bytes):
     """Yield (LITERAL, bytes) and (CHILD, 32-byte hash) pieces of a node body."""
+    if type(body) is not bytes:
+        raise DamagedNode("a node body is not stored as bytes")
     if not body or body[0] != VERSION:
         raise DamagedNode("unknown node version")
     index, end = 1, len(body)
@@ -201,19 +204,27 @@ class _Cache:
 _cache = _Cache(CACHE_BYTES)
 
 
-def _node(db, key: bytes):
+def _node(db, key: bytes, budget: int | None = None):
+    """A node's (size, body). The body is read only when it is stored as bytes and the node declares at most `budget`
+    bytes (default MAX_NODE_BYTES); otherwise it comes back as None, unread."""
+    budget = MAX_NODE_BYTES if budget is None else budget
     try:
-        return db.execute("SELECT size,body FROM artifact_nodes WHERE hash=?", (key.hex(),)).fetchone()
+        return db.execute("SELECT size,CASE WHEN typeof(body)='blob' AND size BETWEEN 0 AND ? THEN body END "
+                          "FROM artifact_nodes WHERE hash=?", (budget, key.hex())).fetchone()
     except sqlite3.OperationalError as error:
         if "no such table" in str(error):  # schema 1 has no shared artifacts
             return None
         raise
 
 
-def _declared(row) -> int:
+def _declared(row, budget: int | None = None) -> int:
+    """A node's declared size. A child declaring more than its parent has left (`budget`) is refused before its body
+    is read or expanded."""
     size = row[0]
     if type(size) is not int or not 0 <= size <= MAX_NODE_BYTES:
         raise DamagedNode("a node's declared size is out of range")
+    if budget is not None and size > budget:
+        raise DamagedNode("a node expands beyond its declared size")
     return size
 
 
@@ -237,9 +248,9 @@ class _Parts(list):
         return b"".join(self)
 
 
-def _expand(db, key: bytes, row, pending: dict, depth: int) -> bytes:
-    parts = _Parts(_declared(row))
-    for tag, piece in segments(bytes(row[1])):
+def _expand(db, key: bytes, row, pending: dict, depth: int, budget: int | None = None) -> bytes:
+    parts = _Parts(_declared(row, budget))
+    for tag, piece in segments(row[1]):
         if tag == CHILD:
             child = pending.get(piece)
             if child is None:
@@ -247,10 +258,11 @@ def _expand(db, key: bytes, row, pending: dict, depth: int) -> bytes:
             if child is None:
                 if depth >= MAX_DEPTH:
                     raise DamagedNode("node references are too deep")
-                child_row = _node(db, piece)
+                left = parts.size - parts.length
+                child_row = _node(db, piece, left)
                 if child_row is None:
                     raise DamagedNode("missing node")
-                child = _expand(db, piece, child_row, pending, depth + 1)
+                child = _expand(db, piece, child_row, pending, depth + 1, left)
             piece = child
         parts.add(piece)
     value = parts.joined()
@@ -333,18 +345,19 @@ class Verifier:
             raise DamagedNode("node references are too deep")
         return True
 
-    def _expand(self, key: bytes, row, depth: int, keep: bool = True) -> bytes:
-        parts, height = _Parts(_declared(row)), 1
-        for tag, piece in segments(bytes(row[1])):
+    def _expand(self, key: bytes, row, depth: int, keep: bool = True, budget: int | None = None) -> bytes:
+        parts, height = _Parts(_declared(row, budget)), 1
+        for tag, piece in segments(row[1]):
             if tag == CHILD:
                 child = self.memo.get(piece)
                 if child is None:
                     if depth >= MAX_DEPTH:
                         raise DamagedNode("node references are too deep")
-                    child_row = _node(self.db, piece)
+                    left = parts.size - parts.length
+                    child_row = _node(self.db, piece, left)
                     if child_row is None:
                         raise DamagedNode("a referenced node is missing")
-                    child = self._expand(piece, child_row, depth + 1)
+                    child = self._expand(piece, child_row, depth + 1, budget=left)
                 height = max(height, self.heights[piece] + 1)
                 piece = child
             parts.add(piece)
