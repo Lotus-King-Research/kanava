@@ -403,12 +403,20 @@ class PassageFixes:
                         if row['state'] == 'running':
                             self.p._move_job(db, row, 'queued')
 
-    def _accept_batch_member(self, db, action, step, value, execution):
-        result = action.apply(value, execution, db=db)
+    def _member_attempt(self, db, step, execution):
+        """Keep a member's share of a batch execution in its step's attempt history, once."""
+        self.r.record(db, execution.attempt_id, 'execution', execution)
         if execution.attempt_id not in step.attempt_ids:
             step.attempt_ids.append(execution.attempt_id)
-        self.w.audit(db, step.request_id, 'execution.finished',
-                     {'attempt_id': execution.attempt_id, 'status': 'completed', 'error': None})
+        if not db.execute("""SELECT 1 FROM events e JOIN artifacts a ON a.hash=e.artifact_ref
+                WHERE e.entity_id=? AND e.kind='execution.finished' AND json_extract(a.content,'$.attempt_id')=?""",
+                (step.request_id, execution.attempt_id)).fetchone():
+            self.w.audit(db, step.request_id, 'execution.finished',
+                         {'attempt_id': execution.attempt_id, 'status': 'completed', 'error': None})
+
+    def _accept_batch_member(self, db, action, step, value, execution):
+        result = action.apply(value, execution, db=db)
+        self._member_attempt(db, step, execution)
         self.p._step_finish(step, result, db=db)
 
     def _stop_batch_member(self, db, step, error, execution=None):
@@ -417,10 +425,10 @@ class PassageFixes:
         current, version = self.r.entity(db, step.step_id, RunStep, 'run_step')
         if current.state != 'completed':
             if execution is not None:
-                # The member's share of the batch response stays in its attempt history.
-                self.r.record(db, execution.attempt_id, 'execution', execution)
-                if execution.attempt_id not in current.attempt_ids:
-                    current.attempt_ids.append(execution.attempt_id)
+                # The job history shows the member's attempt and why it stopped, as for an unbatched correction.
+                self._member_attempt(db, current, execution)
+                run, _ = self.r.entity(db, current.pipeline_run_id, PipelineRun, 'pipeline_run')
+                self.p._record_attempt_failure(db, run, current, self.r.load(db, current.request_id), error, execution)
             current.state, current.updated_at = 'interrupted', now()
             current.error = Diagnostic(code=error.code, message=error.message, path=step.key)
             self.r.put_entity(db, current.step_id, 'run_step', current, version, current.pipeline_run_id)

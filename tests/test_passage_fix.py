@@ -8,6 +8,7 @@ from kanava.api import Services, create_app
 from kanava.batch_processing import BatchProcessing
 from kanava.completion_contracts import ProjectManage
 from kanava.contracts import DraftSave, Project, ProjectCreate, TranslationIssue
+from kanava.history_pages import HistoryPages
 from kanava.pipeline import Pipeline
 from kanava.storage import identity
 
@@ -425,9 +426,17 @@ def test_batched_correction_over_marked_text_stops_with_its_attempt(batched_corr
         assert s.editor.state(eid, sid)['fix']['stage'] == 'fix_passed'
     state = s.editor.state(eid, 2)
     assert (state['fix']['state'], state['fix']['stage'], state['head']) == ('completed', 'fix_stopped', head)
-    step, = [step for step in worker.detail(state['fix']['job_id'])['steps'] if step['key'] == 'translation:fix:1']
+    history = HistoryPages(s)
+    step, = [step for step in history.job(state['fix']['job_id'], include_attempts=True)['steps']
+             if step['key'] == 'translation:fix:1']
     assert step['state'] == 'interrupted' and step['error']['code'] == 'FIX_FORMATTING'
     attempt, = step['attempt_ids']
+    with s.workspace.repo.connection() as db:
+        response = s.workspace.repo.load(db, attempt, kind='execution')['response_ref']
+    assert [(item['attempt_id'], item['status'], item['response_ref']) for item in step['attempts']] == [
+        (attempt, 'completed', response)]
+    stopped, = [item for item in history.failures(state['fix']['job_id'])['items'] if item['step_key'] == 'translation:fix:1']
+    assert (stopped['attempt_id'], stopped['error']['code']) == (attempt, 'FIX_FORMATTING')
     with s.workspace.repo.connection() as db:
         execution = s.workspace.repo.load(db, attempt, kind='execution')
     assert execution['request_id'] == step['request_id'] and execution['batch_execution_ref']
