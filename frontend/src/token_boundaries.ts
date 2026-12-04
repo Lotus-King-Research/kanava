@@ -1,5 +1,5 @@
 import {recoveryStorage} from './account';
-import {button, el, input} from './client';
+import {button, clientId, el, input} from './client';
 import {capture, readText, restoreSelection} from './text';
 import type {SegmentState} from './types';
 
@@ -7,7 +7,9 @@ import type {SegmentState} from './types';
 // The Tibetan line itself is the editing surface: Space splits the word at the caret,
 // Backspace or Delete joins across a boundary or a selection, and ⌘Z undoes. Any input
 // that would change the source text is refused, so only boundaries can change.
-export function wordBoundaries(source:HTMLElement,state:SegmentState,key:string,save:(boundaries:number[],reason:string)=>Promise<void>,closed:()=>void){
+export function wordBoundaries(source:HTMLElement,state:SegmentState,passage:string,save:(boundaries:number[],reason:string)=>Promise<void>,closed:()=>void){
+  // Each window keeps its own recovery copy (#120); one kept before then is taken up by the first window that opens it.
+  const key=`${passage}:${clientId}`;try{const legacy=recoveryStorage.getItem(passage);if(legacy!==null&&recoveryStorage.getItem(key)===null){recoveryStorage.setItem(key,legacy);recoveryStorage.removeItem(passage);}}catch{/* Recovery is read below. */}
   const text=state.segment.source_text,chars=Array.from(text);const initial=(state.source_tokens?.tokens??[]).slice(0,-1).map(t=>t.end);
   let cuts=[...initial];const undo:number[][]=[],redo:number[][]=[];let conflict=false;let recovered:{cuts:number[];reason:string}|null=null;
   const same=(a:number[],b:number[])=>a.length===b.length&&a.every((n,i)=>n===b[i]);

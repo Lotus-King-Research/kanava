@@ -69,19 +69,23 @@ test('policy composition retains the final text before allowing a panel switch',
   expect((await (await page.request.get('/api/policies')).json()).filter((c: any) => c.scope_id === p.project.project_id)).toHaveLength(0);
 });
 
-test('a duplicated browser client can retain its conflicting checkpoint as a separate draft', async ({page, context}) => {
+// Two open windows never share an identity (#120); a window opened after another closed takes up its identity and drafts.
+test('a window that takes up a closed window\'s drafts can retain its conflicting checkpoint as a separate draft', async ({page, context}) => {
   const p = await open(page);const style = page.getByRole('textbox', {name: 'Style and voice', exact: true});await style.fill('Initial saved style.');await apply(page, 1);
   await style.fill('First unfinished draft.');await draftSaved(page);
-  const sameClient = await page.evaluate(() => sessionStorage.getItem('kanava-client'));const second = await context.newPage();
-  try {
-    await second.addInitScript(client => sessionStorage.setItem('kanava-client', client!), sameClient);await open(second, p);await expect(second.getByRole('textbox', {name: 'Style and voice', exact: true})).toHaveText('First unfinished draft.');
-    await style.fill('Newer first-window draft.');await draftSaved(page);
-    await second.getByRole('textbox', {name: 'Style and voice', exact: true}).fill('Conflicting second-window draft.');await expect(second.locator('.policy-save-status')).toContainText('Changed elsewhere');
-    await second.getByRole('button', {name: 'Keep as a separate draft', exact: true}).click();await draftSaved(second);await second.reload();await menuCommand(second, 'Guidelines');
-    await expect(second.getByRole('textbox', {name: 'Style and voice', exact: true})).toHaveText('Conflicting second-window draft.');
-    const eid = await second.getByLabel('Translation edition', {exact: true}).inputValue();const drafts = (await (await second.request.get(`/api/editions/${eid}/policy-drafts`)).json()).items;
-    const bodies = await Promise.all(drafts.map(async (d: any) => (await (await second.request.get(`/api/policy-drafts/${d.id}`)).json()).policy.guidelines.style));expect(bodies).toContain('Newer first-window draft.');expect(bodies).toContain('Conflicting second-window draft.');
-  } finally {await second.close();}
+  const client = await page.evaluate(() => sessionStorage.getItem('kanava-client'));const eid = await page.getByLabel('Translation edition', {exact: true}).inputValue();
+  await page.close();const second = await context.newPage();await open(second, p);
+  await expect(second.getByRole('textbox', {name: 'Style and voice', exact: true})).toHaveText('First unfinished draft.');
+  expect(await second.evaluate(() => sessionStorage.getItem('kanava-client'))).toBe(client);
+  // The same draft moves on under that identity elsewhere, as an earlier answer replayed would.
+  const id = (await (await second.request.get(`/api/editions/${eid}/policy-drafts`)).json()).items[0].id, draft = await (await second.request.get(`/api/policy-drafts/${id}`)).json();
+  expect((await second.request.put(`/api/policy-drafts/${id}`, {headers: {'X-Kanava-Client': client!, 'X-Operation-Id': crypto.randomUUID()}, data: {client_id: client, project_id: p.project.project_id, translation_edition_id: eid,
+    expected_sequence: draft.sequence, policy: {...draft.policy, guidelines: {...draft.policy.guidelines, style: 'Newer first-window draft.'}}}})).ok()).toBeTruthy();
+  await second.getByRole('textbox', {name: 'Style and voice', exact: true}).fill('Conflicting second-window draft.');await expect(second.locator('.policy-save-status')).toContainText('Changed elsewhere');
+  await second.getByRole('button', {name: 'Keep as a separate draft', exact: true}).click();await draftSaved(second);await second.reload();await menuCommand(second, 'Guidelines');
+  await expect(second.getByRole('textbox', {name: 'Style and voice', exact: true})).toHaveText('Conflicting second-window draft.');
+  const drafts = (await (await second.request.get(`/api/editions/${eid}/policy-drafts`)).json()).items;
+  const bodies = await Promise.all(drafts.map(async (d: any) => (await (await second.request.get(`/api/policy-drafts/${d.id}`)).json()).policy.guidelines.style));expect(bodies).toContain('Newer first-window draft.');expect(bodies).toContain('Conflicting second-window draft.');
 });
 
 test('legacy browser drafts and their uncertain save identities migrate without a duplicate revision', async ({page}) => {

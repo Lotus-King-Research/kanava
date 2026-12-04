@@ -57,7 +57,7 @@ import {Publications} from './publications';
 import {layouts, TextViewport, type Item, type ReadingPosition, type ViewUnit} from './viewport';
 import {SourceEditor, type SourceDraftState} from './source_editor';
 import {sourceHeader, sourceObject} from './source_content';
-import {api, ApiError, button, clientId, dialog, dialogActions, el, field, input, notify, operation, report, select, retryRead} from './client';
+import {api, ApiError, button, clientId, dialog, dialogActions, el, field, identity, input, notify, operation, report, select, retryRead} from './client';
 import {motion} from './motion';
 import {stamped} from './dates';
 import {DraftSession, pendingDrafts, forgetPending, undoPassage} from './drafts';
@@ -2749,4 +2749,5 @@ class Workbench {
     }, host);await pane.mount();return pane;
   }
 }
-void startHosted().then(() => new Workbench().start()).catch(report);
+// The window's identity names its journals, so it is settled before anything reads one.
+void identity.then(startHosted).then(() => new Workbench().start()).catch(report);

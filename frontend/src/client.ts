@@ -1,13 +1,44 @@
+import {hostedAccount} from './account';
 import {iconButton} from './navigation_icons';
 import {saveState} from './save_state';
 export class ApiError extends Error {
   constructor(public code: string, message: string, public status: number, public diagnostics: unknown[] = []) { super(message); }
 }
-export const clientId = sessionStorage.getItem('kanava-client') ?? crypto.randomUUID();
-sessionStorage.setItem('kanava-client', clientId);
+/** This window's client identity, which names its journals and drafts. Each open window holds its own for as long as it is
+ * open: a reload keeps it, and a window duplicated or opened from another, which copies its session, takes a different one,
+ * so two windows never write one journal. A window opened later, after a restart for one, takes an identity no open window
+ * holds, the most recently used first, so the journals and drafts it left are found again (#120). */
+const sessionKey = 'kanava-client', knownKey = 'kanava-clients' + (hostedAccount ? ':' + hostedAccount : '');
+const stored = (() => { try { return sessionStorage.getItem(sessionKey); } catch { return null; } })();
+export let clientId = stored ?? crypto.randomUUID();
+const known = (): [string, number][] => {
+  try { const value: unknown = JSON.parse(localStorage.getItem(knownKey) ?? '{}'); return Object.entries(value && typeof value === 'object' ? value as Record<string, number> : {}).sort((a, b) => b[1] - a[1]); }
+  catch { return []; }
+};
+const used = () => { try { localStorage.setItem(knownKey, JSON.stringify(Object.fromEntries([[clientId, Date.now()] as [string, number], ...known().filter(([id]) => id !== clientId)].slice(0, 20)))); } catch { /* A later window then starts a new identity. */ } };
+/** Holds an identity until this window closes; false while another open window holds it. */
+const hold = (id: string, wait = 0) => new Promise<boolean>(resolve => {
+  navigator.locks.request('kanava-client:' + id, wait ? {signal: AbortSignal.timeout(wait)} : {ifAvailable: true}, lock => {
+    resolve(!!lock); return lock ? new Promise<never>(() => {}) : undefined;
+  }).catch(() => resolve(false));
+});
+/** Settles once this window has its identity; nothing reads or writes a journal before. */
+export const identity: Promise<void> = (async () => {
+  try {
+    if (typeof navigator.locks?.request === 'function') {
+      // A reload waits for its own previous page to let go; a copied session finds its first window still holding it.
+      let id = stored && await hold(stored, 1500) ? stored : null;
+      for (const [other] of known()) { if (id) break; if (other !== stored && await hold(other)) id = other; }
+      if (!id) { id = crypto.randomUUID(); await hold(id); }
+      clientId = id;
+    }
+  } catch { /* Without locks the window keeps its session's identity. */ }
+  try { sessionStorage.setItem(sessionKey, clientId); } catch { /* The identity then lasts for this page. */ }
+  used(); addEventListener('pagehide', used); document.addEventListener('visibilitychange', () => { if (document.hidden) used(); });
+})().catch(() => {});
 export const operation = () => crypto.randomUUID();
 export async function api<T>(path: string, method = 'GET', body?: unknown, op: string = operation(), signal?: AbortSignal): Promise<T> {
-  let response: Response;
+  let response: Response; await identity;
   // A request the library never answers means it can't be reached; the bar then says Offline.
   try { response = await fetch('/api' + path, { method, headers: { 'Content-Type': 'application/json', 'X-Kanava-Client': clientId, 'X-Operation-Id': op }, body: body === undefined ? undefined : JSON.stringify(body), signal }); }
   catch (error) { saveState.reach(false); throw error; }

@@ -15,6 +15,12 @@ async function journal(key: string, value?: Journal | null, token?: string): Pro
   const db=await database;return new Promise((resolve,reject)=>{const tx=db.transaction('pending',value===undefined?'readonly':'readwrite');const store=tx.objectStore('pending');const request=store.get(key);let result:Journal|null=null;
     request.onsuccess=()=>{result=request.result??null;if(value)store.put(value);else if(value===null&&(!token||result?.token===token))store.delete(key);};tx.oncomplete=()=>resolve(result);tx.onerror=()=>reject(tx.error);});
 }
+/** The journal under `to`, taking up the one under `from` when `to` has none: a copy kept before each window had its own (#120). */
+async function adopt(from: string, to: string): Promise<Journal | null> {
+  const db=await database;return new Promise((resolve,reject)=>{const tx=db.transaction('pending','readwrite');const store=tx.objectStore('pending');let result:Journal|null=null;
+    const own=store.get(to);own.onsuccess=()=>{result=own.result??null;if(result)return;const old=store.get(from);old.onsuccess=()=>{if(!old.result)return;result={...old.result,key:to};store.put(result);store.delete(from);};};
+    tx.oncomplete=()=>resolve(result);tx.onerror=()=>reject(tx.error);});
+}
 const same = (a:Content,b:Content)=>JSON.stringify(a)===JSON.stringify(b);
 
 export class SourceEditor {
@@ -26,7 +32,8 @@ export class SourceEditor {
   get id(){return this.draft.source_draft_id;}
   get pending(){return this.dirty||this.composing.size>0;}
   private get path(){return '/source-drafts/'+this.id;}
-  private get key(){return this.libraryId+':'+this.id;}
+  /** Each window keeps its own copy, so two windows editing one draft never overwrite each other's recovery. */
+  private get key(){return this.libraryId+':'+clientId+':'+this.id;}
   private fromDraft(draft:SourceDraftState):Content{return structuredClone({name:draft.name,reason:draft.reason,passages:draft.passages,join_after:draft.join_after});}
   private snapshot(){return structuredClone(this.content);}
   private passage(id:number){return this.content.passages.find(p=>p.segment_id===id);}
@@ -39,7 +46,7 @@ export class SourceEditor {
       dataPath:this.path,label:'Source draft · base source comparison',mount:(row,unit)=>this.row(row,unit),update:row=>row,
       retain:id=>this.composing.has(id)||!!this.mounted.get(id)?.node.contains(document.activeElement)||this.dirty&&!!this.passage(id),release:id=>this.mounted.delete(id),
     });
-    await this.viewport.mount();if(passage&&passage<=this.viewport.total)await this.viewport.jump(passage);this.stored=await journal(this.key);if(this.stored&&!same(this.stored.content,this.content))this.recovery.hidden=false;
+    await this.viewport.mount();if(passage&&passage<=this.viewport.total)await this.viewport.jump(passage);this.stored=await adopt(this.libraryId+':'+this.id,this.key);if(this.stored&&!same(this.stored.content,this.content))this.recovery.hidden=false;
   }
   private row(data:Row,_unit:ViewUnit){
     const id=data.segment.segment_id;this.originals.set(id,data.segment.source_text);const row=el('article','segment-row source-edit-row');row.dataset.segment=String(id);row.dataset.format=data.formatting??'body';row.dataset.kind=data.segment.type;

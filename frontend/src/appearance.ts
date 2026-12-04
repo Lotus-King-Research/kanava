@@ -54,6 +54,15 @@ export class Appearance {
         if (!this.conflict) this.schedule();
       } catch { this.message = 'A local recovery copy could not be applied. It remains in browser storage.'; }
     }
+    // An unsaved change to a layer this view inherits is applied again and saved; one the library has since moved past
+    // waits in recovery for that layer's own comparison (#120).
+    for (const other of Object.keys(context.layers) as Layer[]) {
+      if (other === this.editing) continue;
+      let pending: {version: number; data: Preferences} | null = null;
+      try { pending = JSON.parse(recoveryStorage.getItem(this.cacheKey(other)) ?? 'null'); } catch { /* It remains in browser storage. */ }
+      const target = context.layers[other]!;
+      if (pending?.data?.values && pending.version === target.version && Object.entries(pending.data.values).every(([key, value]) => this.valid(key, value))) { target.data = pending.data; this.queueLayer(other); }
+    }
   }
   /** Publish's typography: the publication layer alone, judged in Publish's own preview. */
   async publicationPanel(container: HTMLElement) {
@@ -77,7 +86,15 @@ export class Appearance {
   private scopeKey() { return `kanava-appearance-scope:${this.context.library_id}:${this.context.project_id ?? 'global'}`; }
   /** The layer Settings edited last, kept while Publish edits the publication layer. */
   private viewScopeKey() { return `${this.scopeKey()}:view`; }
-  private cacheKey() { return `kanava-appearance:${this.context.library_id}:${this.context.layers[this.editing]!.scope}`; }
+  private cacheKey(layer = this.editing) { return `kanava-appearance:${this.context.library_id}:${this.context.layers[layer]!.scope}`; }
+  /** Keeps an inherited layer's unsaved change in local recovery, as cache() keeps the edited layer's. */
+  private keepLayer(layer: Layer, key?: string) {
+    const target = this.context.layers[layer]; if (!target) return;
+    try {
+      const previous = JSON.parse(recoveryStorage.getItem(this.cacheKey(layer)) ?? 'null') as {touched?: string[]} | null;
+      recoveryStorage.setItem(this.cacheKey(layer), JSON.stringify({version: target.version, data: target.data, touched: [...new Set([...previous?.touched ?? [], ...key ? [key] : []])]}));
+    } catch { this.message = 'Browser recovery storage is unavailable. Keep this window open until settings are saved.'; }
+  }
   private cache() { try { if (this.dirty) recoveryStorage.setItem(this.cacheKey(), JSON.stringify({version: this.version, data: {...this.saved, values: this.values}, touched: [...this.touched]})); else recoveryStorage.removeItem(this.cacheKey()); } catch { this.message = 'Browser recovery storage is unavailable. Keep this window open until settings are saved.'; } }
   private order(layer: Layer): Layer[] { return layer === 'global' ? ['global'] : layer === 'project' ? ['global', 'project'] : ['global', 'project', layer]; }
   resolved(layer: Layer = this.context.project_id ? this.context.view : 'global') {
@@ -135,7 +152,9 @@ export class Appearance {
     const origin = this.resolved().origins[key], layer = (origin === 'default' ? 'global' : origin) as Layer;
     if (layer === this.editing) { this.change(key, value); return; }
     const target = this.context.layers[layer]; if (!target) return;
-    target.data = {...target.data, values: {...target.data.values, [key]: value}}; this.apply();
+    target.data = {...target.data, values: {...target.data.values, [key]: value}}; this.keepLayer(layer, key); this.apply(); this.queueLayer(layer);
+  }
+  private queueLayer(layer: Layer) {
     if (this.layerWrite && this.layerWrite.layer !== layer) void this.writeLayer().catch(report);
     clearTimeout(this.layerWrite?.timer); this.layerWrite = {layer, timer: window.setTimeout(() => void this.writeLayer().catch(report), 350)};
   }
@@ -146,8 +165,16 @@ export class Appearance {
     const flight = (async () => {
       await previous?.catch(() => {});
       const current = this.context.layers[write.layer]; if (!current) return;
-      const result = await api<Settings<Preferences>>('/appearance/preferences', 'PUT', {project_id: this.context.project_id, layer: write.layer, expected_version: current.version, data: current.data});
-      this.context.layers[write.layer] = {...this.context.layers[write.layer]!, ...result};
+      try {
+        const result = await api<Settings<Preferences>>('/appearance/preferences', 'PUT', {project_id: this.context.project_id, layer: write.layer, expected_version: current.version, data: current.data});
+        this.context.layers[write.layer] = {...this.context.layers[write.layer]!, ...result};
+        // A change made while this one was saving waits with the new version; otherwise the recovery copy has served.
+        if (this.layerWrite?.layer === write.layer) this.keepLayer(write.layer); else recoveryStorage.removeItem(this.cacheKey(write.layer));
+      } catch (error) {
+        // Unsaved, the change stays pending and in recovery until a save goes through; a conflict waits for comparison (#120).
+        if (!this.layerWrite && !(error instanceof ApiError && error.code === 'REVISION_CONFLICT')) this.layerWrite = {layer: write.layer, timer: 0};
+        throw error;
+      }
     })();
     this.layerFlight = flight;
     try { await flight; } finally { if (this.layerFlight === flight) this.layerFlight = null; }

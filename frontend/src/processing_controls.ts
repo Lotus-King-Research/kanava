@@ -29,6 +29,7 @@ export function processingControls(settings?: ProcessingSettings) {
     container,
     fields: [mode, size],
     value: (): ProcessingSettings => ({mode: mode.value as ProcessingSettings['mode'], batch_size: size.valueAsNumber}),
+    set: (next: ProcessingSettings) => {mode.value = next.mode; size.value = String(next.batch_size); sync();},
   };
 }
 
