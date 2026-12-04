@@ -6,6 +6,9 @@ English. It tokenizes the fixed source, generates phonetics, asks the catalogue'
 each unchanged imported draft (several passages per call), and commits every draft whose mapping
 validates. Passages whose mapping cannot validate stay drafts, each with its reason.
 
+When the owner has switched word matching off for the project, no model is asked: each unchanged imported
+draft is committed as it stands, without word links, right after the local word grouping and phonetics.
+
 Provenance stays truthful. Each accepted revision names the imported package and its source commit as
 the English's origin and the model execution as the mapping's. The commit is an agent's, never a native
 AI translation or a human decision: human Ready is untouched and no AI review is queued.
@@ -31,6 +34,8 @@ CONTEXT_BUDGET = 400_000
 PROMPT_OVERHEAD = 24_000  # Instructions, request identity and room for repair diagnostics around the context.
 STOP_CODES = {'PROPOSAL_STALE', 'DRAFT_CONFLICT', 'IMPORTED_CHANGED'}
 REASON = 'Accept the imported English unchanged, with its model word alignment.'
+REASON_UNLINKED = 'Accept the imported English unchanged; word matching is off for this project.'
+PROGRESS_EVERY = 50  # Passages accepted between progress updates when no model is asked.
 
 
 class ImportedAcceptance:
@@ -146,6 +151,8 @@ class ImportedAcceptance:
                                 'source_revision': manifest_record['source_revision'], 'package_sha256': package['package_sha256']},
                     'total': len(manifest.segments), **counts, 'failures': failed, 'changed_passages': changed,
                     'job': job, 'running': self.owns(db, edition_id),
+                    # Off: the run accepts the English as it stands, with no model call and no word links.
+                    'word_matching': self.w.word_matching(db, edition.project_id),
                     # Starting a run is the owner's: a shared project exposes only this status.
                     'can_start': not SHARED_PROJECT.get(),
                     'ready_possible': counts['accepted'] > 0, 'ai_review': 'not started by this operation'}
@@ -220,9 +227,18 @@ class ImportedAcceptance:
                 with self.r.transaction() as db:
                     self.w.audit(db, run.job_id, 'imported_acceptance.phonetics_failed',
                                  {'segment_id': segment_id, 'error': exc.payload()})
-        run = pipeline._update(run, current_stage='alignment')
         context = {'run': run, 'edition': edition, 'package': package, 'mappings': mappings, 'settings': settings,
                    'profile': profile, 'preflight': preflight, 'pipeline': pipeline}
+        if not self._word_matching(context):
+            context['run'] = run = pipeline._update(run, current_stage='acceptance')
+            for index, segment_id in enumerate(segment_ids, 1):
+                if cancel.is_set():
+                    raise Interrupted()
+                self._accept_unlinked(context, segment_id)
+                if index % PROGRESS_EVERY == 0:
+                    context['run'] = run = pipeline._update(run, **self._progress(context))
+            return self._finish(context, segment_ids)
+        context['run'] = run = pipeline._update(run, current_stage='alignment')
         with self.r.connection() as db:
             steps = [step for step in self.r.entities(db, 'run_step', run.pipeline_run_id) if step['key'].startswith('alignment:')]
             settled = {step['key']: self.r.document(db, step['result_ref']) for step in steps
@@ -263,11 +279,18 @@ class ImportedAcceptance:
                 if isinstance(failure, Interrupted) and not cancel.is_set():
                     pipeline._update(run, state='queued')
                 raise failure
-        progress = self._progress(context)
+        self._finish(context, segment_ids)
+
+    def _finish(self, context, segment_ids):
+        progress, edition, mappings = self._progress(context), context['edition'], context['mappings']
         with self.r.connection() as db:
             remaining = any(self._passage(db, edition, mappings[sid])[0] != 'accepted' for sid in segment_ids)
-        pipeline._update(run, state='completed', error=None, **progress,
-                         current_stage='imported_drafts_remain' if remaining else 'imported_accepted')
+        context['pipeline']._update(context['run'], state='completed', error=None, **progress,
+                                    current_stage='imported_drafts_remain' if remaining else 'imported_accepted')
+
+    def _word_matching(self, context):
+        with self.r.connection() as db:
+            return self.w.word_matching(db, context['edition'].project_id)
 
     def _interactive_waiting(self):
         with self.r.connection() as db:
@@ -330,6 +353,10 @@ class ImportedAcceptance:
         return model_catalog.resolve(self.r, db, 'alignment', base)
 
     def _group(self, context, group):
+        if not self._word_matching(context):  # Switched off during the run: the rest needs no model.
+            for segment_id in group:
+                self._accept_unlinked(context, segment_id)
+            return
         requests = [self.s.realignment.model_request(request_id) for request_id in self._members(context, group)]
         for part in self._fit(context, requests) if requests else []:
             first, last = part[0].segment_id, part[-1].segment_id
@@ -466,6 +493,47 @@ class ImportedAcceptance:
         self.w.audit(db, item['job_id'], 'imported_acceptance.passage_failed',
                      {'request_id': request_id, 'segment_id': item['segment_id'], 'error': item['failure']})
 
+    def _provenance(self, context, mapping):
+        package = context['package']
+        return {'schema_version': 1, 'english': 'imported package text, unchanged',
+                'package_id': package['result']['package_id'], 'package_ref': package['provenance_ref'],
+                'package_sha256': package['package_sha256'], 'source_revision': package['manifest']['source_revision'],
+                'source_pair_id': mapping['pair_id'], 'baseline_ref': mapping['baseline_ref'],
+                'imported_text_sha256': mapping['payload_sha256'],
+                'acceptance': {'job_id': context['run'].job_id, 'operation_id': context['settings']['operation_id'],
+                               'started_by': context['settings']['started_by']},
+                'ai_review': 'not performed', 'human_ready': False, 'external_review': 'delivered evidence only'}
+
+    def _accept_unlinked(self, context, segment_id):
+        """Word matching is off: commit one unchanged imported draft as it stands, with no model call."""
+        edition, mapping, run = context['edition'], context['mappings'][segment_id], context['run']
+        token = AUDIT_ACTOR.set('agent')  # Automated work for the owner who started the run; never a human's.
+        try:
+            with self.r.transaction() as db:
+                context['pipeline'].guard(run.job_id)(db)
+                state, draft, _ = self._passage(db, edition, mapping)
+                if state != 'pending':
+                    return
+                key = digest(f'{run.job_id}:{segment_id}')[:32]
+                provenance = self.r.artifact(db, {**self._provenance(context, mapping), 'kind': 'imported_english_acceptance',
+                                                  'word_matching': 'off'})
+                snapshot = self.w.latest_source_snapshot(db, edition.text_version_id, segment_id)
+                saved = self.s.editor._save(db, edition.translation_edition_id, segment_id, DraftSave(
+                    client_id=CLIENT, operation_id='imported_save_' + key, expected_sequence=draft['sequence'],
+                    expected_parent_revision=0, text=draft['text'],
+                    source_token_snapshot_id=snapshot.token_snapshot_id if snapshot else None, alignment=None,
+                    marks=[Mark.model_validate(mark) for mark in draft['marks']], origin='agent', provenance_ref=provenance))
+                pair = self.s.editor._commit(db, edition.translation_edition_id, segment_id, DraftCommit(
+                    operation_id='imported_commit_' + key, expected_sequence=saved.sequence, expected_parent_revision=0,
+                    reason=REASON_UNLINKED), queue_review=False)
+                if digest(pair.target_text) != mapping['payload_sha256'] or pair.target_text != draft['text']:
+                    fail('IMPORTED_CHANGED', 'The accepted text differs from the imported English.', 409)
+                self.w.audit(db, edition.translation_edition_id, 'imported_acceptance.accepted', {
+                    'segment_id': segment_id, 'pair_revision_id': pair.pair_revision_id,
+                    'operation_id': context['settings']['operation_id'], 'word_matching': False})
+        finally:
+            AUDIT_ACTOR.reset(token)
+
     def _accept(self, db, context, response, execution):
         """Keep the mapping, then commit the unchanged imported English with it, in one transaction."""
         request_id = response.request_id
@@ -481,22 +549,13 @@ class ImportedAcceptance:
             if state != 'pending':
                 fail('IMPORTED_CHANGED', 'The English changed after import, so it is left for the editor.', 409)
             attempt = self.r.load(db, execution.attempt_id, kind='execution')
-            package = context['package']
             provenance = self.r.artifact(db, {
-                'schema_version': 1, 'kind': 'imported_english_alignment',
-                'english': 'imported package text, unchanged',
-                'package_id': package['result']['package_id'], 'package_ref': package['provenance_ref'],
-                'package_sha256': package['package_sha256'], 'source_revision': package['manifest']['source_revision'],
-                'source_pair_id': mapping['pair_id'], 'baseline_ref': mapping['baseline_ref'],
-                'imported_text_sha256': mapping['payload_sha256'],
+                **self._provenance(context, mapping), 'kind': 'imported_english_alignment',
                 'alignment': {'request_id': request_id, 'result_ref': item['result_ref'],
                               'execution_ref': self.r.reference(db, execution.attempt_id),
                               'batch_execution_ref': attempt.get('batch_execution_ref'), 'transport': attempt['transport'],
                               'requested_model': attempt['requested_model'], 'requested_reasoning': attempt['requested_reasoning'],
-                              'effective_model': attempt['effective_model'], 'effective_reasoning': attempt['effective_reasoning']},
-                'acceptance': {'job_id': context['run'].job_id, 'operation_id': context['settings']['operation_id'],
-                               'started_by': context['settings']['started_by']},
-                'ai_review': 'not performed', 'human_ready': False, 'external_review': 'delivered evidence only'})
+                              'effective_model': attempt['effective_model'], 'effective_reasoning': attempt['effective_reasoning']}})
             saved = self.s.editor._save(db, edition.translation_edition_id, segment_id, DraftSave(
                 client_id=CLIENT, operation_id='imported_save_' + digest(request_id)[:32],
                 expected_sequence=item['base']['sequence'], expected_parent_revision=item['base']['revision'],
@@ -527,10 +586,11 @@ def imported_revision(repo, db, revision):
     """For history views: the imported package behind an accepted revision, when it has one."""
     change = repo.document(db, revision['change_record_ref'])
     lineage = repo.document(db, change['lineage_ref']) if change.get('lineage_ref') else {}
-    if lineage.get('kind') != 'imported_english_alignment':
+    if lineage.get('kind') not in {'imported_english_alignment', 'imported_english_acceptance'}:
         return None
     return {'package_id': lineage['package_id'], 'source_revision': lineage['source_revision'],
-            'source_pair_id': lineage['source_pair_id'], 'alignment_model': lineage['alignment']['requested_model']}
+            'source_pair_id': lineage['source_pair_id'],
+            'alignment_model': lineage['alignment']['requested_model'] if 'alignment' in lineage else None}
 
 
 def routes(app, services):

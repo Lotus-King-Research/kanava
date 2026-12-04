@@ -556,7 +556,7 @@ class AutoFixSettings(Model):
     rounds: Annotated[int, Field(ge=1, le=5)] = 3
 
 
-PipelineStage = Literal["auto_translate", "auto_review", "auto_fix", "final_edit"]
+PipelineStage = Literal["auto_translate", "auto_review", "auto_fix", "final_edit", "word_matching"]
 
 
 class ProjectPipelineUpdate(Model):
@@ -588,6 +588,8 @@ class ProjectCreate(Model):
     preserve_source_lines: bool = Field(default=False, exclude_if=lambda value: value is False)
     # Omit the default so existing operation IDs can replay their original import.
     include_word_translation: bool = Field(default=False, exclude_if=lambda value: value is False)
+    # Link every translation word to its source words. Omitted when on, so existing receipts replay.
+    word_matching: bool = Field(default=True, exclude_if=lambda value: value is True)
     # Omit the legacy default from retained payloads so pre-existing import retries remain valid.
     auto_process: bool = Field(default=True, exclude_if=lambda value: value is True)
     max_parallel_segments: int = Field(default=1, ge=1, le=16, exclude_if=lambda value: value == 1)
@@ -684,6 +686,8 @@ class Project(ArtifactModel):
     processing: ProcessingSettings | None = Field(default=None, exclude_if=lambda value: value is None)
     # Older projects have no recorded setup choice and retain their existing edition options.
     include_word_translation: bool | None = Field(default=None, exclude_if=lambda value: value is None)
+    # Off: no passage needs word links to be accepted, marked Ready or published, and no model is asked for them.
+    word_matching: bool = Field(default=True, exclude_if=lambda value: value is True)
     project_id: Identity
     title: str
     author: str = ""

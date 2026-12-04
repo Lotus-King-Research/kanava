@@ -102,7 +102,8 @@ class Projects:
             translate = initial is None or initial[0] == "pipeline.queued"
         return {"auto_translate": translate, "auto_review": project.get("auto_review", True),
                 "auto_fix": bool((project.get("auto_fix") or {}).get("enabled")),
-                "final_edit": bool(project.get("final_edit_cycle"))}
+                "final_edit": bool(project.get("final_edit_cycle")),
+                "word_matching": project.get("word_matching", True) is not False}
 
     def _enqueue(self, db, project_id: str, source_edition_id: str, edition_ids: list[str], *,
                  auto_process: bool = True, automatic: bool = True, max_parallel_segments: int = 1, processing=None):
@@ -164,6 +165,7 @@ class Projects:
                               auto_translate=request.auto_translate, auto_review=request.auto_review,
                               final_edit_cycle=identity("cycle_") if request.final_edit else None,
                               include_word_translation=request.include_word_translation,
+                              word_matching=request.word_matching,
                               selected_source_edition_id=source_id, golden_preparation_id=golden_preparation_id,
                               created_at=now(), updated_at=now())
             self.r.put_entity(db, project_id, "project", project, 0, project_id)
@@ -273,7 +275,13 @@ class Projects:
                 self.r.finish_operation(db, operation_id, payload, {"manifest_ref": result})
             return result
 
-    def ensure_words(self, version_id: str, segment_id: int, *, guard=None) -> TokenSnapshot:
+    def ensure_words(self, version_id: str, segment_id: int, *, guard=None, db=None) -> TokenSnapshot:
+        if db is not None:  # Within the caller's transaction.
+            if existing := self.w.latest_source_snapshot(db, version_id, segment_id):
+                return existing
+            chunks, dictionary = word_chunks(self.w.segment(db, version_id, segment_id).source_text)
+            profile_ref = retain_profile(self.r, db, dictionary)
+            return self.tokenize(version_id, segment_id, chunks, profile_ref, provider="botok", profile_ref=profile_ref, db=db)
         with self.r.connection() as db:
             if existing := self.w.latest_source_snapshot(db, version_id, segment_id):
                 return existing

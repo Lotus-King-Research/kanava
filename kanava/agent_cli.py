@@ -101,6 +101,8 @@ def _parser():
     for command in (translate, prepare):
         command.add_argument("--word-translation", action="store_true", default=None,
                              help="Include Word translation during project setup.")
+        command.add_argument("--no-word-matching", dest="word_matching", action="store_false", default=None,
+                             help="Set up the project without word matching: no word links are made or required.")
         command.add_argument("--fully-automatic", action="store_true",
                              help="Enable Auto-translate, Auto-review, Auto-fix, and Final edit.")
         command.add_argument("--auto-fix", nargs="?", const=3, type=int, choices=range(1, 6), metavar="ROUNDS",
@@ -297,6 +299,7 @@ def _prepare(client, args):
     include_word = args.word_translation
     if include_word is None:
         include_word = retained.get("include_word_translation")
+    word_matching = args.word_matching if args.word_matching is not None else retained.get("word_matching")
     stages = {key: retained[key] for key in ("auto_translate", "auto_review") if key in retained}
     if retained.get("final_edit_cycle"):
         stages["final_edit"] = True
@@ -307,6 +310,7 @@ def _prepare(client, args):
                              **stages,
                              **({"auto_fix": auto_fix} if auto_fix else {}),
                              **({"include_word_translation": include_word} if include_word is not None else {}),
+                             **({"word_matching": False} if word_matching is False else {}),
                              **_processing(args, prior)})
     project_id, job_id = project["project"]["project_id"], project["job_id"]
     installed = _install_policy(client, args, project_id, original, policy)
@@ -601,7 +605,7 @@ def _execute(client, args):
         if args.set is None:
             return _request(client, "GET", path)
         stage, value = args.set
-        if stage not in {"auto_translate", "auto_review", "auto_fix", "final_edit"} or value not in {"on", "off"} or not args.operation_id:
+        if stage not in {"auto_translate", "auto_review", "auto_fix", "final_edit", "word_matching"} or value not in {"on", "off"} or not args.operation_id:
             raise AgentError("ARGUMENT_ERROR", "Use --set STAGE on|off and --operation-id for a pipeline update.")
         return _request(client, "PATCH", path,
                         json={"operation_id": args.operation_id, "stage": stage, "enabled": value == "on"})["pipeline"]

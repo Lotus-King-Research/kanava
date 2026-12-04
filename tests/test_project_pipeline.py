@@ -67,7 +67,7 @@ def test_translate_and_review_switches_use_the_same_durable_state(app):
     pid = project['project']['project_id']
     jid = project['job_id']
     assert client.get(f'/api/projects/{pid}/status').json()['pipeline'] == {
-        'auto_translate': False, 'auto_review': False, 'auto_fix': False, 'final_edit': False}
+        'auto_translate': False, 'auto_review': False, 'auto_fix': False, 'final_edit': False, 'word_matching': True}
     assert not pipeline.run_next()
     enabled = toggle(client, pid, 'auto_translate', True, 'start-translation')
     assert toggle(client, pid, 'auto_translate', True, 'start-translation') == enabled
@@ -104,7 +104,7 @@ def test_final_edit_carries_open_comments_and_keeps_reviewed_text(app):
     project = create(client, fully_automatic=True, auto_fix={'rounds': 5}, include_word_translation=True)
     pid = project['project']['project_id']
     assert client.get(f'/api/projects/{pid}/pipeline').json() == {
-        'auto_translate': True, 'auto_review': True, 'auto_fix': True, 'final_edit': True}
+        'auto_translate': True, 'auto_review': True, 'auto_fix': True, 'final_edit': True, 'word_matching': True}
     assert project['project']['auto_fix'] == {'enabled': True, 'rounds': 5}
     edition = next(e for e in project['editions'] if e['purpose'] == 'readable')
     eid, version = edition['translation_edition_id'], edition['text_version_id']

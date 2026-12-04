@@ -111,14 +111,17 @@ class Realignment:
         for row in rows:
             if self.s.imported_acceptance.owns(db, row[0]):
                 continue  # An imported-English run maps these drafts itself, in batches.
-            self._queue(db, self.w.edition(db, row[0]), segment_id, automatic=True)
+            edition = self.w.edition(db, row[0])
+            if self.w.word_matching(db, edition.project_id):
+                self._queue(db, edition, segment_id, automatic=True)
 
     def on_saved(self, db, edition, draft, previous, head):
         self._supersede(db, edition.translation_edition_id, draft.segment_id)
         prior_text = previous['text'] if previous else head['target_text'] if head else ''
         prior_source = previous['source_token_snapshot_id'] if previous else head['source_token_snapshot_id'] if head else None
         if (draft.text.strip() and draft.source_token_snapshot_id and not draft.alignment_valid
-                and (draft.alignment is None or draft.text != prior_text or draft.source_token_snapshot_id != prior_source)):
+                and (draft.alignment is None or draft.text != prior_text or draft.source_token_snapshot_id != prior_source)
+                and self.w.word_matching(db, edition.project_id)):
             self._queue(db, edition, draft.segment_id, automatic=True)
 
     def _queue(self, db, edition, segment_id, automatic, *, owner=None):
@@ -246,14 +249,16 @@ class Realignment:
         request_id = payload['alignment_request_id']
         with self.r.transaction() as db:
             item, version = self.r.entity(db, request_id, kind='alignment_request')
+            skip = None
             if not self._matches(db, item) and not item['result_ref']:
+                skip = 'alignment_superseded'
+            elif item.get('automatic') and not item['result_ref'] and not self.w.word_matching(db, item['project_id']):
+                skip = 'word_matching_off'  # Switched off after this was queued: no model call.
+            if skip:
                 item['state'] = 'superseded'
                 self.r.put_entity(db, request_id, 'alignment_request', item, version, item['project_id'])
-                skip = True
-            else:
-                skip = False
         if skip:
-            pipeline._update(run, state='completed', current_stage='alignment_superseded')
+            pipeline._update(run, state='completed', current_stage=skip)
             return
         run = pipeline._update(run, current_stage='alignment', current_segment=item['segment_id'], total_segments=1)
         pipeline._step(run, 'alignment:'+request_id, lambda: self.model_request(request_id), AlignmentResponse, profile, preflight,

@@ -83,7 +83,8 @@ class Publications:
             validate_tokens(segment.source_text, source.tokens, self.w.character(db, source.character_profile_ref))
             validate_tokens(text, target.tokens, self.w.character(db, target.character_profile_ref))
             from .contracts import AlignmentGroup
-            validate_alignment(source.tokens, target.tokens, [AlignmentGroup.model_validate(g) for g in head['alignment']], self.w.phonetic_profiles)
+            if head['alignment']:  # A revision accepted while word matching was off has no word links to check.
+                validate_alignment(source.tokens, target.tokens, [AlignmentGroup.model_validate(g) for g in head['alignment']], self.w.phonetic_profiles)
             validation = self.r.load(db, head['validation_record_id'], ValidationRecord, 'validation')
             if validation.result != 'pass':
                 fail('PUBLICATION_INVALID', 'A selected accepted translation lacks structural validation.')

@@ -14,7 +14,7 @@
 - The first agent workflow is a fixed Tibetan source edition through complete translation ready for human review.
 - Install the selected glossary and guidelines before translation starts; retain their source and revision provenance.
 - Ready for review is distinct from human Ready. Never attribute agent work or approval to a human.
-- Require exact source coverage, accepted alignments, current policy checks and attributed AI review for completion.
+- Require exact source coverage, accepted alignments (unless the project owner switched word matching off; see `docs/WORD-MATCHING.md`), current policy checks and attributed AI review for completion.
 - Check retries, resumption and cross-client visibility where the workflow requires them.
 - Run focused checks during changes and bounded regression checks at integration; repeat only for a concrete reason.
 - Report working outcomes, remaining blockers and evidence concisely. Do not claim completion from fixtures alone.
