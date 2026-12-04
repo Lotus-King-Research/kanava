@@ -171,10 +171,13 @@ class Editorial:
             old, _ = self.r.entity(db, annotation_id, kind='annotation')
             if old['project_id'] != project_id:
                 fail('TARGET_MISMATCH', 'The annotation belongs to another project.')
-            value = {k: old[k] for k in AnnotationInput.model_fields if k in old}
+            # The new anchor brings its own other passages; otherwise they are kept only within the same source version.
+            value = {k: old[k] for k in AnnotationInput.model_fields if k in old and k != 'additional_segments'}
             from .annotations import ANCHOR_FIELDS
             for name in ANCHOR_FIELDS:
                 value[name] = getattr(request.anchor, name)
+            if 'additional_segments' in request.anchor.model_fields_set:
+                value['additional_segments'] = request.anchor.additional_segments
             value['reattachment_reason'] = request.reason
             result = self.s.annotations.save_in(db, project_id, annotation_id, AnnotationSave(
                 operation_id=identity('reattach_'), expected_revision=request.expected_revision,
