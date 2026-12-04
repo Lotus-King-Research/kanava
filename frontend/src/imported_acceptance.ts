@@ -47,8 +47,11 @@ export function importedPanel(status: ImportedStatus, refresh: () => Promise<voi
   root.append(el('p', 'muted', 'Kanava links each passage’s English to its Tibetan words with the word-alignment model, then accepts the English exactly as imported. '
     + 'It never translates or edits the English, starts AI review, or marks a passage Ready.'));
   const actions = el('div', 'panel-actions');
-  if (status.pending && !status.running && status.can_start) {
-    actions.append(button(status.accepted ? 'Align and accept the remaining passages' : 'Align and accept imported English', async () => {
+  // Passages that failed in the last run wait too: a new run retries them.
+  if (status.pending + status.failed && !status.running && status.can_start) {
+    const label = !status.pending ? 'Retry the passages that need attention'
+      : status.accepted || status.failed ? 'Align and accept the remaining passages' : 'Align and accept imported English';
+    actions.append(button(label, async () => {
       const id = operation();
       await api(`/editions/${encodeURIComponent(status.edition_id)}/imported-acceptance`, 'POST', {operation_id: id}, id);
       await refresh();

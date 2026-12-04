@@ -64,3 +64,35 @@ test('Processing aligns and accepts imported English unchanged, never offering t
   await page.screenshot({path: 'test-results/imported-acceptance.png'});
   expect(errors).toEqual([]);
 });
+
+test('a passage whose alignment cannot validate stays a draft with its reason, and the owner retries it', async ({page}) => {
+  test.setTimeout(90000);
+  const input = JSON.parse(await readFile('tests/fixtures/completed-work.json', 'utf8'));
+  input.manifest.title = 'Imported retry fixture';
+  input.manifest.source_revision = 'pinned-retry-test';
+  const response = await page.request.post('/api/completed-packages/import', {headers, data: {operation_id: 'imported-retry-browser', package: input}});
+  expect(response.ok(), await response.text()).toBeTruthy();
+  const imported = await response.json();
+  const draft = (await (await page.request.get(`/api/editions/${imported.edition_id}/segments/2`)).json()).draft;
+  expect((await page.request.post(`/api/editions/${imported.edition_id}/imported-acceptance`, {headers, data: {operation_id: 'imported-retry-first'}})).ok()).toBeTruthy();
+  // The structural fixture leaves passage 2's alignment invalid on every attempt.
+  expect((await (await page.request.post('/__test/imported-acceptance/run?broken=2', {headers})).json()).processed).toBe(1);
+
+  await page.goto('/'); await chooseProject(page, 'Imported retry fixture');
+  await menuCommand(page, 'Processing');
+  const panel = () => page.getByRole('region', {name: 'Processing', exact: true}).getByRole('region', {name: 'Imported English', exact: true});
+  await expect(panel()).toContainText('1 of 2 passages accepted · 1 needs attention');
+  await panel().getByText('Passages left as drafts', {exact: true}).click();
+  await expect(panel()).toContainText('Passage 2 (WORK-2): The candidate failed structural validation.');
+  const state = await (await page.request.get(`/api/editions/${imported.edition_id}/segments/2`)).json();
+  expect(state.head).toBeNull(); expect(state.draft.text).toBe(draft.text);
+
+  const retried = page.waitForResponse(r => r.url().endsWith(`/api/editions/${imported.edition_id}/imported-acceptance`) && r.request().method() === 'POST');
+  await panel().getByRole('button', {name: 'Retry the passages that need attention', exact: true}).click();
+  expect((await retried).ok()).toBeTruthy();
+  expect((await (await page.request.post('/__test/imported-acceptance/run', {headers})).json()).processed).toBe(1);
+  await page.keyboard.press('Escape');
+  await menuCommand(page, 'Processing');
+  await expect(panel()).toContainText('2 of 2 passages accepted');
+  await expect(panel().getByRole('button')).toHaveCount(0);
+});

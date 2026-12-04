@@ -789,6 +789,7 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
                 automatic=False, max_parallel_segments=body.max_parallel_segments, processing=body.processing)}
             if kept:
                 result["imported_editions_kept"] = kept
+                w.audit(db, project_id, "pipeline.imported_english_kept", {"edition_ids": kept, "job_id": result["job_id"]})
             if body.processing is not None and body.processing.mode == "batch":
                 result["requested_batch_size"] = body.processing.batch_size
             r.finish_operation(db, x_operation_id, payload, result)

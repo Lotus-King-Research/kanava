@@ -110,14 +110,14 @@ if __name__ == '__main__':
             return {'processed': Pipeline(app.state.services, NoteCli(app.state.services)).run_next()}
 
         @app.post('/__test/imported-acceptance/run')
-        def run_imported_fixture():
+        def run_imported_fixture(broken: str = ''):
             # Structural word-alignment fixture, never live AI. Only queued imported-English runs are taken,
             # whatever other specs left in this shared server's queue.
             from kanava.contracts import ExecutionProfile
             from kanava.pipeline import Pipeline
             from scripts.imported_fixture import AlignCli
             s = app.state.services
-            pipeline = Pipeline(s, AlignCli(s))
+            pipeline = Pipeline(s, AlignCli(s, broken={int(sid) for sid in broken.split(',') if sid}))
             with s.workspace.repo.transaction() as db:
                 rows = db.execute("SELECT * FROM jobs WHERE state='queued' AND kind='alignment' "
                                   "AND json_extract(payload,'$.imported_acceptance') IS NOT NULL ORDER BY created_at").fetchall()
