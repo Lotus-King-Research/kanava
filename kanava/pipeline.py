@@ -642,7 +642,10 @@ class Pipeline:
         return True
 
     def policy_changed(self, db, before):
+        """In a policy save's transaction: find what changed for each edition. Reviewing the passages it
+        affects follows in bounded chunks once the save commits (Backfills.policy_changed)."""
         from .passages import policy_delta
+        projects = {}
         for edition_id, previous in before.items():
             edition = self.w.edition(db, edition_id)
             if not self._review_enabled(db, edition.project_id):
@@ -651,46 +654,69 @@ class Pipeline:
             global_change, terms = policy_delta(previous, current)
             if not global_change and not terms:
                 continue
-            policy_ref = self.r.artifact(db, current)
-            for row in db.execute("""SELECT h.record_id,s.source_text FROM heads h JOIN segments s
-                ON s.text_version_id=? AND s.segment_id=h.segment_id WHERE h.edition_id=?""", (edition.text_version_id, edition_id)).fetchall():
-                if not global_change and not any(term in row['source_text'] for term in terms):
-                    continue
-                pair = self.r.load(db, row['record_id'], PairRevision, 'pair_revision')
-                existing_review = self._retain_review(db, pair, policy_ref, None)
-                job_id = 'policy_review_' + digest(pair.pair_revision_id + ':' + policy_ref)[:32]
-                # A newer policy replaces queued policy work; running requests keep their original inputs.
-                for pending in db.execute("SELECT id,run_id FROM jobs WHERE kind='review' AND state='queued' AND json_extract(payload,'$.reason')='policy_change' AND json_extract(payload,'$.pair_revision_id')=? AND id!=?", (pair.pair_revision_id, job_id)).fetchall():
-                    db.execute("UPDATE jobs SET state='cancelled',error=?,updated_at=? WHERE id=?",
-                        (json_bytes({'code': 'POLICY_SUPERSEDED', 'message': 'A newer policy review replaced this queued request.'}).decode(), now(), pending['id']))
-                    if db.execute('SELECT 1 FROM entities WHERE id=?', (pending['run_id'],)).fetchone():
-                        superseded, version = self.r.entity(db, pending['run_id'], PipelineRun, 'pipeline_run')
-                        superseded.state, superseded.updated_at = 'cancelled', now()
-                        superseded.error = Diagnostic(code='POLICY_SUPERSEDED', path='policy', message='A newer policy replaced this queued review.')
-                        self.r.put_entity(db, superseded.pipeline_run_id, 'pipeline_run', superseded, version, pair.project_id)
-                    self.w.audit(db, pending['id'], 'review.superseded', {'replacement_job_id': None if existing_review else job_id, 'retained_review_event_id': existing_review['review_event_id'] if existing_review else None, 'policy_snapshot_ref': policy_ref})
-                if existing_review:
-                    continue
-                draft = self.w.draft(db, edition_id, pair.segment_id)
-                sequence = draft['sequence'] if draft and draft['text'] == pair.target_text and draft['source_token_snapshot_id'] == pair.source_token_snapshot_id and draft['base_revision'] == pair.revision else 0
-                settings, _ = self.r.setting(db, 'global', 'execution', {})
-                payload = {'source_edition_id': pair.source_edition_id, 'text_version_id': pair.text_version_id,
-                    'edition_ids': [edition_id], 'pair_revision_id': pair.pair_revision_id, 'draft_sequence': sequence,
-                    'policy_snapshot_ref': policy_ref, 'reason': 'policy_change', 'automatic': True,
-                    'execution_profile_ref': self.r.artifact(db, ExecutionProfile.from_retained(settings))}
-                retained = db.execute('SELECT state,error,run_id FROM jobs WHERE id=?', (job_id,)).fetchone()
-                if retained:
-                    if retained['state'] == 'cancelled' and json.loads(retained['error'] or '{}').get('code') == 'POLICY_SUPERSEDED':
-                        db.execute("UPDATE jobs SET state='queued',error=NULL,updated_at=? WHERE id=?", (now(), job_id))
-                        if db.execute('SELECT 1 FROM entities WHERE id=?', (retained['run_id'],)).fetchone():
-                            restored, version = self.r.entity(db, retained['run_id'], PipelineRun, 'pipeline_run')
-                            restored.state, restored.error, restored.updated_at = 'queued', None, now()
-                            self.r.put_entity(db, restored.pipeline_run_id, 'pipeline_run', restored, version, pair.project_id)
-                        self.w.audit(db, job_id, 'policy_review.reactivated', {'policy_snapshot_ref': policy_ref})
-                    continue
-                db.execute('INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?,?,?)',
-                    (job_id, pair.project_id, identity('run_'), 'review', json_bytes(payload).decode(), 'queued', None, None, now(), now()))
-                self.w.audit(db, pair.pair_revision_id, 'policy_review.queued', {'job_id': job_id, 'policy_snapshot_ref': policy_ref, 'draft_sequence': sequence})
+            projects.setdefault(edition.project_id, {})[edition_id] = {
+                'policy_snapshot_ref': self.r.artifact(db, current), 'global': global_change, 'terms': sorted(terms)}
+        jobs = [self.backfills.policy_changed(db, project_id, editions) for project_id, editions in projects.items()]
+        if jobs:
+            self.r.after_commit(db, lambda: (self.backfills.start(*jobs), self.wake.set()))
+
+    @staticmethod
+    def policy_review_heads(db, edition_ids, after, limit):
+        """The next heads of these editions in key order, with their Tibetan source: what a policy change checks."""
+        return db.execute("""SELECT h.edition_id,h.segment_id,h.record_id,s.source_text FROM heads h
+                JOIN entities e ON e.id=h.edition_id
+                JOIN segments s ON s.text_version_id=json_extract(e.data,'$.text_version_id') AND s.segment_id=h.segment_id
+                WHERE h.edition_id IN (SELECT value FROM json_each(?)) AND (h.edition_id,h.segment_id)>(?,?)
+                ORDER BY h.edition_id,h.segment_id LIMIT ?""", (json.dumps(edition_ids), *after, limit)).fetchall()
+
+    def policy_review(self, db, record_id, policy_ref):
+        """Review a current passage under the policy that changed for it. A matching retained review is reused by
+        reference, and a newer policy replaces queued policy reviews. True when this queued or reactivated one."""
+        pair = self.r.load(db, record_id, PairRevision, 'pair_revision')
+        edition_id = pair.translation_edition_id
+        existing_review = self._retain_review(db, pair, policy_ref, None)
+        job_id = 'policy_review_' + digest(pair.pair_revision_id + ':' + policy_ref)[:32]
+        # A review already waiting for this revision under this policy covers it, such as one queued when the
+        # revision was accepted after the change: another would repeat it.
+        waiting = None if existing_review else db.execute("""SELECT id FROM jobs WHERE state IN ('queued','running','paused')
+            AND kind='review' AND id!=? AND json_extract(payload,'$.pair_revision_id')=?
+            AND coalesce(json_extract(payload,'$.policy_snapshot_ref'),?)=?""",
+            (job_id, pair.pair_revision_id, pair.policy_snapshot_ref, policy_ref)).fetchone()
+        replacement = None if existing_review else waiting['id'] if waiting else job_id
+        # A newer policy replaces queued policy work; running requests keep their original inputs.
+        for pending in db.execute("SELECT id,run_id FROM jobs WHERE kind='review' AND state='queued' AND json_extract(payload,'$.reason')='policy_change' AND json_extract(payload,'$.pair_revision_id')=? AND id!=?", (pair.pair_revision_id, job_id)).fetchall():
+            db.execute("UPDATE jobs SET state='cancelled',error=?,updated_at=? WHERE id=?",
+                (json_bytes({'code': 'POLICY_SUPERSEDED', 'message': 'A newer policy review replaced this queued request.'}).decode(), now(), pending['id']))
+            if db.execute('SELECT 1 FROM entities WHERE id=?', (pending['run_id'],)).fetchone():
+                superseded, version = self.r.entity(db, pending['run_id'], PipelineRun, 'pipeline_run')
+                superseded.state, superseded.updated_at = 'cancelled', now()
+                superseded.error = Diagnostic(code='POLICY_SUPERSEDED', path='policy', message='A newer policy replaced this queued review.')
+                self.r.put_entity(db, superseded.pipeline_run_id, 'pipeline_run', superseded, version, pair.project_id)
+            self.w.audit(db, pending['id'], 'review.superseded', {'replacement_job_id': replacement, 'retained_review_event_id': existing_review['review_event_id'] if existing_review else None, 'policy_snapshot_ref': policy_ref})
+        if existing_review or waiting:
+            return False
+        draft = self.w.draft(db, edition_id, pair.segment_id)
+        sequence = draft['sequence'] if draft and draft['text'] == pair.target_text and draft['source_token_snapshot_id'] == pair.source_token_snapshot_id and draft['base_revision'] == pair.revision else 0
+        settings, _ = self.r.setting(db, 'global', 'execution', {})
+        payload = {'source_edition_id': pair.source_edition_id, 'text_version_id': pair.text_version_id,
+            'edition_ids': [edition_id], 'pair_revision_id': pair.pair_revision_id, 'draft_sequence': sequence,
+            'policy_snapshot_ref': policy_ref, 'reason': 'policy_change', 'automatic': True,
+            'execution_profile_ref': self.r.artifact(db, ExecutionProfile.from_retained(settings))}
+        retained = db.execute('SELECT state,error,run_id FROM jobs WHERE id=?', (job_id,)).fetchone()
+        if retained:
+            if retained['state'] == 'cancelled' and json.loads(retained['error'] or '{}').get('code') == 'POLICY_SUPERSEDED':
+                db.execute("UPDATE jobs SET state='queued',error=NULL,updated_at=? WHERE id=?", (now(), job_id))
+                if db.execute('SELECT 1 FROM entities WHERE id=?', (retained['run_id'],)).fetchone():
+                    restored, version = self.r.entity(db, retained['run_id'], PipelineRun, 'pipeline_run')
+                    restored.state, restored.error, restored.updated_at = 'queued', None, now()
+                    self.r.put_entity(db, restored.pipeline_run_id, 'pipeline_run', restored, version, pair.project_id)
+                self.w.audit(db, job_id, 'policy_review.reactivated', {'policy_snapshot_ref': policy_ref})
+                return True
+            return False
+        db.execute('INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?,?,?)',
+            (job_id, pair.project_id, identity('run_'), 'review', json_bytes(payload).decode(), 'queued', None, None, now(), now()))
+        self.w.audit(db, pair.pair_revision_id, 'policy_review.queued', {'job_id': job_id, 'policy_snapshot_ref': policy_ref, 'draft_sequence': sequence})
+        return True
 
     def _review_request(self, run, pair, draft_sequence=None, policy_ref=None, editorial_notes=None):
         with self.r.connection() as db:

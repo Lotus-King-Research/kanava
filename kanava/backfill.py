@@ -1,6 +1,7 @@
-"""Switch-on backfills: the passages Auto-fix or Auto-review takes up when switched on, found in bounded chunks.
+"""Backfills: the passages a switch or a policy change takes up, found in bounded chunks.
 
-Switching a stage on commits at once with a durable `backfill` job. Checking every current passage of a
+Switching Auto-fix or Auto-review on, or changing a glossary, guidelines, shared collections or Reference
+dictionary permissions, commits at once with a durable `backfill` job. Checking every current passage of a
 project can take minutes, so it runs afterwards, at most CHUNK_HEADS heads (and about CHUNK_SECONDS) per
 transaction, and saves by editors and workers never wait long behind it. The job keeps its cursor, so it
 resumes after a restart, and each chunk applies the same per-passage rules as before, so redoing one
@@ -17,6 +18,35 @@ from .integrity import json_bytes
 from .storage import identity, now
 
 UNFINISHED = ('queued', 'running', 'paused', 'blocked', 'failed')
+# The stage that reviews the passages a policy change affects. It follows Auto-review.
+POLICY = 'policy_review'
+
+
+def _carried(change, edition_id, cursor):
+    """The passage up to which a pending check has applied `change` in its edition; None once it covered all of it."""
+    if cursor is None or cursor[0] < edition_id:
+        return change['after']
+    return max(change['after'], cursor[1]) if cursor[0] == edition_id else None
+
+
+def _pruned(changes):
+    """Drop changes a newer one replaces for every passage they still cover: a newer global change with a lower bound."""
+    kept, bound = [], None
+    for change in reversed(changes):
+        if bound is not None and bound <= change['after']:
+            continue
+        kept.append(change)
+        if change['global']:
+            bound = change['after'] if bound is None else min(bound, change['after'])
+    return kept[::-1]
+
+
+def _policy_for(changes, segment_id, source_text):
+    """The policy a passage is reviewed under: the newest change that still covers it and applies to it."""
+    for change in reversed(changes):
+        if segment_id > change['after'] and (change['global'] or any(term in source_text for term in change['terms'])):
+            return change['policy_snapshot_ref']
+    return None
 
 
 class Backfills:
@@ -33,13 +63,43 @@ class Backfills:
         """In the switch's own transaction. Returns the job to start once that transaction commits."""
         self._stop(db, project_id, stage, 'restarted' if enabled else 'switched_off')
         if not enabled:
+            if stage == 'auto_review':
+                # Switching Auto-review on again checks every passage, including those a policy change left.
+                self._stop(db, project_id, POLICY, 'switched_off')
             return None
-        job_id = identity('backfill_job_')
-        payload = {'stage': stage, 'after': None, 'checked': 0, 'started': 0}
+        return self._queue(db, project_id, {'stage': stage, 'after': None, 'checked': 0, 'started': 0})
+
+    def _queue(self, db, project_id, payload, job_id=None):
+        job_id = job_id or identity('backfill_job_')
         db.execute('INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?,?,?)', (job_id, project_id, identity('run_'), 'backfill',
                    json_bytes(payload).decode(), 'queued', None, None, now(), now()))
-        self.w.audit(db, job_id, 'backfill.queued', {'project_id': project_id, 'stage': stage})
+        self.w.audit(db, job_id, 'backfill.queued', {'project_id': project_id, 'stage': payload['stage']})
         return job_id
+
+    def policy_changed(self, db, project_id, editions):
+        """In a policy save's transaction: review the passages it affects in bounded chunks, once it commits.
+
+        `editions` maps each affected edition to its change: the current policy's snapshot ref, whether it
+        applies to every passage (`global`), and otherwise the changed glossary terms. A policy check still
+        pending in the project hands over what it has not yet done, so a newer change neither loses that work
+        nor queues it twice. Returns the job to start once the transaction commits."""
+        job_id, changes = identity('backfill_job_'), {}
+        marks = ','.join('?' * len(UNFINISHED))
+        for row in db.execute(f"""SELECT id,payload FROM jobs WHERE project_id=? AND kind='backfill'
+                AND json_extract(payload,'$.stage')=? AND state IN ({marks}) ORDER BY created_at,rowid""",
+                (project_id, POLICY, *UNFINISHED)).fetchall():
+            pending = json.loads(row['payload'])
+            for entry in pending['editions']:
+                for change in entry['changes']:
+                    after = _carried(change, entry['edition_id'], pending['after'])
+                    if after is not None:
+                        changes.setdefault(entry['edition_id'], []).append({**change, 'after': after})
+            db.execute("UPDATE jobs SET state='cancelled',error=NULL,updated_at=? WHERE id=?", (now(), row['id']))
+            self.w.audit(db, row['id'], 'backfill.stopped', {'reason': 'superseded', 'replacement_job_id': job_id})
+        for edition_id, change in editions.items():
+            changes.setdefault(edition_id, []).append({**change, 'after': 0})
+        return self._queue(db, project_id, {'stage': POLICY, 'after': None, 'checked': 0, 'started': 0, 'editions': [
+            {'edition_id': edition_id, 'changes': _pruned(changes[edition_id])} for edition_id in sorted(changes)]}, job_id)
 
     def _stop(self, db, project_id, stage, reason):
         # Switching on again checks every passage again: what was switched off meanwhile was not taken up.
@@ -49,11 +109,15 @@ class Backfills:
             db.execute("UPDATE jobs SET state='cancelled',error=NULL,updated_at=? WHERE id=?", (now(), row['id']))
             self.w.audit(db, row['id'], 'backfill.stopped', {'reason': reason})
 
-    def start(self, job_id):
-        """After the switch commits: take up the first chunk while the person waits. Small projects finish here."""
-        # The worker continues from the retained cursor and records an error that persists on the job.
-        with suppress(KanavaError, sqlite3.Error):
-            self.advance(job_id)
+    def start(self, *job_ids):
+        """After the change commits: take up a first chunk while the person waits. Small projects finish here."""
+        began = time.monotonic()
+        for job_id in job_ids:
+            if time.monotonic() - began >= self.CHUNK_SECONDS:
+                break  # A change across many projects leaves the rest to the worker.
+            # The worker continues from the retained cursor and records an error that persists on the job.
+            with suppress(KanavaError, sqlite3.Error):
+                self.advance(job_id)
 
     def run_next(self):
         """The worker's turn: one chunk of the backfill that waited longest. False when none is waiting."""
@@ -94,19 +158,30 @@ class Backfills:
             payload = json.loads(row['payload'])
             stage = payload['stage']
             project, _ = self.r.entity(db, row['project_id'], Project, 'project')
-            if not self.s.projects.pipeline_settings(db, project)[stage]:
+            if not (self.p._review_enabled(db, project.project_id) if stage == POLICY
+                    else self.s.projects.pipeline_settings(db, project)[stage]):
                 self._stop(db, project.project_id, stage, 'switched_off')
                 return False
-            if project.archived:
+            # A policy check follows on from its save, which reviews archived projects' passages too.
+            if project.archived and stage != POLICY:
                 fail('PROJECT_ARCHIVED', 'Restore this project to finish checking its passages.', 409)
-            if stage == 'auto_fix':
+            if stage == POLICY:
+                changes = {entry['edition_id']: entry['changes'] for entry in payload['editions']}
+
+                def heads(db, _project_id, after, limit):
+                    return self.p.policy_review_heads(db, sorted(changes), after, limit)
+
+                def take_up(db, _project, head, _cache):
+                    policy_ref = _policy_for(changes[head['edition_id']], head['segment_id'], head['source_text'])
+                    return policy_ref is not None and self.p.policy_review(db, head['record_id'], policy_ref)
+            elif stage == 'auto_fix':
                 heads, take_up = self.p.fixes.backfill_heads, self.p.fixes.backfill
             else:
                 heads, take_up = self.p.review_backfill_heads, self.p.backfill_review
             rows = heads(db, project.project_id, payload['after'] or ('', 0), self.CHUNK_HEADS)
             began, cache, checked = time.monotonic(), {}, 0
             for head in rows:
-                payload['started'] += take_up(db, project, head['record_id'], cache)
+                payload['started'] += take_up(db, project, head if stage == POLICY else head['record_id'], cache)
                 payload['after'] = [head['edition_id'], head['segment_id']]
                 checked += 1
                 if time.monotonic() - began >= self.CHUNK_SECONDS:

@@ -8,6 +8,7 @@ from contextlib import nullcontext
 
 from pydantic import SkipValidation, ValidationError, field_serializer
 
+from .backfill import POLICY
 from .contracts import (
     AlignmentResponse,
     Diagnostic,
@@ -81,9 +82,14 @@ MEMBER_VALIDATION_ERRORS = {
     "ALIGNMENT_REFERENCE_INVALID", "ALIGNMENT_KIND_INVALID", "ALIGNMENT_OWNERSHIP_INVALID",
 }
 
-REVIEW_JOB_AVAILABLE = """NOT EXISTS(SELECT 1 FROM jobs owner
+# A queued policy review also waits while a policy change is still being applied to its project's
+# passages: that change may replace it, as it would have in the save itself.
+REVIEW_JOB_AVAILABLE = f"""NOT EXISTS(SELECT 1 FROM jobs owner
     WHERE owner.id=json_extract(j.payload,'$.batch_owner_job_id')
-      AND owner.state NOT IN ('completed','cancelled'))"""
+      AND owner.state NOT IN ('completed','cancelled'))
+    AND (json_extract(j.payload,'$.reason') IS NOT 'policy_change' OR j.project_id NOT IN (
+      SELECT project_id FROM jobs WHERE state IN ('queued','running') AND kind='backfill'
+        AND json_extract(payload,'$.stage')='{POLICY}' AND project_id IS NOT NULL))"""
 
 def compact_context(items):
     first = items[0]["context"]

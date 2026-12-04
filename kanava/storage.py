@@ -28,6 +28,8 @@ AUDIT_ACTOR = ContextVar[str]("kanava_audit_actor", default="system")
 AUDIT_CREDENTIAL = ContextVar[str | None]("kanava_audit_credential", default=None)
 AUDIT_ACCOUNT = ContextVar[str | None]("kanava_audit_account", default=None)
 SHARED_PROJECT = ContextVar[str | None]("kanava_shared_project", default=None)
+# Work to run once a transaction() commits, by its connection; dropped when it rolls back.
+_AFTER_COMMIT: dict[int, list] = {}
 
 
 def editor_actor() -> str:
@@ -169,12 +171,27 @@ class Repository:
     def transaction(self) -> Iterator[sqlite3.Connection]:
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
+            _AFTER_COMMIT[id(db)] = []
             try:
                 yield db
                 db.commit()
             except BaseException:
                 db.rollback()
                 raise
+            finally:
+                committed = _AFTER_COMMIT.pop(id(db))
+        for callback in committed:
+            callback()
+
+    @staticmethod
+    def after_commit(db: sqlite3.Connection, callback) -> bool:
+        """Run `callback` once the transaction() that `db` belongs to has committed, never if it rolls back.
+        False for any other connection: there, durable state must carry the work on its own."""
+        callbacks = _AFTER_COMMIT.get(id(db))
+        if callbacks is None:
+            return False
+        callbacks.append(callback)
+        return True
 
     def artifact(self, db: sqlite3.Connection, value: bytes | str | BaseModel | dict | list,
                  media_type: str | None = None, *, share: bool = False) -> str:

@@ -79,6 +79,11 @@ it takes up runs afterwards as a `backfill` job, a few passages per transaction,
 behind it. The job is listed with the project's jobs and holds the translation-workflow report and
 Final edit until it finishes. It continues after a restart. Switching off stops it; switching on
 again checks every passage again without queuing the same work twice.
+Saving a glossary, guidelines, a shared-collection choice or Reference dictionary permissions works
+the same way: the change commits with a `backfill` job, and the AI reviews it calls for are queued
+afterwards. Until that check finishes, the project's queued policy reviews wait, so a newer change can
+still replace them. A newer change while a check is pending takes over the passages it had not reached.
+Switching Auto-review off stops the check.
 The project Processing mode and Batch size also govern automatic corrections and their
 follow-up reviews. Batch groups up to the saved number of eligible passages from one
 edition in a model request. Each passage keeps its revision, findings and round count.
