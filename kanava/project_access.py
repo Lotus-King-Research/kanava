@@ -105,11 +105,13 @@ def _project_ids(db, group, key, projects):
         group = 'projects'
     if group == 'golden-editions':
         # A preparation is saved before its project exists, so its indexed project ID can be empty.
+        # Freezing clears the project's link to the preparation; the frozen result keeps naming the project.
         rows = db.execute("""
             SELECT project.id FROM entities AS preparation
             JOIN entities AS project ON project.id = json_extract(preparation.data, '$.project_id')
               AND project.kind = 'project'
-              AND json_extract(project.data, '$.golden_preparation_id') = preparation.id
+              AND (json_extract(project.data, '$.golden_preparation_id') = preparation.id
+                   OR json_extract(preparation.data, '$.result.project_id') = project.id)
             WHERE preparation.id = ? AND preparation.kind = 'golden_preparation'
         """, (key,))
     elif group in _ENTITY_KINDS:
