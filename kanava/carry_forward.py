@@ -353,6 +353,8 @@ class CarryForward:
             'source_token_snapshot_id': snapshot_id, 'policy_snapshot_ref': draft['policy_snapshot_ref'],
             'effective_policy_ref': ctx['policy_ref'], 'base_revision': base})
         provenance['policy_current'] = ctx['draft_current']
+        if alignment is None:  # its mapping was not carried, so no mapping was checked again
+            provenance['checks'] = [check for check in CHECKS if check != 'mapping_revalidated']
         provenance['carried'] = {'alignment_groups': len(alignment or []), 'marks': len(marks)}
         record = Draft(project_id=child.project_id, translation_edition_id=child.translation_edition_id,
             text_version_id=child.text_version_id, segment_id=segment.segment_id, client_id='memory-carry-forward', sequence=1,
@@ -387,37 +389,36 @@ class CarryForward:
                      'policy_current': None}
             if prior.get(sid, {}).get('outcome') == 'carried':
                 entry = prior[sid]  # A retry or resumed run never carries the same passage twice.
+            elif self.w.head(db, child_id, sid) or self._draft(db, child_id, sid)[0]:
+                # Never overwrite destination work; a passage translated since a first run needs no translation either.
+                entry.update(outcome='kept', reason='destination_edited')
             elif plan['reason'] is None:
-                head, (draft_id, _) = self.w.head(db, child_id, sid), self._draft(db, child_id, sid)
-                if head or draft_id:
-                    entry.update(outcome='kept', reason='destination_edited')  # Never overwrite destination work.
+                # Every check precedes the first write, so a passage is carried completely or not at all.
+                head_check = draft_check = None
+                if plan['carry_head']:
+                    try:
+                        head_check = self._check_revision(db, ctx, plan['head'])
+                    except KanavaError:
+                        pass
+                if plan['carry_draft']:
+                    try:
+                        draft_check = self._check_draft(db, ctx, plan['draft'][1])
+                    except KanavaError:
+                        pass
+                ctx['head_current'], ctx['draft_current'] = plan['head_current'], plan['draft_current']
+                if head_check:
+                    entry['pair_revision_id'] = self._carry_revision(db, ctx, segment, head_check).pair_revision_id
+                    entry['carried_from'].append(plan['head']['pair_revision_id'])
+                if draft_check:
+                    draft_id, draft = plan['draft']
+                    entry['draft_record_id'] = self._carry_draft(db, ctx, segment, draft_id, draft, draft_check,
+                                                                 1 if entry['pair_revision_id'] else 0)
+                    entry['carried_from'].append(draft_id)
+                if head_check or draft_check:
+                    # The passage shows its accepted text when one was carried, otherwise the working draft.
+                    entry.update(outcome='carried', policy_current=plan['head_current'] if head_check else plan['draft_current'])
                 else:
-                    # Every check precedes the first write, so a passage is carried completely or not at all.
-                    head_check = draft_check = None
-                    if plan['carry_head']:
-                        try:
-                            head_check = self._check_revision(db, ctx, plan['head'])
-                        except KanavaError:
-                            pass
-                    if plan['carry_draft']:
-                        try:
-                            draft_check = self._check_draft(db, ctx, plan['draft'][1])
-                        except KanavaError:
-                            pass
-                    ctx['head_current'], ctx['draft_current'] = plan['head_current'], plan['draft_current']
-                    if head_check:
-                        entry['pair_revision_id'] = self._carry_revision(db, ctx, segment, head_check).pair_revision_id
-                        entry['carried_from'].append(plan['head']['pair_revision_id'])
-                    if draft_check:
-                        draft_id, draft = plan['draft']
-                        entry['draft_record_id'] = self._carry_draft(db, ctx, segment, draft_id, draft, draft_check,
-                                                                     1 if entry['pair_revision_id'] else 0)
-                        entry['carried_from'].append(draft_id)
-                    if head_check or draft_check:
-                        # The passage shows its accepted text when one was carried, otherwise the working draft.
-                        entry.update(outcome='carried', policy_current=plan['head_current'] if head_check else plan['draft_current'])
-                    else:
-                        entry['reason'] = 'mapping_unverified'
+                    entry['reason'] = 'mapping_unverified'
             counts[entry['outcome']] += 1
             counts['revisions'] += int(bool(entry['pair_revision_id']))
             counts['drafts'] += int(bool(entry['draft_record_id']))
@@ -454,7 +455,7 @@ class CarryForward:
 
     # Passage view and suggestions ---------------------------------------------------------------------------
 
-    def _carried_record(self, db, record_id, current):
+    def _carried_record(self, db, record_id, current, segment, destination, matchers):
         value = self.r.load(db, record_id)
         provenance_ref = value.get('provenance_ref')
         if 'pair_revision_id' in value:
@@ -462,10 +463,13 @@ class CarryForward:
         provenance = self.r.document(db, provenance_ref)
         origin = provenance['origin']
         edition = self.w.edition(db, origin['translation_edition_id'])
+        # Whether the carried English matches the edition's glossary and guidelines as they are now: a later edit to
+        # them makes it outdated, whatever the checkpoint found. The checkpoint's own finding stays as history.
+        policy_current = self._equivalent(db, value.get('policy_snapshot_ref'), destination, segment.source_text, matchers)
         return {'record_id': record_id, 'current': current, 'provenance_ref': provenance_ref,
                 'origin': {**origin, 'record_id': provenance['memory_record_id'], 'edition_name': edition.name},
                 'binding': provenance['binding'], 'checks': provenance['checks'], 'carried': provenance.get('carried', {}),
-                'policy_current': provenance.get('policy_current'),
+                'policy_current': policy_current, 'policy_current_when_carried': provenance.get('policy_current'),
                 'actor': provenance['actor'], 'created_at': provenance['created_at']}
 
     def _suggestion(self, db, record_id, segment, destination, matchers, current_text):
@@ -492,16 +496,17 @@ class CarryForward:
         parent = self.w.edition(db, report['parent_edition_id'])
         draft_row = db.execute('SELECT record_id FROM drafts WHERE edition_id=? AND segment_id=?',
                                (edition.translation_edition_id, segment.segment_id)).fetchone()
+        destination, matchers = self.s.memory._compile_policy(self.s.policies.effective(db, edition)), {}
         carried = {'revision': None, 'draft': None}
         if entry.get('pair_revision_id'):
             carried['revision'] = self._carried_record(db, entry['pair_revision_id'],
-                                                      bool(head and head['pair_revision_id'] == entry['pair_revision_id']))
+                                                      bool(head and head['pair_revision_id'] == entry['pair_revision_id']),
+                                                      segment, destination, matchers)
         if entry.get('draft_record_id'):
-            carried['draft'] = self._carried_record(db, entry['draft_record_id'], bool(draft_row and draft_row[0] == entry['draft_record_id']))
+            carried['draft'] = self._carried_record(db, entry['draft_record_id'], bool(draft_row and draft_row[0] == entry['draft_record_id']),
+                                                   segment, destination, matchers)
         sources = {item['origin']['record_id'] for item in carried.values() if item}
-        destination = self.s.memory._compile_policy(self.s.policies.effective(db, edition))
         current_text = draft['text'] if draft else head['target_text'] if head else ''
-        matchers = {}
         suggestions = [self._suggestion(db, record_id, segment, destination, matchers, current_text)
                        for record_id in entry['candidates'] if record_id not in sources]
         return {'outcome': entry['outcome'], 'reason': entry['reason'], 'relation': entry['relation'],
@@ -513,8 +518,12 @@ class CarryForward:
     def use(self, edition_id, segment_id, request: MemoryReuse):
         """Apply one offered suggestion through native memory reuse; its draft guards protect newer work."""
         with self.r.connection() as db:
-            found = self._report(db, edition_id)
+            # A retry of an operation already applied gets its answer from native reuse, even once a later report
+            # no longer offers the wording.
+            retried = db.execute('SELECT 1 FROM operations WHERE idempotency_key=?', (request.operation_id,)).fetchone()
+            found = None if retried else self._report(db, edition_id)
             entry = found[1].get(segment_id) if found else None
-            if not entry or request.record_id not in entry['candidates']:
+            # Offered means what the passage view offers: a candidate that was not itself carried here.
+            if not retried and (not entry or request.record_id not in entry['candidates'] or request.record_id in entry['carried_from']):
                 fail('MEMORY_SUGGESTION_MISSING', 'That wording is not a translation memory suggestion for this passage.', 404)
         return self.s.memory.reuse(edition_id, segment_id, request)

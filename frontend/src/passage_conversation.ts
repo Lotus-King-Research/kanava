@@ -703,7 +703,9 @@ export class PassageConversation {
     const origin = carried.origin, counts = carried.carried;
     const from = origin.kind === 'pair_revision' ? `${origin.edition_name}, revision ${origin.revision}` : `the working draft in ${origin.edition_name}`;
     const nodes: Node[] = [prose(`From ${from}, passage ${origin.segment_id} of the earlier source. The correction left the Tibetan, its neighbouring passages, the glossary and guidelines, the language and the edition’s purpose unchanged.`)];
-    if (carried.policy_current === false) nodes.push(el('p', 'conv-aside', 'It was translated under earlier glossary or guideline instructions, as before the correction. Check it against the current ones.'));
+    if (carried.policy_current === false) nodes.push(el('p', 'conv-aside', carried.policy_current_when_carried === false
+      ? 'It was translated under earlier glossary or guideline instructions, as before the correction. Check it against the current ones.'
+      : 'The glossary or guidelines have changed since it was carried. Check it against the current ones.'));
     const kept = [counts.alignment_groups ? counted(counts.alignment_groups, 'alignment group', 'alignment groups') : '',
       counts.marks ? counted(counts.marks, 'mark', 'marks') : '', counts.translation_issues ? counted(counts.translation_issues, 'translator’s note', 'translator’s notes') : ''].filter(Boolean);
     if (kept.length) nodes.push(el('p', 'conv-aside', `Kept ${list(kept)}, checked again against the corrected source.`));
@@ -726,8 +728,9 @@ export class PassageConversation {
       const seen = {sequence: this.state?.draft?.sequence ?? 0, revision: this.state?.head?.revision ?? 0};
       const actions = el('div', 'conv-actions');
       actions.append(button('Use this wording', async () => {
-        actions.querySelectorAll('button').forEach(b => b.disabled = true);
-        try {await useMemory(suggestion.record_id, seen);} catch (error) {report(error);}
+        const controls = [...actions.querySelectorAll('button')]; controls.forEach(b => b.disabled = true);
+        // A failed use leaves the passage as it was, so the refresh may draw nothing new: the button is offered again.
+        try {await useMemory(suggestion.record_id, seen);} catch (error) {report(error); controls.forEach(b => b.disabled = false);}
         await this.refreshState().catch(report);
       }, 'conv-use'));
       box.append(actions);
@@ -762,7 +765,10 @@ export class PassageConversation {
     if (!this.state) return '';
     const state = this.state, head = state.head, revisions = this.revisions, rounds = this.rounds();
     if (!head) {
-      if (state.memory?.carried.draft?.current) return `The translation memory carried this working draft forward from ${state.memory.carried.draft.origin.edition_name}. It is waiting to be aligned and accepted.`;
+      const carried = state.memory?.carried.draft;
+      // Word links that travelled with the draft were checked again against the corrected source; only a draft without
+      // them still needs aligning.
+      if (carried?.current) return `The translation memory carried this working draft forward from ${carried.origin.edition_name}. ${carried.carried.alignment_groups && state.draft?.alignment_valid ? 'Its word links were checked again; it is waiting to be accepted.' : 'It is waiting to be aligned and accepted.'}`;
       return state.draft?.text ? 'A working draft is waiting to be accepted. Nothing has been reviewed yet.'
         : state.memory?.suggestions.length ? 'Not translated yet. The earlier English is offered below.' : 'Not translated yet.';
     }

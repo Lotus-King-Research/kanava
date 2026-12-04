@@ -23,28 +23,28 @@ A checkpoint never makes English current. A carried record keeps the policy snap
 
 - **Accepted revisions:** a new revision 1 with origin `memory_reuse` and the same English, translation issues and marks. Its Tibetan word boundaries are rebound to the new passage, and the alignment is revalidated against them.
 - **Working drafts that differ from the accepted text,** including a completed work's imported English: a draft with the same words and marks. Its mapping is carried only if it revalidates.
-- **Provenance** on every carried record (`kind: memory_reuse`, `mode: carry_forward`): the origin record, edition, revision and policy snapshot, and the new binding. It also lists the lineage, the checks that passed and the actor. The origin's human Ready revision is kept as history only.
+- **Provenance** on every carried record (`kind: memory_reuse`, `mode: carry_forward`): the origin record, edition, revision and policy snapshot, and the new binding. It also lists the lineage, the checks that passed and the actor; a draft whose mapping did not travel lists no `mapping_revalidated`. The origin's human Ready revision is kept as history only.
 - **A retained report per edition** (setting `carry_forward`) with one entry per passage: outcome (`carried`, `translate` or `kept`), the reason, the lineage relation and the candidate records.
 
 Human Ready never travels. No carried passage is Ready in the new edition.
 
 ## The normal workflow for the rest
 
-The queued job translates only passages with no accepted revision that were not carried (`Pipeline._needs_translation`, used by single and batch translation). A carried working draft is not overwritten by native translation.
+The queued job translates only passages with no accepted revision that were not carried (`Pipeline._needs_translation`, used by single and batch translation). A carried working draft is not overwritten by native translation while it is there; once cleared, the empty passage is translated like any other.
 
 Review currentness is evaluated under the new binding. An origin's verified AI review counts for a carried revision only when the content, Tibetan tokens, attached notes and passage policy fingerprint are identical. It is then retained by reference (`reused_from_review_id`) and never copied blindly. Otherwise the job reviews the passage as usual. Reused reviews never start automatic fixes.
 
-Reasons a passage is not carried: `source_edited`, `split`, `merged`, `split_merged`, `context_changed`, `evidence_changed`, `policy_changed`, `language_changed`, `purpose_changed`, `mapping_unverified`, `no_translation`, `no_lineage`; `destination_edited` for `kept`.
+Reasons a passage is not carried: `source_edited`, `split`, `merged`, `split_merged`, `context_changed`, `evidence_changed`, `policy_changed`, `language_changed`, `purpose_changed`, `mapping_unverified`, `no_translation`, `no_lineage`; `destination_edited` for `kept`, which a resumed run also gives a passage translated or edited in the new edition since.
 
 ## Where to see it
 
 | Surface | What it shows |
 |---|---|
 | Finish | `carry_forward` per new edition in the finish result; the workbench says how many passages kept their English and how many go to translation. |
-| Passage | `memory` in `GET /editions/{id}/segments/{n}`: outcome, reason, carried revision/draft provenance, and suggestions with policy compatibility and the earlier Tibetan when it differs. The Review tab tells the same: a resolved “Carried from the earlier source” thread and an open “Earlier English for this passage” thread with **Use this wording**. |
+| Passage | `memory` in `GET /editions/{id}/segments/{n}`: outcome, reason, carried revision/draft provenance (`policy_current` against the edition's glossary and guidelines now, `policy_current_when_carried` as the checkpoint found it), and suggestions with policy compatibility and the earlier Tibetan when it differs. The Review tab tells the same: a resolved “Carried from the earlier source” thread and an open “Earlier English for this passage” thread with **Use this wording**. |
 | Report | `GET /editions/{id}/carry-forward?after=&limit=&outcome=` |
 | Resume | `POST /editions/{id}/carry-forward` with `MemoryCarryForward` carries into an existing child edition, for example one created before this change. It is idempotent and never carries a passage twice. |
-| Suggestion | `POST /editions/{id}/segments/{n}/memory-suggestions` with `MemoryReuse` applies only an offered candidate, through native memory reuse with draft guards. |
+| Suggestion | `POST /editions/{id}/segments/{n}/memory-suggestions` with `MemoryReuse` applies only an offered candidate (never one already carried), through native memory reuse with draft guards. A retry of an applied operation returns its answer. |
 | CLI | `passage`, `carry-forward EDITION [--outcome …]`, `carry-forward-run EDITION --operation-id ID`, `use-memory-suggestion EDITION SEGMENT RECORD --operation-id ID --expected-sequence N --expected-parent-revision N`. |
 
 Shared hosted projects route the three new operations to the owning library ([project access](../kanava/project_access.py)).
