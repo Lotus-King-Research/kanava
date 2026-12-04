@@ -1,0 +1,236 @@
+"""Switching Auto-fix or Auto-review on commits at once; finding the passages it takes up runs in bounded chunks."""
+import json
+import threading
+import time
+from collections import Counter
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+
+from kanava.api import create_app
+from kanava.completion_contracts import ProjectManage
+from kanava.contracts import DraftSave
+from kanava.pipeline import Pipeline
+from kanava.storage import identity
+from tests.test_pipeline import FixtureCli
+
+PASSAGE = 'བོད་ ཡིག།'
+COST = .05  # Seconds to check one head; a large hosted book took about 60 ms per head.
+WAIT = 1.5  # The longest a concurrent save may wait for the write lock.
+
+
+@pytest.fixture
+def app(tmp_path):
+    api = create_app(tmp_path, allowed_hosts=['testserver'], enable_workers=False)
+    services = api.state.services
+    services.pipeline.cli = FixtureCli(services)
+    with TestClient(api, headers={'X-Kanava-Client': 'backfill-fixture'}) as client:
+        yield client, services
+
+
+def create(client, passages, **options):
+    response = client.post('/api/projects', headers={'X-Operation-Id': str(uuid4())}, json={
+        'title': 'Switch-on fixture', 'text': '\n\n'.join([PASSAGE] * passages), 'include_word_translation': False, **options})
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def toggle(client, project_id, stage, enabled):
+    response = client.patch(f'/api/projects/{project_id}/pipeline', json={
+        'operation_id': str(uuid4()), 'stage': stage, 'enabled': enabled})
+    assert response.status_code == 200, response.text
+    return response
+
+
+def settle(pipeline):
+    for _ in range(100):
+        if not pipeline.run_next():
+            return
+    pytest.fail('Pipeline did not settle.')
+
+
+def jobs(services, project_id, kind):
+    with services.workspace.repo.connection() as db:
+        return [{**dict(row), 'payload': json.loads(row['payload'])} for row in db.execute(
+            'SELECT * FROM jobs WHERE project_id=? AND kind=? ORDER BY rowid', (project_id, kind))]
+
+
+def head_checks(monkeypatch, cost=0.0):
+    """Count the head checks each transaction makes (one connection per transaction), costing `cost` each."""
+    checks, started = Counter(), threading.Event()
+    existing_review = Pipeline._existing_review
+
+    def check(self, db, *args, **kwargs):
+        started.set()
+        checks[db] += 1
+        time.sleep(cost)
+        return existing_review(self, db, *args, **kwargs)
+
+    monkeypatch.setattr(Pipeline, '_existing_review', check)
+    return checks, started
+
+
+def version(client, project_id):
+    return client.get(f'/api/projects/{project_id}').json()['project']['entity_version']
+
+
+def test_switching_auto_fix_on_for_a_large_project_never_holds_up_other_saves(app, monkeypatch):
+    client, services = app
+    pipeline = services.pipeline
+    other = create(client, 1)
+    big = create(client, 40)
+    settle(pipeline)
+    eid, pid = other['editions'][0]['translation_edition_id'], big['project']['project_id']
+    sequence = 0
+
+    def timed_save():
+        nonlocal sequence
+        began = time.monotonic()
+        draft = services.editor.save(eid, 1, DraftSave(operation_id=identity(), client_id='editor',
+            text=f'Edited while Auto-fix starts ({sequence}).', expected_sequence=sequence, expected_parent_revision=1))
+        sequence = draft['sequence']
+        return time.monotonic() - began
+
+    checks, started = head_checks(monkeypatch, COST)
+    switch = {}
+
+    def switch_on():
+        began = time.monotonic()
+        switch['response'] = toggle(client, pid, 'auto_fix', True)
+        switch['seconds'] = time.monotonic() - began
+
+    thread = threading.Thread(target=switch_on)
+    thread.start()
+    assert started.wait(10)
+    waited = timed_save()
+    thread.join(30)
+    assert waited < WAIT, f'An editor save waited {waited:.1f} s behind switching Auto-fix on.'
+    assert switch['seconds'] < WAIT and switch['response'].json()['pipeline']['auto_fix']
+    backfill, = jobs(services, pid, 'backfill')
+    assert backfill['state'] == 'queued' and 0 < backfill['payload']['checked'] < 40
+
+    # The worker's backfill thread finishes the check while editors keep saving.
+    worker = threading.Thread(target=pipeline.backfills.work)
+    worker.start()
+    waits = []
+    try:
+        while jobs(services, pid, 'backfill')[0]['state'] != 'completed' and len(waits) < 400:
+            waits.append(timed_save())
+            time.sleep(.02)
+    finally:
+        pipeline.stopping.set()
+        worker.join(10)
+        pipeline.stopping.clear()
+    assert waits and max(waits) < WAIT, f'An editor save waited {max(waits):.1f} s behind the backfill.'
+    backfill, = jobs(services, pid, 'backfill')
+    assert backfill['state'] == 'completed'
+    assert backfill['payload'] | {'after': None} == {'stage': 'auto_fix', 'after': None, 'checked': 40, 'started': 40}
+    fixes = jobs(services, pid, 'passage_fix')
+    assert sorted(job['payload']['segment_id'] for job in fixes) == list(range(1, 41))
+    assert all(job['state'] == 'queued' and job['payload']['automatic'] for job in fixes)
+    # No transaction checked the whole project: each took a bounded chunk of heads.
+    assert sum(checks.values()) >= 40 and len(checks) >= 4
+    assert max(checks.values()) <= min(pipeline.backfills.CHUNK_HEADS, 40 // 3)
+
+
+def test_auto_review_switch_on_resumes_from_its_cursor_after_the_worker_dies(app, monkeypatch):
+    client, services = app
+    pipeline = services.pipeline
+    project = create(client, 14, auto_review=False)
+    pid = project['project']['project_id']
+    settle(pipeline)
+    assert jobs(services, pid, 'review') == []
+    monkeypatch.setattr(type(pipeline.backfills), 'CHUNK_HEADS', 4)
+    checks, _ = head_checks(monkeypatch)
+    toggle(client, pid, 'auto_review', True)
+    # The switch returned after one bounded chunk; the rest waits for the worker.
+    assert len(jobs(services, pid, 'review')) == 4
+    assert jobs(services, pid, 'backfill')[0]['payload']['checked'] == 4
+
+    queue_review, queued = pipeline.queue_review, []
+
+    def dies_on_the_seventh(db, pair, *args, **kwargs):
+        queued.append(pair.segment_id)
+        if len(queued) == 3:
+            raise SystemExit('The worker process ended mid-chunk.')
+        return queue_review(db, pair, *args, **kwargs)
+
+    monkeypatch.setattr(pipeline, 'queue_review', dies_on_the_seventh)
+    with pytest.raises(SystemExit):
+        pipeline.backfills.run_next()
+    monkeypatch.setattr(pipeline, 'queue_review', queue_review)
+    # The interrupted chunk left nothing behind: its transaction rolled back with the cursor.
+    assert len(jobs(services, pid, 'review')) == 4
+    assert jobs(services, pid, 'backfill')[0]['payload']['checked'] == 4
+
+    restarted = Pipeline(services, pipeline.cli)
+    restarted.recover_jobs()
+    while restarted.backfills.run_next():
+        pass
+    reviews = jobs(services, pid, 'review')
+    assert sorted(job['payload']['pair_revision_id'] for job in reviews) == sorted(
+        {job['payload']['pair_revision_id'] for job in reviews})
+    assert len(reviews) == 14
+    backfill, = jobs(services, pid, 'backfill')
+    assert backfill['state'] == 'completed' and backfill['payload']['checked'] == 14
+    assert max(checks.values()) <= 4
+
+    # Switching off stops a backfill; switching on again checks every passage without queuing twice.
+    toggle(client, pid, 'auto_review', False)
+    toggle(client, pid, 'auto_review', True)
+    while restarted.backfills.run_next():
+        pass
+    assert len(jobs(services, pid, 'review')) == 14
+    assert [job['state'] for job in jobs(services, pid, 'backfill')] == ['completed', 'completed']
+
+
+def test_a_pending_backfill_holds_final_edit_and_the_review_report_until_it_finishes(app, monkeypatch):
+    client, services = app
+    pipeline = services.pipeline
+    pipeline.cli.review_outcome = 'pass'
+    project = create(client, 6)
+    pid, source = project['project']['project_id'], project['source_edition']
+    settle(pipeline)
+    monkeypatch.setattr(type(pipeline.backfills), 'CHUNK_HEADS', 2)
+
+    def upstream_pending():
+        with services.workspace.repo.connection() as db:
+            return pipeline.final_edits._upstream_pending(db, pid, source['source_edition_id'],
+                                                          source['active_text_version_id'])
+
+    def report():
+        return client.get(f'/api/projects/{pid}/translation-workflow').json()
+
+    assert not upstream_pending()
+    toggle(client, pid, 'auto_fix', True)
+    backfill, = jobs(services, pid, 'backfill')
+    assert backfill['state'] == 'queued' and upstream_pending()
+    assert report()['state'] == 'processing'
+    assert {'code': 'JOB_QUEUED', 'message': 'Translation work is queued.', 'job_id': backfill['id']} in report()['blockers']
+
+    # Archiving holds the backfill like other work, and restoring and resuming continues it.
+    manage = {'title': 'Switch-on fixture', 'auto_fix': {'enabled': True, 'rounds': 3}}
+    services.management.update_project(pid, ProjectManage(operation_id=identity(),
+        expected_version=version(client, pid), archived=True, **manage))
+    assert pipeline.backfills.run_next()
+    held, = jobs(services, pid, 'backfill')
+    assert held['state'] == 'blocked' and json.loads(held['error'])['code'] == 'PROJECT_ARCHIVED'
+    services.management.update_project(pid, ProjectManage(operation_id=identity(),
+        expected_version=version(client, pid), **manage))
+    assert client.post(f'/api/projects/{pid}/processing/resume', json={}).json() == {'resumed': 1}
+    while pipeline.backfills.run_next():
+        pass
+    done, = jobs(services, pid, 'backfill')
+    assert done['state'] == 'completed' and done['payload']['checked'] == 6 and done['payload']['started'] == 0
+    assert not upstream_pending()
+    assert not any(blocker.get('job_id') == done['id'] for blocker in report()['blockers'])
+    assert jobs(services, pid, 'passage_fix') == []
+
+    # Switching Auto-fix off stops a backfill at once.
+    toggle(client, pid, 'auto_fix', False)
+    toggle(client, pid, 'auto_fix', True)
+    services.management.update_project(pid, ProjectManage(operation_id=identity(),
+        expected_version=version(client, pid), title='Switch-on fixture', auto_fix={'enabled': False, 'rounds': 3}))
+    assert [job['state'] for job in jobs(services, pid, 'backfill')] == ['completed', 'cancelled']
+    assert not pipeline.backfills.run_next() and not upstream_pending()

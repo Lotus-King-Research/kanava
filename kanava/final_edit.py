@@ -119,6 +119,10 @@ class FinalEdits:
         self.last_scan = -1
 
     def _upstream_pending(self, db, project_id, source_id, version_id):
+        # A switch-on backfill can still queue reviews or corrections anywhere in the project.
+        if db.execute("SELECT 1 FROM jobs WHERE project_id=? AND kind='backfill' AND state IN ('queued','running')",
+                      (project_id,)).fetchone():
+            return True
         # A queued review owned by a stopped batch has no independent work to run.
         jobs = db.execute(f"""SELECT j.kind,j.state,json_extract(j.payload,'$.automatic') AS automatic
             FROM jobs j WHERE j.project_id=? AND j.kind IN ('pipeline','review','passage_fix')

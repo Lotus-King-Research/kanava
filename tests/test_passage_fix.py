@@ -7,7 +7,7 @@ from test_research_memory import library as library
 from kanava.api import Services, create_app
 from kanava.batch_processing import BatchProcessing
 from kanava.completion_contracts import ProjectManage
-from kanava.contracts import DraftSave, Project, ProjectCreate, TranslationIssue
+from kanava.contracts import DraftSave, ProjectCreate, TranslationIssue
 from kanava.history_pages import HistoryPages
 from kanava.pipeline import Pipeline
 from kanava.storage import identity
@@ -179,9 +179,11 @@ def test_uncertain_reviews_use_the_project_cap_without_restarting_it(library, ro
         assert prompt['context']['repair']['outcome'] == 'uncertain'
         assert prompt['context']['repair']['round_limit'] == rounds
     with s.workspace.repo.transaction() as db:
-        p, _ = s.workspace.repo.entity(db, project['project']['project_id'], Project, 'project')
-        worker.fixes.enabled(db, p)
+        backfill = worker.backfills.switched(db, project['project']['project_id'], 'auto_fix', True)
         worker.fixes.review_created(db, state['reviews'][-1])
+    while worker.backfills.advance(backfill):
+        pass
+    assert worker.detail(backfill)['job']['state'] == 'completed'
     assert not Pipeline(s, fixture).run_next()
     assert s.editor.state(eid, 1)['fix']['job_id'] == state['fix']['job_id']
 
