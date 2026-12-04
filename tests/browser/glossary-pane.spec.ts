@@ -1,6 +1,6 @@
 import {readFile} from 'node:fs/promises';
 import {test,expect,type Page} from '@playwright/test';
-import {chooseProject, collectionSettings, glossaryTerms, menuCommand} from './navigation_helpers';
+import {chooseProject, collectionSettings, glossaryAdvanced, glossaryTerms, menuCommand} from './navigation_helpers';
 const headers={'X-Kanava-Client':'glossary-pane-test'};
 async function open(page:Page){
   const p=await(await page.request.post('/__test/alignment/project',{headers})).json();
@@ -350,4 +350,77 @@ test('an import shows its collection even when another read of the collections o
   await expect(page.getByLabel('Glossary collection',{exact:true}).locator('option:checked')).toHaveText('Imported words');
   await expect(pane(page).locator('.glossary-collection-state')).toContainText('1 word');
   await expect(settings.getByLabel('Collection name',{exact:true})).toHaveValue('Imported words');
+});
+
+// Review follow-ups for #263 (#264, #266).
+test('a read of the collections overtaken by one already shown does not draw the pane again under a word being typed',async({page})=>{
+  const {p}=await open(page);const project=p.project.project_id,shared=page.locator('.shared-collections');
+  await glossaryAdvanced(page);await shared.locator(':scope > summary').click();
+  await expect(shared.getByLabel('Shared collection selection',{exact:true})).toBeVisible();
+  // Applying shared collections reads the collections again; that read is held.
+  const reading=hold();let holdRead=true;
+  await page.route(url=>url.pathname===`/api/projects/${project}/glossary`,async route=>{
+    if(route.request().method()!=='GET'||!holdRead)return route.continue();holdRead=false;const response=await route.fetch();reading.arrived();await reading.until;await route.fulfill({response});
+  });
+  try{
+    await shared.getByRole('button',{name:'Apply shared collections',exact:true}).click();await reading.sent;
+    // Shown again, the window reads the collections again: that newer read is drawn.
+    const drawn=page.waitForResponse(response=>new URL(response.url()).pathname===`/api/projects/${project}/glossary`&&response.request().method()==='GET');
+    await page.evaluate(()=>{(document.activeElement as HTMLElement|null)?.blur();document.dispatchEvent(new Event('visibilitychange'));});await drawn;
+    const tibetan=pane(page).getByLabel('Tibetan',{exact:true});await tibetan.click();await tibetan.pressSequentially('བོད');
+    reading.release();await page.waitForTimeout(500);
+    await expect(tibetan).toBeFocused();await expect(tibetan).toHaveValue('བོད');
+  }finally{reading.release();}
+});
+
+test('Use for this project reports a failed read of the collections even when Collection settings fail to load too',async({page})=>{
+  const {id,second,project,menu,state,settings}=await twoCollections(page);
+  await menu.selectOption(second);await expect(state).toHaveText('In use for this project · 0 words');
+  expect((await page.request.put(`/api/projects/${project}/glossary`,{headers:{...headers,'X-Operation-Id':crypto.randomUUID()},data:{expected_version:2,collection_id:id}})).ok()).toBeTruthy();
+  await page.evaluate(()=>{(document.activeElement as HTMLElement|null)?.blur();document.dispatchEvent(new Event('visibilitychange'));});
+  await expect(state).toContainText('Not in use for this project · 0 words');
+  await collectionSettings(page);await expect(settings.getByLabel('Collection name',{exact:true})).toHaveValue('Second words');
+  const unavailable=(message:string)=>({status:503,contentType:'application/json',body:JSON.stringify({code:'UNAVAILABLE',message})});
+  let overview=true,collections=true;
+  await page.route(url=>url.pathname===`/api/projects/${project}/glossary`,route=>{
+    if(route.request().method()!=='GET'||!overview)return route.continue();overview=false;return route.fulfill(unavailable('The collections could not be read.'));
+  });
+  await page.route(url=>url.pathname==='/api/policies',route=>{
+    if(route.request().method()!=='GET'||!collections)return route.continue();collections=false;return route.fulfill(unavailable('Collection settings could not be read.'));
+  });
+  await pane(page).getByRole('button',{name:'Use for this project',exact:true}).click();
+  await expect(page.getByText('The collections could not be read.',{exact:true})).toBeVisible();
+  await expect(page.getByText('Collection settings could not be read.',{exact:true})).toBeVisible();
+  expect(overview||collections).toBe(false);await expect(state).toHaveText('In use for this project · 0 words');
+});
+
+test('an import still shows its collection when a change of use drops its read before the next read lands',async({page})=>{
+  const {id,second,project,menu,state}=await twoCollections(page);const place=page.locator('.fullscreen-view[data-view=glossary]');
+  await menu.selectOption(second);await expect(state).toHaveText('In use for this project · 0 words');
+  expect((await page.request.put(`/api/projects/${project}/glossary`,{headers:{...headers,'X-Operation-Id':crypto.randomUUID()},data:{expected_version:2,collection_id:id}})).ok()).toBeTruthy();
+  await page.evaluate(()=>{(document.activeElement as HTMLElement|null)?.blur();document.dispatchEvent(new Event('visibilitychange'));});
+  await expect(state).toContainText('Not in use for this project · 0 words');
+  // Use for this project is held; the import's read of the collections, and the read the change of use starts, are held too.
+  const using=hold(),importRead=hold(),useRead=hold();let reads=0,holdUse=true;
+  await page.route(url=>url.pathname===`/api/projects/${project}/glossary`,async route=>{
+    const method=route.request().method();
+    if(method==='PUT'&&holdUse){holdUse=false;const response=await route.fetch();using.arrived();await using.until;return route.fulfill({response});}
+    if(method!=='GET'||reads>=2)return route.continue();
+    const which=++reads===1?importRead:useRead;const response=await route.fetch();which.arrived();await which.until;await route.fulfill({response});
+  });
+  const importing=page.getByRole('dialog',{name:'Import glossary or guidelines',exact:true});
+  try{
+    await pane(page).getByRole('button',{name:'Use for this project',exact:true}).click();await using.sent;
+    await glossaryAdvanced(page);await place.getByRole('button',{name:'Import collection',exact:true}).click();
+    await importing.getByLabel('Paste glossary data',{exact:true}).fill('Tibetan,English\nབོད་,Tibetan');await importing.getByRole('button',{name:'Inspect input',exact:true}).click();
+    await importing.getByLabel('Map Tibetan term',{exact:true}).selectOption('Tibetan');await importing.getByLabel('Map Preferred translation',{exact:true}).selectOption('English');
+    await importing.getByLabel('Imported collection name',{exact:true}).fill('Imported words');await importing.getByLabel('Import into',{exact:true}).selectOption('project');
+    await importing.getByRole('button',{name:'Preview import',exact:true}).click();
+    await importing.getByRole('button',{name:'Accept import',exact:true}).click();await importRead.sent;
+    // The change of use lands, dropping the import's read; its own read waits while the import's arrives.
+    using.release();await useRead.sent;importRead.release();
+    await expect(importing).toHaveCount(0);useRead.release();
+  }finally{using.release();importRead.release();useRead.release();}
+  // Other tests leave Library collections of the same name, so the one shown is told apart from the earlier choice.
+  await expect(menu.locator('option:checked')).toHaveText('Imported words');await expect(menu).not.toHaveValue(second);
 });

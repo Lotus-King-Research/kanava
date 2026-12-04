@@ -205,8 +205,11 @@ test('Shared collections opened again while an earlier read is pending show what
   try {
     await summary.click();await sent;await summary.click();
     const later = await libraryCollection(page, 'later');
-    await summary.click();await mode.selectOption('selected');await expect(shared.getByLabel(later, {exact: true})).toBeVisible();
-    release();await page.waitForTimeout(300);await expect(shared.getByLabel(later, {exact: true})).toBeVisible();
+    // Opened again, the section reads anew and the new collection is a choice. The controls stay untouched, so only the
+    // order of the reads keeps the earlier one, released now, from filling the section (#264, #266).
+    await summary.click();await expect(shared.getByLabel(later, {exact: true})).toHaveCount(1);
+    release();await page.waitForTimeout(500);await expect(shared.getByLabel(later, {exact: true})).toHaveCount(1);
+    await mode.selectOption('selected');await expect(shared.getByLabel(later, {exact: true})).toBeVisible();
   } finally {release();}
 });
 
@@ -223,4 +226,74 @@ test('Export collection from Guidelines without a draft exports the collection t
   const download = page.waitForEvent('download');await page.getByRole('dialog', {name: 'Export collection', exact: true}).getByRole('button', {name: 'Download CSV', exact: true}).click();
   const csv = await readFile((await (await download).path())!, 'utf8');
   expect(csv).toContain('"ཆོས་","Dharma"');expect(csv).toContain('"བོད་","Tibetan"');expect(csv).toContain('Started in another window');
+});
+
+// Review follow-ups for #263 (#264, #266).
+test('Shared collections never take back a read that started before their selection was applied', async ({page}) => {
+  const {eid} = await open(page);const first = await libraryCollection(page, 'shared');
+  const {shared, summary, mode} = await sharedSection(page);
+  await summary.click();await expect(mode).toHaveValue('all');await summary.click();
+  // Opened again, the section reads the Library; that read is held while the selection shown is changed and applied.
+  let release!: () => void, arrived!: () => void, holding = true;const held = new Promise<void>(r => release = r), sent = new Promise<void>(r => arrived = r);
+  await page.route(url => url.pathname === '/api/policies', async route => {
+    if (route.request().method() !== 'GET' || !holding) return route.continue();holding = false;const response = await route.fetch();arrived();await held;await route.fulfill({response});
+  });
+  try {
+    await summary.click();await sent;
+    // The read that follows applying fails, so the section stays as it is.
+    let failing = true;
+    await page.route(url => url.pathname === `/api/editions/${eid}/policy-context`, route => {
+      if (!failing) return route.continue();failing = false;
+      return route.fulfill({status: 503, contentType: 'application/json', body: JSON.stringify({code: 'UNAVAILABLE', message: 'The policy context could not be read.'})});
+    });
+    await mode.selectOption('selected');await shared.getByLabel(first, {exact: true}).uncheck();
+    await shared.getByRole('button', {name: 'Apply shared collections', exact: true}).click();
+    await expect(page.getByText('The policy context could not be read.', {exact: true})).toBeVisible();
+    release();await page.waitForTimeout(500);
+    await expect(mode).toHaveValue('selected');await expect(shared.getByLabel(first, {exact: true})).not.toBeChecked();
+  } finally {release();}
+});
+
+test('Export collection from Guidelines with a draft exports the draft\'s terms and the table\'s unfinished rows', async ({page}) => {
+  const {project} = await open(page);const policyId = 'drafted-' + crypto.randomUUID();
+  expect((await page.request.put(`/api/policies/${policyId}`, {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()}, data: {name: 'Drafted words', scope: 'project', scope_id: project.project.project_id, expected_revision: 0, entries: [{entry_id: 'word', headword: 'ཆོས་', preferred: 'Dharma', language: 'en'}], guidelines: {}, active: true}})).ok()).toBeTruthy();
+  expect((await page.request.patch(`/api/policies/${policyId}/table`, {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()}, data: {operation_id: crypto.randomUUID(), client_id: 'fixture', language: 'en', patches: [{entry_id: 'unfinished', before: null, after: ['', '', 'Retained partial row', '', '', '', '', ''], after_id: null}]}})).ok()).toBeTruthy();
+  // The term is changed in the Glossary's Collection settings; Guidelines continue that draft.
+  await page.reload();await menuCommand(page, 'Glossary');await expect(page.getByLabel('Glossary collection', {exact: true})).toHaveValue(policyId);
+  await glossaryTerms(page);await page.locator('.glossary-entry summary').click();
+  await page.getByLabel('Preferred translation', {exact: true}).fill('Dharma teaching');
+  await expect(page.locator('.policy-save-status')).toHaveText('Changes saved · apply them to use them in translation.');
+  await menuCommand(page, 'Guidelines');await expect(page.getByLabel('Collection name', {exact: true})).toHaveValue('Drafted words');
+  await expect(page.locator('.policy-save-status')).toHaveText('Changes saved · apply them to use them in translation.');
+  await page.getByRole('button', {name: 'Export collection', exact: true}).click();
+  const download = page.waitForEvent('download');await page.getByRole('dialog', {name: 'Export collection', exact: true}).getByRole('button', {name: 'Download CSV', exact: true}).click();
+  const csv = await readFile((await (await download).path())!, 'utf8');
+  expect(csv).toContain('"ཆོས་","Dharma teaching"');expect(csv).not.toContain('"ཆོས་","Dharma"');expect(csv).toContain('Retained partial row');
+});
+
+test('Export collection from Guidelines exports the draft it was asked for while a switch of collection finishes', async ({page}) => {
+  const {project} = await open(page);const pid = project.project.project_id, drafted = 'drafted-' + crypto.randomUUID(), other = 'other-' + crypto.randomUUID();
+  for (const [policyId, name, entries] of [[drafted, 'Drafted words', [{entry_id: 'word', headword: 'ཆོས་', preferred: 'Dharma', language: 'en'}]], [other, 'Other words', []]] as const)
+    expect((await page.request.put(`/api/policies/${policyId}`, {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()}, data: {name, scope: 'project', scope_id: pid, expected_revision: 0, entries, guidelines: {}, active: true}})).ok()).toBeTruthy();
+  expect((await page.request.put(`/api/projects/${pid}/glossary`, {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()}, data: {expected_version: 0, collection_id: drafted}})).ok()).toBeTruthy();
+  // The term is changed in the Glossary's Collection settings; Guidelines continue that draft.
+  await page.reload();await menuCommand(page, 'Glossary');await expect(page.getByLabel('Glossary collection', {exact: true})).toHaveValue(drafted);
+  await glossaryTerms(page);await page.locator('.glossary-entry summary').click();
+  await page.getByLabel('Preferred translation', {exact: true}).fill('Dharma teaching');
+  await expect(page.locator('.policy-save-status')).toHaveText('Changes saved · apply them to use them in translation.');
+  await menuCommand(page, 'Guidelines');await expect(page.getByLabel('Collection name', {exact: true})).toHaveValue('Drafted words');
+  // Switching to the other collection first saves the draft's latest change; that save is held while Export is opened.
+  let release!: () => void, arrived!: () => void, holding = false;const held = new Promise<void>(r => release = r), sent = new Promise<void>(r => arrived = r);
+  await page.route('**/api/policy-drafts/*', async route => {
+    if (route.request().method() !== 'PUT' || !holding) return route.continue();holding = false;const response = await route.fetch();arrived();await held;await route.fulfill({response});
+  });
+  try {
+    await page.getByRole('textbox', {name: 'Style and voice', exact: true}).fill('Plain English.');
+    holding = true;await page.getByLabel('Collection', {exact: true}).selectOption(other);await sent;
+    await page.getByRole('button', {name: 'Export collection', exact: true}).click();
+    release();await expect(page.getByLabel('Collection name', {exact: true})).toHaveValue('Other words');
+    const download = page.waitForEvent('download');await page.getByRole('dialog', {name: 'Export collection', exact: true}).getByRole('button', {name: 'Download CSV', exact: true}).click();
+    const csv = await readFile((await (await download).path())!, 'utf8');
+    expect(csv).toContain('"ཆོས་","Dharma teaching"');expect(csv).not.toContain('"ཆོས་","Dharma"');
+  } finally {release();}
 });
