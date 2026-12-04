@@ -12,15 +12,17 @@ import errno
 import fcntl
 import hashlib
 import json
+import logging
 import os
 import re
+import shutil
 import sqlite3
 import stat
 import sys
 import tempfile
 import threading
 import zipfile
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
@@ -52,6 +54,68 @@ MAX_EXPANDED = 256 * 1024**3
 MAX_FILES = 100000
 HASH = re.compile(r"^[0-9a-f]{64}$")
 FONTS = Path(__file__).resolve().parent.parent / "frontend" / "public" / "fonts"
+STAGING = ".kanava-backup-"  # prefix of each run's snapshot folder in the backup directory
+log = logging.getLogger(__name__)
+
+
+@contextmanager
+def folder_lock(path, operation):
+    """flock a folder, never through a symbolic link; yields False if it is busy or cannot be locked."""
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        try:
+            fcntl.flock(fd, operation)
+            held = True
+        except OSError:
+            held = False
+        yield held
+    finally:
+        os.close(fd)  # releases the lock, as the kernel does for a killed process
+
+
+@contextmanager
+def staging_folder(directory):
+    """A run's staging folder, locked until removed, so that a sweep can tell it from a killed run's."""
+    with ExitStack() as stack:
+        # Folders appear only under the directory's shared lock, so no sweep sees one its run has not locked.
+        with folder_lock(directory, fcntl.LOCK_SH):
+            folder = tempfile.TemporaryDirectory(prefix=STAGING, dir=directory)
+            stack.enter_context(folder_lock(folder.name, fcntl.LOCK_EX | fcntl.LOCK_NB))
+            path = stack.enter_context(folder)  # removed before its lock is released
+        yield Path(path)
+
+
+def remove_stale_staging(directory):
+    """Remove staging folders, each a full database copy, that runs killed mid-backup left in a directory.
+
+    A run holds its folder's lock until the folder is gone, and the kernel releases a killed run's lock.
+    So only unheld `.kanava-backup-*` folders directly in this directory are removed, never a live run's,
+    whatever process or library it belongs to. Where the file system cannot lock, nothing is removed.
+    Never raises.
+    """
+    removed = []
+    try:
+        with folder_lock(directory, fcntl.LOCK_EX) as held:  # no run is between creating and locking a folder
+            if not held:
+                return removed
+            with os.scandir(directory) as entries:
+                folders = [
+                    e.path for e in entries if e.name.startswith(STAGING) and e.is_dir(follow_symlinks=False)
+                ]
+            for folder in folders:
+                try:
+                    with folder_lock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB) as stale:
+                        if stale:
+                            shutil.rmtree(folder)
+                            removed.append(folder)
+                            log.warning("Removed %s, left behind by a backup that was killed.", folder)
+                except FileNotFoundError:
+                    pass  # its run finished meanwhile
+                except OSError as exc:
+                    log.warning("Could not remove the backup staging folder %s: %s", folder, exc)
+    except OSError:
+        pass  # e.g. no backup has created the directory yet
+    return removed
 
 
 def fsync_directory(path):
@@ -569,6 +633,15 @@ class Backups:
         if self.thread:
             self.thread.join(timeout=10)
 
+    def sweep(self):
+        """Remove the copies killed runs left in the configured backup directory; each run sweeps its own."""
+        try:
+            with self.r.connection() as db:
+                directory = self.directory(self.preferences(db)[0].directory)
+        except (KanavaError, ValidationError, sqlite3.Error):
+            return []  # the worker loop reports a broken preference
+        return remove_stale_staging(directory)
+
     def recover(self):
         for task in self.list():
             if task["state"] == "running":
@@ -606,6 +679,7 @@ class Backups:
             if not owned:
                 self.error = "Another Kanava service owns backups for this library."
                 return
+            self.sweep()
             self.recover()
             while not self.stop_event.is_set():
                 try:
@@ -669,6 +743,7 @@ class Backups:
     def create(self, task):
         directory = self.directory(task.directory)
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        remove_stale_staging(directory)  # before this run adds another full copy
         destination = directory / (task.task_id + ".kanava")
         if destination.exists():
             # Crash after atomic publication but before the DB completion event.
@@ -686,8 +761,7 @@ class Backups:
         store = directory / incremental_backups.STORE
         if task.automatic and (saved := incremental_backups.existing(store, task, self.check_stop)):
             return saved
-        with tempfile.TemporaryDirectory(prefix=".kanava-backup-", dir=directory) as tmp:
-            stage = Path(tmp)
+        with staging_folder(directory) as stage:
             database = stage / "kanava.sqlite3"
             self.update(task.task_id, stage="snapshot")
             with self.r.connection() as source, sqlite3.connect(database) as target:
