@@ -95,8 +95,13 @@ def test_phonetic_corrections_keep_the_request_actor_and_stay_protected(library,
     s.phonetic_editing.exceptions(source_id, version_id, PhoneticExceptionsSave(operation_id='exceptions', text_version_id=version_id,
         expected_version=0, entries=[PhoneticException(entry_id='name', source='བོད་', phonetic='Special')]))
     candidate = s.phonetics.generate(source_id, 1)
+    # A fresh engine reading with the new exception, not the cached first generation, waits as a candidate.
+    assert candidate.phonetic_revision_id != initial.phonetic_revision_id
+    assert candidate.origin == 'engine' and candidate.output_text.startswith('Special')
+    assert candidate.exceptions_ref != initial.exceptions_ref
     state = s.phonetic_editing.state(source_id, 1, version_id, 'one')
     assert state['current']['output_text'] == 'Böyik.'
+    assert state['current']['phonetic_revision_id'] == accepted['revision']['phonetic_revision_id']
     proposed = next(c for c in state['candidates'] if c['phonetic_revision_id'] == candidate.phonetic_revision_id)
     with acting(request_actor):
         adopted = s.phonetic_editing.accept_candidate(source_id, 1, PhoneticCandidateAccept(operation_id='adopt',
