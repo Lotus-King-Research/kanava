@@ -263,3 +263,90 @@ test('a retired collection stays in the menu for its terms and settings, and is 
   const eid=await page.getByLabel('Translation edition',{exact:true}).inputValue();
   expect((await(await page.request.get(`/api/projects/${p.project.project_id}/glossary?edition_id=${eid}`)).json()).selected_id).toBe(id);
 });
+
+// Review follow-up for #242 (#244).
+/** A request held on its way back: `sent` once the library has answered it, `release` to deliver that answer. */
+function hold(){let release!:()=>void,arrived!:()=>void;const until=new Promise<void>(r=>release=r),sent=new Promise<void>(r=>arrived=r);return {until,sent,release,arrived};}
+async function twoCollections(page:Page){
+  const {id,p}=await open(page);const second='second-'+crypto.randomUUID();const project=p.project.project_id;
+  expect((await page.request.put(`/api/policies/${second}`,{headers:{...headers,'X-Operation-Id':crypto.randomUUID()},data:{name:'Second words',scope:'project',scope_id:project,expected_revision:0,entries:[],guidelines:{},active:true}})).ok()).toBeTruthy();
+  expect((await page.request.put(`/api/projects/${project}/glossary`,{headers:{...headers,'X-Operation-Id':crypto.randomUUID()},data:{expected_version:0,collection_id:id}})).ok()).toBeTruthy();
+  await page.reload();await menuCommand(page,'Glossary');
+  const menu=page.getByLabel('Glossary collection',{exact:true});await expect(menu).toHaveValue(id);
+  return {id,second,project,menu,state:pane(page).locator('.glossary-collection-state'),settings:page.locator('.glossary-settings')};
+}
+async function selectedFor(page:Page,project:string){
+  const eid=await page.getByLabel('Translation edition',{exact:true}).inputValue();
+  return (await(await page.request.get(`/api/projects/${project}/glossary?edition_id=${eid}`)).json()).selected_id;
+}
+
+test('a redraw while a collection choice is under way never brings back an enabled menu on the earlier collection',async({page})=>{
+  const {second,project,menu,state,settings}=await twoCollections(page);
+  await collectionSettings(page);await settings.getByLabel('Collection name',{exact:true}).fill('Project words, renamed');
+  await expect(settings.locator('.policy-save-status')).toHaveText('Changes saved · apply them to use them in translation.');
+  // Applying is held until the menu's choice is under way, and the choice's own read of the collections is held too.
+  const applying=hold(),reading=hold();let holdRead=false;
+  await page.route('**/api/policy-drafts/*/apply',async route=>{const response=await route.fetch();applying.arrived();await applying.until;await route.fulfill({response});});
+  await page.route(url=>url.pathname===`/api/projects/${project}/glossary`,async route=>{
+    if(route.request().method()!=='GET'||!holdRead)return route.continue();holdRead=false;const response=await route.fetch();reading.arrived();await reading.until;await route.fulfill({response});
+  });
+  try{
+    await settings.getByRole('button',{name:'Apply changes',exact:true}).click();await applying.sent;
+    holdRead=true;await menu.selectOption(second);await reading.sent;
+    // The applied revision reads the collections again meanwhile: the pane is not drawn again under the choice, so no
+    // second choice can start on the earlier collection.
+    applying.release();await expect(settings.locator('.policy-save-status')).toHaveText('Saved revision 2');
+    await expect(menu).toBeDisabled();await expect(menu).toHaveValue(second);
+    reading.release();
+  }finally{applying.release();reading.release();}
+  await expect(menu).toBeEnabled();await expect(menu).toHaveValue(second);await expect(state).toHaveText('In use for this project · 0 words');
+  expect(await selectedFor(page,project)).toBe(second);
+});
+
+test('Use for this project shows the new use and draws Collection settings again when the collections cannot be read',async({page})=>{
+  const {id,second,project,menu,state,settings}=await twoCollections(page);
+  await menu.selectOption(second);await expect(state).toHaveText('In use for this project · 0 words');
+  // Another window puts the first collection back in use; this one reads the collections again when it is shown again.
+  expect((await page.request.put(`/api/projects/${project}/glossary`,{headers:{...headers,'X-Operation-Id':crypto.randomUUID()},data:{expected_version:2,collection_id:id}})).ok()).toBeTruthy();
+  await page.evaluate(()=>{(document.activeElement as HTMLElement|null)?.blur();document.dispatchEvent(new Event('visibilitychange'));});
+  await expect(state).toContainText('Not in use for this project · 0 words');
+  await collectionSettings(page);await expect(settings.getByLabel('Collection name',{exact:true})).toHaveValue('Second words');
+  let failing=true;
+  await page.route(url=>url.pathname===`/api/projects/${project}/glossary`,route=>{
+    if(route.request().method()!=='GET'||!failing)return route.continue();failing=false;
+    return route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({code:'UNAVAILABLE',message:'The collections could not be read.'})});
+  });
+  await pane(page).getByRole('button',{name:'Use for this project',exact:true}).click();
+  await expect(page.getByText('The collections could not be read.',{exact:true})).toBeVisible();expect(failing).toBe(false);
+  await expect(state).toHaveText('In use for this project · 0 words');
+  await expect(settings.getByLabel('Collection name',{exact:true})).toHaveValue('Second words');
+  expect(await selectedFor(page,project)).toBe(second);
+});
+
+test('an import shows its collection even when another read of the collections overtakes its own',async({page})=>{
+  const {p}=await open(page);const project=p.project.project_id,settings=page.locator('.glossary-settings'),place=page.locator('.fullscreen-view[data-view=glossary]');
+  await collectionSettings(page);await settings.getByLabel('Collection name',{exact:true}).fill('Project words, renamed');
+  await expect(settings.locator('.policy-save-status')).toHaveText('Changes saved · apply them to use them in translation.');
+  const applying=hold(),reading=hold();let holdRead=false;
+  await page.route('**/api/policy-drafts/*/apply',async route=>{const response=await route.fetch();applying.arrived();await applying.until;await route.fulfill({response});});
+  await page.route(url=>url.pathname===`/api/projects/${project}/glossary`,async route=>{
+    if(route.request().method()!=='GET'||!holdRead)return route.continue();holdRead=false;const response=await route.fetch();reading.arrived();await reading.until;await route.fulfill({response});
+  });
+  const importing=page.getByRole('dialog',{name:'Import glossary or guidelines',exact:true});
+  try{
+    await settings.getByRole('button',{name:'Apply changes',exact:true}).click();await applying.sent;
+    await place.getByRole('button',{name:'Import collection',exact:true}).click();
+    await importing.getByLabel('Paste glossary data',{exact:true}).fill('Tibetan,English\nབོད་,Tibetan');await importing.getByRole('button',{name:'Inspect input',exact:true}).click();
+    await importing.getByLabel('Map Tibetan term',{exact:true}).selectOption('Tibetan');await importing.getByLabel('Map Preferred translation',{exact:true}).selectOption('English');
+    await importing.getByLabel('Imported collection name',{exact:true}).fill('Imported words');await importing.getByLabel('Import into',{exact:true}).selectOption('global');
+    await importing.getByRole('button',{name:'Preview import',exact:true}).click();
+    holdRead=true;await importing.getByRole('button',{name:'Accept import',exact:true}).click();await reading.sent;
+    // The applied revision reads the collections, and that newer read arrives first.
+    applying.release();await expect(settings.locator('.policy-save-status')).toHaveText('Saved revision 2');
+    reading.release();
+  }finally{applying.release();reading.release();}
+  await expect(importing).toHaveCount(0);
+  await expect(page.getByLabel('Glossary collection',{exact:true}).locator('option:checked')).toHaveText('Imported words');
+  await expect(pane(page).locator('.glossary-collection-state')).toContainText('1 word');
+  await expect(settings.getByLabel('Collection name',{exact:true})).toHaveValue('Imported words');
+});
