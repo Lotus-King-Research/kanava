@@ -4,7 +4,7 @@ Finishing a source correction (Edit source → Finish source edit → Finish and
 
 ## When a passage keeps its English
 
-A child passage is carried only when every check passes ([carry_forward.py](../kanava/carry_forward.py)):
+A child passage is carried only when every check passes ([carry_forward.py](../../kanava/carry_forward.py)):
 
 | Check | Rule |
 |---|---|
@@ -47,11 +47,11 @@ Reasons a passage is not carried: `source_edited`, `split`, `merged`, `split_mer
 | Suggestion | `POST /editions/{id}/segments/{n}/memory-suggestions` with `MemoryReuse` applies only an offered candidate (never one already carried), through native memory reuse with draft guards. A retry of an applied operation returns its answer. |
 | CLI | `passage`, `carry-forward EDITION [--outcome …]`, `carry-forward-run EDITION --operation-id ID`, `use-memory-suggestion EDITION SEGMENT RECORD --operation-id ID --expected-sequence N --expected-parent-revision N`. |
 
-Shared hosted projects route the three new operations to the owning library ([project access](../kanava/project_access.py)).
+Shared hosted projects route the three new operations to the owning library ([project access](../../kanava/project_access.py)).
 
 ## Verification
 
-- Backend tests ([test_carry_forward.py](../tests/test_carry_forward.py)) cover:
+- Backend tests ([test_carry_forward.py](../../tests/test_carry_forward.py)) cover:
   - a localized correction: neighbours retranslated, alignment rebound, marks carried, Ready not carried, job queued;
   - suggestions, finish retry and resume without duplicates;
   - outdated English kept outdated, and refusal into a binding with different instructions or another purpose;
@@ -59,7 +59,7 @@ Shared hosted projects route the three new operations to the owning library ([pr
   - review currentness under the new binding;
   - imported working drafts carried as drafts and skipped by native translation;
   - CLI/API parity, and refusal of a suggestion for another passage.
-- The browser test ([carry-forward.spec.ts](../tests/browser/carry-forward.spec.ts)) checks the finish summary, carried rows, the provenance thread, a corrected line's suggestion and its guarded draft.
+- The browser test ([carry-forward.spec.ts](../../tests/browser/carry-forward.spec.ts)) checks the finish summary, carried rows, the provenance thread, a corrected line's suggestion and its guarded draft.
 - [Real-book evidence](evidence/translation-memory-carry-forward.json) comes from a copy of a 340-passage book with two editions:
   - correcting passage 170 carried 337 passages per edition in a 3.25 s Finish;
   - the pipeline would translate only passages 169–171;
