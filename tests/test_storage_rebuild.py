@@ -4,17 +4,20 @@ import fcntl
 import json
 import os
 import shutil
+import sqlite3
+from types import SimpleNamespace
 
 import pytest
 from conftest import response_for, retain_execution
 
-from kanava import storage, storage_rebuild
+from kanava import artifact_nodes, storage, storage_rebuild
 from kanava.backups import audit_database
 from kanava.errors import KanavaError
+from kanava.external_reviews import ExternalReviews
 from kanava.integrity import json_bytes
 from kanava.server_cli import main as server_cli
 from kanava.storage import Repository
-from kanava.storage_rebuild import PAGE_KEYS, STAGE, rebuild
+from kanava.storage_rebuild import STAGE, rebuild
 
 OTHER = 2 if storage.SCHEMA_VERSION == 1 else 1
 
@@ -105,18 +108,24 @@ def test_rebuild_shares_what_the_live_writer_shares(tmp_path):
         context = source.artifact(db, {**big, "target_segment": 1})
         batch = source.artifact(db, {"shared": big, "items": [{"request_id": "r1"}]})
         unreferenced = source.artifact(db, {**big, "target_segment": 2})
-        page = source.artifact(db, {key: big if key == "items" else None for key in PAGE_KEYS})
+        # A review page receipt exactly as the live writer makes it, so the classifier follows its real shape.
+        reviews = object.__new__(ExternalReviews)
+        reviews._parts = lambda db, context, stage: [big]
+        page = source.artifact(db, reviews._page(db, {"context_id": "context_1", "context_ref": "0" * 64}, "source", 0, 1))
         receipt = source.artifact(db, {"result": big})
         source.record(db, "request_1", "model_request", {"context_ref": context})
         source.record(db, "request_2", "model_request", {"context_ref": batch})
+        # An unfinished attempt names its prompt only in its execution.started event.
+        prompt = source.artifact(db, {**big, "prompt": "an unfinished attempt"})
+        source.event(db, "request_4", "execution.started", {"attempt_id": "attempt_1", "prompt_ref": prompt})
         small = source.artifact(db, {"n": 1})
         authority = source.record(db, "request_3", "model_request", {"context_ref": small, **big})
         for key, ref in (("page", page), ("other", receipt)):
             db.execute("INSERT INTO operations VALUES(?,?,?,?)", (key, "0" * 64, ref, "2026-12-04T00:00:00Z"))
     assert server_cli(["storage-rebuild", str(source.directory), "--swap"]) == 0
     assert Repository(source.directory).schema == 2
-    shared = {ref for ref in (context, batch, unreferenced, page, receipt, authority) if stored(source.directory, ref) == b""}
-    assert shared == {context, page}
+    shared = {ref for ref in (context, batch, unreferenced, page, receipt, authority, prompt) if stored(source.directory, ref) == b""}
+    assert shared == {context, page, prompt}
     with Repository(source.directory).connection() as db:
         assert Repository(source.directory).content(db, context) == json_bytes({**big, "target_segment": 1})
 
@@ -218,3 +227,71 @@ def test_a_swap_keeps_a_database_retained_under_the_same_name(library, monkeypat
     retained.write_bytes(b"retained by an earlier swap")
     swapped = rebuild(directory, schema=OTHER, swap=True)
     assert swapped["previous_database"] == f"{retained}-2" and retained.read_bytes() == b"retained by an earlier swap"
+
+
+# Review follow-up for #233 (#234).
+def test_a_lock_taken_after_the_checks_is_a_library_in_use(library, monkeypatch):
+    directory, _ = library
+    opened = []
+
+    class Swapping:
+        """The swap's own connection, which another connection beats to the exclusive lock."""
+
+        def __init__(self, connection):
+            self.connection = connection
+
+        def execute(self, sql, *args):
+            if sql == "BEGIN EXCLUSIVE":
+                raise sqlite3.OperationalError("database is locked")
+            return self.connection.execute(sql, *args)
+
+        def __getattr__(self, name):
+            return getattr(self.connection, name)
+
+    def connect(*args, **kwargs):
+        opened.append(sqlite3.connect(*args, **kwargs))
+        return Swapping(opened[-1]) if len(opened) == 1 else opened[-1]
+
+    monkeypatch.setattr(storage_rebuild, "sqlite3", SimpleNamespace(connect=connect, OperationalError=sqlite3.OperationalError))
+    with pytest.raises(KanavaError) as error:
+        rebuild(directory, schema=OTHER, swap=True)
+    assert error.value.code == "LIBRARY_IN_USE"
+    assert Repository(directory).schema == storage.SCHEMA_VERSION
+
+
+def test_a_damaged_shared_node_fails_the_rebuild_as_an_integrity_error(tmp_path):
+    source = Repository(tmp_path / "library", schema=2)
+    with source.transaction() as db:
+        db.execute("INSERT INTO metadata VALUES('library_id','library_damaged')")
+        ref = source.artifact(db, {"whole_source": {"text": "བོད་" * 300}, "n": 1}, share=True)
+    db = sqlite3.connect(source.path, isolation_level=None)
+    db.execute("DROP TRIGGER immutable_artifact_nodes_UPDATE")
+    db.execute("UPDATE artifact_nodes SET size=size+1 WHERE hash=?", (ref,))
+    db.close()
+    with artifact_nodes._cache.lock:
+        artifact_nodes._cache.items.clear()
+        artifact_nodes._cache.used = 0
+    with pytest.raises(KanavaError) as error:
+        rebuild(source.directory, schema=1)
+    assert error.value.code == "BACKUP_INTEGRITY"
+
+
+def test_deeply_nested_json_stays_whole_through_a_rebuild(tmp_path):
+    source = Repository(tmp_path / "library", schema=1)
+    nested = b"[" * 100_000 + b"]" * 100_000  # deeper than Python's JSON parser goes
+    with source.transaction() as db:
+        db.execute("INSERT INTO metadata VALUES('library_id','library_nested')")
+        ref = source.artifact(db, nested, "application/json")
+        source.record(db, "request_nested", "model_request", {"context_ref": ref})
+    assert rebuild(source.directory, schema=2, swap=True)["swapped"]
+    assert stored(source.directory, ref) == nested
+
+
+def test_only_node_backed_artifacts_count_as_shared(tmp_path):
+    source = Repository(tmp_path / "library", schema=1)
+    with source.transaction() as db:
+        db.execute("INSERT INTO metadata VALUES('library_id','library_empty')")
+        empty = source.artifact(db, b"")
+    there = rebuild(source.directory, schema=2, swap=True)
+    assert there["shared"] == 0 and stored(source.directory, empty) == b""
+    assert rebuild(source.directory, schema=1, swap=True)["shared"] == 0

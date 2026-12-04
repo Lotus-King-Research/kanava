@@ -392,3 +392,128 @@ def test_audit_limits_depth_however_pieces_were_reached(repo, monkeypatch):
         audit_database(repo.path)  # the inner artifact is checked first, so its pieces are already in memo
     with pytest.raises(KanavaError):
         read(repo, digest(outer))  # a read from the database refuses it too
+
+
+# Review follow-up for #233 (#234).
+def _insert_node(repo, key: bytes, size: int, body: bytes):
+    with repo.transaction() as db:
+        db.execute("INSERT INTO artifact_nodes VALUES(?,?,?)", (key.hex(), size, body))
+
+
+def test_a_node_never_assembles_more_than_it_declares(repo):
+    """A small damaged snapshot cannot make an audit or a read assemble more bytes than a node declares."""
+    import tracemalloc
+
+    piece = b"a" * 1_000_000
+    child = hashlib.sha256(piece).digest()
+    _insert_node(repo, child, len(piece), bytes((1, 0)) + artifact_nodes._uvarint(len(piece)) + piece)
+    root = hashlib.sha256(b"root").digest()
+    _insert_node(repo, root, 10, bytes((1,)) + (bytes((1,)) + child) * 200)
+    with repo.connection() as db:
+        db.execute("BEGIN")
+        tracemalloc.start()
+        try:
+            with pytest.raises(artifact_nodes.DamagedNode, match="beyond its declared size"):
+                artifact_nodes.Verifier(db).artifact(root.hex())
+            with pytest.raises(artifact_nodes.DamagedNode, match="beyond its declared size"):
+                artifact_nodes.expand(db, root.hex())
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+    assert peak < 20 * 1024**2
+
+
+def test_a_node_declaring_more_than_any_stored_value_is_damaged(repo):
+    root = hashlib.sha256(b"huge").digest()
+    _insert_node(repo, root, artifact_nodes.MAX_NODE_BYTES + 1, bytes((1, 0, 1)) + b"a")
+    with repo.connection() as db:
+        with pytest.raises(artifact_nodes.DamagedNode, match="declared size is out of range"):
+            artifact_nodes.Verifier(db).artifact(root.hex())
+
+
+def test_audit_checks_the_metadata_table_before_reading_it(repo):
+    """A view standing in for `metadata` is a schema error, found before anything queries it."""
+    db = sqlite3.connect(repo.path, isolation_level=None)
+    db.execute("ALTER TABLE metadata RENAME TO metadata_kept")
+    db.execute("CREATE VIEW metadata AS SELECT key, value FROM table_that_is_missing")
+    db.close()
+    with pytest.raises(KanavaError) as error:
+        audit_database(repo.path)
+    assert error.value.code == "BACKUP_SCHEMA"
+
+
+def test_restore_reports_a_schema_version_that_is_not_a_number(repo, tmp_path):
+    store(repo, {"whole_source": {"text": "བོད་" * 1000}})
+    checkpoint = tmp_path / "checkpoint"
+    export_library(repo.directory, checkpoint)
+    manifest = load_manifest(checkpoint)
+    manifest["schema_version"] = [2]
+    (checkpoint / "manifest.json").write_bytes(json_bytes(manifest))
+    with pytest.raises(KanavaError) as error:
+        restore_library(checkpoint, tmp_path / "restored")
+    assert error.value.code == "BACKUP_SCHEMA"
+
+
+def test_restore_reports_a_piece_named_by_anything_but_a_file_name(repo, tmp_path):
+    store(repo, {"whole_source": {"text": "བོད་" * 1000}})
+    checkpoint = tmp_path / "checkpoint"
+    export_library(repo.directory, checkpoint)
+    manifest = load_manifest(checkpoint)
+    name = manifest["tables"]["artifact_nodes"]["rows"][0]
+    row = json.loads((checkpoint / name).read_bytes())
+    row["body_file"] = [row["body_file"]]
+    data = json_bytes(row)
+    (checkpoint / name).write_bytes(data)
+    manifest["files"][name] = {**manifest["files"][name], "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+    (checkpoint / "manifest.json").write_bytes(json_bytes(manifest))
+    with pytest.raises(KanavaError) as error:
+        restore_library(checkpoint, tmp_path / "restored")
+    assert error.value.code == "BACKUP_INTEGRITY"
+
+
+def test_an_explicit_schema_zero_is_refused(tmp_path):
+    with pytest.raises(KanavaError) as error:
+        Repository(tmp_path / "library", schema=0)
+    assert error.value.code == "SCHEMA_INVALID"
+
+
+def test_libraries_created_at_once_keep_the_tables_of_their_recorded_schema(tmp_path):
+    import threading
+
+    for attempt in range(12):
+        directory, barrier, outcomes = tmp_path / f"library{attempt}", threading.Barrier(2), {}
+        # An empty database already in WAL mode: both openers find no recorded version, and only the version races.
+        directory.mkdir()
+        sqlite3.connect(directory / "kanava.sqlite3").execute("PRAGMA journal_mode=WAL").connection.close()
+
+        def open_at(schema, directory=directory, barrier=barrier, outcomes=outcomes):
+            barrier.wait()
+            try:
+                outcomes[schema] = str(Repository(directory, schema=schema).schema)
+            except KanavaError as error:
+                outcomes[schema] = error.code
+
+        threads = [threading.Thread(target=open_at, args=(schema,)) for schema in (1, 2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        db = sqlite3.connect(directory / "kanava.sqlite3")
+        recorded = db.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()[0]
+        nodes = db.execute("SELECT 1 FROM sqlite_master WHERE name='artifact_nodes'").fetchone()
+        db.close()
+        assert sorted(outcomes.values()) == sorted([recorded, "SCHEMA_INVALID"])
+        assert (nodes is not None) == (recorded == "2")
+
+
+def test_a_damaged_node_already_stored_under_a_hash_is_never_reused(repo):
+    value = {"whole_source": {"text": "བོད་" * 1000}}
+    data = json_bytes(value)
+    nodes, root = artifact_nodes.encode(data), digest(data)
+    size, body = nodes[root]
+    _insert_node(repo, bytes.fromhex(root), size, body[:-1] + bytes((body[-1] ^ 1,)))
+    with pytest.raises(KanavaError) as error:
+        store(repo, value)
+    assert error.value.code == "HASH_MISMATCH"
+    with repo.connection() as db:
+        assert db.execute("SELECT 1 FROM artifacts WHERE hash=?", (root,)).fetchone() is None

@@ -70,7 +70,7 @@ def _value(db, ref: str) -> dict | list | None:
     data = artifact_nodes.read_artifact(db, ref)
     try:
         return json.loads(data) if data is not None else None
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
 
 
@@ -83,6 +83,12 @@ def _classify(db) -> tuple[set[str], set[str], set[str]]:
             value = _value(db, ref)
             if isinstance(value, dict):
                 shared.update(value[f] for f in fields if isinstance(value.get(f), str))
+    # An attempt's prompt is named by its execution.started event, which an unfinished attempt has without an
+    # execution record.
+    for (ref,) in db.execute("SELECT artifact_ref FROM events WHERE kind='execution.started'"):
+        value = _value(db, ref)
+        if isinstance(value, dict) and isinstance(value.get("prompt_ref"), str):
+            shared.add(value["prompt_ref"])
     for (ref,) in db.execute("SELECT artifact_ref FROM records WHERE kind='segment_review'"):
         value = _value(db, ref)
         if isinstance(value, dict):
@@ -100,8 +106,8 @@ def _shareable(data: bytes, media_type: str, ref: str, shared: set[str], receipt
         return False
     try:
         keys = set(json.loads(data))
-    except (ValueError, TypeError):
-        return False
+    except (ValueError, TypeError, RecursionError):
+        return False  # what the live writer cannot encode it stores whole
     if ref in receipts and ref not in shared:
         return keys == PAGE_KEYS
     return keys != BATCH_KEYS
@@ -121,7 +127,10 @@ def _copy_artifacts(db, schema: int, start: int, classification, until: int | No
     for rowid, ref, content, media_type, created_at in _batched(db, sql, args):
         data = bytes(content)
         if not data:
-            data = artifact_nodes.expand(db, ref) or b""
+            try:
+                data = artifact_nodes.expand(db, ref) or b""
+            except artifact_nodes.DamagedNode:
+                fail("BACKUP_INTEGRITY", f"Artifact {ref} failed its SHA-256 check.")
         if digest(data) != ref:
             fail("BACKUP_INTEGRITY", f"Artifact {ref} failed its SHA-256 check.")
         nodes = artifact_nodes.encode(data) if schema >= 2 and _shareable(data, media_type, ref, shared, receipts) else None
@@ -291,14 +300,16 @@ def _rebuild(library: Path, source: Path, schema: int, swap: bool) -> dict:
         try:
             exclusive = (not db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
                          and db.execute("PRAGMA journal_mode=DELETE").fetchone()[0] == "delete")
+            if exclusive:
+                # Another connection may still take a lock before this one does: that, too, is a library in use.
+                db.execute("PRAGMA main.locking_mode=EXCLUSIVE")
+                db.execute("BEGIN EXCLUSIVE")
+                db.execute("COMMIT")  # the exclusive lock stays until this connection closes
         except sqlite3.OperationalError:
             exclusive = False
         if not exclusive:
             db.close()
             fail("LIBRARY_IN_USE", "Stop Kanava for this library before swapping its database.", 409)
-        db.execute("PRAGMA main.locking_mode=EXCLUSIVE")
-        db.execute("BEGIN EXCLUSIVE")
-        db.execute("COMMIT")  # the exclusive lock stays until this connection closes
     else:
         db = sqlite3.connect(f"{source.as_uri()}?mode=ro", uri=True, isolation_level=None)
     try:
@@ -328,7 +339,8 @@ def _rebuild(library: Path, source: Path, schema: int, swap: bool) -> dict:
         try:
             report |= {
                 "artifacts": stored.execute("SELECT count(*) FROM artifacts").fetchone()[0],
-                "shared": stored.execute("SELECT count(*) FROM artifacts WHERE length(content)=0").fetchone()[0],
+                "shared": stored.execute("SELECT count(*) FROM artifacts WHERE length(content)=0 AND hash IN "
+                                         "(SELECT hash FROM artifact_nodes)").fetchone()[0] if schema >= 2 else 0,
                 "stored_artifact_bytes": stored.execute("SELECT coalesce(sum(length(content)),0) FROM artifacts").fetchone()[0]
                 + (stored.execute("SELECT coalesce(sum(length(body)),0) FROM artifact_nodes").fetchone()[0] if schema >= 2 else 0),
                 "nodes": stored.execute("SELECT count(*) FROM artifact_nodes").fetchone()[0] if schema >= 2 else 0,

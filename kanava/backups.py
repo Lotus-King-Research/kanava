@@ -122,11 +122,17 @@ def audit_snapshot(db):
     db.row_factory = sqlite3.Row
     try:
         db.execute("PRAGMA trusted_schema=OFF")
-        schema_version = db.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()[0]
+        # The schema is read from sqlite_master before any table is queried: `metadata` must be the plain table every
+        # supported version has, never a view or anything else an archive could put in its place.
+        actual = {(r[0], r[1]): r[2] for r in db.execute("SELECT type,name,sql FROM sqlite_master")}
+        if [key for key in actual if key[1] == "metadata"] != [("table", "metadata")] or \
+                actual[("table", "metadata")] != expected_schema(SCHEMA_VERSIONS[0])[("table", "metadata")]:
+            fail("BACKUP_SCHEMA", "The archive database schema differs from its supported version.")
+        version = db.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()
+        schema_version = version[0] if version else None
         if schema_version not in {str(v) for v in SCHEMA_VERSIONS}:
             fail("BACKUP_SCHEMA", "This archive requires a different Kanava database version.")
         expected = expected_schema(int(schema_version))
-        actual = {(r[0], r[1]): r[2] for r in db.execute("SELECT type,name,sql FROM sqlite_master")}
         if any(key not in expected or expected[key] != sql for key, sql in actual.items()) or any(
             key not in actual
             for key in expected
