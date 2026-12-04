@@ -388,7 +388,7 @@ class BatchProcessing:
 
     def translate(self, segments, key, instructions):
         with self.r.connection() as db:
-            missing = [(seg.segment_id, [eid for eid in self.run.edition_ids if self.w.head(db, eid, seg.segment_id) is None])
+            missing = [(seg.segment_id, [eid for eid in self.run.edition_ids if self.p._needs_translation(db, eid, seg.segment_id)])
                        for seg in segments]
         if any(eids for _, eids in missing):
             schema = BatchResponse[TranslationResponse]
