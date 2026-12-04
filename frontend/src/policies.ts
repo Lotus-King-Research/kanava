@@ -1,6 +1,7 @@
 import {recoveryStorage} from './account';
 import {compactPolicyActions} from './compact_policy_actions';
 import {when} from './dates';
+import {glossaryFields, type GridRow} from './glossary_data';
 import {backgroundSummaries, backgroundJournal, type BackgroundSummary} from './policy_background';
 import {exportCollection, guidelinePresets, policyRecoveryHistory, policyImpact, type PolicyImpact} from './policy_extras';
 import {api, ApiError, button, clientId, dialog, el, field, input, notify, operation, report, select} from './client';
@@ -29,9 +30,10 @@ async function completePolicy(value: Policy): Promise<Policy> {
 const sections = [['translation', 'Translation instructions'], ['terminology', 'Terminology conventions'], ['style', 'Style and voice'], ['context', 'Project context']] as const;
 
 /** Shared collections for this project: which Library collections apply to it. Glossary and Guidelines both show it;
- * without `loaded`, it reads the collections when it first opens. */
+ * without `loaded`, it reads the collections each time it opens (a Library collection imported meanwhile becomes a
+ * choice), unless it holds choices not yet applied. */
 export function sharedCollections(projectId: string, edition: Edition, flush: () => Promise<void>, applied: (context: Context) => Promise<void> | void, loaded?: {policies: Policy[]; context: Context}) {
-  const shared = el('details', 'control-group shared-collections');shared.append(el('summary', '', 'Shared collections for this project'));
+  const shared = el('details', 'control-group shared-collections'), summary = el('summary', '', 'Shared collections for this project');shared.append(summary);
   const fill = (policies: Policy[], context: Context) => {
     const mode = select([{value: 'all', label: 'All shared glossary collections'}, {value: 'selected', label: 'Selected glossary collections only'}], context.selection === null ? 'all' : 'selected');
     const choices = el('div'); const selected = new Set(context.selection ?? policies.filter(p => p.scope === 'global').map(p => p.policy_id));
@@ -50,14 +52,26 @@ export function sharedCollections(projectId: string, edition: Edition, flush: ()
   };
   if (loaded) fill(loaded.policies, loaded.context);
   else {
-    let loading = false;
+    let loading = false, chosen = false;
+    shared.addEventListener('change', () => {chosen = true;});
     shared.addEventListener('toggle', () => {
-      if (!shared.open || loading || shared.childElementCount > 1) return;loading = true;
+      if (!shared.open || loading || chosen) return;loading = true;
       void Promise.all([api<Policy[]>('/policies?summary=true'), api<Context>(`/editions/${edition.translation_edition_id}/policy-context?summary=true`)])
-        .then(([policies, context]) => {if (shared.isConnected && shared.childElementCount === 1) fill(policies, context);}).catch(report).finally(() => {loading = false;});
+        .then(([policies, context]) => {if (shared.isConnected && !chosen) {shared.replaceChildren(summary);fill(policies, context);}}).catch(report).finally(() => {loading = false;});
     });
   }
   return shared;
+}
+/** Where Guidelines and the Glossary's editor share the collection and draft this window last worked on. */
+export function policyChoiceKey(library: string, projectId: string, editionId: string) {return `kanava-policy-choice:${library}:${clientId}:${projectId}:${editionId}`;}
+/** The draft of a collection that this window continues, as its editor finds it: the shared draft while the two editors
+ * are paired on the collection, otherwise this window's latest one; none once the shared draft was applied or discarded. */
+export async function windowPolicyDraft(library: string, key: string, policyId: string, paired: boolean) {
+  let draftChoice: string | null = null;
+  if (paired) try {draftChoice = recoveryStorage.getItem(key + ':draft');} catch { /* Unpaired: this window's latest draft. */ }
+  if (draftChoice === '') return undefined;
+  const local = (await policyJournals(library)).filter(j => j.client_id === clientId && j.policy.policy_id === policyId && (!draftChoice || j.draft_id === draftChoice)).sort((a, b) => b.updated_at.localeCompare(a.updated_at))[0];
+  return local ?? await findBackgroundPolicyJournal(library, clientId, policyId, draftChoice ?? undefined);
 }
 /** Used by: the editions that select a collection. */
 export async function collectionUsage(policyId: string) {
@@ -92,7 +106,7 @@ export class PolicyPane {
   private termView = {search: '', lifecycle: 'all', order: 'stored', page: 0, open: new Set<string>()};
   private readonly content = el('div', 'policy-editor');
   private readonly status = el('p', 'muted policy-save-status');
-  private get contextKey() {return `kanava-policy-choice:${this.library}:${clientId}:${this.projectId}:${this.edition.translation_edition_id}`;}
+  private get contextKey() {return policyChoiceKey(this.library, this.projectId, this.edition.translation_edition_id);}
   /** Guidelines and the Glossary's editor share the collection and draft this window last worked on, so a draft and its
    * undo continue from one to the other. The Glossary's editor follows its own menu: it reads the shared draft only for
    * the same collection and takes the choice over only when it edits, so opening the Glossary changes nothing. */
@@ -143,8 +157,7 @@ export class PolicyPane {
     }
     const old = summary ? await completePolicy(summary) : undefined;
     let value: Policy = structuredClone(copy ?? old ?? {policy_id: operation(), name: 'Glossary and guidelines', scope: 'project', scope_id: this.projectId, revision: 0, entries: [], guidelines: {translation: '', terminology: '', style: '', context: ''}, active: true});
-    const paired = this.paired, draftChoice = paired ? recoveryStorage.getItem(this.contextKey + ':draft') : null;
-    const local = (await policyJournals(this.library)).filter(j => draftChoice !== '' && j.client_id === clientId && j.policy.policy_id === this.choice && (!draftChoice || j.draft_id === draftChoice)).sort((a, b) => b.updated_at.localeCompare(a.updated_at))[0] ?? (draftChoice !== '' ? await findBackgroundPolicyJournal(this.library, clientId, this.choice, draftChoice ?? undefined) : undefined);
+    const paired = this.paired, local = await windowPolicyDraft(this.library, this.contextKey, this.choice, paired);
     const editing = recovered ?? (!copy && local ? PolicyDraftSession.existing(local) ?? new PolicyDraftSession(this.library, this.projectId, this.edition.translation_edition_id, local.policy, local) : null);
     const history = editing ? editing.journal.history ??= emptyPolicyHistory() : await savedPolicyHistory(this.library, value);
     if (sequence !== this.editSequence || !this.root.isConnected) return;
@@ -180,7 +193,9 @@ export class PolicyPane {
       if (this.historyBusy || policyComposing()) return;this.historyBusy = true;
       try {
         if (!movePolicyHistory(value, history, direction)) return;remember();
-        const destination = history.focus?.path[0] === 'guidelines' ? 'guidelines' : history.focus?.path[0] === 'entries' ? 'glossary' : this.mode;
+        let destination = history.focus?.path[0] === 'guidelines' ? 'guidelines' : history.focus?.path[0] === 'entries' ? 'glossary' : this.mode;
+        // The Glossary edits saved collections only: a term of one not created yet stays in view here, under All term fields.
+        if (destination === 'glossary' && !this.host && !value.revision) destination = this.mode;
         if (destination !== this.mode && this.navigate) await this.navigate(destination, value.policy_id);else {this.mode = destination;await this.edit(undefined, this.draft!);}
       } finally {this.historyBusy = false;this.updateHistoryStatus?.();}
     };
@@ -205,8 +220,10 @@ export class PolicyPane {
         if (this.root.isConnected && this.current === value) await this.edit(undefined, editing);
       }), 'quiet'));
       for (const [key, label] of sections) {const editor = policyProse(value.guidelines[key], key === 'style' ? 'Describe the target-language style…' : 'Add instructions…', value.guidelines.prose_marks?.[key]);text(editor, ['guidelines', key], label);this.content.append(field(label, editor));}
-    } else {
-      // Every field of every term: the table has eight columns; aliases, renderings, references and retiring are here.
+    }
+    // Every field of every term: the table has eight columns; aliases, renderings, references and retiring are here. The
+    // Glossary shows saved collections only, so a draft of one not created yet (a recovered one) keeps its terms in view here.
+    if (this.mode !== 'guidelines' || !this.host && !value.revision && (value.entries.length > 0 || focus?.path[0] === 'entries')) {
       const terms = el('details', 'glossary-term-fields');terms.append(el('summary', '', 'All term fields'));terms.open = this.termsOpen || focus?.path[0] === 'entries';
       terms.ontoggle = () => {if (terms.isConnected) this.termsOpen = terms.open;};this.content.append(terms);this.terms(value, change, text, focus, terms);
     }
@@ -220,7 +237,7 @@ export class PolicyPane {
     // In the Glossary these are its own collection actions, once, for the collection its menu shows.
     if (!this.host) {
       actions.append(button('Duplicate collection', () => {const duplicate = structuredClone(value);duplicate.policy_id = operation();duplicate.revision = 0;duplicate.name += ' copy';this.choice = duplicate.policy_id;void this.edit(duplicate).catch(report);}, 'quiet'));
-      actions.append(button('Export collection', () => exportCollection(value.name, async () => value), 'quiet'));
+      actions.append(button('Export collection', () => exportCollection(value.name, async () => value, value.revision ? () => this.tableRows(value) : undefined), 'quiet'));
       if (old) actions.append(button('Revision history', () => this.history(old), 'quiet'), button('Used by', () => collectionUsage(old.policy_id), 'quiet'));
     }
     this.content.append(actions);if (copy) remember();if (focus) {restorePolicyFocus(this.content, focus);delete history.focus;}
@@ -231,9 +248,20 @@ export class PolicyPane {
     this.draft = null;if (this.paired) recoveryStorage.setItem(this.contextKey + ':draft', '');
     this.choice = policy.policy_id;this.dirty = false;
     try {this.context = await api<Context>(`/editions/${this.edition.translation_edition_id}/policy-context?summary=true`);} catch (error) {report(error);}
-    // The Glossary reads its collections again: the name, count and state may have changed.
-    if (this.host && this.root.isConnected) await this.host.saved(policy);
+    // The Glossary reads its collections again: the name, count and state may have changed. The revision is saved
+    // either way, so this editor shows it even when that read fails.
+    if (this.host && this.root.isConnected) try {await this.host.saved(policy);} catch (error) {report(error);}
     if (this.root.isConnected && this.current?.policy_id === policy.policy_id) this.render();
+  }
+  /** Export collection's CSV from Guidelines: the collection's table as Apply changes leaves it, this draft's terms with
+   * the unfinished rows saved in the table, which stay until they are completed there. */
+  private async tableRows(value: Policy): Promise<GridRow[]> {
+    const table = await api<{rows: GridRow[]}>(`/policies/${value.policy_id}/table`);
+    const cells = (entry: GlossaryEntry) => glossaryFields.map(key => entry[key] ?? ''), drafted = new Map(value.entries.map(entry => [entry.entry_id, entry]));
+    const unfinished = (row: GridRow) => !row.cells[0].trim() || !row.cells[1].trim();
+    const rows = table.rows.flatMap(row => drafted.has(row.entry_id) ? [{entry_id: row.entry_id, cells: cells(drafted.get(row.entry_id)!)}] : unfinished(row) ? [row] : []);
+    const listed = new Set(rows.map(row => row.entry_id));
+    return [...rows, ...value.entries.filter(entry => !listed.has(entry.entry_id)).map(entry => ({entry_id: entry.entry_id, cells: cells(entry)}))];
   }
   private async migrateLegacy() {
     const prefix = `kanava-policy-draft:${this.library}:`, journals = await policyJournals(this.library);

@@ -9,7 +9,7 @@ import {glossaryColumns} from './glossary_data';
 import {exportCollection} from './policy_extras';
 import {importPolicies} from './policy_imports';
 import {policyJournals, flushPolicies, beginPolicyComposition, endPolicyComposition} from './policy_drafts';
-import {collectionUsage, sharedCollections, type PolicyHost, type PolicyPane} from './policies';
+import {collectionUsage, policyChoiceKey, sharedCollections, windowPolicyDraft, type PolicyHost, type PolicyPane} from './policies';
 import type {DictionaryEntry, Edition, Policy} from './types';
 
 type Collection = {id:string; name:string; kind:'glossary'|'padma'; editable:boolean; active:boolean; count:number|null; incomplete?:number; scope?:string; scope_id?:string|null; revision?:number; in_use?:boolean; installed?:boolean; catalog_id?:string};
@@ -22,7 +22,7 @@ type Tools = Record<'duplicate'|'import'|'export'|'usage'|'history'|'recover',HT
 
 export class GlossaryPane {
   private data!:Overview;
-  private collection=''; private query=''; private across=false; private ticket=0; private timer=0;
+  private collection=''; private query=''; private across=false; private ticket=0; private timer=0; private overviewSequence=0;
   private content=el('div','glossary-content'); private help=el('section','glossary-help');
   private results=el('div','glossary-results'); private resultStatus=el('p','muted glossary-search-status');
   // One editor: the menu chooses the collection, and every action and setting below acts on it. Advanced is built once,
@@ -81,7 +81,9 @@ export class GlossaryPane {
       const chosen=this.data.collections.find(c=>c.id===menu.value);if(!chosen)return;menu.disabled=true;this.changingCollection=true;
       const controls=[...this.content.querySelectorAll<HTMLButtonElement|HTMLInputElement|HTMLTextAreaElement|HTMLSelectElement>('button,input,textarea,select')].filter(control=>control!==menu&&!control.closest('.glossary-search-row')),disabled=controls.map(control=>control.disabled);controls.forEach(control=>control.disabled=true);
       try{await flushPolicies();if(chosen.kind==='glossary'&&chosen.editable&&chosen.active&&chosen.scope!=='edition'){
-        const result=await api<{selected_id:string;selection_version:number}>(this.endpoint,'PUT',{expected_version:this.data.selection_version,collection_id:chosen.id});Object.assign(this.data,result);
+        this.selected(await api<{selected_id:string;selection_version:number}>(this.endpoint,'PUT',{expected_version:this.data.selection_version,collection_id:chosen.id}));
+        // What is in use follows the new choice, so the collections are read again; the choice stands if that read fails.
+        try{const fresh=await this.overview();if(fresh)this.data=fresh;}catch(error){report(error);}
       }if(!this.root.isConnected)return;this.use(chosen.id);}
       catch(error){menu.value=this.collection;report(error);}finally{this.changingCollection=false;menu.disabled=false;controls.forEach((control,index)=>control.disabled=disabled[index]);this.syncAdvanced();this.quickState?.();}
     })();
@@ -130,7 +132,21 @@ export class GlossaryPane {
   }
   private async useForProject(chosen:Collection){
     await flushPolicies();
-    const result=await api<{selected_id:string;selection_version:number}>(this.endpoint,'PUT',{expected_version:this.data.selection_version,collection_id:chosen.id});Object.assign(this.data,result);await this.reread();
+    this.selected(await api<{selected_id:string;selection_version:number}>(this.endpoint,'PUT',{expected_version:this.data.selection_version,collection_id:chosen.id}));
+    // Collection settings show what applies to this edition and its conflicts, so they are drawn again for the new use.
+    this.dropSettings();await this.reread();
+    if(this.root.isConnected&&this.settings?.open&&this.editable)await this.ensureSettings();
+  }
+  /** The project's glossary changed here: a read of the collections started before is out of date, and the chosen
+   * collection is the one in use until they are read again. */
+  private selected(result:{selected_id:string;selection_version:number}){
+    this.overviewSequence++;Object.assign(this.data,result);
+    for(const c of this.data.collections)if(c.kind==='glossary'&&c.scope!=='edition')c.in_use=c.active&&c.id===result.selected_id;
+  }
+  /** The collections, read again; null when a newer read or a change of the project's glossary overtook this one. */
+  private async overview(){
+    const sequence=++this.overviewSequence,data=await api<Overview>(`${this.endpoint}?edition_id=${this.edition.translation_edition_id}`);
+    return sequence===this.overviewSequence&&this.root.isConnected?data:null;
   }
   /** Shows a collection. Collection settings follow it, drawn again for it when they are open. */
   private use(id:string){
@@ -140,14 +156,14 @@ export class GlossaryPane {
   }
   /** The collections read again (a revision saved in Collection settings, a change of use); the same collection stays. */
   private async reread(){
-    this.data=await api<Overview>(`${this.endpoint}?edition_id=${this.edition.translation_edition_id}`);
-    if(this.root.isConnected){this.ticket++;this.render();}
+    const data=await this.overview();if(!data)return;
+    this.data=data;this.ticket++;this.render();
   }
   /** Shows another collection without choosing it for the project: where a draft recovered into Collection settings, or
    * undo from Guidelines, belongs. False when the Glossary cannot show it. */
   private async show(id:string){
     if(id===this.collection)return true;
-    if(!this.data.collections.some(c=>c.id===id))this.data=await api<Overview>(`${this.endpoint}?edition_id=${this.edition.translation_edition_id}`);
+    if(!this.data.collections.some(c=>c.id===id))this.data=await this.overview()??this.data;
     const target=this.data.collections.find(c=>c.id===id);
     if(!this.root.isConnected||target?.kind!=='glossary'||!target.editable)return false;
     await flushPolicies();await this.openSettings();this.use(id);return true;
@@ -155,8 +171,19 @@ export class GlossaryPane {
   /** Edit collection, and a word's row. The table edits the saved collection, so it waits for a draft of that collection in
    * Collection settings to be applied or discarded there: opening a table never applies one. */
   private async openTable(id:string,entry?:string){
-    if(this.settingsPane?.pendingFor(id)){await this.openSettings();throw new Error('Apply or discard the draft in Collection settings before editing the collection table.');}
+    if(await this.pendingDraft(id)){
+      if(id===this.collection||!await this.show(id))await this.openSettings();
+      throw new Error('Apply or discard the draft in Collection settings before editing the collection table.');
+    }
     await this.actions.table(id,entry);
+  }
+  /** Whether a draft of the collection waits in Collection settings: the one they hold, or, before they are drawn for
+   * it, this window's draft, which they continue when they open (after a reload, say). */
+  private async pendingDraft(id:string){
+    if(this.settingsPane&&id===this.collection)return this.settingsPane.pendingFor(id);
+    const key=policyChoiceKey(this.library,this.projectId,this.edition.translation_edition_id);
+    let paired=false;try{paired=recoveryStorage.getItem(key)===id;}catch{/* Unpaired: this window's latest draft of it. */}
+    return !!await windowPolicyDraft(this.library,key,id,paired);
   }
   private quickEntry(){
     let quick:Quick={cells:Array(8).fill('')};try{quick=JSON.parse(recoveryStorage.getItem(this.quickKey)??'null')??quick;}catch{/* Preserve unreadable recovery outside this form. */}
@@ -302,8 +329,8 @@ export class GlossaryPane {
   private async history(){const id=this.collection,pane=await this.ensureSettings();await pane.openHistory(id);}
   private async recover(){await this.openSettings();const pane=await this.ensureSettings();await pane.openRecovery();}
   private async refresh(id?:string){
-    this.ticket++;this.data=await api<Overview>(`${this.endpoint}?edition_id=${this.edition.translation_edition_id}`);
-    if(this.root.isConnected)this.use(id??(this.data.collections.some(c=>c.id===this.collection)?this.collection:this.data.selected_id??''));
+    this.ticket++;const data=await this.overview();if(!data)return;this.data=data;
+    this.use(id??(this.data.collections.some(c=>c.id===this.collection)?this.collection:this.data.selected_id??''));
   }
   private async import(){
     await flushPolicies();
@@ -312,7 +339,7 @@ export class GlossaryPane {
   }
   /** An import shows the collection it made or added to, without choosing it for the project; Collection settings read it again. */
   private async imported(policy:Policy){
-    this.data=await api<Overview>(`${this.endpoint}?edition_id=${this.edition.translation_edition_id}`);if(!this.root.isConnected)return;
+    const data=await this.overview();if(!data)return;this.data=data;
     this.dropSettings();this.use(this.data.collections.some(c=>c.id===policy.policy_id)?policy.policy_id:this.collection);
   }
   /** Export collection: the table as CSV, unfinished rows included, or the saved collection, complete, as JSON. */
@@ -332,7 +359,7 @@ export class GlossaryPane {
       submitted??={name:name.value,source_id:source,expected_selection_version:this.data.selection_version};
       try{
         const result=await api<{selected_id:string;selection_version:number}>(this.endpoint+'/collections','POST',submitted,operationId);
-        Object.assign(this.data,result);await this.refresh(result.selected_id);modal.close();
+        this.selected(result);await this.refresh(result.selected_id);modal.close();
       }catch(error){
         if(error instanceof ApiError&&error.status>=400&&error.status<500&&![408,429].includes(error.status)){submitted=null;name.disabled=false;}
         throw error;
