@@ -10,8 +10,9 @@ added since are copied, and mutable tables are copied whole.
 
 --swap needs Kanava stopped. It takes the database exclusively, catches up, runs the full
 native audit, checks that every table equals the source, and moves the rebuilt database into
-place. The previous database stays next to it as kanava.sqlite3.schema<N>-<time>, and a
-rebuild back to schema 1 restores the original layout.
+place with one atomic rename, so the library path always names a whole database. The
+previous database stays next to it as kanava.sqlite3.schema<N>-<time>, and a rebuild back to
+schema 1 restores the original layout. An interrupted run can simply be run again.
 """
 
 from __future__ import annotations
@@ -159,6 +160,11 @@ def _finish(db, schema: int, start: int) -> dict:
     db.execute("PRAGMA defer_foreign_keys=ON")
     classification = _classify(db)
     _, stats = _copy_artifacts(db, schema, start, classification, commit=False)
+    if schema >= 2 and db.execute(
+            "SELECT 1 FROM dst.artifacts a WHERE length(a.content)=0 AND a.hash IN (SELECT hash FROM dst.artifact_nodes) "
+            "AND a.hash IN (SELECT artifact_ref FROM main.records UNION SELECT artifact_ref FROM main.events) LIMIT 1").fetchone():
+        fail("REBUILD_STALE", f"An earlier pass shared content that is now a record or event. Remove {STAGE}/ and "
+             "run the rebuild again.", 409)
     appended, mutable = _tables(schema)
     for table in appended:
         columns = _columns(db, "dst", table)
@@ -202,24 +208,48 @@ def _compare(db, schema: int):
         fail("REBUILD_MISMATCH", "The rebuilt library metadata differs from the source.")
 
 
+def _marker(stage: Path) -> dict | None:
+    try:
+        marker = json.loads((stage / "source.json").read_text())
+    except (OSError, ValueError):
+        return None
+    return marker if isinstance(marker, dict) else None
+
+
 def _stage(library: Path, source_schema: int, schema: int, library_id: str) -> Path:
+    """This rebuild's staging database: created whole, or resumed once it is known to be ours."""
     stage = library / STAGE
-    marker = stage / "source.json"
     expected = {"library_id": library_id, "source_schema": source_schema, "schema": schema}
-    if stage.exists():
-        if not marker.is_file() or json.loads(marker.read_text()) != expected:
-            fail("REBUILD_CONFLICT", f"{stage} belongs to another rebuild. Remove it to start over.", 409)
-        return stage / "kanava.sqlite3"
-    stage.mkdir()
-    marker.write_text(json.dumps(expected))
-    Repository(stage, schema=schema)
+    if not stage.exists():
+        partial = library / f"{STAGE}.partial"
+        shutil.rmtree(partial, ignore_errors=True)  # left by a run stopped while preparing
+        partial.mkdir()
+        (partial / "source.json").write_text(json.dumps(expected))
+        Repository(partial, schema=schema)
+        os.rename(partial, stage)  # a later run only ever finds a complete stage
+        fsync_directory(library)
+    elif _marker(stage) != expected:
+        fail("REBUILD_CONFLICT", f"{stage} belongs to another rebuild. Remove it to start over.", 409)
+    else:
+        Repository(stage, schema=schema)  # anything the schema gained since the stage was made
     return stage / "kanava.sqlite3"
+
+
+def _clear_finished(library: Path, library_id: str, schema: int):
+    """Remove the stage of a swap interrupted after its database had moved into place."""
+    stage = library / STAGE
+    marker = _marker(stage)
+    if (stage.is_dir() and not (stage / "kanava.sqlite3").exists() and marker is not None
+            and marker.get("library_id") == library_id and marker.get("schema") == schema):
+        shutil.rmtree(stage)
 
 
 def _library(db) -> tuple[int, str]:
     rows = dict(db.execute("SELECT key,value FROM main.metadata WHERE key IN ('schema_version','library_id')").fetchall())
-    if rows.get("schema_version") not in {str(v) for v in SCHEMA_VERSIONS} or not rows.get("library_id"):
+    if rows.get("schema_version") not in {str(v) for v in SCHEMA_VERSIONS}:
         fail("SCHEMA_INVALID", "This library uses an unsupported database schema.", 409)
+    if not rows.get("library_id"):
+        fail("REBUILD_SOURCE", "This library has no library_id yet. Open it in Kanava once, then rebuild it.", 409)
     return int(rows["schema_version"]), rows["library_id"]
 
 
@@ -247,6 +277,10 @@ def rebuild(library: Path, schema: int = 2, swap: bool = False) -> dict:
         db = sqlite3.connect(f"{source.as_uri()}?mode=ro", uri=True, isolation_level=None)
     try:
         source_schema, library_id = _library(db)
+        if source_schema == schema:
+            _clear_finished(library, library_id, schema)
+            return {"library": str(library), "library_id": library_id, "source_schema": source_schema,
+                    "schema": schema, "unchanged": True}
         target = _stage(library, source_schema, schema, library_id)
         db.execute("ATTACH DATABASE ? AS dst", (f"{target.as_uri()}?mode=rw",))
         db.execute("PRAGMA foreign_keys=ON")
@@ -293,10 +327,15 @@ def _swap(db, library: Path, source: Path, target: Path, source_schema: int) -> 
             fail("REBUILD_SWAP", "The rebuilt database could not be closed cleanly; nothing was replaced.", 500)
     finally:
         stage.close()
+    if any(Path(f"{path}{suffix}").exists() for path in (source, target) for suffix in ("-wal", "-journal")):
+        fail("REBUILD_SWAP", "A database journal is still present; nothing was replaced.", 500)
+    for stale in library.glob("kanava.sqlite3.schema*-*"):
+        if os.path.samefile(stale, source):  # named by a swap interrupted before its replace
+            stale.unlink()
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     previous = library / f"kanava.sqlite3.schema{source_schema}-{stamp}"
-    os.rename(source, previous)
-    os.rename(target, source)
+    os.link(source, previous)  # the original keeps a name before the live name moves
+    os.replace(target, source)  # atomic: the library path always names a whole database
     fsync_directory(library)
     db.close()
     shutil.rmtree(target.parent)
