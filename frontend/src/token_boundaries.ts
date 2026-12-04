@@ -8,10 +8,11 @@ import type {SegmentState} from './types';
 // Backspace or Delete joins across a boundary or a selection, and ⌘Z undoes. Any input
 // that would change the source text is refused, so only boundaries can change.
 /** A passage's word-boundary recovery key in this window: each window keeps its own copy (#120). A copy kept before then is
- * taken up by one window only, under a lock (#221); one that cannot be copied is read and written where it is. */
-export async function boundaryRecovery(passage:string):Promise<string>{
+ * taken up by one window only, under a lock (#221), and only by an editor still `wanted` there. One that cannot be copied,
+ * for a full store, stays where it is for a later window: two windows never share it, where one could discard the other's. */
+export async function boundaryRecovery(passage:string,wanted:()=>boolean=()=>true):Promise<string>{
   const own=`${passage}:${clientId}`;
-  const adopt=()=>{const legacy=recoveryStorage.getItem(passage);if(legacy===null||recoveryStorage.getItem(own)!==null)return own;try{recoveryStorage.setItem(own,legacy);}catch{return passage;}recoveryStorage.removeItem(passage);return own;};
+  const adopt=()=>{if(!wanted())return own;const legacy=recoveryStorage.getItem(passage);if(legacy===null||recoveryStorage.getItem(own)!==null)return own;try{recoveryStorage.setItem(own,legacy);}catch{return own;}recoveryStorage.removeItem(passage);return own;};
   try{return typeof navigator.locks?.request==='function'?await navigator.locks.request('kanava-legacy-recovery',adopt):adopt();}catch{return own;}
 }
 export function wordBoundaries(source:HTMLElement,state:SegmentState,key:string,save:(boundaries:number[],reason:string)=>Promise<void>,closed:()=>void){

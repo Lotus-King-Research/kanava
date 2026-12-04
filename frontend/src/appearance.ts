@@ -20,6 +20,8 @@ export class Appearance {
   private bookmark: Range | null = null; private backward = false; private scrollRevision = 0; private sampleText: Sample | undefined;
   /** Inherited layers with a change waiting to save, each with its timer (0 once a save failed). */
   private layerWrites = new Map<Layer, number>(); private layerFlight: Promise<void> | null = null;
+  /** Each inherited layer's count of changes made here, so a save knows whether one came while it was under way. */
+  private layerEdits = new Map<Layer, number>();
   /** Settings › Appearance offers Publish's typography from here; Publish itself edits it. */
   private publishLink: (() => unknown) | undefined;
   get libraryId() { return this.context.library_id; }
@@ -60,14 +62,14 @@ export class Appearance {
   async publicationPanel(container: HTMLElement) {
     await this.save(); if (this.editing !== 'publication') recoveryStorage.setItem(this.viewScopeKey(), this.editing);
     this.editing = 'publication'; recoveryStorage.setItem(this.scopeKey(), this.editing);
-    this.install(this.context); this.apply(); this.panel(container);
+    this.install(this.context); this.recoverInherited(false); this.apply(); this.panel(container);
   }
   /** Settings › Appearance: Global, the project and each view. Publication typography is in Publish, which this links to. */
   async viewPanel(container: HTMLElement, sample?: Sample, publish?: () => unknown) {
     if (this.editing === 'publication') {
       await this.save(); const previous = recoveryStorage.getItem(this.viewScopeKey()) as Layer | null, view = this.context.view as Layer;
       this.editing = previous && previous !== 'publication' && this.context.layers[previous] ? previous : this.context.layers[view] && view !== 'publication' ? view : 'global';
-      recoveryStorage.setItem(this.scopeKey(), this.editing); this.install(this.context); this.apply();
+      recoveryStorage.setItem(this.scopeKey(), this.editing); this.install(this.context); this.recoverInherited(false); this.apply();
     }
     this.publishLink = publish; this.panel(container, sample);
   }
@@ -87,24 +89,41 @@ export class Appearance {
     try { if (Object.keys(changes).length) recoveryStorage.setItem(this.inheritedKey(layer), JSON.stringify(changes)); else recoveryStorage.removeItem(this.inheritedKey(layer)); }
     catch { this.message = 'Browser recovery storage is unavailable. Keep this window open until settings are saved.'; }
   }
-  /** After a load, this window's unsaved changes to the layers this view inherits are applied again where the library still
-   * holds the value each replaced, and saved; one changed elsewhere since is named instead. A layer edited directly keeps
-   * them until it is inherited again. */
-  private recoverInherited() {
+  /** After a load, or when another layer is edited, this window's unsaved changes to the layers this view now inherits are
+   * applied again where the library still holds the value each replaced, and saved; one changed elsewhere since is named
+   * instead. A layer edited directly keeps them until it is inherited again. `fresh` is a load: a change the library already
+   * holds is done. Otherwise the layers may hold this window's changes still saving, which keep their copy until saved. */
+  private recoverInherited(fresh = true) {
     const elsewhere: string[] = [];
     for (const layer of Object.keys(this.context.layers) as Layer[]) {
       if (layer === this.editing) continue;
       const target = this.context.layers[layer]!, changes = this.inherited(layer); let queued = false;
+      this.adoptInherited(layer, changes);
       for (const [key, [before, after]] of Object.entries(changes)) {
         const now = target.data.values[key] ?? null;
-        if (now === after || !this.valid(key, after)) delete changes[key];
+        if (!this.valid(key, after)) delete changes[key];
+        else if (now === after) { if (fresh) delete changes[key]; }
         else if (now !== before) {delete changes[key]; elsewhere.push(this.parameters.find(p => p.key === key)?.label ?? key);}
         else {target.data = {...target.data, values: {...target.data.values, [key]: after}}; queued = true;}
       }
-      this.keepInherited(layer, changes); if (queued) this.queueLayer(layer);
+      this.keepInherited(layer, changes); if (queued) {this.edited(layer); this.queueLayer(layer);}
     }
     if (elsewhere.length) notify(`Changed in another window, so unsaved changes here were not recovered: ${elsewhere.join(', ')}.`, true);
   }
+  /** Unsaved changes to an inherited layer that the version before #221 kept in that layer's own copy: taken up into this
+   * window's changes while the library still holds the version they were made on. Otherwise, or when this window's copy
+   * cannot be written, they stay there for the layer's own comparison when it is edited. */
+  private adoptInherited(layer: Layer, changes: Record<string, [Values[string] | null, Values[string]]>) {
+    const target = this.context.layers[layer]!, shared = `kanava-appearance:${this.context.library_id}:${target.scope}`;
+    try {
+      const kept = JSON.parse(recoveryStorage.getItem(shared) ?? 'null') as {version?: number; data?: Preferences; touched?: string[]} | null;
+      if (!kept?.data?.values || kept.version !== target.version || !Array.isArray(kept.touched)) return;
+      const taken = {...changes};
+      for (const key of kept.touched) if (!(key in taken) && kept.data.values[key] !== undefined) taken[key] = [target.data.values[key] ?? null, kept.data.values[key]];
+      recoveryStorage.setItem(this.inheritedKey(layer), JSON.stringify(taken)); recoveryStorage.removeItem(shared); Object.assign(changes, taken);
+    } catch { /* The copy stays where it is. */ }
+  }
+  private edited(layer: Layer) { this.layerEdits.set(layer, (this.layerEdits.get(layer) ?? 0) + 1); }
   private cache() { try { if (this.dirty) recoveryStorage.setItem(this.cacheKey(), JSON.stringify({version: this.version, data: {...this.saved, values: this.values}, touched: [...this.touched]})); else recoveryStorage.removeItem(this.cacheKey()); } catch { this.message = 'Browser recovery storage is unavailable. Keep this window open until settings are saved.'; } }
   private order(layer: Layer): Layer[] { return layer === 'global' ? ['global'] : layer === 'project' ? ['global', 'project'] : ['global', 'project', layer]; }
   resolved(layer: Layer = this.context.project_id ? this.context.view : 'global') {
@@ -163,7 +182,7 @@ export class Appearance {
     if (layer === this.editing) { this.change(key, value); return; }
     const target = this.context.layers[layer]; if (!target) return;
     const changes = this.inherited(layer); changes[key] = [key in changes ? changes[key][0] : target.data.values[key] ?? null, value]; this.keepInherited(layer, changes);
-    target.data = {...target.data, values: {...target.data.values, [key]: value}}; this.apply(); this.queueLayer(layer);
+    target.data = {...target.data, values: {...target.data.values, [key]: value}}; this.edited(layer); this.apply(); this.queueLayer(layer);
   }
   private queueLayer(layer: Layer) {
     clearTimeout(this.layerWrites.get(layer)); this.layerWrites.set(layer, window.setTimeout(() => void this.writeLayer().catch(report), 350));
@@ -178,12 +197,18 @@ export class Appearance {
       let failure: unknown;
       for (const layer of layers) {
         const current = this.context.layers[layer]; if (!current) continue;
+        const edits = this.layerEdits.get(layer) ?? 0;
         try {
           const result = await api<Settings<Preferences>>('/appearance/preferences', 'PUT', {project_id: this.context.project_id, layer, expected_version: current.version, data: current.data});
-          // A change made while this one was saving is kept, to go with the new version (#221).
-          const shown = this.context.layers[layer]!, later = this.layerWrites.has(layer);
+          // A change made while this one was saving is kept, to go with the new version (#221), even when its own save
+          // has already taken it from the queue.
+          const shown = this.context.layers[layer]!, later = (this.layerEdits.get(layer) ?? 0) !== edits;
           this.context.layers[layer] = {...shown, ...result, ...later ? {data: shown.data} : {}};
-          const changes = this.inherited(layer); for (const [key, [, after]] of Object.entries(changes)) if ((result.data.values[key] ?? null) === after) delete changes[key]; this.keepInherited(layer, changes);
+          // What the library now holds is each change's baseline: a saved change is done, and one made since replaces the
+          // value saved, not the one this window first replaced.
+          const changes = this.inherited(layer);
+          for (const [key, [, after]] of Object.entries(changes)) {const saved = result.data.values[key] ?? null; if (saved === after) delete changes[key]; else changes[key] = [saved, after];}
+          this.keepInherited(layer, changes);
         } catch (error) {
           // Unsaved, the change waits for the next save; one in conflict waits in recovery for the next load (#120, #221).
           if (!(error instanceof ApiError && error.code === 'REVISION_CONFLICT') && !this.layerWrites.has(layer)) this.layerWrites.set(layer, 0);
@@ -263,7 +288,7 @@ export class Appearance {
     // The publication layer is edited in Publish, beside the publication's own preview; everything else is edited here.
     const publication = this.editing === 'publication', scopes = (Object.keys(this.context.layers) as Layer[]).filter(value => value !== 'publication');
     if (!publication) {
-      const layer = select(scopes.map(value => ({value, label: names[value]})), this.editing); layer.onchange = () => void (async () => { const target = layer.value as Layer; await this.save(); this.editing = target; recoveryStorage.setItem(this.scopeKey(), target); recoveryStorage.setItem(this.viewScopeKey(), target); this.install(this.context); this.apply(); this.panel(container); })().catch(error => { layer.value = this.editing; report(error); });
+      const layer = select(scopes.map(value => ({value, label: names[value]})), this.editing); layer.onchange = () => void (async () => { const target = layer.value as Layer; await this.save(); this.editing = target; recoveryStorage.setItem(this.scopeKey(), target); recoveryStorage.setItem(this.viewScopeKey(), target); this.install(this.context); this.recoverInherited(false); this.apply(); this.panel(container); })().catch(error => { layer.value = this.editing; report(error); });
       container.append(field('Edit appearance for', layer), el('p', 'muted', 'Global → project → view. Each control shows its inherited value or override.'));
       if (this.context.layers.publication) {
         const pointer = el('div', 'appearance-publication'); pointer.append(el('p', 'muted', 'Publication typography is set in Publish, beside the publication’s preview.'));

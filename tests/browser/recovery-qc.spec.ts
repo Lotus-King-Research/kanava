@@ -235,10 +235,12 @@ test('QC #221 another window saving the same settings keeps this window\'s unsav
 
 test('QC #221 an edit reverted after a lost answer is what reopening saves', async ({page, context}) => {
   const p = await project(page), pid = p.project.project_id, settings = await openProjectSettings(page), title = settings.getByLabel('Title', {exact: true});
-  let calls = 0;
+  let calls = 0, applied = 0;
   // The first answer is lost; after that the library cannot be reached.
-  await page.route(`**/api/projects/${pid}/management`, async route => {if (++calls === 1) await route.fetch(); await route.abort();});
+  await page.route(`**/api/projects/${pid}/management`, async route => {if (++calls === 1) applied = (await route.fetch()).status(); await route.abort();});
   await title.fill('Renamed with a lost answer'); await title.blur(); await expect(save(page)).toHaveText('Not saved');
+  // The library applied the rename whose answer was lost.
+  expect(applied).toBe(200); expect((await (await page.request.get(`/api/projects/${pid}`)).json()).project.title).toBe('Renamed with a lost answer');
   await title.fill(p.project.title); await title.blur(); await expect.poll(() => calls).toBe(2);
   const fresh = await restart(context); await openText(fresh, p); const reopened = await openProjectSettings(fresh);
   await expect.poll(async () => (await (await fresh.request.get(`/api/projects/${pid}`)).json()).project.title).toBe(p.project.title);
@@ -247,25 +249,30 @@ test('QC #221 an edit reverted after a lost answer is what reopening saves', asy
 
 test('QC #221 a required field cleared while a save is retried is not sent', async ({page}) => {
   const p = await project(page), pid = p.project.project_id, settings = await openProjectSettings(page), title = settings.getByLabel('Title', {exact: true});
-  const titles: string[] = []; let release!: () => void; const held = new Promise<void>(resolve => {release = resolve;});
+  const titles: string[] = [], operations: string[] = [], statuses: number[] = []; let release!: () => void; const held = new Promise<void>(resolve => {release = resolve;});
   await page.route(`**/api/projects/${pid}/management`, async route => {
-    titles.push(route.request().postDataJSON().title);
-    if (titles.length === 1) {await route.fetch(); await route.abort(); return;}
+    const body = route.request().postDataJSON(); titles.push(body.title); operations.push(body.operation_id);
+    if (titles.length === 1) {statuses.push((await route.fetch()).status()); await route.abort(); return;}
     if (titles.length === 2) await held;
-    await route.continue();
+    const response = await route.fetch(); statuses.push(response.status()); await route.fulfill({response});
   });
   await title.fill('Renamed with a lost answer'); await title.blur(); await expect(save(page)).toHaveText('Not saved');
   const author = settings.getByLabel('Author', {exact: true}); await author.fill('Sent again'); await author.blur();
   await expect.poll(() => titles.length).toBe(2);
+  // The save is the lost request sent again, not a new one: the retry's check of the form comes after its answer.
+  expect(operations[1]).toBe(operations[0]); expect(titles[1]).toBe('Renamed with a lost answer');
   await title.fill(''); release();
+  await expect.poll(() => statuses.length).toBe(2); expect(statuses).toEqual([200, 200]);
   await expect(save(page)).toHaveText('Not saved'); await page.waitForTimeout(500);
-  expect(titles).not.toContain('');
+  expect(titles).not.toContain(''); expect(titles).toHaveLength(2);
 });
 
 test('QC #221 a name the library trimmed does not hide a newer unsaved name', async ({page, context}) => {
   const p = await project(page, 'source'), sid = p.source_edition.source_edition_id, settings = await openProjectSettings(page, 'Sources');
   const name = settings.getByLabel('Original source', {exact: true});
   await name.fill('  Spaced source name  '); await name.blur(); await expect(save(page)).toHaveText('Saved');
+  // The library keeps the name trimmed, so the saved name differs from the one this window sent.
+  expect((await (await page.request.get(`/api/projects/${p.project.project_id}`)).json()).source_editions[0].name).toBe('Spaced source name');
   await page.route(`**/api/source-editions/${sid}`, route => route.request().method() === 'PATCH' ? route.abort() : route.continue());
   await name.fill('Newer source name'); await name.blur(); await expect(save(page)).toHaveText('Not saved');
   const fresh = await restart(context); await openText(fresh, p); const reopened = await openProjectSettings(fresh, 'Sources');
@@ -304,5 +311,145 @@ test('QC #221 an inherited appearance change made while another saves is the one
     await page.getByRole('region', {name: 'Settings', exact: true}).getByLabel('Inspector width', {exact: true}).evaluate(node => {const range = node as HTMLInputElement; range.value = '450'; range.dispatchEvent(new Event('input', {bubbles: true}));});
     release();
     await expect.poll(async () => (await (await page.request.get('/api/appearance/context')).json()).layers.global.data.values['inspector-width'], {timeout: 8000}).toBe(450);
+  } finally {await page.unroute('**/api/appearance/preferences'); await restoreGlobal(page, original);}
+});
+
+// Review follow-up for #229 (#230).
+const projectTitle = async (page: Page, pid: string) => (await (await page.request.get(`/api/projects/${pid}`)).json()).project as {title: string; author: string; description: string; entity_version: number};
+const globalWidth = async (page: Page) => (await (await page.request.get('/api/appearance/context')).json()).layers.global.data.values['inspector-width'];
+
+test('QC #230 a rename the library never received, then reverted, is reverted again after reopening sends it', async ({page, context}) => {
+  const p = await project(page), pid = p.project.project_id, before = await projectTitle(page, pid), settings = await openProjectSettings(page), title = settings.getByLabel('Title', {exact: true});
+  // The library cannot be reached: the rename waits unanswered, and so does the edit back.
+  await page.route(`**/api/projects/${pid}/management`, route => route.abort());
+  await title.fill('Renamed while unreachable'); await title.blur(); await expect(save(page)).toHaveText('Not saved');
+  await title.fill(p.project.title); await title.blur(); await expect(save(page)).toHaveText('Not saved');
+  expect((await projectTitle(page, pid)).title).toBe(p.project.title);
+  const fresh = await restart(context); await openText(fresh, p); const reopened = await openProjectSettings(fresh);
+  // Reopening sends the rename again, which applies now, and then the title the window was left with.
+  await expect.poll(async () => (await projectTitle(fresh, pid)).entity_version).toBe(before.entity_version + 2);
+  expect((await projectTitle(fresh, pid)).title).toBe(p.project.title);
+  await expect(reopened.getByLabel('Title', {exact: true})).toHaveValue(p.project.title); await expect(save(fresh)).toHaveText('Saved');
+});
+
+test('QC #230 a request sent again on reopening without an answer, then refused, keeps what another window saved', async ({page, context}) => {
+  const p = await project(page), pid = p.project.project_id, other = await context.newPage(); await openText(other, p);
+  const second = await openProjectSettings(other), first = await openProjectSettings(page);
+  await page.route(`**/api/projects/${pid}/management`, route => route.abort());
+  const author = first.getByLabel('Author', {exact: true}); await author.fill('Unsaved in the first window'); await author.blur(); await expect(save(page)).toHaveText('Not saved');
+  const description = second.getByLabel('Description', {exact: true}); await description.fill('Saved in the second window'); await description.blur(); await expect(save(other)).toHaveText('Saved');
+  // Reopened, the first window's request goes unanswered once; sent again, the library refuses it for the newer version.
+  await other.close(); const fresh = await restart(context); let calls = 0;
+  await fresh.route(`**/api/projects/${pid}/management`, route => ++calls === 1 ? route.abort() : route.continue());
+  await openText(fresh, p); const reopened = await openProjectSettings(fresh);
+  await expect(reopened.getByLabel('Author', {exact: true})).toHaveValue('Unsaved in the first window');
+  await expect(reopened.getByLabel('Description', {exact: true})).toHaveValue('Saved in the second window');
+  await expect.poll(async () => {const saved = await projectTitle(fresh, pid); return [saved.author, saved.description];}).toEqual(['Unsaved in the first window', 'Saved in the second window']);
+  await expect(save(fresh)).toHaveText('Saved'); expect(calls).toBeGreaterThanOrEqual(3);
+});
+
+test('QC #230 after an older answer comes again, editing back to its values is saved', async ({page, context}) => {
+  const p = await project(page), pid = p.project.project_id, first = await openProjectSettings(page), title = first.getByLabel('Title', {exact: true});
+  const lost = await loseAnswer(page, `**/api/projects/${pid}/management`, 'PATCH');
+  await title.fill('First window title'); await title.blur(); await expect(save(page)).toHaveText('Not saved'); expect(lost()).toBe(200);
+  // Another window, opened after that rename applied, renames the project again.
+  const other = await context.newPage(); await openText(other, p); const second = await openProjectSettings(other);
+  await second.getByLabel('Title', {exact: true}).fill('Second window title'); await second.getByLabel('Title', {exact: true}).blur(); await expect(save(other)).toHaveText('Saved');
+  await other.close(); const fresh = await restart(context); await openText(fresh, p); const reopened = await openProjectSettings(fresh);
+  const shown = reopened.getByLabel('Title', {exact: true}); await expect(shown).toHaveValue('Second window title'); await expect(save(fresh)).toHaveText('Saved');
+  // The lost answer, sent again, is older than what the form shows: editing back to its title is a change to save.
+  await shown.fill('First window title'); await shown.blur(); await expect(save(fresh)).toHaveText('Saved');
+  await expect.poll(async () => (await projectTitle(fresh, pid)).title).toBe('First window title');
+});
+
+test('QC #230 a copy kept before versions were recorded recovers a newer name over a trimmed one', async ({page}) => {
+  const p = await project(page, 'source'), sid = p.source_edition.source_edition_id;
+  const source = (await (await page.request.get(`/api/projects/${p.project.project_id}`)).json()).source_editions[0], operation = crypto.randomUUID();
+  // The version before #221 kept one copy for every window, without versions. Its request was applied, trimmed, and its
+  // answer lost; a newer name was typed after it.
+  const request = {expected_revision: source.entity_version, name: '  Spaced source name  '};
+  expect((await page.request.patch(`/api/source-editions/${sid}`, {headers, data: {operation_id: operation, ...request}})).ok()).toBeTruthy();
+  await page.evaluate(([key, value]) => localStorage.setItem(key, value), [`kanava-settings:source:${sid}`, JSON.stringify({base: {name: source.name}, values: {name: 'Newer source name'}, attempt: {values: {name: '  Spaced source name  '}, request, operation}})]);
+  const settings = await openProjectSettings(page, 'Sources');
+  await expect(settings.getByLabel('Original source', {exact: true})).toHaveValue('Newer source name'); await expect(save(page)).toHaveText('Saved');
+  await expect.poll(async () => (await (await page.request.get(`/api/projects/${p.project.project_id}`)).json()).source_editions[0].name).toBe('Newer source name');
+});
+
+test('QC #230 a stalled request sent again on reopening leaves the other backup controls usable', async ({page}) => {
+  await page.goto('/'); await chooseProject(page, /Typography and editing fixture/);
+  const status = await (await page.request.get('/api/backups')).json(), values = {...status.preferences, interval_minutes: status.preferences.interval_minutes === 120 ? 180 : 120};
+  // A window left a change to the backup preferences whose answer was lost; the library now does not answer at all.
+  await page.evaluate(([key, value]) => localStorage.setItem(key, value), [`kanava-settings:backups:${status.library}`, JSON.stringify({base: status.preferences, version: status.version, values,
+    attempt: {values, version: status.version, request: {data: {schema_version: 1, ...values}, expected_version: status.version}, operation: crypto.randomUUID()}})]);
+  await page.route('**/api/backups/preferences', () => {});
+  const settings = await openSettings(page, 'Backups');
+  await expect(settings.getByRole('button', {name: 'Back up now', exact: true})).toBeVisible({timeout: 3000});
+  await expect(settings.getByText('Restore a portable archive', {exact: true})).toBeVisible();
+  await expect(settings.getByLabel('Interval (minutes)', {exact: true})).toBeDisabled();
+  // Unanswered in time, the request stays unknown and the preferences show what this window left.
+  await expect(settings.getByLabel('Interval (minutes)', {exact: true})).toBeEnabled({timeout: 15000});
+  await expect(settings.getByLabel('Interval (minutes)', {exact: true})).toHaveValue(String(values.interval_minutes));
+});
+
+test('QC #230 an inherited change passed over while its layer was edited is recovered when Publish inherits it', async ({page}) => {
+  const p = await project(page), context = await (await page.request.get('/api/appearance/context')).json(), original = context.layers.global;
+  try {
+    await editLayer(page, 'editor');
+    // The inherited inspector width saves to Global, which cannot be reached: the change waits in this window's copy.
+    await page.route('**/api/appearance/preferences', route => route.request().method() === 'PUT' ? route.abort() : route.continue());
+    const failed = page.waitForEvent('requestfailed', request => request.url().endsWith('/api/appearance/preferences'));
+    await inspectorWidth(page, 470); await failed; await page.keyboard.press('Escape');
+    // Reopened editing Global itself, the change is passed over there.
+    await page.evaluate(key => localStorage.setItem(key, 'global'), `kanava-appearance-scope:${context.library_id}:${p.project.project_id}`);
+    await page.reload(); await expect(page.locator('.text-scroll[data-mounted="true"]')).toBeVisible(); await page.unroute('**/api/appearance/preferences');
+    expect(await globalWidth(page)).toBe(original.data.values['inspector-width']);
+    // Publish edits the publication layer, which inherits Global: the change applies there and saves.
+    const settings = await openSettings(page, 'Appearance'); await settings.getByRole('button', {name: 'Open publication typography', exact: true}).click();
+    await expect(page.getByRole('region', {name: 'Publish', exact: true})).toBeVisible();
+    await expect.poll(() => globalWidth(page), {timeout: 8000}).toBe(470);
+  } finally {await page.unroute('**/api/appearance/preferences'); await restoreGlobal(page, original);}
+});
+
+test('QC #230 an inherited change kept by the previous version is recovered when its view reopens', async ({page}) => {
+  const p = await project(page), pid = p.project.project_id, layers = async () => (await (await page.request.get(`/api/appearance/context?project_id=${pid}&view=editor`)).json());
+  const parameter = (await (await page.request.get('/api/appearance/registry')).json()).parameters.find((item: {type: string; group: string}) => item.type === 'number' && item.group === 'Translation');
+  const value = parameter.minimum === Number(parameter.default) ? parameter.maximum : parameter.minimum;
+  await editLayer(page, 'editor'); const context = await layers(), layer = context.layers.project;
+  // The version before #221 kept an unsaved change to the inherited project layer in that layer's own copy, which only
+  // editing that layer itself would read.
+  await page.evaluate(([key, kept]) => localStorage.setItem(key, kept), [`kanava-appearance:${context.library_id}:${layer.scope}`,
+    JSON.stringify({version: layer.version, data: {...layer.data, values: {...layer.data.values, [parameter.key]: value}}, touched: [parameter.key]})]);
+  await page.reload(); await expect.poll(async () => (await layers()).layers.project.data.values[parameter.key], {timeout: 8000}).toBe(value);
+});
+
+test('QC #230 an inherited change whose save starts while another is answered late is the one kept', async ({page}) => {
+  await project(page); const original = (await (await page.request.get('/api/appearance/context')).json()).layers.global;
+  try {
+    await editLayer(page, 'editor');
+    let release!: () => void; const held = new Promise<void>(resolve => {release = resolve;}); let first = true;
+    const sent = page.waitForRequest(request => request.url().endsWith('/api/appearance/preferences') && request.method() === 'PUT');
+    await page.route('**/api/appearance/preferences', async route => {if (route.request().method() === 'PUT' && first) {first = false; await held;} await route.continue();});
+    await inspectorWidth(page, 400); await sent;
+    await page.getByRole('region', {name: 'Settings', exact: true}).getByLabel('Inspector width', {exact: true}).evaluate(node => {const range = node as HTMLInputElement; range.value = '450'; range.dispatchEvent(new Event('input', {bubbles: true}));});
+    // The second change's own save starts, and waits, before the first is answered.
+    await page.waitForTimeout(900); release();
+    await expect.poll(() => globalWidth(page), {timeout: 8000}).toBe(450);
+  } finally {await page.unroute('**/api/appearance/preferences'); await restoreGlobal(page, original);}
+});
+
+test('QC #230 a newer inherited change outlives a failed save after an earlier one saved', async ({page}) => {
+  await project(page); const original = (await (await page.request.get('/api/appearance/context')).json()).layers.global;
+  try {
+    await editLayer(page, 'editor');
+    let release!: () => void; const held = new Promise<void>(resolve => {release = resolve;}); let calls = 0;
+    const sent = page.waitForRequest(request => request.url().endsWith('/api/appearance/preferences') && request.method() === 'PUT');
+    // The first save waits, then goes through; the next cannot reach the library.
+    await page.route('**/api/appearance/preferences', async route => {if (route.request().method() !== 'PUT') return route.continue(); if (++calls === 1) {await held; return route.continue();} return route.abort();});
+    await inspectorWidth(page, 400); await sent;
+    await page.getByRole('region', {name: 'Settings', exact: true}).getByLabel('Inspector width', {exact: true}).evaluate(node => {const range = node as HTMLInputElement; range.value = '450'; range.dispatchEvent(new Event('input', {bubbles: true}));});
+    const failed = page.waitForEvent('requestfailed', request => request.url().endsWith('/api/appearance/preferences'));
+    release(); await failed; expect(await globalWidth(page)).toBe(400);
+    await page.unroute('**/api/appearance/preferences'); await page.reload();
+    await expect.poll(() => globalWidth(page), {timeout: 8000}).toBe(450);
   } finally {await page.unroute('**/api/appearance/preferences'); await restoreGlobal(page, original);}
 });
