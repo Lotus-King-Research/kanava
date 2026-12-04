@@ -1,12 +1,12 @@
-import {legacyGlossary, menuCommand} from './navigation_helpers';
+import {collectionSettings, glossaryAdvanced, glossaryTerms, menuCommand} from './navigation_helpers';
 import {chooseProject} from './navigation_helpers';
 import {test, expect, type Page} from '@playwright/test';
 const headers = {'X-Kanava-Client': 'policy-import-fixture'};
 async function open(page: Page) {
   const p = await (await page.request.post('/__test/alignment/project', {headers})).json();await page.goto('/');
-  await chooseProject(page, new RegExp(p.project.title));await menuCommand(page, 'Glossary');await legacyGlossary(page);
-  // The collection's own Import collection, in its settings; Collection management's opens the same import.
-  await page.locator('.glossary-compatibility').getByRole('button', {name: 'Import collection', exact: true}).click();return {p, modal: page.getByRole('dialog', {name: 'Import glossary or guidelines', exact: true})};
+  await chooseProject(page, new RegExp(p.project.title));await menuCommand(page, 'Glossary');await glossaryAdvanced(page);
+  // The Glossary's one Import collection, in Advanced › Collection management.
+  await page.locator('.glossary-pane').getByRole('button', {name: 'Import collection', exact: true}).click();return {p, modal: page.getByRole('dialog', {name: 'Import glossary or guidelines', exact: true})};
 }
 async function map(page: Page, raw: string) {
   await page.getByLabel('Paste glossary data', {exact: true}).fill(raw);await page.getByRole('button', {name: 'Inspect input', exact: true}).click();
@@ -34,7 +34,8 @@ test('duplicates and contradictions require an acknowledged preview and do not s
   await expect(modal).toContainText('1 duplicate terms');await expect(page.getByRole('button', {name: 'Accept import', exact: true})).toBeDisabled();
   await page.getByLabel('I reviewed the duplicate and conflict report', {exact: true}).check();await page.getByRole('button', {name: 'Accept import', exact: true}).click();
   await expect(modal).toHaveCount(0);const collections = await (await page.request.get('/api/policies')).json();const collection = collections.find((c: any) => c.scope_id === p.project.project_id);
-  expect(collection.entries.map((e: any) => e.preferred)).toEqual(['Tibetan', 'Tibet']);await expect(page.locator('.policy-conflicts')).toContainText('mandatory renderings disagree');
+  // The Glossary shows the imported collection; its settings list the conflicts.
+  expect(collection.entries.map((e: any) => e.preferred)).toEqual(['Tibetan', 'Tibet']);await collectionSettings(page);await expect(page.locator('.policy-conflicts')).toContainText('mandatory renderings disagree');
 });
 
 test('changed mapping invalidates its preview and a changed library rejects stale acceptance', async ({page}) => {
@@ -64,10 +65,10 @@ test('large imported collections page every term and retain edits beyond the fir
   const {p, modal} = await open(page);const raw = 'headword,preferred\n' + Array.from({length: 126}, (_, i) => `བོད་ ${i},Tibetan ${i}`).join('\n');
   await page.getByLabel('Paste glossary data', {exact: true}).fill(raw);await page.getByRole('button', {name: 'Inspect input', exact: true}).click();await page.getByRole('button', {name: 'Preview import', exact: true}).click();
   await expect(modal).toContainText('126 entries to import');await page.getByRole('button', {name: 'Accept import', exact: true}).click();await expect(modal).toHaveCount(0);
-  await expect(page.locator('.glossary-entries .glossary-entry')).toHaveCount(50);await page.getByRole('button', {name: 'Next terms', exact: true}).click();await page.getByRole('button', {name: 'Next terms', exact: true}).click();
+  await glossaryTerms(page);await expect(page.locator('.glossary-entries .glossary-entry')).toHaveCount(50);await page.getByRole('button', {name: 'Next terms', exact: true}).click();await page.getByRole('button', {name: 'Next terms', exact: true}).click();
   await expect(page.locator('.glossary-entries .glossary-entry')).toHaveCount(26);await page.locator('.glossary-entry').last().locator('summary').click();await page.locator('.glossary-entry').last().getByLabel('Preferred translation', {exact: true}).fill('Final retained term');
   await page.getByRole('button', {name: 'Apply changes', exact: true}).click();await expect(page.locator('.policy-save-status')).toHaveText('Saved revision 2');
-  await page.getByLabel('Search glossary', {exact: true}).fill('Final retained term');await expect(page.locator('.glossary-entries .glossary-entry')).toHaveCount(1);
+  await page.getByLabel('Filter terms', {exact: true}).fill('Final retained term');await expect(page.locator('.glossary-entries .glossary-entry')).toHaveCount(1);
   const policy = (await (await page.request.get('/api/policies')).json()).find((c: any) => c.scope_id === p.project.project_id);
   expect(policy.entries).toHaveLength(126);expect(policy.entries[0].preferred).toBe('Tibetan 0');expect(policy.entries[125].preferred).toBe('Final retained term');
 });

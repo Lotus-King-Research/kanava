@@ -1,4 +1,4 @@
-import {legacyGlossary, menuCommand} from './navigation_helpers';
+import {glossaryTerms, menuCommand} from './navigation_helpers';
 import {chooseProject} from './navigation_helpers';
 import {test, expect, type Page} from '@playwright/test';
 const headers = {'X-Kanava-Client': 'policy-draft-fixture', 'X-Operation-Id': 'unused'};
@@ -11,19 +11,20 @@ async function draftSaved(page: Page) {await expect(page.locator('.policy-save-s
 async function apply(page: Page, revision: number) {await page.getByRole('button', {name: 'Apply changes', exact: true}).click();await expect(page.locator('.policy-save-status')).toHaveText(`Saved revision ${revision}`);}
 
 test('unfinished glossary and guidelines recover in a fresh browser with no local storage and no implicit policy application', async ({page, browser}) => {
-  const p = await open(page);await page.getByLabel('Collection name', {exact: true}).fill('Portable unfinished policy');
-  await page.getByRole('textbox', {name: 'Style and voice', exact: true}).fill('Exact unpublished style.');await menuCommand(page, 'Glossary');await legacyGlossary(page);
+  // The Glossary edits a collection once it exists: Guidelines creates it, empty, and the rest stays a draft.
+  const p = await open(page);await apply(page, 1);await page.getByLabel('Collection name', {exact: true}).fill('Portable unfinished policy');
+  await page.getByRole('textbox', {name: 'Style and voice', exact: true}).fill('Exact unpublished style.');await menuCommand(page, 'Glossary');await glossaryTerms(page);
   await page.getByRole('button', {name: '+ Add term', exact: true}).click();await page.getByLabel('Tibetan term', {exact: true}).fill('བོད་');await draftSaved(page);
   const eid = await page.getByLabel('Translation edition', {exact: true}).inputValue();const original = (await (await page.request.get(`/api/editions/${eid}/policy-drafts`)).json()).items[0];
-  expect((await (await page.request.get('/api/policies')).json()).filter((c: any) => c.scope_id === p.project.project_id)).toHaveLength(0);
+  expect((await (await page.request.get('/api/policies')).json()).filter((c: any) => c.scope_id === p.project.project_id).map((c: any) => [c.revision, c.name, c.entries.length, c.guidelines.style])).toEqual([[1, 'Glossary and guidelines', 0, '']]);
   await page.close();const context = await browser.newContext();const next = await context.newPage();
   try {
     await open(next, p);await next.getByRole('button', {name: 'Recover unsaved changes', exact: true}).click();const modal = next.getByRole('dialog', {name: 'Recover unsaved changes', exact: true});
     await modal.getByRole('button', {name: /^Portable unfinished policy · library draft/}).click();await expect(modal).toContainText('Exact unpublished style.');await expect(modal).toContainText('བོད་');
     await modal.getByRole('button', {name: 'Copy draft into this window', exact: true}).click();await expect(modal).toHaveCount(0);await draftSaved(next);
     await expect(next.getByRole('textbox', {name: 'Style and voice', exact: true})).toHaveText('Exact unpublished style.');
-    await menuCommand(next, 'Glossary');await legacyGlossary(next);await next.locator('.glossary-entry summary').click();await expect(next.getByLabel('Preferred translation', {exact: true})).toHaveValue('');
-    await next.getByLabel('Preferred translation', {exact: true}).fill('Tibetan');await apply(next, 1);
+    await menuCommand(next, 'Glossary');await glossaryTerms(next);await next.locator('.glossary-entry summary').click();await expect(next.getByLabel('Preferred translation', {exact: true})).toHaveValue('');
+    await next.getByLabel('Preferred translation', {exact: true}).fill('Tibetan');await apply(next, 2);
     const retained = await (await next.request.get(`/api/policy-drafts/${original.id}`)).json();expect(retained.state).toBe('active');expect(retained.policy.entries[0].preferred).toBe('');
   } finally {await context.close();}
 });
@@ -64,7 +65,7 @@ test('policy composition retains the final text before allowing a panel switch',
   await style.evaluate(node => {node.dispatchEvent(new CompositionEvent('compositionstart', {bubbles: true}));node.textContent = 'བོ';node.dispatchEvent(new InputEvent('input', {bubbles: true, isComposing: true}));});
   await menuCommand(page, 'Glossary');await expect(style).toBeVisible();expect(writes).toEqual([]);
   await style.evaluate(node => {node.textContent = 'བོད་';node.dispatchEvent(new CompositionEvent('compositionend', {bubbles: true}));});
-  await legacyGlossary(page);await expect(page.getByLabel('Search glossary', {exact: true})).toBeVisible();expect(writes).toEqual(['བོད་']);
+  await expect(page.locator('.fullscreen-view[data-view=glossary] .glossary-pane')).toBeVisible();expect(writes).toEqual(['བོད་']);
   expect((await (await page.request.get('/api/policies')).json()).filter((c: any) => c.scope_id === p.project.project_id)).toHaveLength(0);
 });
 

@@ -264,6 +264,9 @@
   .policy-prose { font-family: var(--font-prose); font-size: var(--note-size); line-height: var(--research-leading); white-space: pre-wrap; overflow-wrap: anywhere; }
   .policy-editor .guideline-editor { font-family: var(--font-prose); overflow-wrap: anywhere; }
   .policy-undo-status { flex-basis: 100%; }
+  .export-choice, .policy-recovery-history { padding: var(--space-3) 0; border-top: 1px solid var(--hairline); }
+  .export-choice h3 { margin: 0 0 var(--space-1); font-size: var(--text-md); }
+  .export-choice p, .policy-recovery-history p { margin: 0 0 var(--space-2); }
   .policy-conflict { padding: var(--space-4) 0; border-top: 1px solid var(--hairline); }
   .policy-conflict-values { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-6); margin: var(--space-4) 0; }
   .policy-conflict-values section { min-width: 0; }

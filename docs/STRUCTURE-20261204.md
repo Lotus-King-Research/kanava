@@ -44,6 +44,21 @@ One dialog with three ways in: **Tibetan text** (paste or a Lotsawa House link),
 
 **References** is a project place with the bibliography and the witnesses, formerly two dialogs inside a passage's "References & advanced". Notes of every kind live in one store and now in one list: the conversation in a passage's Review tab and the Notes place. A new note says what kind it is (Editorial comment, Research reference, Pedurma apparatus); the last two continue in the note's details, which hold citations and apparatus readings. Every note offers Edit note, Edit note details, Note history, Reattach to the selected text, and Apply … reading for each variant. Notes filters by kind (`GET /api/projects/{id}/threads?type=research`).
 
+## The Glossary, one editor
+
+The Glossary carried two editors. Under Advanced › "Collection settings & earlier drafts" sat the older collection editor, with a second collection menu and a toolbar that repeated Import collection, Revision history, Duplicate collection, Export collection (JSON) and Recover unsaved changes for whatever that menu chose, beside the Glossary's own (CSV export, the collection in use). Now the Glossary is one editor, for one collection: the one its menu shows. Every control appears once.
+
+- **Collection:** the menu, New collection, a line saying what the collection is to the project, and Edit collection (the eight-column table). The line reads In use for this project, Collection for this translation edition, From another project or Padma reference; a collection shown without being chosen, as an import leaves it, reads Not in use for this project and offers Use for this project.
+- **Add a word** and **Find a word**, as before.
+- **Advanced**, built once, so it stays open while the collection changes: Collection management (Duplicate collection, Import collection, Export collection, Used by), History and recovery (Revision history, Recover unsaved changes), **Collection settings** and **Shared collections for this project**.
+- **Collection settings** hold the collection's name, Applies to (fixed once it is saved), Collection active, Affected passages and the policy conflicts, with the draft's undo, Apply changes, Discard changes, Compare with saved version, Retry draft save and Keep as a separate draft. Inside, **All term fields** edits every field of each term: aliases, allowed and discouraged renderings, references, mandatory rendering, retiring. Its filter is Filter terms; Find a word is the Glossary's search.
+
+Export collection offers the table as CSV (unfinished rows included) or the whole saved collection as JSON (entries with every field, and the guidelines), which Import collection reads back. Recover unsaved changes lists unapplied drafts from other windows and sessions, and holds Recovery history, every saved state of earlier drafts, applied and discarded ones too. Edit collection applies the collection's draft in Collection settings first, since the table edits the saved collection. An import shows the collection it made or added to without choosing it for the project, so it never changes which glossary translation uses.
+
+Guidelines keeps its own collection menu, where New collection starts a draft collection that Apply changes creates, and the same names: Import collection, Recover unsaved changes (with Recovery history), Duplicate collection, Export collection with the same two forms, Revision history, Used by, Shared collections for this project. Its Duplicate collection is still a draft copy whose Applies to can change before it is saved; the Glossary's makes and uses a project copy at once.
+
+Collection settings and Guidelines share the collection and draft a window last worked on, so a draft and its undo continue from one to the other, and undo moves to the place and collection it changes. Opening the Glossary leaves that choice alone; its settings take it over only when they edit. The Glossary edits a collection once it exists: a draft started in Guidelines is created there, and a recovered draft of a collection not yet created continues in Guidelines.
+
 ## Edit source
 
 Edit source is a first-level place, like Golden Edition: the source editor under the standard header, named for the project and the source edition. It opens from the menu, the palette and Settings › Sources (where it takes Settings' place), and a draft left open reopens there with the project. Settings opened while editing comes over it as its child, so typography can change mid-edit and Close returns to the source with its caret and selection. The source is set in Translate's typography whichever mode is under it. Close keeps the draft; Finish source edit and Abandon source draft end it, and the text under it changes to the new source before it closes.
@@ -70,7 +85,9 @@ At default appearance: below 900 px the inspector is a sheet; 900–≈1370 px i
 | Whole-project search | Project search (its field still says what it does) |
 | Human readiness | Ready (the table's column too); agents report Ready for review |
 | Starting a project | New project; Create project |
-| Collections (Glossary and Guidelines) | New collection, Duplicate collection, Import collection, Export collection, Revision history, Recover unsaved changes, Shared collections for this project |
+| Collections (Glossary and Guidelines) | New collection, Duplicate collection, Import collection, Export collection (CSV or JSON), Revision history, Recover unsaved changes (with Recovery history), Used by, Shared collections for this project |
+| The Glossary's table | Edit collection (its button, text and tooltip alike) |
+| Narrowing the term list | Filter terms; the Glossary's search is Find a word |
 | The theme | Dark, Daylight, Match the system (menu, palette as Theme: …, Appearance) |
 | Closing a place | Close <Place> (Close Library, Close Golden Edition); the inspector's is Close inspector |
 
@@ -79,3 +96,5 @@ API identifiers keep their names (`threads`, `annotations`); only what people re
 ## Verification
 
 Browser suite updated for the new structure, plus checks for the new behaviour: child places and Back (project-settings, projects), Back to the place a jump left (command-layer, navigation), the complete menu (navigation), New project's three ways (completed-import, design-system), unified notes with kinds, the kind filter and search's marked words in Notes (completion), Edit source with Settings over it (source), docking and uncovered tools (passage-inspector), Read's options in the menu (reader, navigation). Backend: `test_note_threads.py::test_notes_list_filters_by_kind_from_one_store`.
+
+The Glossary as one editor: glossary-pane checks that each control appears once, that Collection settings follow the menu with no menu of their own, both export forms, Recovery history inside Recover unsaved changes, and an import shown without being chosen, then Use for this project. The specs that reached the old editor through Advanced › compatibility (policies, policy-imports, policy-editing, policy-drafts, policy-prose, completion) now use Collection settings and All term fields (`collectionSettings`, `glossaryTerms` in `tests/browser/navigation_helpers.ts`); those that started a collection's terms in Guidelines first create the collection there.

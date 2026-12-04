@@ -1,6 +1,7 @@
 import {autosave} from './autosave';
 import {api, button, clientId, dialog, el, field, input, operation} from './client';
 import {when} from './dates';
+import {csvText, glossaryFields, type GridRow} from './glossary_data';
 import {readText, renderText} from './text';
 import {policyProse, bindPolicyText, restorePolicyFocus} from './policy_text';
 import {changePolicyFields, emptyPolicyHistory, movePolicyHistory} from './policy_history';
@@ -14,6 +15,27 @@ const sections: [ProseKey, string][] = [['translation', 'Translation instruction
 function download(name: string, value: unknown) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2)], {type: 'application/json'}));
   const link = el('a'); link.href = url; link.download = name.replace(/[^a-zA-Z0-9_-]+/g, '-') + '.json'; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+function save(name: string, contents: string, type: string) {
+  const url = URL.createObjectURL(new Blob([contents], {type})), link = el('a');
+  link.href = url; link.download = name; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+/** Export collection, the one export of a collection in Glossary and Guidelines: its eight glossary columns as CSV for a
+ * spreadsheet, or all of it as JSON, which Import collection reads back. Without `rows`, the CSV comes from the entries. */
+export function exportCollection(name: string, policy: () => Promise<Policy>, rows?: () => Promise<GridRow[]>) {
+  const modal = dialog('Export collection');
+  const choice = (title: string, text: string, label: string, kind: string, run: () => Promise<void>) => {
+    const section = el('section', 'export-choice'); section.append(el('h3', '', title), el('p', 'muted', text), button(label, async () => {await run(); modal.close();}, kind)); return section;
+  };
+  modal.append(el('p', 'muted', name),
+    choice('Table (CSV)', 'The eight glossary columns, for a spreadsheet.', 'Download CSV', 'primary', async () => {
+      const table = rows ? await rows() : (await policy()).entries.map(entry => ({entry_id: entry.entry_id, cells: glossaryFields.map(key => entry[key] ?? '')}));
+      save(name + '.csv', csvText(table), 'text/csv;charset=utf-8');
+    }),
+    choice('Complete collection (JSON)', 'Every field, aliases, references and the guidelines. Import collection reads it back.', 'Download JSON', 'quiet', async () => {
+      const value = await policy();
+      save(name + '.json', JSON.stringify({schema_version: 1, name: value.name, entries: value.entries, guidelines: value.guidelines}, null, 2) + '\n', 'application/json');
+    }));
 }
 export async function guidelinePresets(current: Guidelines, apply: (preset: GuidelinePreset) => Promise<void>) {
   const modal = dialog('Guideline presets', true), list = el('div'), navigation = el('div', 'panel-actions');
@@ -75,7 +97,7 @@ export async function guidelinePresets(current: Guidelines, apply: (preset: Guid
 }
 
 export async function policyRecoveryHistory(projectId: string, editionId: string, previewPolicy: (root: HTMLElement, policy: Policy) => void, recovered: (draft: PolicyDraft) => Promise<void>) {
-  const modal = dialog('Change history', true), list = el('div'), navigation = el('div', 'panel-actions'), checkpoints = el('div'), preview = el('div');
+  const modal = dialog('Recovery history', true), list = el('div'), navigation = el('div', 'panel-actions'), checkpoints = el('div'), preview = el('div');
   modal.append(el('p', 'muted', 'Recovery creates a new draft. Window undo history is separate.'), list, navigation, checkpoints, preview);
   const showCheckpoints = async (draftId: string, before = 0) => {
     const page = await api<{current_version: number; items: {event_sequence: number; draft_sequence: number; record_id: string; created_at: string}[]; next_before: number | null}>(`/policy-drafts/${draftId}/checkpoints?before=${before}`);

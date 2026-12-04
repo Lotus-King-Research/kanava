@@ -1,5 +1,5 @@
 import {menuCommand, openSettings, openProjectSettings} from './navigation_helpers';
-import {legacyGlossary} from './navigation_helpers';
+import {collectionSettings} from './navigation_helpers';
 import {openPublish} from './view_helpers';
 import {chooseProject} from './navigation_helpers';
 import {test, expect, type Page} from '@playwright/test';
@@ -153,11 +153,15 @@ test('guideline presets apply as undoable drafts, keep blank style explicit, and
   await expect(style).toHaveText('Later draft wording.');
   await page.getByRole('button', {name: 'Apply changes', exact: true}).click();
   await expect(page.locator('.policy-save-status')).toHaveText('Saved revision 1');
-  await page.getByRole('button', {name: 'Recovery history', exact: true}).click();
-  const history = page.getByRole('dialog', {name: 'Change history', exact: true});
+  // Recovery history is the second kind of recovery, inside Recover unsaved changes.
+  await page.getByRole('button', {name: 'Recover unsaved changes', exact: true}).click();
+  const recovery = page.getByRole('dialog', {name: 'Recover unsaved changes', exact: true});
+  await recovery.getByRole('button', {name: 'Recovery history', exact: true}).click();
+  const history = page.getByRole('dialog', {name: 'Recovery history', exact: true});
   await history.getByRole('button', {name: /Glossary and guidelines · applied/}).click();
   await history.getByRole('button', {name: /^Saved changes/}).last().click();
   await history.getByRole('button', {name: 'Recover these changes', exact: true}).click();
+  await expect(recovery).toHaveCount(0);await expect(history).toHaveCount(0);
   await expect(page.locator('.policy-save-status')).toContainText('Changes saved');
   expect((await (await page.request.get(`/api/editions/${p.editions[0].translation_edition_id}/segments/1`)).json()).ready).toBeFalsy();
   await page.screenshot({path: 'test-results/completion-guideline-presets.png'});
@@ -228,11 +232,10 @@ test('policy revision comparison pages both complete collections without droppin
   const nextEntries = entries.map(entry => ({...entry})); nextEntries[79].preferred = 'Revised final term';
   expect((await page.request.put(`/api/policies/${id}`, {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()},
     data: {...first, expected_revision: 1, entries: nextEntries}})).ok()).toBeTruthy();
-  await menuCommand(page, 'Glossary');await legacyGlossary(page);
-  await page.getByLabel('Collection', {exact: true}).selectOption(id);
-  await expect(page.locator('.policy-save-status')).toHaveText('Saved revision 2');
-  // The collection's own Revision history, in its settings, beside the Glossary's for the collection in use.
-  await page.locator('.glossary-compatibility').getByRole('button', {name: 'Revision history', exact: true}).click();
+  await menuCommand(page, 'Glossary');await page.getByLabel('Glossary collection', {exact: true}).selectOption(id);
+  await collectionSettings(page);await expect(page.locator('.policy-save-status')).toHaveText('Saved revision 2');
+  // The Glossary's one Revision history, for the collection its menu shows.
+  await page.locator('.glossary-pane').getByRole('button', {name: 'Revision history', exact: true}).click();
   const modal = page.getByRole('dialog', {name: 'Collection revision history', exact: true});
   await modal.getByRole('button', {name: /^Revision 1 ·/}).click();
   await expect(modal.locator('.policy-comparison .history-entry')).toHaveCount(60);

@@ -1,5 +1,6 @@
+import {readFile} from 'node:fs/promises';
 import {test,expect,type Page} from '@playwright/test';
-import {chooseProject, menuCommand} from './navigation_helpers';
+import {chooseProject, glossaryTerms, menuCommand} from './navigation_helpers';
 const headers={'X-Kanava-Client':'glossary-pane-test'};
 async function open(page:Page){
   const p=await(await page.request.post('/__test/alignment/project',{headers})).json();
@@ -90,7 +91,8 @@ test('recovery link opens actionable recovery and incomplete rows continue safel
   await page.reload();await menuCommand(page, 'Glossary');await pane(page).getByRole('button',{name:/unfinished draft.*Review and recover/}).first().click();
   const modal=page.getByRole('dialog',{name:'Recover unsaved changes',exact:true});await expect(modal).toBeVisible();await modal.getByRole('button',{name:/Project words · library draft/}).click();
   await modal.getByRole('button',{name:'Copy draft into this window',exact:true}).click();await expect(modal).toHaveCount(0);
-  await page.locator('.glossary-legacy').getByRole('button',{name:'Edit collection',exact:true}).click();
+  // The one Edit collection applies the recovered draft of this collection, then opens its table.
+  await pane(page).getByRole('button',{name:'Edit collection',exact:true}).click();
   await expect(page.getByRole('textbox',{name:'Meaning and scope row 1',exact:true})).toHaveValue('Do not lose this note.');
   await page.getByRole('textbox',{name:'Tibetan row 1',exact:true}).fill('ཆོས་');await page.getByRole('textbox',{name:'English row 1',exact:true}).fill('Dharma');
   await expect(page.locator('.glossary-table-status')).toHaveText('All changes saved');
@@ -139,4 +141,43 @@ test('collection actions wait for selection saving before opening the table',asy
     const click=table.click();release();await click;
     await expect(page.locator('.glossary-table-workspace')).toBeVisible();
   } finally {release();}
+});
+
+test('the Glossary is one editor: each collection action once, for the collection its menu shows',async({page})=>{
+  const {id,p}=await open(page);const place=page.locator('.fullscreen-view[data-view=glossary]');
+  await page.request.patch(`/api/policies/${id}/table`,{headers:{...headers,'X-Operation-Id':crypto.randomUUID()},data:{operation_id:crypto.randomUUID(),client_id:'fixture',language:'en',patches:[{entry_id:'word',before:null,after:['ཆོས་','Dharma','','','','','',''],after_id:null}]}});
+  await glossaryTerms(page);
+  for(const name of ['New collection','Edit collection','Duplicate collection','Import collection','Export collection','Used by','Revision history','Recover unsaved changes','Apply changes','+ Add term'])
+    await expect(place.getByRole('button',{name,exact:true})).toHaveCount(1);
+  await expect(place.getByText('Shared collections for this project',{exact:true})).toHaveCount(1);
+  // One collection menu: Collection settings follow it and have none of their own.
+  await expect(place.getByLabel('Collection',{exact:true})).toHaveCount(0);
+  await expect(place.getByLabel('Collection name',{exact:true})).toHaveValue('Project words');
+  await expect(place.getByLabel('Applies to',{exact:true})).toHaveValue('project');await expect(place.getByLabel('Collection active',{exact:true})).toBeChecked();
+  // Export collection offers both forms.
+  const modal=page.getByRole('dialog',{name:'Export collection',exact:true});
+  await place.getByRole('button',{name:'Export collection',exact:true}).click();
+  const csv=page.waitForEvent('download');await modal.getByRole('button',{name:'Download CSV',exact:true}).click();const table=await csv;
+  expect(table.suggestedFilename()).toBe('Project words.csv');expect(await readFile((await table.path())!,'utf8')).toContain('"ཆོས་","Dharma"');await expect(modal).toHaveCount(0);
+  await place.getByRole('button',{name:'Export collection',exact:true}).click();
+  const json=page.waitForEvent('download');await modal.getByRole('button',{name:'Download JSON',exact:true}).click();const whole=await json;
+  expect(whole.suggestedFilename()).toBe('Project words.json');const exported=JSON.parse(await readFile((await whole.path())!,'utf8'));
+  expect(exported.name).toBe('Project words');expect(exported.entries.map((e:{preferred:string})=>e.preferred)).toEqual(['Dharma']);expect(exported.guidelines).toBeDefined();
+  // Both kinds of recovery are in Recover unsaved changes.
+  await place.getByRole('button',{name:'Recover unsaved changes',exact:true}).click();const recovery=page.getByRole('dialog',{name:'Recover unsaved changes',exact:true});
+  await expect(recovery.getByRole('button',{name:'Recovery history',exact:true})).toBeVisible();await recovery.getByRole('button',{name:'Close',exact:true}).click();
+  // An import shows the collection it made without choosing it for the project, and offers its use.
+  const eid=await page.getByLabel('Translation edition',{exact:true}).inputValue();
+  expect((await page.request.put(`/api/projects/${p.project.project_id}/glossary`,{headers:{...headers,'X-Operation-Id':crypto.randomUUID()},data:{expected_version:0,collection_id:id}})).ok()).toBeTruthy();
+  await place.getByRole('button',{name:'Import collection',exact:true}).click();const importing=page.getByRole('dialog',{name:'Import glossary or guidelines',exact:true});
+  await importing.getByLabel('Paste glossary data',{exact:true}).fill('Tibetan,English\nབོད་,Tibetan');await importing.getByRole('button',{name:'Inspect input',exact:true}).click();
+  await importing.getByLabel('Map Tibetan term',{exact:true}).selectOption('Tibetan');await importing.getByLabel('Map Preferred translation',{exact:true}).selectOption('English');
+  await importing.getByLabel('Imported collection name',{exact:true}).fill('Imported words');await importing.getByRole('button',{name:'Preview import',exact:true}).click();
+  await importing.getByRole('button',{name:'Accept import',exact:true}).click();await expect(importing).toHaveCount(0);
+  const menu=page.getByLabel('Glossary collection',{exact:true});await expect(menu.locator('option:checked')).toHaveText('Imported words');
+  await expect(pane(page).locator('.glossary-collection-state')).toContainText('Not in use for this project · 1 word');
+  await expect(place.getByLabel('Collection name',{exact:true})).toHaveValue('Imported words');
+  await pane(page).getByRole('button',{name:'Use for this project',exact:true}).click();
+  await expect(pane(page).locator('.glossary-collection-state')).toHaveText('In use for this project · 1 word');
+  expect((await(await page.request.get(`/api/projects/${p.project.project_id}/glossary?edition_id=${eid}`)).json()).selected_id).toBe(await menu.inputValue());
 });

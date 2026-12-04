@@ -1,20 +1,20 @@
 import {test, expect, type Page} from '@playwright/test';
-import {chooseProject,legacyGlossary} from '../browser/navigation_helpers';
+import {chooseProject,glossaryTerms} from '../browser/navigation_helpers';
 import {writeFile} from 'node:fs/promises';
 import {cpus, totalmem, platform} from 'node:os';
 
 async function openPolicy(page: Page) {
   await page.goto('/');
   await chooseProject(page,/Large policy acceptance fixture/,60000);
-  await page.getByRole('button', {name: 'Glossary', exact: true}).click();await legacyGlossary(page,60000);
-  const menu = page.getByLabel('Collection', {exact: true});
+  await page.getByRole('button', {name: 'Glossary', exact: true}).click();
+  const menu = page.getByLabel('Glossary collection', {exact: true});
   await expect(menu.locator('option[value="scale-policy"]')).toHaveCount(1);
   await menu.selectOption('scale-policy');
+  await glossaryTerms(page,60000);
   await expect(page.getByLabel('Collection name', {exact: true})).toHaveValue('100,001-entry glossary fixture', {timeout: 60000});
-  await legacyGlossary(page,60000);
 }
 async function findLateTerm(page: Page) {
-  return page.getByLabel('Search glossary', {exact: true}).evaluate(async node => {
+  return page.getByLabel('Filter terms', {exact: true}).evaluate(async node => {
     const input = node as HTMLInputElement, started = performance.now();
     input.value = 'scale-100000'; input.dispatchEvent(new Event('input', {bubbles: true}));
     return new Promise<number>((resolve, reject) => {
@@ -30,7 +30,7 @@ async function findLateTerm(page: Page) {
 test('100,001 terms retain last-entry typing, undo, reload and recovery within interaction budgets', async ({page, context}) => {
   const fixture = await (await page.request.post('/__test/fixture', {headers: {'X-Kanava-Client': 'policy-scale-test'}})).json();
   await openPolicy(page); await findLateTerm(page);
-  await page.getByLabel('Search glossary', {exact: true}).fill('scale-099999');
+  await page.getByLabel('Filter terms', {exact: true}).fill('scale-099999');
   const search = await findLateTerm(page);
   await page.locator('.glossary-entry summary').click();
   const preferred = page.getByLabel('Preferred translation', {exact: true});
