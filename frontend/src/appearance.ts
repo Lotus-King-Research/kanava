@@ -1,5 +1,5 @@
 import {recoveryStorage} from './account';
-import {api, ApiError, button, dialog, el, field, input, notify, report, select, retryRead} from './client';
+import {api, ApiError, button, clientId, dialog, el, field, input, notify, report, select, retryRead} from './client';
 import {applyTheme, resolveTheme, themeLabels} from './theme';
 import type {Parameter, Preferences, Settings, Values} from './types';
 
@@ -18,14 +18,15 @@ export class Appearance {
   private context!: Context; private editing: Layer = 'global'; private sequence = 0; private panelNode: HTMLElement | null = null;
   private statusNode = el('p', 'muted'); private message = 'Saved'; private preview = el('div'); private selectedPreset = '';
   private bookmark: Range | null = null; private backward = false; private scrollRevision = 0; private sampleText: Sample | undefined;
-  private layerWrite: {layer: Layer; timer: number} | null = null; private layerFlight: Promise<void> | null = null;
+  /** Inherited layers with a change waiting to save, each with its timer (0 once a save failed). */
+  private layerWrites = new Map<Layer, number>(); private layerFlight: Promise<void> | null = null;
   /** Settings › Appearance offers Publish's typography from here; Publish itself edits it. */
   private publishLink: (() => unknown) | undefined;
   get libraryId() { return this.context.library_id; }
-  get pending() { return this.dirty || !!this.layerWrite || !!this.layerFlight; }
+  get pending() { return this.dirty || this.layerWrites.size > 0 || !!this.layerFlight; }
   async load() {
     const [registry, context] = await Promise.all([retryRead<{parameters: Parameter[]}>('/appearance/registry'), retryRead<Context>('/appearance/context')]);
-    this.parameters = registry.parameters; this.install(context); this.apply();
+    this.parameters = registry.parameters; this.install(context); this.recoverInherited(); this.apply();
     document.addEventListener('selectionchange', () => { const selection = getSelection(); const node = (selection?.anchorNode instanceof HTMLElement ? selection.anchorNode : selection?.anchorNode?.parentElement)?.closest('[data-side]'); if (node && selection?.rangeCount) { this.bookmark = selection.getRangeAt(0).cloneRange(); this.backward = !selection.isCollapsed && selection.anchorNode === this.bookmark.endContainer && selection.anchorOffset === this.bookmark.endOffset; } });
     for (const type of ['wheel', 'touchmove']) document.addEventListener(type, () => { this.scrollRevision++; }, {passive: true});
     document.addEventListener('keydown', event => { if (['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown'].includes(event.key)) this.scrollRevision++; });
@@ -34,7 +35,7 @@ export class Appearance {
     const sequence = ++this.sequence; await this.save().catch(report);
     const context = await retryRead<Context>('/appearance/context?' + new URLSearchParams({...(projectId ? {project_id: projectId} : {}), view}));
     if (sequence !== this.sequence) return;
-    this.install(context); this.apply(); if (this.panelNode?.isConnected) this.panel(this.panelNode);
+    this.install(context); this.recoverInherited(); this.apply(); if (this.panelNode?.isConnected) this.panel(this.panelNode);
   }
   private install(context: Context) {
     this.context = context; const remembered = recoveryStorage.getItem(this.scopeKey()) as Layer | null; if (remembered && context.layers[remembered]) this.editing = remembered; if (!context.layers[this.editing]) this.editing = 'global';
@@ -53,15 +54,6 @@ export class Appearance {
         this.message = this.conflict ? 'Recovered local changes conflict with saved settings. Compare before applying.' : 'Recovered local appearance changes.';
         if (!this.conflict) this.schedule();
       } catch { this.message = 'A local recovery copy could not be applied. It remains in browser storage.'; }
-    }
-    // An unsaved change to a layer this view inherits is applied again and saved; one the library has since moved past
-    // waits in recovery for that layer's own comparison (#120).
-    for (const other of Object.keys(context.layers) as Layer[]) {
-      if (other === this.editing) continue;
-      let pending: {version: number; data: Preferences} | null = null;
-      try { pending = JSON.parse(recoveryStorage.getItem(this.cacheKey(other)) ?? 'null'); } catch { /* It remains in browser storage. */ }
-      const target = context.layers[other]!;
-      if (pending?.data?.values && pending.version === target.version && Object.entries(pending.data.values).every(([key, value]) => this.valid(key, value))) { target.data = pending.data; this.queueLayer(other); }
     }
   }
   /** Publish's typography: the publication layer alone, judged in Publish's own preview. */
@@ -86,14 +78,32 @@ export class Appearance {
   private scopeKey() { return `kanava-appearance-scope:${this.context.library_id}:${this.context.project_id ?? 'global'}`; }
   /** The layer Settings edited last, kept while Publish edits the publication layer. */
   private viewScopeKey() { return `${this.scopeKey()}:view`; }
-  private cacheKey(layer = this.editing) { return `kanava-appearance:${this.context.library_id}:${this.context.layers[layer]!.scope}`; }
-  /** Keeps an inherited layer's unsaved change in local recovery, as cache() keeps the edited layer's. */
-  private keepLayer(layer: Layer, key?: string) {
-    const target = this.context.layers[layer]; if (!target) return;
-    try {
-      const previous = JSON.parse(recoveryStorage.getItem(this.cacheKey(layer)) ?? 'null') as {touched?: string[]} | null;
-      recoveryStorage.setItem(this.cacheKey(layer), JSON.stringify({version: target.version, data: target.data, touched: [...new Set([...previous?.touched ?? [], ...key ? [key] : []])]}));
-    } catch { this.message = 'Browser recovery storage is unavailable. Keep this window open until settings are saved.'; }
+  private cacheKey() { return `kanava-appearance:${this.context.library_id}:${this.context.layers[this.editing]!.scope}`; }
+  /** This window's changes to a layer this view inherits that have not saved yet: for each control, the value it replaced
+   * and the value set, kept apart from the edited layer's copy and from other windows' (#221). */
+  private inheritedKey(layer: Layer) { return `kanava-appearance-inherited:${this.context.library_id}:${this.context.layers[layer]!.scope}:${clientId}`; }
+  private inherited(layer: Layer): Record<string, [Values[string] | null, Values[string]]> { try { return JSON.parse(recoveryStorage.getItem(this.inheritedKey(layer)) ?? '{}') ?? {}; } catch { return {}; } }
+  private keepInherited(layer: Layer, changes: Record<string, [Values[string] | null, Values[string]]>) {
+    try { if (Object.keys(changes).length) recoveryStorage.setItem(this.inheritedKey(layer), JSON.stringify(changes)); else recoveryStorage.removeItem(this.inheritedKey(layer)); }
+    catch { this.message = 'Browser recovery storage is unavailable. Keep this window open until settings are saved.'; }
+  }
+  /** After a load, this window's unsaved changes to the layers this view inherits are applied again where the library still
+   * holds the value each replaced, and saved; one changed elsewhere since is named instead. A layer edited directly keeps
+   * them until it is inherited again. */
+  private recoverInherited() {
+    const elsewhere: string[] = [];
+    for (const layer of Object.keys(this.context.layers) as Layer[]) {
+      if (layer === this.editing) continue;
+      const target = this.context.layers[layer]!, changes = this.inherited(layer); let queued = false;
+      for (const [key, [before, after]] of Object.entries(changes)) {
+        const now = target.data.values[key] ?? null;
+        if (now === after || !this.valid(key, after)) delete changes[key];
+        else if (now !== before) {delete changes[key]; elsewhere.push(this.parameters.find(p => p.key === key)?.label ?? key);}
+        else {target.data = {...target.data, values: {...target.data.values, [key]: after}}; queued = true;}
+      }
+      this.keepInherited(layer, changes); if (queued) this.queueLayer(layer);
+    }
+    if (elsewhere.length) notify(`Changed in another window, so unsaved changes here were not recovered: ${elsewhere.join(', ')}.`, true);
   }
   private cache() { try { if (this.dirty) recoveryStorage.setItem(this.cacheKey(), JSON.stringify({version: this.version, data: {...this.saved, values: this.values}, touched: [...this.touched]})); else recoveryStorage.removeItem(this.cacheKey()); } catch { this.message = 'Browser recovery storage is unavailable. Keep this window open until settings are saved.'; } }
   private order(layer: Layer): Layer[] { return layer === 'global' ? ['global'] : layer === 'project' ? ['global', 'project'] : ['global', 'project', layer]; }
@@ -152,29 +162,35 @@ export class Appearance {
     const origin = this.resolved().origins[key], layer = (origin === 'default' ? 'global' : origin) as Layer;
     if (layer === this.editing) { this.change(key, value); return; }
     const target = this.context.layers[layer]; if (!target) return;
-    target.data = {...target.data, values: {...target.data.values, [key]: value}}; this.keepLayer(layer, key); this.apply(); this.queueLayer(layer);
+    const changes = this.inherited(layer); changes[key] = [key in changes ? changes[key][0] : target.data.values[key] ?? null, value]; this.keepInherited(layer, changes);
+    target.data = {...target.data, values: {...target.data.values, [key]: value}}; this.apply(); this.queueLayer(layer);
   }
   private queueLayer(layer: Layer) {
-    if (this.layerWrite && this.layerWrite.layer !== layer) void this.writeLayer().catch(report);
-    clearTimeout(this.layerWrite?.timer); this.layerWrite = {layer, timer: window.setTimeout(() => void this.writeLayer().catch(report), 350)};
+    clearTimeout(this.layerWrites.get(layer)); this.layerWrites.set(layer, window.setTimeout(() => void this.writeLayer().catch(report), 350));
   }
+  /** Saves every inherited layer with a change waiting, one after another. */
   private async writeLayer() {
-    const write = this.layerWrite, previous = this.layerFlight;
-    if (!write) { await previous; return; }
-    clearTimeout(write.timer); this.layerWrite = null;
+    const previous = this.layerFlight;
+    if (!this.layerWrites.size) { await previous; return; }
+    const layers = [...this.layerWrites.keys()]; for (const timer of this.layerWrites.values()) clearTimeout(timer); this.layerWrites.clear();
     const flight = (async () => {
       await previous?.catch(() => {});
-      const current = this.context.layers[write.layer]; if (!current) return;
-      try {
-        const result = await api<Settings<Preferences>>('/appearance/preferences', 'PUT', {project_id: this.context.project_id, layer: write.layer, expected_version: current.version, data: current.data});
-        this.context.layers[write.layer] = {...this.context.layers[write.layer]!, ...result};
-        // A change made while this one was saving waits with the new version; otherwise the recovery copy has served.
-        if (this.layerWrite?.layer === write.layer) this.keepLayer(write.layer); else recoveryStorage.removeItem(this.cacheKey(write.layer));
-      } catch (error) {
-        // Unsaved, the change stays pending and in recovery until a save goes through; a conflict waits for comparison (#120).
-        if (!this.layerWrite && !(error instanceof ApiError && error.code === 'REVISION_CONFLICT')) this.layerWrite = {layer: write.layer, timer: 0};
-        throw error;
+      let failure: unknown;
+      for (const layer of layers) {
+        const current = this.context.layers[layer]; if (!current) continue;
+        try {
+          const result = await api<Settings<Preferences>>('/appearance/preferences', 'PUT', {project_id: this.context.project_id, layer, expected_version: current.version, data: current.data});
+          // A change made while this one was saving is kept, to go with the new version (#221).
+          const shown = this.context.layers[layer]!, later = this.layerWrites.has(layer);
+          this.context.layers[layer] = {...shown, ...result, ...later ? {data: shown.data} : {}};
+          const changes = this.inherited(layer); for (const [key, [, after]] of Object.entries(changes)) if ((result.data.values[key] ?? null) === after) delete changes[key]; this.keepInherited(layer, changes);
+        } catch (error) {
+          // Unsaved, the change waits for the next save; one in conflict waits in recovery for the next load (#120, #221).
+          if (!(error instanceof ApiError && error.code === 'REVISION_CONFLICT') && !this.layerWrites.has(layer)) this.layerWrites.set(layer, 0);
+          failure ??= error;
+        }
       }
+      if (failure) throw failure;
     })();
     this.layerFlight = flight;
     try { await flight; } finally { if (this.layerFlight === flight) this.layerFlight = null; }

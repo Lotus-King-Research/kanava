@@ -16,13 +16,13 @@ export class BackupPane {
     // The settings save themselves (H2); the bar shows Saving… and Saved.
     const valid = () => interval.checkValidity() && !!directory.value.trim();
     const preferences = formSave(`kanava-settings:backups:${this.data.library}`, {
-      values: () => ({enabled: enabled.checked, directory: directory.value, interval_minutes: Number(interval.value)}),
+      values: () => ({enabled: enabled.checked, directory: directory.value, interval_minutes: Number(interval.value)}), version: () => this.preferencesVersion,
       request: values => ({data: {schema_version: 1, ...values}, expected_version: this.preferencesVersion}),
       send: (request, operation) => api<{version: number}>('/backups/preferences', 'PUT', request, operation),
       saved: result => {this.preferencesVersion = Math.max(this.preferencesVersion, result.version);},
       labels: {enabled: 'Automatic backups', directory: 'Backup directory', interval_minutes: 'Interval (minutes)'}, valid,
     });
-    const recovered = preferences.restore();
+    const recovered = await preferences.restore();
     if (recovered) {enabled.checked = recovered.enabled; directory.value = recovered.directory; interval.value = String(recovered.interval_minutes);}
     const saver = autosave([enabled, directory, interval], () => preferences.save(), {valid, invalid: 'backups need a directory and an interval from 15 to 10,080 minutes.', within: container, edited: preferences.keep});
     if (recovered) saver.changed(true);

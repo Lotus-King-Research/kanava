@@ -1,5 +1,5 @@
 import {recoveryStorage} from './account';
-import {ApiError, notify, operation, report} from './client';
+import {ApiError, clientId, notify, operation, report} from './client';
 import {saveState} from './save_state';
 
 /** Saves a form's edits on their own (H2): a pause in typing, a finished change, or closing the form
@@ -53,74 +53,99 @@ export function autosave(fields: readonly HTMLElement[], save: () => Promise<voi
   return handle;
 }
 
-/** A settings form saved as one request at a time, with its unsaved values kept in this browser (#120).
+/** A settings form saved as one request at a time, with its unsaved values kept in this window's own copy (#120, #221).
  * A request whose answer is lost is sent again, unchanged and with its operation, before anything newer: the library
  * applies it once, and the next save carries the version it returned. Values not yet saved outlive the window: reopening
- * the form restores each one the library still holds as it was before the edit, and names any changed elsewhere since. */
+ * the form sends such a request again first, so its outcome is known, then restores every unsaved value when nothing else
+ * has changed since, or else each one whose saved value is still the one it replaced, and names the rest. */
 export interface FormSave<V> {
   /** Sends the form's values, after any request still waiting for its answer. */
   save(): Promise<void>;
-  /** Keeps the form's values in this browser until they are saved: call it on every edit. */
+  /** Keeps the form's values in this window's copy until they are saved: call it on every edit. */
   keep(): void;
-  /** What an earlier window left unsaved, combined with the saved values the form shows now; null when nothing was left. */
-  restore(): V | null;
+  /** What this window left unsaved, combined with the saved values the form shows now; null when nothing was left. */
+  restore(): Promise<V | null>;
 }
-export function formSave<V extends Record<string, unknown>, R, B = unknown>(key: string, form: {
+export function formSave<V extends Record<string, unknown>, R, B = unknown>(name: string, form: {
   /** The form's values now. */
   values: () => V;
-  /** The request saving these values, with the version they replace. */
+  /** The version of the saved values that the form's values replace. */
+  version: () => number;
+  /** The request saving these values, with that version. */
   request: (values: V) => B;
   send: (request: B, operation: string) => Promise<R>;
   /** Shows a saved answer. An answer sent again may be older than one already shown. */
   saved: (result: R) => void;
   labels: Record<keyof V, string>;
-  /** Whether the form's values can be saved; values that cannot are not kept. */
+  /** Whether the form's values can be saved; values that cannot are neither kept nor sent. */
   valid?: () => boolean;
 }): FormSave<V> {
-  type Attempt = {values: V; request: B; operation: string};
+  type Attempt = {values: V; version: number; request: B; operation: string};
+  type Left = {base: V; version?: number; values: V; attempt?: Attempt};
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-  let base = form.values(), attempt: Attempt | undefined;
+  const refused = (error: unknown) => error instanceof ApiError && error.status >= 400 && error.status < 500;
+  const key = `${name}:${clientId}`;
+  // `base` is what the library last confirmed, at `version`.
+  let base = form.values(), version = form.version(), attempt: Attempt | undefined;
   const keep = () => {
     try {
       // A value that cannot be saved is not kept either: closing the form says so instead.
       const values = form.valid && !form.valid() ? attempt?.values ?? base : form.values();
-      if (attempt || !same(values, base)) recoveryStorage.setItem(key, JSON.stringify({base, values, attempt})); else recoveryStorage.removeItem(key);
+      if (attempt || !same(values, base)) recoveryStorage.setItem(key, JSON.stringify({base, version, values, attempt})); else recoveryStorage.removeItem(key);
     } catch { /* Without browser storage, unsaved values last while the window is open. */ }
   };
   return {keep,
-    restore() {
-      let left: {base: V; values: V; attempt?: Attempt} | null = null;
-      try { left = JSON.parse(recoveryStorage.getItem(key) ?? 'null'); } catch { /* An unreadable copy restores nothing. */ }
+    async restore() {
+      let left: Left | null = null;
+      try {
+        left = JSON.parse(recoveryStorage.getItem(key) ?? 'null');
+        // A copy kept under the form's shared name, before each window had its own, is taken up by the first window to open it.
+        if (!left) {left = JSON.parse(recoveryStorage.getItem(name) ?? 'null'); if (left) {recoveryStorage.removeItem(name); recoveryStorage.setItem(key, JSON.stringify(left));}}
+      } catch { /* An unreadable copy restores nothing. */ }
       if (!left?.base || !left.values) return null;
+      let replaced = left.base, based = left.version;
+      if (left.attempt) {
+        try {
+          form.saved(await form.send(left.attempt.request, left.attempt.operation));
+          base = replaced = left.attempt.values; version = form.version(); based = left.attempt.version + 1;
+        } catch (error) {
+          // Its outcome stays unknown: the unsaved values are shown, and saved once the library answers.
+          if (!refused(error)) {attempt = left.attempt; return left.values;}
+        }
+      }
       const saved = form.values(), values = {...saved}, restored: string[] = [], elsewhere: string[] = [];
-      attempt = left.attempt;
-      for (const name of Object.keys(saved) as (keyof V)[]) {
-        const mine = left.values[name];
-        if (!(name in left.values) || same(mine, saved[name]) || same(mine, left.base[name])) continue;
-        // The library still holds what the edit replaced, or this browser's own request whose answer was lost.
-        if (same(saved[name], left.base[name]) || attempt && same(saved[name], attempt.values[name])) {values[name] = mine; restored.push(form.labels[name]);}
-        else elsewhere.push(form.labels[name]);
+      const unchanged = based !== undefined && based === form.version();
+      for (const field of Object.keys(saved) as (keyof V)[]) {
+        const mine = left.values[field];
+        if (!(field in left.values) || same(mine, saved[field])) continue;
+        // Changed only elsewhere: the saved value stays, unremarked.
+        if (!unchanged && same(mine, replaced[field])) continue;
+        if (unchanged || same(saved[field], replaced[field])) {values[field] = mine; restored.push(form.labels[field]);}
+        else elsewhere.push(form.labels[field]);
       }
       if (restored.length) notify(`Recovered unsaved changes: ${restored.join(', ')}.`);
       if (elsewhere.length) notify(`Changed in another window, so unsaved changes here were not recovered: ${elsewhere.join(', ')}.`, true);
-      if (!restored.length && !attempt) {recoveryStorage.removeItem(key); return null;}
+      if (!restored.length) {keep(); return null;}
       return values;
     },
     async save() {
       for (;;) {
         const replay = !!attempt;
-        if (!attempt) {const values = form.values(); attempt = {values, request: form.request(values), operation: operation()};}
+        if (!attempt) {
+          // Nothing new to send, or a value that cannot be saved, which autosave reports.
+          if (form.valid && !form.valid() || same(form.values(), base)) return;
+          const values = form.values(); attempt = {values, version: form.version(), request: form.request(values), operation: operation()};
+        }
         const sent = attempt; keep();
         try {
           const result = await form.send(sent.request, sent.operation);
-          attempt = undefined; base = sent.values; form.saved(result); keep();
-          if (!replay || same(form.values(), base)) return;
+          attempt = undefined; form.saved(result); base = sent.values; version = form.version(); keep();
+          if (!replay) return;
         } catch (error) {
-          const refused = error instanceof ApiError && error.status >= 400 && error.status < 500;
-          if (refused) attempt = undefined;
+          if (refused(error)) attempt = undefined;
           keep();
           // A request sent again that the library refuses gives way to what the form holds now.
-          if (!refused || !replay) throw error;
+          if (!refused(error) || !replay) throw error;
         }
       }
     },
