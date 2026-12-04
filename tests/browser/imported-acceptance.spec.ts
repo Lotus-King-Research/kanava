@@ -51,8 +51,11 @@ test('Processing aligns and accepts imported English unchanged, never offering t
     expect(state.head.request_id).toBeNull();
     expect(state.ready).toBe(false);
   }
-  await goToPassage(page, 1);
-  const row = page.locator('.pair-row[data-segment="1"]'); await row.hover();
+  await page.reload(); await goToPassage(page, 1);
+  const row = page.locator('.pair-row[data-segment="1"]');
+  // Accepted, not Ready: the row no longer reads as a draft.
+  await expect(row.locator('.passage-state')).toHaveAttribute('aria-label', 'Translated · awaiting review');
+  await row.hover();
   await row.getByRole('button', {name: 'Review', exact: true}).click();
   const inspector = page.locator('#passage-inspector');
   await expect(inspector).toContainText('supplied this English unchanged (WORK-1); word links by fixture-aligner');
