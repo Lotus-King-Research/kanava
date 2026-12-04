@@ -104,8 +104,11 @@ class Management:
                 fail('REVISION_CONFLICT', 'The edition changed in another window.', 409)
             if not request.name.strip():
                 fail('SCHEMA_INVALID', 'The edition needs a name.')
+            restored = edition.get('archived') and not request.archived
             edition.update(name=request.name.strip(), archived=request.archived)
             saved = self.r.put_entity(db, edition_id, 'translation_edition', edition, version, edition['project_id'])
+            if restored:
+                self.s.pipeline.backfills.restored(db, edition['project_id'], edition_id)
             result = {**edition, 'entity_version': saved}
             self.r.finish_operation(db, request.operation_id, payload, result)
             return result
