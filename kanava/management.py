@@ -31,6 +31,7 @@ class Management:
 
     def update_project(self, project_id, request):
         payload = {'project_id': project_id, 'request': request.model_dump()}
+        backfill = None
         with self.r.transaction() as db:
             prior = self.r.operation(db, request.operation_id, payload)
             if prior is not None:
@@ -46,20 +47,24 @@ class Management:
                 setattr(project, name, getattr(request, name))
             if request.processing is not None:
                 project.processing = request.processing
-            enable_fixes = (request.auto_fix is not None and request.auto_fix.enabled
-                            and (not project.auto_fix or not project.auto_fix.enabled))
+            was_fixing = bool(project.auto_fix and project.auto_fix.enabled)
             if request.auto_fix is not None:
                 project.auto_fix = request.auto_fix
+            fixing = bool(project.auto_fix and project.auto_fix.enabled)
             project.updated_at = now()
             saved = self.r.put_entity(db, project_id, 'project', project, version, project_id)
-            if enable_fixes and not project.archived:
-                self.s.pipeline.fixes.enabled(db, project)
+            if fixing != was_fixing and not (fixing and project.archived):
+                backfill = self.s.pipeline.backfills.switched(db, project_id, 'auto_fix', fixing)
             result = {**project.model_dump(), 'entity_version': saved}
             self.r.finish_operation(db, request.operation_id, payload, result)
-            return result
+        if backfill:
+            self.s.pipeline.backfills.start(backfill)
+            self.s.pipeline.wake.set()
+        return result
 
     def update_pipeline(self, project_id, request):
         payload = {'project_id': project_id, 'request': request.model_dump()}
+        backfill = None
         with self.r.transaction() as db:
             prior = self.r.operation(db, request.operation_id, payload)
             if prior is not None:
@@ -78,10 +83,13 @@ class Management:
                     setattr(project, stage, enabled)
                 project.updated_at = now()
                 version = self.r.put_entity(db, project_id, 'project', project, version, project_id)
-                self.s.pipeline.automation_changed(db, project, stage, enabled)
+                backfill = self.s.pipeline.automation_changed(db, project, stage, enabled)
             result = {'pipeline': self.s.projects.pipeline_settings(db, project),
                       'project': {**project.model_dump(), 'entity_version': version}}
             self.r.finish_operation(db, request.operation_id, payload, result)
+        if backfill:
+            # The switch has committed. Its backfill continues in bounded chunks of its own.
+            self.s.pipeline.backfills.start(backfill)
         self.s.pipeline.wake.set()
         return result
 

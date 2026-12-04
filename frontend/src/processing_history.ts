@@ -8,7 +8,7 @@ interface StepPage extends RunDetail {next_before: number | null}
 
 /** Run history, one line per run (H1): what ran, how it ended, and when. A run's steps open on demand.
  * The bar's status shows what is happening now; this is the record. */
-const kinds: Record<string, string> = {pipeline: 'Translation run', review: 'Review', alignment: 'Alignment', research: 'Research', annotation: 'Note', passage_fix: 'Passage correction', final_edit: 'Final edit'};
+const kinds: Record<string, string> = {pipeline: 'Translation run', review: 'Review', alignment: 'Alignment', research: 'Research', annotation: 'Note', passage_fix: 'Passage correction', final_edit: 'Final edit', backfill: 'Passage check'};
 const states: Record<string, string> = {running: 'Running', queued: 'Waiting', paused: 'Paused', blocked: 'Blocked', failed: 'Failed', cancelled: 'Cancelled', completed: 'Done'};
 const stages: Record<string, string> = {
   preflight: 'starting', segmentation: 'dividing into passages', tokenization: 'preparing words', translation: 'translating', phonetics: 'adding phonetics',

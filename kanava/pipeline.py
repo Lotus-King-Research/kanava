@@ -12,6 +12,7 @@ from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
 
 from . import model_catalog
+from .backfill import Backfills
 from .batch_processing import REVIEW_FORMAT_ERRORS, REVIEW_JOB_AVAILABLE, BatchProcessing, processing_groups
 from .cli import (
     CODEX_SESSION_EXPIRED,
@@ -165,6 +166,7 @@ class Pipeline:
         self.phonetics = Phonetics(self.w)
         self.fixes = PassageFixes(self)
         self.final_edits = FinalEdits(self)
+        self.backfills = Backfills(self)
         self.stopping = threading.Event()
         self.wake = threading.Event()
         self.thread = None
@@ -213,6 +215,8 @@ class Pipeline:
             if self.stopping.is_set():
                 return
             self.recover_jobs()
+            backfills = threading.Thread(target=self.backfills.work, name='kanava-backfill', daemon=True)
+            backfills.start()
             with ThreadPoolExecutor(max_workers=REPAIR_WORKERS, thread_name_prefix='kanava-repair') as pool:
                 repairs = [pool.submit(self._work, repairs=True) for _ in range(REPAIR_WORKERS)]
                 try:
@@ -222,6 +226,7 @@ class Pipeline:
                     self.wake.set()
                     for repair in repairs:
                         repair.result()
+                    backfills.join()
 
     def _work(self, *, repairs):
         next_recovery_check = 0.0
@@ -379,16 +384,15 @@ class Pipeline:
             self.r.put_entity(db, run.pipeline_run_id, 'pipeline_run', run, version, run.project_id)
 
     def automation_changed(self, db, project: Project, stage, enabled):
+        """Apply a switch in its transaction. Returns the backfill job to start once that transaction commits."""
         if stage == 'auto_fix':
-            if enabled:
-                self.fixes.enabled(db, project)
-            return
+            return self.backfills.switched(db, project.project_id, stage, enabled)
         if stage == 'final_edit':
             if not enabled:
                 for row in db.execute("""SELECT id,run_id FROM jobs WHERE project_id=? AND kind='final_edit'
                     AND state IN ('queued','running','paused','blocked','failed')""", (project.project_id,)).fetchall():
                     self._move_job(db, row, 'cancelled')
-            return
+            return None
         kind = 'pipeline' if stage == 'auto_translate' else 'review'
         initial = db.execute("""SELECT e.kind,a.content FROM events e JOIN artifacts a ON a.hash=e.artifact_ref
             WHERE e.entity_id=? AND e.kind IN ('pipeline.queued','pipeline.paused') ORDER BY e.sequence LIMIT 1""",
@@ -412,8 +416,9 @@ class Pipeline:
             state = 'queued' if enabled else 'paused'
             self._move_job(db, row, state)
             self.w.audit(db, row['id'], 'pipeline.automation_changed', {'stage': stage, 'state': state})
-        if stage == 'auto_review' and enabled:
-            self.queue_current_reviews(db, project.project_id)
+        if stage == 'auto_review':
+            return self.backfills.switched(db, project.project_id, stage, enabled)
+        return None
 
     def guard(self, job_id: str, *, halted=None):
         def check(db):
@@ -608,22 +613,33 @@ class Pipeline:
             (job_id, pair.project_id, identity('run_'), 'review', json_bytes(payload).decode(), 'queued', None, None, now(), now()))
         self.w.audit(db, pair.pair_revision_id, 'review.queued', {'job_id': job_id, 'draft_sequence': draft_sequence})
 
-    def queue_current_reviews(self, db, project_id):
-        notes_cache = {}
-        for item in self.r.entities(db, 'translation_edition', project_id):
-            edition = self.w.edition(db, item['translation_edition_id'])
-            source, _ = self.r.entity(db, edition.source_edition_id, SourceEdition, 'source_edition')
-            if edition.archived or source.archived or source.active_text_version_id != edition.text_version_id:
-                continue
-            policy = self.s.policies.effective(db, edition)
-            policy_ref = self.r.artifact(db, policy)
-            for row in db.execute("SELECT record_id FROM heads WHERE edition_id=?", (edition.translation_edition_id,)):
-                pair = self.r.load(db, row[0], PairRevision, 'pair_revision')
-                draft = self.w.draft(db, edition.translation_edition_id, pair.segment_id)
-                notes = self.s.annotations.review_notes(db, pair, cache=notes_cache)
-                if not self._existing_review(db, pair, policy, notes)[0]:
-                    sequence = draft['sequence'] if draft and draft['text'] == pair.target_text and draft['base_revision'] == pair.revision else 0
-                    self.queue_review(db, pair, sequence, refresh={'policy_snapshot_ref': policy_ref, 'notes': notes})
+    @staticmethod
+    def review_backfill_heads(db, project_id, after, limit):
+        """The next heads of current, unarchived editions, in key order: what switching Auto-review on checks."""
+        return db.execute("""SELECT h.edition_id,h.segment_id,h.record_id FROM heads h
+                JOIN entities e ON e.id=h.edition_id AND e.kind='translation_edition'
+                JOIN entities source ON source.id=json_extract(e.data,'$.source_edition_id')
+                WHERE e.project_id=? AND NOT coalesce(json_extract(e.data,'$.archived'),0)
+                AND NOT coalesce(json_extract(source.data,'$.archived'),0)
+                AND json_extract(source.data,'$.active_text_version_id')=json_extract(e.data,'$.text_version_id')
+                AND (h.edition_id,h.segment_id)>(?,?) ORDER BY h.edition_id,h.segment_id LIMIT ?""",
+                (project_id, *after, limit)).fetchall()
+
+    def backfill_review(self, db, project, record_id, cache):
+        """Queue a review for a current head with none under its edition's current instructions and notes."""
+        pair = self.r.load(db, record_id, PairRevision, 'pair_revision')
+        policies, notes_cache = cache.setdefault('policies', {}), cache.setdefault('notes', {})
+        if pair.translation_edition_id not in policies:
+            policy = self.s.policies.effective(db, self.w.edition(db, pair.translation_edition_id))
+            policies[pair.translation_edition_id] = policy, self.r.artifact(db, policy)
+        policy, policy_ref = policies[pair.translation_edition_id]
+        draft = self.w.draft(db, pair.translation_edition_id, pair.segment_id)
+        notes = self.s.annotations.review_notes(db, pair, cache=notes_cache)
+        if self._existing_review(db, pair, policy, notes)[0]:
+            return False
+        sequence = draft['sequence'] if draft and draft['text'] == pair.target_text and draft['base_revision'] == pair.revision else 0
+        self.queue_review(db, pair, sequence, refresh={'policy_snapshot_ref': policy_ref, 'notes': notes})
+        return True
 
     def policy_changed(self, db, before):
         from .passages import policy_delta

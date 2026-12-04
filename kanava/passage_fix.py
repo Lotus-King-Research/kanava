@@ -253,30 +253,38 @@ class PassageFixes:
         if current and current['review_event_id'] == review['review_event_id']:
             self._queue(db, pair, review, draft['sequence'] if draft else 0, project.auto_fix.rounds, True)
 
-    def enabled(self, db, project):
-        # Start unresolved current passages, while preserving a previously exhausted cap.
-        for row in db.execute("""SELECT h.record_id FROM heads h
+    @staticmethod
+    def backfill_heads(db, project_id, after, limit):
+        """The next current heads with an AI review, in key order: what switching Auto-fix on can take up."""
+        return db.execute("""SELECT h.edition_id,h.segment_id,h.record_id FROM heads h
                 JOIN entities e ON e.id=h.edition_id
                 JOIN entities source ON source.id=json_extract(e.data,'$.source_edition_id')
                 WHERE e.project_id=? AND json_extract(e.data,'$.archived')=0
                 AND json_extract(source.data,'$.active_text_version_id')=json_extract(e.data,'$.text_version_id')
-                AND EXISTS(SELECT 1 FROM events WHERE entity_id=h.record_id AND kind='review.created')""",
-                (project.project_id,)).fetchall():
-            pair = self.r.load(db, row['record_id'], PairRevision, 'pair_revision')
-            edition = self.w.edition(db, pair.translation_edition_id)
-            head, draft = pair.model_dump(), self.w.draft(db, pair.translation_edition_id, pair.segment_id)
-            current, _ = self._base(db, edition, pair.segment_id, head, draft, self.s.policies.effective(db, edition))
-            if not current:
-                continue
-            last = self._latest_job(db, pair.translation_edition_id, pair.segment_id)
-            bound = json.loads(last['payload']) if last else {}
-            if (bound.get('automatic') and bound.get('latest_pair_id', bound.get('initial_pair_id')) == pair.pair_revision_id):
-                if last['state'] != 'completed':
-                    continue
-                run, _ = self.r.entity(db, last['run_id'], PipelineRun, 'pipeline_run')
-                if run.current_stage != 'fix_stopped':
-                    continue
-            self._queue(db, pair, current, draft['sequence'] if draft else 0, project.auto_fix.rounds, True)
+                AND EXISTS(SELECT 1 FROM events WHERE entity_id=h.record_id AND kind='review.created')
+                AND (h.edition_id,h.segment_id)>(?,?) ORDER BY h.edition_id,h.segment_id LIMIT ?""",
+                (project_id, *after, limit)).fetchall()
+
+    def backfill(self, db, project, record_id, policies):
+        """Start an unresolved current passage, while preserving a previously exhausted cap."""
+        pair = self.r.load(db, record_id, PairRevision, 'pair_revision')
+        edition = self.w.edition(db, pair.translation_edition_id)
+        if edition.translation_edition_id not in policies:
+            policies[edition.translation_edition_id] = self.s.policies.effective(db, edition)
+        head, draft = pair.model_dump(), self.w.draft(db, pair.translation_edition_id, pair.segment_id)
+        current, _ = self._base(db, edition, pair.segment_id, head, draft, policies[edition.translation_edition_id])
+        if not current:
+            return False
+        last = self._latest_job(db, pair.translation_edition_id, pair.segment_id)
+        bound = json.loads(last['payload']) if last else {}
+        if (bound.get('automatic') and bound.get('latest_pair_id', bound.get('initial_pair_id')) == pair.pair_revision_id):
+            if last['state'] != 'completed':
+                return False
+            run, _ = self.r.entity(db, last['run_id'], PipelineRun, 'pipeline_run')
+            if run.current_stage != 'fix_stopped':
+                return False
+        self._queue(db, pair, current, draft['sequence'] if draft else 0, project.auto_fix.rounds, True)
+        return True
 
     def _check(self, db, run, pair, review, sequence, *, policy_ref=None, automatic=False):
         self.p.guard(run.job_id)(db)

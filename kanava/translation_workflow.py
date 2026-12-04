@@ -151,7 +151,10 @@ def status(services, project_id: str) -> dict:
                 LEFT JOIN entities e ON e.id=j.run_id AND e.kind='pipeline_run'
                 WHERE j.project_id=? ORDER BY j.created_at,j.id""", (project_id,)):
             payload = json.loads(row['payload'])
-            if (row['kind'] not in _JOB_KINDS or payload.get('source_edition_id') != source.source_edition_id
+            if row['kind'] == 'backfill':
+                # Switching Auto-fix or Auto-review on checks every edition; until it finishes, more work can follow.
+                payload = {**payload, 'edition_ids': sorted(edition_ids)}
+            elif (row['kind'] not in _JOB_KINDS or payload.get('source_edition_id') != source.source_edition_id
                     or payload.get('text_version_id') != version_id
                     or not edition_ids.intersection(payload.get('edition_ids', []))):
                 continue

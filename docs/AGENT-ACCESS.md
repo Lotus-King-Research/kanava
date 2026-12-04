@@ -74,6 +74,11 @@ Auto-translate governs automatic translation starts. The manual Translate untran
 command can start a specific run. Auto-review schedules AI review of accepted text, including
 outstanding reviews when switched on. Auto-fix uses the project's saved round limit and reviews
 each correction before considering another round.
+Switching Auto-review or Auto-fix on returns as soon as the switch is saved. Finding the passages
+it takes up runs afterwards as a `backfill` job, a few passages per transaction, so saves never wait
+behind it. The job is listed with the project's jobs and holds the translation-workflow report and
+Final edit until it finishes. It continues after a restart. Switching off stops it; switching on
+again checks every passage again without queuing the same work twice.
 The project Processing mode and Batch size also govern automatic corrections and their
 follow-up reviews. Batch groups up to the saved number of eligible passages from one
 edition in a model request. Each passage keeps its revision, findings and round count.
