@@ -1193,6 +1193,16 @@ class Pipeline:
                                 operation_id=f'{run.pipeline_run_id}:segmentation', guard=guard)
 
     def process(self, run, profile, preflight):
+        with self.r.transaction() as db:
+            kept = self.s.imported_acceptance.imported(db, run.edition_ids)
+            if kept:  # Imported English is never retranslated, whatever queued or retried this run.
+                self.w.audit(db, run.job_id, 'pipeline.imported_english_kept', {'edition_ids': kept})
+        if kept:
+            remaining = [eid for eid in run.edition_ids if eid not in kept]
+            if not remaining:
+                self._update(run, state='completed', current_stage='imported_english_kept', error=None)
+                return
+            run = self._update(run, edition_ids=remaining)
         with self.r.connection() as db:
             unfinished = [RunStep.model_validate({k: v for k, v in item.items() if k != "entity_version"})
                           for item in self.r.entities(db, "run_step", run.pipeline_run_id) if item["state"] != "completed"]

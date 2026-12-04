@@ -1,0 +1,63 @@
+import {test, expect} from '@playwright/test';
+import {readFile} from 'node:fs/promises';
+import {chooseProject, goToPassage, menuCommand} from './navigation_helpers';
+
+const headers = {'X-Kanava-Client': 'kanava-local-v1'};
+
+test('Processing aligns and accepts imported English unchanged, never offering to translate it', async ({page}) => {
+  test.setTimeout(90000);
+  // A distinct pinned work from the completed-packages spec, so that spec's drafts stay unaccepted.
+  const input = JSON.parse(await readFile('tests/fixtures/completed-work.json', 'utf8'));
+  input.manifest.title = 'Imported acceptance fixture';
+  input.manifest.source_revision = 'pinned-acceptance-test';
+  const response = await page.request.post('/api/completed-packages/import', {headers, data: {operation_id: 'imported-acceptance-browser', package: input}});
+  expect(response.ok(), await response.text()).toBeTruthy();
+  const imported = await response.json();
+  const drafts = await Promise.all([1, 2].map(async sid => (await (await page.request.get(`/api/editions/${imported.edition_id}/segments/${sid}`)).json()).draft));
+  const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
+
+  await page.goto('/'); await chooseProject(page, 'Imported acceptance fixture');
+  await menuCommand(page, 'Processing');
+  const region = page.getByRole('region', {name: 'Processing', exact: true});
+  const panel = region.getByRole('region', {name: 'Imported English', exact: true});
+  await expect(panel).toContainText('0 of 2 passages accepted · 2 waiting');
+  await expect(panel).toContainText('source pinned-accep');
+  await expect(panel).toContainText('never translates or edits the English, starts AI review, or marks a passage Ready');
+  // Imported English is never offered to a translation run.
+  await expect(region.getByRole('button', {name: 'Translate untranslated passages', exact: true})).toHaveCount(0);
+
+  const started = page.waitForResponse(r => r.url().endsWith(`/api/editions/${imported.edition_id}/imported-acceptance`) && r.request().method() === 'POST');
+  await panel.getByRole('button', {name: 'Align and accept imported English', exact: true}).click();
+  const job = await (await started).json();
+  await expect(region.getByRole('region', {name: 'Imported English', exact: true})).toContainText('Waiting');
+  const card = region.locator(`[data-job="${job.job_id}"]`);
+  await expect(card).toContainText('Alignment');
+
+  // The structural alignment fixture stands in for the model; nothing here is live AI.
+  expect((await (await page.request.post('/__test/imported-acceptance/run', {headers})).json()).processed).toBeGreaterThan(0);
+  await page.keyboard.press('Escape');
+  await menuCommand(page, 'Processing');
+  const done = page.getByRole('region', {name: 'Processing', exact: true}).getByRole('region', {name: 'Imported English', exact: true});
+  await expect(done).toContainText('2 of 2 passages accepted');
+  await expect(done.getByRole('button')).toHaveCount(0);
+  await expect(page.locator(`[data-job="${job.job_id}"]`)).toContainText('Done');
+  await page.keyboard.press('Escape');
+
+  // Not a character changed; the accepted wording says where it came from.
+  for (const [index, sid] of [1, 2].entries()) {
+    const state = await (await page.request.get(`/api/editions/${imported.edition_id}/segments/${sid}`)).json();
+    expect(state.head.target_text).toBe(drafts[index].text);
+    expect(state.head.origin).toBe('agent');
+    expect(state.head.request_id).toBeNull();
+    expect(state.ready).toBe(false);
+  }
+  await goToPassage(page, 1);
+  const row = page.locator('.pair-row[data-segment="1"]'); await row.hover();
+  await row.getByRole('button', {name: 'Review', exact: true}).click();
+  const inspector = page.locator('#passage-inspector');
+  await expect(inspector).toContainText('supplied this English unchanged (WORK-1); word links by fixture-aligner');
+  const jobs = await (await page.request.get(`/api/projects/${imported.project_id}/jobs`)).json();
+  expect(jobs.map((item: {kind: string}) => item.kind)).toEqual(['alignment']);  // No AI review was started.
+  await page.screenshot({path: 'test-results/imported-acceptance.png'});
+  expect(errors).toEqual([]);
+});

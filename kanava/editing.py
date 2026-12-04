@@ -254,7 +254,7 @@ class Editor:
             return value
 
     def _commit(self, db, edition_id: str, segment_id: int, request: DraftCommit, *,
-                translation_issues: list[TranslationIssue] | None = None) -> PairRevision:
+                translation_issues: list[TranslationIssue] | None = None, queue_review: bool = True) -> PairRevision:
         edition = self.w.edition(db, edition_id)
         segment = self.w.segment(db, edition.text_version_id, segment_id)
         draft_data, head = self.w.draft(db, edition_id, segment_id), self.w.head(db, edition_id, segment_id)
@@ -335,7 +335,7 @@ class Editor:
         draft.sequence += 1
         draft.base_revision, draft.updated_at = pair.revision, now()
         self._write_draft(db, draft)
-        if self.on_committed:
+        if self.on_committed and queue_review:
             self.on_committed(db, pair, draft.sequence)
         return pair
 
@@ -673,7 +673,14 @@ class Editor:
         with self.r.connection() as db:
             self.w.edition(db, edition_id)
             rows = db.execute("SELECT id FROM revisions WHERE edition_id=? AND segment_id=? ORDER BY revision DESC", (edition_id, segment_id)).fetchall()
-            return [{**self.r.load(db, row[0], kind="pair_revision"), "reviews": self._reviews(db, row[0])} for row in rows]
+            from .imported_acceptance import imported_revision
+            history = []
+            for row in rows:
+                revision = {**self.r.load(db, row[0], kind="pair_revision"), "reviews": self._reviews(db, row[0])}
+                if imported := imported_revision(self.r, db, revision):
+                    revision["imported"] = imported  # Who supplied the wording, for the conversation.
+                history.append(revision)
+            return history
 
     def restore(self, edition_id: str, segment_id: int, revision: int, request: DraftSave):
         with self.r.connection() as db:

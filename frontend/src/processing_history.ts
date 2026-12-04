@@ -1,5 +1,6 @@
 import {api, button, el, report} from './client';
 import {timestamp} from './dates';
+import {importedEditions, importedPanel} from './imported_acceptance';
 import {reason} from './processing_status';
 import type {Job, ProcessingAttempt, RunDetail} from './types';
 interface JobPage {items: Job[]; total: number; next_before: number | null}
@@ -18,7 +19,8 @@ const stages: Record<string, string> = {
   fix_limit: 'round limit reached', fix_changes_requested: 'changes still requested', fix_uncertain: 'review uncertain',
   fix_unchanged: 'no correction applied', fix_stopped: 'stopped before overwriting a change',
   research: 'researching', research_complete: 'research ready', annotation: 'answering', annotation_complete: 'answered',
-  translation_complete: 'translated', final_edit: 'editing Reader edition', final_edit_ready: 'suggestions ready for review',
+  translation_complete: 'translated', imported_accepted: 'imported English accepted', imported_drafts_remain: 'some passages left as drafts',
+  imported_english_kept: 'imported English kept, nothing to translate', final_edit: 'editing Reader edition', final_edit_ready: 'suggestions ready for review',
   final_edit_unchanged: 'no changes suggested', final_edit_held: 'complete · review notes retained', final_edit_superseded: 'reviewed text changed',
 };
 const operations: Record<string, string> = {tokenization: 'Preparing words', translation: 'Translating', phonetics: 'Adding phonetics', policy_checks: 'Checking terms',
@@ -55,6 +57,10 @@ function attemptDetail(attempt: ProcessingAttempt) {
 
 export async function processingHistory(root: HTMLElement, projectId: string, sourceId: string, editionIds: string[], refresh: () => Promise<void>) {
   root.append(el('p', 'muted', 'Editing remains available during processing.'));
+  // Imported English is aligned and accepted as it stands; translation runs never take it.
+  const imported = await importedEditions(editionIds);
+  for (const status of imported) root.append(importedPanel(status, refresh));
+  const translatable = editionIds.filter(id => !imported.some(status => status.edition_id === id));
   const rows = new Map<string, {updated: string; render: (detail: RunDetail) => void}>();
   const list = el('section', 'processing-history'), footer = el('div', 'panel-actions'); list.setAttribute('aria-label', 'Runs');
   root.append(list, footer);
@@ -116,7 +122,7 @@ export async function processingHistory(root: HTMLElement, projectId: string, so
           const stage = run && job.state !== 'completed' ? label(run.current_stage, stages) : run?.current_stage === 'awaiting_human_review' ? stages.awaiting_human_review : '';
           const state = `${label(job.state, states)}${error ? ` · ${reason(error.code)}` : stage ? ` · ${stage}` : ''}`;
           line.replaceChildren(el('span', 'run-kind', label(job.kind, kinds)), el('span', 'run-state', state));
-          if (run && job.kind === 'pipeline' && run.total_segments) line.append(el('span', 'run-progress muted', `${run.completed_segments} / ${run.total_segments}${run.failed_segments ? ` · ${run.failed_segments} failed` : ''}`));
+          if (run && (job.kind === 'pipeline' || job.kind === 'alignment' && run.total_segments > 1) && run.total_segments) line.append(el('span', 'run-progress muted', `${run.completed_segments} / ${run.total_segments}${run.failed_segments ? ` · ${run.failed_segments} failed` : ''}`));
           line.append(timestamp(job.updated_at, 'run-when muted'));
           const actions = el('span', 'run-actions');
           for (const action of (['running', 'queued'].includes(job.state) ? ['pause', 'cancel'] : ['paused', 'failed', 'blocked'].includes(job.state) ? ['resume', 'cancel'] : job.state === 'cancelled' ? ['resume'] : [])) {
@@ -146,8 +152,8 @@ export async function processingHistory(root: HTMLElement, projectId: string, so
       if (page.next_before !== null) footer.append(more);
     } finally { loading = false; more.disabled = false; }
   }
-  root.append(button('Translate untranslated passages', async () => {
-    await api(`/projects/${projectId}/process`, 'POST', {source_edition_id: sourceId, edition_ids: editionIds});
+  if (translatable.length) root.append(button('Translate untranslated passages', async () => {
+    await api(`/projects/${projectId}/process`, 'POST', {source_edition_id: sourceId, edition_ids: translatable});
     if (root.isConnected) await refresh();
   }, 'primary'));
   await load();

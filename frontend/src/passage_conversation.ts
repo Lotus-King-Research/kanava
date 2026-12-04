@@ -15,15 +15,16 @@ import type {CarriedRecord, MemorySuggestion, PassageMemory, Proposal, SegmentSt
  * Ready, in the inspector's foot, acknowledges what is still open (main.ts). Nothing here holds a rule: every
  * decision goes through the operations the earlier Review and Notes tabs used. */
 
-export type Who = 'you' | 'translator' | 'reviewer' | 'editor' | 'agent' | 'checks' | 'memory' | 'imported';
+export type Who = 'you' | 'translator' | 'reviewer' | 'editor' | 'agent' | 'checks' | 'memory' | 'imported' | 'import';
 const names: Record<Who, string> = {you: 'You', translator: 'Translator', reviewer: 'Reviewer', editor: 'Editor', agent: 'Agent',
-  checks: 'Checks', memory: 'Translation memory', imported: 'Imported evidence'};
+  checks: 'Checks', memory: 'Translation memory', imported: 'Imported evidence', import: 'Import'};
 const agents = new Set<Who>(['translator', 'reviewer', 'editor', 'agent']);
 
 export interface Finding {code: string; note: string; source_token_ids: number[]; target_spans: {start: number; end: number}[]; suggestion: string | null}
 export interface Review {review_event_id?: string; reviewer_kind: string; outcome: string; findings: Finding[]; created_at?: string;
   reused_from_review_id?: string | null; policy_outdated?: boolean | null; policy_collections?: {name: string; revision: number}[]}
-interface Revision {pair_revision_id: string; revision: number; target_text: string; origin: string; created_at: string; reviews: Review[]}
+interface Revision {pair_revision_id: string; revision: number; target_text: string; origin: string; created_at: string; reviews: Review[];
+  imported?: {source_revision: string; source_pair_id: string; alignment_model: string}}
 interface Comments {thread: ThreadNote; entries: ThreadNote[]; next_after: number | null}
 interface Page {entries: ThreadNote[]; total: number; next_before: number | null}
 
@@ -517,6 +518,8 @@ export class PassageConversation {
   /** Who made a revision, and what they did, read from its origin (and, for an agent's, from the review before it). */
   private revisedBy(revision: Revision, previous: Revision | undefined): [Who, string] {
     const afterReview = previous?.reviews.some(review => review.reviewer_kind === 'ai' && review.outcome !== 'pass');
+    // Imported English is accepted exactly as delivered; only its word links are the model's.
+    if (revision.imported) return ['import', `supplied this English unchanged (${revision.imported.source_pair_id}); word links by ${revision.imported.alignment_model}`];
     switch (revision.origin) {
       case 'ai': return ['translator', previous ? 'made a new draft' : 'made the first draft'];
       case 'ai_annotation': return ['translator', 'revised the wording in a thread'];

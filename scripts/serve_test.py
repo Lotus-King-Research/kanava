@@ -109,6 +109,16 @@ if __name__ == '__main__':
             from scripts.annotation_fixture import NoteCli
             return {'processed': Pipeline(app.state.services, NoteCli(app.state.services)).run_next()}
 
+        @app.post('/__test/imported-acceptance/run')
+        def run_imported_fixture():
+            # Structural word-alignment fixture, never live AI: runs queued imported-English work to completion.
+            from kanava.pipeline import Pipeline
+            from scripts.imported_fixture import AlignCli
+            pipeline, ran = Pipeline(app.state.services, AlignCli(app.state.services)), 0
+            while ran < 20 and pipeline.run_next():
+                ran += 1
+            return {'processed': ran}
+
         @app.post('/__test/golden-edition/run')
         def run_golden_fixture():
             return {'processed': app.state.services.golden.run_next(app.state.services.pipeline)}

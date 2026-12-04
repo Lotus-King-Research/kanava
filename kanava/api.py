@@ -123,6 +123,8 @@ class Services:
         self.research = Research(self)
         self.pipeline = Pipeline(self)
         self.realignment = Realignment(self)
+        from .imported_acceptance import ImportedAcceptance
+        self.imported_acceptance = ImportedAcceptance(self)
         self.editor.on_saved = self.realignment.on_saved
         self.projects.on_tokenized = self.realignment.on_tokenized
         self.editor.on_committed = self.pipeline.queue_review
@@ -187,6 +189,8 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     external_review_routes(app, services)
     from .golden_api import routes as golden_routes
     golden_routes(app, services)
+    from .imported_acceptance import routes as imported_routes
+    imported_routes(app, services)
     hosts = set(allowed_hosts or ["127.0.0.1", "localhost", "::1"])
     origins = set(allowed_origins or ["http://127.0.0.1:8743", "http://localhost:8743", "http://127.0.0.1:4173", "http://localhost:4173"])
 
@@ -776,8 +780,15 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
                 edition = w.edition(db, eid)
                 if (edition.project_id, edition.source_edition_id, edition.text_version_id) != (project_id, source.source_edition_id, source.active_text_version_id):
                     fail("TARGET_MISMATCH", "Requested editions do not share this exact source edition/version.")
-            result = {"job_id": services.projects._enqueue(db, project_id, body.source_edition_id, body.edition_ids,
+            # Imported English is never retranslated; it is aligned and accepted as it stands.
+            kept = services.imported_acceptance.imported(db, body.edition_ids)
+            editions = [eid for eid in body.edition_ids if eid not in kept]
+            if not editions:
+                fail("IMPORTED_ENGLISH", "Imported English is never retranslated. Use Align imported English in Processing to accept it unchanged.", 409)
+            result = {"job_id": services.projects._enqueue(db, project_id, body.source_edition_id, editions,
                 automatic=False, max_parallel_segments=body.max_parallel_segments, processing=body.processing)}
+            if kept:
+                result["imported_editions_kept"] = kept
             if body.processing is not None and body.processing.mode == "batch":
                 result["requested_batch_size"] = body.processing.batch_size
             r.finish_operation(db, x_operation_id, payload, result)

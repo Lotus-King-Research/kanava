@@ -2478,7 +2478,7 @@ class Workbench {
         more.remove();
         for (const pair of page.items) {
           const item = el('article', 'history-entry');
-          item.append(el('h3', '', `Revision ${pair.revision}`), stamped(el('small', 'muted', `${pair.origin} · `), pair.created_at), el('div', 'translation-preview', pair.target_text), button('Restore as a new draft', async () => {
+          item.append(el('h3', '', `Revision ${pair.revision}`), stamped(el('small', 'muted', `${pair.imported ? 'imported English' : pair.origin} · `), pair.created_at), el('div', 'translation-preview', pair.target_text), button('Restore as a new draft', async () => {
             const session = await this.editableSession(id, eid); await session.flush();
             const draft = await api<Draft>(`/editions/${eid}/segments/${id}/restore/${pair.revision}`, 'POST', {client_id: clientId, operation_id: operation(), expected_sequence: session.sequence, expected_parent_revision: session.revision, text: '', alignment: null, marks: [], origin: 'human', provenance_ref: null});
             session.replace(draft); notify('Earlier text restored as a draft.');

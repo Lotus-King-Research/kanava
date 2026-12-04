@@ -9,6 +9,7 @@ from contextlib import nullcontext
 from pydantic import SkipValidation, ValidationError, field_serializer
 
 from .contracts import (
+    AlignmentResponse,
     Diagnostic,
     ExecutionProfile,
     GeminiReviewProfile,
@@ -52,6 +53,23 @@ class CorrectionBatchResponse(PartialBatchResponse[TranslationResponse]):
     @classmethod
     def model_json_schema(cls, *args, **kwargs):
         return BatchResponse[TranslationResponse].model_json_schema(*args, **kwargs)
+
+
+class AlignmentBatchResponse(PartialBatchResponse[AlignmentResponse]):
+    @classmethod
+    def model_json_schema(cls, *args, **kwargs):
+        return BatchResponse[AlignmentResponse].model_json_schema(*args, **kwargs)
+
+
+MEMBER_SCHEMAS = {'review': ReviewItem, 'alignment': AlignmentResponse}
+
+
+def passage_of(binding, batch_context):
+    """The passage a batch member answers, for diagnostics."""
+    if binding.get('target_segment_id'):
+        return binding['target_segment_id']
+    context = {**batch_context['shared'], **binding['context']}
+    return context['pair']['segment_id'] if 'pair' in context else context['binding']['segment_id']
 
 
 REVIEW_FORMAT_ERRORS = {'SCHEMA_INVALID', 'VALIDATION_FAILED', 'RESPONSE_ENVELOPE_INVALID',
@@ -133,8 +151,9 @@ class BatchProcessing:
                 else:
                     context = self.r.document(db, request.context_ref)
                     identity_fields = {}
-                if operation == "review":
+                if operation in {"review", "alignment"}:
                     context["policy"] = self.s.policies.model_context(context["policy"])
+                if operation == "review":
                     if queued_jobs and request.request_id in queued_jobs:
                         identity_fields["queued_job_id"] = queued_jobs[request.request_id]
                 contexts.append({"request_id": request.request_id, "context": context, **identity_fields})
@@ -156,7 +175,7 @@ class BatchProcessing:
                 fail('RESPONSE_ENVELOPE_INVALID', 'The batch does not contain this passage request.')
             diagnostics = []
             if operation == 'review' or apply_member:
-                member_schema = ReviewItem if operation == 'review' else TranslationResponse
+                member_schema = MEMBER_SCHEMAS.get(operation, TranslationResponse)
                 outputs, counts = {}, Counter()
                 for index, raw in enumerate(value.items):
                     item_id = raw.get('request_id') if isinstance(raw, dict) else getattr(raw, 'request_id', None)
@@ -178,8 +197,7 @@ class BatchProcessing:
                 for member_id, binding in expected.items():
                     if counts[member_id] == 1:
                         continue
-                    context = {**batch_context['shared'], **binding['context']}
-                    passage = binding.get('target_segment_id') or context['pair']['segment_id']
+                    passage = passage_of(binding, batch_context)
                     diagnostics.append(Diagnostic(
                         code='BATCH_ITEM_MISSING' if not counts[member_id] else 'BATCH_ITEM_DUPLICATED',
                         path='items', message=f'Passage {passage}, request_id {member_id}: returned '
@@ -237,7 +255,7 @@ class BatchProcessing:
                 db.execute("SAVEPOINT batch_member")
                 try:
                     ref = self.r.record(db, child.attempt_id, "execution", child)
-                    if operation == "translation":
+                    if operation in {"translation", "alignment"}:
                         # The validated parent executed every member using the same profile.
                         member = self.r.load(db, member_id)
                         if member["execution_profile_ref"] != child.execution_profile_ref:
@@ -264,7 +282,7 @@ class BatchProcessing:
                     if stop_member and stop_member(db, member_id, exc, child):
                         stopped[member_id] = exc.payload()
                     elif exc.code in MEMBER_VALIDATION_ERRORS:
-                        passage = binding.get('target_segment_id') or {**batch_context['shared'], **binding['context']}['pair']['segment_id']
+                        passage = passage_of(binding, batch_context)
                         failure = failure or KanavaError(exc.code,
                             f"Batch item {member_id} (passage {passage}): {exc.message}",
                             exc.status, exc.diagnostics)
