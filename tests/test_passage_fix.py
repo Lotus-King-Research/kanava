@@ -494,6 +494,12 @@ def test_batched_fix_members_keep_independent_guards_and_retries(batched_correct
             assert worker.run_next(repairs=True)
             assert [operation for operation, _ in fixture.calls] == ['review', 'translation', 'review']
             assert s.editor.state(eid, 2)['fix']['stage'] == 'fix_passed'
+            # The pause and its resumed acceptance leave one attempt and no failure in the job history.
+            history = HistoryPages(s)
+            step, = [step for step in history.job(companion, include_attempts=True)['steps'] if step['key'] == 'translation:fix:1']
+            assert step['state'] == 'completed' and [item['attempt_id'] for item in step['attempts']] == step['attempt_ids']
+            assert len(step['attempt_ids']) == 1
+            assert not [item for item in history.failures(companion)['items'] if item.get('step_key') == 'translation:fix:1']
         else:
             assert state['fix']['stage'] == 'fix_stopped'
             assert state['draft']['marks'][0]['kind'] == 'italic'
