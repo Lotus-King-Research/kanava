@@ -83,8 +83,8 @@ def _parser():
         command.add_argument("edition_id")
         command.add_argument("--base-url", default=argparse.SUPPRESS)
     imported_accept.add_argument("--operation-id", required=True)
-    imported_accept.add_argument("--batch-size", type=int, metavar="PASSAGES", choices=range(1, 21),
-                                 help="Passages per alignment model call (1–20, default 8).")
+    imported_accept.add_argument("--batch-size", type=int, metavar="PASSAGES", choices=range(1, 41),
+                                 help="Passages per alignment model call (1–40, default 8).")
     imported_accept.add_argument("--parallel", type=int, choices=range(1, 5),
                                  help="Concurrent alignment calls (1–4, default 2).")
     translate = commands.add_parser("translate", help="Import Tibetan, install policy, and start native processing.")

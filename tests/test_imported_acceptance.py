@@ -387,3 +387,26 @@ def test_a_shared_editor_sees_the_status_but_only_the_owner_starts_a_run(hosted)
     refused = editor.post(f'/api/editions/{edition}/imported-acceptance', headers=user, json={'operation_id': identity()})
     assert refused.status_code == 404
     assert owner.get(f'/api/editions/{edition}/imported-acceptance').json()['can_start'] is True
+
+
+def test_batches_split_only_when_the_cli_budget_would_refuse_them(client, monkeypatch):
+    """The split uses the CLI's own budget rule, including the model's extended window."""
+    import types
+
+    from kanava.contracts import ExecutionProfile
+
+    s = client.app.state.services
+    acceptance = s.imported_acceptance
+    with s.workspace.repo.transaction() as db:
+        run = types.SimpleNamespace(execution_profile_ref=s.workspace.repo.artifact(db, ExecutionProfile()))
+    checked = {'context_window': 500_000, 'effective_context_window': 475_000,
+               'model_metadata': {'max_context_window': 872_000, 'effective_context_window_percent': 95}}
+    sizes = {}
+    monkeypatch.setattr(acceptance, '_context_bytes', lambda requests: sizes[len(requests)])
+    sizes.update({4: 600_000, 2: 300_000, 1: 150_000})
+    assert [len(part) for part in acceptance._fit({'run': run, 'preflight': lambda _: checked}, [object()] * 4)] == [4]
+    sizes.update({4: 900_000, 2: 450_000})
+    assert [len(part) for part in acceptance._fit({'run': run, 'preflight': lambda _: checked}, [object()] * 4)] == [2, 2]
+    # Without model metadata (a fixture or an unavailable preflight) the standard default applies.
+    sizes.update({4: 450_000, 2: 225_000})
+    assert [len(part) for part in acceptance._fit({'run': run, 'preflight': lambda _: {'fixture': True}}, [object()] * 4)] == [2, 2]

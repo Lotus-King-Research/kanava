@@ -10,7 +10,7 @@
     },
     "batch_size": {
       "default": 8,
-      "maximum": 20,
+      "maximum": 40,
       "minimum": 1,
       "title": "Batch Size",
       "type": "integer"

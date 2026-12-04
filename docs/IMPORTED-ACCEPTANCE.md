@@ -14,7 +14,7 @@ This operation takes an imported English edition to accepted text without changi
 | | API | CLI |
 | --- | --- | --- |
 | What an imported edition still needs; no writes | `GET /api/editions/{edition_id}/imported-acceptance` | `kanava agent imported-status EDITION_ID` |
-| Start one durable run | `POST /api/editions/{edition_id}/imported-acceptance` with `ImportedAcceptanceStart` `{operation_id, batch_size?, parallel?}` | `kanava agent imported-accept EDITION_ID --operation-id ID [--batch-size 1–20] [--parallel 1–4]` |
+| Start one durable run | `POST /api/editions/{edition_id}/imported-acceptance` with `ImportedAcceptanceStart` `{operation_id, batch_size?, parallel?}` | `kanava agent imported-accept EDITION_ID --operation-id ID [--batch-size 1–40] [--parallel 1–4]` |
 | Pause, resume, retry or cancel | `POST /api/jobs/{job_id}/control` | `kanava agent control JOB_ID ACTION` |
 
 In the app, **Processing** shows an **Imported English** section for each imported edition: accepted, waiting, needing attention and changed passages, and one action, **Align and accept imported English**, which calls the same operation. The run appears under Runs as an Alignment run with the usual pause, resume and cancel. The passage conversation and History name the import as the source of the wording.
@@ -25,7 +25,7 @@ Only drafts that still hold exactly the imported English and marks qualify. A dr
 
 ### Bounded requests
 
-An editor's per-passage alignment request sends the whole source. A whole book cannot: Dra Thal Gyur's source (468 KB) and shared policy (321 KB) together exceed the model's context. A bulk run therefore sends `source_window`, the exact source passages around each batch (two passages on each side), with the complete retained glossary and guidelines, and says so in the instructions. A batch whose exact context would exceed 400 KB is split before it is sent; the CLI's own budget check stays authoritative.
+An editor's per-passage alignment request sends the whole source. A whole book cannot: Dra Thal Gyur's source (468 KB) and shared policy (321 KB) together exceed the model's context. A bulk run therefore sends `source_window`, the exact source passages around each batch (two passages on each side), with the complete retained glossary and guidelines, and says so in the instructions. A batch whose exact prompt would not fit the alignment model's context, by the CLI's own budget rule (which can use the model's extended window), is split before it is sent.
 
 ## Provenance
 

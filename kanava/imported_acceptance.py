@@ -25,9 +25,10 @@ from .storage import AUDIT_ACTOR, SHARED_PROJECT, identity, now
 CLIENT = 'imported-acceptance'
 ACTIVE = ('queued', 'running', 'paused', 'blocked', 'failed')
 WINDOW = 2  # Exact neighbouring source passages on each side of a batch.
-# UTF-8 bytes of one batch's model context. With the CLI's reserves this stays inside the model's standard
-# window; the CLI's own budget check remains authoritative.
+# A batch is split when its prompt would not fit the alignment model's context by the CLI's own budget rule
+# (which may use the model's extended window). Without model metadata (fixtures), this many context bytes.
 CONTEXT_BUDGET = 400_000
+PROMPT_OVERHEAD = 24_000  # Instructions, request identity and room for repair diagnostics around the context.
 STOP_CODES = {'PROPOSAL_STALE', 'DRAFT_CONFLICT', 'IMPORTED_CHANGED'}
 REASON = 'Accept the imported English unchanged, with its model word alignment.'
 
@@ -321,16 +322,42 @@ class ImportedAcceptance:
 
     def _group(self, context, group):
         requests = [self.s.realignment.model_request(request_id) for request_id in self._members(context, group)]
-        for part in self._fit(requests):
+        for part in self._fit(context, requests):
             first, last = part[0].segment_id, part[-1].segment_id
             self._batch(context, f'alignment:batch:{first}-{last}', part)
 
-    def _fit(self, requests):
-        """Split a group whose exact batch context would exceed the budget."""
-        if len(requests) == 1 or self._context_bytes(requests) <= CONTEXT_BUDGET:
+    def _fit(self, context, requests):
+        """Split a group whose exact batch prompt would not fit the alignment model's context."""
+        if len(requests) == 1 or self._fits(context, requests):
             return [requests]
         middle = len(requests) // 2
-        return self._fit(requests[:middle]) + self._fit(requests[middle:])
+        return self._fit(context, requests[:middle]) + self._fit(context, requests[middle:])
+
+    def _fits(self, context, requests):
+        size = self._context_bytes(requests) + PROMPT_OVERHEAD
+        checked, profile = self._checked(context)
+        if not isinstance(checked, dict) or not checked.get('effective_context_window'):
+            return size <= CONTEXT_BUDGET + PROMPT_OVERHEAD
+        from .cli import Cli
+
+        try:
+            Cli.budget(bytes(size), json_bytes(AlignmentBatchResponse.model_json_schema()), checked, profile)
+        except KanavaError:
+            return False
+        return True
+
+    def _checked(self, context):
+        """The alignment model's retained preflight for this run (its context window), once per run."""
+        if 'checked' not in context:
+            with self.r.connection() as db:
+                profile = self._alignment_profile(db, context['run'])
+            preflight = context['preflight']
+            try:
+                checked = preflight(profile) if callable(preflight) else preflight
+            except KanavaError:
+                checked = None  # The call itself reports an unavailable model or sign-in.
+            context['checked'] = (checked, profile)
+        return context['checked']
 
     def _context_bytes(self, requests):
         with self.r.connection() as db:
