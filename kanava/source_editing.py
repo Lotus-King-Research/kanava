@@ -26,6 +26,7 @@ from .storage import AUDIT_ACTOR, identity, now
 class SourceEditing:
     def __init__(self, projects):
         self.projects, self.w, self.r = projects, projects.w, projects.r
+        self.carry_forward = None  # Translation memory, wired by Services once policies and memory exist.
 
     def _get(self, db, draft_id):
         return self.r.entity(db, draft_id, SourceDraft, 'source_draft')
@@ -230,13 +231,17 @@ class SourceEditing:
                        'source_draft_ref': draft_ref, 'entries': self._lineage(base, segments, pieces) if draft.base_manifest_ref else [], 'actor': 'agent' if AUDIT_ACTOR.get() == 'agent' else 'local-user', 'created_at': now()}
             lineage_ref = self.r.artifact(db, SourceLineage.model_validate(lineage))
             self.r.save_setting(db, version.text_version_id, 'source_lineage', {'lineage_ref': lineage_ref}, 0)
-            editions = []
+            editions, carried = [], []
             for parent in self.r.entities(db, 'translation_edition', draft.project_id):
                 if parent['source_edition_id'] == draft.parent_source_edition_id and parent['text_version_id'] == draft.base_text_version_id and not parent['archived']:
                     edition = self.projects._edition(db, draft.project_id, EditionCreate(name=parent['name'], language=parent['target_language'], purpose=parent['purpose'],
                         source_edition_id=source.source_edition_id, text_version_id=version.text_version_id, parent_edition_id=parent['translation_edition_id']))
                     self._copy_policies(db, parent['translation_edition_id'], edition.translation_edition_id, draft.project_id)
                     editions.append(edition)
+                    # Unchanged passages keep their English; only changed or unproven ones are translated again.
+                    if self.carry_forward is not None and lineage['entries']:
+                        carried.append(self.carry_forward.apply(db, parent['translation_edition_id'], edition.translation_edition_id,
+                                                                lineage_ref, request.operation_id))
             project, pv = self.r.entity(db, draft.project_id, Project, 'project')
             project.selected_source_edition_id, project.updated_at = source.source_edition_id, now()
             self.r.put_entity(db, project.project_id, 'project', project, pv, project.project_id)
@@ -245,6 +250,7 @@ class SourceEditing:
             self.w.audit(db, source.source_edition_id, 'source.checkpoint', {'source_draft_id': draft_id, 'parent_text_version_id': draft.base_text_version_id,
                 'text_version_id': version.text_version_id, 'lineage_ref': lineage_ref, 'import_id': imported.import_id, 'reason': draft.reason})
             result = {'source_edition': source.model_dump(), 'editions': [e.model_dump() for e in editions], 'lineage_ref': lineage_ref,
+                      'carry_forward': carried,
                       'job_id': self.projects._enqueue(db, draft.project_id, source.source_edition_id, [e.translation_edition_id for e in editions])}
             self.r.finish_operation(db, request.operation_id, payload, result)
             return result

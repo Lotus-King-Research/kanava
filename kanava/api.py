@@ -42,6 +42,7 @@ from .contracts import (
     FormattingInput,
     GeminiKeyInput,
     JobControl,
+    MemoryCarryForward,
     MemoryReuse,
     Model,
     PassageFixInput,
@@ -128,6 +129,10 @@ class Services:
         self.editor.on_reviewed = self.pipeline.fixes.review_created
         self.editor.fix_status = self.pipeline.fixes.status
         self.policies.on_changed = self.pipeline.policy_changed
+        from .carry_forward import CarryForward
+        self.carry_forward = CarryForward(self)
+        self.source_editing.carry_forward = self.carry_forward
+        self.editor.memory_status = self.carry_forward.passage
         self.phonetics = self.pipeline.phonetics
         from .phonetic_editing import PhoneticEditing
         self.phonetic_editing = PhoneticEditing(self)
@@ -991,6 +996,19 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     @app.post("/api/editions/{edition_id}/segments/{segment_id}/reuse")
     def memory_reuse(edition_id: str, segment_id: int, body: MemoryReuse):
         return services.memory.reuse(edition_id, segment_id, body)
+
+    @app.get("/api/editions/{edition_id}/carry-forward")
+    def carry_forward_report(edition_id: str, after: int = 0, limit: int = 100,
+                             outcome: Literal["carried", "translate", "kept"] | None = None):
+        return services.carry_forward.report(edition_id, after=after, limit=limit, outcome=outcome)
+
+    @app.post("/api/editions/{edition_id}/carry-forward")
+    def carry_forward(edition_id: str, body: MemoryCarryForward):
+        return services.carry_forward.run(edition_id, body)
+
+    @app.post("/api/editions/{edition_id}/segments/{segment_id}/memory-suggestions")
+    def use_memory_suggestion(edition_id: str, segment_id: int, body: MemoryReuse):
+        return services.carry_forward.use(edition_id, segment_id, body)
 
     @app.post("/api/projects/{project_id}/research")
     def research(project_id: str, body: ResearchInput):

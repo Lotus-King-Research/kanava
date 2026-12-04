@@ -174,6 +174,25 @@ if __name__ == '__main__':
             s.projects.segment(p['source_edition']['active_text_version_id'], [SegmentProposal(text=text, type='prose', formatting='body', list_item_id=None, boundary_uncertain=False, boundary_reason=None) for text in source], ref)
             return p
 
+        @app.post('/__test/carry/project')
+        def create_carry_fixture():
+            # Five translated verse lines, so a correction of line 3 keeps lines 1 and 5 (translation memory, #47).
+            s = app.state.services
+            lines = [('བོད་ ཡིག།', ['བོད་', 'ཡིག', '།'], 'Tibetan script.'), ('ཆོས་ ཉིད།', ['ཆོས་', 'ཉིད', '།'], 'Reality itself.'),
+                     ('སེམས་ ཉིད།', ['སེམས་', 'ཉིད', '།'], 'Mind itself.'), ('རང་ བཞིན།', ['རང་', 'བཞིན', '།'], 'Its own nature.'),
+                     ('ཡེ་ ཤེས།', ['ཡེ་', 'ཤེས', '།'], 'Primordial wisdom.')]
+            operation_id = identity('carry-fixture_')
+            p = s.projects.create(ProjectCreate(title=identity('Carry fixture '), text='\n\n'.join(bo for bo, _, _ in lines),
+                include_word_translation=True), operation_id)
+            version_id = p['source_edition']['active_text_version_id']
+            with s.workspace.repo.transaction() as db:
+                provenance = s.workspace.repo.artifact(db, {'schema_version': 1, 'actor': 'carry browser fixture; synthetic translations'})
+            s.projects.segment(version_id, [SegmentProposal(text=bo, type='verse', formatting='body', list_item_id=None,
+                boundary_uncertain=False, boundary_reason=None) for bo, _, _ in lines], provenance)
+            for segment_id, (_, words, en) in enumerate(lines, 1):
+                translate(s, p, version_id, segment_id, words, en, operation_id, provenance)
+            return p
+
         @app.post('/__test/reader/scale')
         def create_scale_fixture():
             from scale_fixture import seed_scale

@@ -6,8 +6,9 @@ import pytest
 
 from kanava.accounts import Accounts
 from kanava.api import Services
+from kanava.contracts import ProjectCreate
 from kanava.errors import KanavaError
-from kanava.server_cli import backup
+from kanava.server_cli import backup, restore_accounts
 
 
 def git(path, *args):
@@ -173,3 +174,22 @@ def test_timed_out_batch_splits_in_order_and_preserves_every_checkpoint(git_libr
     assert transport.publish(checkout) == pending[-1]
     assert sent == [pending[-1], pending[0], pending[-1]]
     assert git(remote, "rev-parse", "main") == pending[-1]
+
+
+def test_backup_leaves_out_access_to_a_removed_owner_library(git_library, tmp_path):
+    root, checkout, _ = git_library
+    accounts = Accounts(root)
+    owner, = (account['id'] for account in accounts.list())
+    editor = accounts.create('editor', 'fixture-long-password')
+    services = Services(root / 'accounts' / owner / 'library')
+    project = services.projects.create(ProjectCreate(title='Shared project', text='ཆོས།', auto_process=False),
+                                       'shared-project')['project']['project_id']
+    accounts.add_project_editor(owner, 'library', project, 'editor')
+    # This grant outlived its owner library, which is no longer on disk.
+    accounts.add_project_editor(owner, 'removed', 'project_removed', 'editor')
+    backup(root, checkout)
+    manifest = json.loads((checkout / 'accounts.json').read_bytes())
+    assert [(grant['owner_library'], grant['project_id']) for grant in manifest['project_editors']] == [('library', project)]
+    restore_accounts(checkout, tmp_path / 'recovered')
+    assert Accounts(tmp_path / 'recovered').shared_projects(editor, 'library') == [
+        {'owner_id': owner, 'owner_library': 'library', 'project_id': project, 'owner': 'backup-test'}]

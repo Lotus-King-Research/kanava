@@ -1795,6 +1795,7 @@ class Workbench {
     const conversation = new PassageConversation({projectId: project, editionId: eid, libraryId: this.appearance.libraryId, segmentId: id,
       prepare: async () => {await this.flush(); if (this.project?.project.project_id !== project || this.edition?.translation_edition_id !== eid) throw new Error('Draft retained. Reopen its project and edition to post.');},
       decide: (proposalId, decision) => this.decideSuggestion(id, eid, proposalId, decision),
+      useMemory: (recordId, seen) => this.useMemorySuggestion(id, eid, recordId, seen),
       changed: fresh => {
         // A review that arrives while the tab is open updates the counts and the foot. After a save has set the active
         // passage's state aside to be read again, the shown state still follows, so the foot and its controls agree.
@@ -1825,6 +1826,17 @@ class Workbench {
     }
     const result = await api<{draft: Draft | null}>('/proposals/decide', 'POST', {operation_id: operation(), client_id: clientId, proposal_ids: [proposalId], decision});
     if (result.draft && session && this.edition?.translation_edition_id === eid && this.sessions.get(id) === session) {session.replace(result.draft); if (this.active === id) await this.activate(id);}
+  }
+  /** Translation memory: take one offered earlier wording as a guarded working draft (carry_forward.py). The guards are the
+   * draft and revision the suggestion was compared with, as this editor holds them; a newer draft from anywhere else is refused. */
+  private async useMemorySuggestion(id: number, eid: string, recordId: string, seen: {sequence: number; revision: number}) {
+    const session = await this.editableSession(id, eid); await session.flush();
+    if (session.conflicted) throw new Error('Resolve the draft conflict before using the earlier wording.');
+    if (this.edition?.translation_edition_id !== eid || this.sessions.get(id) !== session) throw new Error('The edition changed. Reopen this passage in its original edition.');
+    if (session.sequence !== seen.sequence || session.revision !== seen.revision) throw new Error('This passage changed since the earlier wording was offered. Check the current wording, then choose again.');
+    const draft = await api<Draft>(`/editions/${eid}/segments/${id}/memory-suggestions`, 'POST', {operation_id: operation(), record_id: recordId,
+      client_id: clientId, expected_sequence: seen.sequence, expected_parent_revision: seen.revision});
+    if (this.edition?.translation_edition_id === eid && this.sessions.get(id) === session) {session.replace(draft); if (this.active === id) await this.activate(id);}
   }
   /** One more round from the foot: the translator revises from the current review's findings and the reviewer checks it. */
   private async requestFix() {
@@ -2675,7 +2687,7 @@ class Workbench {
     try {
     if(this.glossaryTable){await this.closeGlossaryTable(false);}
     await this.flush();this.tableFocus=document.activeElement as HTMLElement;this.tableInspector=this.inspectorMotion.open;
-    const table=new GlossaryTable(policyId,this.appearance.libraryId,this.edition.target_language,()=>this.closeGlossaryTable());
+    const table=new GlossaryTable(policyId,this.appearance.libraryId,this.edition.target_language,()=>this.closeGlossaryTable(),this.project?.shared_by?this.edition.project_id:undefined);
     this.glossaryTable=table;recoveryStorage.setItem(this.glossaryTableKey(),policyId);this.top.inert=true;this.scroll.inert=true;this.top.setAttribute('aria-hidden','true');this.scroll.setAttribute('aria-hidden','true');
     this.main.append(table.root);if(this.fullscreen)this.fullscreen.root.inert=true;void this.inspectorMotion.set(false);void this.syncPublish();this.syncToolbar();
     table.root.animate({opacity:[0,1],transform:['translateY(4px)','translateY(0)']},motion());

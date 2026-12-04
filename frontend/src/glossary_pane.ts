@@ -34,6 +34,8 @@ export class GlossaryPane {
   private advanced!:PairDisclosure; private quickBusy=false; private changingCollection=false; private quickState:(()=>void)|null=null; private helpSequence=0; private helpScroll=0; private helpOpen=false;
   constructor(private root:HTMLElement,private projectId:string,private edition:Edition,private library:string,private actions:Actions) {}
   private get endpoint(){return `/projects/${this.projectId}/glossary`;}
+  /** A shared project's table names that project: an owned project may use the same policy ID. */
+  private table(id:string){return `/policies/${id}/table`+(this.actions.shared?`?project_id=${encodeURIComponent(this.projectId)}`:'');}
   private get current(){return this.data.collections.find(c=>c.id===this.collection);}
   private get quickKey(){return `kanava-glossary-quick:${this.library}:${clientId}:${this.collection}`;}
   async mount() {
@@ -86,9 +88,9 @@ export class GlossaryPane {
     const current=this.current;
     manage.append(this.stateLine());
     if(current?.kind==='glossary'&&current.editable){
-      const table=iconButton('table','Edit collection',()=>this.table(current.id));table.classList.add('glossary-edit-collection');table.setAttribute('aria-pressed','false');
+      const table=iconButton('table','Edit collection',()=>this.openTable(current.id));table.classList.add('glossary-edit-collection');table.setAttribute('aria-pressed','false');
       table.append(el('span','','Edit collection'));const open=el('div','glossary-table-launch');open.append(table,el('small','muted','All eight columns · autosaved'));manage.append(open);
-      if(current.incomplete)manage.append(button(`${current.incomplete} unfinished rows · Continue in table`,()=>this.table(current.id),'quiet glossary-recovery-link'));
+      if(current.incomplete)manage.append(button(`${current.incomplete} unfinished rows · Continue in table`,()=>this.openTable(current.id),'quiet glossary-recovery-link'));
     }else if(current?.kind==='padma'){
       const references=el('div','glossary-tools');references.role='group';references.setAttribute('aria-label','Reference collection actions');
       if(!current.installed){
@@ -149,7 +151,7 @@ export class GlossaryPane {
     await flushPolicies();await this.openSettings();this.use(id);return true;
   }
   /** Edit collection, and a word's row: the table edits the saved collection, so a draft of it in Collection settings is applied first. */
-  private async table(id:string,entry?:string){await this.settingsPane?.applyDraft(id);await this.actions.table(id,entry);}
+  private async openTable(id:string,entry?:string){await this.settingsPane?.applyDraft(id);await this.actions.table(id,entry);}
   private quickEntry(){
     let quick:Quick={cells:Array(8).fill('')};try{quick=JSON.parse(recoveryStorage.getItem(this.quickKey)??'null')??quick;}catch{/* Preserve unreadable recovery outside this form. */}
     if(!Array.isArray(quick.cells)||quick.cells.length!==8)quick={cells:Array(8).fill('')};
@@ -179,7 +181,7 @@ export class GlossaryPane {
       this.quickBusy=true;state();note.textContent='Adding word…';
       quick.attempt??={operation_id:operation(),client_id:clientId,language:'en',patches:[{entry_id:operation(),before:null,after:[...quick.cells],after_id:null}]};retain();
       const attempted=quick.attempt;
-      try{const result=await api<{rows:unknown[]}>(`/policies/${collection}/table`,'PATCH',attempted,attempted.operation_id);
+      try{const result=await api<{rows:unknown[]}>(this.table(collection),'PATCH',attempted,attempted.operation_id);
         settleFormRecovery<Quick>(key,q=>q.attempt?.operation_id===attempted.operation_id,q=>{
           const next=structuredClone(q);if(JSON.stringify(next.cells)===JSON.stringify(attempted.patches[0].after))next.cells=Array(8).fill('');delete next.attempt;return next;
         },'Word added · saved');if(this.current?.id===collection){this.current.count=result.rows.length;this.content.querySelector('.glossary-collection-state')?.replaceWith(this.stateLine());}
@@ -211,7 +213,7 @@ export class GlossaryPane {
         if(match.kind==='glossary'){
           const title=el('div','glossary-word-title');title.append(el('span','tibetan',match.cells![0]||'Unfinished Tibetan'),el('span','glossary-english',match.cells![1]||'English not entered'));card.append(title,el('small','muted',match.collection_name));
           if(match.cells![2])card.append(el('p','glossary-word-excerpt',match.cells![2]));
-          if(match.editable)actions.append(iconButton('table','Edit word in table',()=>this.table(match.collection_id,match.entry_id)));
+          if(match.editable)actions.append(iconButton('table','Edit word in table',()=>this.openTable(match.collection_id,match.entry_id)));
         }else{card.append(dictionaryEntry(match as DictionaryEntry));}
         actions.append(iconButton('copy',match.kind==='padma'?'Copy to glossary draft':'Copy word to selected glossary',()=>this.copyWord(match)));card.append(actions);results.append(card);
       }
@@ -309,7 +311,7 @@ export class GlossaryPane {
   /** Export collection: the table as CSV, unfinished rows included, or the saved collection, complete, as JSON. */
   private export(){
     const current=this.current;if(current?.kind!=='glossary')return;
-    const table=()=>api<{revision:number;rows:{entry_id:string;cells:string[]}[]}>(`/policies/${current.id}/table`);
+    const table=()=>api<{revision:number;rows:{entry_id:string;cells:string[]}[]}>(this.table(current.id));
     exportCollection(current.name,async()=>(await api<{policy:Policy}>(`/policies/${current.id}/revisions/${(await table()).revision}`)).policy,async()=>(await table()).rows);
   }
   private async create(duplicate=false){

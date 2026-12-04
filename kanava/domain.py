@@ -107,8 +107,18 @@ class Workspace:
         self.repo.event(db, manifest.text_version_id, "segmentation.accepted", {"manifest_ref": ref})
         return ref
 
+    def manifest_ref(self, db, version_id: str) -> str:
+        """The frozen manifest's hash, checked against its retained record without parsing every passage."""
+        row = db.execute("SELECT record_id,artifact_ref FROM manifests WHERE text_version_id=?", (version_id,)).fetchone()
+        if not row:
+            fail("MANIFEST_MISSING", "This text has not been divided into passages yet.", 409)
+        if self.repo.reference(db, row[0]) != row[1]:
+            fail("HASH_MISMATCH", "Manifest projection differs from retained artifact.", 500)
+        return row[1]
+
     def snapshot(self, db, snapshot: TokenSnapshot, text: str) -> str:
-        _, manifest_ref = self.manifest(db, snapshot.text_version_id)
+        # Only the binding hash is needed here; a long text's manifest is not reparsed for every passage.
+        manifest_ref = self.manifest_ref(db, snapshot.text_version_id)
         segment = self.segment(db, snapshot.text_version_id, snapshot.segment_id)
         if snapshot.manifest_hash != manifest_ref or snapshot.text_sha256 != digest(text):
             fail("TOKEN_SNAPSHOT_INVALID", "Snapshot source binding or text hash is incorrect.")

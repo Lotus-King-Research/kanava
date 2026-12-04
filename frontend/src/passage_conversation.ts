@@ -6,7 +6,7 @@ import {ExternalReviewPane} from './external_reviews';
 import {ThreadComposer, type SourceNoteAnchor} from './thread_composer';
 import {closeReasonDialog, postHistory, type ThreadNote} from './note_threads';
 import type {Note, NoteTools} from './editorial';
-import type {Proposal, SegmentState} from './types';
+import type {CarriedRecord, MemorySuggestion, PassageMemory, Proposal, SegmentState} from './types';
 
 /** The passage conversation, the Review tab: everything raised, answered, changed and checked about one passage,
  * told as threads. A sentence says where the passage stands. A new thread starts at the top. Open threads follow,
@@ -33,6 +33,8 @@ export interface ConversationHost {
   projectId: string; editionId: string; libraryId: string; segmentId: number;
   prepare: () => Promise<void>;
   decide: (proposalId: string, decision: 'accept' | 'decline') => Promise<void>;
+  /** Take one offered translation memory wording as a guarded working draft, over exactly the passage state shown. */
+  useMemory?: (recordId: string, seen: {sequence: number; revision: number}) => Promise<void>;
   /** A newer state of the passage arrived (counts, the foot, the passage itself). */
   changed: (state: SegmentState) => void;
   summarized: (summary: PassageSummary) => void;
@@ -58,6 +60,22 @@ const finalEdit = (proposal: Proposal) => proposal.reason.startsWith(FINAL_EDIT)
 const reasonOf = (proposal: Proposal) => finalEdit(proposal) ? proposal.reason.slice(FINAL_EDIT.length) : proposal.reason;
 const noteState = (note: Note) => note.state === 'resolved' ? 'completed' : note.state;
 const humanize = (code: string) => code.replaceAll('_', ' ').toLowerCase();
+/** Why the earlier English was not carried across the source correction, as carry_forward.py decided. */
+const MEMORY_REASONS: Record<string, string> = {
+  source_edited: 'The Tibetan of this passage was corrected, so it is translated again.',
+  split: 'This passage was split from a longer one, so it is translated again.',
+  merged: 'This passage joins passages that were separate, so it is translated again.',
+  split_merged: 'The passage boundaries here were redrawn, so it is translated again.',
+  context_changed: 'A neighbouring passage changed, so the sentence around it may read differently; it is translated again.',
+  evidence_changed: 'The witness evidence for this passage differs, so it is translated again.',
+  policy_changed: 'The glossary or guidelines for this passage changed since it was translated, so it is translated again.',
+  language_changed: 'This edition translates into another language.',
+  purpose_changed: 'This edition has another name or purpose.',
+  mapping_unverified: 'Its word mapping could not be checked against the corrected source, so it is translated again.',
+  destination_edited: 'This passage already had its own wording here, which was kept.',
+  no_translation: 'The earlier edition had no English for this passage.',
+  no_lineage: 'Kanava could not match this passage to the earlier source.',
+};
 const hash = (text: string) => {let value = 0; for (const char of text) value = (value * 31 + char.codePointAt(0)!) | 0; return (value >>> 0).toString(36);};
 
 /** Who wrote a note: the translator, the editor's final pass, another agent, an import, or you. */
@@ -377,7 +395,7 @@ export class PassageConversation {
     const state = await api<SegmentState>(`/editions/${this.host.editionId}/segments/${this.host.segmentId}`);
     if (!this.alive || ticket !== this.stateTicket) return;
     const key = JSON.stringify([state.head?.revision, state.draft?.sequence, state.head?.translation_issues, state.validation_findings, state.reviews,
-      state.proposals, state.terminology_findings, state.fix, state.ready, state.needs_policy_review]);
+      state.proposals, state.terminology_findings, state.fix, state.ready, state.needs_policy_review, state.memory]);
     if (key === this.stateKey) return;
     const history = await this.loadHistory(state);
     if (!this.alive || ticket !== this.stateTicket) return;
@@ -504,7 +522,8 @@ export class PassageConversation {
       case 'ai_annotation': return ['translator', 'revised the wording in a thread'];
       case 'agent': return afterReview ? ['translator', 'revised the wording'] : ['agent', previous ? 'revised the wording' : 'supplied the first draft'];
       case 'accepted_suggestion': return ['you', 'took a suggested wording'];
-      case 'memory_reuse': return ['memory', previous ? 'supplied a reused wording' : 'supplied the first draft'];
+      case 'memory_reuse': return this.state?.memory?.carried.revision?.record_id === revision.pair_revision_id
+        ? ['memory', 'carried the wording forward from the earlier source'] : ['memory', previous ? 'supplied a reused wording' : 'supplied the first draft'];
       default: return ['you', previous ? 'edited the wording' : 'wrote the first draft'];
     }
   }
@@ -595,6 +614,28 @@ export class PassageConversation {
         messages: [{key: `${key}:m:${proposal.state}:${hash(current)}`, who: editor ? 'editor' : 'agent', what: editor ? 'suggests a final wording' : 'suggests a wording', time: proposal.created_at,
           body: () => [...reasonOf(proposal) ? [prose(reasonOf(proposal))] : [], proposalNode(proposal, editor)]}]});
     }
+    // Translation memory: where the wording came from across a source correction, and earlier English offered here.
+    const memory = state.memory;
+    for (const kind of ['revision', 'draft'] as const) {
+      const carried = memory?.carried[kind];
+      if (!carried) continue;
+      const key = `memory:carried:${carried.record_id}`;
+      threads.push({key, open: false, created: carried.created_at, order: 400, signature: JSON.stringify([carried, ready]),
+        anchor: {label: kind === 'revision' ? 'Carried from the earlier source' : 'Working draft carried from the earlier source'},
+        state: {text: carried.current ? 'Kept unchanged' : 'Revised since'}, turn: null,
+        messages: [{key: `${key}:m`, who: 'memory', time: carried.created_at,
+          what: kind === 'revision' ? 'carried the accepted wording forward' : 'carried the working draft forward',
+          body: () => this.carriedNodes(carried)}]});
+    }
+    for (const suggestion of memory?.suggestions ?? []) {
+      const key = `memory:suggestion:${suggestion.record_id}`;
+      threads.push({key, open: !suggestion.current, created: memory!.carried.revision?.created_at ?? '', order: 410,
+        anchor: {label: 'Earlier English for this passage'}, turn: null,
+        state: suggestion.current ? {text: 'Same as the current wording'} : {text: 'Offered'},
+        signature: JSON.stringify([suggestion, memory!.reason, current, ready]),
+        messages: [{key: `${key}:m:${hash(current)}`, who: 'memory', what: 'offers the earlier wording', meta: [suggestion.edition_name],
+          body: () => this.suggestionNodes(memory!, suggestion, current)}]});
+    }
     // Notes and their comments.
     for (const note of this.notes) threads.push(this.noteThread(note, ready));
     return threads;
@@ -654,6 +695,42 @@ export class PassageConversation {
       writing: writing ? 'The translator is writing…' : undefined,
       signature: JSON.stringify([note, comments.map(c => [c.annotation_id, c.entity_version]), this.comments.get(note.annotation_id)?.nextAfter, ready, state])};
   }
+  /** What a carried wording kept, from where, and what Kanava checked before keeping it. */
+  private carriedNodes(carried: CarriedRecord) {
+    const origin = carried.origin, counts = carried.carried;
+    const from = origin.kind === 'pair_revision' ? `${origin.edition_name}, revision ${origin.revision}` : `the working draft in ${origin.edition_name}`;
+    const nodes: Node[] = [prose(`From ${from}, passage ${origin.segment_id} of the earlier source. The correction left the Tibetan, its neighbouring passages, the glossary and guidelines, the language and the edition’s purpose unchanged.`)];
+    if (carried.policy_current === false) nodes.push(el('p', 'conv-aside', 'It was translated under earlier glossary or guideline instructions, as before the correction. Check it against the current ones.'));
+    const kept = [counts.alignment_groups ? counted(counts.alignment_groups, 'alignment group', 'alignment groups') : '',
+      counts.marks ? counted(counts.marks, 'mark', 'marks') : '', counts.translation_issues ? counted(counts.translation_issues, 'translator’s note', 'translator’s notes') : ''].filter(Boolean);
+    if (kept.length) nodes.push(el('p', 'conv-aside', `Kept ${list(kept)}, checked again against the corrected source.`));
+    if (origin.human_ready_revision) nodes.push(el('p', 'conv-aside', 'It was marked Ready in the earlier edition. Ready does not carry over: mark it here once it has been checked.'));
+    return nodes;
+  }
+  /** Earlier English the memory offers instead of carrying it, and why it was not carried. */
+  private suggestionNodes(memory: PassageMemory, suggestion: MemorySuggestion, current: string) {
+    const box = el('div', 'conv-proposal'); box.dataset.memory = suggestion.record_id;
+    box.append(el('p', 'conv-proposal-label', suggestion.kind === 'draft' ? `Working draft in ${suggestion.edition_name}` : `${suggestion.edition_name}, revision ${suggestion.revision}`));
+    const wording = el('p', 'conv-proposal-wording'); wording.append(wordingChange(current, suggestion.target_text)); box.append(wording);
+    if (!suggestion.same_source) {
+      const bo = el('p', 'conv-aside conv-bo', suggestion.source_text); bo.lang = 'bo';
+      box.append(el('p', 'conv-aside', 'It translated this earlier Tibetan:'), bo);
+    }
+    if (!suggestion.compatible_policy) box.append(el('p', 'conv-aside', 'Made under other glossary or guideline instructions. Check it against the current ones.'));
+    const useMemory = (this.host as ConversationHost).useMemory;
+    if (!suggestion.current && useMemory) {
+      // The guards are the passage as compared here, never a newer draft read after the click.
+      const seen = {sequence: this.state?.draft?.sequence ?? 0, revision: this.state?.head?.revision ?? 0};
+      const actions = el('div', 'conv-actions');
+      actions.append(button('Use this wording', async () => {
+        actions.querySelectorAll('button').forEach(b => b.disabled = true);
+        try {await useMemory(suggestion.record_id, seen);} catch (error) {report(error);}
+        await this.refreshState().catch(report);
+      }, 'conv-use'));
+      box.append(actions);
+    }
+    return [prose(MEMORY_REASONS[memory.reason] ?? 'The earlier English was not carried forward.'), box];
+  }
   private proposalNode(proposal: Proposal, current: string, editor: boolean, earlier = false) {
     const box = el('div', 'conv-proposal'), settled = proposal.state === 'accepted' || proposal.state === 'declined';
     // A suggestion made against an earlier revision cannot apply any more: it can only be dismissed.
@@ -681,7 +758,11 @@ export class PassageConversation {
   private overviewText() {
     if (!this.state) return '';
     const state = this.state, head = state.head, revisions = this.revisions, rounds = this.rounds();
-    if (!head) return state.draft?.text ? 'A working draft is waiting to be accepted. Nothing has been reviewed yet.' : 'Not translated yet.';
+    if (!head) {
+      if (state.memory?.carried.draft?.current) return `The translation memory carried this working draft forward from ${state.memory.carried.draft.origin.edition_name}. It is waiting to be aligned and accepted.`;
+      return state.draft?.text ? 'A working draft is waiting to be accepted. Nothing has been reviewed yet.'
+        : state.memory?.suggestions.length ? 'Not translated yet. The earlier English is offered below.' : 'Not translated yet.';
+    }
     const first = revisions[0] ?? head, parts: string[] = [];
     const [who, what] = this.revisedBy(first as Revision, undefined);
     parts.push(who === 'you' ? `you ${what}` : `the ${names[who].toLowerCase()} ${what}`);
@@ -704,6 +785,7 @@ export class PassageConversation {
     } else if (rounds.length) sentences.push('The current wording has not been reviewed yet.');
     else sentences.push('It has not been reviewed yet.');
     if (!state.ready && latest?.policy_outdated) sentences.push('That review was made under earlier glossary or guideline instructions.');
+    if (!state.ready && state.memory?.carried.revision?.current && state.memory.carried.revision.origin.human_ready_revision) sentences.push('Ready in the earlier edition does not carry over.');
     const editor = state.proposals.filter(p => finalEdit(p));
     if (editor.some(p => p.state === 'pending')) sentences.push('The editor suggests a final wording.');
     else if (editor.some(p => p.state === 'accepted')) sentences.push('You took the editor’s final wording.');

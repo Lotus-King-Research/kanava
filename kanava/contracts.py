@@ -992,6 +992,11 @@ class MemoryReuse(Model):
     expected_parent_revision: Offset
 
 
+class MemoryCarryForward(Model):
+    """Carry, or resume carrying, eligible English from the parent edition across a source checkpoint."""
+    operation_id: Identity
+
+
 ResearchOperation = Literal['keyword', 'suggest_translation', 'lookup_word', 'find_examples', 'explain_grammar']
 
 

@@ -403,18 +403,34 @@ class PassageFixes:
                         if row['state'] == 'running':
                             self.p._move_job(db, row, 'queued')
 
+    def _member_attempt(self, db, step, execution):
+        """Keep a member's share of a batch execution in its step's attempt history, once."""
+        self.r.record(db, execution.attempt_id, 'execution', execution)
+        if execution.attempt_id not in step.attempt_ids:
+            step.attempt_ids.append(execution.attempt_id)
+        if not db.execute("""SELECT 1 FROM events e JOIN artifacts a ON a.hash=e.artifact_ref
+                WHERE e.entity_id=? AND e.kind='execution.finished' AND json_extract(a.content,'$.attempt_id')=?""",
+                (step.request_id, execution.attempt_id)).fetchone():
+            self.w.audit(db, step.request_id, 'execution.finished',
+                         {'attempt_id': execution.attempt_id, 'status': 'completed', 'error': None})
+
     def _accept_batch_member(self, db, action, step, value, execution):
         result = action.apply(value, execution, db=db)
-        step.attempt_ids.append(execution.attempt_id)
-        self.w.audit(db, step.request_id, 'execution.finished',
-                     {'attempt_id': execution.attempt_id, 'status': 'completed', 'error': None})
+        self._member_attempt(db, step, execution)
         self.p._step_finish(step, result, db=db)
 
-    def _stop_batch_member(self, db, step, error):
+    def _stop_batch_member(self, db, step, error, execution=None):
         if error.code not in MEMBER_STOP_ERRORS:
             return False
         current, version = self.r.entity(db, step.step_id, RunStep, 'run_step')
         if current.state != 'completed':
+            if execution is not None:
+                # The job history shows the member's attempt and why it stopped, as for an unbatched correction.
+                self._member_attempt(db, current, execution)
+                # A pause is not a failed attempt: resuming applies the same saved response.
+                if error.code != 'EXECUTION_CANCELLED':
+                    run, _ = self.r.entity(db, current.pipeline_run_id, PipelineRun, 'pipeline_run')
+                    self.p._record_attempt_failure(db, run, current, self.r.load(db, current.request_id), error, execution)
             current.state, current.updated_at = 'interrupted', now()
             current.error = Diagnostic(code=error.code, message=error.message, path=step.key)
             self.r.put_entity(db, current.step_id, 'run_step', current, version, current.pipeline_run_id)
@@ -422,10 +438,32 @@ class PassageFixes:
 
     def _finish_batch_step(self, db, step_id, result, execution):
         parent, _ = self.r.entity(db, step_id, RunStep, 'run_step')
-        if parent.state != 'completed':
-            if execution.attempt_id not in parent.attempt_ids:
-                parent.attempt_ids.append(execution.attempt_id)
-            self.p._step_finish(parent, result, db=db)
+        if parent.state == 'completed':
+            # Members replayed later from the same saved response settle their entries in its checkpoint.
+            saved = self.r.document(db, parent.result_ref)
+            if saved.get('execution_ref') != result['execution_ref']:
+                return
+            result = self._settle_batch_members(saved, result)
+        elif execution.attempt_id not in parent.attempt_ids:
+            parent.attempt_ids.append(execution.attempt_id)
+        self.p._step_finish(parent, result, db=db)
+
+    @staticmethod
+    def _settle_batch_members(saved, replayed):
+        """Merge a replay into the saved checkpoint, keeping what still lacks a receipt failed or stopped."""
+        pending = replayed.get('failed_members', {})
+        stopped = {member: error for member, error in
+                   (saved.get('stopped_members', {}) | replayed.get('stopped_members', {})).items()
+                   if member in pending or member in replayed.get('stopped_members', {})}
+        settled = {key: value for key, value in saved.items() if key != 'stopped_members'} | {
+            'member_attempt_ids': list(dict.fromkeys(saved['member_attempt_ids'] + replayed['member_attempt_ids'])),
+            'failed_members': {member: {} for member in pending if member not in stopped},
+        }
+        if stopped:
+            settled['stopped_members'] = stopped
+        if 'batch_error' in replayed:
+            settled.setdefault('batch_error', replayed['batch_error'])
+        return settled
 
     def _resume_batch_member(self, action, step, profile, preflight):
         """Apply an already delivered member before considering a new provider call."""
@@ -470,7 +508,7 @@ class PassageFixes:
             with self.r.transaction() as db:
                 result = batch._apply(step.operation, response, execution, only_member=step.request_id, db=db,
                     apply_member=lambda db, value, child: self._accept_batch_member(db, action, step, value, child),
-                    stop_member=lambda db, _, error: self._stop_batch_member(db, step, error))
+                    stop_member=lambda db, _, error, child: self._stop_batch_member(db, step, error, child))
                 self._finish_batch_step(db, retained['step_id'], result, execution)
         except KanavaError as error:
             if error.code == 'EXECUTION_CANCELLED':
@@ -529,7 +567,8 @@ class PassageFixes:
         def apply(value, execution):
             with self.r.transaction() as db:
                 result = batch._apply(operation, value, execution, db=db, apply_member=apply_member,
-                    stop_member=lambda db, member_id, error: self._stop_batch_member(db, prepared[member_id][1], error))
+                    stop_member=lambda db, member_id, error, child: self._stop_batch_member(
+                        db, prepared[member_id][1], error, child))
                 self._finish_batch_step(db, parent_step_id, result, execution)
                 return result
 

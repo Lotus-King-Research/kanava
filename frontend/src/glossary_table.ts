@@ -11,7 +11,7 @@ export class GlossaryTable {
   private undo=iconButton('undo','Undo glossary edit',()=>this.travel());private redo=iconButton('redo','Redo glossary edit',()=>this.travel(true));
   private selected=new Set<string>();private anchor:{row:string;column:number}|null=null;private lastChecked=0;
   private mounted=new Map<string,HTMLTableRowElement>();private frame=0;private rowHeight=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--grid-row-height'))||116;private alive=true;private loading:Promise<void>|null=null;
-  constructor(policyId:string,library:string,language:string,private closed:()=>Promise<void>){this.session=new GlossarySession(policyId,library,language);}
+  constructor(policyId:string,library:string,language:string,private closed:()=>Promise<void>,sharedProject?:string){this.session=new GlossarySession(policyId,library,language,sharedProject);}
   focusEntry(id:string){this.focus(id,0);}
   private header(){return this.table.tHead?.offsetHeight??0;}
   get pending(){return this.session.pending;}

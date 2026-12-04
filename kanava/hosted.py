@@ -278,7 +278,12 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
     @app.put('/api/projects/{project_id}/access')
     async def add_project_editor(project_id: str, request: Request, body: ProjectEditorInput):
         account = await managing_account(project_id, request)
-        await asyncio.to_thread(accounts.add_project_editor, account['id'], account['library'], project_id, body.username)
+        member = await asyncio.to_thread(accounts.project_member, account['id'], body.username)
+        # Routing keeps an account's own copy of a project, so a grant to it would never take effect.
+        if await shared.owns_copy(member, project_id):
+            fail('PROJECT_EDITOR_CONFLICT', 'This account already has its own copy of this project in its library.', 409)
+        await asyncio.to_thread(accounts.add_project_editor, account['id'], account['library'], project_id, body.username,
+                                member_library=member['library'])
         return {'granted': True}
 
     @app.delete('/api/projects/{project_id}/access/{member_id}')

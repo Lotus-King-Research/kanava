@@ -20,6 +20,14 @@ def _editable(policy, project_id, edition_id):
     return policy['scope_id'] in (project_id, edition_id) or policy['scope'] == 'global' and not SHARED_PROJECT.get()
 
 
+def _in_project(db, policy, project_id):
+    if policy['scope'] == 'edition':
+        edition = db.execute("SELECT project_id FROM entities WHERE id=? AND kind='translation_edition'",
+                             (policy['scope_id'],)).fetchone()
+        return bool(edition) and edition[0] == project_id
+    return (policy['scope'], policy['scope_id']) == ('project', project_id)
+
+
 def _visible(policy, project_id, edition_id, applied):
     return (not SHARED_PROJECT.get() or policy['scope_id'] in (project_id, edition_id)
             or policy['policy_id'] in applied)
@@ -212,7 +220,7 @@ def create_collection(services, project_id, request, operation_id):
         entries, rows = [], []
         if request.source_id:
             source, rows, _ = _state(services, db, request.source_id)
-            if SHARED_PROJECT.get() and (source['scope'], source['scope_id']) != ('project', project_id):
+            if SHARED_PROJECT.get() and not _in_project(db, source, project_id):
                 fail('GLOSSARY_SCOPE', 'Choose a glossary belonging to this project.')
             entries = deepcopy(source['entries'])
         collection_id = identity('glossary_')

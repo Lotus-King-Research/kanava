@@ -1,0 +1,115 @@
+import {expect, test, type Page} from '@playwright/test';
+import {chooseProject, menuCommand, openProjectSettings} from './navigation_helpers';
+
+type Editor = {id: string; username: string; enabled: number};
+const headers = {'X-Kanava-Client': 'project-access-tests'};
+
+/** Opens a project as hosted Kanava shows it. The access roster is answered here: each read returns the roster as it
+ * stood when the request arrived, and a read or a grant can be held until the test releases it. */
+async function hostedAccess(page: Page, editors: Editor[]) {
+  const p = await (await page.request.post('/__test/source/project', {headers})).json();
+  const id = p.project.project_id, path = `/api/projects/${id}/access`;
+  await page.route('http://127.0.0.1:8754/', async route => {
+    const response = await route.fetch();
+    await route.fulfill({response, body: (await response.text()).replace('<head>', '<head><meta name="kanava-account" content="access-test">')});
+  });
+  await page.route('**/api/account/recovery', route => route.fulfill({json: route.request().method() === 'GET' ? {entries: []} : {saved: true}}));
+  const roster = {editors: [...editors], reads: 0, grants: [] as string[], holdRead: null as Promise<void> | null, holdGrant: null as Promise<void> | null};
+  await page.route(url => url.pathname === path || url.pathname.startsWith(path + '/'), async route => {
+    const request = route.request();
+    if (request.method() === 'GET') {
+      const snapshot = roster.editors.map(editor => ({...editor})), hold = roster.holdRead;
+      roster.reads++; roster.holdRead = null;
+      if (hold) await hold;
+      return route.fulfill({json: {owner: 'first', editors: snapshot}});
+    }
+    if (request.method() === 'PUT') {
+      const {username} = request.postDataJSON(), hold = roster.holdGrant;
+      roster.grants.push(username); roster.holdGrant = null;
+      if (hold) await hold;
+      if (!roster.editors.some(editor => editor.username === username)) roster.editors.push({id: `account_${roster.grants.length}`, username, enabled: 1});
+      return route.fulfill({json: {granted: true}});
+    }
+    const member = decodeURIComponent(new URL(request.url()).pathname.split('/').pop()!);
+    roster.editors = roster.editors.filter(editor => editor.id !== member);
+    return route.fulfill({json: {removed: true}});
+  });
+  await page.goto('/'); await chooseProject(page, new RegExp(p.project.title));
+  const access = (await openProjectSettings(page, 'Access')).getByRole('region', {name: 'Access', exact: true});
+  return {access, roster, path, username: access.getByLabel('Username', {exact: true}), status: access.getByRole('status')};
+}
+
+function gate() {
+  let release!: () => void;
+  return {held: new Promise<void>(resolve => {release = resolve;}), release: () => release()};
+}
+
+test('a superseded roster refresh does not report its removal over a newer grant', async ({page}) => {
+  const {access, roster, path, username, status} = await hostedAccess(page, [{id: 'account_x', username: 'xeditor', enabled: 1}]);
+  await expect(access.getByText('xeditor · Editor', {exact: true})).toBeVisible();
+  // The refresh after the removal reads the roster without the editor, then arrives last.
+  const stale = gate(); roster.holdRead = stale.held;
+  const reads = roster.reads;
+  await access.getByRole('button', {name: 'Remove access for xeditor', exact: true}).click();
+  await expect.poll(() => roster.reads).toBe(reads + 1);
+  await username.fill('xeditor'); await access.getByRole('button', {name: 'Add editor', exact: true}).click();
+  await expect(status).toHaveText('Granted editor access to xeditor.');
+  const arrived = page.waitForResponse(response => new URL(response.url()).pathname === path && response.request().method() === 'GET');
+  stale.release(); await arrived;
+  await page.waitForTimeout(300);
+  await expect(status).toHaveText('Granted editor access to xeditor.');
+  await expect(access.getByText('xeditor · Editor', {exact: true})).toBeVisible();
+});
+
+test('usernames up to 100 characters are accepted however the browser counts them', async ({page}) => {
+  const {access, roster, username, status} = await hostedAccess(page, []);
+  // Each of these characters is two UTF-16 units; the server counts it as one.
+  const longest = '𝔞'.repeat(100);
+  await username.fill(longest);
+  await expect(username).toHaveValue(longest);
+  await access.getByRole('button', {name: 'Add editor', exact: true}).click();
+  await expect(status).toHaveText(`Granted editor access to ${longest}.`);
+  expect(roster.grants).toEqual([longest]);
+  await username.fill('a'.repeat(101));
+  await access.getByRole('button', {name: 'Add editor', exact: true}).click();
+  await expect.poll(() => username.evaluate((input: HTMLInputElement) => input.validationMessage)).toBe('Use a username of up to 100 characters.');
+  expect(roster.grants).toEqual([longest]);
+});
+
+test('a username typed while a grant is pending stays for the next grant', async ({page}) => {
+  const {access, roster, username, status} = await hostedAccess(page, []);
+  const pending = gate(); roster.holdGrant = pending.held;
+  await username.fill('firsteditor'); await access.getByRole('button', {name: 'Add editor', exact: true}).click();
+  await expect.poll(() => roster.grants).toEqual(['firsteditor']);
+  await username.fill('secondeditor');
+  pending.release();
+  await expect(status).toHaveText('Granted editor access to firsteditor.');
+  await expect(username).toHaveValue('secondeditor');
+});
+
+test("a shared project's glossary table names its project", async ({page}) => {
+  const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
+  const project = p.project.project_id, policy = 'glossary-' + crypto.randomUUID();
+  await page.request.put(`/api/policies/${policy}`, {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()},
+    data: {name: 'Shared words', scope: 'project', scope_id: project, expected_revision: 0, entries: [], guidelines: {}, active: true}});
+  await page.route(url => url.pathname === `/api/projects/${project}`, async route => {
+    if (route.request().method() !== 'GET') return route.continue();
+    const response = await route.fetch();
+    await route.fulfill({response, json: {...await response.json(), shared_by: 'first'}});
+  });
+  const tables: string[] = [];
+  page.on('request', request => {if (new URL(request.url()).pathname === `/api/policies/${policy}/table`) tables.push(`${request.method()} ${new URL(request.url()).search}`);});
+  await page.goto('/'); await chooseProject(page, new RegExp(p.project.title));
+  await menuCommand(page, 'Glossary');
+  const pane = page.locator('.glossary-pane');
+  await expect(page.getByLabel('Glossary collection', {exact: true})).toHaveValue(policy);
+  await pane.getByLabel('Tibetan', {exact: true}).fill('ཀ་དག་'); await pane.getByLabel('English', {exact: true}).fill('Primordial purity');
+  await pane.getByRole('button', {name: 'Add word', exact: true}).click();
+  await expect(pane.locator('.glossary-quick-status')).toHaveText('Word added · saved');
+  await pane.getByRole('searchbox', {name: 'Search glossary words', exact: true}).fill('purity');
+  await pane.getByRole('button', {name: 'Edit word in table', exact: true}).click();
+  await expect(page.getByRole('textbox', {name: 'Tibetan row 1', exact: true})).toBeFocused();
+  const hint = `?project_id=${project}`;
+  expect(tables).toEqual(expect.arrayContaining([`PATCH ${hint}`, `GET ${hint}`]));
+  expect(tables.every(entry => entry.endsWith(hint))).toBe(true);
+});
