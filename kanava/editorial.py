@@ -162,8 +162,9 @@ class Editorial:
             return {'entries': entries, 'next_before': rows[count - 1]['sequence'] if len(rows) > count else None}
 
     def reattach(self, project_id, annotation_id, request):
-        payload = {'project_id': project_id, 'annotation_id': annotation_id,
-                   'action': 'reattach', 'request': request.model_dump()}
+        from .annotations import attachment_fingerprint
+        payload = attachment_fingerprint({'project_id': project_id, 'annotation_id': annotation_id,
+                                          'action': 'reattach', 'request': request.model_dump()}, request.anchor)
         with self.r.transaction() as db:
             prior = self.r.operation(db, request.operation_id, payload)
             if prior is not None:

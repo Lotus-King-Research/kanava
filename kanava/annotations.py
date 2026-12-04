@@ -13,6 +13,14 @@ ANCHOR_FIELDS = ('anchor_side', 'draft_sequence', 'text_version_id', 'segment_id
                  'translation_edition_id', 'revision', 'start', 'end', 'anchor_text')
 
 
+def attachment_fingerprint(payload, annotation):
+    """An explicitly emptied list of other passages differs from an omitted one, which keeps them; the
+    serialized request leaves both out, so the operation fingerprint names the explicit clear."""
+    if 'additional_segments' in annotation.model_fields_set and not annotation.additional_segments:
+        payload['clear_additional_segments'] = True
+    return payload
+
+
 class Annotations:
     def __init__(self, workspace: Workspace):
         self.w, self.r = workspace, workspace.repo
@@ -24,12 +32,14 @@ class Annotations:
                                 actor="agent" if AUDIT_ACTOR.get() == "agent" else "local-user")
 
     def save_in(self, db, project_id, annotation_id, request, *, actor="local-user", notify=True, extra=None, source_cache=None):
-        payload = {'project_id': project_id, 'annotation_id': annotation_id, 'request': request.model_dump()}
+        payload = attachment_fingerprint({'project_id': project_id, 'annotation_id': annotation_id,
+                                          'request': request.model_dump()}, request.annotation)
         previous = self.r.operation(db, request.operation_id, payload)
         if previous is not None:
             return previous
         self.r.entity(db, project_id, Project, 'project')
-        a = request.annotation
+        # Inherited values are filled in on a copy; the caller's request still says what it supplied.
+        a = request.annotation.model_copy(deep=True)
         from .contracts import validate_prose_marks
         try:
             validate_prose_marks(a.body, a.body_marks)
