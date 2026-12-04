@@ -12,7 +12,7 @@ from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
 
 from . import model_catalog
-from .backfill import Backfills
+from .backfill import Backfills, next_heads
 from .batch_processing import REVIEW_FORMAT_ERRORS, REVIEW_JOB_AVAILABLE, BatchProcessing, processing_groups
 from .cli import (
     CODEX_SESSION_EXPIRED,
@@ -592,16 +592,17 @@ class Pipeline:
             FROM entities WHERE id=? AND kind='project'""", (project_id,)).fetchone()[0]
 
     def queue_review(self, db, pair, draft_sequence, *, refresh=None):
+        """Queue a review of this revision; True when a new job was queued, False when one already covers it."""
         if not self._review_enabled(db, pair.project_id):
-            return
+            return False
         job_id = 'review_job_' + digest(pair.pair_revision_id + (':' + digest(json_bytes(refresh)) if refresh else ''))[:32]
         if db.execute("SELECT 1 FROM jobs WHERE id=?", (job_id,)).fetchone():
-            return
+            return False
         if refresh and db.execute("""SELECT 1 FROM jobs WHERE project_id=? AND kind='review'
                 AND state IN ('queued','running','paused') AND json_extract(payload,'$.pair_revision_id')=?
                 AND coalesce(json_extract(payload,'$.policy_snapshot_ref'),?)=?""",
                 (pair.project_id, pair.pair_revision_id, pair.policy_snapshot_ref, refresh['policy_snapshot_ref'])).fetchone():
-            return
+            return False
         settings, _ = self.r.setting(db, 'global', 'execution', {})
         payload = {'source_edition_id': pair.source_edition_id, 'text_version_id': pair.text_version_id,
             'edition_ids': [pair.translation_edition_id], 'pair_revision_id': pair.pair_revision_id,
@@ -612,18 +613,17 @@ class Pipeline:
         db.execute('INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?,?,?)',
             (job_id, pair.project_id, identity('run_'), 'review', json_bytes(payload).decode(), 'queued', None, None, now(), now()))
         self.w.audit(db, pair.pair_revision_id, 'review.queued', {'job_id': job_id, 'draft_sequence': draft_sequence})
+        return True
 
     @staticmethod
     def review_backfill_heads(db, project_id, after, limit):
         """The next heads of current, unarchived editions, in key order: what switching Auto-review on checks."""
-        return db.execute("""SELECT h.edition_id,h.segment_id,h.record_id FROM heads h
-                JOIN entities e ON e.id=h.edition_id AND e.kind='translation_edition'
+        editions = [row[0] for row in db.execute("""SELECT e.id FROM entities e
                 JOIN entities source ON source.id=json_extract(e.data,'$.source_edition_id')
-                WHERE e.project_id=? AND NOT coalesce(json_extract(e.data,'$.archived'),0)
+                WHERE e.kind='translation_edition' AND e.project_id=? AND NOT coalesce(json_extract(e.data,'$.archived'),0)
                 AND NOT coalesce(json_extract(source.data,'$.archived'),0)
-                AND json_extract(source.data,'$.active_text_version_id')=json_extract(e.data,'$.text_version_id')
-                AND (h.edition_id,h.segment_id)>(?,?) ORDER BY h.edition_id,h.segment_id LIMIT ?""",
-                (project_id, *after, limit)).fetchall()
+                AND json_extract(source.data,'$.active_text_version_id')=json_extract(e.data,'$.text_version_id')""", (project_id,))]
+        return next_heads(db, editions, after, limit)
 
     def backfill_review(self, db, project, record_id, cache):
         """Queue a review for a current head with none under its edition's current instructions and notes."""
@@ -638,8 +638,8 @@ class Pipeline:
         if self._existing_review(db, pair, policy, notes)[0]:
             return False
         sequence = draft['sequence'] if draft and draft['text'] == pair.target_text and draft['base_revision'] == pair.revision else 0
-        self.queue_review(db, pair, sequence, refresh={'policy_snapshot_ref': policy_ref, 'notes': notes})
-        return True
+        # A review already queued for it is not a new start.
+        return self.queue_review(db, pair, sequence, refresh={'policy_snapshot_ref': policy_ref, 'notes': notes})
 
     def policy_changed(self, db, before):
         """In a policy save's transaction: find what changed for each edition. Reviewing the passages it
@@ -663,11 +663,9 @@ class Pipeline:
     @staticmethod
     def policy_review_heads(db, edition_ids, after, limit):
         """The next heads of these editions in key order, with their Tibetan source: what a policy change checks."""
-        return db.execute("""SELECT h.edition_id,h.segment_id,h.record_id,s.source_text FROM heads h
-                JOIN entities e ON e.id=h.edition_id
-                JOIN segments s ON s.text_version_id=json_extract(e.data,'$.text_version_id') AND s.segment_id=h.segment_id
-                WHERE h.edition_id IN (SELECT value FROM json_each(?)) AND (h.edition_id,h.segment_id)>(?,?)
-                ORDER BY h.edition_id,h.segment_id LIMIT ?""", (json.dumps(edition_ids), *after, limit)).fetchall()
+        return next_heads(db, edition_ids, after, limit, columns='h.edition_id,h.segment_id,h.record_id,s.source_text',
+                          joins="JOIN entities e ON e.id=h.edition_id JOIN segments s ON s.text_version_id=json_extract(e.data,'$.text_version_id') "
+                                "AND s.segment_id=h.segment_id")
 
     def policy_review(self, db, record_id, policy_ref):
         """Review a current passage under the policy that changed for it. A matching retained review is reused by

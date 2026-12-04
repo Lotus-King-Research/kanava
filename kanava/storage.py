@@ -168,11 +168,11 @@ class Repository:
                                "BEGIN SELECT RAISE(ABORT, 'immutable history'); END")
 
     @contextmanager
-    def connection(self) -> Iterator[sqlite3.Connection]:
-        db = sqlite3.connect(self.path, timeout=30, isolation_level=None)
+    def connection(self, busy_ms: int = 30000) -> Iterator[sqlite3.Connection]:
+        db = sqlite3.connect(self.path, timeout=busy_ms / 1000, isolation_level=None)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys=ON")
-        db.execute("PRAGMA busy_timeout=30000")
+        db.execute(f"PRAGMA busy_timeout={int(busy_ms)}")
         db.execute("PRAGMA journal_mode=WAL")
         db.execute("PRAGMA synchronous=FULL")
         try:
@@ -181,8 +181,9 @@ class Repository:
             db.close()
 
     @contextmanager
-    def transaction(self) -> Iterator[sqlite3.Connection]:
-        with self.connection() as db:
+    def transaction(self, busy_ms: int = 30000) -> Iterator[sqlite3.Connection]:
+        """A write transaction. `busy_ms` is how long it waits for another writer before SQLite gives up."""
+        with self.connection(busy_ms) as db:
             db.execute("BEGIN IMMEDIATE")
             _AFTER_COMMIT[id(db)] = []
             try:

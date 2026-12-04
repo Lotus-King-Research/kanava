@@ -152,8 +152,14 @@ def status(services, project_id: str) -> dict:
                 WHERE j.project_id=? ORDER BY j.created_at,j.id""", (project_id,)):
             payload = json.loads(row['payload'])
             if row['kind'] == 'backfill':
-                # Switching Auto-fix or Auto-review on checks every edition; until it finishes, more work can follow.
-                payload = {**payload, 'edition_ids': sorted(edition_ids)}
+                # A backfill checks editions in key order, a switch's every edition and a policy check its own: one its
+                # cursor has passed is done, even when the job failed later; until it finishes, more work can follow
+                # for the rest.
+                after = payload.get('after')
+                targets = [entry['edition_id'] for entry in payload['editions']] if 'editions' in payload else edition_ids
+                payload = {**payload, 'edition_ids': sorted(e for e in targets if e in edition_ids and (not after or e >= after[0]))}
+                if not payload['edition_ids']:
+                    continue
             elif (row['kind'] not in _JOB_KINDS or payload.get('source_edition_id') != source.source_edition_id
                     or payload.get('text_version_id') != version_id
                     or not edition_ids.intersection(payload.get('edition_ids', []))):

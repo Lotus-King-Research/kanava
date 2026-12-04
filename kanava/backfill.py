@@ -13,7 +13,7 @@ import time
 from contextlib import suppress
 
 from .contracts import Diagnostic, Project
-from .errors import KanavaError, fail
+from .errors import KanavaError
 from .integrity import json_bytes
 from .storage import identity, now
 
@@ -41,6 +41,26 @@ def _pruned(changes):
     return kept[::-1]
 
 
+def next_heads(db, edition_ids, after, limit, *, columns='h.edition_id,h.segment_id,h.record_id', joins=''):
+    """The next `limit` heads of these editions after the cursor, in key order, read edition by edition along the heads
+    key: a chunk reads at most `limit` heads however many others the library holds or the chunk finds ineligible."""
+    rows = []
+    for edition_id in sorted(edition_ids):
+        if after and edition_id < after[0]:
+            continue
+        start = after[1] if after and edition_id == after[0] else 0
+        rows += db.execute(f'SELECT {columns} FROM heads h {joins} WHERE h.edition_id=? AND h.segment_id>? '
+                           'ORDER BY h.segment_id LIMIT ?', (edition_id, start, limit - len(rows))).fetchall()
+        if len(rows) >= limit:
+            break
+    return rows
+
+
+def _transient(error):
+    """A write lock another connection held too long: the chunk is tried again later, the job left as it was."""
+    return isinstance(error, sqlite3.OperationalError) and ('locked' in str(error) or 'busy' in str(error))
+
+
 def _policy_for(changes, segment_id, source_text):
     """The policy a passage is reviewed under: the newest change that still covers it and applies to it."""
     for change in reversed(changes):
@@ -55,6 +75,8 @@ class Backfills:
     # The worker waits between chunks for longer than SQLite's longest busy-handler sleep (100 ms),
     # so a writer that is waiting always gets the lock before the next chunk does.
     PAUSE = 0.2
+    # The first chunk runs while the person waits for the change to save: it takes the write lock only if it is free.
+    START_WAIT_MS = 100
 
     def __init__(self, pipeline):
         self.p, self.s, self.w, self.r = pipeline, pipeline.s, pipeline.w, pipeline.r
@@ -101,6 +123,17 @@ class Backfills:
         return self._queue(db, project_id, {'stage': POLICY, 'after': None, 'checked': 0, 'started': 0, 'editions': [
             {'edition_id': edition_id, 'changes': _pruned(changes[edition_id])} for edition_id in sorted(changes)]}, job_id)
 
+    def restored(self, db, project_id, edition_id):
+        """In an edition's restore: a switch's check that passed it while it was archived starts again from the first
+        passage, which never queues work twice, so its passages are checked too."""
+        marks = ','.join('?' * len(UNFINISHED))
+        for row in db.execute(f"""SELECT payload FROM jobs WHERE project_id=? AND kind='backfill'
+                AND json_extract(payload,'$.stage') IN ('auto_fix','auto_review') AND state IN ({marks})""",
+                (project_id, *UNFINISHED)).fetchall():
+            payload = json.loads(row['payload'])
+            if payload['after'] and payload['after'][0] >= edition_id:
+                self.switched(db, project_id, payload['stage'], True)
+
     def _stop(self, db, project_id, stage, reason):
         # Switching on again checks every passage again: what was switched off meanwhile was not taken up.
         marks = ','.join('?' * len(UNFINISHED))
@@ -115,9 +148,10 @@ class Backfills:
         for job_id in job_ids:
             if time.monotonic() - began >= self.CHUNK_SECONDS:
                 break  # A change across many projects leaves the rest to the worker.
-            # The worker continues from the retained cursor and records an error that persists on the job.
+            # The worker continues from the retained cursor and records an error that persists on the job. Another
+            # writer holding the lock leaves the chunk to the worker rather than holding up the saved change.
             with suppress(KanavaError, sqlite3.Error):
-                self.advance(job_id)
+                self.advance(job_id, busy_ms=self.START_WAIT_MS)
 
     def run_next(self):
         """The worker's turn: one chunk of the backfill that waited longest. False when none is waiting."""
@@ -129,9 +163,11 @@ class Backfills:
         try:
             self.advance(row['id'], worker=True)
         except Exception as exc:
+            if _transient(exc):
+                return True  # The lock clears; the next turn continues from the same cursor.
             code = exc.code if isinstance(exc, KanavaError) else 'INTERNAL_ERROR'
             message = str(exc) if isinstance(exc, KanavaError) else f'{type(exc).__name__}: {exc}'
-            state = 'blocked' if code == 'PROJECT_ARCHIVED' else 'failed'
+            state = 'failed'
             with self.r.transaction() as db:
                 changed = db.execute("UPDATE jobs SET state=?,error=?,updated_at=? WHERE id=? AND state IN ('queued','running')",
                     (state, json_bytes(Diagnostic(code=code, path='backfill', message=message)).decode(), now(), row['id']))
@@ -149,9 +185,9 @@ class Backfills:
                 busy = False
             self.p.stopping.wait(self.PAUSE if busy else .5)
 
-    def advance(self, job_id, *, worker=False):
+    def advance(self, job_id, *, worker=False, busy_ms=30000):
         """Check the next chunk of heads in its own transaction. True while heads remain."""
-        with self.r.transaction() as db:
+        with self.r.transaction(busy_ms) as db:
             row = db.execute("SELECT project_id,state,payload FROM jobs WHERE id=? AND kind='backfill'", (job_id,)).fetchone()
             if row is None or row['state'] not in {'queued', 'running'}:
                 return False
@@ -162,9 +198,15 @@ class Backfills:
                     else self.s.projects.pipeline_settings(db, project)[stage]):
                 self._stop(db, project.project_id, stage, 'switched_off')
                 return False
-            # A policy check follows on from its save, which reviews archived projects' passages too.
+            # A policy check follows on from its save, which reviews archived projects' passages too. A switch's check
+            # waits for the project's restore, blocked in the same transaction that saw it archived, so a restore and
+            # resume in between cannot leave it blocked behind them.
             if project.archived and stage != POLICY:
-                fail('PROJECT_ARCHIVED', 'Restore this project to finish checking its passages.', 409)
+                message = 'Restore this project to finish checking its passages.'
+                db.execute("UPDATE jobs SET state='blocked',error=?,updated_at=? WHERE id=?",
+                           (json_bytes(Diagnostic(code='PROJECT_ARCHIVED', path='backfill', message=message)).decode(), now(), job_id))
+                self.w.audit(db, job_id, 'backfill.blocked', {'code': 'PROJECT_ARCHIVED', 'message': message})
+                return False
             if stage == POLICY:
                 changes = {entry['edition_id']: entry['changes'] for entry in payload['editions']}
 
@@ -178,10 +220,15 @@ class Backfills:
                 heads, take_up = self.p.fixes.backfill_heads, self.p.fixes.backfill
             else:
                 heads, take_up = self.p.review_backfill_heads, self.p.backfill_review
-            rows = heads(db, project.project_id, payload['after'] or ('', 0), self.CHUNK_HEADS)
+            # The chunk's time includes finding its heads, which is bounded by CHUNK_HEADS however sparse the
+            # eligible ones are: heads the stage cannot take up only move the cursor.
             began, cache, checked = time.monotonic(), {}, 0
+            rows = heads(db, project.project_id, payload['after'], self.CHUNK_HEADS)
             for head in rows:
-                payload['started'] += take_up(db, project, head if stage == POLICY else head['record_id'], cache)
+                if stage == 'auto_fix' and not head['reviewed']:
+                    pass  # Auto-fix starts only from an AI review.
+                else:
+                    payload['started'] += take_up(db, project, head if stage == POLICY else head['record_id'], cache)
                 payload['after'] = [head['edition_id'], head['segment_id']]
                 checked += 1
                 if time.monotonic() - began >= self.CHUNK_SECONDS:
