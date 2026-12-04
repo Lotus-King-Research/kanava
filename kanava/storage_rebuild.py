@@ -17,7 +17,9 @@ schema 1 restores the original layout. An interrupted run can simply be run agai
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
+import itertools
 import json
 import os
 import shutil
@@ -235,13 +237,23 @@ def _stage(library: Path, source_schema: int, schema: int, library_id: str) -> P
     return stage / "kanava.sqlite3"
 
 
+def _discard(stage: Path):
+    """Remove a finished stage. One rename takes it away whole, so an interrupted deletion
+    never leaves a stage without its marker; leftovers are cleared on the next run."""
+    done = stage.with_name(f"{STAGE}.done")
+    shutil.rmtree(done, ignore_errors=True)
+    os.rename(stage, done)
+    shutil.rmtree(done)
+
+
 def _clear_finished(library: Path, library_id: str, schema: int):
     """Remove the stage of a swap interrupted after its database had moved into place."""
     stage = library / STAGE
     marker = _marker(stage)
     if (stage.is_dir() and not (stage / "kanava.sqlite3").exists() and marker is not None
             and marker.get("library_id") == library_id and marker.get("schema") == schema):
-        shutil.rmtree(stage)
+        _discard(stage)
+    shutil.rmtree(library / f"{STAGE}.done", ignore_errors=True)
 
 
 def _library(db) -> tuple[int, str]:
@@ -258,6 +270,20 @@ def rebuild(library: Path, schema: int = 2, swap: bool = False) -> dict:
     source = library / "kanava.sqlite3"
     if schema not in SCHEMA_VERSIONS or not source.is_file():
         fail("REBUILD_SOURCE", "Name an existing library directory and a supported schema.", 422)
+    # One rebuild per library at a time: overlapping runs would prepare the same stage.
+    held = os.open(library, os.O_RDONLY)
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(held)
+        fail("REBUILD_BUSY", "Another storage-rebuild is running for this library.", 409)
+    try:
+        return _rebuild(library, source, schema, swap)
+    finally:
+        os.close(held)
+
+
+def _rebuild(library: Path, source: Path, schema: int, swap: bool) -> dict:
     started = time.monotonic()
     if swap:
         db = sqlite3.connect(source.as_uri(), uri=True, isolation_level=None, timeout=1)
@@ -318,6 +344,10 @@ def rebuild(library: Path, schema: int = 2, swap: bool = False) -> dict:
         db.close()
 
 
+def _stamp() -> str:
+    return datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+
+
 def _swap(db, library: Path, source: Path, target: Path, source_schema: int) -> dict:
     """Move the audited rebuild into place while this connection still holds the source exclusively."""
     stage = sqlite3.connect(target, isolation_level=None)
@@ -332,12 +362,17 @@ def _swap(db, library: Path, source: Path, target: Path, source_schema: int) -> 
     for stale in library.glob("kanava.sqlite3.schema*-*"):
         if os.path.samefile(stale, source):  # named by a swap interrupted before its replace
             stale.unlink()
-    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    previous = library / f"kanava.sqlite3.schema{source_schema}-{stamp}"
-    os.link(source, previous)  # the original keeps a name before the live name moves
+    stamp = _stamp()
+    for n in itertools.count(1):
+        previous = library / f"kanava.sqlite3.schema{source_schema}-{stamp}{f'-{n}' if n > 1 else ''}"
+        try:
+            os.link(source, previous)  # the original keeps a name before the live name moves
+            break
+        except FileExistsError:  # a database retained by an earlier swap in the same second
+            continue
     os.replace(target, source)  # atomic: the library path always names a whole database
     fsync_directory(library)
     db.close()
-    shutil.rmtree(target.parent)
+    _discard(target.parent)
     Repository(library)  # back to WAL mode, and the version check passes
     return {"swapped": True, "previous_database": str(previous)}
