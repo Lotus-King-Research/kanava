@@ -158,3 +158,69 @@ test('policy recovery remains independent in two browser windows', async ({page,
     await second.getByRole('button', {name: 'Apply changes', exact: true}).click();await expect(second.getByText('This item changed since it was opened.', {exact: true})).toBeVisible();
   } finally {await second.close();}
 });
+
+// Review follow-up for #242 (#244).
+async function sharedSection(page: Page) {
+  await menuCommand(page, 'Glossary');await glossaryAdvanced(page);
+  const shared = page.locator('.shared-collections');return {shared, summary: shared.locator(':scope > summary'), mode: shared.getByLabel('Shared collection selection', {exact: true})};
+}
+async function libraryCollection(page: Page, prefix: string) {
+  const policyId = prefix + '-' + crypto.randomUUID();
+  expect((await page.request.put(`/api/policies/${policyId}`, {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()}, data: {name: policyId, scope: 'global'}})).ok()).toBeTruthy();
+  return policyId;
+}
+
+test('Shared collections changed and changed back read the Library again when they open', async ({page}) => {
+  await open(page);await libraryCollection(page, 'shared');
+  const {shared, summary, mode} = await sharedSection(page);
+  await summary.click();await mode.selectOption('selected');await mode.selectOption('all');await summary.click();
+  const later = await libraryCollection(page, 'later');
+  // Opening again reads the Library: the new collection is among the choices once that read lands.
+  await summary.click();await expect(shared.getByLabel(later, {exact: true})).toHaveCount(1);
+  await mode.selectOption('selected');await expect(shared.getByLabel(later, {exact: true})).toBeVisible();
+});
+
+test('Shared collections applied before a failed read hold the saved selection, so they read the Library again', async ({page}) => {
+  const {eid} = await open(page);const first = await libraryCollection(page, 'shared'), later = await libraryCollection(page, 'later');
+  const {shared, summary, mode} = await sharedSection(page);
+  await summary.click();await mode.selectOption('selected');await shared.getByLabel(later, {exact: true}).uncheck();let failing = true;
+  await page.route(url => url.pathname === `/api/editions/${eid}/policy-context`, route => {
+    if (!failing) return route.continue();failing = false;
+    return route.fulfill({status: 503, contentType: 'application/json', body: JSON.stringify({code: 'UNAVAILABLE', message: 'The policy context could not be read.'})});
+  });
+  await shared.getByRole('button', {name: 'Apply shared collections', exact: true}).click();
+  await expect(page.getByText('The policy context could not be read.', {exact: true})).toBeVisible();
+  const selection = (await (await page.request.get(`/api/editions/${eid}/policy-context`)).json()).selection;
+  expect(selection).toContain(first);expect(selection).not.toContain(later);
+  await summary.click();const third = await libraryCollection(page, 'third');
+  await summary.click();await expect(shared.getByLabel(third, {exact: true})).toBeVisible();await expect(shared.getByLabel(later, {exact: true})).not.toBeChecked();
+});
+
+test('Shared collections opened again while an earlier read is pending show what the Library holds now', async ({page}) => {
+  await open(page);const {shared, summary, mode} = await sharedSection(page);
+  let release!: () => void, arrived!: () => void, holding = true;const held = new Promise<void>(r => release = r), sent = new Promise<void>(r => arrived = r);
+  await page.route(url => url.pathname === '/api/policies', async route => {
+    if (route.request().method() !== 'GET' || !holding) return route.continue();holding = false;const response = await route.fetch();arrived();await held;await route.fulfill({response});
+  });
+  try {
+    await summary.click();await sent;await summary.click();
+    const later = await libraryCollection(page, 'later');
+    await summary.click();await mode.selectOption('selected');await expect(shared.getByLabel(later, {exact: true})).toBeVisible();
+    release();await page.waitForTimeout(300);await expect(shared.getByLabel(later, {exact: true})).toBeVisible();
+  } finally {release();}
+});
+
+test('Export collection from Guidelines without a draft exports the collection table as saved now', async ({page}) => {
+  const {project} = await open(page);const policyId = 'table-' + crypto.randomUUID();
+  expect((await page.request.put(`/api/policies/${policyId}`, {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()}, data: {name: 'Table words', scope: 'project', scope_id: project.project.project_id, expected_revision: 0, entries: [{entry_id: 'word', headword: 'ཆོས་', preferred: 'Dharma', language: 'en'}], guidelines: {}, active: true}})).ok()).toBeTruthy();
+  await page.reload();await menuCommand(page, 'Guidelines');await page.getByLabel('Collection', {exact: true}).selectOption(policyId);
+  await expect(page.getByLabel('Collection name', {exact: true})).toHaveValue('Table words');await expect(page.locator('.policy-save-status')).toHaveText('Saved revision 1');
+  // Another window completes a row in the table and starts another.
+  expect((await page.request.patch(`/api/policies/${policyId}/table`, {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()}, data: {operation_id: crypto.randomUUID(), client_id: 'fixture', language: 'en', patches: [
+    {entry_id: 'completed', before: null, after: ['བོད་', 'Tibetan', '', '', '', '', '', ''], after_id: null},
+    {entry_id: 'started', before: null, after: ['', '', 'Started in another window', '', '', '', '', ''], after_id: null}]}})).ok()).toBeTruthy();
+  await page.getByRole('button', {name: 'Export collection', exact: true}).click();
+  const download = page.waitForEvent('download');await page.getByRole('dialog', {name: 'Export collection', exact: true}).getByRole('button', {name: 'Download CSV', exact: true}).click();
+  const csv = await readFile((await (await download).path())!, 'utf8');
+  expect(csv).toContain('"ཆོས་","Dharma"');expect(csv).toContain('"བོད་","Tibetan"');expect(csv).toContain('Started in another window');
+});

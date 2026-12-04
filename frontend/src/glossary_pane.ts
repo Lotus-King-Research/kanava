@@ -22,7 +22,9 @@ type Tools = Record<'duplicate'|'import'|'export'|'usage'|'history'|'recover',HT
 
 export class GlossaryPane {
   private data!:Overview;
-  private collection=''; private query=''; private across=false; private ticket=0; private timer=0; private overviewSequence=0;
+  private collection=''; private query=''; private across=false; private ticket=0; private timer=0;
+  // Reads of the collections and changes of the project's glossary made here, in order; dataSequence is the one `data` holds.
+  private overviewSequence=0; private dataSequence=0; private redraw=false;
   private content=el('div','glossary-content'); private help=el('section','glossary-help');
   private results=el('div','glossary-results'); private resultStatus=el('p','muted glossary-search-status');
   // One editor: the menu chooses the collection, and every action and setting below acts on it. Advanced is built once,
@@ -65,6 +67,10 @@ export class GlossaryPane {
     const panel=new PairDisclosure('glossary-details-'+operation());toggle.setAttribute('aria-label',label);toggle.setAttribute('aria-expanded','false');toggle.setAttribute('aria-controls',panel.node.id);panel.content.append(body);box.append(toggle,panel.node);return {box,panel,toggle};
   }
   private render(){
+    // While a collection choice is under way the pane is not drawn again: a redraw would bring back an enabled menu on the
+    // earlier collection. The choice draws it once it ends, with the newest collections.
+    if(this.changingCollection){this.redraw=true;return;}
+    this.redraw=false;
     // The recovery link and Advanced keep their place; the collection's own sections are drawn again above Advanced.
     const keep:(Element|null)[]=[this.content.querySelector('[data-recovery]'),this.advancedBox];
     for(const child of [...this.content.children])if(!keep.includes(child))child.remove();
@@ -80,12 +86,20 @@ export class GlossaryPane {
     menu.onchange=()=>void(async()=>{
       const chosen=this.data.collections.find(c=>c.id===menu.value);if(!chosen)return;menu.disabled=true;this.changingCollection=true;
       const controls=[...this.content.querySelectorAll<HTMLButtonElement|HTMLInputElement|HTMLTextAreaElement|HTMLSelectElement>('button,input,textarea,select')].filter(control=>control!==menu&&!control.closest('.glossary-search-row')),disabled=controls.map(control=>control.disabled);controls.forEach(control=>control.disabled=true);
+      let shown:string|null=null;
       try{await flushPolicies();if(chosen.kind==='glossary'&&chosen.editable&&chosen.active&&chosen.scope!=='edition'){
         this.selected(await api<{selected_id:string;selection_version:number}>(this.endpoint,'PUT',{expected_version:this.data.selection_version,collection_id:chosen.id}));
         // What is in use follows the new choice, so the collections are read again; the choice stands if that read fails.
-        try{const fresh=await this.overview();if(fresh)this.data=fresh;}catch(error){report(error);}
-      }if(!this.root.isConnected)return;this.use(chosen.id);}
-      catch(error){menu.value=this.collection;report(error);}finally{this.changingCollection=false;menu.disabled=false;controls.forEach((control,index)=>control.disabled=disabled[index]);this.syncAdvanced();this.quickState?.();}
+        try{await this.overview();}catch(error){report(error);}
+      }shown=chosen.id;}
+      catch(error){report(error);}
+      finally{
+        this.changingCollection=false;menu.disabled=false;controls.forEach((control,index)=>control.disabled=disabled[index]);
+        if(this.root.isConnected){
+          if(shown!==null)this.use(shown);else if(this.redraw)this.render();else menu.value=this.collection;
+          this.syncAdvanced();this.quickState?.();
+        }
+      }
     })();
     manage.append(menu);
     const current=this.current;
@@ -133,20 +147,27 @@ export class GlossaryPane {
   private async useForProject(chosen:Collection){
     await flushPolicies();
     this.selected(await api<{selected_id:string;selection_version:number}>(this.endpoint,'PUT',{expected_version:this.data.selection_version,collection_id:chosen.id}));
-    // Collection settings show what applies to this edition and its conflicts, so they are drawn again for the new use.
-    this.dropSettings();await this.reread();
-    if(this.root.isConnected&&this.settings?.open&&this.editable)await this.ensureSettings();
+    // The state line follows the new use at once. Collection settings show what applies to this edition and its
+    // conflicts, so they are drawn again for it, even when reading the collections again fails.
+    this.content.querySelector('.glossary-collection-state')?.replaceWith(this.stateLine());
+    this.dropSettings();await this.redrawSettings(this.reread());
+  }
+  /** Collection settings drawn again, when open, once `reading` has settled, whether or not it succeeded. */
+  private async redrawSettings(reading:Promise<void>){
+    try{await reading;}finally{if(this.root.isConnected&&this.settings?.open&&this.editable)await this.ensureSettings();}
   }
   /** The project's glossary changed here: a read of the collections started before is out of date, and the chosen
    * collection is the one in use until they are read again. */
   private selected(result:{selected_id:string;selection_version:number}){
-    this.overviewSequence++;Object.assign(this.data,result);
+    this.dataSequence=++this.overviewSequence;Object.assign(this.data,result);
     for(const c of this.data.collections)if(c.kind==='glossary'&&c.scope!=='edition')c.in_use=c.active&&c.id===result.selected_id;
   }
-  /** The collections, read again; null when a newer read or a change of the project's glossary overtook this one. */
+  /** Reads the collections again. They are kept unless newer ones already are, from a read started later or a change of
+   * the project's glossary made since: an older read never brings back an earlier choice. Either way the caller goes on
+   * with the newest collections, so what it set out to show (an import, a new collection) is still shown. */
   private async overview(){
     const sequence=++this.overviewSequence,data=await api<Overview>(`${this.endpoint}?edition_id=${this.edition.translation_edition_id}`);
-    return sequence===this.overviewSequence&&this.root.isConnected?data:null;
+    if(sequence>this.dataSequence&&this.root.isConnected){this.data=data;this.dataSequence=sequence;}
   }
   /** Shows a collection. Collection settings follow it, drawn again for it when they are open. */
   private use(id:string){
@@ -156,14 +177,14 @@ export class GlossaryPane {
   }
   /** The collections read again (a revision saved in Collection settings, a change of use); the same collection stays. */
   private async reread(){
-    const data=await this.overview();if(!data)return;
-    this.data=data;this.ticket++;this.render();
+    await this.overview();if(!this.root.isConnected)return;
+    this.ticket++;this.render();
   }
   /** Shows another collection without choosing it for the project: where a draft recovered into Collection settings, or
    * undo from Guidelines, belongs. False when the Glossary cannot show it. */
   private async show(id:string){
     if(id===this.collection)return true;
-    if(!this.data.collections.some(c=>c.id===id))this.data=await this.overview()??this.data;
+    if(!this.data.collections.some(c=>c.id===id))await this.overview();
     const target=this.data.collections.find(c=>c.id===id);
     if(!this.root.isConnected||target?.kind!=='glossary'||!target.editable)return false;
     await flushPolicies();await this.openSettings();this.use(id);return true;
@@ -301,8 +322,7 @@ export class GlossaryPane {
   private sharedSection(){return sharedCollections(this.projectId,this.edition,flushPolicies,()=>this.sharedApplied());}
   private async sharedApplied(){
     // As in Guidelines, the section closes once applied. Collection settings read the collections' new use.
-    const next=this.sharedSection();this.sharedDetails.replaceWith(next);this.sharedDetails=next;this.dropSettings();await this.reread();
-    if(this.settings.open&&this.editable)await this.ensureSettings();
+    const next=this.sharedSection();this.sharedDetails.replaceWith(next);this.sharedDetails=next;this.dropSettings();await this.redrawSettings(this.reread());
   }
   /** Advanced, open at Collection settings. */
   private async openSettings(){
@@ -329,7 +349,7 @@ export class GlossaryPane {
   private async history(){const id=this.collection,pane=await this.ensureSettings();await pane.openHistory(id);}
   private async recover(){await this.openSettings();const pane=await this.ensureSettings();await pane.openRecovery();}
   private async refresh(id?:string){
-    this.ticket++;const data=await this.overview();if(!data)return;this.data=data;
+    this.ticket++;await this.overview();if(!this.root.isConnected)return;
     this.use(id??(this.data.collections.some(c=>c.id===this.collection)?this.collection:this.data.selected_id??''));
   }
   private async import(){
@@ -339,7 +359,7 @@ export class GlossaryPane {
   }
   /** An import shows the collection it made or added to, without choosing it for the project; Collection settings read it again. */
   private async imported(policy:Policy){
-    const data=await this.overview();if(!data)return;this.data=data;
+    await this.overview();if(!this.root.isConnected)return;
     this.dropSettings();this.use(this.data.collections.some(c=>c.id===policy.policy_id)?policy.policy_id:this.collection);
   }
   /** Export collection: the table as CSV, unfinished rows included, or the saved collection, complete, as JSON. */

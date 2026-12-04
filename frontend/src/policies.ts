@@ -31,12 +31,19 @@ const sections = [['translation', 'Translation instructions'], ['terminology', '
 
 /** Shared collections for this project: which Library collections apply to it. Glossary and Guidelines both show it;
  * without `loaded`, it reads the collections each time it opens (a Library collection imported meanwhile becomes a
- * choice), unless it holds choices not yet applied. */
+ * choice), unless its controls hold a selection that differs from the saved one. */
 export function sharedCollections(projectId: string, edition: Edition, flush: () => Promise<void>, applied: (context: Context) => Promise<void> | void, loaded?: {policies: Policy[]; context: Context}) {
   const shared = el('details', 'control-group shared-collections'), summary = el('summary', '', 'Shared collections for this project');shared.append(summary);
+  // Whether the controls hold a selection not yet applied. One changed back, or saved, is not: the section reads again.
+  let unapplied = () => false;
   const fill = (policies: Policy[], context: Context) => {
     const mode = select([{value: 'all', label: 'All shared glossary collections'}, {value: 'selected', label: 'Selected glossary collections only'}], context.selection === null ? 'all' : 'selected');
     const choices = el('div'); const selected = new Set(context.selection ?? policies.filter(p => p.scope === 'global').map(p => p.policy_id));
+    unapplied = () => {
+      if ((mode.value === 'all') !== (context.selection === null)) return true;
+      const saved = new Set(context.selection ?? []);
+      return mode.value === 'selected' && (selected.size !== saved.size || [...selected].some(id => !saved.has(id)));
+    };
     for (const policy of policies.filter(p => p.scope === 'global')) {
       const box = input();box.type = 'checkbox';box.checked = selected.has(policy.policy_id);box.onchange = () => box.checked ? selected.add(policy.policy_id) : selected.delete(policy.policy_id);
       choices.append(field(policy.name + (policy.active ? '' : ' · retired'), box));
@@ -52,12 +59,15 @@ export function sharedCollections(projectId: string, edition: Edition, flush: ()
   };
   if (loaded) fill(loaded.policies, loaded.context);
   else {
-    let loading = false, chosen = false;
-    shared.addEventListener('change', () => {chosen = true;});
+    // Each opening reads again, and only the latest read fills the section: one started before it was closed and opened
+    // again could leave out a collection imported meanwhile.
+    let reads = 0;
     shared.addEventListener('toggle', () => {
-      if (!shared.open || loading || chosen) return;loading = true;
+      if (!shared.open || unapplied()) return;
+      const read = ++reads;
       void Promise.all([api<Policy[]>('/policies?summary=true'), api<Context>(`/editions/${edition.translation_edition_id}/policy-context?summary=true`)])
-        .then(([policies, context]) => {if (shared.isConnected && !chosen) {shared.replaceChildren(summary);fill(policies, context);}}).catch(report).finally(() => {loading = false;});
+        .then(([policies, context]) => {if (read === reads && shared.isConnected && !unapplied()) {shared.replaceChildren(summary);fill(policies, context);}})
+        .catch(error => {if (read === reads) report(error);});
     });
   }
   return shared;
@@ -253,10 +263,12 @@ export class PolicyPane {
     if (this.host && this.root.isConnected) try {await this.host.saved(policy);} catch (error) {report(error);}
     if (this.root.isConnected && this.current?.policy_id === policy.policy_id) this.render();
   }
-  /** Export collection's CSV from Guidelines: the collection's table as Apply changes leaves it, this draft's terms with
-   * the unfinished rows saved in the table, which stay until they are completed there. */
+  /** Export collection's CSV from Guidelines. Without a draft, the collection's table as saved now: the revision this
+   * editor read may be older than rows completed in another window. With one, the table as Apply changes leaves it: this
+   * draft's terms with the unfinished rows saved in the table, which stay until they are completed there. */
   private async tableRows(value: Policy): Promise<GridRow[]> {
     const table = await api<{rows: GridRow[]}>(`/policies/${value.policy_id}/table`);
+    if (this.draft?.policy !== value) return table.rows;
     const cells = (entry: GlossaryEntry) => glossaryFields.map(key => entry[key] ?? ''), drafted = new Map(value.entries.map(entry => [entry.entry_id, entry]));
     const unfinished = (row: GridRow) => !row.cells[0].trim() || !row.cells[1].trim();
     const rows = table.rows.flatMap(row => drafted.has(row.entry_id) ? [{entry_id: row.entry_id, cells: cells(drafted.get(row.entry_id)!)}] : unfinished(row) ? [row] : []);
