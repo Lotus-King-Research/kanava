@@ -22,6 +22,11 @@ test('a localized source correction keeps unchanged English with its provenance 
   const p = await (await page.request.post('/__test/carry/project', {headers})).json();
   await page.goto('/'); await chooseProject(page, new RegExp(p.project.title));
   await expect(row(page, 1)).toContainText('Tibetan script.');
+  // The earlier edition's passage 1 is Ready, so it is Ready that does not travel, not an approval never given.
+  const parent = await page.getByLabel('Translation edition', {exact: true}).inputValue();
+  expect((await page.request.post(`/api/editions/${parent}/segments/1/ready`, {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()},
+    data: {revision: 1, acknowledge_findings: true}})).ok()).toBeTruthy();
+  expect((await (await page.request.get(`/api/editions/${parent}/segments/1`)).json()).ready).toBe(true);
 
   await sources(page); await page.getByRole('button', {name: 'Edit source', exact: true}).click();
   const line = page.getByRole('textbox', {name: 'Source draft passage 3', exact: true});
@@ -51,7 +56,8 @@ test('a localized source correction keeps unchanged English with its provenance 
   await expect(carried).toContainText('Kept one alignment group');
   const state = await (await page.request.get(`/api/editions/${eid}/segments/1`)).json();
   expect(state.head.origin).toBe('memory_reuse'); expect(state.ready).toBe(false);
-  expect(state.memory.carried.revision.origin.translation_edition_id).not.toBe(eid);
+  expect(state.memory.carried.revision.origin.translation_edition_id).toBe(parent); expect(state.memory.carried.revision.origin.human_ready_revision).toBe(1);
+  await expect(carried).toContainText('It was marked Ready in the earlier edition. Ready does not carry over');
 
   // The corrected line offers the earlier English explicitly; taking it makes a guarded working draft.
   await show(page, 3);
@@ -60,7 +66,13 @@ test('a localized source correction keeps unchanged English with its provenance 
   await expect(offered.locator('.conv-proposal')).toContainText('Mind itself.');
   await expect(offered).toContainText('It translated this earlier Tibetan:');
   await page.screenshot({path: 'test-results/carry-forward-suggestion.png'});
-  await offered.getByRole('button', {name: 'Use this wording', exact: true}).click();
+  // The first use fails and changes nothing: the wording is offered again, and the retry takes it.
+  let refused = false;
+  await page.route(`**/api/editions/${eid}/segments/3/memory-suggestions`, route => {if (refused) return route.continue(); refused = true; return route.fulfill({status: 503, contentType: 'application/json', body: JSON.stringify({code: 'UNAVAILABLE', message: 'The library is busy; try again.'})});});
+  const use = offered.getByRole('button', {name: 'Use this wording', exact: true});
+  await use.click(); await expect(page.locator('#notifications')).toContainText('The library is busy; try again.');
+  await expect(use).toBeEnabled();
+  await use.click();
   await expect(row(page, 3)).toContainText('Mind itself.');
   await expect.poll(async () => (await (await page.request.get(`/api/editions/${eid}/segments/3`)).json()).draft?.origin).toBe('memory_reuse');
   expect(errors).toEqual([]);
@@ -90,4 +102,33 @@ test('an offered earlier wording never overwrites a newer draft the editor has n
   await expect(page.locator('#notifications .notice.error')).toBeVisible();
   const state = await (await page.request.get(`/api/editions/${eid}/segments/3`)).json();
   expect(state.draft.text).toBe('Wording from another window.'); expect(state.draft.sequence).toBe(1);
+});
+
+test('a carried working draft whose word links travelled is only waiting to be accepted', async ({page}) => {
+  const p = await (await page.request.post('/__test/carry/project', {headers})).json();
+  const source = p.source_edition, parent = p.editions[0].translation_edition_id;
+  // Another edition holds a working draft of passage 1 with the earlier edition's word links, and no accepted revision.
+  const created = await page.request.post(`/api/projects/${p.project.project_id}/editions`, {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()},
+    data: {name: 'Draft edition', language: 'en', purpose: 'custom', source_edition_id: source.source_edition_id, text_version_id: source.active_text_version_id}});
+  expect(created.ok(), await created.text()).toBeTruthy();
+  const drafted = (await created.json()).edition.translation_edition_id;
+  const head = (await (await page.request.get(`/api/editions/${parent}/segments/1`)).json()).head;
+  const saved = await page.request.put(`/api/editions/${drafted}/segments/1/draft`, {headers, data: {client_id: 'carry-forward-tests', operation_id: crypto.randomUUID(),
+    expected_sequence: 0, expected_parent_revision: 0, text: head.target_text, source_token_snapshot_id: head.source_token_snapshot_id, alignment: head.alignment}});
+  expect(saved.ok(), await saved.text()).toBeTruthy(); expect((await saved.json()).alignment_valid).toBe(true);
+  const opened = await (await page.request.post(`/api/source-editions/${source.source_edition_id}/drafts/open`, {headers,
+    data: {operation_id: crypto.randomUUID(), base_text_version_id: source.active_text_version_id}})).json();
+  const edited = await (await page.request.put(`/api/source-drafts/${opened.source_draft_id}`, {headers, data: {operation_id: crypto.randomUUID(),
+    expected_revision: opened.entity_version, client_id: 'carry-forward-tests', reason: 'Correct the reading of line three.',
+    passages: [{segment_id: 3, text: 'སེམས་ ཉིད་ཀྱི།'}]}})).json();
+  const finished = await page.request.post(`/api/source-drafts/${opened.source_draft_id}/finish`, {headers,
+    data: {operation_id: crypto.randomUUID(), expected_revision: edited.entity_version}});
+  expect(finished.ok(), await finished.text()).toBeTruthy();
+  const child = (await finished.json()).editions.find((e: {parent_edition_id: string}) => e.parent_edition_id === drafted).translation_edition_id;
+  const memory = (await (await page.request.get(`/api/editions/${child}/segments/1`)).json()).memory;
+  expect(memory.carried.draft.carried.alignment_groups).toBeGreaterThan(0); expect(memory.carried.draft.checks).toContain('mapping_revalidated');
+  await page.goto('/'); await chooseProject(page, new RegExp(p.project.title));
+  await page.getByLabel('Translation edition', {exact: true}).selectOption(child); await show(page, 1);
+  await expect(conversation(page).locator('.conv-overview')).toContainText('Its word links were checked again; it is waiting to be accepted.');
+  await expect(conversation(page).locator('.conv-overview')).not.toContainText('aligned');
 });

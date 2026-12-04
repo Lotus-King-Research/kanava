@@ -739,9 +739,16 @@ class Pipeline:
         return self._request(run, 'review', pair.segment_id, REVIEW_PROMPT, context, ReviewResponse)
 
     def _needs_translation(self, db, edition_id, segment_id):
-        """Native translation fills an empty passage; English carried across a source checkpoint is kept."""
+        """Native translation fills an empty passage. English carried across a source checkpoint is kept while it is
+        there: a carried working draft cleared since leaves the passage empty, and it is translated like any other."""
+        if self.w.head(db, edition_id, segment_id) is not None:
+            return False
         carry = getattr(self.s, 'carry_forward', None)
-        return self.w.head(db, edition_id, segment_id) is None and not (carry and carry.carried(db, edition_id, segment_id))
+        if not (carry and carry.carried(db, edition_id, segment_id)):
+            return True
+        if not db.execute('SELECT 1 FROM drafts WHERE edition_id=? AND segment_id=?', (edition_id, segment_id)).fetchone():
+            return True
+        return not self.w.draft(db, edition_id, segment_id)['text'].strip()
 
     def _carried_origins(self, db, pair):
         """Earlier accepted revisions a carried revision reproduces exactly under their own bindings, nearest first."""

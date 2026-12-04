@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from kanava import agent_cli
 from kanava.api import Services, create_app
+from kanava.completion_contracts import ProjectManage
 from kanava.contracts import (
     AlignmentGroup,
     Diagnostic,
@@ -160,6 +161,7 @@ def test_localized_correction_carries_unchanged_english_and_queues_only_changed_
     assert carried['current'] and carried['origin']['revision'] == 1 and carried['origin']['human_ready_revision'] == 1
     assert carried['origin']['translation_edition_id'] == close and carried['binding']['translation_edition_id'] == child_close
     assert 'adjoining_passages' in carried['checks'] and 'governing_policy' in carried['checks'] and carried['policy_current']
+    assert 'mapping_revalidated' in carried['checks']
     marked = s.editor.state(child_close, 5)
     assert marked['marks'] == [{'start': 0, 'end': 5, 'kind': 'italic', 'href': None}]
     assert marked['memory']['carried']['revision']['origin']['revision'] == 2
@@ -240,9 +242,20 @@ def test_destination_work_is_protected_and_resume_never_duplicates(book):
     assert (memory['outcome'], memory['reason']) == ('kept', 'destination_edited')
     assert memory['suggestions'][0]['target_text'] == 'Close English 1.'
     before = counts(s)
+    with s.workspace.repo.connection() as db:
+        protected = db.execute('SELECT record_id FROM drafts WHERE edition_id=? AND segment_id=1', (eid,)).fetchone()[0]
     assert s.carry_forward.run(eid, MemoryCarryForward(operation_id='carry-later')) == first
     again = s.carry_forward.run(eid, MemoryCarryForward(operation_id='carry-later-again'))
     assert (again['carried'], again['revisions']) == (1, 1) and counts(s) == before
+    with s.workspace.repo.connection() as db:  # The same draft record, not a replacement in its row.
+        assert db.execute('SELECT record_id FROM drafts WHERE edition_id=? AND segment_id=1', (eid,)).fetchone()[0] == protected
+    # A corrected passage worked on in the new edition since needs no translation either.
+    s.editor.save(eid, 3, DraftSave(operation_id='destination-edit-3', client_id='test', expected_sequence=0,
+                                    expected_parent_revision=0, text='Corrected line, my wording.'))
+    resumed = s.carry_forward.run(eid, MemoryCarryForward(operation_id='carry-after-edit'))
+    assert (resumed['translate'], resumed['kept']) == (again['translate'] - 1, again['kept'] + 1)
+    entry = next(e for e in s.carry_forward.report(eid)['entries'] if e['segment_id'] == 3)
+    assert (entry['outcome'], entry['reason']) == ('kept', 'destination_edited')
     with pytest.raises(KanavaError) as error:
         s.carry_forward.run(editions['readable'], MemoryCarryForward(operation_id='no-parent'))
     assert error.value.code == 'CARRY_UNAVAILABLE'
@@ -276,8 +289,8 @@ def test_carried_review_is_current_only_under_an_equivalent_binding(book):
         assert s.pipeline._existing_review(db, pair, policy, [])[0] is None
 
 
-def test_imported_working_drafts_carry_as_drafts_and_skip_native_translation(book):
-    s, project, _ = book
+def imported_drafts(s, project):
+    """An edition whose five passages hold imported working drafts without a mapping, as a completed work's import leaves them."""
     version = project['source_edition']['active_text_version_id']
     imported = s.projects.add_edition(project['project']['project_id'], EditionCreate(name='Imported English', language='en',
         purpose='custom', source_edition_id=project['source_edition']['source_edition_id'], text_version_id=version), 'imported')['edition']
@@ -292,6 +305,12 @@ def test_imported_working_drafts_carry_as_drafts_and_skip_native_translation(boo
                 diagnostics=[Diagnostic(code='ALIGNMENT_INCOMPLETE', path='alignment', message='Imported working baseline.')],
                 marks=[Mark(start=0, end=8, kind='bold')], origin='agent', provenance_ref=policy_ref, policy_snapshot_ref=policy_ref,
                 updated_at=now()))
+    return eid
+
+
+def test_imported_working_drafts_carry_as_drafts_and_skip_native_translation(book):
+    s, project, _ = book
+    eid = imported_drafts(s, project)
     result, _, _ = correct(s, project, 3, 'སེམས་ ཉིད་ཀྱི།')
     child = child_of(result, eid)
     summary = next(item for item in result['carry_forward'] if item['translation_edition_id'] == child)
@@ -304,7 +323,75 @@ def test_imported_working_drafts_carry_as_drafts_and_skip_native_translation(boo
         assert s.pipeline._needs_translation(db, child, 3) and s.workspace.draft(db, child, 3) is None
     memory = s.editor.state(child, 5)['memory']
     assert memory['carried']['draft']['current'] and memory['carried']['draft']['origin']['kind'] == 'draft'
+    # The imported draft had no mapping, so none was checked again: its provenance does not claim one.
+    assert 'mapping_revalidated' not in memory['carried']['draft']['checks'] and 'exact_tibetan' in memory['carried']['draft']['checks']
     assert s.editor.state(child, 3)['memory']['suggestions'][0]['target_text'] == 'Reviewed English 3.'
+
+
+@pytest.mark.parametrize('processing', [{'mode': 'segment', 'batch_size': 1}, {'mode': 'batch', 'batch_size': 5}])
+def test_translation_workers_keep_carried_drafts_and_fill_a_cleared_one(book, processing):
+    """Single and batch workers both follow the predicate: a carried draft stays; once cleared, its passage is translated again."""
+    from test_pipeline import FixtureCli
+    s, project, _ = book
+    eid, pid = imported_drafts(s, project), project['project']['project_id']
+    with s.workspace.repo.connection() as db:
+        _, version = s.workspace.repo.entity(db, pid, kind='project')
+    s.management.update_project(pid, ProjectManage(operation_id='processing', expected_version=version, title='Carry forward',
+                                                   processing=processing))
+    result, _, _ = correct(s, project, 3, 'སེམས་ ཉིད་ཀྱི།')
+    child = child_of(result, eid)
+    s.editor.save(child, 1, DraftSave(operation_id='clear-carried', client_id='test', expected_sequence=1, expected_parent_revision=0, text=''))
+    s.pipeline.cli = FixtureCli(s)
+    while s.pipeline.run_next():
+        pass
+    with s.workspace.repo.connection() as db:
+        assert s.workspace.head(db, child, 5) is None and s.workspace.draft(db, child, 5)['text'] == 'Reviewed English 5.'
+        assert db.execute('SELECT count(*) FROM proposal_state WHERE edition_id=? AND segment_id=5', (child,)).fetchone()[0] == 0
+        assert all(s.workspace.head(db, child, sid) is not None for sid in (2, 3, 4))
+        # The cleared passage is translated like any passage holding a draft: the wording arrives as a proposal to take.
+        assert db.execute("SELECT count(*) FROM proposal_state WHERE edition_id=? AND segment_id=1 AND state='pending'",
+                          (child,)).fetchone()[0] == 1
+
+
+def test_suggestions_offer_only_what_was_not_carried_and_a_retry_returns_its_answer(book):
+    s, project, editions = book
+    result, _, _ = correct(s, project, 3, 'སེམས་ ཉིད་ཀྱི།')
+    child = child_of(result, editions['close'])
+    memory = s.editor.state(child, 1)['memory']
+    origin = memory['carried']['revision']['origin']['record_id']
+    assert origin not in [suggestion['record_id'] for suggestion in memory['suggestions']]
+    with pytest.raises(KanavaError) as error:
+        s.carry_forward.use(child, 1, MemoryReuse(operation_id='use-carried', client_id='test', record_id=origin,
+                                                  expected_sequence=0, expected_parent_revision=1))
+    assert error.value.code == 'MEMORY_SUGGESTION_MISSING'
+    offered = s.editor.state(child, 3)['memory']['suggestions'][0]['record_id']
+    request = MemoryReuse(operation_id='use-offered', client_id='test', record_id=offered, expected_sequence=0, expected_parent_revision=0)
+    applied = s.carry_forward.use(child, 3, request)
+    # A later report no longer offers that wording; the retried operation still returns the draft it saved.
+    r = s.workspace.repo
+    with r.transaction() as db:
+        value, version = r.setting(db, child, 'carry_forward', None)
+        report = r.document(db, value['report_ref'])
+        for entry in report['entries']:
+            if entry['segment_id'] == 3:
+                entry['candidates'] = []
+        r.save_setting(db, child, 'carry_forward', {**value, 'report_ref': r.artifact(db, report)}, version)
+    assert s.carry_forward.use(child, 3, request) == applied
+    with pytest.raises(KanavaError) as error:
+        s.carry_forward.use(child, 3, MemoryReuse(operation_id='use-again', client_id='test', record_id=offered,
+                                                  expected_sequence=1, expected_parent_revision=0))
+    assert error.value.code == 'MEMORY_SUGGESTION_MISSING'
+
+
+def test_carried_currentness_follows_the_editions_instructions_now(book):
+    s, project, editions = book
+    result, _, _ = correct(s, project, 3, 'སེམས་ ཉིད་ཀྱི།')
+    child = child_of(result, editions['readable'])
+    assert s.editor.state(child, 1)['memory']['carried']['revision']['policy_current'] is True
+    s.policies.save('child-terms', PolicyInput(name='Child terms', scope='edition', scope_id=child, entries=[
+        {'entry_id': 'script', 'headword': 'ཡིག', 'preferred': 'letters', 'language': 'en'}]), 'child-terms')
+    carried = s.editor.state(child, 1)['memory']['carried']['revision']
+    assert (carried['policy_current'], carried['policy_current_when_carried']) == (False, True)
 
 
 def test_api_and_cli_show_the_same_retained_text_mapping_and_provenance(tmp_path, monkeypatch, capsys):
