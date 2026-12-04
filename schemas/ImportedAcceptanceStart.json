@@ -14,6 +14,13 @@
       "minimum": 1,
       "title": "Batch Size",
       "type": "integer"
+    },
+    "parallel": {
+      "default": 2,
+      "maximum": 4,
+      "minimum": 1,
+      "title": "Parallel",
+      "type": "integer"
     }
   },
   "required": [

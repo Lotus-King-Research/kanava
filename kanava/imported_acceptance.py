@@ -28,7 +28,6 @@ WINDOW = 2  # Exact neighbouring source passages on each side of a batch.
 # UTF-8 bytes of one batch's model context. With the CLI's reserves this stays inside the model's standard
 # window; the CLI's own budget check remains authoritative.
 CONTEXT_BUDGET = 400_000
-PARALLEL = 2  # Concurrent alignment calls, like a translation run's parallel passages.
 STOP_CODES = {'PROPOSAL_STALE', 'DRAFT_CONFLICT', 'IMPORTED_CHANGED'}
 REASON = 'Accept the imported English unchanged, with its model word alignment.'
 
@@ -100,7 +99,8 @@ class ImportedAcceptance:
         return {'job_id': row['id'], 'state': row['state'], 'error': json.loads(row['error']) if row['error'] else None,
                 'current_stage': run.get('current_stage'), 'total_segments': run.get('total_segments', 0),
                 'completed_segments': run.get('completed_segments', 0), 'failed_segments': run.get('failed_segments', 0),
-                'batch_size': settings['batch_size'], 'operation_id': settings['operation_id'],
+                'batch_size': settings['batch_size'], 'parallel': settings.get('parallel', 1),
+                'operation_id': settings['operation_id'],
                 'created_at': row['created_at'], 'updated_at': row['updated_at']}
 
     def _failures(self, db, edition_id, job_id):
@@ -173,11 +173,13 @@ class ImportedAcceptance:
                    'execution_profile_ref': self.r.artifact(db, ExecutionProfile.from_retained(settings)),
                    'available_at': now(), 'automatic': False,
                    'imported_acceptance': {'package_id': package_id, 'operation_id': request.operation_id,
-                                           'batch_size': request.batch_size, 'started_by': AUDIT_ACTOR.get()}}
+                                           'batch_size': request.batch_size, 'parallel': request.parallel,
+                                           'started_by': AUDIT_ACTOR.get()}}
             db.execute('INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?,?,?)', (job_id, edition.project_id, identity('run_'),
                        'alignment', json_bytes(job).decode(), 'queued', None, None, now(), now()))
             self.w.audit(db, edition_id, 'imported_acceptance.queued', {'job_id': job_id, 'package_id': package_id,
-                         'operation_id': request.operation_id, 'batch_size': request.batch_size})
+                         'operation_id': request.operation_id, 'batch_size': request.batch_size,
+                         'parallel': request.parallel})
             result = {'job_id': job_id, 'state': 'queued', 'edition_id': edition_id, 'package_id': package_id}
             self.r.finish_operation(db, request.operation_id, payload, result)
         self.s.pipeline.wake.set()
@@ -228,7 +230,7 @@ class ImportedAcceptance:
             else:
                 self._single(context, self._request_id(context, int(target)), None)
         groups = self._groups(context, segment_ids)
-        width = max(1, min(PARALLEL, len(groups)))
+        width = max(1, min(settings.get('parallel', 1), len(groups)))
         with ThreadPoolExecutor(max_workers=width, thread_name_prefix='kanava-imported') as pool:
             active, failure = {}, None
             while groups or active:

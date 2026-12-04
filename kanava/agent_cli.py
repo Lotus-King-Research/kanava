@@ -85,6 +85,8 @@ def _parser():
     imported_accept.add_argument("--operation-id", required=True)
     imported_accept.add_argument("--batch-size", type=int, metavar="PASSAGES", choices=range(1, 21),
                                  help="Passages per alignment model call (1–20, default 8).")
+    imported_accept.add_argument("--parallel", type=int, choices=range(1, 5),
+                                 help="Concurrent alignment calls (1–4, default 2).")
     translate = commands.add_parser("translate", help="Import Tibetan, install policy, and start native processing.")
     translate.add_argument("--url", required=True)
     prepare = commands.add_parser("prepare", help="Import Tibetan and install policy with processing paused.")
@@ -584,8 +586,9 @@ def _execute(client, args):
         return _request(client, "GET", f"/api/editions/{_id(args.edition_id)}/imported-acceptance")
     if args.command == "imported-accept":
         body = {"operation_id": args.operation_id}
-        if args.batch_size is not None:
-            body["batch_size"] = args.batch_size
+        for name in ("batch_size", "parallel"):
+            if getattr(args, name) is not None:
+                body[name] = getattr(args, name)
         return _request(client, "POST", f"/api/editions/{_id(args.edition_id)}/imported-acceptance", json=body)
     if args.command in {"prepare", "translate"}:
         return _prepare(client, args)

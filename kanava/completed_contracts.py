@@ -61,3 +61,5 @@ class ImportedAcceptanceStart(Model):
     operation_id: Identity
     # Passages per alignment model call; a batch is also split when its exact context is too large.
     batch_size: Annotated[int, Field(ge=1, le=20)] = 8
+    # Concurrent alignment calls, like a translation run's parallel passages.
+    parallel: Annotated[int, Field(ge=1, le=4)] = 2
