@@ -320,3 +320,49 @@ def test_a_paused_run_resumes_without_repeating_completed_calls(client):
     assert len(cli.calls) == 2  # The first batch's retained call was reused, not repeated.
     status = client.get(f'/api/editions/{eid}/imported-acceptance').json()
     assert status['accepted'] == 4 and status['job']['state'] == 'completed'
+
+
+class DroppingCli(AlignCli):
+    """Leaves the last passage out of the first batch answer."""
+
+    def __init__(self, s, broken=()):
+        super().__init__(s, broken)
+        self.dropped = None
+
+    def execute(self, request_id, operation, prompt, model, profile, **kwargs):
+        if 'items' in prompt['context'] and self.dropped is None:
+            self.dropped = prompt['context']['items'][-1]['request_id']
+            prompt = {**prompt, 'context': {**prompt['context'], 'items': prompt['context']['items'][:-1]}}
+        return super().execute(request_id, operation, prompt, model, profile, **kwargs)
+
+
+def test_a_passage_missing_from_a_batch_answer_is_settled_alone(client):
+    s = client.app.state.services
+    result = imported(client, 3)
+    eid = result['edition_id']
+    start(client, eid, batch_size=3)
+    cli = DroppingCli(s)
+    drain(s, cli)
+    assert [(call['batch'], len(call['members'])) for call in cli.calls] == [(True, 2), (False, 1)]
+    assert cli.calls[1]['request_id'] == cli.dropped
+    repair = cli.calls[1]['prompt']['previous_attempt_diagnostics']['error']
+    assert repair['code'] == 'RESPONSE_ENVELOPE_INVALID'
+    assert {d['code'] for d in repair['diagnostics']} == {'BATCH_ITEM_MISSING'}
+    status = client.get(f'/api/editions/{eid}/imported-acceptance').json()
+    assert (status['accepted'], status['failed']) == (3, 0)
+
+
+def test_scattered_passages_get_bounded_source_windows(client):
+    s = client.app.state.services
+    result = imported(client, 8)
+    eid = result['edition_id']
+    start(client, eid, batch_size=4)
+    drain(s, AlignCli(s, broken={2, 7}))
+    assert client.get(f'/api/editions/{eid}/imported-acceptance').json()['failed'] == 2
+    start(client, eid, batch_size=4)
+    cli = AlignCli(s)
+    drain(s, cli)
+    windows = [[p['segment_id'] for p in call['prompt']['context']['shared']['source_window']['passages']]
+               for call in cli.calls]
+    assert windows == [[1, 2, 3, 4], [5, 6, 7, 8]]  # Each waiting passage with two neighbours on either side.
+    assert client.get(f'/api/editions/{eid}/imported-acceptance').json()['accepted'] == 8

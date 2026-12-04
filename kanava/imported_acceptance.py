@@ -272,12 +272,15 @@ class ImportedAcceptance:
         return {'completed_segments': accepted, 'failed_segments': failed}
 
     def _groups(self, context, segment_ids):
-        """Consecutive unchanged imported drafts, at most ``batch_size`` passages per model call."""
+        """Unchanged imported drafts in fixed blocks of ``batch_size`` consecutive passages, so a batch's source
+        window stays bounded even when only scattered passages still wait."""
         edition, mappings, size = context['edition'], context['mappings'], context['settings']['batch_size']
+        blocks = {}
         with self.r.connection() as db:
-            pending = [sid for sid in segment_ids if self._passage(db, edition, mappings[sid])[0] == 'pending'
-                       and not self._handled(db, context, sid)]
-        return [pending[i:i + size] for i in range(0, len(pending), size)]
+            for sid in segment_ids:
+                if self._passage(db, edition, mappings[sid])[0] == 'pending' and not self._handled(db, context, sid):
+                    blocks.setdefault((sid - 1) // size, []).append(sid)
+        return list(blocks.values())
 
     def _handled(self, db, context, segment_id):
         """This run already settled the passage (accepted or failed) or answered it in a batch."""
@@ -340,6 +343,13 @@ class ImportedAcceptance:
         """One model call for several passages, then a single-passage call for any it could not settle."""
         pipeline, run = context['pipeline'], context['run']
         batch = BatchProcessing(pipeline, run, context['profile'], context['preflight'])
+        errors = {}  # Each passage's own validation error, for its single-passage repair.
+
+        def stop(db, member_id, exc):
+            if self._stop(db, member_id, exc):
+                return True
+            errors[member_id] = exc.payload()
+            return False
 
         def request():
             if requests is None:
@@ -350,7 +360,7 @@ class ImportedAcceptance:
         def apply(value, execution):
             return batch._apply('alignment', value, execution,
                                 apply_member=lambda db, response, child: self._accept(db, context, response, child),
-                                stop_member=lambda db, member_id, exc, child: self._stop(db, member_id, exc))
+                                stop_member=lambda db, member_id, exc, _child: stop(db, member_id, exc))
 
         try:
             result = pipeline._step(run, key, request, AlignmentBatchResponse, context['profile'], context['preflight'], apply)
@@ -368,7 +378,7 @@ class ImportedAcceptance:
                     parent = self.r.load(db, step['request_id'], kind='model_request')
                     remaining = [item['request_id'] for item in self.r.document(db, parent['context_ref'])['items']]
         for request_id in remaining:
-            self._single(context, request_id, batch_error)
+            self._single(context, request_id, errors.get(request_id, batch_error))
 
     @staticmethod
     def _retryable(exc):
