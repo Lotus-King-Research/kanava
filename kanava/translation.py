@@ -212,11 +212,13 @@ class Translations:
                 candidates, archived = [], set()
                 for target in request.edition_targets:
                     edition = self.w.edition(db, target.translation_edition_id)
-                    if edition.archived:
-                        archived.add(edition.translation_edition_id)
                     if (edition.project_id, edition.source_edition_id, edition.text_version_id, edition.target_language, edition.language_version_id) != (
                         request.project_id, request.source_edition_id, request.text_version_id, target.target_language, target.language_version_id):
                         fail("TARGET_MISMATCH", "Edition/source/language binding changed or is incorrect.")
+                    if edition.archived:
+                        # An edition archived while its generation ran receives none of it, so its output is not judged.
+                        archived.add(edition.translation_edition_id)
+                        continue
                     output = outputs[edition.translation_edition_id]
                     if output.target_language != target.target_language:
                         fail("TARGET_MISMATCH", "Output language differs from the requested edition.")
@@ -244,12 +246,10 @@ class Translations:
                         fail("ALIGNMENT_REFERENCE_INVALID", "A translation issue references an unavailable source token.")
                     head, draft = self.w.head(db, edition.translation_edition_id, segment.segment_id), self.w.draft(db, edition.translation_edition_id, segment.segment_id)
                     candidates.append((target, output, tokens, groups, notices, head, draft))
-                # An edition archived while its generation ran receives none of it. The editions still in use keep the
-                # whole generation as proposals, because a multi-edition response is never committed in part.
-                if archived:
-                    candidates = [c for c in candidates if c[0].translation_edition_id not in archived]
-                    if not candidates:
-                        fail("EDITION_ARCHIVED", "The translation edition was archived before this translation was accepted.", 409)
+                # The editions still in use keep the whole generation as proposals, because a multi-edition
+                # response is never committed in part.
+                if archived and not candidates:
+                    fail("EDITION_ARCHIVED", "The translation edition was archived before this translation was accepted.", 409)
                 # Only the internal repair worker may accept a correction onto an occupied target.
                 repair = self.r.document(db, request.context_snapshot_ref).get("repair") if accept_repair else None
                 if accept_repair and not repair:

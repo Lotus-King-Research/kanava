@@ -1479,7 +1479,9 @@ class Pipeline:
                         self._review_segment(run, segments[0], edition_id, profile, preflight)
                 except KanavaError as exc:
                     if exc.code == 'EDITION_ARCHIVED':
-                        continue  # Archived while its review ran: it receives none, and its siblings carry on.
+                        with self.r.connection() as db:
+                            if self._archived_edition(db, edition_id):
+                                continue  # Archived while its review ran: it receives none, and its siblings carry on.
                     if exc.code not in RETRYABLE:
                         raise
                     failure = failure or exc
