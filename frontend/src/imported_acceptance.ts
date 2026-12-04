@@ -5,7 +5,7 @@ import {api, button, details, el, operation} from './client';
 export interface ImportedFailure {segment_id: number; pair_id: string; code: string; message: string}
 export interface ImportedStatus {
   edition_id: string; imported: boolean; total: number; accepted: number; accepted_unchanged: number; pending: number;
-  failed: number; changed: number; empty: number; missing: number; words: number; phonetics: number; running: boolean;
+  failed: number; changed: number; empty: number; missing: number; words: number; phonetics: number; running: boolean; can_start: boolean;
   ready_possible: boolean; package: {package_id: string; title: string; source_revision: string; package_sha256: string};
   failures: ImportedFailure[]; changed_passages: {segment_id: number; pair_id: string}[];
   job: {job_id: string; state: string; current_stage: string | null; completed_segments: number; total_segments: number;
@@ -47,7 +47,7 @@ export function importedPanel(status: ImportedStatus, refresh: () => Promise<voi
   root.append(el('p', 'muted', 'Kanava links each passage’s English to its Tibetan words with the word-alignment model, then accepts the English exactly as imported. '
     + 'It never translates or edits the English, starts AI review, or marks a passage Ready.'));
   const actions = el('div', 'panel-actions');
-  if (status.pending && !status.running) {
+  if (status.pending && !status.running && status.can_start) {
     actions.append(button(status.accepted ? 'Align and accept the remaining passages' : 'Align and accept imported English', async () => {
       const id = operation();
       await api(`/editions/${encodeURIComponent(status.edition_id)}/imported-acceptance`, 'POST', {operation_id: id}, id);

@@ -20,7 +20,7 @@ from .completed_contracts import ImportedAcceptanceStart
 from .contracts import AlignmentResponse, DraftCommit, DraftSave, ExecutionProfile, Mark, SourceEdition
 from .errors import KanavaError, fail
 from .integrity import digest, json_bytes
-from .storage import AUDIT_ACTOR, identity, now
+from .storage import AUDIT_ACTOR, SHARED_PROJECT, identity, now
 
 CLIENT = 'imported-acceptance'
 ACTIVE = ('queued', 'running', 'paused', 'blocked', 'failed')
@@ -145,6 +145,8 @@ class ImportedAcceptance:
                                 'source_revision': manifest_record['source_revision'], 'package_sha256': package['package_sha256']},
                     'total': len(manifest.segments), **counts, 'failures': failed, 'changed_passages': changed,
                     'job': job, 'running': self.owns(db, edition_id),
+                    # Starting a run is the owner's: a shared project exposes only this status.
+                    'can_start': not SHARED_PROJECT.get(),
                     'ready_possible': counts['accepted'] > 0, 'ai_review': 'not started by this operation'}
 
     # Starting a run.

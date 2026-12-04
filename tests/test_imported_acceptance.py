@@ -8,6 +8,8 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 from test_completed_packages import file
+from test_hosted import ORIGIN, login
+from test_hosted import hosted as hosted  # noqa: F401  (fixture)
 
 from kanava.api import create_app
 from kanava.completed_contracts import ImportedAcceptanceStart
@@ -366,3 +368,22 @@ def test_scattered_passages_get_bounded_source_windows(client):
                for call in cli.calls]
     assert windows == [[1, 2, 3, 4], [5, 6, 7, 8]]  # Each waiting passage with two neighbours on either side.
     assert client.get(f'/api/editions/{eid}/imported-acceptance').json()['accepted'] == 8
+
+
+def test_a_shared_editor_sees_the_status_but_only_the_owner_starts_a_run(hosted):
+    from kanava.hosted import COOKIE
+
+    app, owner, _first, second = hosted
+    user = {'Origin': ORIGIN, 'X-Kanava-Client': 'browser'}
+    login(owner)
+    imported = owner.post('/api/completed-packages/import', headers=user,
+                          json={'operation_id': identity('import_'), 'package': build_package(2)})
+    assert imported.status_code == 200, imported.text
+    project, edition = imported.json()['project_id'], imported.json()['edition_id']
+    assert owner.put(f'/api/projects/{project}/access', headers=user, json={'username': 'second'}).status_code == 200
+    editor = TestClient(app, base_url=ORIGIN, cookies={COOKIE: app.state.accounts.issue(second, 'session')})
+    shared = editor.get(f'/api/editions/{edition}/imported-acceptance')
+    assert shared.status_code == 200 and shared.json()['pending'] == 2 and shared.json()['can_start'] is False
+    refused = editor.post(f'/api/editions/{edition}/imported-acceptance', headers=user, json={'operation_id': identity()})
+    assert refused.status_code == 404
+    assert owner.get(f'/api/editions/{edition}/imported-acceptance').json()['can_start'] is True

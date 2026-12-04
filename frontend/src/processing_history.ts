@@ -61,6 +61,13 @@ export async function processingHistory(root: HTMLElement, projectId: string, so
   const imported = await importedEditions(editionIds);
   for (const status of imported) root.append(importedPanel(status, refresh));
   const translatable = editionIds.filter(id => !imported.some(status => status.edition_id === id));
+  // A run's progress also updates its Imported English section in place.
+  if (imported.length) root.addEventListener('kanava:processing-updated', () => void (async () => {
+    for (const status of await importedEditions(imported.map(item => item.edition_id))) {
+      const panel = root.querySelector<HTMLElement>(`.imported-english[data-edition="${status.edition_id}"]`);
+      if (panel && root.isConnected) panel.replaceWith(importedPanel(status, refresh));
+    }
+  })().catch(report));
   const rows = new Map<string, {updated: string; render: (detail: RunDetail) => void}>();
   const list = el('section', 'processing-history'), footer = el('div', 'panel-actions'); list.setAttribute('aria-label', 'Runs');
   root.append(list, footer);
