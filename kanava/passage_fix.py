@@ -405,16 +405,22 @@ class PassageFixes:
 
     def _accept_batch_member(self, db, action, step, value, execution):
         result = action.apply(value, execution, db=db)
-        step.attempt_ids.append(execution.attempt_id)
+        if execution.attempt_id not in step.attempt_ids:
+            step.attempt_ids.append(execution.attempt_id)
         self.w.audit(db, step.request_id, 'execution.finished',
                      {'attempt_id': execution.attempt_id, 'status': 'completed', 'error': None})
         self.p._step_finish(step, result, db=db)
 
-    def _stop_batch_member(self, db, step, error):
+    def _stop_batch_member(self, db, step, error, execution=None):
         if error.code not in MEMBER_STOP_ERRORS:
             return False
         current, version = self.r.entity(db, step.step_id, RunStep, 'run_step')
         if current.state != 'completed':
+            if execution is not None:
+                # The member's share of the batch response stays in its attempt history.
+                self.r.record(db, execution.attempt_id, 'execution', execution)
+                if execution.attempt_id not in current.attempt_ids:
+                    current.attempt_ids.append(execution.attempt_id)
             current.state, current.updated_at = 'interrupted', now()
             current.error = Diagnostic(code=error.code, message=error.message, path=step.key)
             self.r.put_entity(db, current.step_id, 'run_step', current, version, current.pipeline_run_id)
@@ -470,7 +476,7 @@ class PassageFixes:
             with self.r.transaction() as db:
                 result = batch._apply(step.operation, response, execution, only_member=step.request_id, db=db,
                     apply_member=lambda db, value, child: self._accept_batch_member(db, action, step, value, child),
-                    stop_member=lambda db, _, error: self._stop_batch_member(db, step, error))
+                    stop_member=lambda db, _, error, child: self._stop_batch_member(db, step, error, child))
                 self._finish_batch_step(db, retained['step_id'], result, execution)
         except KanavaError as error:
             if error.code == 'EXECUTION_CANCELLED':
@@ -529,7 +535,8 @@ class PassageFixes:
         def apply(value, execution):
             with self.r.transaction() as db:
                 result = batch._apply(operation, value, execution, db=db, apply_member=apply_member,
-                    stop_member=lambda db, member_id, error: self._stop_batch_member(db, prepared[member_id][1], error))
+                    stop_member=lambda db, member_id, error, child: self._stop_batch_member(
+                        db, prepared[member_id][1], error, child))
                 self._finish_batch_step(db, parent_step_id, result, execution)
                 return result
 

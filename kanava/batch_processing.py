@@ -261,7 +261,7 @@ class BatchProcessing:
                                              proposals=self.p.review_proposals(pair, result, child, db=db), db=db)
                 except KanavaError as exc:
                     db.execute("ROLLBACK TO batch_member")
-                    if stop_member and stop_member(db, member_id, exc):
+                    if stop_member and stop_member(db, member_id, exc, child):
                         stopped[member_id] = exc.payload()
                     elif exc.code in MEMBER_VALIDATION_ERRORS:
                         passage = binding.get('target_segment_id') or {**batch_context['shared'], **binding['context']}['pair']['segment_id']
