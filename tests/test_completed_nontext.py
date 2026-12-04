@@ -271,3 +271,54 @@ def test_core_scale_2667_pairs_2597_notes(client, mapped):
     window = s.reading.window(result['edition_id'], ReadingWindow(segment_ids=[1, 2, 2667]))
     assert len(window['units']) == 3 and len(window['annotations']) == 2
     assert counts(client)['jobs'] == counts(client)['ready'] == counts(client)['heads'] == 0
+
+
+def _source_draft(s, project_id, operation):
+    from kanava.contracts import SourceDraftOpen
+    with s.workspace.repo.connection() as db:
+        source = next(e for e in s.workspace.repo.entities(db, 'source_edition', project_id))
+    return source, s.source_editing.open(source['source_edition_id'], SourceDraftOpen(
+        operation_id=operation, base_text_version_id=source['active_text_version_id']))
+
+
+def test_finishing_a_source_edit_keeps_every_original_object(client, mapped):
+    """A one-character correction keeps images, empty and graphic objects and every object's identity (#121)."""
+    from kanava.contracts import SourceDraftAction, SourceDraftSave, SourcePassageEdit
+    package, checked = mapped
+    result = imported(client, package)
+    s = client.app.state.services
+    source, draft = _source_draft(s, result['project_id'], 'nontext-open')
+    with s.workspace.repo.connection() as db:
+        before, _ = s.workspace.manifest(db, source['active_text_version_id'])
+    draft = s.source_editing.save(draft['source_draft_id'], SourceDraftSave(operation_id='nontext-save', client_id='one',
+        expected_revision=draft['entity_version'], reason='Correct one letter',
+        passages=[SourcePassageEdit(segment_id=6, text='  བོད་།\n')]))
+    finished = s.source_editing.finish(draft['source_draft_id'], SourceDraftAction(operation_id='nontext-finish',
+                                                                                   expected_revision=draft['entity_version']))
+    version = finished['source_edition']['active_text_version_id']
+    with s.workspace.repo.connection() as db:
+        after, _ = s.workspace.manifest(db, version)
+        lineage = s.workspace.repo.document(db, s.workspace.repo.setting(db, version, 'source_lineage')[0]['lineage_ref'])
+    assert len(after.segments) == len(before.segments) == 6
+    assert [seg.source_content for seg in after.segments] == [seg.source_content for seg in before.segments]
+    assert [seg.source_text for seg in after.segments] == ['', '', '\n', ' \t\n', 'ཨ།', '  བོད་།\n']
+    assert after.segments[0].source_content.assets[0].sha256 == digest(PNG)
+    assert [entry['relation'] for entry in lineage['entries']] == ['unchanged'] * 5 + ['edited']
+    index = s.reading.index(next(e['translation_edition_id'] for e in finished['editions']))
+    assert index['items'][0]['source_content']['heading'] == 'Chapter One' and index['total'] == 6
+
+
+@pytest.mark.parametrize('change', ['edit-image', 'split-object', 'join-objects'])
+def test_source_edits_that_would_break_an_original_object_are_refused(client, mapped, change):
+    from kanava.contracts import SourceDraftSave, SourcePassageEdit
+    package, _ = mapped
+    result = imported(client, package)
+    s = client.app.state.services
+    _, draft = _source_draft(s, result['project_id'], 'refuse-open-' + change)
+    request = {'edit-image': {'passages': [SourcePassageEdit(segment_id=1, text='ཀ')]},
+               'split-object': {'passages': [SourcePassageEdit(segment_id=6, text='  བོད།\n', split_offsets=[3])]},
+               'join-objects': {'join_after': [5]}}[change]
+    with pytest.raises(KanavaError) as refused:
+        s.source_editing.save(draft['source_draft_id'], SourceDraftSave(operation_id='refuse-' + change, client_id='one',
+                              expected_revision=draft['entity_version'], reason='Change the object', **request))
+    assert refused.value.code == 'PARTITION_INVALID'
