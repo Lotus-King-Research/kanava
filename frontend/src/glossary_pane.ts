@@ -26,6 +26,8 @@ export class GlossaryPane {
   private advanced!:PairDisclosure; private quickBusy=false; private changingCollection=false; private quickState:(()=>void)|null=null; private helpSequence=0; private helpScroll=0; private helpOpen=false;
   constructor(private root:HTMLElement,private projectId:string,private edition:Edition,private library:string,private actions:Actions) {}
   private get endpoint(){return `/projects/${this.projectId}/glossary`;}
+  /** A shared project's table names that project: an owned project may use the same policy ID. */
+  private table(id:string){return `/policies/${id}/table`+(this.actions.shared?`?project_id=${encodeURIComponent(this.projectId)}`:'');}
   private get current(){return this.data.collections.find(c=>c.id===this.collection);}
   private get quickKey(){return `kanava-glossary-quick:${this.library}:${clientId}:${this.collection}`;}
   async mount() {
@@ -126,7 +128,7 @@ export class GlossaryPane {
       this.quickBusy=true;state();note.textContent='Adding word…';
       quick.attempt??={operation_id:operation(),client_id:clientId,language:'en',patches:[{entry_id:operation(),before:null,after:[...quick.cells],after_id:null}]};retain();
       const attempted=quick.attempt;
-      try{const result=await api<{rows:unknown[]}>(`/policies/${collection}/table`,'PATCH',attempted,attempted.operation_id);
+      try{const result=await api<{rows:unknown[]}>(this.table(collection),'PATCH',attempted,attempted.operation_id);
         settleFormRecovery<Quick>(key,q=>q.attempt?.operation_id===attempted.operation_id,q=>{
           const next=structuredClone(q);if(JSON.stringify(next.cells)===JSON.stringify(attempted.patches[0].after))next.cells=Array(8).fill('');delete next.attempt;return next;
         },'Word added · saved');if(this.current?.id===collection){this.current.count=result.rows.length;const line=this.content.querySelector('.glossary-collection-state');if(line)line.textContent='In use for this project · '+result.rows.length+(result.rows.length===1?' word':' words');}
@@ -209,7 +211,7 @@ export class GlossaryPane {
   private async refresh(){this.ticket++;this.legacyPane=null;this.data=await api<Overview>(`${this.endpoint}?edition_id=${this.edition.translation_edition_id}`);if(this.root.isConnected){if(!this.data.collections.some(c=>c.id===this.collection))this.collection=this.data.selected_id??'';this.render();}}
   private async export(){
     if(this.current?.kind!=='glossary')return;
-    const table=await api<{rows:{entry_id:string;cells:string[]}[]}>(`/policies/${this.collection}/table`);
+    const table=await api<{rows:{entry_id:string;cells:string[]}[]}>(this.table(this.collection));
     const url=URL.createObjectURL(new Blob([csvText(table.rows)],{type:'text/csv;charset=utf-8'}));const link=el('a');link.href=url;link.download=this.current.name+'.csv';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
   private async create(duplicate=false){

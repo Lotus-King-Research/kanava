@@ -17,6 +17,8 @@ from .file_backups import export_library, restore_library, write_changed
 from .git_checkpoints import publish
 from .integrity import json_bytes
 
+GRANT_FIELDS = ('owner_id', 'owner_library', 'project_id', 'member_id', 'member_library')
+
 
 def credential_file(accounts, output: Path, issue):
     """Reserve a private output before issuing; never retain an inaccessible live secret."""
@@ -62,6 +64,9 @@ def _backup(root: Path, checkout: Path):
             libraries = sorted(path.parent for path in account_root.glob('*/kanava.sqlite3'))
             account['libraries'] = [path.name for path in libraries]
             summaries[account['id']] = {path.name: export_library(path, checkout / 'accounts' / account['id'] / path.name) for path in libraries}
+        # Access to an owner library that no longer exists has nothing to restore and would invalidate the checkpoint.
+        exported = {(account['id'], name) for account in entries for name in account['libraries']}
+        project_editors = [grant for grant in project_editors if (grant['owner_id'], grant['owner_library']) in exported]
         write_changed(checkout / 'accounts.json', json_bytes({'format': 'kanava-accounts-1', 'accounts': entries,
                      **({'project_editors': project_editors} if project_editors else {})}))
         subprocess.run(['git', '-C', str(checkout), 'add', '--', 'accounts.json', 'accounts'], check=True)
@@ -108,9 +113,13 @@ def restore_accounts(checkout: Path, destination: Path):
                 restore_library(source, stage / 'accounts' / account['id'] / name)
                 libraries.add((account['id'], name))
         project_editors = manifest.get('project_editors', [])
+        if not isinstance(project_editors, list) or not all(
+                isinstance(editor, dict) and all(isinstance(editor.get(key), str) for key in GRANT_FIELDS)
+                for editor in project_editors):
+            fail('BACKUP_SCHEMA', 'Shared project access in this account backup is incomplete.')
         if any((editor['owner_id'], editor['owner_library']) not in libraries for editor in project_editors):
             fail('BACKUP_SCHEMA', 'A shared project library is missing from this account backup.')
-        accounts.restore_project_access(project_editors)
+        accounts.restore_project_access([{key: editor[key] for key in GRANT_FIELDS} for editor in project_editors])
         publish_directory(stage, destination)
     return {'accounts': len(entries), 'destination': str(destination), 'login': 'operator-password-reset-required'}
 

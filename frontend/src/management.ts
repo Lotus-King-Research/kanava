@@ -89,15 +89,17 @@ export class ProjectSettings {
     status.setAttribute('role', 'status');
     const username = input();
     username.required = true;
-    username.maxLength = 100;
     username.autocomplete = 'off';
+    // The server allows 100 characters; maxLength would count UTF-16 units and stop shorter valid names.
+    username.addEventListener('input', () => username.setCustomValidity([...username.value.trim()].length > 100 ? 'Use a username of up to 100 characters.' : ''));
     const add = el('button', 'primary', 'Add editor');
     add.type = 'submit';
     let loading = 0;
+    /** Shows the current roster. False when a newer refresh replaced this one, so its change is not reported. */
     const load = async () => {
       const request = ++loading;
       const {owner, editors} = await api<{owner: string; editors: {id: string; username: string; enabled: number}[]}>(path);
-      if (request !== loading || !section.isConnected) return;
+      if (request !== loading || !section.isConnected) return false;
       people.replaceChildren(el('p', '', `${owner} · Owner`));
       for (const editor of editors) {
         const row = el('div', 'settings-item settings-actions');
@@ -105,14 +107,14 @@ export class ProjectSettings {
           remove.disabled = true;
           try {
             await api(`${path}/${encodeURIComponent(editor.id)}`, 'DELETE');
-            await load();
-            status.textContent = `Removed access for ${editor.username}.`;
+            if (await load()) status.textContent = `Removed access for ${editor.username}.`;
           } finally {remove.disabled = false;}
         }, 'quiet');
         remove.setAttribute('aria-label', `Remove access for ${editor.username}`);
         row.append(el('span', '', `${editor.username} · Editor${editor.enabled ? '' : ' · Disabled'}`), remove);
         people.append(row);
       }
+      return true;
     };
     form.append(field('Username', username), add);
     form.addEventListener('submit', event => {
@@ -123,9 +125,9 @@ export class ProjectSettings {
         try {
           const name = username.value.trim();
           await api(path, 'PUT', {username: name});
-          username.value = '';
-          await load();
-          status.textContent = `Granted editor access to ${name}.`;
+          // A name typed while this grant was pending is kept for the next one.
+          if (username.value.trim() === name) username.value = '';
+          if (await load()) status.textContent = `Granted editor access to ${name}.`;
         } finally {add.disabled = false;}
       })().catch(report);
     });
