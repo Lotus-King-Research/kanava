@@ -1,3 +1,4 @@
+import {readFile} from 'node:fs/promises';
 import {glossaryAdvanced, glossaryTerms, menuCommand} from './navigation_helpers';
 import {chooseProject} from './navigation_helpers';
 import {test, expect, type Page} from '@playwright/test';
@@ -18,9 +19,12 @@ async function save(page: Page, revision: number) {
 
 test('policy editing recovers across panel switches and reload, with terms, references and edition copies', async ({page}) => {
   const {eid} = await open(page);
+  const style = page.getByRole('textbox', {name: 'Style and voice', exact: true});
   await page.getByLabel('Collection name', {exact: true}).fill('Working terminology');
-  await page.getByRole('textbox', {name: 'Style and voice', exact: true}).fill('Use plain, precise English.');await save(page, 1);
-  // Created, the collection is the one the Glossary shows; its terms continue in the draft its guidelines share.
+  await style.fill('Use plain English.');await save(page, 1);
+  // Created, the collection is the one the Glossary shows. An unapplied guidelines change and the terms added in the
+  // Glossary are one draft, kept through both panel switches and a reload until it is applied.
+  await style.fill('Use plain, precise English.');await expect(page.locator('.policy-save-status')).toHaveText('Changes saved · apply them to use them in translation.');
   await menuCommand(page, 'Glossary');await glossaryTerms(page);
   await page.getByRole('button', {name: '+ Add term', exact: true}).click();
   await page.getByLabel('Tibetan term', {exact: true}).fill('བོད་');await page.getByLabel('Preferred translation', {exact: true}).fill('Tibetan');
@@ -30,12 +34,43 @@ test('policy editing recovers across panel switches and reload, with terms, refe
   await page.getByLabel('Referenced passage', {exact: true}).fill('An exact supplied quotation.');
   await page.reload();await menuCommand(page, 'Glossary');await glossaryTerms(page);
   await page.locator('.glossary-entry summary').click();await expect(page.getByLabel('Aliases', {exact: true})).toHaveValue('bod');
-  await expect(page.getByLabel('Referenced passage', {exact: true})).toHaveText('An exact supplied quotation.');await save(page, 2);
-  await menuCommand(page, 'Guidelines');await expect(page.getByRole('textbox', {name: 'Style and voice', exact: true})).toHaveText('Use plain, precise English.');
+  await expect(page.getByLabel('Referenced passage', {exact: true})).toHaveText('An exact supplied quotation.');
+  await menuCommand(page, 'Guidelines');await expect(style).toHaveText('Use plain, precise English.');await save(page, 2);
+  const policyId = await page.getByLabel('Collection', {exact: true}).inputValue();
+  const applied = (await (await page.request.get(`/api/policies/${policyId}/revisions/2`)).json()).policy;
+  expect(applied.guidelines.style).toBe('Use plain, precise English.');expect(applied.entries.map((e: any) => e.aliases)).toEqual([['bod']]);
   await page.getByRole('button', {name: 'Duplicate collection', exact: true}).click();await page.getByLabel('Applies to', {exact: true}).selectOption('edition');await save(page, 1);
   const policies = await (await page.request.get('/api/policies')).json();const copy = policies.find((p: any) => p.name === 'Working terminology copy' && p.scope_id === eid);
   expect(copy.entries[0].references[0].passage).toBe('An exact supplied quotation.');expect(copy.guidelines.style).toBe('Use plain, precise English.');
   await page.getByRole('button', {name: 'Used by', exact: true}).click();await expect(page.getByRole('dialog', {name: 'Collection usage', exact: true})).toContainText('Readable translation');
+});
+
+test('Export collection from Guidelines keeps the unfinished rows saved in the collection table', async ({page}) => {
+  const {project} = await open(page);const policyId = 'table-' + crypto.randomUUID();
+  expect((await page.request.put(`/api/policies/${policyId}`, {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()}, data: {name: 'Table words', scope: 'project', scope_id: project.project.project_id, expected_revision: 0, entries: [{entry_id: 'word', headword: 'ཆོས་', preferred: 'Dharma', language: 'en'}], guidelines: {}, active: true}})).ok()).toBeTruthy();
+  expect((await page.request.patch(`/api/policies/${policyId}/table`, {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()}, data: {operation_id: crypto.randomUUID(), client_id: 'fixture', language: 'en', patches: [{entry_id: 'unfinished', before: null, after: ['', '', 'Retained partial row', '', '', '', '', ''], after_id: null}]}})).ok()).toBeTruthy();
+  await page.reload();await menuCommand(page, 'Guidelines');await page.getByLabel('Collection', {exact: true}).selectOption(policyId);
+  await expect(page.getByLabel('Collection name', {exact: true})).toHaveValue('Table words');
+  await page.getByRole('button', {name: 'Export collection', exact: true}).click();
+  const download = page.waitForEvent('download');await page.getByRole('dialog', {name: 'Export collection', exact: true}).getByRole('button', {name: 'Download CSV', exact: true}).click();
+  const csv = await readFile((await (await download).path())!, 'utf8');
+  expect(csv).toContain('"ཆོས་","Dharma"');expect(csv).toContain('Retained partial row');
+});
+
+test('a recovered draft of a collection not created yet keeps its terms, and their undo, in Guidelines', async ({page}) => {
+  const {project, eid} = await open(page);const policyId = 'unsaved-' + crypto.randomUUID();
+  expect((await page.request.put('/api/policy-drafts/' + crypto.randomUUID(), {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()}, data: {client_id: 'earlier-window', project_id: project.project.project_id, translation_edition_id: eid, expected_sequence: 0, policy: {policy_id: policyId, name: 'Not created yet', scope: 'project', scope_id: project.project.project_id, revision: 0, entries: [{entry_id: 'term', headword: 'བོད་', preferred: 'Tibetan', language: 'en'}], guidelines: {}, active: true}}})).ok()).toBeTruthy();
+  await page.reload();await menuCommand(page, 'Guidelines');
+  await page.getByRole('button', {name: 'Recover unsaved changes', exact: true}).click();
+  const modal = page.getByRole('dialog', {name: 'Recover unsaved changes', exact: true});await modal.getByRole('button', {name: /^Not created yet · library draft/}).click();
+  await modal.getByRole('button', {name: 'Copy draft into this window', exact: true}).click();await expect(modal).toHaveCount(0);
+  await expect(page.getByLabel('Collection name', {exact: true})).toHaveValue('Not created yet');
+  await page.locator('.glossary-term-fields > summary').click();await page.locator('.glossary-entry summary').click();
+  const preferred = page.getByLabel('Preferred translation', {exact: true});await preferred.fill('Tibetan language');
+  await page.getByRole('button', {name: 'Undo change', exact: true}).click();
+  // The Glossary shows saved collections only, so the undone term stays in view here.
+  await expect(preferred).toHaveValue('Tibetan');await expect(page.getByRole('textbox', {name: 'Style and voice', exact: true})).toBeVisible();
+  await expect(page.locator('.fullscreen-view[data-view=glossary]')).toHaveCount(0);
 });
 
 test('history compares complete retained policies, restores as a new revision and rejects a stale restore', async ({page}) => {
