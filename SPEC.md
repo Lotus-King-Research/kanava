@@ -298,7 +298,7 @@ The composite key `(translation_edition_id, text_version_id, segment_id, revisio
 
 Persist immutable artifacts durably before committing references. Unreferenced, uncommitted artifacts may be cleaned up; accepted history and dependencies may not. Storage enforces the boundary rather than relying on UI controls. Revalidation appends a new record and displays later failures without rewriting original acceptance.
 
-A schema-2 library can store a large JSON artifact as shared pieces. Its row keeps the hash; its bytes are kept once per library as content-addressed nodes of at least 512 bytes. Reading reassembles the exact bytes and verifies the artifact hash, so a missing or damaged piece fails the read rather than returning different content. Only model inputs, prompts, review contexts and review pages are shared. Record and event content, which queries read directly, always stays whole. New libraries still use schema 1, and `kanava-files-1` checkpoints refuse schema 2.
+A schema-2 library can store a large JSON artifact as shared pieces. Its row keeps the hash; its bytes are kept once per library as content-addressed nodes of at least 512 bytes. Reading reassembles the exact bytes and verifies the artifact hash, so a missing or damaged piece fails the read rather than returning different content. Only model inputs (except saved batch inputs, which a query reads), prompts, review contexts and review pages are shared. Record and event content, which queries read directly, always stays whole. New libraries still use schema 1, and `kanava-files-1` checkpoints refuse schema 2.
 
 ### 8.3 SemanticReviewEvent
 

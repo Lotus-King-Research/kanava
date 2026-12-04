@@ -1,5 +1,6 @@
 import json
 
+import pytest
 from fastapi.testclient import TestClient
 from test_external_reviews import review_work as review_work
 
@@ -50,6 +51,7 @@ def test_ledger_counts_physical_attempts_and_backfills_legacy_receipts(review_wo
     assert report['next_offset'] == 1 and len(report['items']) == 1
 
 
+@pytest.mark.schema1
 def test_external_usage_import_is_bound_versioned_and_counted_once(review_work, tmp_path, monkeypatch, capsys):
     services, project, _, run, sessions = review_work
     session = services.external_reviews.session(run, ReviewSessionOpen(operation_id='register-codex-proof',
