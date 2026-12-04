@@ -31,7 +31,6 @@ def git_library(tmp_path):
     return root, checkout, remote
 
 
-@pytest.mark.schema1
 def test_concurrent_process_cannot_export_or_overwrite_active_status_and_lock_releases(git_library):
     root, checkout, remote = git_library
     first = backup(root, checkout)
@@ -56,7 +55,6 @@ def test_concurrent_process_cannot_export_or_overwrite_active_status_and_lock_re
     assert backup(root, checkout)['commit'] == first['commit']
 
 
-@pytest.mark.schema1
 def test_failed_push_is_retried_without_new_library_changes(git_library, tmp_path):
     root, checkout, remote = git_library
     git(checkout, 'remote', 'set-url', 'origin', str(tmp_path / 'missing.git'))
@@ -70,7 +68,6 @@ def test_failed_push_is_retried_without_new_library_changes(git_library, tmp_pat
     assert result['commit'] == committed == git(remote, 'rev-parse', 'refs/heads/main')
 
 
-@pytest.mark.schema1
 def test_large_legacy_checkpoints_resume_without_rewriting_history(git_library, monkeypatch, tmp_path):
     from kanava import git_checkpoints as transport
     from kanava.file_backups import restore_library
@@ -126,7 +123,6 @@ def test_large_legacy_checkpoints_resume_without_rewriting_history(git_library, 
     assert git(remote, "rev-parse", "main") == next_commit
 
 
-@pytest.mark.schema1
 def test_new_split_export_is_restorable_and_does_not_need_projection(git_library, monkeypatch, tmp_path):
     from kanava import git_checkpoints as transport
     from kanava.file_backups import restore_library
@@ -140,7 +136,6 @@ def test_new_split_export_is_restorable_and_does_not_need_projection(git_library
     restore_library(directory, tmp_path / "recovered")
 
 
-@pytest.mark.schema1
 def test_diverged_remote_is_never_replaced(git_library, tmp_path):
     from kanava.git_checkpoints import publish
 
@@ -156,7 +151,6 @@ def test_diverged_remote_is_never_replaced(git_library, tmp_path):
     assert git(remote, "rev-parse", "main") == git(other, "rev-parse", "HEAD")
 
 
-@pytest.mark.schema1
 def test_timed_out_batch_splits_in_order_and_preserves_every_checkpoint(git_library, monkeypatch):
     from kanava import git_checkpoints as transport
 
@@ -182,7 +176,6 @@ def test_timed_out_batch_splits_in_order_and_preserves_every_checkpoint(git_libr
     assert git(remote, "rev-parse", "main") == pending[-1]
 
 
-@pytest.mark.schema1
 def test_backup_leaves_out_access_to_a_removed_owner_library(git_library, tmp_path):
     root, checkout, _ = git_library
     accounts = Accounts(root)

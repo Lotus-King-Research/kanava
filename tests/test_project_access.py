@@ -2,7 +2,6 @@ import json
 import sqlite3
 import time
 
-import pytest
 from fastapi.testclient import TestClient
 
 from kanava import library
@@ -163,7 +162,6 @@ def test_re_adding_an_editor_binds_the_grant_to_their_selected_library(hosted):
     assert [item['project_id'] for item in editor.get('/api/projects').json()] == [project]
 
 
-@pytest.mark.schema1
 def test_a_grant_is_refused_while_the_editor_has_their_own_copy_of_the_project(hosted, tmp_path):
     app, owner, first, second = hosted
     login(owner)

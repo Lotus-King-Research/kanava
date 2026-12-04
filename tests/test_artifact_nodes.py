@@ -10,7 +10,8 @@ from kanava import artifact_nodes, storage
 from kanava.artifact_nodes import THRESHOLD
 from kanava.backups import audit_database
 from kanava.errors import KanavaError
-from kanava.file_backups import export_library
+from kanava.file_backups import FORMAT_SHARED, export_library, restore_library
+from kanava.git_checkpoints import load_manifest
 from kanava.integrity import digest, json_bytes
 from kanava.storage import Repository
 
@@ -241,11 +242,38 @@ def test_audit_rejects_a_missing_node(repo):
         audit_database(repo.path)
 
 
-def test_files1_checkpoints_refuse_shared_storage(repo, tmp_path):
-    store(repo, {"context": "ཀ" * 400})
+def test_files2_checkpoint_round_trip_keeps_shared_storage(repo, tmp_path):
+    values = [{"whole_source": {"text": "བོད་" * 1000}, "n": n} for n in range(3)]
+    refs = [store(repo, value) for value in values]
+    empty = store(repo, b"", share=False)
+    with repo.transaction() as db:
+        repo.record(db, "record_1", "test", {"schema_version": 1, "context_ref": refs[0]})
+    checkpoint = tmp_path / "checkpoint"
+    export_library(repo.directory, checkpoint)
+    manifest = load_manifest(checkpoint)
+    assert (manifest["format"], manifest["schema_version"]) == (FORMAT_SHARED, 2)
+    assert not any((checkpoint / "artifacts").rglob(refs[0] + ".*"))
+    assert len(list((checkpoint / "nodes").rglob("*.bin"))) == node_count(repo)
+    restore_library(checkpoint, tmp_path / "restored")
+    restored = Repository(tmp_path / "restored")
+    assert restored.schema == 2 and node_count(restored) == node_count(repo)
+    for ref, value in zip(refs, values, strict=True):
+        assert stored_row(restored, ref) == b""
+        assert read(restored, ref) == json_bytes(value)
+    assert read(restored, empty) == b""
+
+
+def test_files2_restore_rejects_a_missing_piece(repo, tmp_path):
+    store(repo, {"whole_source": {"text": "བོད་" * 1000}})
+    checkpoint = tmp_path / "checkpoint"
+    export_library(repo.directory, checkpoint)
+    manifest = load_manifest(checkpoint)
+    node = next(name for name in manifest["files"] if name.startswith("nodes/"))
+    (checkpoint / node).unlink()
     with pytest.raises(KanavaError) as error:
-        export_library(repo.directory, tmp_path / "checkpoint")
-    assert error.value.code == "BACKUP_SCHEMA"
+        restore_library(checkpoint, tmp_path / "restored")
+    assert error.value.code == "BACKUP_INTEGRITY"
+    assert not (tmp_path / "restored").exists()
 
 
 @pytest.fixture

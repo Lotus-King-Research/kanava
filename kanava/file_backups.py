@@ -16,6 +16,9 @@ from .integrity import digest, json_bytes
 from .storage import Repository
 
 FORMAT = 'kanava-files-1'
+# Schema-2 libraries: shared artifacts keep empty rows; their pieces are nodes/ files.
+FORMAT_SHARED = 'kanava-files-2'
+FORMATS = {1: FORMAT, 2: FORMAT_SHARED}
 
 
 def write_changed(path: Path, data: bytes):
@@ -44,9 +47,8 @@ def export_library(directory: Path, destination: Path):
     with closing(sqlite3.connect(database + '?mode=ro', uri=True)) as db:
         db.execute('BEGIN')
         audit = audit_snapshot(db)
-        if audit['schema_version'] != 1:
-            fail('BACKUP_SCHEMA', 'Schema-2 libraries need a newer checkpoint format than kanava-files-1.')
-        for table in sorted({name for (kind, name) in expected_schema() if kind == 'table' and not name.startswith('memory_')} - {'sqlite_sequence'}):
+        version = audit['schema_version']
+        for table in sorted({name for (kind, name) in expected_schema(version) if kind == 'table' and not name.startswith('memory_')} - {'sqlite_sequence'}):
             info = db.execute(f'PRAGMA table_info("{table}")').fetchall()
             if not info:
                 continue
@@ -64,9 +66,17 @@ def export_library(directory: Path, destination: Path):
                     media = data['media_type'].split(';')[0]
                     extension = {'application/json': 'json', 'application/schema+json': 'json',
                                  'text/plain': 'txt', 'text/html': 'html', 'application/x-ndjson': 'jsonl'}.get(media, 'bin')
-                    artifact_name = f'artifacts/{data["hash"][:2]}/{data["hash"]}.{extension}'
-                    retain(artifact_name, bytes(data.pop('content')))
-                    data['content_file'] = artifact_name
+                    content = bytes(data.pop('content'))
+                    if content or version == 1:
+                        artifact_name = f'artifacts/{data["hash"][:2]}/{data["hash"]}.{extension}'
+                        retain(artifact_name, content)
+                        data['content_file'] = artifact_name
+                    else:  # empty or shared: its node files hold any bytes
+                        data['content_file'] = None
+                elif table == 'artifact_nodes':
+                    node_name = f'nodes/{data["hash"][:2]}/{data["hash"]}.bin'
+                    retain(node_name, bytes(data.pop('body')))
+                    data['body_file'] = node_name
                 retain(name, json_bytes(data))
                 paths.append(name)
             tables[table] = {'columns': columns, 'rows': paths}
@@ -91,7 +101,7 @@ def export_library(directory: Path, destination: Path):
                 if source.is_file():
                     retain(f'runtime/{attempt}/{filename}', source.read_bytes()[:64 * 1024**2])
         # Manifest is published last. Git commits only after every account has been exported successfully.
-        manifest = {'format': FORMAT, 'schema_version': 1, 'library_id': audit['library_id'],
+        manifest = {'format': FORMATS[version], 'schema_version': version, 'library_id': audit['library_id'],
                     'counts': audit['counts'], 'tables': tables, 'files': files}
         retained = set(files)
         for name, data in manifest_files(json_bytes(manifest)):
@@ -109,9 +119,10 @@ def restore_library(source: Path, destination: Path):
     if destination.exists():
         fail('RESTORE_DESTINATION', 'Restore requires a new, empty destination.', 409)
     manifest = load_manifest(source)
-    if manifest.get('format') != FORMAT or manifest.get('schema_version') != 1:
+    version = manifest.get('schema_version')
+    if version not in FORMATS or manifest.get('format') != FORMATS[version]:
         fail('BACKUP_SCHEMA', 'Unsupported individual-file backup format.')
-    schemas = expected_schema()
+    schemas = expected_schema(version)
     trusted_tables = {name for kind, name in schemas if kind == 'table' and not name.startswith('memory_')} - {'sqlite_sequence'}
     if not set(manifest['tables']) <= trusted_tables:
         fail('BACKUP_SCHEMA', 'Backup contains unsupported tables.')
@@ -124,7 +135,7 @@ def restore_library(source: Path, destination: Path):
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.kanava-rebuild-', dir=destination.parent) as tmp:
         stage = Path(tmp) / 'library'
-        repository = Repository(stage, schema=1)
+        repository = Repository(stage, schema=version)
         with repository.connection() as db:
             db.execute('BEGIN IMMEDIATE')
             db.execute('PRAGMA defer_foreign_keys=ON')
@@ -142,9 +153,17 @@ def restore_library(source: Path, destination: Path):
                     value = json.loads((source / name).read_bytes())
                     if table == 'artifacts':
                         content_name = value.pop('content_file')
-                        if content_name not in manifest['files']:
+                        if content_name is None and version >= 2:
+                            value['content'] = b''
+                        elif content_name not in manifest['files']:
                             fail('BACKUP_INTEGRITY', 'An artifact is not included in the checkpoint.')
-                        value['content'] = (source / content_name).read_bytes()
+                        else:
+                            value['content'] = (source / content_name).read_bytes()
+                    elif table == 'artifact_nodes':
+                        body_name = value.pop('body_file', None)
+                        if body_name not in manifest['files']:
+                            fail('BACKUP_INTEGRITY', 'A shared artifact piece is not included in the checkpoint.')
+                        value['body'] = (source / body_name).read_bytes()
                     values = [value.pop('_rowid_'), *[value[column] for column in actual]]
                     db.execute(f'INSERT INTO "{table}" ({quoted}) VALUES ({placeholders})', values)
             db.commit()
