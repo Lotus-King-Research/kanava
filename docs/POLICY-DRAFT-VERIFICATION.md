@@ -1,6 +1,6 @@
 # Durable policy drafts and explicit conflict merging
 
-Glossary and guideline edits now autosave as versioned library drafts. They may retain incomplete headwords, preferred renderings and language fields. Saving a policy revision separately validates the complete collection and atomically applies its policy change, resulting review queue and draft completion. Draft autosave does not change effective instructions, accepted translations or human Ready evidence.
+Glossary and guideline edits now autosave as versioned library drafts. They may retain incomplete headwords, preferred renderings and language fields. Saving a policy revision separately validates the complete collection and atomically applies its policy change, the check that queues the resulting reviews, and draft completion. Draft autosave does not change effective instructions, accepted translations or human Ready evidence.
 
 IndexedDB journals retain local edits and uncertain request identities independently of the browser-session lifetime. The interface distinguishes pending saves, library acknowledgements, failures, policy conflicts and incomplete required fields. Closing/reopening a browser exposes local recovery copies; a fresh browser can recover acknowledged drafts directly from the library. The recovery dialog previews complete guideline sections and paged terms, and copies a selected draft into the current window. Library copies retain their source draft reference. Original drafts remain retained.
 
