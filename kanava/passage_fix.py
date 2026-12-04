@@ -422,10 +422,32 @@ class PassageFixes:
 
     def _finish_batch_step(self, db, step_id, result, execution):
         parent, _ = self.r.entity(db, step_id, RunStep, 'run_step')
-        if parent.state != 'completed':
-            if execution.attempt_id not in parent.attempt_ids:
-                parent.attempt_ids.append(execution.attempt_id)
-            self.p._step_finish(parent, result, db=db)
+        if parent.state == 'completed':
+            # Members replayed later from the same saved response settle their entries in its checkpoint.
+            saved = self.r.document(db, parent.result_ref)
+            if saved.get('execution_ref') != result['execution_ref']:
+                return
+            result = self._settle_batch_members(saved, result)
+        elif execution.attempt_id not in parent.attempt_ids:
+            parent.attempt_ids.append(execution.attempt_id)
+        self.p._step_finish(parent, result, db=db)
+
+    @staticmethod
+    def _settle_batch_members(saved, replayed):
+        """Merge a replay into the saved checkpoint, keeping what still lacks a receipt failed or stopped."""
+        pending = replayed.get('failed_members', {})
+        stopped = {member: error for member, error in
+                   (saved.get('stopped_members', {}) | replayed.get('stopped_members', {})).items()
+                   if member in pending or member in replayed.get('stopped_members', {})}
+        settled = {key: value for key, value in saved.items() if key != 'stopped_members'} | {
+            'member_attempt_ids': list(dict.fromkeys(saved['member_attempt_ids'] + replayed['member_attempt_ids'])),
+            'failed_members': {member: {} for member in pending if member not in stopped},
+        }
+        if stopped:
+            settled['stopped_members'] = stopped
+        if 'batch_error' in replayed:
+            settled.setdefault('batch_error', replayed['batch_error'])
+        return settled
 
     def _resume_batch_member(self, action, step, profile, preflight):
         """Apply an already delivered member before considering a new provider call."""

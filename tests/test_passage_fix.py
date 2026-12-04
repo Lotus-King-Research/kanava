@@ -439,9 +439,22 @@ def test_batched_fix_members_keep_independent_guards_and_retries(batched_correct
             assert state['draft']['marks'][0]['kind'] == 'italic'
 
 
-@pytest.mark.parametrize('crash_operation', ['translation', 'review'])
-def test_auto_fix_replays_saved_batch_after_switching_to_single_passages(batched_corrections, monkeypatch, crash_operation):
-    s, worker, fixture, eid, states = batched_corrections
+def provider_requests(fixture):
+    """Each passage request a provider received, by operation, passage and round or reviewed revision."""
+    requested = []
+    for operation, prompt in fixture.calls:
+        context = prompt['context']
+        items = ([{**context['shared'], **item['context'], 'request': item} for item in context['items']]
+                 if 'items' in context else [{**context, 'request': prompt['request']}])
+        for item in items:
+            if operation == 'translation':
+                requested.append((operation, item['request']['target_segment_id'], item['repair']['round']))
+            else:
+                requested.append((operation, item['pair']['segment_id'], item['pair']['revision']))
+    return requested
+
+
+def crash_after_saved_batch(worker, monkeypatch, crash_operation):
     original_apply = BatchProcessing._apply
 
     def lose_worker(batch, operation, value, execution, **kwargs):
@@ -453,6 +466,13 @@ def test_auto_fix_replays_saved_batch_after_switching_to_single_passages(batched
         stopped.setattr(BatchProcessing, '_apply', lose_worker)
         with pytest.raises(SystemExit, match='provider saved its response'):
             worker.run_next(repairs=True)
+
+
+@pytest.mark.parametrize('crash_operation', ['translation', 'review'])
+def test_auto_fix_replays_saved_batch_after_switching_to_single_passages(batched_corrections, monkeypatch, crash_operation):
+    s, worker, fixture, eid, states = batched_corrections
+    crash_after_saved_batch(worker, monkeypatch, crash_operation)
+    saved = provider_requests(fixture)
     pid = states[1]['head']['project_id']
     s.management.update_project(pid, ProjectManage(operation_id='one-at-a-time', expected_version=2,
         title='Auto-fix backlog', processing={'mode': 'segment'}))
@@ -470,3 +490,27 @@ def test_auto_fix_replays_saved_batch_after_switching_to_single_passages(batched
         execution = s.workspace.repo.load(db, replayed['attempt_ids'][0], kind='execution')
         parent = s.workspace.repo.document(db, execution['batch_execution_ref'])
         assert parent['status'] == 'completed' and parent['operation'] == crash_operation
+    # Every other member of the saved batch resumes from the same response.
+    while resumed.run_next(repairs=True):
+        pass
+    requested = saved + provider_requests(fixture)
+    assert len(requested) == len(set(requested)), requested
+    first = 1 if crash_operation == 'translation' else 2
+    assert sorted(request for request in requested if request[0] == crash_operation and request[2] == first) == [
+        (crash_operation, sid, first) for sid in range(1, 6)]
+    batch, = [step for step in detail['steps'] if step['key'].startswith(f'{crash_operation}:fix:batch:')]
+    with s.workspace.repo.connection() as db:
+        batch = s.workspace.repo.entity(db, batch['step_id'], kind='run_step')[0]
+        checkpoint = s.workspace.repo.document(db, batch['result_ref'])
+    members = []
+    for sid in range(1, 4):
+        state = s.editor.state(eid, sid)
+        assert state['fix']['stage'] == 'fix_passed'
+        assert state['head']['revision'] == states[sid]['head']['revision'] + (2 if sid in {2, 3} else 1)
+        member, = [step for step in resumed.detail(state['fix']['job_id'])['steps']
+                   if step['key'] == f'{crash_operation}:fix:1']
+        assert member['state'] == 'completed'
+        members.extend(member['attempt_ids'])
+    # The saved checkpoint lists every member recovered from the batch, and none as failed.
+    assert sorted(checkpoint['member_attempt_ids']) == sorted(members)
+    assert checkpoint['failed_members'] == {}
