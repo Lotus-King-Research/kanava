@@ -115,11 +115,8 @@ export class PolicyPane {
   }
   async openRecovery() {await this.recoveries();}
   async openHistory(id?:string) {const value=id?this.relevant().find(p=>p.policy_id===id):this.current;if(value?.revision)await this.history(await completePolicy(value));}
-  /** The table edits the saved collection, so this editor's draft of it is applied first. */
-  async applyDraft(policyId: string) {
-    const editing = this.draft;if (!editing || this.current?.policy_id !== policyId) return;
-    const saved = await editing.apply();await this.acceptSaved(saved, editing);notify('Changes applied.');
-  }
+  /** Whether this editor holds unapplied changes to the collection. Only Apply changes applies them. */
+  pendingFor(policyId: string) {return !!this.draft && this.current?.policy_id === policyId;}
   private relevant() {return this.policies.filter(p => p.scope === 'global' || p.scope_id === this.projectId || p.scope_id === this.edition.translation_edition_id);}
   private render() {
     this.root.replaceChildren();

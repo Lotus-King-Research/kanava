@@ -91,7 +91,11 @@ test('recovery link opens actionable recovery and incomplete rows continue safel
   await page.reload();await menuCommand(page, 'Glossary');await pane(page).getByRole('button',{name:/unfinished draft.*Review and recover/}).first().click();
   const modal=page.getByRole('dialog',{name:'Recover unsaved changes',exact:true});await expect(modal).toBeVisible();await modal.getByRole('button',{name:/Project words · library draft/}).click();
   await modal.getByRole('button',{name:'Copy draft into this window',exact:true}).click();await expect(modal).toHaveCount(0);
-  // The one Edit collection applies the recovered draft of this collection, then opens its table.
+  // Opening the table never applies a draft: the recovered one is applied in Collection settings first.
+  await pane(page).getByRole('button',{name:'Edit collection',exact:true}).click();
+  await expect(page.getByText('Apply or discard the draft in Collection settings before editing the collection table.',{exact:true})).toBeVisible();
+  await expect(page.locator('.glossary-table-workspace')).toHaveCount(0);
+  await page.locator('.glossary-settings').getByRole('button',{name:'Apply changes',exact:true}).click();await expect(page.locator('.policy-save-status')).toHaveText('Saved revision 2');
   await pane(page).getByRole('button',{name:'Edit collection',exact:true}).click();
   await expect(page.getByRole('textbox',{name:'Meaning and scope row 1',exact:true})).toHaveValue('Do not lose this note.');
   await page.getByRole('textbox',{name:'Tibetan row 1',exact:true}).fill('ཆོས་');await page.getByRole('textbox',{name:'English row 1',exact:true}).fill('Dharma');
@@ -180,4 +184,17 @@ test('the Glossary is one editor: each collection action once, for the collectio
   await pane(page).getByRole('button',{name:'Use for this project',exact:true}).click();
   await expect(pane(page).locator('.glossary-collection-state')).toHaveText('In use for this project · 1 word');
   expect((await(await page.request.get(`/api/projects/${p.project.project_id}/glossary?edition_id=${eid}`)).json()).selected_id).toBe(await menu.inputValue());
+});
+
+test('a retired collection stays in the menu for its terms and settings, and is never put in use',async({page})=>{
+  const {id,p}=await open(page);const retired='retired-'+crypto.randomUUID();
+  expect((await page.request.put(`/api/policies/${retired}`,{headers:{...headers,'X-Operation-Id':crypto.randomUUID()},data:{name:'Retired words',scope:'project',scope_id:p.project.project_id,expected_revision:0,entries:[{entry_id:'old',headword:'བོད་',preferred:'Tibetan',aliases:['bod']}],guidelines:{},active:false}})).ok()).toBeTruthy();
+  await page.reload();await menuCommand(page,'Glossary');const menu=page.getByLabel('Glossary collection',{exact:true});
+  await expect(menu.locator(`option[value="${retired}"]`)).toBeEnabled();await menu.selectOption(retired);
+  await expect(pane(page).locator('.glossary-collection-state')).toContainText('Retired · 1 word');
+  await expect(pane(page).getByLabel('Tibetan',{exact:true})).toHaveCount(0);await expect(pane(page).getByRole('button',{name:'Edit collection',exact:true})).toBeVisible();
+  await glossaryTerms(page);await page.locator('.glossary-entry summary').click();await expect(page.getByLabel('Aliases',{exact:true})).toHaveValue('bod');
+  await expect(page.getByLabel('Collection active',{exact:true})).not.toBeChecked();
+  const eid=await page.getByLabel('Translation edition',{exact:true}).inputValue();
+  expect((await(await page.request.get(`/api/projects/${p.project.project_id}/glossary?edition_id=${eid}`)).json()).selected_id).toBe(id);
 });

@@ -73,13 +73,14 @@ export class GlossaryPane {
     const menu=select([],this.collection);menu.setAttribute('aria-label','Glossary collection');
     for(const [kind,label] of [['glossary','Glossary collections'],['padma','Padma reference collections']] as const){
       const group=el('optgroup');group.label=label;
-      for(const c of this.data.collections.filter(c=>c.kind===kind)){const option=el('option','',c.name+(c.active?'':' · retired')+(c.kind==='padma'?' · reference'+(c.installed?'':' · not downloaded'):''));option.value=c.id;option.disabled=!c.active;group.append(option);}menu.append(group);
+      // A retired collection this project edits stays choosable, for its terms and settings; it is never put in use.
+      for(const c of this.data.collections.filter(c=>c.kind===kind)){const option=el('option','',c.name+(c.active?'':' · retired')+(c.kind==='padma'?' · reference'+(c.installed?'':' · not downloaded'):''));option.value=c.id;option.disabled=!c.active&&!c.editable;group.append(option);}menu.append(group);
     }
     if(!this.collection){const placeholder=el('option','','Choose a glossary');placeholder.value='';menu.prepend(placeholder);}menu.value=this.collection;
     menu.onchange=()=>void(async()=>{
       const chosen=this.data.collections.find(c=>c.id===menu.value);if(!chosen)return;menu.disabled=true;this.changingCollection=true;
       const controls=[...this.content.querySelectorAll<HTMLButtonElement|HTMLInputElement|HTMLTextAreaElement|HTMLSelectElement>('button,input,textarea,select')].filter(control=>control!==menu&&!control.closest('.glossary-search-row')),disabled=controls.map(control=>control.disabled);controls.forEach(control=>control.disabled=true);
-      try{await flushPolicies();if(chosen.kind==='glossary'&&chosen.editable&&chosen.scope!=='edition'){
+      try{await flushPolicies();if(chosen.kind==='glossary'&&chosen.editable&&chosen.active&&chosen.scope!=='edition'){
         const result=await api<{selected_id:string;selection_version:number}>(this.endpoint,'PUT',{expected_version:this.data.selection_version,collection_id:chosen.id});Object.assign(this.data,result);
       }if(!this.root.isConnected)return;this.use(chosen.id);}
       catch(error){menu.value=this.collection;report(error);}finally{this.changingCollection=false;menu.disabled=false;controls.forEach((control,index)=>control.disabled=disabled[index]);this.syncAdvanced();this.quickState?.();}
@@ -104,7 +105,7 @@ export class GlossaryPane {
       manage.append(references,el('p','muted glossary-reference-note',`Active glossary · ${this.data.collections.find(c=>c.id===this.data.selected_id)?.name??'None'}. Copy terms to the glossary to use them in translation.`));
     }
     this.quickState=null;this.add(manage);
-    if(current?.kind==='glossary'&&current.editable)this.quickEntry();
+    if(current?.kind==='glossary'&&current.editable&&current.active)this.quickEntry();
     this.searchSection();if(!this.actions.shared)this.advancedSection();
     if(current)void this.search().catch(report);
   }
@@ -123,6 +124,7 @@ export class GlossaryPane {
     if(current.kind==='padma')return 'Padma reference · read-only'+(current.installed?'':' · not downloaded');
     if(!current.editable)return this.actions.shared?'Shared collection · read-only':'From another project · browse or copy';
     const words=(current.count??0)+(current.count===1?' word':' words');
+    if(!current.active)return 'Retired · '+words+' · not used in translation. Collection settings can reactivate it.';
     if(current.scope==='edition')return 'Collection for this translation edition · '+words;
     return (current.in_use?'In use for this project · ':'Not in use for this project · ')+words+(current.active?'':' · retired');
   }
@@ -150,8 +152,12 @@ export class GlossaryPane {
     if(!this.root.isConnected||target?.kind!=='glossary'||!target.editable)return false;
     await flushPolicies();await this.openSettings();this.use(id);return true;
   }
-  /** Edit collection, and a word's row: the table edits the saved collection, so a draft of it in Collection settings is applied first. */
-  private async openTable(id:string,entry?:string){await this.settingsPane?.applyDraft(id);await this.actions.table(id,entry);}
+  /** Edit collection, and a word's row. The table edits the saved collection, so it waits for a draft of that collection in
+   * Collection settings to be applied or discarded there: opening a table never applies one. */
+  private async openTable(id:string,entry?:string){
+    if(this.settingsPane?.pendingFor(id)){await this.openSettings();throw new Error('Apply or discard the draft in Collection settings before editing the collection table.');}
+    await this.actions.table(id,entry);
+  }
   private quickEntry(){
     let quick:Quick={cells:Array(8).fill('')};try{quick=JSON.parse(recoveryStorage.getItem(this.quickKey)??'null')??quick;}catch{/* Preserve unreadable recovery outside this form. */}
     if(!Array.isArray(quick.cells)||quick.cells.length!==8)quick={cells:Array(8).fill('')};
@@ -202,6 +208,7 @@ export class GlossaryPane {
   }
   private async search(offset=0){
     const ticket=++this.ticket,collection=this.across?'all':this.collection,results=this.results,status=this.resultStatus;
+    if(!this.across&&this.current?.kind==='glossary'&&!this.current.active){results.replaceChildren();results.inert=false;status.textContent='Find a word searches active collections. This one’s terms are in Collection settings.';return;}
     if(!collection||this.across&&!this.query.trim()){results.replaceChildren();results.inert=false;status.textContent=this.across?'Search glossaries and downloaded Padma references.':'';return;}
     results.inert=true;status.textContent='Searching…';
     try{const page=await api<Results>(`${this.endpoint}/search?`+new URLSearchParams({edition_id:this.edition.translation_edition_id,query:this.query,collection,offset:String(offset)}));
@@ -336,7 +343,7 @@ export class GlossaryPane {
     this.help.id='glossary-help-'+operation();this.root.closest('.fullscreen-view')?.querySelector('.glossary-info')?.setAttribute('aria-controls',this.help.id);
     this.help.append(el('h3','','Translation vocabulary'),el('p','','A glossary sets preferred translations for Tibetan terms.'));
     for(const [heading,text] of [
-      ['Choose once for the project','Select the project glossary in the collection menu. Every action and setting acts on the collection it shows.'],
+      ['Choose once for the project','Select the project glossary in the collection menu. Every action and setting acts on the collection it shows. Retired collections stay in the menu for their terms and settings.'],
       ['Add a word quickly','Enter Tibetan and English, then press Enter or select + to save. Optional fields are under More word details. Unsubmitted entries are stored in this browser.'],
       ['Work in the table','The table shows all eight columns and autosaves edits. Paste rows to extend the table. Select × to return to the text.'],
       ['Find words across collections','Search this collection or select All collections. Results show the source collection. The row icon opens the term in its table.'],
