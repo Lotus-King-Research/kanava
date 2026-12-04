@@ -109,6 +109,28 @@ if __name__ == '__main__':
             from scripts.annotation_fixture import NoteCli
             return {'processed': Pipeline(app.state.services, NoteCli(app.state.services)).run_next()}
 
+        @app.post('/__test/imported-acceptance/run')
+        def run_imported_fixture():
+            # Structural word-alignment fixture, never live AI. Only queued imported-English runs are taken,
+            # whatever other specs left in this shared server's queue.
+            from kanava.contracts import ExecutionProfile
+            from kanava.pipeline import Pipeline
+            from scripts.imported_fixture import AlignCli
+            s = app.state.services
+            pipeline = Pipeline(s, AlignCli(s))
+            with s.workspace.repo.transaction() as db:
+                rows = db.execute("SELECT * FROM jobs WHERE state='queued' AND kind='alignment' "
+                                  "AND json_extract(payload,'$.imported_acceptance') IS NOT NULL ORDER BY created_at").fetchall()
+                claimed = [pipeline._start_job(db, row) for row in rows]
+            for row, run, payload in claimed:
+                with s.workspace.repo.connection() as db:
+                    profile = ExecutionProfile.from_retained(s.workspace.repo.document(db, run.execution_profile_ref))
+                try:
+                    s.realignment.process(pipeline, run, profile, pipeline.cli.preflight, payload)
+                except Exception as exc:
+                    pipeline._job_error(run, row['kind'], exc)
+            return {'processed': len(claimed)}
+
         @app.post('/__test/golden-edition/run')
         def run_golden_fixture():
             return {'processed': app.state.services.golden.run_next(app.state.services.pipeline)}

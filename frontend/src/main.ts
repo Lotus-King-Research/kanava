@@ -1433,7 +1433,8 @@ class Workbench {
       const state = glyph('translated'); state.classList.add('passage-state'); state.setAttribute('role', 'img'); heading.append(number, state); marks.append(el('span', 'style-tag')); rail.append(heading, marks);
       const source = el('div', 'source-text tibetan'); source.lang = 'bo'; source.dataset.side = 'source'; source.textContent = row.segment.source_text; source.addEventListener('mouseup', () => void this.activate(row.segment.segment_id).catch(report));
       const targetWrap = el('div', 'target-wrap'); const target = el('div', 'target-text editable'); target.lang = this.edition!.target_language; target.dataset.side = 'target'; target.dataset.placeholder = 'No translation yet.'; target.setAttribute('aria-label', `Translation passage ${row.segment.segment_id}`);
-      const status = el('span', 'save-status'); const passage = new PassageStatus(state, status, stageOf(unit.ready, !!row.draft, !!row.head), row.draft?.alignment_valid ?? true);
+      const status = el('span', 'save-status'); // A draft that only repeats the accepted revision is not a Draft stage (the Reader's rule: unit.draft_ref).
+      const passage = new PassageStatus(state, status, stageOf(unit.ready, !!unit.draft_ref, !!row.head), row.draft?.alignment_valid ?? true);
       {
         target.contentEditable = 'true'; target.role = 'textbox'; target.ariaMultiLine = 'true';
         const session = new DraftSession(eid, row, target, passage, () => { if (this.active === row.segment.segment_id) this.activeState = null; article.dataset.ready = 'false'; readyState(article.querySelector('.ready-action'), false); },this.appearance.libraryId); this.sessions.set(row.segment.segment_id, session);
@@ -2478,7 +2479,7 @@ class Workbench {
         more.remove();
         for (const pair of page.items) {
           const item = el('article', 'history-entry');
-          item.append(el('h3', '', `Revision ${pair.revision}`), stamped(el('small', 'muted', `${pair.origin} · `), pair.created_at), el('div', 'translation-preview', pair.target_text), button('Restore as a new draft', async () => {
+          item.append(el('h3', '', `Revision ${pair.revision}`), stamped(el('small', 'muted', `${pair.imported ? 'imported English' : pair.origin} · `), pair.created_at), el('div', 'translation-preview', pair.target_text), button('Restore as a new draft', async () => {
             const session = await this.editableSession(id, eid); await session.flush();
             const draft = await api<Draft>(`/editions/${eid}/segments/${id}/restore/${pair.revision}`, 'POST', {client_id: clientId, operation_id: operation(), expected_sequence: session.sequence, expected_parent_revision: session.revision, text: '', alignment: null, marks: [], origin: 'human', provenance_ref: null});
             session.replace(draft); notify('Earlier text restored as a draft.');

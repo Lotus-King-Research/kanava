@@ -54,3 +54,12 @@ class CompletedPackage(Model):
 class CompletedImport(Model):
     operation_id: Identity
     package: CompletedPackage
+
+
+class ImportedAcceptanceStart(Model):
+    """Align and accept an imported English edition without changing its text."""
+    operation_id: Identity
+    # Passages per alignment model call; a batch is also split when its exact context is too large.
+    batch_size: Annotated[int, Field(ge=1, le=40)] = 8
+    # Concurrent alignment calls, like a translation run's parallel passages.
+    parallel: Annotated[int, Field(ge=1, le=4)] = 2

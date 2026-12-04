@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from .errors import fail
+from .imported_acceptance import imported_revision
 from .processing_alerts import latest_alert
 
 
@@ -97,5 +98,8 @@ class HistoryPages:
             rows = db.execute('SELECT id,revision FROM revisions WHERE edition_id=? AND segment_id=? '
                 'AND (?=0 OR revision<?) ORDER BY revision DESC LIMIT ?',
                 (edition_id, segment_id, before, before, limit + 1)).fetchall()
-            return {'items': [self.r.load(db, row['id'], kind='pair_revision') for row in rows[:limit]],
-                    'next_before': rows[limit - 1]['revision'] if len(rows) > limit else None}
+            items = [self.r.load(db, row['id'], kind='pair_revision') for row in rows[:limit]]
+            for item in items:
+                if imported := imported_revision(self.r, db, item):
+                    item['imported'] = imported
+            return {'items': items, 'next_before': rows[limit - 1]['revision'] if len(rows) > limit else None}
