@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from .contracts import PolicyDraft
 from .errors import fail
-from .storage import identity, now
+from .storage import editor_actor, identity, now
 
 
 class PolicyExtras:
@@ -20,7 +20,7 @@ class PolicyExtras:
                 fail('SCHEMA_INVALID', 'A guideline preset needs a name.')
             value = {'schema_version': 1, 'preset_id': preset_id, 'name': request.name.strip(),
                      'guidelines': request.guidelines.model_dump(), 'active': request.active,
-                     'actor': 'local-user', 'updated_at': now()}
+                     'actor': editor_actor(), 'updated_at': now()}
             version = self.r.put_entity(db, preset_id, 'guideline_preset', value, request.expected_version)
             result = {**value, 'entity_version': version}
             self.r.finish_operation(db, request.operation_id, payload, result)
@@ -47,7 +47,7 @@ class PolicyExtras:
                 return prior
             preset_id = identity('guideline_preset_')
             value = {'schema_version': 1, 'preset_id': preset_id, 'name': parsed.name,
-                     'guidelines': parsed.guidelines.model_dump(), 'active': True, 'actor': 'local-user',
+                     'guidelines': parsed.guidelines.model_dump(), 'active': True, 'actor': editor_actor(),
                      'updated_at': now(), 'import_ref': self.r.artifact(db, raw, 'application/json'),
                      'import_filename': Path(request.filename).name}
             version = self.r.put_entity(db, preset_id, 'guideline_preset', value, 0)
@@ -84,7 +84,7 @@ class PolicyExtras:
             refs = [self.r.reference(db, db.execute('SELECT record_id FROM entities WHERE id=?', (entity_id,)).fetchone()[0])
                     for entity_id in (draft_id, request.preset_id)]
             event_id = self.r.event(db, draft_id, 'policy.guideline_preset_used', {
-                'draft_ref': refs[0], 'preset_ref': refs[1], 'preset_revision': version, 'actor': 'local-user'})
+                'draft_ref': refs[0], 'preset_ref': refs[1], 'preset_revision': version, 'actor': editor_actor()})
             result = {'event_id': event_id, 'draft_id': draft_id, 'sequence': draft.sequence, 'preset_ref': refs[1]}
             self.r.finish_operation(db, request.operation_id, payload, result)
             return result

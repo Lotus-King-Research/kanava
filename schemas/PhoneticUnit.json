@@ -40,7 +40,8 @@
         "punctuation",
         "whitespace",
         "verbatim",
-        "human"
+        "human",
+        "agent"
       ],
       "title": "Origin",
       "type": "string"

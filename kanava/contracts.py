@@ -883,7 +883,7 @@ class PhoneticUnit(Model):
     output_start: Offset
     output_end: Offset
     output_text: str
-    origin: Literal["engine", "exception", "punctuation", "whitespace", "verbatim", "human"]
+    origin: Literal["engine", "exception", "punctuation", "whitespace", "verbatim", "human", "agent"]
     unresolved: bool
 
 
@@ -901,7 +901,7 @@ class PhoneticRevision(ArtifactModel):
     output_text: str
     units: list[PhoneticUnit]
     unresolved_token_ids: list[Positive]
-    origin: Literal["engine", "human"]
+    origin: Literal["engine", "human", "agent"]
     actor: str
     change_reason: str
     created_at: str

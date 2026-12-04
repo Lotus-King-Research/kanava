@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 from .contracts import AnnotationInput, AnnotationSave, Project, SourceDraft, SourceEdition, SourcePassageEdit
 from .errors import fail
 from .integrity import digest
-from .storage import identity, now
+from .storage import editor_actor, identity, now
 
 
 class Editorial:
@@ -38,7 +38,7 @@ class Editorial:
                     fail('TARGET_MISMATCH', 'The reference belongs to another project.')
             value = {'schema_version': 1, 'reference_id': reference_id, 'project_id': project_id,
                      'reference': request.reference.model_dump(), 'active': request.active,
-                     'actor': 'local-user', 'updated_at': now()}
+                     'actor': editor_actor(), 'updated_at': now()}
             version = self.r.put_entity(db, reference_id, 'bibliography', value, request.expected_version, project_id)
             result = {**value, 'entity_version': version}
             self.r.finish_operation(db, request.operation_id, payload, result)
@@ -72,7 +72,7 @@ class Editorial:
             value = {'schema_version': 1, 'witness_id': witness_id, 'project_id': project_id,
                      'siglum': siglum, 'siglum_key': siglum.casefold(), 'description': request.description,
                      'reference_id': request.reference_id, 'reference_ref': reference_ref,
-                     'active': request.active, 'actor': 'local-user', 'updated_at': now()}
+                     'active': request.active, 'actor': editor_actor(), 'updated_at': now()}
             version = self.r.put_entity(db, witness_id, 'witness', value, request.expected_version, project_id)
             result = {**value, 'entity_version': version}
             self.r.finish_operation(db, request.operation_id, payload, result)
@@ -178,7 +178,7 @@ class Editorial:
             value['reattachment_reason'] = request.reason
             result = self.s.annotations.save_in(db, project_id, annotation_id, AnnotationSave(
                 operation_id=identity('reattach_'), expected_revision=request.expected_revision,
-                annotation=AnnotationInput.model_validate(value)))
+                annotation=AnnotationInput.model_validate(value)), actor=editor_actor())
             self.r.finish_operation(db, request.operation_id, payload, result)
             return result
 
@@ -254,7 +254,7 @@ class Editorial:
             saved = self.r.put_entity(db, draft.source_draft_id, 'source_draft', draft, draft_version, project_id)
             self.r.event(db, draft.source_draft_id, 'source.variant_draft', {
                 'annotation_ref': self._entity_ref(db, annotation_id), 'variant_index': request.variant_index,
-                'source_start': note['start'], 'source_end': note['end'], 'actor': 'local-user'})
+                'source_start': note['start'], 'source_end': note['end'], 'actor': editor_actor()})
             result = {**draft.model_dump(), 'entity_version': saved}
             self.r.finish_operation(db, request.operation_id, payload, result)
             return result

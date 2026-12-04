@@ -42,7 +42,8 @@
             "punctuation",
             "whitespace",
             "verbatim",
-            "human"
+            "human",
+            "agent"
           ],
           "title": "Origin",
           "type": "string"
@@ -149,7 +150,8 @@
     "origin": {
       "enum": [
         "engine",
-        "human"
+        "human",
+        "agent"
       ],
       "title": "Origin",
       "type": "string"

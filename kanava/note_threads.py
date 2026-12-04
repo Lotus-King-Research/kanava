@@ -209,7 +209,7 @@ class NoteThreads:
                 self.r.save_setting(db, note_id, 'annotation_edition', eid, setting_version)
             result = self.s.annotations.save_in(db, project_id, note_id, AnnotationSave(
                 operation_id='update_' + request.operation_id, expected_revision=request.expected_revision,
-                annotation=AnnotationInput.model_validate(value)))
+                annotation=AnnotationInput.model_validate(value)), actor=AUDIT_ACTOR.get())
             self.r.finish_operation(db, request.operation_id, payload, result)
         self.s.pipeline.wake.set()
         return result

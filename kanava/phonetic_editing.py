@@ -4,7 +4,7 @@ from __future__ import annotations
 from .contracts import PhoneticRevision, PhoneticUnit, SourceEdition
 from .errors import fail
 from .integrity import digest, strict_text
-from .storage import identity, now
+from .storage import editor_actor, identity, now
 
 
 class PhoneticEditing:
@@ -135,14 +135,16 @@ class PhoneticEditing:
                 fail('SCHEMA_INVALID', 'An accepted phonetic correction needs nonblank text and an explanation.')
             segment = self.w.segment(db, request.text_version_id, segment_id)
             tokens = self.w.load_snapshot(db, current.source_token_snapshot_id, request.text_version_id, segment_id, 'source')
+            actor = editor_actor()
+            origin = 'agent' if actor == 'agent' else 'human'
             revision = current.model_copy(update={'phonetic_revision_id': identity('phonetic_'), 'parent_revision': current.revision,
-                'output_text': draft['text'], 'unresolved_token_ids': [], 'origin': 'human', 'actor': 'local-user',
+                'output_text': draft['text'], 'unresolved_token_ids': [], 'origin': origin, 'actor': actor,
                 'change_reason': draft['reason'], 'created_at': now(), 'units': [PhoneticUnit(
                     source_token_ids=[t.token_id for t in tokens.tokens], source_start=0, source_end=len(segment.source_text),
-                    output_start=0, output_end=len(draft['text']), output_text=draft['text'], origin='human', unresolved=False)]})
+                    output_start=0, output_end=len(draft['text']), output_text=draft['text'], origin=origin, unresolved=False)]})
             self.s.phonetics._store(db, revision)
             record_id = db.execute('SELECT record_id FROM entities WHERE id=?', (draft['draft_id'],)).fetchone()[0]
-            self.r.event(db, revision.phonetic_revision_id, 'phonetic.draft_accepted', {'draft_ref': self.r.reference(db, record_id), 'actor': 'local-user'})
+            self.r.event(db, revision.phonetic_revision_id, 'phonetic.draft_accepted', {'draft_ref': self.r.reference(db, record_id), 'actor': actor})
             draft.update(state='applied', applied_ref=self.r.reference(db, revision.phonetic_revision_id), updated_at=now())
             saved = self.r.put_entity(db, draft['draft_id'], 'phonetic_draft', draft, version, draft['project_id'])
             result = {'revision': revision.model_dump(), 'draft': {**draft, 'entity_version': saved}}
@@ -165,13 +167,14 @@ class PhoneticEditing:
                 fail('PHONETICS_UNRESOLVED', 'Choose a complete candidate for this exact source passage.')
             if not request.reason.strip():
                 fail('SCHEMA_INVALID', 'Explain the explicit candidate choice.')
+            actor = editor_actor()
             accepted = candidate.model_copy(update={'phonetic_revision_id': identity('phonetic_'), 'parent_revision': current.revision,
-                'origin': 'human', 'actor': 'local-user', 'change_reason': request.reason, 'created_at': now()})
+                'origin': 'agent' if actor == 'agent' else 'human', 'actor': actor, 'change_reason': request.reason, 'created_at': now()})
             self.s.phonetics._store(db, accepted)
             candidate_record = db.execute('SELECT record_id FROM entities WHERE id=?', (request.candidate_id,)).fetchone()[0]
             self.r.event(db, accepted.phonetic_revision_id, 'phonetic.candidate_accepted', {
                 'candidate_ref': self.r.reference(db, candidate_record), 'candidate_version': version,
-                'source_edition_id': source.source_edition_id, 'actor': 'local-user'})
+                'source_edition_id': source.source_edition_id, 'actor': actor})
             result = accepted.model_dump()
             self.r.finish_operation(db, request.operation_id, payload, result)
             return result

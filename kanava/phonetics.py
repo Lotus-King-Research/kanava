@@ -175,7 +175,8 @@ class Phonetics:
                 source_token_snapshot_id=snapshot.token_snapshot_id, source_sha256=segment.source_sha256,
                 profile_ref=self.w.phonetic_ref, exceptions_ref=exceptions_ref, input_fingerprint=fingerprint, output_text=output,
                 units=units, unresolved_token_ids=unresolved, origin='engine', actor='lkt-engine', change_reason='Generate from pinned word grouping, engine and exceptions', created_at=now())
-            self._store(db, revision, promote=not current or current.origin != 'human')
+            # A person's or an agent's explicit correction stays current; the new reading waits as a candidate.
+            self._store(db, revision, promote=not current or current.origin == 'engine')
             self.r.put_entity(db, candidate_id, "phonetic_candidate", {"schema_version": 1, "record_id": revision.phonetic_revision_id}, 0, source.project_id)
             return revision
 
@@ -221,10 +222,13 @@ class Phonetics:
                 fail('REVISION_CONFLICT', 'The phonetic revision changed before this correction was saved.', 409)
             text = strict_text(request.text)
             snapshot = self.w.load_snapshot(db, current.source_token_snapshot_id, segment.text_version_id, segment_id, 'source')
+            from .storage import editor_actor
+            actor = editor_actor()
+            origin = 'agent' if actor == 'agent' else 'human'
             revision = current.model_copy(update={'phonetic_revision_id': identity('phonetic_'), 'revision': current.revision + 1,
-                'parent_revision': current.revision, 'output_text': text, 'unresolved_token_ids': [], 'origin': 'human', 'actor': 'local-user',
+                'parent_revision': current.revision, 'output_text': text, 'unresolved_token_ids': [], 'origin': origin, 'actor': actor,
                 'change_reason': request.reason, 'created_at': now(), 'units': [PhoneticUnit(source_token_ids=[t.token_id for t in snapshot.tokens],
-                    source_start=0, source_end=len(segment.source_text), output_start=0, output_end=len(text), output_text=text, origin='human', unresolved=False)]})
+                    source_start=0, source_end=len(segment.source_text), output_start=0, output_end=len(text), output_text=text, origin=origin, unresolved=False)]})
             self._store(db, revision)
             result = revision.model_dump()
             self.r.finish_operation(db, request.operation_id, payload, result)
