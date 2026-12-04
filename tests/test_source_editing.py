@@ -324,3 +324,23 @@ def test_lineage_maps_twenty_thousand_independent_occurrences_in_order():
     lineage=SourceEditing._lineage(segments,segments,pieces)
     assert len(lineage) == 20000
     assert all(entry == {'parent_segment_ids':[i],'child_segment_ids':[i],'relation':'unchanged'} for i,entry in enumerate(lineage,1))
+
+
+def test_finishing_a_correction_keeps_fixed_source_lines(tmp_path):
+    """A source imported with fixed lines keeps them through a correction made before segmentation (#120)."""
+    from kanava.contracts import ProjectCreate
+    s = Services(tmp_path / 'library')
+    created = s.projects.create(ProjectCreate(title='Lines', text='བོད་ ཡིག།\nཆོས།', preserve_source_lines=True,
+                                              auto_process=False), 'lines-import')
+    source = created['source_edition']
+    with s.workspace.repo.connection() as db:
+        assert s.workspace.version(db, source['active_text_version_id']).preserve_source_lines
+    draft = s.source_editing.open(source['source_edition_id'], SourceDraftOpen(operation_id='lines-open',
+                                  base_text_version_id=source['active_text_version_id']))
+    assert draft['base_manifest_ref'] is None
+    draft = save(s.source_editing, draft, passages=[SourcePassageEdit(segment_id=1, text='བོད་ ཡིག།\nཆོས་གསར།')],
+                 reason='Correct the second line')
+    finished = finish(s.source_editing, draft)
+    with s.workspace.repo.connection() as db:
+        version = s.workspace.version(db, finished['source_edition']['active_text_version_id'])
+        assert version.source_text == 'བོད་ ཡིག།\nཆོས་གསར།' and version.preserve_source_lines

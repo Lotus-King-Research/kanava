@@ -8,7 +8,6 @@ from .contracts import (
     ReadingPositionSave,
     ReadingWindow,
     Segment,
-    SegmentProposal,
     SourceDraft,
     SourceDraftAction,
     SourceDraftOpen,
@@ -16,11 +15,47 @@ from .contracts import (
     SourceEdition,
     SourceEditionRename,
     SourceLineage,
+    SourcePart,
 )
 from .errors import fail
 from .imports import pasted
-from .integrity import digest, is_separator, materialize_segments, strict_text, validate_manifest
+from .integrity import digest, is_separator, strict_text, validate_manifest
 from .storage import AUDIT_ACTOR, identity, now
+
+
+def _nontext(content):
+    """An original image, empty, metadata or graphic object: it keeps its exact place and content."""
+    return content is not None and content.kind != 'text'
+
+
+def _keep_object(segment, text, split_offsets):
+    """Original source objects keep their boundaries; a non-text object also keeps its content, and a text
+    object keeps some text, because removing it would drop its identity, wrappers and assets."""
+    if segment.source_content is None:
+        return
+    if split_offsets:
+        fail('PARTITION_INVALID', 'Original source objects keep their boundaries; correct the text within them.')
+    if _nontext(segment.source_content) and text != segment.source_text:
+        fail('PARTITION_INVALID', 'Images and other non-text source objects cannot be edited.')
+    if not _nontext(segment.source_content) and is_separator(text):
+        fail('PARTITION_INVALID', 'Original source objects cannot be removed; correct their text instead.')
+
+
+def _partition(version, pieces):
+    """Segments at their exact composed ranges; an unchanged or corrected object keeps its original identity."""
+    segments, parts, cursor = [], [], 0
+    for segment_id, piece in enumerate(pieces, 1):
+        if piece['start'] > cursor:
+            parts.append(SourcePart(kind='separator', source_start=cursor, source_end=piece['start'], segment_id=None))
+        segments.append(Segment(text_version_id=version.text_version_id, segment_id=segment_id, source_start=piece['start'],
+            source_end=piece['end'], source_text=piece['text'], source_sha256=digest(piece['text']),
+            source_content=piece['source_content'], type=piece['type'], initial_formatting=piece['formatting'],
+            list_item_id=piece['list_item_id'], boundary_uncertain=False, boundary_reason=None))
+        parts.append(SourcePart(kind='segment', source_start=piece['start'], source_end=piece['end'], segment_id=segment_id))
+        cursor = piece['end']
+    if cursor < len(version.source_text):
+        parts.append(SourcePart(kind='separator', source_start=cursor, source_end=len(version.source_text), segment_id=None))
+    return segments, parts
 
 
 class SourceEditing:
@@ -96,6 +131,7 @@ class SourceEditing:
                 offsets = passage.split_offsets
                 if offsets != sorted(set(offsets)) or any(not 0 < offset < len(passage.text) for offset in offsets):
                     fail('PARTITION_INVALID', 'Split positions must be distinct interior scalar offsets in source order.')
+                _keep_object(by_id[passage.segment_id], passage.text, offsets)
                 if passage.text == by_id[passage.segment_id].source_text and not offsets:
                     passages.pop(passage.segment_id, None)
                 else:
@@ -103,6 +139,8 @@ class SourceEditing:
             if request.join_after is not None:
                 if request.join_after != sorted(set(request.join_after)) or any(i not in by_id or i == segments[-1].segment_id for i in request.join_after):
                     fail('PARTITION_INVALID', 'Join only adjacent source passages, once per boundary.')
+                if any(by_id[i].source_content or by_id[i + 1].source_content for i in request.join_after):
+                    fail('PARTITION_INVALID', 'Original source objects keep their boundaries; they cannot be joined.')
                 draft.join_after = request.join_after
             draft.passages = [passages[i] for i in sorted(passages)]
             if request.name is not None:
@@ -136,42 +174,49 @@ class SourceEditing:
     def _compose(self, db, draft):
         version, base = self._base(db, draft)
         patches = {p.segment_id: p for p in draft.passages}
-        text, cursor, pieces = [], 0, []
+        text, cursor, length, pieces = [], 0, 0, []
         for segment in base:
             gap = version.source_text[cursor:segment.source_start]
             patch = patches.get(segment.segment_id)
             value = patch.text if patch else segment.source_text
+            splits = patch.split_offsets if patch else []
+            _keep_object(segment, value, splits)
+            joined = segment.segment_id - 1 in draft.join_after and bool(pieces)
+            if segment.source_content is not None and (joined or segment.segment_id in draft.join_after):
+                fail('PARTITION_INVALID', 'Original source objects keep their boundaries; they cannot be joined.')
+            start = length + len(gap)
             text.extend([gap, value])
-            cursor = segment.source_end
-            cuts = [0, *(patch.split_offsets if patch else []), len(value)]
+            length, cursor = start + len(value), segment.source_end
+            cuts = [0, *splits, len(value)]
             formatting, _ = self.r.setting(db, version.text_version_id, f'formatting:{segment.segment_id}', {'formatting': segment.initial_formatting})
-            for index, (start, end) in enumerate(zip(cuts, cuts[1:], strict=False)):
-                piece = {'text': value[start:end], 'parent_segment_ids': [segment.segment_id], 'type': segment.type,
-                         'formatting': formatting['formatting'] if index == 0 else 'body', 'list_item_id': segment.list_item_id}
-                if index == 0 and segment.segment_id - 1 in draft.join_after and pieces:
+            for index, (a, b) in enumerate(zip(cuts, cuts[1:], strict=False)):
+                piece = {'text': value[a:b], 'start': start + a, 'end': start + b, 'parent_segment_ids': [segment.segment_id],
+                         'type': segment.type, 'formatting': formatting['formatting'] if index == 0 else 'body',
+                         'list_item_id': segment.list_item_id, 'source_content': segment.source_content}
+                if index == 0 and joined:
                     pieces[-1]['text'] += gap + piece['text']
+                    pieces[-1]['end'] = piece['end']
                     pieces[-1]['parent_segment_ids'].append(segment.segment_id)
                 else:
                     pieces.append(piece)
         text.append(version.source_text[cursor:])
         result = ''.join(text)
         # Deleting a passage is explicit draft content; any remaining separators stay in the source partition.
-        pieces = [p for p in pieces if p['text'] and not is_separator(p['text'])]
+        # An original non-text object (an image, or an empty or graphic object) keeps its place as it is.
+        pieces = [p for p in pieces if _nontext(p['source_content']) or (p['text'] and not is_separator(p['text'], p['start']))]
         if not pieces:
             fail('SOURCE_EMPTY', 'The Tibetan text is empty; add text before finishing.')
-        proposals = [SegmentProposal(text=p['text'], type=p['type'], formatting=p['formatting'], list_item_id=p['list_item_id'],
-                                     boundary_uncertain=False, boundary_reason=None) for p in pieces]
         candidate = version.model_copy(update={'source_text': result, 'source_sha256': digest(result)})
-        segments, parts = materialize_segments(candidate, proposals)
+        segments, parts = _partition(candidate, pieces)
         validate_manifest(candidate, Manifest(text_version_id=candidate.text_version_id, source_sha256=candidate.source_sha256,
             segmentation_profile_ref=self.w.segmentation_ref, provenance_ref=self.w.segmentation_ref,
             segments=segments, source_parts=parts, created_at=now()))
-        return result, proposals, pieces, segments, parts, base
+        return result, pieces, segments, parts, base
 
     def preview(self, draft_id, after=0, limit=60):
         with self.r.connection() as db:
             draft, revision = self._get(db, draft_id)
-            text, _, pieces, segments, _, _ = self._compose(db, draft)
+            text, pieces, segments, _, _ = self._compose(db, draft)
             selected = segments[max(0, after):max(0, after)+max(1, min(120, limit))]
             return {'entity_version': revision, 'segmentation_pending': draft.base_manifest_ref is None and not any(p.split_offsets for p in draft.passages), 'source_sha256': digest(text), 'source_scalars': len(text), 'total': len(segments),
                     'rows': [{'segment': s, 'parent_segment_ids': pieces[s.segment_id-1]['parent_segment_ids']} for s in selected],
@@ -214,8 +259,11 @@ class SourceEditing:
             self._editable(db, draft, revision, request.expected_revision)
             if not draft.working_source_edition_id or not (draft.passages or draft.join_after) or not draft.reason.strip():
                 fail('SCHEMA_INVALID', 'Correct the Tibetan and say why before finishing.')
-            text, proposals, pieces, _, _, base = self._compose(db, draft)
-            version, imported = self.projects._source(db, pasted(text, 'source_edit'), draft.base_text_version_id, draft.reason)
+            text, pieces, _, _, base = self._compose(db, draft)
+            # A correction keeps the source's fixed-line segmentation choice for the passages still to be segmented.
+            fixed_lines = self.w.version(db, draft.base_text_version_id).preserve_source_lines
+            version, imported = self.projects._source(db, pasted(text, 'source_edit'), draft.base_text_version_id, draft.reason,
+                                                      preserve_source_lines=fixed_lines)
             source, source_revision = self.r.entity(db, draft.working_source_edition_id, SourceEdition, 'source_edition')
             if source.is_original:
                 fail('BOUNDARY_FROZEN', 'The original source edition cannot advance.')
@@ -223,7 +271,7 @@ class SourceEditing:
             self.r.put_entity(db, source.source_edition_id, 'source_edition', source, source_revision, draft.project_id)
             draft_ref = self.r.reference(db, db.execute('SELECT record_id FROM entities WHERE id=?', (draft_id,)).fetchone()[0])
             provenance = self.r.artifact(db, {'schema_version': 1, 'actor': 'agent' if AUDIT_ACTOR.get() == 'agent' else 'local-user', 'source_draft_ref': draft_ref, 'reason': draft.reason})
-            segments, parts = materialize_segments(version, proposals)
+            segments, parts = _partition(version, pieces)
             if draft.base_manifest_ref is not None or any(p.split_offsets for p in draft.passages):
                 self.w.freeze(db, Manifest(text_version_id=version.text_version_id, source_sha256=version.source_sha256,
                     segmentation_profile_ref=self.w.segmentation_ref, provenance_ref=provenance, segments=segments, source_parts=parts, created_at=now()))
