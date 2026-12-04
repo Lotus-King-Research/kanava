@@ -65,3 +65,29 @@ test('a localized source correction keeps unchanged English with its provenance 
   await expect.poll(async () => (await (await page.request.get(`/api/editions/${eid}/segments/3`)).json()).draft?.origin).toBe('memory_reuse');
   expect(errors).toEqual([]);
 });
+
+test('an offered earlier wording never overwrites a newer draft the editor has not seen', async ({page}) => {
+  const p = await (await page.request.post('/__test/carry/project', {headers})).json();
+  const source = p.source_edition;
+  const opened = await (await page.request.post(`/api/source-editions/${source.source_edition_id}/drafts/open`, {headers,
+    data: {operation_id: crypto.randomUUID(), base_text_version_id: source.active_text_version_id}})).json();
+  const saved = await (await page.request.put(`/api/source-drafts/${opened.source_draft_id}`, {headers, data: {operation_id: crypto.randomUUID(),
+    expected_revision: opened.entity_version, client_id: 'carry-forward-tests', reason: 'Correct the reading of line three.',
+    passages: [{segment_id: 3, text: 'སེམས་ ཉིད་ཀྱི།'}]}})).json();
+  const finished = await page.request.post(`/api/source-drafts/${opened.source_draft_id}/finish`, {headers,
+    data: {operation_id: crypto.randomUUID(), expected_revision: saved.entity_version}});
+  expect(finished.ok(), await finished.text()).toBeTruthy();
+  await page.goto('/'); await chooseProject(page, new RegExp(p.project.title));
+  const eid = await page.getByLabel('Translation edition', {exact: true}).inputValue();
+  await show(page, 3);
+  const offered = conversation(page).locator('.conv-thread').filter({hasText: 'Earlier English for this passage'});
+  await expect(offered.getByRole('button', {name: 'Use this wording', exact: true})).toBeVisible();
+  // Another window saves its own wording after the suggestion was shown here.
+  const other = await page.request.put(`/api/editions/${eid}/segments/3/draft`, {headers, data: {client_id: 'another-window',
+    operation_id: crypto.randomUUID(), expected_sequence: 0, expected_parent_revision: 0, text: 'Wording from another window.'}});
+  expect(other.ok(), await other.text()).toBeTruthy();
+  await offered.getByRole('button', {name: 'Use this wording', exact: true}).click();
+  await expect(page.locator('#notifications .notice.error')).toBeVisible();
+  const state = await (await page.request.get(`/api/editions/${eid}/segments/3`)).json();
+  expect(state.draft.text).toBe('Wording from another window.'); expect(state.draft.sequence).toBe(1);
+});

@@ -33,8 +33,8 @@ export interface ConversationHost {
   projectId: string; editionId: string; libraryId: string; segmentId: number;
   prepare: () => Promise<void>;
   decide: (proposalId: string, decision: 'accept' | 'decline') => Promise<void>;
-  /** Take one offered translation memory wording as a guarded working draft. */
-  useMemory?: (recordId: string) => Promise<void>;
+  /** Take one offered translation memory wording as a guarded working draft, over exactly the passage state shown. */
+  useMemory?: (recordId: string, seen: {sequence: number; revision: number}) => Promise<void>;
   /** A newer state of the passage arrived (counts, the foot, the passage itself). */
   changed: (state: SegmentState) => void;
   summarized: (summary: PassageSummary) => void;
@@ -719,10 +719,12 @@ export class PassageConversation {
     if (!suggestion.compatible_policy) box.append(el('p', 'conv-aside', 'Made under other glossary or guideline instructions. Check it against the current ones.'));
     const useMemory = (this.host as ConversationHost).useMemory;
     if (!suggestion.current && useMemory) {
+      // The guards are the passage as compared here, never a newer draft read after the click.
+      const seen = {sequence: this.state?.draft?.sequence ?? 0, revision: this.state?.head?.revision ?? 0};
       const actions = el('div', 'conv-actions');
       actions.append(button('Use this wording', async () => {
         actions.querySelectorAll('button').forEach(b => b.disabled = true);
-        try {await useMemory(suggestion.record_id);} catch (error) {report(error);}
+        try {await useMemory(suggestion.record_id, seen);} catch (error) {report(error);}
         await this.refreshState().catch(report);
       }, 'conv-use'));
       box.append(actions);
