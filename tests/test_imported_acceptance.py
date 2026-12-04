@@ -300,7 +300,7 @@ def test_a_paused_run_resumes_without_repeating_completed_calls(client):
     s = client.app.state.services
     result = imported(client, 4)
     eid = result['edition_id']
-    job = start(client, eid, batch_size=2)
+    job = start(client, eid, batch_size=2, parallel=1)
     cli = AlignCli(s)
     pipeline = Pipeline(s, cli)
     original = cli.execute
@@ -361,7 +361,7 @@ def test_scattered_passages_get_bounded_source_windows(client):
     start(client, eid, batch_size=4)
     drain(s, AlignCli(s, broken={2, 7}))
     assert client.get(f'/api/editions/{eid}/imported-acceptance').json()['failed'] == 2
-    start(client, eid, batch_size=4)
+    start(client, eid, batch_size=4, parallel=1)  # One call at a time: their order is asserted.
     cli = AlignCli(s)
     drain(s, cli)
     windows = [[p['segment_id'] for p in call['prompt']['context']['shared']['source_window']['passages']]

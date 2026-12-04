@@ -19,7 +19,8 @@ Use lexical or declared transliteration relationships for meaningful words.
 source_implicit requires nonempty source_token_ids and empty target_token_ids: source meaning implicit in the translation.
 target_grammar requires empty source_token_ids and nonempty target_token_ids: target-language grammatical material without a source token.
 Both one-sided kinds require a specific nonempty reason; never reverse their directions.
-Punctuation-only groups use punctuation. Whitespace belongs to neither side. Many-to-many lexical relationships are allowed.
+Punctuation-only groups use punctuation; a punctuation group with tokens on only one side also needs a specific reason.
+Whitespace belongs to neither side. Many-to-many lexical relationships are allowed.
 For transliteration use an explicit name/mantra/unknown/untranslatable tag and the supplied phonetic profile reference.
 Explain unresolved meaning or questionable relationships in uncertainty; structural coverage is not proof of fidelity.
 Never accept a proposal, mark Ready, edit text, or use tools.'''
