@@ -105,13 +105,15 @@ export class ProjectSettings {
     username.addEventListener('input', () => username.setCustomValidity([...username.value.trim()].length > 100 ? 'Use a username of up to 100 characters.' : ''));
     const add = el('button', 'primary', 'Add editor');
     add.type = 'submit';
-    let loading = 0;
-    /** Shows the current roster. False when a newer refresh replaced this one, so its change or failure is not reported. */
+    let loading = 0, pending: AbortController | null = null;
+    /** Shows the current roster. False when a newer refresh replaced this one, so its change or failure is not reported.
+     * A newer refresh cancels the older request, so a late failure of the older one never says the library is offline. */
     const load = async () => {
       const request = ++loading, current = () => request === loading && section.isConnected;
+      pending?.abort(); const controller = pending = new AbortController();
       let roster: {owner: string; editors: {id: string; username: string; enabled: number}[]};
       try {
-        roster = await api<typeof roster>(path);
+        roster = await api<typeof roster>(path, 'GET', undefined, undefined, controller.signal);
       } catch (error) {
         if (!current()) return false;
         throw error;

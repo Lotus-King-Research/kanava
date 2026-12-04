@@ -81,3 +81,18 @@ test('source editing uses editor typography and preserves a Tibetan selection th
   await source.evaluate(node=>{node.focus();const range=document.createRange();range.setStart(node.firstChild!,0);range.setEnd(node.firstChild!,4);getSelection()!.removeAllRanges();getSelection()!.addRange(range);});
   await openSettings(page, 'Appearance');await page.getByLabel('Edit appearance for',{exact:true}).selectOption('editor');await size.fill('32');await size.press('Tab');await close();await expect(source).toHaveCSS('font-size','32px');await expect.poll(()=>page.evaluate(()=>getSelection()!.toString())).toBe('བོད་');await expect(source).toBeFocused();
 });
+
+test('an original source object offers neither a split nor a join',async({page})=>{
+  // The library refuses to split or join an original object (#214); the editor reads which passages are objects from
+  // the draft's index (#222). Passage 1 is made one here.
+  await page.route(url=>url.pathname.startsWith('/api/source-drafts/')&&url.pathname.endsWith('/index'),async route=>{
+    const response=await route.fetch(),index=await response.json();
+    for(const item of index.items)if(item.segment_id===1)item.fixed_boundaries=true;
+    await route.fulfill({response,json:index});
+  });
+  await fixture(page);await edit(page);
+  const row=(id:number)=>page.locator(`[data-segment="${id}"]`);
+  await expect(row(1).getByRole('button',{name:'Split at caret',exact:true})).toBeDisabled();
+  await expect(row(1).getByRole('button',{name:'Join next passage',exact:true})).toBeDisabled();
+  await expect(row(2).getByRole('button',{name:'Split at caret',exact:true})).toBeEnabled();
+});

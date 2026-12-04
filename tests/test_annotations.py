@@ -145,3 +145,39 @@ def test_an_explicit_clear_is_a_different_operation_from_keeping_the_passages(jo
         s.editorial.reattach(pid, 'annotation_both', AnnotationReattach(operation_id='same-reattach', expected_revision=2,
             anchor=anchor.model_copy(update={'additional_segments': []}), reason='Keep both lines.'))
     assert conflict.value.code == 'IDEMPOTENCY_CONFLICT'
+
+
+def test_a_retried_clear_recorded_before_clears_were_named_returns_its_receipt(joined, monkeypatch):
+    """An operation applied before its explicit clear entered the fingerprint is retried to its receipt (#227); a clear
+    still never takes the receipt of a keep (#224)."""
+    from kanava import annotations
+    from kanava.completion_contracts import AnnotationReattach
+    s, pid, _ = joined
+    old = s.annotations.list(pid)[0]
+    clear = AnnotationInput(type='research', body='Both lines.', text_version_id=old['text_version_id'], segment_id=1, additional_segments=[])
+    with monkeypatch.context() as earlier:  # as the version before #224 recorded it
+        earlier.setattr(annotations, 'attachment_fingerprint', lambda payload, annotation: payload)
+        moved = s.editorial.reattach(pid, 'annotation_both', AnnotationReattach(operation_id='reattached-before', expected_revision=1,
+                                                                                anchor=clear, reason='One line only.'))
+        cleared = s.annotations.save(pid, 'annotation_both', AnnotationSave(operation_id='cleared-before', expected_revision=2, annotation=clear))
+    assert not moved.get('additional_segments') and not cleared.get('additional_segments')
+    assert s.editorial.reattach(pid, 'annotation_both', AnnotationReattach(operation_id='reattached-before', expected_revision=1,
+                                                                           anchor=clear, reason='One line only.')) == moved
+    assert s.annotations.save(pid, 'annotation_both', AnnotationSave(operation_id='cleared-before', expected_revision=2, annotation=clear)) == cleared
+
+
+def test_an_explicit_marks_clear_is_a_different_operation_from_keeping_the_marks(joined):
+    """Omitted marks are kept while the body is unchanged; an explicit empty list clears them (#228)."""
+    from kanava.contracts import Mark
+    s, pid, _ = joined
+    old = s.annotations.list(pid)[0]
+    marked = AnnotationInput(type='research', body='Both lines.', text_version_id=old['text_version_id'], segment_id=1,
+                             body_marks=[Mark(start=0, end=4, kind='italic')])
+    s.annotations.save(pid, 'annotation_both', AnnotationSave(operation_id='marked', expected_revision=1, annotation=marked))
+    keep = AnnotationInput(type='research', body='Both lines.', text_version_id=old['text_version_id'], segment_id=1)
+    kept = s.annotations.save(pid, 'annotation_both', AnnotationSave(operation_id='marks-operation', expected_revision=2, annotation=keep))
+    assert kept['body_marks']
+    with pytest.raises(KanavaError) as conflict:
+        s.annotations.save(pid, 'annotation_both', AnnotationSave(operation_id='marks-operation', expected_revision=2,
+                                                                 annotation=keep.model_copy(update={'body_marks': []})))
+    assert conflict.value.code == 'IDEMPOTENCY_CONFLICT'

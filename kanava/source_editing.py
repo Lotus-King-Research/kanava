@@ -328,7 +328,9 @@ class SourceEditing:
             patches = {p.segment_id: p for p in draft.passages}
             return {'text_version_id': draft.base_text_version_id, 'total': len(segments), 'items': [
                 {'segment_id': s.segment_id, 'source_length': len(patches[s.segment_id].text) if s.segment_id in patches else len(s.source_text),
-                 'target_length': len(s.source_text), 'type': s.type, 'formatting': s.initial_formatting, 'heading': ''} for s in segments]}
+                 'target_length': len(s.source_text), 'type': s.type, 'formatting': s.initial_formatting, 'heading': '',
+                 # An original source object keeps its boundaries (_keep_object, save): the editor offers no split or join.
+                 **({'fixed_boundaries': True} if s.source_content else {})} for s in segments]}
 
     def _visible_segments(self, db, draft, segment_ids):
         if not draft.base_manifest_ref:

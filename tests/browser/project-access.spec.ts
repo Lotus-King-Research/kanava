@@ -9,18 +9,21 @@ const headers = {'X-Kanava-Client': 'project-access-tests'};
 async function hostedAccess(page: Page, editors: Editor[]) {
   const p = await (await page.request.post('/__test/source/project', {headers})).json();
   const id = p.project.project_id, path = `/api/projects/${id}/access`;
-  await page.route('http://127.0.0.1:8754/', async route => {
+  await page.route(url => url.pathname === '/', async route => {
     const response = await route.fetch();
     await route.fulfill({response, body: (await response.text()).replace('<head>', '<head><meta name="kanava-account" content="access-test">')});
   });
   await page.route('**/api/account/recovery', route => route.fulfill({json: route.request().method() === 'GET' ? {entries: []} : {saved: true}}));
-  const roster = {editors: [...editors], reads: 0, grants: [] as string[], holdRead: null as Promise<void> | null, failRead: false, holdGrant: null as Promise<void> | null};
+  const roster = {editors: [...editors], reads: 0, grants: [] as string[], holdRead: null as Promise<void> | null, failRead: false, dropRead: false, holdGrant: null as Promise<void> | null};
   await page.route(url => url.pathname === path || url.pathname.startsWith(path + '/'), async route => {
     const request = route.request();
     if (request.method() === 'GET') {
       const snapshot = roster.editors.map(editor => ({...editor})), hold = roster.holdRead, failed = hold !== null && roster.failRead;
+      const dropped = hold !== null && roster.dropRead;
       roster.reads++; roster.holdRead = null;
       if (hold) await hold;
+      // A held read that drops its connection; the page may have cancelled it already.
+      if (dropped) {try {await route.abort('failed');} catch { /* already cancelled */ } return;}
       if (failed) return route.fulfill({status: 503, json: {code: 'UNAVAILABLE', message: 'The roster could not be read.'}});
       return route.fulfill({json: {owner: 'first', editors: snapshot}});
     }
@@ -135,4 +138,21 @@ test("a shared project's glossary table names its project", async ({page}) => {
   await expect(page.locator('.glossary-table-status')).toHaveText('All changes saved');
   expect(tables.slice(quickEntry)).toContain(`PATCH ${hint}`);
   expect(tables.every(entry => entry.endsWith(hint))).toBe(true);
+});
+
+test('a superseded roster refresh that loses its connection never says the library is offline', async ({page}) => {
+  const {access, roster, username, status} = await hostedAccess(page, [{id: 'account_x', username: 'xeditor', enabled: 1}]);
+  await expect(access.getByText('xeditor · Editor', {exact: true})).toBeVisible();
+  roster.dropRead = true;
+  const removal = await removeWithHeldRefresh(access, roster, 'xeditor');
+  roster.dropRead = false;
+  await username.fill('yeditor'); await access.getByRole('button', {name: 'Add editor', exact: true}).click();
+  await expect(status).toHaveText('Granted editor access to yeditor.');
+  // The newer refresh answered; the older one, cut off afterwards, says nothing about the library. The next status poll
+  // would clear Offline at once, so the test watches for it ever appearing.
+  await page.locator('.app-bar .bar-save').evaluate(bar => {(window as unknown as {offline: boolean}).offline = false;
+    new MutationObserver(() => {if (bar.textContent?.includes('Offline')) (window as unknown as {offline: boolean}).offline = true;}).observe(bar, {childList: true, characterData: true, subtree: true});});
+  removal.release(); await removal.finished();
+  expect(await page.evaluate(() => (window as unknown as {offline: boolean}).offline)).toBe(false);
+  await expect(status).toHaveText('Granted editor access to yeditor.');
 });

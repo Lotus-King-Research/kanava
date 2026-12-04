@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 
 from .errors import fail
 from .integrity import strict_text
@@ -59,17 +59,28 @@ def browse(services, query='', offset=0, limit=40, *, project_ids=None):
     return {'entries': entries, 'total': total, 'next_offset': offset + limit if offset + limit < total else None}
 
 
-def total(services, query='', offset=0, limit=40, *, project_ids=None):
-    with _matching(services, query, offset, limit, project_ids) as (db, where, args):
-        return db.execute('SELECT count(*) FROM entities e WHERE ' + where, args).fetchone()[0]
+def page(sources, query='', offset=0, limit=40):
+    """Several libraries paged as one, most recently updated first, as one library would page them. `sources` pairs
+    each library's services with the projects it shares (None for the caller's own library).
 
-
-def ranked(services, query='', offset=0, limit=40, *, project_ids=None):
-    """The matches up to this page with their recency keys, and the match total, read in one snapshot so that
-    several libraries can be paged as one."""
-    with _matching(services, query, offset, limit, project_ids) as (db, where, args):
-        count = db.execute('SELECT count(*) FROM entities e WHERE ' + where, args).fetchone()[0]
-        rows = db.execute('SELECT e.updated_at,e.id FROM entities e WHERE ' + where + ' ORDER BY e.updated_at DESC,e.id LIMIT ?',
-                          [*args, offset + limit]).fetchall()
-        entries = _entries(services.workspace.repo, db, [row['id'] for row in rows])
-    return {'total': count, 'entries': [((row['updated_at'], row['id']), entry) for row, entry in zip(rows, entries, strict=True)]}
+    Each library is read in one snapshot, its search index brought up to date once: its matches are counted and ranked
+    there, and only the projects that land on this page are read, from the same snapshot, so a project edited meanwhile
+    shows as it matched. A page past the last match reads no projects."""
+    with ExitStack() as stack:
+        reads = [stack.enter_context(_matching(services, query, offset, limit, allowed)) for services, allowed in sources]
+        total, keys = 0, []
+        for index, (db, where, args) in enumerate(reads):
+            total += db.execute('SELECT count(*) FROM entities e WHERE ' + where, args).fetchone()[0]
+            keys += [((row['updated_at'], row['id']), index) for row in db.execute(
+                'SELECT e.updated_at,e.id FROM entities e WHERE ' + where + ' ORDER BY e.updated_at DESC,e.id LIMIT ?',
+                [*args, offset + limit])]
+        if offset >= total:
+            return {'entries': [], 'total': total, 'next_offset': None}
+        keys.sort(key=lambda item: item[0][1])
+        keys.sort(key=lambda item: item[0][0], reverse=True)
+        entries = []
+        for (_, project_id), index in keys[offset:offset + limit]:
+            (services, allowed), (db, _, _) = sources[index], reads[index]
+            entry = _entries(services.workspace.repo, db, [project_id])[0]
+            entries.append(entry if allowed is None else {**entry, 'shared_by': allowed[project_id]})
+    return {'entries': entries, 'total': total, 'next_offset': offset + limit if offset + limit < total else None}

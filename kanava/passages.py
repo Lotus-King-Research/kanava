@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from collections import Counter, OrderedDict
 from contextlib import nullcontext
 
@@ -14,7 +15,17 @@ FILTERS = ('untranslated', 'draft', 'alignment', 'ai_findings', 'policy_updates'
 # changes. Verdicts, not the changed terms (possibly a whole glossary), are kept between requests.
 CURRENT_POLICY: OrderedDict[str, dict] = OrderedDict()
 CURRENT_POLICY_LIMIT = 32
+# Request threads share the cache: one lock makes finding, inserting and evicting an entry one step, so two requests
+# never both evict for the same overflow.
+CURRENT_POLICY_LOCK = threading.Lock()
 VERDICT_LIMIT = 25_000
+DELTA_LIMIT = 64
+
+
+def changed_for(delta, source):
+    """Whether a policy change (every passage, or these terms) applies to one passage's source."""
+    every_passage, terms = delta
+    return every_passage or any(term in source for term in terms)
 SCOPES = {'all', 'source', 'target', 'annotations'}
 # The latest AI review of one pair revision, for the passage filter and the editor's gutter.
 AI_REVIEW = """SELECT ar.content FROM events ev
@@ -168,7 +179,7 @@ class Passages:
                     continue
                 authority = human_ready(row, edition_id)
                 baseline = row['draft_policy'] if row['dirty'] else row['ready_policy'] if authority else row['head_policy']
-                policy_changed = outdated(baseline, row['segment_id'], source)
+                policy_changed = outdated(baseline, row['segment_id'], source, ready=bool(authority and not row['dirty']))
                 ready = authority and not row['dirty'] and not policy_changed
                 review = json.loads(row['ai_review']) if row['ai_review'] else None
                 flags = dict(untranslated=not bool(target.strip()), draft=bool(row['dirty']),
@@ -192,30 +203,36 @@ class Passages:
         """Whether the policy a decision was retained under differs, for one passage's source, from the
         edition's current applicable policy."""
         key = self.s.policies.inputs(db, edition)
-        current, policy, deltas = CURRENT_POLICY.get(key), None, {}
+        current, policy = CURRENT_POLICY.get(key), None
         if current is None:
             policy = self.s.policies.effective(db, edition)
-            current = {'ref': digest(json_bytes(policy)), 'verdicts': {}}
-            CURRENT_POLICY[key] = current
-        try:
+            current = {'ref': digest(json_bytes(policy)), 'verdicts': {}, 'ready': {}, 'deltas': OrderedDict()}
+        with CURRENT_POLICY_LOCK:
+            current = CURRENT_POLICY.setdefault(key, current)
             CURRENT_POLICY.move_to_end(key)
             while len(CURRENT_POLICY) > CURRENT_POLICY_LIMIT:
-                CURRENT_POLICY.popitem(last=False)  # One atomic call: safe beside other request threads.
-        except KeyError:
-            pass  # Another request evicted it meanwhile; this request keeps its own copy.
-        verdicts = current['verdicts']
-        def outdated(ref, segment_id, source):
+                CURRENT_POLICY.popitem(last=False)
+
+        def outdated(ref, segment_id, source, ready=False):
             # A passage's source and a retained snapshot never change, so their verdict is kept for these inputs.
+            # Ready marks keep theirs apart, so a scan of every passage's drafts and heads cannot crowd them out of
+            # the status poll; each snapshot's change against the current policy is kept too, so even a verdict that
+            # does not fit never reloads the policies.
             nonlocal policy
             if not ref or ref == current['ref']:
                 return False
+            verdicts = current['ready' if ready else 'verdicts']
             verdict = verdicts.get((ref, segment_id))
             if verdict is None:
-                if ref not in deltas:
+                delta = current['deltas'].get(ref)
+                if delta is None:
                     policy = policy or self.s.policies.effective(db, edition)
-                    deltas[ref] = policy_delta(self.r.document(db, ref), policy)
-                every_passage, terms = deltas[ref]
-                verdict = every_passage or any(term in source for term in terms)
+                    delta = policy_delta(self.r.document(db, ref), policy)
+                    with CURRENT_POLICY_LOCK:
+                        current['deltas'][ref] = delta
+                        while len(current['deltas']) > DELTA_LIMIT:
+                            current['deltas'].popitem(last=False)
+                verdict = changed_for(delta, source)
                 if len(verdicts) < VERDICT_LIMIT:
                     verdicts[(ref, segment_id)] = verdict
             return verdict
@@ -230,7 +247,7 @@ class Passages:
         if not marked:
             return 0
         outdated = self._outdated(db, edition)
-        return sum(not outdated(row['ready_policy'], row['segment_id'], row['source_text']) for row in marked)
+        return sum(not outdated(row['ready_policy'], row['segment_id'], row['source_text'], ready=True) for row in marked)
 
     def unresolved(self, edition_id, after, direction, query='', scope='all', status='all'):
         if direction not in {-1, 1} or after < 0:
