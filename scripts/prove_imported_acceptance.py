@@ -151,7 +151,10 @@ def report(base_url, edition_id, before_path, output):
                         'reasoning': sorted({i['reasoning'] for i in items}),
                         'usage_coverage': summary['coverage'], 'tokens': tokens},
         'runs': [{'job_id': d['job']['id'], 'state': d['job']['state'], 'created_at': d['job']['created_at'],
-                  'updated_at': d['job']['updated_at'], 'stage': (d['run'] or {}).get('current_stage')} for d in details],
+                  'updated_at': d['job']['updated_at'], 'stage': (d['run'] or {}).get('current_stage'),
+                  # Alignment time: first model step to the last step's settlement (a queued run waits its turn).
+                  'first_step_at': min((s['created_at'] for s in d['steps']), default=None),
+                  'last_step_at': max((s['updated_at'] for s in d['steps']), default=None)} for d in details],
         'steps': calls,
     }
     with open(output, 'w', encoding='utf-8') as handle:
