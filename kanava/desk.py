@@ -1,9 +1,8 @@
 """What the bar and the Library show at a glance: processing, progress, and when a text was last worked on.
 
-Everything here is read with a few indexed queries, so the bar can poll it. Progress counts Ready marks
-on each passage's current accepted version. The reading index (passages.py) stays the exact authority:
-it also withholds Ready from a passage that a later glossary or guideline change affects, and the text
-view uses its counts.
+Everything here is read with a few indexed queries, so the bar can poll it. Progress counts Ready as the
+editor does (passages.py): a person's Ready on each passage's current accepted version, withheld where a
+later glossary or guideline change applies to the passage.
 """
 from __future__ import annotations
 
@@ -11,6 +10,7 @@ import json
 import re
 
 from .errors import KanavaError, fail
+from .passages import Passages
 from .storage import now
 
 ACTIVE = ('running', 'queued', 'paused', 'blocked', 'failed')
@@ -82,8 +82,9 @@ def _title(db, edition_id, text_version_id):
     return re.sub(r'(?<!\.)\.$', '', chosen[0])[:180] if chosen else None
 
 
-def editions(db, project_id):
+def editions(services, db, project_id):
     """Each current translation edition's size, accepted and Ready counts, title, and last change."""
+    passages = Passages(services)
     out = []
     for row in db.execute("SELECT id,data FROM entities WHERE kind='translation_edition' AND project_id=? "
                           "ORDER BY json_extract(data,'$.created_at'),id", (project_id,)):
@@ -93,8 +94,7 @@ def editions(db, project_id):
         version = edition['text_version_id']
         manifest = db.execute('SELECT segment_count FROM manifests WHERE text_version_id=?', (version,)).fetchone()
         accepted = db.execute('SELECT count(*) FROM heads WHERE edition_id=?', (row['id'],)).fetchone()[0]
-        ready = db.execute('SELECT count(*) FROM ready r JOIN heads h ON h.edition_id=r.edition_id AND h.segment_id=r.segment_id '
-                           'WHERE r.edition_id=? AND r.ready=1 AND r.revision=h.revision', (row['id'],)).fetchone()[0]
+        ready = passages.ready_count(row['id'], db=db)
         last = db.execute('SELECT created_at FROM events WHERE entity_id=? ORDER BY sequence DESC LIMIT 1', (row['id'],)).fetchone()
         out.append({'translation_edition_id': row['id'], 'name': edition['name'], 'target_language': edition['target_language'],
                     'purpose': edition['purpose'], 'source_edition_id': edition['source_edition_id'], 'text_version_id': version,
@@ -105,7 +105,7 @@ def editions(db, project_id):
 
 
 def _summary(services, db, project_id, project):
-    current = editions(db, project_id)
+    current = editions(services, db, project_id)
     # The Library's English title is the readable edition's, from the source edition in use.
     selected = [edition for edition in current if edition['source_edition_id'] == project.get('selected_source_edition_id')] or current
     readable = next((edition for edition in selected if edition['purpose'] == 'readable'), selected[0] if selected else None)
@@ -170,7 +170,7 @@ def place(services, project_id):
 
 def _overview(services, db, project, summary):
     """Current-source coverage and project review debt in the same read snapshot as the desk."""
-    from .passages import FILTERS, Passages
+    from .passages import FILTERS
 
     project_id = summary['project_id']
     source = db.execute("SELECT data FROM entities WHERE id=? AND kind='source_edition'",
@@ -183,8 +183,6 @@ def _overview(services, db, project, summary):
     for edition in current:
         counts = Passages(services).index(edition['translation_edition_id'], db=db, include_items=False)['counts']
         edition['counts'] = counts
-        # Use the same policy-aware, attributed Ready count as the editor.
-        edition['ready'] = counts['ready']
         totals['total'] += edition['total'] or 0
         totals['with_text'] += (edition['total'] or 0) - counts['untranslated']
         totals['accepted'] += edition['accepted']

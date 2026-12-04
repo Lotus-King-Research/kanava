@@ -6,7 +6,14 @@ from fastapi.testclient import TestClient
 
 from kanava import desk
 from kanava.api import Services, create_app
-from kanava.contracts import DraftSave, ReadingPositionSave, ReadyInput
+from kanava.contracts import (
+    DraftSave,
+    GlossaryEntry,
+    Guidelines,
+    PolicyInput,
+    ReadingPositionSave,
+    ReadyInput,
+)
 from kanava.errors import KanavaError
 from scripts.serve_test import rhythm, seed
 
@@ -49,6 +56,86 @@ def test_ready_counts_follow_the_current_accepted_version(library):
     after = edition(desk.status(s, pid), 'readable')
     assert after['ready'] == 1
     assert after['last_edited_at'] >= edition(desk.status(s, pid), 'close')['last_edited_at']
+
+
+def test_every_progress_surface_withholds_ready_after_a_guideline_change(library):
+    """The bar, the Library and the Continue card count Ready as the editor does (#119)."""
+    s, project = library
+    pid = project['project']['project_id']
+    eid = edition(desk.status(s, pid), 'readable')['translation_edition_id']
+    s.editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'policy-ready')
+    assert edition(desk.status(s, pid), 'readable')['ready'] == 1
+    s.policies.save('policy_house', PolicyInput(name='House style', scope='project', scope_id=pid, expected_revision=0,
+                                                guidelines=Guidelines(style='Prefer plain words.')), 'policy-house')
+    # The editor withholds Ready from a passage whose applicable guidelines changed after marking.
+    assert s.editor.state(eid, 1)['needs_policy_review'] and not s.editor.state(eid, 1)['ready']
+    assert s.reading.index(eid)['counts']['ready'] == 0
+    assert edition(desk.status(s, pid), 'readable')['ready'] == 0
+    assert edition(desk.desk(s, [pid])['projects'][pid], 'readable')['ready'] == 0
+    assert edition(desk.place(s, pid), 'readable')['ready'] == 0
+    assert edition(desk.desk(s, [pid], overview=True)['projects'][pid], 'readable')['ready'] == 0
+
+
+def test_a_glossary_change_withholds_ready_only_where_its_terms_occur(tmp_path):
+    s = Services(tmp_path / 'library')
+    project = rhythm(s)
+    pid = project['project']['project_id']
+    eid = edition(desk.status(s, pid), 'readable')['translation_edition_id']
+    for segment_id in (2, 3):
+        s.editor.ready(eid, segment_id, ReadyInput(revision=1, acknowledge_findings=True), f'term-ready-{segment_id}')
+    assert edition(desk.status(s, pid), 'readable')['ready'] == 2
+    # A term that occurs only in passage 2 leaves passage 3's Ready standing.
+    s.policies.save('policy_terms', PolicyInput(name='Terms', scope='project', scope_id=pid, expected_revision=0, entries=[
+        GlossaryEntry(entry_id='term-1', headword='སྐྱེ་མེད', preferred='unborn', language='en')]), 'policy-terms')
+    assert [s.editor.state(eid, segment_id)['ready'] for segment_id in (2, 3)] == [False, True]
+    assert s.reading.index(eid)['counts']['ready'] == 1
+    assert edition(desk.status(s, pid), 'readable')['ready'] == 1
+    assert edition(desk.desk(s, [pid])['projects'][pid], 'readable')['ready'] == 1
+
+
+def test_ready_progress_follows_a_shared_collection_selection_both_ways(library):
+    s, project = library
+    pid = project['project']['project_id']
+    eid = edition(desk.status(s, pid), 'readable')['translation_edition_id']
+    s.policies.save('policy_shared', PolicyInput(name='Shared style', scope='global', expected_revision=0, selected_only=True,
+                                                 guidelines=Guidelines(style='Keep honorifics.')), 'policy-shared')
+    s.editor.ready(eid, 1, ReadyInput(revision=1, acknowledge_findings=True), 'shared-ready')
+    assert edition(desk.status(s, pid), 'readable')['ready'] == 1
+    selected = s.policies.select_shared(pid, ['policy_shared'], 0, 'select-shared')
+    assert (s.reading.index(eid)['counts']['ready'], edition(desk.status(s, pid), 'readable')['ready']) == (0, 0)
+    s.policies.select_shared(pid, [], selected['selection_version'], 'deselect-shared')
+    assert (s.reading.index(eid)['counts']['ready'], edition(desk.status(s, pid), 'readable')['ready']) == (1, 1)
+
+
+def test_policy_inputs_change_with_every_stored_input_of_the_effective_policy(library):
+    """Ready progress reuses a policy comparison only while nothing the effective policy reads has changed."""
+    s, project = library
+    pid = project['project']['project_id']
+    eid = edition(desk.status(s, pid), 'readable')['translation_edition_id']
+    r = s.workspace.repo
+
+    def inputs():
+        with r.connection() as db:
+            return s.policies.inputs(db, s.workspace.edition(db, eid))
+
+    seen = [inputs()]
+    assert inputs() == seen[0]
+    for scope, key, value in ((pid, 'shared_policies', []), (pid, 'glossary_selection', {'collection_id': None}),
+                              (pid, 'reference_dictionaries', {'sources': []}), ('global', 'reference_dictionaries', {'sources': []})):
+        with r.transaction() as db:
+            r.save_setting(db, scope, key, value, 0)
+        seen.append(inputs())
+    s.policies.save('policy_inputs', PolicyInput(name='Inputs', scope='project', scope_id=pid, expected_revision=0), 'policy-inputs')
+    seen.append(inputs())
+    s.policies.save('policy_inputs', PolicyInput(name='Inputs', scope='project', scope_id=pid, expected_revision=1,
+                                                 guidelines=Guidelines(style='Short sentences.')), 'policy-inputs-2')
+    seen.append(inputs())
+    assert len(set(seen)) == len(seen)
+    # Another text's own collections cannot apply here.
+    other = seed(s, 'Another text', 'another-import')['project']['project_id']
+    s.policies.save('policy_other', PolicyInput(name='Other', scope='project', scope_id=other, expected_revision=0,
+                                                guidelines=Guidelines(style='Long sentences.')), 'policy-other')
+    assert inputs() == seen[-1]
 
 
 def test_the_english_title_is_the_readable_editions_first_heading(tmp_path):

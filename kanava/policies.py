@@ -215,6 +215,21 @@ class Policies:
                     "language": edition['target_language'], "text_version_id": edition['text_version_id']})
             return {"policy_id": policy_id, "active": policy['active'], "editions": items}
 
+    def inputs(self, db, edition: TranslationEdition) -> str:
+        """Identify everything effective() reads for an edition, without reading the collections. Only shared
+        collections and those of the edition's own project can apply to it, and both are indexed by project.
+        Policies and settings change only by retaining a new record, so equal record ids give an equal effective
+        policy. Keep this in step with effective() and the reference dictionary policy it includes."""
+        from .dictionary_access import KEY as DICTIONARIES
+        policies = db.execute("SELECT id,record_id FROM entities WHERE project_id IS NULL AND kind='policy' UNION ALL "
+                              "SELECT id,record_id FROM entities WHERE project_id=? AND kind='policy' ORDER BY id",
+                              (edition.project_id,)).fetchall()
+        settings = db.execute("SELECT scope,key,record_id FROM settings WHERE scope IN (?,'global') "
+                              "AND key IN ('shared_policies','glossary_selection',?) ORDER BY scope,key",
+                              (edition.project_id, DICTIONARIES)).fetchall()
+        return digest(json_bytes({"edition": edition.model_dump(mode="json"), "baseline": BASELINE,
+                                  "policies": [list(row) for row in policies], "settings": [list(row) for row in settings]}))
+
     def effective(self, db, edition: TranslationEdition, override: dict | None = None) -> dict:
         shared, chosen, choosing = selection(self.r, db, edition.project_id)
         collections = []
