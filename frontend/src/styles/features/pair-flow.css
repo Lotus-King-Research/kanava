@@ -85,6 +85,10 @@
     pointer-events: none;
     transition: opacity var(--motion-fast) var(--motion-curve);
   }
+  /* A floating inspector covers the block's right edge (PaneLayout sets --pane-cover): the tools and the word-boundary
+     editor's actions move out from under it while it is open. */
+  .workbench-body:is([data-pane=over], [data-pane=sheet]):has(> .inspector-shell[data-open=true]) .pair-row .row-actions { right: calc(max(0%, 100% - var(--target-width)) + var(--pane-cover)); }
+  .workbench-body:is([data-pane=over], [data-pane=sheet]):has(> .inspector-shell[data-open=true]) .pair-row .word-boundary-editor { padding-inline-end: var(--pane-cover); }
   /* Transparent rather than hidden: the tools stay in the accessibility tree for every passage,
      but take no clicks until their passage is hovered, focused or active. */
   .pair-row:is(:hover, :focus-within, .active) .row-actions { opacity: 1; pointer-events: auto; }
@@ -111,6 +115,7 @@
     .continuous-editor .pair-row:is([data-join=line], [data-join=paragraph]) { --row-before: var(--rhythm-stacked); }
     .pair-row .target-wrap { position: static; padding-top: 0; }
     .pair-row .row-actions { right: var(--passage-inset); bottom: calc(100% - var(--row-before) - var(--space-2)); }
+    .workbench-body:is([data-pane=over], [data-pane=sheet]):has(> .inspector-shell[data-open=true]) .pair-row .row-actions { right: calc(var(--passage-inset) + var(--pane-cover)); }
     .pair-row .pair-disclosure { width: 100%; }
   }
 

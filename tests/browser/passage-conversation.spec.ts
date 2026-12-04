@@ -13,7 +13,7 @@ const row = (page: Page, id = 1) => page.locator(`.pair-row[data-segment="${id}"
 const conversation = (page: Page) => page.locator('#passage-inspector .conversation');
 const foot = (page: Page) => page.locator('#passage-inspector .inspector-footer');
 async function show(page: Page, id = 1) {
-  await row(page, id).hover(); await row(page, id).getByRole('button', {name: 'Annotations', exact: true}).click(); await expect(conversation(page)).toBeVisible();
+  await row(page, id).hover(); await row(page, id).getByRole('button', {name: 'Review', exact: true}).click(); await expect(conversation(page)).toBeVisible();
 }
 async function note(page: Page, pid: string, eid: string, body: string, assigned_to = 'reviewer') {
   const response = await page.request.post(`/api/projects/${pid}/threads`, {headers, data: {operation_id: crypto.randomUUID(), note_id: crypto.randomUUID(),
@@ -53,15 +53,15 @@ test('a failed close keeps the reason dialog and its text', async ({page}) => {
   const {pid, eid} = await open(page); await note(page, pid, eid, 'A thread to close.'); await show(page);
   const thread = conversation(page).locator('.conv-thread').filter({hasText: 'A thread to close.'});
   await thread.getByRole('button', {name: 'More', exact: true}).click();
-  await thread.getByRole('button', {name: 'Close without completing…', exact: true}).click();
-  const modal = page.getByRole('dialog', {name: 'Close without completion'}), reason = modal.getByLabel('Reason for closing');
+  await thread.getByRole('button', {name: 'Close without resolving…', exact: true}).click();
+  const modal = page.getByRole('dialog', {name: 'Close without resolving'}), reason = modal.getByLabel('Reason for closing');
   await reason.fill('Keep this explanation');
   await page.route(`**/projects/${pid}/threads/*`, route => route.request().method() === 'PATCH'
     ? route.fulfill({status: 503, json: {detail: 'unavailable'}}) : route.continue());
-  await modal.getByRole('button', {name: 'Close annotation', exact: true}).click();
+  await modal.getByRole('button', {name: 'Close note', exact: true}).click();
   await expect(modal).toBeVisible(); await expect(reason).toHaveValue('Keep this explanation');
   await page.unroute(`**/projects/${pid}/threads/*`);
-  await modal.getByRole('button', {name: 'Close annotation', exact: true}).click();
+  await modal.getByRole('button', {name: 'Close note', exact: true}).click();
   await expect(modal).toBeHidden(); await expect(thread).toHaveAttribute('data-status', 'closed');
 });
 
@@ -165,9 +165,9 @@ test('a slower comments refresh cannot replace newer replies', async ({page}) =>
   try {
     await show(page);
     const thread = conversation(page).locator('.conv-thread').filter({hasText: 'Racing thread.'});
-    await expect(thread.getByRole('textbox', {name: 'Reply in this thread', exact: true})).toBeVisible();
+    await expect(thread.getByRole('textbox', {name: 'Reply to this note', exact: true})).toBeVisible();
     phase = 1; await requested; phase = 2;
-    await thread.getByRole('textbox', {name: 'Reply in this thread', exact: true}).fill('Actual response');
+    await thread.getByRole('textbox', {name: 'Reply to this note', exact: true}).fill('Actual response');
     await thread.getByRole('button', {name: 'Reply', exact: true}).click();
     await expect(thread).toContainText('Newer reply');
     release(); await done;
@@ -193,7 +193,7 @@ test('the editor’s final pass arrives as a question and a wording, each its ow
   await expect(page.getByRole('textbox', {name: 'Translation passage 1', exact: true})).toHaveText('Tibetan, plainly said.');
   await expect(conversation(page).locator('.conv-thread[data-state=done]').filter({hasText: 'The editor’s final pass'}).locator('.conv-state')).toHaveText('Wording taken');
   // Answering the editor is a reply; resolving the question settles it.
-  await query.getByRole('textbox', {name: 'Reply in this thread', exact: true}).fill('Keep the name; it is the established term.');
+  await query.getByRole('textbox', {name: 'Reply to this note', exact: true}).fill('Keep the name; it is the established term.');
   await query.getByRole('button', {name: 'Reply', exact: true}).click(); await expect(query.locator('.conv-message')).toHaveCount(2);
   await query.getByRole('button', {name: 'Resolve', exact: true}).click(); await expect(query).toHaveAttribute('data-status', 'completed');
 });
@@ -220,12 +220,12 @@ test('what arrived since you last looked is marked, and your own words never are
   const {pid, eid} = await open(page);
   const asked = await note(page, pid, eid, 'Please tighten this line.', 'translator');
   await show(page); await expect(conversation(page).locator('.conv-new')).toHaveCount(0);
-  await row(page).hover(); await row(page).getByRole('button', {name: 'Annotations', exact: true}).click(); await expect(page.locator('.inspector')).toBeHidden();
+  await row(page).hover(); await row(page).getByRole('button', {name: 'Review', exact: true}).click(); await expect(page.locator('.inspector')).toBeHidden();
   await page.waitForTimeout(30);
   await note(page, pid, eid, 'My own new words.');
   await show(page); await expect(conversation(page)).toContainText('My own new words.');
   await expect(conversation(page).locator('.conv-new')).toHaveCount(0);
-  await row(page).hover(); await row(page).getByRole('button', {name: 'Annotations', exact: true}).click(); await expect(page.locator('.inspector')).toBeHidden();
+  await row(page).hover(); await row(page).getByRole('button', {name: 'Review', exact: true}).click(); await expect(page.locator('.inspector')).toBeHidden();
   // The fixture worker takes the oldest queued job first, so run it until this thread's answer arrives.
   await expect.poll(async () => {
     await page.request.post('/__test/annotations/run', {headers});

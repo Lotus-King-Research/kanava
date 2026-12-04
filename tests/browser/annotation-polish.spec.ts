@@ -4,14 +4,14 @@ const headers={'X-Kanava-Client':'annotation-polish'};
 async function open(page:Page){const p=await(await page.request.post('/__test/alignment/project',{headers})).json();await page.goto('/');await chooseProject(page,new RegExp(p.project.title));const eid=await page.getByLabel('Translation edition',{exact:true}).inputValue();return {p,pid:p.project.project_id,eid};}
 const pane=(page:Page)=>page.locator('#passage-inspector .conversation');
 const threads=(page:Page)=>pane(page).locator('.conv-thread[data-status]');
-async function showPair(page:Page,id=1){await page.locator(`.pair-row[data-segment="${id}"]`).hover();await page.locator(`.pair-row[data-segment="${id}"]`).getByRole('button',{name:'Annotations',exact:true}).click();await expect(page.locator('#passage-inspector .inspector-header .pane-title')).toHaveText(`Passage ${String(id).padStart(2,'0')}`);await expect(pane(page)).toBeVisible();}
+async function showPair(page:Page,id=1){await page.locator(`.pair-row[data-segment="${id}"]`).hover();await page.locator(`.pair-row[data-segment="${id}"]`).getByRole('button',{name:'Review',exact:true}).click();await expect(page.locator('#passage-inspector .inspector-header .pane-title')).toHaveText(`Passage ${String(id).padStart(2,'0')}`);await expect(pane(page)).toBeVisible();}
 async function create(page:Page,pid:string,eid:string,body:string,parent_id?:string){const response=await page.request.post(`/api/projects/${pid}/threads`,{headers,data:{operation_id:crypto.randomUUID(),note_id:crypto.randomUUID(),edition_id:eid,segment_id:1,parent_id:parent_id??null,body,assigned_to:'reviewer'}});expect(response.ok()).toBe(true);return response.json();}
 async function change(page:Page,pid:string,eid:string,note:any,patch:object){const response=await page.request.patch(`/api/projects/${pid}/threads/${note.annotation_id}`,{headers,data:{operation_id:crypto.randomUUID(),edition_id:eid,expected_revision:note.entity_version,...patch}});expect(response.ok()).toBe(true);return response.json();}
 
 test('background updates reach a comment and a thread state without disturbing a reply being written',async({page})=>{
   const {pid,eid}=await open(page);const note=await create(page,pid,eid,'Original question.');const reply=await create(page,pid,eid,'First reply.',note.annotation_id);
   await showPair(page);const card=threads(page);await expect(card.locator('.conv-message').nth(1)).toContainText('First reply.');
-  const draft=card.getByRole('textbox',{name:'Reply in this thread',exact:true});await draft.fill('My unfinished comment.');
+  const draft=card.getByRole('textbox',{name:'Reply to this note',exact:true});await draft.fill('My unfinished comment.');
   await change(page,pid,eid,reply,{body:'Reply revised elsewhere.'});
   await expect(card.locator('.conv-message').nth(1)).toContainText('Reply revised elsewhere.',{timeout:10000});await expect(draft).toHaveValue('My unfinished comment.');await expect(draft).toBeFocused();
   // Completed elsewhere, the thread folds into the resolved group.
@@ -33,24 +33,24 @@ test('background polling keeps every thread and a long thread folds its middle u
 });
 
 test('composition is preserved when closing notes and Ready shortcuts cannot submit a note',async({page})=>{
-  const {pid,eid}=await open(page);await showPair(page);const text=pane(page).getByRole('textbox',{name:'Start a new thread',exact:true});
+  const {pid,eid}=await open(page);await showPair(page);const text=pane(page).getByRole('textbox',{name:'New note',exact:true});
   await text.fill('Still drafting.');await text.press('ControlOrMeta+Alt+Enter');
   expect((await(await page.request.get(`/api/projects/${pid}/threads?edition_id=${eid}`)).json()).total).toBe(0);
   await text.evaluate(node=>{node.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));(node as HTMLTextAreaElement).value='བོ';node.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true}));});
-  await page.locator('.inspector-header').getByRole('button',{name:'Close',exact:true}).click();await expect(text).toBeVisible();
+  await page.locator('.inspector-header').getByRole('button',{name:'Close inspector',exact:true}).click();await expect(text).toBeVisible();
   await text.evaluate(node=>{(node as HTMLTextAreaElement).value='བོད་';node.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}));});
   await expect(page.locator('.inspector')).toBeHidden();await showPair(page);await expect(text).toHaveValue('བོད་');
 });
 
 test('a lost original-post edit response is replayed once after reload',async({page})=>{
   const {pid,eid}=await open(page);const note=await create(page,pid,eid,'Original wording.');await showPair(page);
-  const card=threads(page),edit=async()=>{await card.getByRole('button',{name:'More',exact:true}).click();await card.getByRole('button',{name:'Edit the first post',exact:true}).click();};
-  await edit();const text=card.getByRole('textbox',{name:'Edit post',exact:true});
+  const card=threads(page),edit=async()=>{await card.getByRole('button',{name:'More',exact:true}).click();await card.getByRole('button',{name:'Edit note',exact:true}).click();};
+  await edit();const text=card.getByRole('textbox',{name:'Edit note',exact:true});
   let first=true;const identities:string[]=[];
   await page.route(`**/api/projects/${pid}/threads/${note.annotation_id}`,async route=>{if(route.request().method()!=='PATCH')return route.continue();identities.push(route.request().postDataJSON().operation_id);const response=await route.fetch();if(first){first=false;await route.abort();}else await route.fulfill({response});});
-  await text.fill('Changed once.');await card.getByRole('button',{name:'Update post',exact:true}).click();await expect(card.locator('.thread-compose-status').first()).toContainText('unconfirmed');
+  await text.fill('Changed once.');await card.getByRole('button',{name:'Update note',exact:true}).click();await expect(card.locator('.thread-compose-status').first()).toContainText('unconfirmed');
   await page.reload();await showPair(page);await edit();await expect(text).toHaveValue('Changed once.');
-  await card.getByRole('button',{name:'Update post',exact:true}).click();await expect(text).toHaveCount(0);expect(identities).toHaveLength(2);expect(identities[1]).toBe(identities[0]);
+  await card.getByRole('button',{name:'Update note',exact:true}).click();await expect(text).toHaveCount(0);expect(identities).toHaveLength(2);expect(identities[1]).toBe(identities[0]);
   const history=await(await page.request.get(`/api/projects/${pid}/editorial/${note.annotation_id}/history`)).json();expect(history.entries).toHaveLength(2);
 });
 
@@ -71,5 +71,5 @@ test('opening an anchored note from another edition follows the same pair thread
   await menuCommand(page, 'Notes');await expect(page.locator('.thread-card')).toHaveCount(1);
   await page.locator('.thread-card').getByRole('button',{name:'Passage 01',exact:true}).click();await expect(page.getByLabel('Translation edition',{exact:true})).toHaveValue(other);
   await expect(page.locator('#passage-inspector .inspector-header .pane-title')).toHaveText('Passage 01');await expect(threads(page)).toContainText('Belongs to the other edition.');
-  await pane(page).getByRole('textbox',{name:'Start a new thread',exact:true}).fill('Continue in the destination pair.');await pane(page).locator('.conv-start').getByRole('button',{name:'Add note',exact:true}).click();await expect(threads(page)).toHaveCount(2);
+  await pane(page).getByRole('textbox',{name:'New note',exact:true}).fill('Continue in the destination pair.');await pane(page).locator('.conv-start').getByRole('button',{name:'Add note',exact:true}).click();await expect(threads(page)).toHaveCount(2);
 });

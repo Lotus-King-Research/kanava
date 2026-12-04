@@ -29,7 +29,7 @@ test('QC a late quick-add acknowledgement cannot erase newer recovery in a reope
   const {ids}=await open(page),held=await holdSave(page,ids[0]);
   await quick(page,'བོད་','Posted word');await pane(page).getByRole('button',{name:'Add word',exact:true}).click();await held.sent;
   // Leave the Glossary view and come back to it.
-  await page.getByRole('button',{name:'Close glossary',exact:true}).click();await menuCommand(page, 'Glossary');
+  await page.getByRole('button',{name:'Close Glossary',exact:true}).click();await menuCommand(page, 'Glossary');
   await expect(pane(page).getByLabel('English',{exact:true})).toHaveValue('Posted word');await quick(page,'སེམས་','Later unsent word');
   const delivered=page.waitForResponse(r=>r.request().method()==='PATCH'&&r.url().endsWith(`/policies/${ids[0]}/table`));held.release();await delivered;await page.waitForTimeout(150);
   await page.reload();await menuCommand(page, 'Glossary');
@@ -67,8 +67,8 @@ test('QC typing during a glossary response must not silently rebase over a concu
 async function notes(page:Page){const p=await(await page.request.post('/__test/alignment/project',{headers})).json();await page.goto('/');await chooseProject(page,new RegExp(p.project.title));return p;}
 // A passage's notes are threads in its Review tab, the passage conversation.
 const conversation=(page:Page)=>page.locator('#passage-inspector .conversation');
-async function pairNotes(page:Page,id=1){await page.locator(`.pair-row[data-segment="${id}"]`).hover();await page.locator(`.pair-row[data-segment="${id}"]`).getByRole('button',{name:'Annotations',exact:true}).click();await expect(page.locator('#passage-inspector .inspector-header .pane-title')).toHaveText(`Passage ${String(id).padStart(2,'0')}`);await expect(conversation(page)).toBeVisible();}
-const startField=(page:Page)=>conversation(page).getByRole('textbox',{name:'Start a new thread',exact:true});
+async function pairNotes(page:Page,id=1){await page.locator(`.pair-row[data-segment="${id}"]`).hover();await page.locator(`.pair-row[data-segment="${id}"]`).getByRole('button',{name:'Review',exact:true}).click();await expect(page.locator('#passage-inspector .inspector-header .pane-title')).toHaveText(`Passage ${String(id).padStart(2,'0')}`);await expect(conversation(page)).toBeVisible();}
+const startField=(page:Page)=>conversation(page).getByRole('textbox',{name:'New note',exact:true});
 const addNote=(page:Page)=>conversation(page).locator('.conv-start').getByRole('button',{name:'Add note',exact:true});
 
 test('QC a post acknowledged after returning to its pair preserves the newer unsent message',async({page})=>{
@@ -108,7 +108,7 @@ test('QC a duplicate acknowledgement cannot clear a later note after the origina
 test('QC the first reply in a thread posts once and clears its field',async({page})=>{
   const p=await notes(page),eid=await page.getByLabel('Translation edition',{exact:true}).inputValue();
   const post=await(await page.request.post(`/api/projects/${p.project.project_id}/threads`,{headers,data:{operation_id:crypto.randomUUID(),note_id:crypto.randomUUID(),edition_id:eid,segment_id:1,body:'Discuss this passage',assigned_to:'reviewer'}})).json();await pairNotes(page);
-  const card=conversation(page).locator(`[data-thread="note:${post.annotation_id}"]`),text=card.getByRole('textbox',{name:'Reply in this thread',exact:true});
+  const card=conversation(page).locator(`[data-thread="note:${post.annotation_id}"]`),text=card.getByRole('textbox',{name:'Reply to this note',exact:true});
   await expect(text).toBeEditable();await text.fill('The first reply');
   await card.getByRole('button',{name:'Reply',exact:true}).click();await expect(card.locator('.conv-message')).toHaveCount(2);await expect(text).toHaveValue('');
   expect((await(await page.request.get(`/api/projects/${p.project.project_id}/threads/${post.annotation_id}/comments`)).json()).entries).toHaveLength(1);

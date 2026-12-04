@@ -55,15 +55,15 @@ test('history compares complete retained policies, restores as a new revision an
 test('shared collection selection distinguishes all, none and selected and survives reload', async ({page}) => {
   const {project, eid} = await open(page);const policyId = 'shared-' + crypto.randomUUID();
   expect((await page.request.put(`/api/policies/${policyId}`, {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()}, data: {name: policyId, scope: 'global'}})).ok()).toBeTruthy();
-  await menuCommand(page, 'Glossary');await legacyGlossary(page);await page.getByText('Shared glossary collections for this project', {exact: true}).click();
+  await menuCommand(page, 'Glossary');await legacyGlossary(page);await page.getByText('Shared collections for this project', {exact: true}).click();
   await page.getByLabel('Shared collection selection', {exact: true}).selectOption('selected');await page.getByLabel(policyId, {exact: true}).uncheck();
   await page.getByRole('button', {name: 'Apply shared collections', exact: true}).click();
   await expect.poll(async () => (await (await page.request.get(`/api/editions/${eid}/policy-context`)).json()).selection).not.toContain(policyId);
-  await page.reload();await menuCommand(page, 'Glossary');await legacyGlossary(page);await page.getByText('Shared glossary collections for this project', {exact: true}).click();
+  await page.reload();await menuCommand(page, 'Glossary');await legacyGlossary(page);await page.getByText('Shared collections for this project', {exact: true}).click();
   await expect(page.getByLabel('Shared collection selection', {exact: true})).toHaveValue('selected');await page.getByLabel(policyId, {exact: true}).check();
   await page.getByRole('button', {name: 'Apply shared collections', exact: true}).click();
   await expect.poll(async () => (await (await page.request.get(`/api/policies/${policyId}/usage`)).json()).editions.filter((e: any) => e.project_id === project.project.project_id).length).toBe(2);
-  await page.getByText('Shared glossary collections for this project', {exact: true}).click();await page.getByLabel('Shared collection selection', {exact: true}).selectOption('all');
+  await page.getByText('Shared collections for this project', {exact: true}).click();await page.getByLabel('Shared collection selection', {exact: true}).selectOption('all');
   await page.getByRole('button', {name: 'Apply shared collections', exact: true}).click();
   await expect.poll(async () => (await (await page.request.get(`/api/editions/${eid}/policy-context`)).json()).selection).toBeNull();
 });
@@ -75,20 +75,20 @@ test('a delayed policy save cannot replace another panel or edition', async ({pa
   await page.getByRole('button', {name: 'Apply changes', exact: true}).click();await sent;
   const other = project.editions.find((e: any) => e.translation_edition_id !== current).translation_edition_id;
   // Leave Guidelines while the save is in flight, then move to another edition's passage notes.
-  await page.getByRole('button', {name: 'Close guidelines', exact: true}).click();release();
+  await page.getByRole('button', {name: 'Close Guidelines', exact: true}).click();release();
   await expect(page.getByText('Changes applied.', {exact: true})).toBeVisible();await expect(page.locator('.fullscreen-view')).toHaveCount(0);
-  await page.getByLabel('Translation edition', {exact: true}).selectOption(other);const row = page.locator('[data-segment="1"]');await row.hover();await row.getByRole('button', {name: 'Annotations', exact: true}).click();
+  await page.getByLabel('Translation edition', {exact: true}).selectOption(other);const row = page.locator('[data-segment="1"]');await row.hover();await row.getByRole('button', {name: 'Review', exact: true}).click();
   await expect(page.getByRole('tab', {name: /^Review/})).toHaveAttribute('aria-selected', 'true');await expect(page.locator('.policy-pane')).toHaveCount(0);
 });
 
 
 test('a delayed policy load stays out of the panel opened afterwards', async ({page}) => {
-  await open(page);await page.getByRole('button', {name: 'Close guidelines', exact: true}).click();
+  await open(page);await page.getByRole('button', {name: 'Close Guidelines', exact: true}).click();
   let release!: () => void;const held = new Promise<void>(resolve => {release = resolve;});let received!: () => void;const sent = new Promise<void>(resolve => {received = resolve;});
   await page.route('**/api/projects/*/glossary?edition_id=*', async route => {const response = await route.fetch();received();await held;await route.fulfill({response});});
   // Leave the Glossary view while it is still loading, for a passage's notes.
   await menuCommand(page, 'Glossary');await sent;await page.keyboard.press('Escape');await expect(page.locator('.fullscreen-view')).toHaveCount(0);
-  const row = page.locator('[data-segment="1"]');await row.hover();await row.getByRole('button', {name: 'Annotations', exact: true}).click();
+  const row = page.locator('[data-segment="1"]');await row.hover();await row.getByRole('button', {name: 'Review', exact: true}).click();
   const delivered = page.waitForResponse(r => r.url().includes('/glossary?edition_id='));release();await delivered;await expect(page.locator('.policy-pane')).toHaveCount(0);await expect(page.getByRole('tab', {name: /^Review/})).toHaveAttribute('aria-selected', 'true');
 });
 

@@ -1,5 +1,5 @@
 import {test, expect, type Locator, type Page} from '@playwright/test';
-import {chooseProject, goToPassage, textReady} from './navigation_helpers';
+import {chooseProject, goToPassage, settingsSection, textReady} from './navigation_helpers';
 
 // Stage 6 (#10): an installable window, a daylight theme, focus mode, Tibetan inside the interface and one icon grid.
 // One test for each item of the issue's "Done when".
@@ -122,7 +122,7 @@ test('a daylight theme derives from the three palette colours, and dark stays th
 
   // The Theme setting is in Appearance, beside the three colours; set for this text only, it leaves the others dark.
   await page.keyboard.press('ControlOrMeta+Alt+Comma');
-  const appearance = page.getByRole('region', {name: 'Settings', exact: true}); await expect(appearance).toBeVisible();
+  const appearance = page.getByRole('region', {name: 'Settings', exact: true}); await expect(appearance).toBeVisible(); await settingsSection(appearance, 'Appearance');
   await appearance.getByRole('combobox', {name: 'Edit appearance for', exact: true}).selectOption('project');
   await appearance.locator('details.control-group', {hasText: 'Palette and surfaces'}).locator('summary').click();
   const theme = appearance.getByRole('combobox', {name: 'Theme', exact: true});
@@ -141,7 +141,8 @@ test('a daylight theme derives from the three palette colours, and dark stays th
   await expect(page.locator('meta[name=theme-color]')).toHaveAttribute('content', hex);
   // The menu shows it; the palette offers the way back.
   await page.getByRole('button', {name: 'Application menu', exact: true}).click();
-  await expect(page.getByRole('menuitemcheckbox', {name: 'Daylight theme', exact: true})).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByRole('menuitemradio', {name: 'Daylight', exact: true})).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByRole('menuitemradio', {name: 'Dark', exact: true})).toHaveAttribute('aria-checked', 'false');
   await expect(page.getByRole('menuitemcheckbox', {name: 'Focus mode', exact: true})).toHaveAttribute('aria-checked', 'false');
   await page.keyboard.press('Escape');
 
@@ -156,10 +157,10 @@ test('a daylight theme derives from the three palette colours, and dark stays th
 
   // Match the system follows it, both ways.
   await page.emulateMedia({colorScheme: 'dark'});
-  await run(page, 'Theme: match the system');
+  await run(page, 'Theme: Match the system');
   await expect(root).toHaveAttribute('data-theme', 'dark');
   await page.emulateMedia({colorScheme: 'light'}); await expect(root).toHaveAttribute('data-theme', 'daylight');
-  await run(page, 'Dark theme');
+  await run(page, 'Theme: Dark');
   await expect(root).toHaveAttribute('data-theme', 'dark'); await expect(page.locator('meta[name=theme-color]')).toHaveAttribute('content', '#262421');
 });
 
@@ -255,7 +256,7 @@ test('Tibetan in fields and in mixed text is Noto Serif Tibetan at about 1.3× t
   const option = page.getByRole('option', {name: new RegExp(named)}).first(); await expect(option.locator('[lang=bo]').first()).toHaveCSS('font-size', '17px');
   await page.keyboard.press('Escape');
   await run(page, 'Project settings');
-  const details = page.getByRole('region', {name: 'Project settings', exact: true});
+  const details = page.getByRole('region', {name: 'Settings', exact: true});
   const titleField = details.getByRole('textbox', {name: 'Title', exact: true}).first(), authorField = details.getByRole('textbox', {name: 'Author', exact: true}).first();
   await expect(titleField).toHaveValue(named); await expect(titleField).toHaveAttribute('data-script', 'bo'); await expect(authorField).toHaveAttribute('data-script', 'bo');
   await unclipped(page, titleField); await unclipped(page, authorField);

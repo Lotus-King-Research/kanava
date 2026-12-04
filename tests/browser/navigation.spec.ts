@@ -34,9 +34,12 @@ test('a style choice on an inactive pair never styles the active pair instead',a
 test('the menu holds each thing once, in sections, with keyboard navigation and reversible motion',async({page})=>{
   await open(page);const trigger=page.getByRole('button',{name:'Application menu',exact:true});await trigger.focus();await trigger.press('Enter');
   const menu=page.getByRole('menu',{name:'Application menu',exact:true});await expect(menu).toBeVisible();
-  await expect(menu.getByRole('menuitem')).toHaveText(['Library','New translation…','Glossary','Guidelines','Notes','Processing','Project settings','Settings','Keyboard shortcuts'].map(name=>new RegExp('^'+name)));
-  await expect(menu.getByRole('separator')).toHaveCount(3);
-  await expect(menu.getByRole('menuitem',{name:'Library',exact:true})).toBeFocused();await page.keyboard.press('End');await expect(menu.getByRole('menuitem',{name:'Keyboard shortcuts',exact:true})).toBeFocused();
+  // One index of everything: the Library and new projects, the project's places and settings, every setting, then the view.
+  await expect(menu.getByRole('menuitem')).toHaveText(['Library','New project…','Glossary','Guidelines','References','Notes','Processing','Project search','Edit source','Project settings','Settings','Keyboard shortcuts'].map(name=>new RegExp('^'+name)));
+  await expect(menu.getByRole('group',{name:'Project',exact:true}).getByRole('menuitem')).toHaveCount(8);
+  await expect(menu.getByRole('group',{name:'Theme',exact:true}).getByRole('menuitemradio')).toHaveText(['Dark','Daylight','Match the system']);
+  await expect(menu.getByRole('separator')).toHaveCount(4);
+  await expect(menu.getByRole('menuitem',{name:'Library',exact:true})).toBeFocused();await page.keyboard.press('End');await expect(menu.getByRole('menuitemradio',{name:'Match the system',exact:true})).toBeFocused();
   await page.keyboard.press('Escape');await expect(menu).toBeHidden();await expect(trigger).toBeFocused();await expect(trigger).toHaveAttribute('aria-expanded','false');
   await menuCommand(page,'Keyboard shortcuts');await expect(page.getByRole('region',{name:'Settings',exact:true}).getByRole('region',{name:'Keyboard shortcuts',exact:true})).toBeVisible();
 });
@@ -50,10 +53,12 @@ test('Library finds text inside a working translation and reopens it without los
   await page.keyboard.press('Escape');await expect(target).toHaveText(content);
 });
 
-test('passage jumps live in ⌘P and reading layouts in the rail, without a toolbar row',async({page})=>{
+test('passage jumps live in ⌘P and reading layouts in the menu, without a toolbar row',async({page})=>{
   await open(page);await goToPassage(page, 3);
   await expect(page.locator('.pair-row[data-segment="3"]')).toBeVisible();await selectView(page,'reader');
-  const rail=await showRail(page);await rail.getByLabel('Reading layout',{exact:true}).selectOption('target_phonetics_source');await expect(page.locator('.reading-unit[data-segment="3"] [data-reader-part]')).toHaveCount(3);
+  // Read's options are in the menu, under Reading; the rail is the same in every mode.
+  await menuCommand(page,'Translation + phonetics + Tibetan');await expect(page.locator('.reading-unit[data-segment="3"] [data-reader-part]')).toHaveCount(3);
+  const rail=await showRail(page);await expect(rail.getByLabel('Reading layout',{exact:true})).toHaveCount(0);
   await selectView(page,'editor');await expect(page.locator('.pair-row .phonetics')).toHaveCount(0);
 });
 
@@ -73,7 +78,7 @@ test('the mode buttons keep keyboard focus, and narrow chrome wraps the modes on
   await expect(read).toHaveAttribute('aria-current','page');await expect(read).toBeFocused();
   const translate=page.getByRole('button',{name:'Translate',exact:true});await translate.press('Space');await expect(translate).toHaveAttribute('aria-current','page');await expect(translate).toBeFocused();
   await page.setViewportSize({width:740,height:1000});
-  await expect(page.getByRole('complementary',{name:'Outline',exact:true})).toBeHidden();await goToPassage(page,3);
+  await expect(page.getByRole('complementary',{name:'Contents',exact:true})).toBeHidden();await goToPassage(page,3);
   const dimensions=await page.evaluate(()=>({page:document.documentElement.scrollWidth,viewport:innerWidth,bar:document.querySelector('.app-bar')!.getBoundingClientRect().height}));
   expect(dimensions.page).toBeLessThanOrEqual(dimensions.viewport);expect(dimensions.bar).toBeLessThan(100);
   await page.screenshot({path:'test-results/navigation-narrow.png'});

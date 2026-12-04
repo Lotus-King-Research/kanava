@@ -3,7 +3,6 @@ import {autosave, type Autosave} from './autosave';
 import {api, ApiError, button, clientId, dialog, el, field, input, notify, operation, report, select} from './client';
 import {stamped} from './dates';
 import {readText} from './text';
-import {renderNoteBody} from './note_body';
 import type {SourceDraftState} from './source_editor';
 import type {Mark} from './types';
 
@@ -21,12 +20,16 @@ export interface NoteInput {
 export interface Note extends NoteInput {anchor_text_sha256: string | null; annotation_id: string; entity_version: number; anchor_status: string; updated_at: string; actor?: string; imported_note_id?: string; package_id?: string; assets?: {path:string;media_type:string}[]}
 interface Resource {reference_id?: string; witness_id?: string; reference?: Citation; siglum?: string; description?: string; active: boolean; entity_version: number}
 interface Page<T> {entries: T[]; next_before: number | null; total?: number}
-export interface EditorialHost {
+export interface NoteHost {
   projectId: string; sourceId: string; libraryId: string;
   anchor(): Promise<Partial<NoteInput>>;
   openDraft(draft: SourceDraftState, passage?: number): Promise<void>;
   navigate(note: Note): Promise<void>;
+  /** A note or a reference changed: the lists that show them read them again. */
+  changed(): Promise<void>;
 }
+/** The three kinds of note, as every surface names them. Publish's Include notes uses the same names. */
+export const noteTypes: Record<NoteInput['type'], string> = {editorial: 'Editorial comment', research: 'Research reference', pedurma: 'Pedurma apparatus'};
 const empty = (): NoteInput => ({type: 'research', body: '', body_marks: [], additional_segments: [], anchor_side: 'source', draft_sequence: null,
   text_version_id: null, segment_id: null, translation_edition_id: null, revision: null, start: null, end: null,
   anchor_text: '', reference: null, reference_ids: [], tags: [], lemma: '', original_marker: '', raw_apparatus: '',
@@ -42,101 +45,37 @@ function prose(text: string, label: string, className = '') {
   node.setAttribute('aria-label', label); node.textContent = text; return node;
 }
 
-export class EditorialPane {
-  constructor(private root: HTMLElement, private host: EditorialHost) {}
-  async mount() {
-    const filters = el('div', 'panel-actions');
-    const kind = select(['all', 'research', 'editorial', 'pedurma'].map(value => ({value, label: value === 'all' ? 'All note types' : value})), 'all');
-    kind.setAttribute('aria-label', 'Annotation type filter');
-    const state = select(['all', 'open', 'completed', 'closed'].map(value => ({value, label: value === 'all' ? 'All note states' : value})), 'all');
-    state.setAttribute('aria-label', 'Annotation state filter');
-    const query = input('', 'Search notes literally…'); query.setAttribute('aria-label', 'Search notes');
-    const list = el('div'), nav = el('div', 'panel-actions'), count = el('p', 'muted');
-    const actions = el('div', 'panel-actions'); actions.append(
-      button('New note', () => this.edit(), 'primary'),
-      button('Bibliography', () => this.resources('bibliography'), 'quiet'),
-      button('Witnesses', () => this.resources('witness'), 'quiet'));
-    filters.append(kind, state, query); this.root.replaceChildren(actions, filters, count, list, nav);
-    let sequence = 0;
-    const load = async (before = 0) => {
-      const request = ++sequence;
-      const params = new URLSearchParams({query: query.value, before: String(before), limit: '30'});
-      if (kind.value !== 'all') params.set('kind', kind.value);
-      if (state.value !== 'all') params.set('state', state.value);
-      const result = await api<Page<Note>>(`/projects/${this.host.projectId}/editorial/notes?${params}`);
-      if (request !== sequence || !this.root.isConnected) return;
-      count.textContent = `${result.total} notes · only this page is loaded`;
-      list.replaceChildren(...result.entries.map(note => this.card(note))); nav.replaceChildren();
-      if (before) nav.append(button('Newest notes', () => load(), 'quiet'));
-      if (result.next_before !== null) nav.append(button('Older notes', () => load(result.next_before!), 'quiet'));
-      if (!result.entries.length) list.append(el('p', 'muted', 'No notes match these filters.'));
-    };
-    kind.onchange = state.onchange = query.onchange = () => void load().catch(report);
-    await load();
-  }
-  async showNote(annotationId: string, selection?: {field: string; start: number; end: number; text_sha256: string}) {
-    const note = await api<Note>(`/projects/${this.host.projectId}/editorial/notes/${annotationId}`);
-    if (!this.root.isConnected) return;
-    const card = this.card(note);
-    if (selection) {
-      const node = card.querySelector<HTMLElement>(`[data-note-field="${selection.field}"]`);
-      if (!node) throw new Error('The matched annotation field is no longer available. Refresh search.');
-      const text = node.textContent ?? '';
-      const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-      const hash = [...new Uint8Array(bytes)].map(value => value.toString(16).padStart(2, '0')).join('');
-      if (hash !== selection.text_sha256) throw new Error('The annotation changed after search. Refresh before navigating.');
-      const scalars = Array.from(text); node.replaceChildren(document.createTextNode(scalars.slice(0, selection.start).join('')), el('mark', '', scalars.slice(selection.start, selection.end).join('')), document.createTextNode(scalars.slice(selection.end).join('')));
-    }
-    this.root.replaceChildren(button('Back to all notes', () => this.mount(), 'quiet'), card);
-  }
-  private card(note: Note) {
-    const card = el('article', 'annotation completion-card');
-    card.append(el('p', 'eyebrow', `${note.type} · ${note.state==='resolved'?'completed':note.state} · ${note.anchor_status}`));
-    if (note.parent_annotation_id) card.append(el('small', 'muted', 'Reply to ' + note.parent_annotation_id));
-    if (note.anchor_text) {const anchor = el('blockquote', note.anchor_side === 'source' ? 'tibetan' : '', note.anchor_text); anchor.dataset.noteField = 'anchor_text'; card.append(anchor);}
-    card.append(renderNoteBody(note, 'completion-prose'));
-    if (note.tags.length) card.append(el('small', 'muted', note.tags.join(' · ')));
-    if (note.reference) card.append(el('p', 'muted', `${note.reference.title} · ${note.reference.locator}`), el('blockquote', '', note.reference.passage));
-    if (note.raw_apparatus) {const raw = el('p', 'completion-prose tibetan', note.raw_apparatus); raw.dataset.noteField = 'raw_apparatus'; card.append(raw);}
-    for (const [index, variant] of note.variants.entries()) {
-      const row = el('section', 'completion-card'); row.append(el('small', 'muted', `${variant.witness} · ${variant.locator}`), el('p', 'tibetan', variant.reading));
-      row.append(button('Apply variant to source draft', () => this.variant(note, index), 'quiet')); card.append(row);
-    }
-    const actions = el('div', 'panel-actions'); actions.append(
-      button('Edit note', () => this.edit(note), 'quiet'),
-      button(note.state === 'open' ? 'Complete note' : 'Reopen note', async () => {
-        await this.save(note.annotation_id, note.entity_version, {...noteInput(note), state: note.state === 'open' ? 'completed' : 'open', closure_reason:''});
-        await this.mount();
-      }, 'quiet'), button('Reply', () => this.edit(undefined, note), 'quiet'),
-      button('Note history', () => this.history(note), 'quiet'));
-    if (note.segment_id) actions.append(button('Open anchored passage', () => this.host.navigate(note), 'quiet'));
-    for (const sid of note.additional_segments ?? []) actions.append(button(`Open passage ${sid}`, () => this.host.navigate({...note, segment_id:sid}), 'quiet'));
-    actions.append(button('Reattach to current selection', async () => {
-      const anchor = await this.host.anchor();
-      if (anchor.start === null || anchor.start === undefined) throw new Error('Select the replacement text first.');
-      const modal = dialog('Review annotation reattachment', true); const reason = input('', 'Reason for the new anchor');
-      modal.append(el('h3', '', 'Where it is now'), el('blockquote', '', note.anchor_text), el('h3', '', 'New selection'), el('blockquote', '', anchor.anchor_text ?? ''), field('Reattachment reason', reason),
-        button('Confirm reattachment', async () => {
-          await api(`/projects/${this.host.projectId}/annotations/${note.annotation_id}/reattach`, 'POST', {
-            operation_id: operation(), expected_revision: note.entity_version, anchor: {...noteInput(note), ...anchor}, reason: reason.value});
-          modal.close(); await this.mount();
-        }, 'primary'));
-    }, 'quiet'));
-    card.append(actions, stamped(el('small', 'muted', `Version ${note.entity_version} · ${note.actor ?? 'Unknown author'} · `), note.updated_at));
-    return card;
+/** What every note can do, wherever it shows (a passage's Review tab or Notes): its full details, its history, a new
+ * anchor, a variant reading applied to a source draft, and the project's References (bibliography and witnesses). Notes
+ * of every kind live in one store and one list; these are the tools the list does not draw itself. */
+export class NoteTools {
+  constructor(private host: NoteHost) {}
+  /** Moves a note to the text selected now, after a review of where it was and where it goes. */
+  async reattach(note: Note) {
+    const anchor = await this.host.anchor();
+    if (anchor.start === null || anchor.start === undefined) throw new Error('Select the replacement text first.');
+    const modal = dialog('Review note reattachment', true); const reason = input('', 'Reason for the new anchor');
+    modal.append(el('h3', '', 'Where it is now'), el('blockquote', '', note.anchor_text), el('h3', '', 'New selection'), el('blockquote', '', anchor.anchor_text ?? ''), field('Reattachment reason', reason),
+      button('Confirm reattachment', async () => {
+        await api(`/projects/${this.host.projectId}/annotations/${note.annotation_id}/reattach`, 'POST', {
+          operation_id: operation(), expected_revision: note.entity_version, anchor: {...noteInput(note), ...anchor}, reason: reason.value});
+        modal.close(); await this.host.changed();
+      }, 'primary'));
   }
   private save(id: string, version: number, value: NoteInput, op: string = operation()) {
     return api<Note>(`/projects/${this.host.projectId}/annotations/${id}`, 'PUT', {operation_id: op, expected_revision: version, annotation: value});
   }
-  private async edit(note?: Note, parent?: Note) {
+  /** A note's full details, in a dialog: its kind, anchor, text, tags, apparatus and references. A new note starts from
+   * the selection, or from what was typed in a composer. */
+  async edit(note?: Note, parent?: Note, initial: Partial<NoteInput> = {}) {
     const anchor = note ? {} : parent ? noteInput(parent) : await this.host.anchor();
-    let draft = noteInput(note ?? {...empty(), ...anchor, ...(parent ? {body: '', body_marks: [], parent_annotation_id: parent.annotation_id, assigned_to:'reviewer',state:'open',closure_reason:''} : {})});
+    let draft = noteInput(note ?? {...empty(), ...anchor, ...initial, ...(parent ? {body: '', body_marks: [], parent_annotation_id: parent.annotation_id, assigned_to:'reviewer',state:'open',closure_reason:''} : {})});
     const modal = dialog(note ? 'Edit note' : parent ? 'Reply to note' : 'New note', true);
     let id = note?.annotation_id ?? operation(), version = note?.entity_version ?? 0;
     const legacyKey = `kanava-note:${this.host.libraryId}:${this.host.projectId}:${note?.annotation_id ?? 'new'}`;
     let journalKey = `${legacyKey}:${clientId}`, recoveredLegacy: string | null = null;
     let pending: {op: string; version: number; value: NoteInput} | null = null;
-    const type = select(['research', 'editorial', 'pedurma'].map(value => ({value, label: value === 'research' ? 'Research reference / note' : value === 'editorial' ? 'Editorial comment' : 'Pedurma apparatus'})), draft.type);
+    const type = select((['editorial', 'research', 'pedurma'] as const).map(value => ({value, label: noteTypes[value]})), draft.type);
     type.disabled = !!parent;
     const body = prose(draft.body, 'Note text'), tags = input(draft.tags.join(', '));
     const scope = select([{value: 'captured', label: 'This passage or selection'}, {value: 'project', label: 'The whole text'}], draft.segment_id ? 'captured' : 'project');
@@ -195,12 +134,12 @@ export class EditorialPane {
         await commit();
         // Text typed while the note was being added stays here, and adding again saves it to the same note.
         if (recoveryStorage.getItem(journalKey) !== null) { notify('Note added. Post again to save newer edits.'); return; }
-        modal.close(); if (this.root.isConnected) await this.mount();
+        modal.close(); await this.host.changed();
       } finally { add!.disabled = false; }
     }, 'primary');
     if (note) {
       saver = autosave([modal], commit, {delay: 1500, valid: () => !!readText(body).trim() || draft.type === 'pedurma', invalid: 'a note needs text.', within: modal});
-      modal.addEventListener('close', () => void saver?.flush().then(() => this.root.isConnected ? this.mount() : undefined).catch(report));
+      modal.addEventListener('close', () => void saver?.flush().then(() => this.host.changed()).catch(report));
     }
     modal.append(field('Note type', type), field('Attached to', scope), el('blockquote', '', draft.anchor_text || 'No text selected; the note is attached to the passage, or to the whole text.'),
       field('Note body', body), field('Tags, comma separated', tags), apparatus, references,
@@ -217,8 +156,9 @@ export class EditorialPane {
     } catch { notify('Local note draft could not be read.', true); }
     body.focus();
   }
-  private async history(note: Note) {
-    const modal = dialog('Annotation revision history', true), rows = el('div'), nav = el('div', 'panel-actions'); modal.append(rows, nav);
+  /** A note's saved revisions, newest first; any can be restored as a new revision. */
+  async history(note: Note) {
+    const modal = dialog('Note history', true), rows = el('div'), nav = el('div', 'panel-actions'); modal.append(rows, nav);
     const load = async (before = 0) => {
       const page = await api<Page<{entity_version: number; created_at: string; value: Note}>>(`/projects/${this.host.projectId}/editorial/${note.annotation_id}/history?before=${before}`);
       rows.replaceChildren(); nav.replaceChildren();
@@ -226,7 +166,7 @@ export class EditorialPane {
         const card = el('article', 'completion-card'); card.append(el('h3', '', `Note revision ${entry.entity_version}`), el('blockquote', '', entry.value.anchor_text), el('div', 'completion-prose', entry.value.body), stamped(el('small', 'muted', `${entry.value.state} · `), entry.created_at));
         card.append(button('Restore content as new note revision', async () => {
           const value = {...noteInput(entry.value), reattachment_reason: 'Explicit restoration of note revision ' + entry.entity_version};
-          await this.save(note.annotation_id, note.entity_version, value); modal.close(); await this.mount();
+          await this.save(note.annotation_id, note.entity_version, value); modal.close(); await this.host.changed();
         }, 'quiet')); rows.append(card);
       }
       if (before) nav.append(button('Newest revisions', () => load(), 'quiet'));
@@ -243,10 +183,11 @@ export class EditorialPane {
       if (!page.entries.length) list.append(el('p', 'muted', 'Create a bibliography reference or witness first.'));
     }; await load();
   }
-  async resources(kind: 'bibliography' | 'witness') {
-    const modal = dialog(kind === 'bibliography' ? 'Project bibliography' : 'Project witnesses', true), list = el('div'), nav = el('div');
+  /** References: the project's bibliography or its witnesses, listed in a place, each editable and retirable. */
+  async mountResources(root: HTMLElement, kind: 'bibliography' | 'witness') {
+    const list = el('div', 'references-entries'), nav = el('div', 'panel-actions');
     const edit = (item?: Resource) => {
-      const form = dialog(item ? (kind === 'bibliography' ? 'Edit bibliography reference' : 'Edit witness') : (kind === 'bibliography' ? 'New bibliography reference' : 'New witness'), true);
+      const form = dialog(item ? (kind === 'bibliography' ? 'Edit reference' : 'Edit witness') : (kind === 'bibliography' ? 'New reference' : 'New witness'), true);
       const rid = item?.reference_id ?? null, wid = item?.witness_id ?? operation(); let version = item?.entity_version ?? 0;
       const title = input(item?.reference?.title ?? item?.siglum ?? ''), author = input(item?.reference?.author ?? ''), url = input(item?.reference?.url ?? ''), locator = input(item?.reference?.locator ?? ''), passage = prose(item?.reference?.passage ?? item?.description ?? '', kind === 'bibliography' ? 'Reference passage' : 'Witness description');
       let referenceId: string | null = kind === 'witness' ? rid : null;
@@ -262,7 +203,7 @@ export class EditorialPane {
       };
       form.append(field(kind === 'bibliography' ? 'Supplied passage' : 'Description', passage));
       // A new reference or witness is added on purpose; an existing one saves as you type (H2).
-      if (!item) form.append(button(kind === 'bibliography' ? 'Add reference' : 'Add witness', async () => {await put(); form.close(); await load();}, 'primary'));
+      if (!item) form.append(button(kind === 'bibliography' ? 'Add reference' : 'Add witness', async () => {await put(); form.close(); await load(); await this.host.changed();}, 'primary'));
       else {
         const saver = autosave([form], put, {valid: () => !!title.value.trim(), invalid: kind === 'bibliography' ? 'a reference needs a title.' : 'a witness needs a siglum.', within: form});
         form.addEventListener('kanava:resource-chosen', () => saver.changed(true));
@@ -273,20 +214,22 @@ export class EditorialPane {
       const page = await api<Page<Resource>>(`/projects/${this.host.projectId}/editorial/resources/${kind}?before=${before}`);
       list.replaceChildren(); nav.replaceChildren();
       for (const item of page.entries) {
-        const card = el('article', 'completion-card'); card.append(el('h3', '', item.siglum ?? item.reference!.title), el('p', 'completion-prose', item.description ?? item.reference!.passage), el('small', 'muted', `Revision ${item.entity_version} · ${item.active ? 'active' : 'retired'}`), button('Edit resource', () => edit(item), 'quiet'));
-        card.append(button(item.active ? 'Retire resource' : 'Reactivate resource', async () => {
+        const card = el('article', 'completion-card references-entry'); card.append(el('h3', '', item.siglum ?? item.reference!.title), el('p', 'completion-prose', item.description ?? item.reference!.passage), el('small', 'muted', `Revision ${item.entity_version} · ${item.active ? 'active' : 'retired'}`), button(kind === 'bibliography' ? 'Edit reference' : 'Edit witness', () => edit(item), 'quiet'));
+        card.append(button(item.active ? (kind === 'bibliography' ? 'Retire reference' : 'Retire witness') : (kind === 'bibliography' ? 'Reactivate reference' : 'Reactivate witness'), async () => {
           const base = {operation_id: operation(), expected_version: item.entity_version, active: !item.active};
           if (kind === 'bibliography') await api(`/projects/${this.host.projectId}/bibliography/${item.reference_id}`, 'PUT', {...base, reference: item.reference});
           else await api(`/projects/${this.host.projectId}/witnesses/${item.witness_id}`, 'PUT', {...base, siglum: item.siglum, description: item.description, reference_id: item.reference_id ?? null});
           await load(before);
         }, 'quiet')); list.append(card);
       }
-      if (before) nav.append(button('Newest resources', () => load(), 'quiet'));
-      if (page.next_before !== null) nav.append(button('Older resources', () => load(page.next_before!), 'quiet'));
+      if (before) nav.append(button(kind === 'bibliography' ? 'Newest references' : 'Newest witnesses', () => load(), 'quiet'));
+      if (page.next_before !== null) nav.append(button(kind === 'bibliography' ? 'Older references' : 'Older witnesses', () => load(page.next_before!), 'quiet'));
+      if (!page.entries.length) list.append(el('p', 'muted', kind === 'bibliography' ? 'No references yet. Add the works your notes cite.' : 'No witnesses yet. Add the witnesses your apparatus readings cite.'));
     };
-    modal.append(button('New resource', () => edit(), 'primary'), list, nav); await load();
+    root.replaceChildren(button(kind === 'bibliography' ? 'New reference' : 'New witness', () => edit(), 'primary references-new'), list, nav); await load();
   }
-  private async variant(note: Note, index: number) {
+  /** Applies a variant reading to a source draft, after a review of the original and the variant. */
+  async variant(note: Note, index: number) {
     const modal = dialog('Review source variant', true), variant = note.variants[index];
     const drafts = await api<SourceDraftState[]>(`/projects/${this.host.projectId}/source-drafts`);
     const existing = drafts.find(d => d.state === 'editing' && [d.parent_source_edition_id, d.working_source_edition_id].includes(this.host.sourceId));

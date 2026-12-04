@@ -73,7 +73,7 @@ export async function resumeProcessing(projectId: string) {
 }
 
 /** The popover under the chip: the current run, what needs you, which pipeline stages are on, and the ways to the full
- * history and to Project settings, where the pipeline is changed. */
+ * history and to the project's Processing settings, where the pipeline is changed. */
 export function processingPanel(body: HTMLElement, summary: ProcessingSummary | null, actions: {projectId: string; pipeline?: PipelineState; history: () => unknown; settings?: () => unknown; check: () => unknown; changed: () => unknown}) {
   const {text} = describe(summary), active = summary?.active ?? null;
   const head = el('div', 'processing-now'); head.append(el('p', 'processing-title', text));
@@ -104,7 +104,7 @@ export function processingPanel(body: HTMLElement, summary: ProcessingSummary | 
     body.append(pipeline);
   }
   const more = el('div', 'panel-actions'); more.append(button('Open Processing', async () => { await actions.history(); }, 'quiet'));
-  if (actions.settings) {const settings = actions.settings; more.append(button('Project settings', async () => { await settings(); }, 'quiet'));}
+  if (actions.settings) {const settings = actions.settings; more.append(button('Processing settings', async () => { await settings(); }, 'quiet'));}
   more.append(button('Check the AI connection', async () => { await actions.check(); }, 'quiet'));
   body.append(more);
 }

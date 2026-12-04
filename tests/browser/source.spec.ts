@@ -5,15 +5,15 @@ import {writeFile} from 'node:fs/promises';
 import {cpus, platform, totalmem} from 'node:os';
 const ctrl=process.platform==='darwin'?'Meta':'Control';
 async function fixture(page:Page){const p=await(await page.request.post('/__test/source/project',{headers:{'X-Kanava-Client':'source-tests'}})).json();await page.goto('/');await chooseProject(page, new RegExp(p.project.title));return p;}
-/** Source editions is a command (⌘K) into Project settings' Sources; its entry names the source edition in use. */
+/** Sources is a command (⌘K) into Settings' project Sources; its entry names the source edition in use. */
 async function sources(page:Page,current:string,open=true){
-  await page.keyboard.press('ControlOrMeta+k');await page.keyboard.type('Source editions');const option=page.getByRole('dialog',{name:'Search',exact:true}).getByRole('option').first();
-  await expect(option).toContainText('Source editions');await expect(option).toContainText(current);
-  await page.keyboard.press(open?'Enter':'Escape');if(open)await expect(page.getByRole('region',{name:'Project settings',exact:true}).getByRole('heading',{name:'Sources',exact:true})).toBeFocused();
+  await page.keyboard.press('ControlOrMeta+k');await page.keyboard.type('Sources');const option=page.getByRole('dialog',{name:'Search',exact:true}).getByRole('option').first();
+  await expect(option).toContainText('Sources');await expect(option).toContainText(current);
+  await page.keyboard.press(open?'Enter':'Escape');if(open)await expect(page.getByRole('region',{name:'Settings',exact:true}).getByRole('region',{name:'Sources',exact:true})).toBeVisible();
 }
 async function edit(page:Page){await sources(page,'Original source');await page.getByRole('button',{name:'Edit source',exact:true}).click();const target=page.getByRole('textbox',{name:'Source draft passage 1',exact:true});await expect(target).toBeVisible();return target;}
 async function saved(page:Page){await expect(page.locator('.source-edit-status')).toHaveText('Source draft saved');}
-async function checkpoint(page:Page){await page.getByRole('button',{name:'Finish source edit',exact:true}).click();await page.getByRole('button',{name:'Finish and translate',exact:true}).click();await expect(page.locator('.text-scroll.continuous-editor[data-mounted="true"]')).toBeVisible();await sources(page,'Edited source',false);}
+async function checkpoint(page:Page){await page.getByRole('button',{name:'Finish source edit',exact:true}).click();await page.getByRole('button',{name:'Finish and translate',exact:true}).click();await expect(page.getByRole('region',{name:'Edit source',exact:true})).toHaveCount(0);await expect(page.locator('.text-scroll.continuous-editor[data-mounted="true"]')).toBeVisible();await sources(page,'Edited source',false);}
 
 test('inline source drafts autosave, reload, split/join and checkpoint exact lineage with fresh editions',async({page})=>{
   const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));const p=await fixture(page),target=await edit(page);
@@ -76,7 +76,7 @@ test('advancing a derived source retains earlier translations and permits switch
 test('source editing uses editor typography and preserves a Tibetan selection through live controls',async({page})=>{
   await fixture(page);await openSettings(page, 'Appearance');await page.getByLabel('Edit appearance for',{exact:true}).selectOption('editor');const size=page.locator('[data-parameter="bo-size"] input[type="number"]');await size.fill('30');await size.press('Tab');await expect(page.locator('[data-segment="1"] .source-text')).toHaveCSS('font-size','30px');
   // Appearance is in Settings, over the text: close it to switch views, then reopen it.
-  const close=()=>page.getByRole('region', {name: 'Settings', exact: true}).getByRole('button',{name:'Close settings',exact:true}).click();
+  const close=()=>page.getByRole('region', {name: 'Settings', exact: true}).getByRole('button',{name:'Close Settings',exact:true}).click();
   await close();await page.getByRole('button',{name:'Read',exact:true}).click();await expect(page.locator('.text-scroll.continuous-reader[data-mounted="true"]')).toBeVisible();await openSettings(page, 'Appearance');await page.getByLabel('Edit appearance for',{exact:true}).selectOption('reader');await size.fill('34');await size.press('Tab');await expect(page.locator('[data-segment="1"] .source-text')).toHaveCSS('font-size','34px');await close();const source=await edit(page);await expect(source).toHaveCSS('font-size','30px');
   await source.evaluate(node=>{node.focus();const range=document.createRange();range.setStart(node.firstChild!,0);range.setEnd(node.firstChild!,4);getSelection()!.removeAllRanges();getSelection()!.addRange(range);});
   await openSettings(page, 'Appearance');await page.getByLabel('Edit appearance for',{exact:true}).selectOption('editor');await size.fill('32');await size.press('Tab');await close();await expect(source).toHaveCSS('font-size','32px');await expect.poll(()=>page.evaluate(()=>getSelection()!.toString())).toBe('བོད་');await expect(source).toBeFocused();

@@ -37,7 +37,7 @@ export class OutlineRail {
   private items: Item[] = []; private indices = new Map<number, number>(); private total = 0;
   private frame = 0; private pending = 0; private target: number | null = null; private marked: HTMLElement | null = null;
   constructor(private readonly host: RailHost) {
-    this.node.setAttribute('aria-label', 'Outline'); this.node.dataset.open = 'false';
+    this.node.setAttribute('aria-label', 'Contents'); this.node.dataset.open = 'false';
     // Its name stays Contents and aria-expanded says whether the rail shows; the tooltip says what a press will do.
     this.toggle = iconButton('sidebar', 'Contents', () => this.host.toggle()); this.toggle.classList.add('rail-toggle'); this.toggle.removeAttribute('title');
     const head = el('header', 'rail-header'); head.append(el('h2', 'rail-label', 'Contents'), this.toggle);

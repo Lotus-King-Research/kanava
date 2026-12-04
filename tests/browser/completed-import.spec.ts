@@ -1,5 +1,5 @@
 import {test, expect, type Page} from '@playwright/test';
-import {chooseProject, textReady} from './navigation_helpers';
+import {chooseProject, textReady, newProject} from './navigation_helpers';
 
 // Match the existing local test client's explicit mutation identification.
 test.use({extraHTTPHeaders: {'X-Kanava-Client': 'completed-ui-tests'}});
@@ -14,11 +14,11 @@ const packageData = (title = 'Completed fixture') => ({manifest: {schema: 'kanav
   policy: {name: 'Fixture policy', revision: 'fixture', glossary: 'glossary.csv', standard: 'standard.md', context: []}},
   files: [{path: 'source.md', sha256: '0'.repeat(64), data: 'Zml4dHVyZQ=='}]});
 const upload = (title?: string) => ({name: 'completed.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(packageData(title)))});
-const modal = (page: Page) => page.getByRole('dialog', {name: 'Import completed work', exact: true});
+const modal = (page: Page) => page.getByRole('dialog', {name: 'New project', exact: true});
 const file = (page: Page) => modal(page).getByLabel('Completed package JSON', {exact: true});
 const inspect = (page: Page) => modal(page).getByRole('button', {name: 'Inspect file', exact: true});
 const submit = (page: Page) => modal(page).getByRole('button', {name: 'Import', exact: true});
-async function open(page: Page) {await page.goto('/'); await page.getByRole('button', {name: 'Import completed work', exact: true}).click(); await file(page).setInputFiles(upload());}
+async function open(page: Page) {await page.goto('/'); await newProject(page, 'Completed work'); await file(page).setInputFiles(upload());}
 async function checked(page: Page) {await inspect(page).click(); await expect(submit(page)).toBeEnabled();}
 function latch() {let release!: () => void; const promise = new Promise<void>(resolve => {release = resolve;}); return {promise, release};}
 async function fixture(page: Page) {const response = await page.request.post('/__test/alignment/project'); expect(response.ok()).toBeTruthy(); return response.json();}
@@ -36,8 +36,9 @@ test('inspection is read-only; explicit Import opens the returned project and cl
   await page.route(importURL, route => {imports++; expect(route.request().postDataJSON().package).toEqual(packageData()); return route.fulfill({json: receipt});});
   await page.goto('/'); await chooseProject(page, new RegExp(current.project.title)); await page.locator('.bar-title').click();
   const library = page.getByRole('region', {name: 'Library', exact: true});
-  await expect(library.getByRole('button', {name: 'New translation', exact: true})).toBeVisible();
-  await library.getByRole('button', {name: 'Import completed work', exact: true}).click();
+  // New project is how every project starts, completed work among them.
+  await expect(library.getByRole('button', {name: 'New project', exact: true})).toBeVisible();
+  await newProject(page, 'Completed work');
   await expect(file(page)).toBeFocused(); await file(page).setInputFiles(upload()); await expect(submit(page)).toBeDisabled();
   mutations.length = 0; await checked(page);
   await expect(modal(page)).toContainText('Completed fixture'); await expect(modal(page)).toContainText('2 pairs · 3 notes · One English edition');
@@ -89,7 +90,7 @@ test('an opening failure retains the receipt; replacing the file discards it', a
   await page.route(importURL, route => {ids.push(route.request().postDataJSON().operation_id); return route.fulfill({json: {project_id: p.project.project_id, edition_id: p.editions[0].translation_edition_id}});});
   await page.route(`**/api/projects/${p.project.project_id}`, route => route.fulfill({status: 503, json: {code: 'TEMPORARY', message: 'Temporary opening failure.'}}));
   await page.goto('/'); await chooseProject(page, new RegExp(current.project.title)); await page.locator('.bar-title').click();
-  await page.getByRole('button', {name: 'Import completed work', exact: true}).click(); await file(page).setInputFiles(upload());
+  await newProject(page, 'Completed work'); await file(page).setInputFiles(upload());
   await checked(page); await submit(page).click();
   const reopen = modal(page).getByRole('button', {name: 'Open imported work', exact: true}); await expect(reopen).toBeEnabled(); await reopen.click(); await expect(reopen).toBeEnabled(); expect(ids).toHaveLength(1);
   await file(page).setInputFiles(upload('Another package')); await expect(reopen).toHaveCount(0); await expect(submit(page)).toBeDisabled();
@@ -105,7 +106,7 @@ test('closing a pending import leaves the Library open and restores keyboard foc
   await page.route(inspectURL, route => route.fulfill({json: summary}));
   await page.route(importURL, async route => {seen.release(); await hold.promise; await route.fulfill({json: {project_id: p.project.project_id, edition_id: p.editions[0].translation_edition_id}});});
   await open(page); await checked(page); await submit(page).click(); await seen.promise; await page.keyboard.press('Escape'); hold.release();
-  await expect(modal(page)).toHaveCount(0); await expect(page.getByRole('button', {name: 'Import completed work', exact: true})).toBeFocused();
+  await expect(modal(page)).toHaveCount(0); await expect(page.getByRole('button', {name: 'New project', exact: true}).first()).toBeFocused();
   await expect(page.locator('#app')).toHaveAttribute('data-project', '');
   await page.setViewportSize({width: 390, height: 844}); expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });

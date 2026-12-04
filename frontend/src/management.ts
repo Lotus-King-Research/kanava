@@ -14,8 +14,8 @@ interface Summary {edition: ManagedEdition; content_hash: string; accepted: numb
 type PolicyContext = {effective: {collections: {name: string; revision: number}[]}};
 type LineagePage = {entries: {parent_segment_ids: number[]; child_segment_ids: number[]; relation: string}[]; total: number; next_after: number | null};
 
-/** Project settings' sections, in order. Commands open the place at one of them. */
-export const projectSections = [['project', 'Project'], ['access', 'Access'], ['processing', 'Processing'], ['sources', 'Sources'], ['editions', 'Editions'], ['archive', 'Archive']] as const;
+/** A project's settings, in order. Settings shows them one section at a time: General (with Archive), Access, Processing, Sources, Editions. */
+export const projectSections = [['project', 'General'], ['access', 'Access'], ['processing', 'Processing'], ['sources', 'Sources'], ['editions', 'Editions'], ['archive', 'Archive']] as const;
 export type ProjectSection = typeof projectSections[number][0];
 
 interface Host {
@@ -78,7 +78,7 @@ export class ProjectSettings {
 
     await this.sources(this.section('sources', project.archived ? 'Restore the project to edit its sources.' : 'The Tibetan each edition translates. Source edits save as a draft.'));
     await this.editions(this.section('editions', 'Each edition is one translation of a source, with its own glossary and guidelines.'));
-    if (!project.archived && !detail.shared_by) this.section('archive', 'Archived projects are hidden from the Library and can be restored from its table.').append(button('Archive project…', () => this.archive(true), 'quiet'));
+    if (!project.archived && !detail.shared_by) this.section('archive', 'Archived projects are hidden from the Library. Its table lists them under Show archived, to restore.').append(button('Archive project…', () => this.archive(true), 'quiet'));
   }
   private mountAccess() {
     const sharedBy = this.detail.shared_by;
@@ -132,11 +132,10 @@ export class ProjectSettings {
     section.append(people, form, status);
     void load().catch(report);
   }
-  /** Brings one section into view and moves focus to its heading. */
-  show(section: ProjectSection) {
-    const node = this.sections.get(section), heading = node?.querySelector<HTMLElement>('.settings-heading');
-    if (!node || !heading) return;
-    node.scrollIntoView({block: 'start'}); heading.focus({preventScroll: true});
+  /** Shows only these parts, as Settings shows one of its sections; the archived notice belongs to General. */
+  only(parts: readonly ProjectSection[]) {
+    for (const [key, node] of this.sections) node.hidden = !parts.includes(key);
+    const notice = this.root.querySelector<HTMLElement>('.settings-notice'); if (notice) notice.hidden = !parts.includes('project');
   }
   /** Saves what is waiting, then stops listening. */
   dispose() {const saves = this.saves; this.saves = []; void Promise.all(saves.map(save => save.flush())).catch(report).finally(() => saves.forEach(save => save.dispose()));}

@@ -75,10 +75,10 @@ test('views, panes and popovers use one type scale and the 4 px grid',async({pag
   const row=page.locator('.pair-row[data-segment="1"]');
   await tab(page,'words',async()=>{await row.hover();await row.locator('.alignment-action').click();});await audit(page,'words',seen);
   for(const name of ['Review','History']){await tab(page,name.toLowerCase(),()=>page.getByRole('tab',{name:new RegExp('^'+name)}).click());if(name==='History')await expect(page.locator('.version-entry').first()).toBeVisible();await audit(page,name,seen);}
-  await page.locator('#passage-inspector').getByRole('button',{name:'Close',exact:true}).click();await settle(page);
+  await page.locator('#passage-inspector').getByRole('button',{name:'Close inspector',exact:true}).click();await settle(page);
   await tab(page,'words',()=>page.keyboard.press('ControlOrMeta+Alt+r'));await expect(page.getByRole('button',{name:'Lookup word',exact:true})).toBeVisible();await audit(page,'research',seen);
   for(const name of ['Glossary','Guidelines']){await view(page,name.toLowerCase(),()=>menuCommand(page,name));await audit(page,name,seen);await page.keyboard.press('Escape');await settle(page);}
-  for(const [name,place] of [['Notes','notes'],['Processing','processing'],['Project settings','project']] as const){await view(page,place,()=>menuCommand(page,name));await audit(page,name,seen);await page.keyboard.press('Escape');await settle(page);}
+  for(const [name,place] of [['Notes','notes'],['Processing','processing'],['References','references'],['Edit source','source'],['Project settings','settings']] as const){await view(page,place,()=>menuCommand(page,name));await audit(page,name,seen);await page.keyboard.press('Escape');await settle(page);}
   await view(page,'search',async()=>{await page.keyboard.press('ControlOrMeta+Shift+f');await page.getByRole('searchbox',{name:'Search the whole project',exact:true}).fill('Tibetan');await expect(page.locator('.project-search-result').first()).toBeVisible();});await audit(page,'Search the whole project',seen);await page.keyboard.press('Escape');await settle(page);
   await view(page,'library',()=>page.locator('.bar-title').click());await audit(page,'library list',seen);
   await page.getByRole('button',{name:'Table',exact:true}).click();await expect(page.locator('.projects-view')).not.toHaveAttribute('aria-busy','true');await settle(page);await audit(page,'library table',seen);
@@ -86,7 +86,7 @@ test('views, panes and popovers use one type scale and the 4 px grid',async({pag
   for(const name of ['Appearance','Workspace','AI review','Dictionaries','Backups','Keyboard shortcuts']){await view(page,'settings',()=>openSettings(page,name).then(()=>{}));await audit(page,name,seen);}
   await page.keyboard.press('Escape');await settle(page);
   await page.getByRole('button',{name:'Application menu',exact:true}).click();await expect(page.getByRole('menu',{name:'Application menu',exact:true})).toBeVisible();await settle(page);await audit(page,'menu',seen);await page.keyboard.press('Escape');
-  await expect(page.getByRole('complementary',{name:'Outline',exact:true})).toBeVisible();await settle(page);await audit(page,'rail',seen);
+  await expect(page.getByRole('complementary',{name:'Contents',exact:true})).toBeVisible();await settle(page);await audit(page,'rail',seen);
   await page.getByRole('button',{name:'Read',exact:true}).click();await expect(page.locator('.reading-unit').first()).toBeVisible();await settle(page);await audit(page,'reader',seen);
   // Publish, the third mode, with its typography open beside the preview.
   const publish=page.getByRole('region',{name:'Publish',exact:true});
@@ -98,13 +98,15 @@ test('views, panes and popovers use one type scale and the 4 px grid',async({pag
 
 test('dialogs use one type scale and the 4 px grid',async({page})=>{
   test.setTimeout(120000);const seen=new Map<string,number[]>();await open(page);
-  // New translation from the menu; the places and the Publish mode are audited with the views.
-  {await dialogOf(page,()=>menuCommand(page,'New translation…'));await audit(page,'New translation',seen);await dismiss(page);}
+  // New project from the menu, in each of its three ways; the places and the Publish mode are audited with the views.
+  {await dialogOf(page,()=>menuCommand(page,'New project…'));await audit(page,'New project',seen);
+   for(const way of ['Golden Edition','Completed work']){await page.getByRole('dialog',{name:'New project',exact:true}).getByRole('button',{name:way,exact:true}).click();await audit(page,'New project · '+way,seen);}
+   await dismiss(page);}
   // Everything else is in Search, which is itself a dialog; ⌘P opens the same one.
   const command=async(name:string)=>{await page.keyboard.press('ControlOrMeta+k');await page.keyboard.type(name);await expect(page.getByRole('dialog',{name:'Search',exact:true}).getByRole('option').first()).toContainText(name);await page.keyboard.press('Enter');};
-  // Adding an edition or a language opens its dialog over Project settings.
+  // Adding an edition or a language opens its dialog over Settings' Editions.
   for(const name of ['Add edition','Add language'])
-    {await dialogOf(page,()=>command(name));await audit(page,name,seen);await dismiss(page);await page.keyboard.press('Escape');await expect(page.getByRole('region',{name:'Project settings',exact:true})).toHaveCount(0);}
+    {await dialogOf(page,()=>command(name));await audit(page,name,seen);await dismiss(page);await page.keyboard.press('Escape');await expect(page.getByRole('region',{name:'Settings',exact:true})).toHaveCount(0);}
   await dialogOf(page,()=>page.keyboard.press('ControlOrMeta+k'));await audit(page,'search',seen);await dismiss(page);
   await dialogOf(page,async()=>{await page.keyboard.press('ControlOrMeta+p');await page.keyboard.type('1');await expect(page.getByRole('dialog',{name:'Search',exact:true}).getByRole('option').first()).toBeVisible();});await audit(page,'search from ⌘P',seen);await dismiss(page);
   expect(new Set([...seen.values()].flat()).size).toBeLessThanOrEqual(6);
@@ -137,13 +139,14 @@ test('the inspector header is one chrome height under the bar, so their rules li
 
 test('density and interface text size reach every control at their extremes',async({page})=>{
   await open(page);await tab(page,'review',async()=>{await page.locator('.pair-row[data-segment="1"]').hover();await page.locator('.pair-row[data-segment="1"] .annotation-action').click();});
-  const measure=()=>page.evaluate(()=>[...document.querySelectorAll<HTMLElement>('button,input,select,textarea,summary')].filter(node=>{const box=node.getBoundingClientRect();return box.width>0&&box.height>0&&!node.closest('[hidden],.tibetan,[lang=bo],.outline-rail');}).map(node=>{
+  const measure=()=>page.evaluate(()=>[...document.querySelectorAll<HTMLElement>('button,input,select,textarea,summary')].filter(node=>{const box=node.getBoundingClientRect();return box.width>0&&box.height>0&&!node.closest('[hidden],.tibetan,[lang=bo],.outline-rail,[data-command="inspector.pin"]');}).map(node=>{
     const style=getComputedStyle(node),box=node.getBoundingClientRect();
     return {name:node.getAttribute('aria-label')||node.textContent?.trim().slice(0,24)||node.className,font:style.fontSize,
       box:[style.padding,style.margin,style.gap,Math.round(box.left),Math.round(box.top),Math.round(box.width),Math.round(box.height)].join('|')};
   }));
   const set=async(name:string,value:string)=>{await page.evaluate(([n,v])=>document.documentElement.style.setProperty(n,v),[name,value]);await page.evaluate(()=>new Promise(requestAnimationFrame));await settle(page);};
-  // The outline rail is left out: at the extremes the text's measure changes, and the rail rightly becomes a strip.
+  // The outline rail and the inspector's pin are left out: at the extremes the text's measure changes, the rail rightly becomes a strip,
+  // and the pin appears where the inspector no longer fits beside the whole measure.
   const initial=await measure();expect(initial.length).toBeGreaterThan(40);
   for(const [name,extreme,key] of [['--density','1.5','box'],['--density','0.8','box'],['--ui-size','18px','font'],['--ui-size','12px','font']] as const){
     const original=await page.evaluate(n=>document.documentElement.style.getPropertyValue(n),name);

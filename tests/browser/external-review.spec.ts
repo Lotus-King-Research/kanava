@@ -83,7 +83,7 @@ test('Review shows the retained decision and bounded evidence without disturbing
   // The passage conversation carries the decision once, under its threads, with the new-thread field above.
   await expect(page.locator('#passage-inspector .conversation .external-review-card')).toContainText(record.question);
   await expect(page.locator('#passage-inspector .conversation .external-review-card')).toContainText(record.decision);
-  await expect(page.getByRole('textbox', {name: 'Start a new thread', exact: true})).toBeVisible();
+  await expect(page.getByRole('textbox', {name: 'New note', exact: true})).toBeVisible();
 });
 
 test('review record pagination is explicit and complete', async ({page}) => {

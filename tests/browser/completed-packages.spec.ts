@@ -1,6 +1,6 @@
 import {test, expect} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
-import {chooseProject, goToPassage, showRail, menuCommand} from './navigation_helpers';
+import {chooseProject, goToPassage, showRail, menuCommand, newProject} from './navigation_helpers';
 import {openPublish} from './view_helpers';
 
 const headers = {'X-Kanava-Client': 'agent-cli'};
@@ -13,8 +13,8 @@ for (const actual of [false, true]) {
     if (actual) {
       // Exercise the real prepared file through the normal Library dialog, without route mocks.
       await page.goto('/');
-      await page.getByRole('button', {name: 'Import completed work', exact: true}).click();
-      const importer = page.getByRole('dialog', {name: 'Import completed work', exact: true});
+      await newProject(page, 'Completed work');
+      const importer = page.getByRole('dialog', {name: 'New project', exact: true});
       await importer.getByLabel('Completed package JSON', {exact: true}).setInputFiles(process.env.KANAVA_BLAZING_PACKAGE!);
       await importer.getByRole('button', {name: 'Inspect file', exact: true}).click();
       const importButton = importer.getByRole('button', {name: 'Import', exact: true});
@@ -35,7 +35,7 @@ for (const actual of [false, true]) {
     const sid = actual ? 6 : 2;
     await goToPassage(page, sid);
     const row = page.locator(`.pair-row[data-segment="${sid}"]`); await row.hover();
-    await row.getByRole('button', {name: 'Annotations', exact: true}).click();
+    await row.getByRole('button', {name: 'Review', exact: true}).click();
     const note = page.locator('#passage-inspector .conv-thread').filter({hasText: actual ? 'T-001' : 'N-1'}).first();
     await expect(note).toBeVisible(); await expect(note.locator('.conv-who').first()).toContainText('Imported evidence');
     await expect(note.locator('strong').first()).toHaveText('Id');

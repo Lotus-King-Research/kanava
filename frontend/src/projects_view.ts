@@ -1,4 +1,5 @@
 import {api, button, el} from './client';
+import {iconButton} from './navigation_icons';
 import {timestamp} from './dates';
 import {describe, type EditionProgress, type TextStatus} from './processing_status';
 import {pipelineStages} from './project_pipeline';
@@ -52,18 +53,19 @@ export class ProjectsView {
     toolbar.append(this.status, tools);
     const table = el('table', 'projects-table'); table.setAttribute('aria-label', 'Projects');
     const head = el('tr');
-    for (const [key, title] of [['title', 'Project'], ['', 'Text present'], ['', 'Accepted'], ['', 'Human Ready'], ['threads', 'Open threads'], ['attention', 'Activity & attention'], ['activity', 'Last activity']]) {
+    for (const [key, title] of [['title', 'Project'], ['', 'Text present'], ['', 'Accepted'], ['', 'Ready'], ['threads', 'Open notes'], ['attention', 'Activity & attention'], ['activity', 'Last activity'], ['', 'Actions']]) {
       const th = el('th'); th.scope = 'col';
       if (key) {
         th.append(button(title, () => {this.sort = key; this.page = 0; this.order();}, 'quiet'));
         this.headings.set(key, th);
       } else th.textContent = title;
+      if (title === 'Actions') th.classList.add('projects-actions-head');
       head.append(th);
     }
     const thead = el('thead'); thead.append(head); table.append(thead, this.body);
     const scroll = el('div', 'projects-table-scroll'); scroll.append(table);
     this.root.replaceChildren(toolbar, this.error, scroll, this.paging,
-      el('p', 'muted projects-caption', 'Coverage counts passages across current editions of the selected source. Open threads count project review obligations across all source versions; replies are excluded.'));
+      el('p', 'muted projects-caption', 'Coverage counts passages across current editions of the selected source. Open notes count project review obligations across all source versions; replies are excluded. Ready counts passages a person marked Ready.'));
     await this.refresh();
     if (!this.disposed) this.timer = window.setInterval(() => {if (!document.hidden) void this.refresh(true);}, 15000);
   }
@@ -110,17 +112,17 @@ export class ProjectsView {
   }
 
   private asOf: string | null = null;
-  /** How many projects the table shows, their open threads, and when the counts were read. */
+  /** How many projects the table shows, their open notes, and when the counts were read. */
   private count() {
     const shown = [...this.rows.values()].map(row => row.summary).filter(p => this.archived || !p.overview.archived);
-    this.status.replaceChildren(document.createTextNode(`${n(shown.length)} ${shown.length === 1 ? 'project' : 'projects'} · ${n(shown.reduce((sum, p) => sum + p.overview.open_threads, 0))} open threads`));
+    this.status.replaceChildren(document.createTextNode(`${n(shown.length)} ${shown.length === 1 ? 'project' : 'projects'} · ${n(shown.reduce((sum, p) => sum + p.overview.open_threads, 0))} open notes`));
     if (this.asOf) this.status.append(document.createTextNode(' · Updated '), timestamp(this.asOf));
   }
 
   private create(summary: Summary): Row {
     const node = el('tr'); node.dataset.project = summary.project_id;
     const detail = el('tr', 'projects-detail'); detail.hidden = true;
-    const cell = el('td'); cell.colSpan = 7; cell.id = 'project-detail-' + summary.project_id; detail.append(cell);
+    const cell = el('td'); cell.colSpan = 8; cell.id = 'project-detail-' + summary.project_id; detail.append(cell);
     const toggle = button(summary.title, async () => {
       detail.hidden = !detail.hidden; toggle.setAttribute('aria-expanded', String(!detail.hidden));
       if (!detail.hidden) await this.loadDetails(row);
@@ -128,6 +130,11 @@ export class ProjectsView {
     toggle.setAttribute('aria-expanded', 'false'); toggle.setAttribute('aria-controls', cell.id);
     const heading = el('th'); heading.scope = 'row'; heading.append(toggle); node.append(heading);
     for (let column = 1; column < 7; column++) node.append(el('td'));
+    // Open and Project settings are on the row itself, a step from the table.
+    const actions = el('td', 'projects-row-actions'), id = summary.project_id;
+    const open = iconButton('navigate', 'Open project', () => this.host.open(id)), settings = iconButton('settings', 'Project settings', () => this.host.settings(id));
+    open.classList.add('projects-open'); toggle.id = `projects-title-${id}`; for (const control of [open, settings]) control.setAttribute('aria-describedby', toggle.id);
+    actions.append(open, settings); node.append(actions);
     const row = {node, detail, toggle, summary, ticket: 0, loading: false, detailKey: ''};
     return row;
   }
@@ -187,7 +194,7 @@ export class ProjectsView {
       node.hidden = !visible; row.detail.hidden = !visible || row.toggle.getAttribute('aria-expanded') !== 'true';
       if (!row.detail.hidden) void this.loadDetails(row, true, background);
     });
-    if (!ordered.length) {const empty = el('tr', 'projects-empty'), cell = el('td', 'muted', rows.length ? 'Every project is archived. Select Show archived to see them.' : 'No projects yet. Select New translation to add a Tibetan text.'); cell.colSpan = 7; empty.append(cell); this.body.replaceChildren(empty);}
+    if (!ordered.length) {const empty = el('tr', 'projects-empty'), cell = el('td', 'muted', rows.length ? 'Every project is archived. Select Show archived to see them.' : 'No projects yet. Select New project to start one.'); cell.colSpan = 8; empty.append(cell); this.body.replaceChildren(empty);}
     for (const [key, th] of this.headings) {if (key === this.sort) th.setAttribute('aria-sort', key === 'title' ? 'ascending' : key === 'attention' ? 'other' : 'descending'); else th.removeAttribute('aria-sort');}
     this.paging.replaceChildren();
     if (ordered.length > 40) {
@@ -204,11 +211,11 @@ export class ProjectsView {
     container.replaceChildren(el('h3', '', 'Editions & review'));
     for (const e of summary.editions) {
       container.append(el('h4', '', `${e.name} · ${e.target_language}`), el('p', '', e.total === null ? 'No segmented passages' :
-        `${pair(e.total - e.counts.untranslated, e.total)} with text · ${n(e.accepted)} accepted · ${n(e.ready)} human Ready`),
+        `${pair(e.total - e.counts.untranslated, e.total)} with text · ${n(e.accepted)} accepted · ${n(e.ready)} Ready`),
       el('p', 'muted', `${n(e.counts.draft)} drafts · ${n(e.counts.alignment)} need alignment · ${n(e.counts.ai_findings)} passages with AI findings · ${n(e.counts.policy_updates)} with policy updates`));
     }
     const o = summary.overview;
-    container.append(el('p', '', `${n(o.open_threads)} open threads · ` + Object.entries(o.assignments).map(([who, count]) => `${n(count)} ${who === 'unassigned' ? who : 'for ' + who}`).join(' · ')));
+    container.append(el('p', '', `${n(o.open_threads)} open notes · ` + Object.entries(o.assignments).map(([who, count]) => `${n(count)} ${who === 'unassigned' ? who : 'for ' + who}`).join(' · ')));
   }
 
   private async loadDetails(row: Row, refresh = false, background = false) {

@@ -15,7 +15,10 @@ test('context overflow retains full source, editable drafts and explicit resume 
   const card = page.locator(`[data-job="${p.job_id}"]`);
   await expect(card).toContainText('Blocked · passage too long');
   await expect(card).toContainText('The passage, glossary, and guidelines exceed the model’s context limit.');
+  // A reload restores the place that was open, over the text that kept the draft.
   await page.reload();
+  await expect(page.getByRole('region', {name: 'Processing', exact: true})).toBeVisible();
+  await page.keyboard.press('Escape');
   await expect(target).toHaveText('Still editable: 🪷 e\u0301');
   await menuCommand(page, 'Processing');
   await expect(card).toContainText('Blocked · passage too long');

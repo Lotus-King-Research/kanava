@@ -1,15 +1,16 @@
-import {ApiError, button, dialog, el, field, input, operation} from './client';
+import {ApiError, button, el, field, input, operation} from './client';
 import {importCompleted, inspectCompleted, type CompletedReceipt} from './completed_packages';
 import type {LibraryHost} from './library_browser';
 
-/** One file selection owns its inspection, retry identity and receipt. Late replies cannot own a newer selection. */
-export function completedImport(host: LibraryHost) {
-  const modal = dialog('Import completed work'), file = input();
+/** The completed-work import, inside a dialog the caller owns (New project's Completed work). One file selection owns its
+ * inspection, retry identity and receipt. Late replies cannot own a newer selection. */
+export function completedImportForm(modal: HTMLDialogElement, root: HTMLElement, host: LibraryHost) {
+  const file = input();
   file.type = 'file'; file.accept = '.json,application/json'; file.autofocus = true;
   const summary = el('div'), status = el('p', 'muted'), errors = el('div');
   status.setAttribute('role', 'status'); errors.setAttribute('role', 'alert');
   let generation = 0, busy = false, inspected = false, packageData: unknown, operationId = '', receipt: CompletedReceipt | null = null;
-  const current = (ticket: number) => ticket === generation && modal.open && modal.isConnected;
+  const current = (ticket: number) => ticket === generation && modal.open && modal.isConnected && root.isConnected;
   const sync = () => {inspect.disabled = busy || !file.files?.length || !!receipt; submit.disabled = busy || !inspected; submit.textContent = receipt ? 'Open imported work' : 'Import';};
   const explain = (error: unknown) => {
     const message = error instanceof ApiError && error.status === 401 ? 'Sign in on this origin, then retry with the same file.' : error instanceof Error ? error.message : 'The operation did not complete.';
@@ -60,7 +61,7 @@ export function completedImport(host: LibraryHost) {
     summary.replaceChildren(); errors.replaceChildren(); status.textContent = file.files?.length ? 'Choose Inspect file before importing.' : ''; sync();
   };
   modal.addEventListener('close', () => {generation++;});
-  modal.append(el('p', 'muted', 'Select a completed-work JSON file.'),
+  root.append(el('p', 'muted', 'Select a completed-work JSON file.'),
     field('Completed package JSON', file), inspect, summary, status, errors, submit);
-  sync(); return modal;
+  sync(); return root;
 }

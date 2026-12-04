@@ -1,4 +1,4 @@
-import {legacyNotes, menuCommand, openSettings} from './navigation_helpers';
+import {menuCommand, openSettings, openProjectSettings} from './navigation_helpers';
 import {legacyGlossary} from './navigation_helpers';
 import {openPublish} from './view_helpers';
 import {chooseProject} from './navigation_helpers';
@@ -13,32 +13,51 @@ async function open(page: Page) {
 
 test('editorial notes support lifecycle, replies, bounded history and project anchors', async ({page}) => {
   const p = await open(page);
-  await menuCommand(page, 'Notes');await legacyNotes(page);
-  await page.getByRole('button', {name: 'New note', exact: true}).click();
-  const form = page.getByRole('dialog', {name: 'New note', exact: true});
-  await form.getByLabel('Note type', {exact: true}).selectOption('editorial');
-  await form.getByRole('textbox', {name: 'Note body', exact: true}).fill('Review the exact rendering.');
-  await form.getByRole('button', {name: 'Add note', exact: true}).click();
-  await expect(page.locator('.annotation')).toContainText('Review the exact rendering.');
-  await page.getByRole('button', {name: 'Complete note', exact: true}).click();
-  await expect(page.locator('.annotation .eyebrow')).toContainText('completed');
-  await page.getByRole('button', {name: 'Reopen note', exact: true}).click();
-  await page.getByRole('button', {name: 'Reply', exact: true}).click();
-  await page.getByRole('dialog', {name: 'Reply to note'}).getByRole('textbox', {name: 'Note body', exact: true}).fill('A retained reply.');
-  await page.getByRole('dialog', {name: 'Reply to note'}).getByRole('button', {name: 'Add reply', exact: true}).click();
-  await expect(page.locator('.annotation')).toHaveCount(2);
-  const parent = page.locator('.annotation').filter({hasText: 'Review the exact rendering.'});
-  await parent.getByRole('button', {name: 'Note history', exact: true}).click();
-  await expect(page.getByRole('dialog', {name: 'Annotation revision history'})).toContainText('Note revision 3');
-  await page.getByRole('dialog', {name: 'Annotation revision history'}).getByRole('button', {name: 'Close', exact: true}).click();
-  const notes = await (await page.request.get(`/api/projects/${p.project.project_id}/editorial/notes`)).json();
-  expect(notes.total).toBe(2); expect(notes.entries.find((n: {body: string}) => n.body === 'Review the exact rendering.').state).toBe('open');
+  // Every note is one list in Notes, written in one composer: an editorial comment posts at once, and the other kinds
+  // go on to their details.
+  await menuCommand(page, 'Notes');
+  const notes = page.getByRole('region', {name: 'Notes', exact: true});
+  const reviewer = notes.getByRole('button', {name: 'Assign to Reviewer', exact: true}).first();
+  if (await reviewer.getAttribute('aria-pressed') !== 'true') await reviewer.click();
+  await notes.getByRole('textbox', {name: 'Write a note', exact: true}).fill('Review the exact rendering.');
+  await notes.getByRole('button', {name: 'Post note', exact: true}).click();
+  const card = notes.locator('.thread-card').filter({hasText: 'Review the exact rendering.'});
+  await expect(card).toBeVisible();
+  await card.getByRole('button', {name: 'Resolve note', exact: true}).click();
+  await expect(card).toHaveAttribute('data-state', 'completed');
+  await card.getByRole('button', {name: 'Reopen note', exact: true}).click();
+  await expect(card).toHaveAttribute('data-state', 'open');
+  await card.getByRole('button', {name: 'Replies', exact: true}).click();
+  await card.getByRole('textbox', {name: 'Write a reply', exact: true}).fill('A retained reply.');
+  await card.getByRole('button', {name: 'Post reply', exact: true}).click();
+  await expect(card).toContainText('A retained reply.');
+  await card.getByRole('button', {name: 'Note history', exact: true}).first().click();
+  const history = page.getByRole('dialog', {name: 'Note history', exact: true});
+  await expect(history).toContainText('Revision 3');
+  await history.getByRole('button', {name: 'Close', exact: true}).click();
+  // A research reference starts in the same composer and continues in its details, which save it with its kind.
+  await notes.getByLabel('Kind of note', {exact: true}).selectOption('research');
+  await notes.getByRole('textbox', {name: 'Write a note', exact: true}).fill('Compare the canonical edition.');
+  await notes.getByRole('button', {name: 'Post note', exact: true}).click();
+  const details = page.getByRole('dialog', {name: 'New note', exact: true});
+  await expect(details.getByLabel('Note type', {exact: true})).toHaveValue('research');
+  await expect(details.getByRole('textbox', {name: 'Note body', exact: true})).toHaveText('Compare the canonical edition.');
+  await details.getByLabel('Attached to', {exact: true}).selectOption('project');
+  await details.getByRole('button', {name: 'Add note', exact: true}).click();
+  const research = notes.locator('.thread-card').filter({hasText: 'Compare the canonical edition.'});
+  await expect(research.locator('.thread-type')).toHaveText('Research reference');
+  await notes.getByRole('button', {name: 'Filter notes', exact: true}).click();
+  await notes.getByLabel('Note kind filter', {exact: true}).selectOption('research');
+  await expect(notes.locator('.thread-card')).toHaveCount(1);
+  const all = await (await page.request.get(`/api/projects/${p.project.project_id}/editorial/notes`)).json();
+  expect(all.total).toBe(3); expect(all.entries.find((n: {body: string}) => n.body === 'Review the exact rendering.').state).toBe('open');
+  expect(all.entries.find((n: {body: string}) => n.body === 'Compare the canonical edition.').type).toBe('research');
   await page.screenshot({path: 'test-results/completion-editorial.png'});
 });
 
 test('edition copies and archive restoration preserve independent drafts and human readiness', async ({page}) => {
   const p = await open(page);
-  await menuCommand(page, 'Project settings');
+  await openProjectSettings(page, 'Editions');
   await page.getByRole('button', {name: 'Duplicate edition…', exact: true}).first().click();
   const duplicate = page.getByRole('dialog', {name: 'Duplicate translation edition'});
   await duplicate.getByLabel('New edition name', {exact: true}).fill('Independent editorial copy');
@@ -48,13 +67,12 @@ test('edition copies and archive restoration preserve independent drafts and hum
   const copy = detail.editions.find((e: {name: string}) => e.name === 'Independent editorial copy');
   const state = await (await page.request.get(`/api/editions/${copy.translation_edition_id}/segments/1`)).json();
   expect(state.head).toBeNull(); expect(state.ready).toBeFalsy(); expect(state.draft.text).toBe('Tibetan text.');
-  await menuCommand(page, 'Project settings');
-  const section = page.getByRole('region', {name: 'Project settings', exact: true}).locator('article').filter({has: page.getByRole('heading', {name: 'Independent editorial copy', exact: true})});
+  const section = (await openProjectSettings(page, 'Editions')).locator('article').filter({has: page.getByRole('heading', {name: 'Independent editorial copy', exact: true})});
   await section.getByRole('button', {name: 'Archive edition', exact: true}).click();
   await page.getByRole('dialog', {name: 'Archive this edition?', exact: true}).getByRole('button', {name: 'Archive edition', exact: true}).click();
   // The bar is rebuilt once the archive is saved; its edition menu no longer offers the copy.
   await expect(page.getByLabel('Translation edition', {exact: true}).locator('option', {hasText: 'Independent editorial copy'})).toHaveCount(0);
-  await menuCommand(page, 'Project settings');
+  await openProjectSettings(page, 'Editions');
   await page.getByRole('button', {name: 'Restore edition', exact: true}).click();
   await page.getByRole('dialog', {name: 'Restore this edition?', exact: true}).getByRole('button', {name: 'Restore edition', exact: true}).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -70,7 +88,7 @@ test('project search opens the exact repeated Unicode occurrence and project-lev
   // Searching the whole project is ⌘⇧F (Ctrl+Shift+F), with the same scope chips as finding in the text.
   await page.keyboard.press('ControlOrMeta+Shift+f');
   // It is a place over the text; results answer as you type.
-  const search = page.getByRole('region', {name: 'Search', exact: true}), query = search.getByRole('searchbox', {name: 'Search the whole project', exact: true});
+  const search = page.getByRole('region', {name: 'Project search', exact: true}), query = search.getByRole('searchbox', {name: 'Search the whole project', exact: true});
   await query.fill('[.*]');
   await search.getByRole('radiogroup', {name: 'Search in'}).getByRole('radio', {name: 'Translation', exact: true}).click();
   await search.getByRole('button', {name: 'target match at 23 in passage 1', exact: true}).click();
@@ -165,7 +183,7 @@ test('policy impact opens the attributed edition and exact source passage withou
 test('phonetic editing autosaves exact drafts, retains undo after reload, and accepts only explicitly', async ({page}) => {
   const p = await open(page);
   const target = page.getByRole('textbox', {name: 'Translation passage 1', exact: true});
-  await page.getByRole('button', {name: 'Inspect passage 1', exact: true}).click();
+  await page.getByRole('button', {name: 'Select passage 1', exact: true}).click();
   await page.locator('.segment-row[data-segment="1"]').hover();await page.locator('.segment-row[data-segment="1"]').getByRole('button', {name: 'Alignment', exact: true}).click();
   await page.getByRole('button', {name: 'Edit phonetics', exact: true}).click();
   await page.getByRole('button', {name: 'Generate LKT phonetics', exact: true}).click();
@@ -173,7 +191,7 @@ test('phonetic editing autosaves exact drafts, retains undo after reload, and ac
   await expect(text).toBeVisible(); const original = await text.innerText();
   await text.fill('Exact é KVP correction.');
   await expect(page.locator('.phonetic-save-status')).toHaveText('Phonetic draft saved');
-  await page.reload(); await page.getByRole('button', {name: 'Inspect passage 1', exact: true}).click(); await page.locator('.segment-row[data-segment="1"]').hover();await page.locator('.segment-row[data-segment="1"]').getByRole('button', {name: 'Alignment', exact: true}).click(); await page.getByRole('button', {name: 'Edit phonetics', exact: true}).click();
+  await page.reload(); await page.getByRole('button', {name: 'Select passage 1', exact: true}).click(); await page.locator('.segment-row[data-segment="1"]').hover();await page.locator('.segment-row[data-segment="1"]').getByRole('button', {name: 'Alignment', exact: true}).click(); await page.getByRole('button', {name: 'Edit phonetics', exact: true}).click();
   await expect(text).toHaveText('Exact é KVP correction.');
   await page.getByRole('button', {name: 'Undo phonetic edit', exact: true}).click();
   await expect(text).toHaveText(original);
@@ -213,7 +231,8 @@ test('policy revision comparison pages both complete collections without droppin
   await menuCommand(page, 'Glossary');await legacyGlossary(page);
   await page.getByLabel('Collection', {exact: true}).selectOption(id);
   await expect(page.locator('.policy-save-status')).toHaveText('Saved revision 2');
-  await page.getByRole('button', {name: 'Revision history', exact: true}).click();
+  // The collection's own Revision history, in its settings, beside the Glossary's for the collection in use.
+  await page.locator('.glossary-compatibility').getByRole('button', {name: 'Revision history', exact: true}).click();
   const modal = page.getByRole('dialog', {name: 'Collection revision history', exact: true});
   await modal.getByRole('button', {name: /^Revision 1 ·/}).click();
   await expect(modal.locator('.policy-comparison .history-entry')).toHaveCount(60);

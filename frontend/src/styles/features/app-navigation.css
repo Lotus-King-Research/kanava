@@ -55,20 +55,25 @@
   .bar-command > svg { flex: none; inline-size: var(--icon-sm); block-size: var(--icon-sm); }
   .bar-command-text { flex: 1; min-width: 0; overflow-x: clip; text-overflow: ellipsis; }
 
-  /* The workspace header holds only the find bar, and the way back from source editing. */
+  /* The workspace header holds only the find bar. */
   .workspace-header { display: flex; flex-wrap: wrap; align-items: center; border-bottom: 1px solid var(--hairline); }
   .workspace-header:empty { display: none; }
 
-  .app-menu { width: var(--measure-menu); padding: var(--space-2); }
-  .app-menu > :is([role=menuitem], [role=menuitemradio], [role=menuitemcheckbox]) { display: flex; align-items: center; width: 100%; min-height: var(--control-lg); padding: 0 var(--space-3); text-align: left; }
-  /* A check sits in a gutter before its label, and a menu with a checkable item gives every item that gutter, as native menus do. */
-  .app-menu > :is([role=menuitemradio], [role=menuitemcheckbox])::before, .app-menu:has(> [role=menuitemcheckbox]) > [role=menuitem]::before { content: ''; flex: none; inline-size: 1.5em; }
-  .app-menu > :is([role=menuitemradio], [role=menuitemcheckbox])[aria-checked=true] { color: var(--ink); }
+  .app-menu { width: var(--measure-menu); max-block-size: calc(100vh - var(--chrome-height) - var(--space-4)); overflow-y: auto; padding: var(--space-2); }
+  .app-menu :is([role=menuitem], [role=menuitemradio], [role=menuitemcheckbox]) { display: flex; align-items: center; width: 100%; min-height: var(--control-lg); padding: 0 var(--space-3); text-align: left; }
+  /* A check sits in a gutter before its label, and every item keeps that gutter, as native menus do. */
+  .app-menu :is([role=menuitem], [role=menuitemradio], [role=menuitemcheckbox])::before { content: ''; flex: none; inline-size: 1.5em; }
+  .app-menu :is([role=menuitemradio], [role=menuitemcheckbox])[aria-checked=true] { color: var(--ink); }
   /* The mark is decoration: aria-checked already says which item is chosen. */
-  .app-menu > :is([role=menuitemradio], [role=menuitemcheckbox])[aria-checked=true]::before { content: '✓' / ''; color: var(--accent-text); }
-  .app-menu > .menu-caption { display: block; margin-top: var(--space-2); padding: var(--space-3) var(--space-3) var(--space-2); border-top: 1px solid var(--hairline); }
+  .app-menu :is([role=menuitemradio], [role=menuitemcheckbox])[aria-checked=true]::before { content: '✓' / ''; color: var(--accent-text); }
+  /* Groups are named, quietly, above their items: the open project's places, Read's options, the theme. */
+  .app-menu .menu-group { display: flex; flex-direction: column; }
+  .app-menu .menu-heading { display: block; padding: var(--space-2) var(--space-3) var(--space-1); color: var(--muted); font-size: var(--text-xs); font-weight: var(--weight-strong); text-transform: uppercase; letter-spacing: .06em; }
   .app-menu > .menu-rule { block-size: 1px; margin: var(--space-2) var(--space-3); background: var(--hairline); }
-  .app-menu > [role=menuitem][aria-current=true] { color: var(--ink); background: var(--control); }
+  .app-menu [role=menuitem][aria-current=true] { color: var(--ink); background: var(--control); }
+  /* What needs an open project stays in its place, quiet, until one is open. */
+  .app-menu [aria-disabled=true] { color: var(--muted); opacity: .5; cursor: default; }
+  .app-menu [aria-disabled=true]:hover { background: transparent; }
 
   /* Processing: the chip's popover shows the current run and what needs you; the history is one line per run. */
   /* Only while open: a closed popover keeps the browser's display: none. */
@@ -161,7 +166,11 @@
   .library-browser { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
   .library-find { position: sticky; top: 0; z-index: var(--layer-raised); display: flex; flex-wrap: wrap; gap: var(--space-2); padding-block: var(--space-2); background: var(--ground); }
   .library-find > input { flex: 1 1 15rem; min-width: 0; min-height: var(--control-lg); padding: 0 var(--space-3); }
-  .library-find > .library-new { flex: none; min-height: var(--control-lg); }
+  /* Each project in the list, with its settings one step away beside it. */
+  .library-row { display: flex; align-items: flex-start; gap: var(--space-1); }
+  .library-row > .project-link { flex: 1; min-width: 0; }
+  .library-row > .library-settings { flex: none; margin-top: var(--space-3); color: var(--muted); }
+  .library-row > .library-settings:hover { color: var(--ink); }
   .library-count { flex: none; margin: var(--space-2) 0; font-size: var(--text-sm); }
   .library-texts { display: flex; flex-direction: column; transition: opacity var(--motion-fast) var(--motion-curve); }
   .library-browser[aria-busy=true] .library-texts { opacity: .5; }

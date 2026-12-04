@@ -29,7 +29,7 @@ test('GUI backup and portable restore retain an unsent editing session after flu
   await expect(page.locator(`[data-task="${restore.task_id}"]`)).toContainText('Restore · completed');
   expect(errors).toEqual([]);
   // Restore the editable fixture used by the independent research tests.
-  await page.getByRole('button', {name: 'Close settings', exact: true}).click();
+  await page.getByRole('button', {name: 'Close Settings', exact: true}).click();
   await page.locator('.target-text[contenteditable]').first().fill('Tibetan text.');
   await page.keyboard.press('ControlOrMeta+s');
 });

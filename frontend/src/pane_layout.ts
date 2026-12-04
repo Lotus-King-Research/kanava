@@ -1,14 +1,19 @@
 import {recoveryStorage} from './account';
 import {compact} from './breakpoints';
 
-/** Where the passage inspector sits, and how wide the text block is.
+/** Where the passage inspector and the outline rail sit, and how wide the text block is.
  *
  * The block's width never depends on whether the inspector is open, so opening, closing or
  * switching it never changes a line break (spec §13). Where the window has room for the
  * block's full measure beside the inspector, the inspector takes the margin and the block
- * moves over. Where it has not, the inspector floats over the text, unless it is pinned: a
- * pinned inspector keeps its column, and the block its narrower width, even while closed.
- * Below the compact breakpoint the inspector is a sheet. */
+ * moves over. Where it has not, the inspector keeps a column of its own, docked, and the block
+ * a narrower width, even while closed, as long as the block keeps two thirds of its measure and
+ * its pairs stay side by side; below that it floats over the text. Floating can also be chosen
+ * (the pin), and below the compact breakpoint the inspector is a sheet.
+ *
+ * The frame is decided once for a window width, from the pair block, the wider of the two text
+ * modes, so Translate and Read place the rail and the inspector alike and a mode switch changes
+ * only the text. */
 export type PaneMode = 'beside' | 'pinned' | 'over' | 'sheet';
 const quarter = (value: number) => Math.round(value / 4) * 4;
 
@@ -22,24 +27,30 @@ export class PaneLayout {
     matchMedia(compact).addEventListener('change', () => this.update());
     document.addEventListener('kanava:after-appearance', () => this.update());
   }
-  get pinned() { try { return recoveryStorage.getItem(this.pinKey()) === 'true'; } catch { return false; } }
+  /** Docked unless floating was chosen: the default keeps the inspector off the text wherever it fits. */
+  get pinned() { try { return recoveryStorage.getItem(this.pinKey()) !== 'false'; } catch { return true; } }
   set pinned(value: boolean) { try { recoveryStorage.setItem(this.pinKey(), String(value)); } catch { /* The choice lasts for this window. */ } this.update(); }
   /** The outline rail collapsed to its strip by choice, where a column would fit: kept, like the pin, for the library. */
   get railCollapsed() { try { return recoveryStorage.getItem(this.railKey()) === 'true'; } catch { return false; } }
   set railCollapsed(value: boolean) { try { recoveryStorage.setItem(this.railKey(), String(value)); } catch { /* The choice lasts for this window. */ } this.update(); }
-  /** Whether the window has room for the rail's column beside the full measure and the inspector. */
+  /** Whether the window has room for the rail's column beside the docked inspector and a block that keeps its measure. */
   railFits = false;
   get width() { return parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--inspector-width')) || 350; }
-  /** Whether a pin changes anything: only where the block cannot keep its measure beside the inspector. */
-  get crowded() { return this.mode === 'over' || this.mode === 'pinned'; }
+  /** Whether docking is possible at this width: the block keeps two thirds of its measure beside the inspector. */
+  dockable = false;
+  /** Whether the pin is a real choice: the inspector is docked, or floats where it could dock. */
+  get crowded() { return this.mode === 'pinned' || this.mode === 'over' && this.dockable; }
   private schedule() { if (!this.frame) this.frame = requestAnimationFrame(() => { this.frame = 0; this.update(); }); }
   /** The block's full measure: the translation measure and its share of a pair row, or the Reader's measure. */
-  private measure() {
+  private measure(view = this.view) {
     const css = getComputedStyle(document.documentElement), v = (name: string) => parseFloat(css.getPropertyValue('--' + name));
-    if (this.view === 'reader') return v('reader-measure');
+    if (view === 'reader') return v('reader-measure');
     const share = Math.min(.9, v('source-width') / 100), gutter = quarter(Math.max(2 * v('row-padding'), v('ui-size') * 44 / 13));
     return Math.ceil(gutter + (v('target-width') + v('gutter')) / (1 - share) + quarter(v('row-padding')));
   }
+  /** The narrowest block that still reads as the text: two thirds of the pair block's measure, and wide enough that pairs
+   * stay side by side (the `text` container query stacks them below 60 rem). */
+  private least(frame: number) { return Math.max(Math.ceil(frame * 2 / 3), 60 * parseFloat(getComputedStyle(document.documentElement).fontSize)); }
   /** Where the outline rail goes (stage 5): a column where the text keeps its full measure and the inspector
    * still fits beside it, unless it has been collapsed; otherwise a strip in the text area's margin that opens over the text. */
   rail: 'column' | 'strip' | 'none' = 'none';
@@ -47,20 +58,25 @@ export class PaneLayout {
   focus = false;
   update() {
     const style = getComputedStyle(this.scroll), chrome = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) + (this.scroll.offsetWidth - this.scroll.clientWidth);
-    const full = this.measure(), pane = this.width, railWidth = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--rail-width')) || 160;
+    const full = this.measure(), frame = this.measure('pairs'), least = this.least(frame), pane = this.width, railWidth = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--rail-width')) || 160;
+    const narrow = matchMedia(compact).matches;
     let room = this.body.clientWidth - chrome;
-    this.railFits = room - railWidth - pane >= full;
-    this.rail = this.view === 'other' || this.focus || matchMedia(compact).matches ? 'none' : this.railFits && !this.railCollapsed ? 'column' : 'strip';
+    this.railFits = room - railWidth - pane >= least;
+    this.rail = this.view === 'other' || this.focus || narrow ? 'none' : this.railFits && !this.railCollapsed ? 'column' : 'strip';
     if (this.rail === 'column') room -= railWidth;
     this.body.dataset.rail = this.rail;
     let block = Math.min(full, room);
-    if (matchMedia(compact).matches) this.mode = 'sheet';
-    else if (room - pane >= full) this.mode = 'beside';
-    else if (this.pinned) { this.mode = 'pinned'; block = Math.max(Math.min(full, room - pane), Math.min(full, room) / 2); }
+    this.dockable = !narrow && room - pane >= least;
+    if (narrow) this.mode = 'sheet';
+    else if (room - pane >= frame) this.mode = 'beside';
+    else if (this.pinned && this.dockable) { this.mode = 'pinned'; block = Math.min(full, room - pane); }
     else this.mode = 'over';
     this.body.dataset.pane = this.mode;
     if (this.view === 'other') this.scroll.style.removeProperty('--text-block');
     else this.scroll.style.setProperty('--text-block', Math.floor(block) + 'px');
+    // Floating, the inspector covers the block's right edge: the active passage's tools move out from under it.
+    const covered = this.mode === 'over' || this.mode === 'sheet' ? Math.max(0, Math.ceil(pane - (room - block) / 2 - parseFloat(style.paddingRight) - (this.scroll.offsetWidth - this.scroll.clientWidth))) : 0;
+    this.body.style.setProperty('--pane-cover', covered + 'px');
     document.dispatchEvent(new Event('kanava:pane-layout'));
   }
 }

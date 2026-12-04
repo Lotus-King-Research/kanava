@@ -1,7 +1,7 @@
 import {test, expect} from '@playwright/test';
 import {readdir, readFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import {goToPassage, showRail, textReady} from './navigation_helpers';
+import {goToPassage, showRail, textReady, newProject} from './navigation_helpers';
 import {openPublish} from './view_helpers';
 
 const cases = [{adapter:'tashi-v1', pairs:117, notes:80}, {adapter:'pearls-v1', pairs:674, notes:2597}, {adapter:'root-v1', pairs:2667, notes:0}];
@@ -19,8 +19,8 @@ for (const example of cases) test(`actual ${example.adapter}: prepared file impo
   expect(file).toBeTruthy(); expect(input.manifest.pair_ids).toHaveLength(example.pairs);
   const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
   await page.goto('/');
-  await page.getByRole('button',{name:'Import completed work',exact:true}).click();
-  const dialog = page.getByRole('dialog',{name:'Import completed work',exact:true});
+  await newProject(page,'Completed work');
+  const dialog = page.getByRole('dialog',{name:'New project',exact:true});
   await dialog.getByLabel('Completed package JSON',{exact:true}).setInputFiles(file);
   await dialog.getByRole('button',{name:'Inspect file',exact:true}).click();
   await expect(dialog.getByRole('button',{name:'Import',exact:true})).toBeEnabled({timeout:60000});

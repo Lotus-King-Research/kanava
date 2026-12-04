@@ -300,3 +300,18 @@ def test_backup_restore_keeps_thread_history_ai_provenance_and_draft(notes, tmp_
     assert thread['entries'][1]['annotation_id'] == comment['annotation_id']
     assert restored.editor.state(eid, 1)['draft']['origin'] == 'ai_annotation'
     assert len(restored.editorial.history(pid, note['annotation_id'])['entries']) == 2
+
+
+def test_notes_list_filters_by_kind_from_one_store(notes):
+    """Editorial comments, research references and Pedurma apparatus are one store; Notes filters it by kind."""
+    from kanava.contracts import AnnotationInput, AnnotationSave
+    s, pid, eid, _ = notes
+    comment = post(s, pid, eid, 'An editorial comment.', segment_id=1)
+    research = s.annotations.save(pid, identity('note_'), AnnotationSave(operation_id=identity(), expected_revision=0,
+        annotation=AnnotationInput(type='research', body='A research reference.')))
+    assert s.note_threads.list(pid, eid)['total'] == 2
+    assert [n['annotation_id'] for n in s.note_threads.list(pid, eid, note_type='editorial')['entries']] == [comment['annotation_id']]
+    assert [n['annotation_id'] for n in s.note_threads.list(pid, eid, note_type='research')['entries']] == [research['annotation_id']]
+    assert s.note_threads.list(pid, eid, note_type='pedurma')['total'] == 0
+    with pytest.raises(KanavaError):
+        s.note_threads.list(pid, eid, note_type='other')

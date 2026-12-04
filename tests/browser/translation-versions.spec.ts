@@ -6,7 +6,7 @@ const pair=(page:Page,id=1)=>page.locator(`.pair-row[data-segment="${id}"]`);
 // Versions are the first section of the passage inspector's History tab.
 const pane=(page:Page)=>page.getByRole('region',{name:'Translation versions',exact:true});
 const inspected=(page:Page)=>page.locator('#passage-inspector .inspector-header .pane-title');
-async function open(page:Page,id=1){await pair(page,id).hover();await pair(page,id).getByRole('button',{name:'Versions',exact:true}).click();await expect(pane(page).locator('.version-entry')).not.toHaveCount(0);await page.evaluate(async()=>{await Promise.all(document.getAnimations().map(a=>a.finished.catch(()=>{})));});}
+async function open(page:Page,id=1){await pair(page,id).hover();await pair(page,id).getByRole('button',{name:'History',exact:true}).click();await expect(pane(page).locator('.version-entry')).not.toHaveCount(0);await page.evaluate(async()=>{await Promise.all(document.getAnimations().map(a=>a.finished.catch(()=>{})));});}
 async function saved(page:Page,text:string){const target=page.getByRole('textbox',{name:'Translation passage 1',exact:true});await target.fill(text);await expect(pair(page).locator('.save-status')).toHaveAttribute('data-activity','saved');}
 
 test('Versions opens the History tab with original AI text, exact string hash and timestamp',async({page})=>{
@@ -17,7 +17,7 @@ test('Versions opens the History tab with original AI text, exact string hash an
   await expect(page.locator('#passage-inspector')).toContainText('Saved versions');await expect(page.getByRole('tab',{name:/^History/})).toHaveAttribute('aria-selected','true');await expect(inspected(page)).toHaveText('Passage 01');
   const box=await pane(page).boundingBox(),workspace=await page.locator('.workspace').boundingBox();expect(box!.x).toBeGreaterThanOrEqual(workspace!.x+workspace!.width-1);
   await expect(page.locator('.app-bar')).toBeVisible();
-  await pair(page).hover();await pair(page).getByRole('button',{name:'Versions',exact:true}).click();await expect(pane(page)).toHaveCount(0);
+  await pair(page).hover();await pair(page).getByRole('button',{name:'History',exact:true}).click();await expect(pane(page)).toHaveCount(0);
 });
 
 test('every autosave, including empty and Unicode text, appears without acceptance',async({page})=>{
@@ -43,13 +43,13 @@ test('comparison and copying retain exact text without mutating the pair',async(
 test('a delayed version response cannot reopen a closed pane or switch its pair',async({page})=>{
   await setup(page);let arrived!:()=>void,release!:()=>void;const sent=new Promise<void>(r=>arrived=r),held=new Promise<void>(r=>release=r);let first=true;
   await page.route('**/api/editions/*/segments/1/versions',async route=>{if(!first)return route.continue();first=false;const response=await route.fetch();arrived();await held;await route.fulfill({response});});
-  await pair(page).hover();await pair(page).getByRole('button',{name:'Versions',exact:true}).click();await sent;await pair(page).hover();await pair(page).getByRole('button',{name:'Versions',exact:true}).click();
+  await pair(page).hover();await pair(page).getByRole('button',{name:'History',exact:true}).click();await sent;await pair(page).hover();await pair(page).getByRole('button',{name:'History',exact:true}).click();
   release();await expect(pane(page)).toHaveCount(0);await open(page,2);await expect(inspected(page)).toHaveText('Passage 02');
-  await expect(pair(page,1).getByRole('button',{name:'Versions',exact:true})).toHaveAttribute('aria-expanded','false');
+  await expect(pair(page,1).getByRole('button',{name:'History',exact:true})).toHaveAttribute('aria-expanded','false');
 });
 
 test('keyboard focus, Escape and reduced motion respect the inspector',async({page})=>{
-  await setup(page);await page.emulateMedia({reducedMotion:'reduce'});const toggle=pair(page).getByRole('button',{name:'Versions',exact:true});
+  await setup(page);await page.emulateMedia({reducedMotion:'reduce'});const toggle=pair(page).getByRole('button',{name:'History',exact:true});
   await toggle.focus();await toggle.press('Enter');await expect(pane(page)).toBeVisible();await expect(page.getByRole('tab',{name:/^History/})).toBeFocused();
   await expect.poll(()=>page.evaluate(()=>document.getAnimations().length)).toBe(0);await page.keyboard.press('Escape');await expect(pane(page)).toHaveCount(0);await expect(toggle).toBeFocused();
 });
@@ -57,8 +57,8 @@ test('keyboard focus, Escape and reduced motion respect the inspector',async({pa
 test('versions keep an exact edition context and share the one inspector with the conversation',async({page})=>{
   const p=await setup(page);await saved(page,'This edition only.');await open(page);
   // The conversation replaces History in the same inspector: never a second side surface.
-  await pair(page).hover();await pair(page).getByRole('button',{name:'Annotations',exact:true}).click();await expect(page.locator('#passage-inspector .conversation')).toBeVisible();await expect(pane(page)).toHaveCount(0);
-  await expect(page.locator('.inspector-shell:not([hidden])')).toHaveCount(1);await expect(pair(page).getByRole('button',{name:'Versions',exact:true})).toHaveAttribute('aria-pressed','false');
+  await pair(page).hover();await pair(page).getByRole('button',{name:'Review',exact:true}).click();await expect(page.locator('#passage-inspector .conversation')).toBeVisible();await expect(pane(page)).toHaveCount(0);
+  await expect(page.locator('.inspector-shell:not([hidden])')).toHaveCount(1);await expect(pair(page).getByRole('button',{name:'History',exact:true})).toHaveAttribute('aria-pressed','false');
   await page.getByRole('tab',{name:/^History/}).click();await expect(pane(page)).toBeVisible();await page.evaluate(async()=>{await Promise.all(document.getAnimations().map(a=>a.finished.catch(()=>{})));});
   const rail=await pair(page).evaluate(node=>({status:node.querySelector('.save-status')!.getBoundingClientRect().width,tools:node.querySelector('.pair-tools')!.getBoundingClientRect().right,target:node.querySelector('.target-wrap')!.getBoundingClientRect().right}));expect(rail.status).toBeGreaterThan(120);expect(rail.tools).toBeLessThanOrEqual(rail.target+1);
   const eid=await page.getByLabel('Translation edition',{exact:true}).inputValue();const other=p.editions.find((e:any)=>e.translation_edition_id!==eid).translation_edition_id;
@@ -66,7 +66,7 @@ test('versions keep an exact edition context and share the one inspector with th
   // Below the compact breakpoint the inspector is a sheet over the text, so it is closed before a passage's tools are used.
   await page.setViewportSize({width:740,height:1000});await page.keyboard.press('Escape');await expect(page.locator('#passage-inspector')).toBeHidden();await open(page);const sheet=(await page.locator('#passage-inspector').boundingBox())!;expect(sheet.x+sheet.width).toBeLessThanOrEqual(741);
   await expect(pane(page).locator('.version-text')).toHaveText('Tibetan text.');
-  await page.locator('#passage-inspector').getByRole('button',{name:'Close',exact:true}).click();await expect(pane(page)).toHaveCount(0);
+  await page.locator('#passage-inspector').getByRole('button',{name:'Close inspector',exact:true}).click();await expect(pane(page)).toHaveCount(0);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(740);
 });
 
@@ -81,11 +81,11 @@ test('all history pages remain reachable without jumping the inspected text on n
 });
 
 test('rapid toggle reversal and pair switching leave one truthful version pane',async({page})=>{
-  await setup(page);await open(page);const toggle=pair(page).getByRole('button',{name:'Versions',exact:true});
+  await setup(page);await open(page);const toggle=pair(page).getByRole('button',{name:'History',exact:true});
   await pair(page).hover();await toggle.click();await page.waitForTimeout(55);await pair(page).hover();await toggle.click();await expect(inspected(page)).toHaveText('Passage 01');await expect(pane(page)).toBeVisible();
-  await pair(page,2).hover();await pair(page,2).getByRole('button',{name:'Versions',exact:true}).click();await expect(inspected(page)).toHaveText('Passage 02');
+  await pair(page,2).hover();await pair(page,2).getByRole('button',{name:'History',exact:true}).click();await expect(inspected(page)).toHaveText('Passage 02');
   await expect(pane(page)).toHaveCount(1);await expect(toggle).toHaveAttribute('aria-expanded','false');
-  await expect(pair(page,2).getByRole('button',{name:'Versions',exact:true})).toHaveAttribute('aria-expanded','true');
+  await expect(pair(page,2).getByRole('button',{name:'History',exact:true})).toHaveAttribute('aria-expanded','true');
 });
 
 test('version controls cannot trigger Ready and failed saves are not shown as persisted',async({page})=>{
@@ -95,22 +95,22 @@ test('version controls cannot trigger Ready and failed saves are not shown as pe
   await page.getByRole('textbox',{name:'Translation passage 1',exact:true}).fill('Not yet saved.');await expect(pair(page).locator('.save-status')).toContainText('Not saved');
   await expect(pane(page).locator('.version-entry')).toHaveCount(1);
   await expect(page.getByRole('textbox',{name:'Translation passage 1',exact:true})).toHaveText('Not yet saved.');
-  await open(page,2);await pair(page,1).hover();await pair(page,1).getByRole('button',{name:'Versions',exact:true}).click();await expect(inspected(page)).toHaveText('Passage 02');
-  await expect(pair(page,1).getByRole('button',{name:'Versions',exact:true})).toHaveAttribute('aria-expanded','false');await expect(pair(page,2).getByRole('button',{name:'Versions',exact:true})).toHaveAttribute('aria-expanded','true');
+  await open(page,2);await pair(page,1).hover();await pair(page,1).getByRole('button',{name:'History',exact:true}).click();await expect(inspected(page)).toHaveText('Passage 02');
+  await expect(pair(page,1).getByRole('button',{name:'History',exact:true})).toHaveAttribute('aria-expanded','false');await expect(pair(page,2).getByRole('button',{name:'History',exact:true})).toHaveAttribute('aria-expanded','true');
 });
 
 test('mouse opening and closing Versions preserves the exact translation selection',async({page})=>{
   await setup(page);const text=page.getByRole('textbox',{name:'Translation passage 1',exact:true});await text.focus();
   await text.evaluate(node=>{const range=document.createRange();range.setStart(node.firstChild!,0);range.setEnd(node.firstChild!,7);const selection=getSelection()!;selection.removeAllRanges();selection.addRange(range);});
   await open(page);expect(await page.evaluate(()=>getSelection()?.toString())).toBe('Tibetan');
-  await pair(page).hover();await pair(page).getByRole('button',{name:'Versions',exact:true}).click();await expect(pane(page)).toHaveCount(0);expect(await page.evaluate(()=>getSelection()?.toString())).toBe('Tibetan');
+  await pair(page).hover();await pair(page).getByRole('button',{name:'History',exact:true}).click();await expect(pane(page)).toHaveCount(0);expect(await page.evaluate(()=>getSelection()?.toString())).toBe('Tibetan');
 });
 
 test('resizing to a sheet keeps the focused new-thread field and its unfinished message',async({page})=>{
-  await setup(page);await open(page);await pair(page).hover();await pair(page).getByRole('button',{name:'Annotations',exact:true}).click();
-  const note=page.getByRole('textbox',{name:'Start a new thread',exact:true});await note.fill('Unfinished note stays here.');await note.focus();
+  await setup(page);await open(page);await pair(page).hover();await pair(page).getByRole('button',{name:'Review',exact:true}).click();
+  const note=page.getByRole('textbox',{name:'New note',exact:true});await note.fill('Unfinished note stays here.');await note.focus();
   await page.setViewportSize({width:740,height:1000});await expect(pane(page)).toHaveCount(0);await expect(note).toBeVisible();await expect(note).toHaveValue('Unfinished note stays here.');await expect(note).toBeFocused();
-  await expect(pair(page).getByRole('button',{name:'Versions',exact:true})).toHaveAttribute('aria-expanded','false');
+  await expect(pair(page).getByRole('button',{name:'History',exact:true})).toHaveAttribute('aria-expanded','false');
 });
 
 test('a newer version arriving during an older-page request appears on its own, and paging stays usable',async({page})=>{

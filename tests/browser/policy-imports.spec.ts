@@ -5,7 +5,8 @@ const headers = {'X-Kanava-Client': 'policy-import-fixture'};
 async function open(page: Page) {
   const p = await (await page.request.post('/__test/alignment/project', {headers})).json();await page.goto('/');
   await chooseProject(page, new RegExp(p.project.title));await menuCommand(page, 'Glossary');await legacyGlossary(page);
-  await page.getByRole('button', {name: 'Import collection', exact: true}).click();return {p, modal: page.getByRole('dialog', {name: 'Import glossary or guidelines', exact: true})};
+  // The collection's own Import collection, in its settings; Collection management's opens the same import.
+  await page.locator('.glossary-compatibility').getByRole('button', {name: 'Import collection', exact: true}).click();return {p, modal: page.getByRole('dialog', {name: 'Import glossary or guidelines', exact: true})};
 }
 async function map(page: Page, raw: string) {
   await page.getByLabel('Paste glossary data', {exact: true}).fill(raw);await page.getByRole('button', {name: 'Inspect input', exact: true}).click();
@@ -52,7 +53,7 @@ test('new instructions queue review and label earlier reviews and suggestions wi
   await page.getByRole('textbox', {name: 'Style and voice', exact: true}).fill('Use short, direct sentences.');await page.getByRole('button', {name: 'Apply changes', exact: true}).click();await expect(page.locator('.policy-save-status')).toHaveText('Saved revision 1');
   const jobs = await (await page.request.get(`/api/projects/${p.project.project_id}/jobs`)).json();expect(jobs.filter((job: any) => job.kind === 'review')).toHaveLength(4);
   // Back in the text, the passage's Review tab labels the earlier review and suggestion.
-  await page.getByRole('button', {name: 'Close guidelines', exact: true}).click();
+  await page.getByRole('button', {name: 'Close Guidelines', exact: true}).click();
   await page.locator('[data-segment="1"]').hover();await page.locator('[data-segment="1"]').getByRole('button', {name: 'Alignment', exact: true}).click();await page.getByRole('tab', {name: /^Review/}).click();
   await expect(page.getByText('Reviewed under earlier glossary or guideline instructions.', {exact: true})).toBeVisible();await expect(page.getByText('Suggested under an earlier glossary or guidelines. Check it against the current ones.', {exact: true})).toBeVisible();
   await expect(page.getByRole('textbox', {name: 'Translation passage 1', exact: true})).toHaveText('Tibetan text.');

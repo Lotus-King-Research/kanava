@@ -13,15 +13,17 @@ test('reader keeps logical grouping, all layouts, saved position, and exact edit
   const first = page.locator('.reading-unit[data-segment="1"]');
   expect(await first.locator('[data-reader-part]').evaluateAll(nodes => nodes.map(node => (node as HTMLElement).dataset.readerPart))).toEqual(['target', 'source']);
   await expect(page.getByRole('button', {name: 'Next passages'})).toHaveCount(0);
-  // The reading layout is a visible control in the outline rail (C5).
-  await (await showRail(page)).getByLabel('Reading layout').selectOption('target_phonetics_source');
+  // The reading layout is one of Read's options, in the menu under Reading.
+  await menuCommand(page, 'Translation + phonetics + Tibetan');
   await expect(first.locator('[data-reader-part]')).toHaveCount(3);
   await goToPassage(page, 24);
   const chosen = page.locator('.reading-unit[data-segment="24"]'); await expect(chosen.locator('.source-text')).toBeVisible();
   await expect.poll(async () => {
     const state = await (await page.request.get(`/api/editions/${edition}/reading-position`)).json(); return state.position?.segment_id;
   }).toBe(24);
-  await page.reload(); await expect(page.getByLabel('Reading layout')).toHaveValue('target_phonetics_source');
+  await page.reload(); await expect(chosen.locator('.source-text')).toBeVisible();
+  await page.getByRole('button', {name: 'Application menu', exact: true}).click();
+  await expect(page.getByRole('menuitemradio', {name: 'Translation + phonetics + Tibetan', exact: true})).toHaveAttribute('aria-checked', 'true'); await page.keyboard.press('Escape');
   await expect(chosen.locator('.source-text')).toBeVisible();
   await chosen.getByRole('button', {name: 'Edit passage', exact: true}).click();
   await expect(page.getByRole('textbox', {name: 'Translation passage 24', exact: true})).toBeFocused();
@@ -47,7 +49,7 @@ test('reader typography preserves a Tibetan selection and logical scroll anchor'
   await page.getByLabel('Edit appearance for').selectOption('reader');
   const size = page.locator('[data-parameter="bo-size"] input[type="number"]'); await size.fill('38'); await size.press('Tab');
   await expect(source).toHaveCSS('font-size', '38px');
-  await page.getByRole('region', {name: 'Settings', exact: true}).getByRole('button', {name: 'Close settings', exact: true}).click();
+  await page.getByRole('region', {name: 'Settings', exact: true}).getByRole('button', {name: 'Close Settings', exact: true}).click();
   await expect.poll(() => page.evaluate(() => getSelection()?.toString())).toBe('ཆོས་ཀྱི་དབྱིངས།');
   await expect.poll(async () => Math.abs(await source.evaluate(node => { const range = document.createRange(); range.setStart(node.firstChild!, 0); range.collapse(true); return range.getBoundingClientRect().top; }) - before)).toBeLessThan(12);
   // The native selection must remain attached when distant virtual rows appear or disappear.

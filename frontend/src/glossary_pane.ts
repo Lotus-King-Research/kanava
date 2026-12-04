@@ -56,7 +56,7 @@ export class GlossaryPane {
   }
   private render(){
     const banner=this.content.querySelector('[data-recovery]');this.content.replaceChildren();if(banner)this.content.append(banner);
-    const create=iconButton('plus','New glossary collection',()=>this.create());
+    const create=iconButton('plus','New collection',()=>this.create());
     const manage=this.section('Collection',[create]);
     const menu=select([],this.collection);menu.setAttribute('aria-label','Glossary collection');
     for(const [kind,label] of [['glossary','Glossary collections'],['padma','Padma reference collections']] as const){
@@ -183,13 +183,13 @@ export class GlossaryPane {
   private advancedSection(){
     const body=el('div','glossary-advanced-content');
     const collection=this.section('Collection management',[
-      iconButton('copy','Duplicate glossary collection',()=>this.create(true)),
-      iconButton('download','Export glossary CSV',()=>this.export()),
-      iconButton('upload','Import glossary collection',async()=>{const pane=await this.ensureLegacy();await pane.openImport();}),
+      iconButton('copy','Duplicate collection',()=>this.create(true)),
+      iconButton('download','Export collection',()=>this.export()),
+      iconButton('upload','Import collection',async()=>{const pane=await this.ensureLegacy();await pane.openImport();}),
     ]);
     const history=this.section('History and recovery',[
-      iconButton('history','Glossary revision history',async()=>{const pane=await this.ensureLegacy();await pane.openHistory(this.collection);}),
-      iconButton('undo','Recover unfinished glossary drafts',()=>this.recover()),
+      iconButton('history','Revision history',async()=>{const pane=await this.ensureLegacy();await pane.openHistory(this.collection);}),
+      iconButton('undo','Recover unsaved changes',()=>this.recover()),
     ]);
     body.append(collection,history);
     const compatibility=el('details','glossary-compatibility');compatibility.append(el('summary','','Collection settings & earlier drafts'),this.legacyRoot);
@@ -214,7 +214,7 @@ export class GlossaryPane {
   }
   private async create(duplicate=false){
     if(duplicate&&this.current?.kind!=='glossary')return;
-    const modal=dialog(duplicate?'Duplicate glossary':'New glossary collection');
+    const modal=dialog(duplicate?'Duplicate collection':'New collection');
     const source=duplicate?this.collection:null,name=input(duplicate?this.current!.name+' copy':'','Collection name');
     const operationId=operation();let submitted:Record<string,unknown>|null=null;
     modal.append(field('Glossary name',name),el('p','muted','This glossary guides future translation and review for the project.'));

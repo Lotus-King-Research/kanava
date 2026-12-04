@@ -1,5 +1,8 @@
 @layer features {
   .projects-view { display: flex; flex-direction: column; gap: var(--space-4); }
+  /* Open and Project settings sit on each row, not only in its details. */
+  .projects-row-actions { white-space: nowrap; text-align: end; }
+  .projects-actions-head { color: transparent; }
   .projects-toolbar, .projects-paging { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); }
   .projects-status { margin: 0; }
   .projects-tools { display: flex; align-items: center; gap: var(--space-4); }
