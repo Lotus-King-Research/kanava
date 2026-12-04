@@ -1,6 +1,6 @@
 import {readFile} from 'node:fs/promises';
 import {test,expect,type Page} from '@playwright/test';
-import {chooseProject, collectionSettings, glossaryTerms, menuCommand} from './navigation_helpers';
+import {chooseProject, collectionSettings, glossaryAdvanced, glossaryTerms, menuCommand} from './navigation_helpers';
 const headers={'X-Kanava-Client':'glossary-pane-test'};
 async function open(page:Page){
   const p=await(await page.request.post('/__test/alignment/project',{headers})).json();
@@ -350,4 +350,25 @@ test('an import shows its collection even when another read of the collections o
   await expect(page.getByLabel('Glossary collection',{exact:true}).locator('option:checked')).toHaveText('Imported words');
   await expect(pane(page).locator('.glossary-collection-state')).toContainText('1 word');
   await expect(settings.getByLabel('Collection name',{exact:true})).toHaveValue('Imported words');
+});
+
+// Second review of #263.
+test('a read of the collections overtaken by one already shown does not draw the pane again under a word being typed',async({page})=>{
+  const {p}=await open(page);const project=p.project.project_id,shared=page.locator('.shared-collections');
+  await glossaryAdvanced(page);await shared.locator(':scope > summary').click();
+  await expect(shared.getByLabel('Shared collection selection',{exact:true})).toBeVisible();
+  // Applying shared collections reads the collections again; that read is held.
+  const reading=hold();let holdRead=true;
+  await page.route(url=>url.pathname===`/api/projects/${project}/glossary`,async route=>{
+    if(route.request().method()!=='GET'||!holdRead)return route.continue();holdRead=false;const response=await route.fetch();reading.arrived();await reading.until;await route.fulfill({response});
+  });
+  try{
+    await shared.getByRole('button',{name:'Apply shared collections',exact:true}).click();await reading.sent;
+    // Shown again, the window reads the collections again: that newer read is drawn.
+    const drawn=page.waitForResponse(response=>new URL(response.url()).pathname===`/api/projects/${project}/glossary`&&response.request().method()==='GET');
+    await page.evaluate(()=>{(document.activeElement as HTMLElement|null)?.blur();document.dispatchEvent(new Event('visibilitychange'));});await drawn;
+    const tibetan=pane(page).getByLabel('Tibetan',{exact:true});await tibetan.click();await tibetan.pressSequentially('བོད');
+    reading.release();await page.waitForTimeout(500);
+    await expect(tibetan).toBeFocused();await expect(tibetan).toHaveValue('བོད');
+  }finally{reading.release();}
 });

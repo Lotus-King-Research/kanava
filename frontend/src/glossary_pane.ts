@@ -23,8 +23,9 @@ type Tools = Record<'duplicate'|'import'|'export'|'usage'|'history'|'recover',HT
 export class GlossaryPane {
   private data!:Overview;
   private collection=''; private query=''; private across=false; private ticket=0; private timer=0;
-  // Reads of the collections and changes of the project's glossary made here, in order; dataSequence is the one `data` holds.
-  private overviewSequence=0; private dataSequence=0; private redraw=false;
+  // Reads of the collections and changes of the project's glossary made here, in order; dataSequence is the one `data` holds
+  // and drawn the one the pane last showed.
+  private overviewSequence=0; private dataSequence=0; private drawn=0; private redraw=false;
   private content=el('div','glossary-content'); private help=el('section','glossary-help');
   private results=el('div','glossary-results'); private resultStatus=el('p','muted glossary-search-status');
   // One editor: the menu chooses the collection, and every action and setting below acts on it. Advanced is built once,
@@ -70,7 +71,7 @@ export class GlossaryPane {
     // While a collection choice is under way the pane is not drawn again: a redraw would bring back an enabled menu on the
     // earlier collection. The choice draws it once it ends, with the newest collections.
     if(this.changingCollection){this.redraw=true;return;}
-    this.redraw=false;
+    this.redraw=false;this.drawn=this.dataSequence;
     // The recovery link and Advanced keep their place; the collection's own sections are drawn again above Advanced.
     const keep:(Element|null)[]=[this.content.querySelector('[data-recovery]'),this.advancedBox];
     for(const child of [...this.content.children])if(!keep.includes(child))child.remove();
@@ -175,9 +176,10 @@ export class GlossaryPane {
     this.ticket++;this.render();
     if(this.settings?.open&&this.editable)void this.ensureSettings().catch(report);
   }
-  /** The collections read again (a revision saved in Collection settings, a change of use); the same collection stays. */
+  /** The collections read again (a revision saved in Collection settings, a change of use); the same collection stays.
+   * A read overtaken by one already drawn draws nothing again, so it never interrupts what is being typed meanwhile. */
   private async reread(){
-    await this.overview();if(!this.root.isConnected)return;
+    await this.overview();if(!this.root.isConnected||this.drawn===this.dataSequence)return;
     this.ticket++;this.render();
   }
   /** Shows another collection without choosing it for the project: where a draft recovered into Collection settings, or
@@ -349,8 +351,11 @@ export class GlossaryPane {
   private async history(){const id=this.collection,pane=await this.ensureSettings();await pane.openHistory(id);}
   private async recover(){await this.openSettings();const pane=await this.ensureSettings();await pane.openRecovery();}
   private async refresh(id?:string){
-    this.ticket++;await this.overview();if(!this.root.isConnected)return;
-    this.use(id??(this.data.collections.some(c=>c.id===this.collection)?this.collection:this.data.selected_id??''));
+    await this.overview();if(!this.root.isConnected)return;
+    const target=id??(this.data.collections.some(c=>c.id===this.collection)?this.collection:this.data.selected_id??'');
+    // Read again on its own (the window shown again), the pane is drawn only when there is something newer to show.
+    if(!id&&target===this.collection&&this.drawn===this.dataSequence)return;
+    this.use(target);
   }
   private async import(){
     await flushPolicies();
