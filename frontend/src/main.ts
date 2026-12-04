@@ -46,7 +46,7 @@ import {Appearance} from './appearance';
 import {themeLabels} from './theme';
 import {watchTibetan} from './tibetan';
 import {ResearchPane} from './research';
-import {PolicyPane} from './policies';
+import {PolicyPane, type PolicyHost} from './policies';
 import {GlossaryPane} from './glossary_pane';
 import {installTooltips} from './tooltips';
 import {GlossaryTable} from './glossary_table';
@@ -2716,7 +2716,7 @@ class Workbench {
     if(name==='glossary') {
       this.glossaryPane=new GlossaryPane(root,this.project.project.project_id,this.edition,this.appearance.libraryId,{
         table:(id,entry)=>this.openGlossaryTable(id,entry),
-        legacy:node=>this.mountPolicy(node,'glossary'),
+        settings:(node,host)=>this.mountPolicy(node,'glossary',host),
         dictionaries:()=>this.openSettings('dictionaries').then(()=>{}),
         shared:!!this.project.shared_by,
       });
@@ -2735,8 +2735,10 @@ class Workbench {
       if (!effective.guidelines.length) root.append(el('p', 'muted', 'No guidelines apply to this edition.'));
     } else await this.mountPolicy(root,name);
   }
-  private async mountPolicy(root:HTMLElement, mode:string) {
-    const pane = new PolicyPane(root, mode, this.project!.project.project_id, this.edition!, this.appearance.libraryId, async mode => {await this.openPanel(mode);if(mode==='glossary')await this.glossaryPane?.showLegacy();}, async impact => {
+  /** Guidelines' collection editor, or the Glossary's Collection settings when `host` is the Glossary. Undo moves between
+   * them with the collection it changes. */
+  private async mountPolicy(root:HTMLElement, mode:string, host?:PolicyHost) {
+    const pane = new PolicyPane(root, mode, this.project!.project.project_id, this.edition!, this.appearance.libraryId, async (mode, policyId) => {await this.openPanel(mode);if(mode==='glossary')await this.glossaryPane?.showSettings(policyId);}, async impact => {
       await this.flush(); if (this.project?.project.project_id !== impact.project_id) await this.openProject(impact.project_id);
       await this.navigateProjectMatch({project_id: impact.project_id, kind: 'source', side: 'source', doc_key: '', record_id: '', record_ref: '',
         text_sha256: impact.source_sha256, text_version_id: impact.text_version_id, source_edition_id: impact.source_edition_id,
@@ -2744,7 +2746,7 @@ class Workbench {
         end: impact.occurrences[0]?.end ?? Array.from(impact.source_text).length, matched_text: impact.occurrences[0]?.term ?? impact.source_text, preview: '', preview_start: 0});
       // A policy's effect on a passage shows as findings, in Review.
       await this.openInspector('review');
-    }, policy => this.openGlossaryTable(policy.policy_id));await pane.mount();return pane;
+    }, host);await pane.mount();return pane;
   }
 }
 void startHosted().then(() => new Workbench().start()).catch(report);

@@ -89,11 +89,22 @@ export async function openProjectSettings(page:Page,section='General') {
   return settings;
 }
 
-/** Existing metadata/recovery regressions deliberately use the secondary editor. */
-export async function legacyGlossary(page:Page,timeout=5000) {
-  const advanced=page.getByRole('button',{name:'Advanced',exact:true});await expect(advanced).toBeVisible();if(await advanced.getAttribute('aria-expanded')!=='true')await advanced.click();
-  const compatibility=page.locator('.glossary-compatibility');if(await compatibility.getAttribute('open')===null)await compatibility.locator(':scope > summary').click();
-  const details=page.locator('.legacy-entry-editor');await expect(details).toBeVisible({timeout});
-  if(await details.getAttribute('open')===null)await details.locator(':scope > summary').click();
+/** The Glossary's Advanced, open: each collection action once, Collection settings, and Shared collections for this project. */
+export async function glossaryAdvanced(page:Page) {
+  const advanced=page.locator('.glossary-pane').getByRole('button',{name:'Advanced',exact:true});await expect(advanced).toBeVisible();
+  if(await advanced.getAttribute('aria-expanded')!=='true')await advanced.click();
+  await expect(advanced).toHaveAttribute('aria-expanded','true');
 }
-
+/** Collection settings of the collection the Glossary shows: its name, scope and state, its terms, and their draft. */
+export async function collectionSettings(page:Page,timeout=5000) {
+  await glossaryAdvanced(page);
+  const settings=page.locator('.glossary-settings');await expect(settings).toBeVisible();
+  if(await settings.getAttribute('open')===null)await settings.locator(':scope > summary').click();
+  await expect(settings.locator('.policy-editor')).toBeVisible({timeout});
+}
+/** All term fields, in Collection settings: every field of each term, aliases and references among them. */
+export async function glossaryTerms(page:Page,timeout=5000) {
+  await collectionSettings(page,timeout);
+  const terms=page.locator('.glossary-term-fields');await expect(terms).toBeVisible({timeout});
+  if(await terms.getAttribute('open')===null)await terms.locator(':scope > summary').click();
+}

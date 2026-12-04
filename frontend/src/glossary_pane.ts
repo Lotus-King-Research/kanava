@@ -5,24 +5,32 @@ import {iconButton} from './navigation_icons';
 import {PairDisclosure} from './surface_motion';
 import {bindFormRecovery,settleFormRecovery} from './form_recovery';
 import {dictionaryEntry} from './dictionaries';
-import {glossaryColumns, csvText} from './glossary_data';
+import {glossaryColumns} from './glossary_data';
+import {exportCollection} from './policy_extras';
+import {importPolicies} from './policy_imports';
 import {policyJournals, flushPolicies, beginPolicyComposition, endPolicyComposition} from './policy_drafts';
-import {PolicyPane} from './policies';
-import type {DictionaryEntry, Edition} from './types';
+import {collectionUsage, sharedCollections, type PolicyHost, type PolicyPane} from './policies';
+import type {DictionaryEntry, Edition, Policy} from './types';
 
-type Collection = {id:string; name:string; kind:'glossary'|'padma'; editable:boolean; active:boolean; count:number|null; incomplete?:number; scope?:string; in_use?:boolean; installed?:boolean; catalog_id?:string};
+type Collection = {id:string; name:string; kind:'glossary'|'padma'; editable:boolean; active:boolean; count:number|null; incomplete?:number; scope?:string; scope_id?:string|null; revision?:number; in_use?:boolean; installed?:boolean; catalog_id?:string};
 type Overview = {collections:Collection[]; selected_id:string|null; selection_version:number; legacy_selection:boolean};
 type Match = {kind:'glossary'|'padma'; collection_id:string; collection_name:string; entry_id:string; row?:number; cells?:string[]; editable:boolean} & Partial<DictionaryEntry>;
 type Results = {entries:Match[]; total:number; next_offset:number|null; unavailable:{id:string; name:string; state:string}[]};
 type Quick = {cells:string[]; attempt?:{operation_id:string; client_id:string; language:string; patches:{entry_id:string; before:null; after:string[]; after_id:null}[]}};
-interface Actions {table:(id:string,entry?:string)=>Promise<void>; legacy:(root:HTMLElement)=>Promise<PolicyPane>; dictionaries:()=>Promise<void>; shared?:boolean}
+interface Actions {table:(id:string,entry?:string)=>Promise<void>; settings:(root:HTMLElement,host:PolicyHost)=>Promise<PolicyPane>; dictionaries:()=>Promise<void>; shared?:boolean}
+type Tools = Record<'duplicate'|'import'|'export'|'usage'|'history'|'recover',HTMLButtonElement>;
 
 export class GlossaryPane {
   private data!:Overview;
   private collection=''; private query=''; private across=false; private ticket=0; private timer=0;
   private content=el('div','glossary-content'); private help=el('section','glossary-help');
   private results=el('div','glossary-results'); private resultStatus=el('p','muted glossary-search-status');
-  private legacyRoot=el('div','glossary-legacy'); private legacyPane:PolicyPane|null=null; private legacyFlight:Promise<PolicyPane>|null=null;
+  // One editor: the menu chooses the collection, and every action and setting below acts on it. Advanced is built once,
+  // so it stays open, and keeps its place, while the collection or its word count changes above it.
+  private settingsRoot=el('div','glossary-settings-editor'); private settingsPane:PolicyPane|null=null; private settingsFlight:Promise<PolicyPane>|null=null;
+  private advancedBox:HTMLElement|null=null; private advancedToggle:HTMLButtonElement|null=null; private tools!:Tools;
+  private settings!:HTMLDetailsElement; private sharedDetails!:HTMLDetailsElement;
+  private readonly host:PolicyHost=(()=>{const pane=this;let termsOpen=false;return {get collection(){return pane.collection;},get termsOpen(){return termsOpen;},set termsOpen(open:boolean){termsOpen=open;},show:(id:string)=>pane.show(id),saved:()=>pane.reread()};})();
   private advanced!:PairDisclosure; private quickBusy=false; private changingCollection=false; private quickState:(()=>void)|null=null; private helpSequence=0; private helpScroll=0; private helpOpen=false;
   constructor(private root:HTMLElement,private projectId:string,private edition:Edition,private library:string,private actions:Actions) {}
   private get endpoint(){return `/projects/${this.projectId}/glossary`;}
@@ -34,9 +42,9 @@ export class GlossaryPane {
     this.root.classList.add('glossary-pane');
     this.root.addEventListener('glossary:help',()=>void this.toggleHelp());
     // The collections stay current on their own (C5): coming back to this window after it was hidden reads them
-    // again, unless you are working in the pane: a quick entry under way, or the entry editor, which keeps its own draft.
+    // again, unless you are working in the pane: a quick entry under way, or Collection settings, which keep their own draft.
     const returned=()=>{if(!this.root.isConnected){document.removeEventListener('visibilitychange',returned);return;}
-      if(document.visibilityState!=='visible'||this.legacyPane||this.legacyFlight||this.root.closest('[hidden]')||this.root.contains(document.activeElement)||this.quickBusy||recoveryStorage.getItem(this.quickKey))return;
+      if(document.visibilityState!=='visible'||this.settingsPane||this.settingsFlight||this.root.closest('[hidden]')||this.root.contains(document.activeElement)||this.quickBusy||recoveryStorage.getItem(this.quickKey))return;
       void this.refresh().catch(()=>{});};
     document.addEventListener('visibilitychange',returned);
     this.data=await api<Overview>(`${this.endpoint}?edition_id=${this.edition.translation_edition_id}`);
@@ -57,31 +65,33 @@ export class GlossaryPane {
     const panel=new PairDisclosure('glossary-details-'+operation());toggle.setAttribute('aria-label',label);toggle.setAttribute('aria-expanded','false');toggle.setAttribute('aria-controls',panel.node.id);panel.content.append(body);box.append(toggle,panel.node);return {box,panel,toggle};
   }
   private render(){
-    const banner=this.content.querySelector('[data-recovery]');this.content.replaceChildren();if(banner)this.content.append(banner);
+    // The recovery link and Advanced keep their place; the collection's own sections are drawn again above Advanced.
+    const keep:(Element|null)[]=[this.content.querySelector('[data-recovery]'),this.advancedBox];
+    for(const child of [...this.content.children])if(!keep.includes(child))child.remove();
     const create=iconButton('plus','New collection',()=>this.create());
     const manage=this.section('Collection',[create]);
     const menu=select([],this.collection);menu.setAttribute('aria-label','Glossary collection');
     for(const [kind,label] of [['glossary','Glossary collections'],['padma','Padma reference collections']] as const){
       const group=el('optgroup');group.label=label;
-      for(const c of this.data.collections.filter(c=>c.kind===kind)){const option=el('option','',c.name+(c.active?'':' · retired')+(c.kind==='padma'?' · reference'+(c.installed?'':' · not downloaded'):''));option.value=c.id;option.disabled=!c.active;group.append(option);}menu.append(group);
+      // A retired collection this project edits stays choosable, for its terms and settings; it is never put in use.
+      for(const c of this.data.collections.filter(c=>c.kind===kind)){const option=el('option','',c.name+(c.active?'':' · retired')+(c.kind==='padma'?' · reference'+(c.installed?'':' · not downloaded'):''));option.value=c.id;option.disabled=!c.active&&!c.editable;group.append(option);}menu.append(group);
     }
     if(!this.collection){const placeholder=el('option','','Choose a glossary');placeholder.value='';menu.prepend(placeholder);}menu.value=this.collection;
     menu.onchange=()=>void(async()=>{
       const chosen=this.data.collections.find(c=>c.id===menu.value);if(!chosen)return;menu.disabled=true;this.changingCollection=true;
       const controls=[...this.content.querySelectorAll<HTMLButtonElement|HTMLInputElement|HTMLTextAreaElement|HTMLSelectElement>('button,input,textarea,select')].filter(control=>control!==menu&&!control.closest('.glossary-search-row')),disabled=controls.map(control=>control.disabled);controls.forEach(control=>control.disabled=true);
-      try{await flushPolicies();if(chosen.kind==='glossary'&&chosen.editable&&chosen.scope!=='edition'){
+      try{await flushPolicies();if(chosen.kind==='glossary'&&chosen.editable&&chosen.active&&chosen.scope!=='edition'){
         const result=await api<{selected_id:string;selection_version:number}>(this.endpoint,'PUT',{expected_version:this.data.selection_version,collection_id:chosen.id});Object.assign(this.data,result);
-      }if(!this.root.isConnected)return;this.collection=chosen.id;this.ticket++;this.render();}
-      catch(error){menu.value=this.collection;report(error);}finally{this.changingCollection=false;menu.disabled=false;controls.forEach((control,index)=>control.disabled=disabled[index]);this.quickState?.();}
+      }if(!this.root.isConnected)return;this.use(chosen.id);}
+      catch(error){menu.value=this.collection;report(error);}finally{this.changingCollection=false;menu.disabled=false;controls.forEach((control,index)=>control.disabled=disabled[index]);this.syncAdvanced();this.quickState?.();}
     })();
     manage.append(menu);
     const current=this.current;
-    manage.append(el('p','glossary-collection-state muted',!current?'Create a collection to start.':current.kind==='padma'?'Padma reference · read-only'+(current.installed?'':' · not downloaded'):current.id===this.data.selected_id?'In use for this project · '+(current.count??0)+(current.count===1?' word':' words'):current.editable?'Collection for this translation edition':this.actions.shared?'Shared collection · read-only':'From another project · browse or copy'));
+    manage.append(this.stateLine());
     if(current?.kind==='glossary'&&current.editable){
-      const table=iconButton('table','Edit collection',()=>this.actions.table(current.id));table.classList.add('glossary-edit-collection');table.setAttribute('aria-pressed','false');
-      table.append(el('span','','Edit table'));const open=el('div','glossary-table-launch');open.append(table,el('small','muted','All eight columns · autosaved'));manage.append(open);
-      table.dataset.tooltip='Edit glossary table';
-      if(current.incomplete)manage.append(button(`${current.incomplete} unfinished rows · Continue in table`,()=>this.actions.table(current.id),'quiet glossary-recovery-link'));
+      const table=iconButton('table','Edit collection',()=>this.openTable(current.id));table.classList.add('glossary-edit-collection');table.setAttribute('aria-pressed','false');
+      table.append(el('span','','Edit collection'));const open=el('div','glossary-table-launch');open.append(table,el('small','muted','All eight columns · autosaved'));manage.append(open);
+      if(current.incomplete)manage.append(button(`${current.incomplete} unfinished rows · Continue in table`,()=>this.openTable(current.id),'quiet glossary-recovery-link'));
     }else if(current?.kind==='padma'){
       const references=el('div','glossary-tools');references.role='group';references.setAttribute('aria-label','Reference collection actions');
       if(!current.installed){
@@ -94,10 +104,59 @@ export class GlossaryPane {
       references.append(iconButton('research','Manage Padma reference collections',this.actions.dictionaries));
       manage.append(references,el('p','muted glossary-reference-note',`Active glossary · ${this.data.collections.find(c=>c.id===this.data.selected_id)?.name??'None'}. Copy terms to the glossary to use them in translation.`));
     }
-    this.quickState=null;this.content.append(manage);
-    if(current?.kind==='glossary'&&current.editable)this.quickEntry();
+    this.quickState=null;this.add(manage);
+    if(current?.kind==='glossary'&&current.editable&&current.active)this.quickEntry();
     this.searchSection();if(!this.actions.shared)this.advancedSection();
     if(current)void this.search().catch(report);
+  }
+  /** A section goes above Advanced, which keeps its place. */
+  private add(node:HTMLElement){this.content.insertBefore(node,this.advancedBox?.parentNode===this.content?this.advancedBox:null);}
+  private get editable(){const current=this.current;return current?.kind==='glossary'&&current.editable;}
+  /** What the collection is to this project. One shown without being chosen (an import, a recovered draft) offers its use. */
+  private stateLine(){
+    const current=this.current,line=el('p','glossary-collection-state muted',this.stateText());
+    if(current?.kind==='glossary'&&current.editable&&current.active&&current.scope!=='edition'&&!current.in_use&&!this.actions.shared)
+      line.append(' · ',button('Use for this project',()=>this.useForProject(current),'quiet glossary-use'));
+    return line;
+  }
+  private stateText(){
+    const current=this.current;if(!current)return 'Create a collection to start.';
+    if(current.kind==='padma')return 'Padma reference · read-only'+(current.installed?'':' · not downloaded');
+    if(!current.editable)return this.actions.shared?'Shared collection · read-only':'From another project · browse or copy';
+    const words=(current.count??0)+(current.count===1?' word':' words');
+    if(!current.active)return 'Retired · '+words+' · not used in translation. Collection settings can reactivate it.';
+    if(current.scope==='edition')return 'Collection for this translation edition · '+words;
+    return (current.in_use?'In use for this project · ':'Not in use for this project · ')+words+(current.active?'':' · retired');
+  }
+  private async useForProject(chosen:Collection){
+    await flushPolicies();
+    const result=await api<{selected_id:string;selection_version:number}>(this.endpoint,'PUT',{expected_version:this.data.selection_version,collection_id:chosen.id});Object.assign(this.data,result);await this.reread();
+  }
+  /** Shows a collection. Collection settings follow it, drawn again for it when they are open. */
+  private use(id:string){
+    if(id!==this.collection){this.collection=id;this.dropSettings();}
+    this.ticket++;this.render();
+    if(this.settings?.open&&this.editable)void this.ensureSettings().catch(report);
+  }
+  /** The collections read again (a revision saved in Collection settings, a change of use); the same collection stays. */
+  private async reread(){
+    this.data=await api<Overview>(`${this.endpoint}?edition_id=${this.edition.translation_edition_id}`);
+    if(this.root.isConnected){this.ticket++;this.render();}
+  }
+  /** Shows another collection without choosing it for the project: where a draft recovered into Collection settings, or
+   * undo from Guidelines, belongs. False when the Glossary cannot show it. */
+  private async show(id:string){
+    if(id===this.collection)return true;
+    if(!this.data.collections.some(c=>c.id===id))this.data=await api<Overview>(`${this.endpoint}?edition_id=${this.edition.translation_edition_id}`);
+    const target=this.data.collections.find(c=>c.id===id);
+    if(!this.root.isConnected||target?.kind!=='glossary'||!target.editable)return false;
+    await flushPolicies();await this.openSettings();this.use(id);return true;
+  }
+  /** Edit collection, and a word's row. The table edits the saved collection, so it waits for a draft of that collection in
+   * Collection settings to be applied or discarded there: opening a table never applies one. */
+  private async openTable(id:string,entry?:string){
+    if(this.settingsPane?.pendingFor(id)){await this.openSettings();throw new Error('Apply or discard the draft in Collection settings before editing the collection table.');}
+    await this.actions.table(id,entry);
   }
   private quickEntry(){
     let quick:Quick={cells:Array(8).fill('')};try{quick=JSON.parse(recoveryStorage.getItem(this.quickKey)??'null')??quick;}catch{/* Preserve unreadable recovery outside this form. */}
@@ -122,7 +181,7 @@ export class GlossaryPane {
     }
     const fields=el('div','glossary-quick-fields');fields.append(field('Tibetan',controls[0]),field('English',controls[1]),add);
     const extra=el('div','glossary-extra-fields');for(let i=2;i<8;i++)extra.append(field(glossaryColumns[i],controls[i]));
-    const details=this.disclosure('More word details',extra);form.append(fields,details.box,note);section.append(form);this.content.append(section);
+    const details=this.disclosure('More word details',extra);form.append(fields,details.box,note);section.append(form);this.add(section);
     const submit=async()=>{
       if(this.quickBusy||this.changingCollection||composing||!quick.attempt&&(!quick.cells[0].trim()||!quick.cells[1].trim()))return;
       this.quickBusy=true;state();note.textContent='Adding word…';
@@ -131,7 +190,7 @@ export class GlossaryPane {
       try{const result=await api<{rows:unknown[]}>(this.table(collection),'PATCH',attempted,attempted.operation_id);
         settleFormRecovery<Quick>(key,q=>q.attempt?.operation_id===attempted.operation_id,q=>{
           const next=structuredClone(q);if(JSON.stringify(next.cells)===JSON.stringify(attempted.patches[0].after))next.cells=Array(8).fill('');delete next.attempt;return next;
-        },'Word added · saved');if(this.current?.id===collection){this.current.count=result.rows.length;const line=this.content.querySelector('.glossary-collection-state');if(line)line.textContent='In use for this project · '+result.rows.length+(result.rows.length===1?' word':' words');}
+        },'Word added · saved');if(this.current?.id===collection){this.current.count=result.rows.length;this.content.querySelector('.glossary-collection-state')?.replaceWith(this.stateLine());}
         if(form.isConnected){controls[0].focus({preventScroll:true});await this.search();}
       }catch(error){if(error instanceof ApiError&&error.status>=400&&error.status<500&&![408,409,429].includes(error.status)){settleFormRecovery<Quick>(key,q=>q.attempt?.operation_id===attempted.operation_id,q=>{const next=structuredClone(q);delete next.attempt;return next;},'Word not added. Check the fields and try again.');}else note.textContent='Addition unconfirmed. Retry Add word without creating a duplicate.';report(error);}
       finally{this.quickBusy=false;state();this.quickState?.();}
@@ -145,10 +204,11 @@ export class GlossaryPane {
     const scope=select([{value:'current',label:'This collection'},{value:'all',label:'All collections'}],this.across?'all':'current');scope.setAttribute('aria-label','Search in');
     const update=()=>{this.query=query.value;this.across=scope.value==='all';clearTimeout(this.timer);this.ticket++;this.results.inert=true;this.timer=window.setTimeout(()=>void this.search().catch(report),180);};
     query.oninput=update;scope.onchange=update;query.onkeydown=event=>{if(event.key==='Enter'&&!event.isComposing){clearTimeout(this.timer);void this.search().catch(report);}};
-    row.append(query,scope);this.results=el('div','glossary-results');this.resultStatus=el('p','muted glossary-search-status');this.resultStatus.role='status';section.append(row,this.resultStatus,this.results);this.content.append(section);
+    row.append(query,scope);this.results=el('div','glossary-results');this.resultStatus=el('p','muted glossary-search-status');this.resultStatus.role='status';section.append(row,this.resultStatus,this.results);this.add(section);
   }
   private async search(offset=0){
     const ticket=++this.ticket,collection=this.across?'all':this.collection,results=this.results,status=this.resultStatus;
+    if(!this.across&&this.current?.kind==='glossary'&&!this.current.active){results.replaceChildren();results.inert=false;status.textContent='Find a word searches active collections. This one’s terms are in Collection settings.';return;}
     if(!collection||this.across&&!this.query.trim()){results.replaceChildren();results.inert=false;status.textContent=this.across?'Search glossaries and downloaded Padma references.':'';return;}
     results.inert=true;status.textContent='Searching…';
     try{const page=await api<Results>(`${this.endpoint}/search?`+new URLSearchParams({edition_id:this.edition.translation_edition_id,query:this.query,collection,offset:String(offset)}));
@@ -160,7 +220,7 @@ export class GlossaryPane {
         if(match.kind==='glossary'){
           const title=el('div','glossary-word-title');title.append(el('span','tibetan',match.cells![0]||'Unfinished Tibetan'),el('span','glossary-english',match.cells![1]||'English not entered'));card.append(title,el('small','muted',match.collection_name));
           if(match.cells![2])card.append(el('p','glossary-word-excerpt',match.cells![2]));
-          if(match.editable)actions.append(iconButton('table','Edit word in table',()=>this.actions.table(match.collection_id,match.entry_id)));
+          if(match.editable)actions.append(iconButton('table','Edit word in table',()=>this.openTable(match.collection_id,match.entry_id)));
         }else{card.append(dictionaryEntry(match as DictionaryEntry));}
         actions.append(iconButton('copy',match.kind==='padma'?'Copy to glossary draft':'Copy word to selected glossary',()=>this.copyWord(match)));card.append(actions);results.append(card);
       }
@@ -177,42 +237,89 @@ export class GlossaryPane {
     if(!destination){void this.create();return;}
     const key=`kanava-glossary-quick:${this.library}:${clientId}:${destination.id}`;
     const old=JSON.parse(recoveryStorage.getItem(key)??'null') as Quick|null;
-    if(old?.attempt||old?.cells.some(v=>v)){report(new Error('Finish the word already in quick entry before copying another.'));this.collection=destination.id;this.render();return;}
+    if(old?.attempt||old?.cells.some(v=>v)){report(new Error('Finish the word already in quick entry before copying another.'));this.use(destination.id);return;}
     const cells=match.cells?[...match.cells]:[match.headword??'','',new DOMParser().parseFromString(match.description??'','text/html').body.textContent??'','','','',`${match.collection_name} · entry ${match.entry_number} · ${match.data_revision}\nSource SHA-256: ${match.data_sha256}`,''];
-    recoveryStorage.setItem(key,JSON.stringify({cells}));this.collection=destination.id;this.render();
+    recoveryStorage.setItem(key,JSON.stringify({cells}));this.use(destination.id);
     this.content.querySelector<HTMLInputElement>('.glossary-quick-fields input[aria-label="English"]')?.focus({preventScroll:true});
   }
+  /** Advanced, built once: each collection action once, for the collection the menu shows; Collection settings, the
+   * same collection's name, scope, state and every term field; and which shared collections apply to this project. */
   private advancedSection(){
-    const body=el('div','glossary-advanced-content');
-    const collection=this.section('Collection management',[
-      iconButton('copy','Duplicate collection',()=>this.create(true)),
-      iconButton('download','Export collection',()=>this.export()),
-      iconButton('upload','Import collection',async()=>{const pane=await this.ensureLegacy();await pane.openImport();}),
-    ]);
-    const history=this.section('History and recovery',[
-      iconButton('history','Revision history',async()=>{const pane=await this.ensureLegacy();await pane.openHistory(this.collection);}),
-      iconButton('undo','Recover unsaved changes',()=>this.recover()),
-    ]);
-    body.append(collection,history);
-    const compatibility=el('details','glossary-compatibility');compatibility.append(el('summary','','Collection settings & earlier drafts'),this.legacyRoot);
-    compatibility.addEventListener('toggle',()=>{if(compatibility.open)void this.ensureLegacy().catch(report);});body.append(compatibility);
-    const advanced=this.disclosure('Advanced',body);advanced.box.classList.add('glossary-advanced');this.advanced=advanced.panel;this.content.append(advanced.box);
+    if(!this.advancedBox){
+      const tools:Tools={
+        duplicate:iconButton('copy','Duplicate collection',()=>this.create(true)),
+        import:iconButton('upload','Import collection',()=>this.import()),
+        export:iconButton('download','Export collection',()=>this.export()),
+        usage:iconButton('info','Used by',()=>collectionUsage(this.collection)),
+        history:iconButton('history','Revision history',()=>this.history()),
+        recover:iconButton('undo','Recover unsaved changes',()=>this.recover()),
+      };this.tools=tools;
+      const body=el('div','glossary-advanced-content');
+      body.append(this.section('Collection management',[tools.duplicate,tools.import,tools.export,tools.usage]),this.section('History and recovery',[tools.history,tools.recover]));
+      this.settings=el('details','glossary-settings');this.settings.append(el('summary','','Collection settings'),this.settingsRoot);
+      this.settings.addEventListener('toggle',()=>{if(this.settings.open&&this.editable)void this.ensureSettings().catch(report);});
+      this.sharedDetails=this.sharedSection();body.append(this.settings,this.sharedDetails);
+      const advanced=this.disclosure('Advanced',body);advanced.box.classList.add('glossary-advanced');
+      this.advanced=advanced.panel;this.advancedToggle=advanced.toggle;this.advancedBox=advanced.box;this.content.append(advanced.box);
+    }
+    this.syncAdvanced();
   }
-  private async ensureLegacy(){
-    if(this.legacyFlight)return this.legacyFlight;if(!this.legacyPane){this.legacyFlight=this.actions.legacy(this.legacyRoot);try{this.legacyPane=await this.legacyFlight;}finally{this.legacyFlight=null;}}
-    return this.legacyPane;
+  /** Some actions need a glossary collection, and history and settings one this project edits; the others act on any. */
+  private syncAdvanced(){
+    if(!this.advancedBox)return;
+    const glossary=this.current?.kind==='glossary';
+    this.tools.duplicate.disabled=this.tools.export.disabled=this.tools.usage.disabled=!glossary;this.tools.history.disabled=!this.editable;
+    this.settings.hidden=!this.editable;
   }
-  async showLegacy(){if(this.actions.shared)return;const toggle=this.content.querySelector<HTMLElement>('.glossary-advanced>.glossary-disclosure-toggle');toggle?.setAttribute('aria-expanded','true');await this.advanced.set(true);const details=this.content.querySelector<HTMLDetailsElement>('.glossary-compatibility');if(details)details.open=true;await this.ensureLegacy();}
-  private async recover(){
-    const toggle=this.content.querySelector<HTMLElement>('.glossary-advanced>.glossary-disclosure-toggle');toggle?.setAttribute('aria-expanded','true');await this.advanced.set(true);
-    const details=this.content.querySelector<HTMLDetailsElement>('.glossary-compatibility');if(details)details.open=true;
-    const pane=await this.ensureLegacy();await pane.openRecovery();
+  private sharedSection(){return sharedCollections(this.projectId,this.edition,flushPolicies,()=>this.sharedApplied());}
+  private async sharedApplied(){
+    // As in Guidelines, the section closes once applied. Collection settings read the collections' new use.
+    const next=this.sharedSection();this.sharedDetails.replaceWith(next);this.sharedDetails=next;this.dropSettings();await this.reread();
+    if(this.settings.open&&this.editable)await this.ensureSettings();
   }
-  private async refresh(){this.ticket++;this.legacyPane=null;this.data=await api<Overview>(`${this.endpoint}?edition_id=${this.edition.translation_edition_id}`);if(this.root.isConnected){if(!this.data.collections.some(c=>c.id===this.collection))this.collection=this.data.selected_id??'';this.render();}}
-  private async export(){
-    if(this.current?.kind!=='glossary')return;
-    const table=await api<{rows:{entry_id:string;cells:string[]}[]}>(this.table(this.collection));
-    const url=URL.createObjectURL(new Blob([csvText(table.rows)],{type:'text/csv;charset=utf-8'}));const link=el('a');link.href=url;link.download=this.current.name+'.csv';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  /** Advanced, open at Collection settings. */
+  private async openSettings(){
+    if(!this.advancedBox)return;
+    if(!this.advanced.open){this.advancedToggle?.setAttribute('aria-expanded','true');await this.advanced.set(true);}
+    this.settings.open=true;
+  }
+  private async ensureSettings(){
+    if(this.settingsPane)return this.settingsPane;
+    if(this.settingsFlight)return this.settingsFlight;
+    // Each editor has its own root, so one left behind for another collection stops drawing once it is detached.
+    const root=el('div','glossary-settings-pane');this.settingsRoot.replaceChildren(root);
+    const flight=this.actions.settings(root,this.host);this.settingsFlight=flight;
+    try{const pane=await flight;if(this.settingsFlight===flight)this.settingsPane=pane;return pane;}
+    finally{if(this.settingsFlight===flight)this.settingsFlight=null;}
+  }
+  private dropSettings(){this.settingsPane=null;this.settingsFlight=null;this.settingsRoot.replaceChildren();}
+  /** Collection settings, for undo from Guidelines: at the collection that undo changes, when the Glossary can show it. */
+  async showSettings(policyId?:string){
+    if(this.actions.shared)return;
+    if(policyId&&policyId!==this.collection&&await this.show(policyId))return;
+    await this.openSettings();if(this.editable)await this.ensureSettings();
+  }
+  private async history(){const id=this.collection,pane=await this.ensureSettings();await pane.openHistory(id);}
+  private async recover(){await this.openSettings();const pane=await this.ensureSettings();await pane.openRecovery();}
+  private async refresh(id?:string){
+    this.ticket++;this.data=await api<Overview>(`${this.endpoint}?edition_id=${this.edition.translation_edition_id}`);
+    if(this.root.isConnected)this.use(id??(this.data.collections.some(c=>c.id===this.collection)?this.collection:this.data.selected_id??''));
+  }
+  private async import(){
+    await flushPolicies();
+    const into=this.data.collections.filter(c=>c.kind==='glossary'&&c.editable).map(c=>({policy_id:c.id,name:c.name,scope:c.scope??'project',scope_id:c.scope_id??null}));
+    importPolicies(this.projectId,this.edition,into,policy=>this.imported(policy));
+  }
+  /** An import shows the collection it made or added to, without choosing it for the project; Collection settings read it again. */
+  private async imported(policy:Policy){
+    this.data=await api<Overview>(`${this.endpoint}?edition_id=${this.edition.translation_edition_id}`);if(!this.root.isConnected)return;
+    this.dropSettings();this.use(this.data.collections.some(c=>c.id===policy.policy_id)?policy.policy_id:this.collection);
+  }
+  /** Export collection: the table as CSV, unfinished rows included, or the saved collection, complete, as JSON. */
+  private export(){
+    const current=this.current;if(current?.kind!=='glossary')return;
+    const table=()=>api<{revision:number;rows:{entry_id:string;cells:string[]}[]}>(this.table(current.id));
+    exportCollection(current.name,async()=>(await api<{policy:Policy}>(`/policies/${current.id}/revisions/${(await table()).revision}`)).policy,async()=>(await table()).rows);
   }
   private async create(duplicate=false){
     if(duplicate&&this.current?.kind!=='glossary')return;
@@ -225,7 +332,7 @@ export class GlossaryPane {
       submitted??={name:name.value,source_id:source,expected_selection_version:this.data.selection_version};
       try{
         const result=await api<{selected_id:string;selection_version:number}>(this.endpoint+'/collections','POST',submitted,operationId);
-        Object.assign(this.data,result);this.collection=result.selected_id;await this.refresh();modal.close();
+        Object.assign(this.data,result);await this.refresh(result.selected_id);modal.close();
       }catch(error){
         if(error instanceof ApiError&&error.status>=400&&error.status<500&&![408,429].includes(error.status)){submitted=null;name.disabled=false;}
         throw error;
@@ -236,12 +343,13 @@ export class GlossaryPane {
     this.help.id='glossary-help-'+operation();this.root.closest('.fullscreen-view')?.querySelector('.glossary-info')?.setAttribute('aria-controls',this.help.id);
     this.help.append(el('h3','','Translation vocabulary'),el('p','','A glossary sets preferred translations for Tibetan terms.'));
     for(const [heading,text] of [
-      ['Choose once for the project','Select the project glossary in the collection menu. Edition overrides are listed in Advanced.'],
+      ['Choose once for the project','Select the project glossary in the collection menu. Every action and setting acts on the collection it shows. Retired collections stay in the menu for their terms and settings.'],
       ['Add a word quickly','Enter Tibetan and English, then press Enter or select + to save. Optional fields are under More word details. Unsubmitted entries are stored in this browser.'],
       ['Work in the table','The table shows all eight columns and autosaves edits. Paste rows to extend the table. Select × to return to the text.'],
       ['Find words across collections','Search this collection or select All collections. Results show the source collection. The row icon opens the term in its table.'],
       ['Padma is reference material','Padma collections are read-only references. Download sources from Dictionaries.'],
-      ['Recover earlier work','Open unfinished drafts from the recovery link. Revision history and earlier settings are in Advanced.'],
+      ['Manage the collection','Advanced has each collection action once: duplicate, import, export, used by, revision history and recovery. Collection settings hold its name, scope and state, and every field of each term.'],
+      ['Recover earlier work','Open unfinished drafts from the recovery link or Recover unsaved changes, whose Recovery history keeps earlier saved drafts. Revision history restores an earlier revision.'],
     ])this.help.append(el('h4','',heading),el('p','',text));
     this.help.append(button('Back to glossary',()=>this.toggleHelp(false),'quiet'));
   }

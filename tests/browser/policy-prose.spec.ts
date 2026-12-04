@@ -1,4 +1,4 @@
-import {legacyGlossary, menuCommand} from './navigation_helpers';
+import {glossaryTerms, menuCommand} from './navigation_helpers';
 import {chooseProject} from './navigation_helpers';
 import {test, expect, type Page, type Locator} from '@playwright/test';
 const headers = {'X-Kanava-Client': 'kanava-local-v1'};
@@ -57,8 +57,11 @@ test('rich guidelines retain exact Unicode, backwards ranges, reload undo and im
 });
 
 test('glossary definitions and reference passages preserve links and emphasis through term undo', async ({page}) => {
+  // The Glossary edits a collection once it exists: Guidelines creates it, empty.
   await open(page);
-  await menuCommand(page, 'Glossary');await legacyGlossary(page);
+  await page.getByRole('button', {name: 'Apply changes', exact: true}).click();
+  await expect(page.locator('.policy-save-status')).toHaveText('Saved revision 1');
+  await menuCommand(page, 'Glossary');await glossaryTerms(page);
   await page.getByRole('button', {name: '+ Add term', exact: true}).click();
   await box(page, 'Tibetan term').fill('བོད་');
   await box(page, 'Preferred translation').fill('Tibetan');
@@ -78,9 +81,9 @@ test('glossary definitions and reference passages preserve links and emphasis th
   await saved(page);
   await expect(box(page, 'Referenced passage').locator('em')).toHaveText('བོད་');
   await page.getByRole('button', {name: 'Apply changes', exact: true}).click();
-  await expect(page.locator('.policy-save-status')).toHaveText('Saved revision 1');
-  const id = await page.getByLabel('Collection', {exact: true}).inputValue();
-  const entry = (await (await page.request.get(`/api/policies/${id}/revisions/1`)).json()).policy.entries[0];
+  await expect(page.locator('.policy-save-status')).toHaveText('Saved revision 2');
+  const id = await page.getByLabel('Glossary collection', {exact: true}).inputValue();
+  const entry = (await (await page.request.get(`/api/policies/${id}/revisions/2`)).json()).policy.entries[0];
   expect(entry.prose_marks.definition).toEqual([{start: 2, end: 10, kind: 'link', href: 'https://example.org/reference'}]);
   expect(entry.references[0].passage_marks).toEqual([{start: 0, end: 4, kind: 'italic', href: null}]);
 });

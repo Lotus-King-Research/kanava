@@ -1,18 +1,16 @@
 import {setIcon, type NavigationIcon} from './navigation_icons';
 
+// The draft's own commands in the Glossary's Collection settings; the Glossary carries the collection actions.
 const icons: Record<string, NavigationIcon> = {
   'Apply changes':'check', 'Discard changes':'close',
   'Compare with saved version':'research', 'Retry draft save':'refresh',
-  'Keep as a separate draft':'copy', 'Duplicate collection':'copy',
-  'Export collection':'download', 'Import collection':'upload',
-  'Revision history':'history', 'Used by':'info',
-  'Recover unsaved changes':'undo', 'Recovery history':'history',
+  'Keep as a separate draft':'copy',
   'Undo change':'undo', 'Redo change':'redo',
-  'Affected passages':'research', 'Apply shared collections':'check',
+  'Affected passages':'research',
   '+ Add term':'plus', 'Add reference':'plus', 'Remove reference':'close',
 };
 
-/** Retain each existing command and accessible name while quieting legacy controls. */
+/** Retain each command and accessible name while matching the Glossary's icon controls. */
 export function compactPolicyActions(root: HTMLElement) {
   let pending = false;
   const render = () => {

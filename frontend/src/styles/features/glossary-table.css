@@ -34,7 +34,7 @@
   .glossary-table-footer button { font-size: var(--text-sm); }
   .glossary-conflict { padding: var(--space-3) 0; border-top: 1px solid var(--hairline); white-space: pre-wrap; }
   .glossary-edit-collection { width: 100%; margin: var(--space-3) 0; }
-  .legacy-entry-editor { margin-top: var(--space-4); padding-top: var(--space-3); border-top: 1px solid var(--hairline); }
+  .glossary-term-fields { margin-top: var(--space-4); padding-top: var(--space-3); border-top: 1px solid var(--hairline); }
 
   @media (width < 900px) {
     .glossary-table-actions { flex-basis: 100%; margin-left: 0; }
