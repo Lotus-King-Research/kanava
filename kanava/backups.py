@@ -392,14 +392,15 @@ class Backups:
         return path
 
     def save_preferences(self, data, expected_version, operation_id=None):
-        preferences = BackupPreferences.model_validate(data)
-        preferences.directory = str(self.directory(preferences.directory))
-        # A save sent again with its operation, after its answer was lost, is applied once (#120).
+        # A save sent again with its operation, after its answer was lost, is applied once (#120), and gets that answer
+        # before its directory is checked again (#221).
         payload = {"data": data, "expected_version": expected_version}
         with self.r.transaction() as db:
             prior = self.r.operation(db, operation_id, payload) if operation_id else None
             if prior is not None:
                 return prior
+            preferences = BackupPreferences.model_validate(data)
+            preferences.directory = str(self.directory(preferences.directory))
             version = self.r.save_setting(db, "global", "backup", preferences.model_dump(), expected_version)
             result = {"data": preferences.model_dump(), "version": version}
             if operation_id:

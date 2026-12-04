@@ -8,14 +8,22 @@ export class ApiError extends Error {
  * open: a reload keeps it, and a window duplicated or opened from another, which copies its session, takes a different one,
  * so two windows never write one journal. A window opened later, after a restart for one, takes an identity no open window
  * holds, the most recently used first, so the journals and drafts it left are found again (#120). */
-const sessionKey = 'kanava-client', knownKey = 'kanava-clients' + (hostedAccount ? ':' + hostedAccount : '');
+const sessionKey = 'kanava-client', seenPrefix = `kanava-client-seen:${hostedAccount}:`;
 const stored = (() => { try { return sessionStorage.getItem(sessionKey); } catch { return null; } })();
 export let clientId = stored ?? crypto.randomUUID();
+/** Every identity a window here has held, the most recently used first. Each window writes only its own entry, and
+ * identities are taken up again rather than added, so the list stays as long as the most windows ever open at once (#221). */
 const known = (): [string, number][] => {
-  try { const value: unknown = JSON.parse(localStorage.getItem(knownKey) ?? '{}'); return Object.entries(value && typeof value === 'object' ? value as Record<string, number> : {}).sort((a, b) => b[1] - a[1]); }
-  catch { return []; }
+  const entries: [string, number][] = [];
+  try {
+    // The single list #216 kept becomes one entry each.
+    const legacy = 'kanava-clients' + (hostedAccount ? ':' + hostedAccount : ''), old: unknown = JSON.parse(localStorage.getItem(legacy) ?? 'null');
+    if (old && typeof old === 'object') {for (const [id, at] of Object.entries(old)) if (localStorage.getItem(seenPrefix + id) === null) localStorage.setItem(seenPrefix + id, String(at)); localStorage.removeItem(legacy);}
+    for (let i = 0; i < localStorage.length; i++) {const key = localStorage.key(i); if (key?.startsWith(seenPrefix)) entries.push([key.slice(seenPrefix.length), Number(localStorage.getItem(key)) || 0]);}
+  } catch { /* Without storage a window starts a new identity. */ }
+  return entries.sort((a, b) => b[1] - a[1]);
 };
-const used = () => { try { localStorage.setItem(knownKey, JSON.stringify(Object.fromEntries([[clientId, Date.now()] as [string, number], ...known().filter(([id]) => id !== clientId)].slice(0, 20)))); } catch { /* A later window then starts a new identity. */ } };
+const used = () => { try { localStorage.setItem(seenPrefix + clientId, String(Date.now())); } catch { /* A later window then starts a new identity. */ } };
 /** Holds an identity until this window closes; false while another open window holds it. */
 const hold = (id: string, wait = 0) => new Promise<boolean>(resolve => {
   navigator.locks.request('kanava-client:' + id, wait ? {signal: AbortSignal.timeout(wait)} : {ifAvailable: true}, lock => {
@@ -28,7 +36,15 @@ export const identity: Promise<void> = (async () => {
     if (typeof navigator.locks?.request === 'function') {
       // A reload waits for its own previous page to let go; a copied session finds its first window still holding it.
       let id = stored && await hold(stored, 1500) ? stored : null;
-      for (const [other] of known()) { if (id) break; if (other !== stored && await hold(other)) id = other; }
+      if (!id) {
+        const {held = [], pending = []} = await navigator.locks.query(), taken = new Set([...held, ...pending].map(lock => lock.name));
+        for (const [other, seen] of known()) {
+          if (other === stored || taken.has('kanava-client:' + other)) continue;
+          // An identity let go a moment ago may belong to a window that is reloading: it gets the first chance to take it back (#221).
+          const recent = seen + 1000 - Date.now(); if (recent > 0) await new Promise(resolve => setTimeout(resolve, Math.min(recent, 1000)));
+          if (await hold(other)) {id = other; break;}
+        }
+      }
       if (!id) { id = crypto.randomUUID(); await hold(id); }
       clientId = id;
     }

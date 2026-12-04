@@ -30,7 +30,7 @@ import {OutlineRail} from './outline_rail';
 import {openSuggestions, reviewFindings} from './reviews';
 import {PassageConversation, cap, counted, spell, type PassageSummary} from './passage_conversation';
 import {wordAdoption} from './word_adoption';
-import {wordBoundaries} from './token_boundaries';
+import {boundaryRecovery, wordBoundaries} from './token_boundaries';
 import './styles/index.css';
 import {LibraryBrowser} from './library_browser';
 import {completedImportForm} from './completed_import';
@@ -2370,11 +2370,11 @@ class Workbench {
       if(this.boundary!==slot||!slot.wanted||this.edition?.translation_edition_id!==eid)return;
       // Boundary editing owns its snapshot independently of the currently
       // focused inspector. A simultaneous Alignment load may supersede activation.
-      const state=await api<SegmentState>(`/editions/${eid}/segments/${id}`);
+      const state=await api<SegmentState>(`/editions/${eid}/segments/${id}`), recovery=await boundaryRecovery(`kanava-word-boundaries:${this.appearance.libraryId}:${eid}:${id}`);
       if (this.boundary !== slot || !slot.wanted || this.edition?.translation_edition_id !== eid) return;
       const row = this.scroll.querySelector<HTMLElement>(`[data-segment="${id}"]`), source = row?.querySelector<HTMLElement>('[data-side="source"]');
       if (!row || !source) return;
-      slot.editor = wordBoundaries(source, state, `kanava-word-boundaries:${this.appearance.libraryId}:${eid}:${id}`, async (boundaries, reason) => {
+      slot.editor = wordBoundaries(source, state, recovery, async (boundaries, reason) => {
         await session.flush(); if (session.conflicted) throw new Error('Resolve the translation draft before saving word boundaries.');
         const result = await api<{draft: Draft}>(`/editions/${eid}/segments/${id}/source-tokens`, 'POST', {
           operation_id: operation(), client_id: clientId, expected_sequence: state.draft?.sequence ?? 0,

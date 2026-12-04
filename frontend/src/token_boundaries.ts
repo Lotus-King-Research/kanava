@@ -7,9 +7,14 @@ import type {SegmentState} from './types';
 // The Tibetan line itself is the editing surface: Space splits the word at the caret,
 // Backspace or Delete joins across a boundary or a selection, and ⌘Z undoes. Any input
 // that would change the source text is refused, so only boundaries can change.
-export function wordBoundaries(source:HTMLElement,state:SegmentState,passage:string,save:(boundaries:number[],reason:string)=>Promise<void>,closed:()=>void){
-  // Each window keeps its own recovery copy (#120); one kept before then is taken up by the first window that opens it.
-  const key=`${passage}:${clientId}`;try{const legacy=recoveryStorage.getItem(passage);if(legacy!==null&&recoveryStorage.getItem(key)===null){recoveryStorage.setItem(key,legacy);recoveryStorage.removeItem(passage);}}catch{/* Recovery is read below. */}
+/** A passage's word-boundary recovery key in this window: each window keeps its own copy (#120). A copy kept before then is
+ * taken up by one window only, under a lock (#221); one that cannot be copied is read and written where it is. */
+export async function boundaryRecovery(passage:string):Promise<string>{
+  const own=`${passage}:${clientId}`;
+  const adopt=()=>{const legacy=recoveryStorage.getItem(passage);if(legacy===null||recoveryStorage.getItem(own)!==null)return own;try{recoveryStorage.setItem(own,legacy);}catch{return passage;}recoveryStorage.removeItem(passage);return own;};
+  try{return typeof navigator.locks?.request==='function'?await navigator.locks.request('kanava-legacy-recovery',adopt):adopt();}catch{return own;}
+}
+export function wordBoundaries(source:HTMLElement,state:SegmentState,key:string,save:(boundaries:number[],reason:string)=>Promise<void>,closed:()=>void){
   const text=state.segment.source_text,chars=Array.from(text);const initial=(state.source_tokens?.tokens??[]).slice(0,-1).map(t=>t.end);
   let cuts=[...initial];const undo:number[][]=[],redo:number[][]=[];let conflict=false;let recovered:{cuts:number[];reason:string}|null=null;
   const same=(a:number[],b:number[])=>a.length===b.length&&a.every((n,i)=>n===b[i]);
