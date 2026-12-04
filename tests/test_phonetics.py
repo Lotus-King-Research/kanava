@@ -123,3 +123,49 @@ def test_layout_marker_remains_source_linked_with_no_phonetic_output(work):
     assert mark.output_start == mark.output_end == 0
     assert phonetic.output_text == ' : bö.'
     assert phonetic.unresolved_token_ids == []
+
+
+def test_an_unselected_shared_glossary_never_governs_phonetics(work, segmented):
+    """A selected-only library collection the project has not chosen is absent from its policy, so its
+    exceptions neither change phonetics nor make retained phonetics outdated (#119)."""
+    w, _, policies, _ = work
+    phonetics = Phonetics(w)
+    source_id = segmented['source_edition']['source_edition_id']
+    project_id = segmented['project']['project_id']
+    eid = segmented['editions'][0]['translation_edition_id']
+    engine = phonetics.generate(source_id, 1)
+    assert engine.output_text == 'bö yik.'
+    hidden = GlossaryEntry(entry_id='hidden', headword='བོད་ ཡིག', preferred='Tibetan text', phonetic='HIDDEN')
+    policies.save('policy_hidden', PolicyInput(name='Library names', scope='global', selected_only=True, entries=[hidden]), 'hidden-1')
+    assert policies.context(eid)['effective']['entries'] == []
+    with w.repo.connection() as db:
+        assert phonetics.exceptions(db, project_id, source_id)['entries'] == []
+    assert phonetics.generate(source_id, 1) == engine
+    # Changing the unselected collection leaves the retained phonetics current.
+    policies.save('policy_hidden', PolicyInput(name='Library names', scope='global', selected_only=True, expected_revision=1,
+                                               entries=[hidden.model_copy(update={'phonetic': 'STILL HIDDEN'})]), 'hidden-2')
+    assert phonetics.generate(source_id, 1) == engine
+    # Once the project selects it, it governs translation and phonetics alike.
+    policies.select_shared(project_id, ['policy_hidden'], 0, 'select-hidden')
+    assert [entry['entry_id'] for entry in policies.context(eid)['effective']['entries']] == ['hidden']
+    assert phonetics.generate(source_id, 1).output_text == 'STILL HIDDEN.'
+
+
+def test_a_chosen_glossary_alone_supplies_project_phonetics(work, segmented):
+    """Once a project chooses its glossary, other collections' entries govern neither its translation nor its phonetics."""
+    w, _, policies, _ = work
+    phonetics = Phonetics(w)
+    source_id = segmented['source_edition']['source_edition_id']
+    project_id = segmented['project']['project_id']
+    eid = segmented['editions'][0]['translation_edition_id']
+    names = GlossaryEntry(entry_id='shared', headword='བོད་ ཡིག', preferred='Tibetan text', phonetic='Shared')
+    policies.save('policy_shared', PolicyInput(name='Shared names', scope='global', entries=[names]), 'shared-1')
+    policies.save('policy_own', PolicyInput(name='Own glossary', scope='project', scope_id=project_id, entries=[
+        GlossaryEntry(entry_id='own', headword='ཆོས', preferred='Dharma', phonetic='Chö')]), 'own-1')
+    assert phonetics.generate(source_id, 1).output_text == 'Shared.'
+    with w.repo.transaction() as db:
+        w.repo.save_setting(db, project_id, 'glossary_selection', {'schema_version': 1, 'collection_id': 'policy_own'}, 0)
+    assert [entry['entry_id'] for entry in policies.context(eid)['effective']['entries']] == ['own']
+    with w.repo.connection() as db:
+        assert [entry['entry_id'] for entry in phonetics.exceptions(db, project_id, source_id)['entries']] == ['own']
+    assert phonetics.generate(source_id, 1).output_text == 'bö yik.'

@@ -9,6 +9,7 @@ from .contracts import PhoneticEdit, PhoneticRevision, PhoneticUnit, SourceEditi
 from .domain import Workspace
 from .errors import fail
 from .integrity import digest, json_bytes, strict_text
+from .policies import governs, selection, supplies_entries
 from .storage import identity, now
 from .vendor.bophono import UnicodeToApi
 
@@ -69,14 +70,13 @@ class Phonetics:
         self.w, self.r = workspace, workspace.repo
 
     def exceptions(self, db, project_id: str, source_id: str):
-        selected, _ = self.r.setting(db, project_id, 'shared_policies', None)
+        # The same collections and entries govern phonetics as the project's translation policy. Source
+        # phonetics are shared by every translation edition, so an edition's own collection never supplies them.
+        shared, chosen, choosing = selection(self.r, db, project_id)
         candidates = {}
         for p in self.r.entities(db, 'policy'):
-            if not p['active'] or p['scope'] == 'edition':
-                continue
-            if p['scope'] == 'global' and selected is not None and p['policy_id'] not in selected:
-                continue
-            if p['scope'] == 'project' and p['scope_id'] != project_id:
+            if (p['scope'] == 'edition' or not governs(p, project_id, None, shared, chosen)
+                    or not supplies_entries(p, chosen, choosing)):
                 continue
             rank = 1 if p['scope'] == 'project' else 0
             for e in p['entries']:

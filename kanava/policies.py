@@ -15,6 +15,34 @@ from .storage import AUDIT_ACTOR, now
 BASELINE = "Preserve the source's meaning, qualifications, negation and uncertainty. Use modern, readable language. User style is otherwise unspecified."
 
 
+def selection(r, db, project_id):
+    """A project's collection choices: the shared collections it uses (None: every shared collection that is
+    not selected-only), the glossary it chose, and whether it has chosen one."""
+    shared, _ = r.setting(db, project_id, "shared_policies", None)
+    choice, version = r.setting(db, project_id, "glossary_selection", {})
+    return shared, choice.get("collection_id"), bool(version)
+
+
+def governs(policy, project_id, edition_id, shared, chosen):
+    """Whether an active collection applies to a project's edition: its own project or edition collection,
+    its chosen glossary, or a shared collection it uses."""
+    if not policy["active"]:
+        return False
+    if policy["scope"] == "project":
+        return policy["scope_id"] == project_id
+    if policy["scope"] == "edition":
+        return policy["scope_id"] == edition_id
+    if policy["policy_id"] == chosen:
+        return True
+    return not policy.get("selected_only") if shared is None else policy["policy_id"] in shared
+
+
+def supplies_entries(policy, chosen, choosing):
+    """Whether a governing collection's glossary entries apply: once a project has chosen its glossary,
+    only that glossary and an edition's own collections supply entries."""
+    return not choosing or policy["scope"] == "edition" or policy["policy_id"] == chosen
+
+
 class Policies:
     def __init__(self, workspace: Workspace):
         self.w, self.r = workspace, workspace.repo
@@ -188,23 +216,13 @@ class Policies:
             return {"policy_id": policy_id, "active": policy['active'], "editions": items}
 
     def effective(self, db, edition: TranslationEdition, override: dict | None = None) -> dict:
-        selection, _ = self.r.setting(db, edition.project_id, "shared_policies", None)
-        glossary_choice, glossary_version = self.r.setting(db, edition.project_id, "glossary_selection", {})
+        shared, chosen, choosing = selection(self.r, db, edition.project_id)
         collections = []
         available = self.r.entities(db, "policy")
         if override is not None:
             available = [p for p in available if p["policy_id"] != override["policy_id"]] + [dict(override)]
         for item in available:
-            if not item["active"]:
-                continue
-            if (item.get('selected_only') and item['scope'] == 'global'
-                    and item['policy_id'] not in (selection or [])
-                    and item['policy_id'] != glossary_choice.get('collection_id')):
-                continue
-            scope = item["scope"]
-            if ((scope == "project" and item["scope_id"] != edition.project_id)
-                    or (scope == "edition" and item["scope_id"] != edition.translation_edition_id)
-                    or (scope == "global" and selection is not None and item["policy_id"] not in selection and item["policy_id"] != glossary_choice.get("collection_id"))):
+            if not governs(item, edition.project_id, edition.translation_edition_id, shared, chosen):
                 continue
             item.pop("entity_version", None)
             # An exact copy is retained in every effective snapshot, independently of mutable selection.
@@ -215,7 +233,7 @@ class Policies:
         for collection in collections:
             rank = {"global": 0, "project": 1, "edition": 2}[collection["scope"]]
             for entry in collection["entries"]:
-                if glossary_version and collection["scope"] != "edition" and collection["policy_id"] != glossary_choice.get("collection_id"):
+                if not supplies_entries(collection, chosen, choosing):
                     continue
                 if not entry["active"] or entry["language"].lower() != edition.target_language.lower():
                     continue
@@ -227,7 +245,7 @@ class Policies:
                 elif current[0]["precedence"] == rank:
                     candidates[key].append(item)
             sections = {key: value for key, value in collection["guidelines"].items() if key != "prose_marks" and value.strip()}
-            if collection["scope"] == "global" and selection is not None and collection["policy_id"] not in selection:
+            if collection["scope"] == "global" and shared is not None and collection["policy_id"] not in shared:
                 sections = {}  # A glossary-only choice does not enable otherwise excluded shared instructions.
             if sections:
                 guides.append({"collection_id": collection["policy_id"], "precedence": rank, "sections": sections})
