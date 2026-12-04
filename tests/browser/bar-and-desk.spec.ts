@@ -198,6 +198,24 @@ test('the Reader shows text only, with review state on demand, stanzas grouped, 
   await expect(bar(page).locator('.bar-draft')).toHaveText(/Draft/i);
 });
 
+test('a guideline change withdraws Ready from the bar, and Read says the text is a draft again', async ({page}) => {
+  const p = await alignment(page);
+  const eid = await bar(page).getByRole('combobox', {name: 'Translation edition', exact: true}).inputValue();
+  for (const id of [1, 2, 3, 4]) {
+    const ready = await page.request.post(`/api/editions/${eid}/segments/${id}/ready`, {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()}, data: {revision: 1, acknowledge_findings: true}});
+    expect(ready.ok(), await ready.text()).toBeTruthy();
+  }
+  await selectView(page, 'reader');
+  await expect(bar(page).locator('.bar-progress-text')).toHaveText('4 / 4 Ready');
+  await expect(bar(page).locator('.bar-draft')).toBeHidden();
+  // A new project guideline applies to every passage, so the editor withholds each Ready mark.
+  const saved = await page.request.put(`/api/policies/policy_${crypto.randomUUID().replaceAll('-', '')}`, {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()},
+    data: {name: 'House style', scope: 'project', scope_id: p.project.project_id, guidelines: {style: 'Prefer plain words.'}}});
+  expect(saved.ok(), await saved.text()).toBeTruthy();
+  await expect(bar(page).locator('.bar-progress-text')).toHaveText('0 / 4 Ready');
+  await expect(bar(page).locator('.bar-draft')).toBeVisible();
+});
+
 test('the surface speaks the translator’s language, and hashes wait behind Details', async ({page}) => {
   await alignment(page);
   const words = /\b(immutable|checkpoint(ed|ing)?|retained|SHA-256|segmentation|policy|policies|pipeline|provenance)\b/i;

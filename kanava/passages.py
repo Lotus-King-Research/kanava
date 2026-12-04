@@ -9,6 +9,10 @@ from .errors import fail
 from .integrity import digest, json_bytes
 
 FILTERS = ('untranslated', 'draft', 'alignment', 'ai_findings', 'policy_updates', 'not_ready', 'ready')
+# Each edition's current policy reference, and how it differs from retained snapshots, by policy inputs. The
+# bar polls Ready progress, so a large glossary is read again only after a policy or selection changes.
+CURRENT_POLICY: dict[str, dict] = {}
+CURRENT_POLICY_LIMIT = 256
 SCOPES = {'all', 'source', 'target', 'annotations'}
 # The latest AI review of one pair revision, for the passage filter and the editor's gutter.
 AI_REVIEW = """SELECT ar.content FROM events ev
@@ -18,6 +22,31 @@ AI_REVIEW = """SELECT ar.content FROM events ev
     WHERE ev.entity_id={revision} AND ev.kind='review.created'
       AND json_extract(ar.content,'$.reviewer_kind')='ai'
     ORDER BY ev.sequence DESC LIMIT 1"""
+# An unaccepted draft that differs from the accepted head: the editor's Draft, which withholds Ready.
+DIRTY = """(d.record_id IS NOT NULL AND (h.record_id IS NULL OR
+    json_extract(d.data,'$.text') IS NOT v.target_text OR
+    COALESCE(json_extract(d.data,'$.alignment_valid'),0) != 1 OR
+    json_extract(d.data,'$.source_token_snapshot_id') IS NOT json_extract(ha.content,'$.source_token_snapshot_id') OR
+    json_extract(d.data,'$.alignment') IS NOT json_extract(ha.content,'$.alignment') OR
+    COALESCE(json_extract(d.data,'$.marks'),'[]') != COALESCE(json_extract(ma.content,'$.marks'),'[]')))"""
+# The passages of one edition that carry a Ready mark on their current accepted revision.
+READY_MARKS = """
+    SELECT s.segment_id,s.source_text,h.record_id AS head_id,h.revision,hr.artifact_ref AS head_ref,
+      """ + DIRTY + """ AS dirty,
+      rd.revision AS ready_revision,rd.ready,rd.policy_ref AS ready_policy,
+      re.kind AS ready_kind,re.entity_id AS ready_edition,ra.content AS ready_event
+    FROM ready rd
+    JOIN heads h ON h.edition_id=rd.edition_id AND h.segment_id=rd.segment_id AND h.revision=rd.revision
+    JOIN segments s ON s.text_version_id=? AND s.segment_id=rd.segment_id
+    LEFT JOIN revisions v ON v.id=h.record_id
+    LEFT JOIN records hr ON hr.id=h.record_id
+    LEFT JOIN artifacts ha ON ha.hash=hr.artifact_ref
+    LEFT JOIN drafts d ON d.edition_id=rd.edition_id AND d.segment_id=rd.segment_id
+    LEFT JOIN records mr ON mr.id=h.record_id||'_marks'
+    LEFT JOIN artifacts ma ON ma.hash=mr.artifact_ref
+    LEFT JOIN events re ON re.event_id=rd.event_id
+    LEFT JOIN artifacts ra ON ra.hash=re.artifact_ref
+    WHERE rd.edition_id=? AND rd.ready=1"""
 
 
 def finding_count(issues, review):
@@ -34,6 +63,17 @@ def ai_findings(db, head):
         return 0
     review = db.execute(AI_REVIEW.format(revision='?'), (head['pair_revision_id'],)).fetchone()
     return finding_count(len(head.get('translation_issues') or []), json.loads(review[0]) if review else None)
+
+
+def human_ready(row, edition_id):
+    """Whether a passage's Ready mark is a person's approval of its current accepted revision in this
+    edition, retained with the policy it was given under. Agent work never counts as human Ready."""
+    event = json.loads(row['ready_event']) if row['ready_event'] else {}
+    return bool(row['ready'] and row['head_id'] and row['ready_revision'] == row['revision']
+        and row['ready_kind'] == 'ready.changed' and row['ready_edition'] == edition_id
+        and event.get('actor') == 'local-user' and event.get('ready') is True
+        and event.get('segment_id') == row['segment_id'] and event.get('revision') == row['revision']
+        and event.get('pair_revision_ref') == row['head_ref'] and event.get('policy_snapshot_ref') == row['ready_policy'])
 
 
 def policy_delta(before, after):
@@ -70,16 +110,7 @@ class Passages:
             if not db.in_transaction:
                 db.execute('BEGIN')
             edition = self.w.edition(db, edition_id)
-            policy = self.s.policies.effective(db, edition)
-            current_ref = digest(json_bytes(policy))
-            deltas = {}
-            def outdated(ref, source):
-                if not ref or ref == current_ref:
-                    return False
-                if ref not in deltas:
-                    deltas[ref] = policy_delta(self.r.document(db, ref), policy)
-                every_passage, terms = deltas[ref]
-                return every_passage or any(term in source for term in terms)
+            outdated = self._outdated(db, edition)
 
             note_matches = set()
             if scope == 'annotations' or query and scope == 'all':
@@ -102,12 +133,7 @@ class Passages:
                   h.record_id AS head_id,h.revision,hr.artifact_ref AS head_ref,v.policy_ref AS head_policy,
                   COALESCE(json_array_length(json_extract(ha.content,'$.translation_issues')),0) AS translation_findings,
                   json_extract(d.data,'$.policy_snapshot_ref') AS draft_policy,
-                  (d.record_id IS NOT NULL AND (h.record_id IS NULL OR
-                    json_extract(d.data,'$.text') IS NOT v.target_text OR
-                    COALESCE(json_extract(d.data,'$.alignment_valid'),0) != 1 OR
-                    json_extract(d.data,'$.source_token_snapshot_id') IS NOT json_extract(ha.content,'$.source_token_snapshot_id') OR
-                    json_extract(d.data,'$.alignment') IS NOT json_extract(ha.content,'$.alignment') OR
-                    COALESCE(json_extract(d.data,'$.marks'),'[]') != COALESCE(json_extract(ma.content,'$.marks'),'[]'))) AS dirty,
+                  """ + DIRTY + """ AS dirty,
                   CASE WHEN d.record_id IS NOT NULL THEN json_extract(d.data,'$.alignment_valid') ELSE h.record_id IS NOT NULL END AS aligned,
                   rd.revision AS ready_revision,rd.ready,rd.policy_ref AS ready_policy,
                   re.kind AS ready_kind,re.entity_id AS ready_edition,ra.content AS ready_event,
@@ -138,12 +164,7 @@ class Passages:
                         continue
                 elif scope == 'annotations' and row['segment_id'] not in note_matches:
                     continue
-                event = json.loads(row['ready_event']) if row['ready_event'] else {}
-                authority = bool(row['ready'] and row['head_id'] and row['ready_revision'] == row['revision']
-                    and row['ready_kind'] == 'ready.changed' and row['ready_edition'] == edition_id
-                    and event.get('actor') == 'local-user' and event.get('ready') is True
-                    and event.get('segment_id') == row['segment_id'] and event.get('revision') == row['revision']
-                    and event.get('pair_revision_ref') == row['head_ref'] and event.get('policy_snapshot_ref') == row['ready_policy'])
+                authority = human_ready(row, edition_id)
                 baseline = row['draft_policy'] if row['dirty'] else row['ready_policy'] if authority else row['head_policy']
                 policy_changed = outdated(baseline, source)
                 ready = authority and not row['dirty'] and not policy_changed
@@ -164,6 +185,39 @@ class Passages:
                     'statuses': [key for key, value in flags.items() if value]})
             return {'text_version_id': edition.text_version_id, 'total': len(rows), 'items': items, 'counts': counts,
                     'query': query, 'scope': scope, 'status': status}
+
+    def _outdated(self, db, edition):
+        """Whether the policy a decision was retained under differs, for one passage's source, from the
+        edition's current applicable policy."""
+        key = self.s.policies.inputs(db, edition)
+        current, policy = CURRENT_POLICY.get(key), None
+        if current is None:
+            policy = self.s.policies.effective(db, edition)
+            current = {'ref': digest(json_bytes(policy)), 'deltas': {}}
+            while len(CURRENT_POLICY) >= CURRENT_POLICY_LIMIT:
+                CURRENT_POLICY.pop(next(iter(CURRENT_POLICY)), None)
+            CURRENT_POLICY[key] = current
+        def outdated(ref, source):
+            nonlocal policy
+            if not ref or ref == current['ref']:
+                return False
+            if ref not in current['deltas']:
+                policy = policy or self.s.policies.effective(db, edition)
+                current['deltas'][ref] = policy_delta(self.r.document(db, ref), policy)
+            every_passage, terms = current['deltas'][ref]
+            return every_passage or any(term in source for term in terms)
+        return outdated
+
+    def ready_count(self, edition_id, *, db):
+        """The index's Ready count without reading every passage: human Ready on the current accepted
+        revision, with no differing draft, and no glossary or guideline change since that applies."""
+        edition = self.w.edition(db, edition_id)
+        marked = [row for row in db.execute(READY_MARKS, (edition.text_version_id, edition_id))
+                  if human_ready(row, edition_id) and not row['dirty']]
+        if not marked:
+            return 0
+        outdated = self._outdated(db, edition)
+        return sum(not outdated(row['ready_policy'], row['source_text']) for row in marked)
 
     def unresolved(self, edition_id, after, direction, query='', scope='all', status='all'):
         if direction not in {-1, 1} or after < 0:
