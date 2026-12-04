@@ -427,8 +427,10 @@ class PassageFixes:
             if execution is not None:
                 # The job history shows the member's attempt and why it stopped, as for an unbatched correction.
                 self._member_attempt(db, current, execution)
-                run, _ = self.r.entity(db, current.pipeline_run_id, PipelineRun, 'pipeline_run')
-                self.p._record_attempt_failure(db, run, current, self.r.load(db, current.request_id), error, execution)
+                # A pause is not a failed attempt: resuming applies the same saved response.
+                if error.code != 'EXECUTION_CANCELLED':
+                    run, _ = self.r.entity(db, current.pipeline_run_id, PipelineRun, 'pipeline_run')
+                    self.p._record_attempt_failure(db, run, current, self.r.load(db, current.request_id), error, execution)
             current.state, current.updated_at = 'interrupted', now()
             current.error = Diagnostic(code=error.code, message=error.message, path=step.key)
             self.r.put_entity(db, current.step_id, 'run_step', current, version, current.pipeline_run_id)
