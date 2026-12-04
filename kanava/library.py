@@ -59,18 +59,17 @@ def browse(services, query='', offset=0, limit=40, *, project_ids=None):
     return {'entries': entries, 'total': total, 'next_offset': offset + limit if offset + limit < total else None}
 
 
-def ranked(services, query='', offset=0, limit=40, *, project_ids=None):
-    """Recency keys of the matches up to this page, and the match total, to page several libraries as one."""
+def total(services, query='', offset=0, limit=40, *, project_ids=None):
     with _matching(services, query, offset, limit, project_ids) as (db, where, args):
-        total = db.execute('SELECT count(*) FROM entities e WHERE ' + where, args).fetchone()[0]
-        keys = [(row['updated_at'], row['id']) for row in db.execute(
-            'SELECT e.updated_at,e.id FROM entities e WHERE ' + where + ' ORDER BY e.updated_at DESC,e.id LIMIT ?',
-            [*args, offset + limit])]
-    return {'keys': keys, 'total': total}
+        return db.execute('SELECT count(*) FROM entities e WHERE ' + where, args).fetchone()[0]
 
 
-def projects(services, ids):
-    r = services.workspace.repo
-    with r.connection() as db:
-        db.execute('BEGIN')
-        return _entries(r, db, ids)
+def ranked(services, query='', offset=0, limit=40, *, project_ids=None):
+    """The matches up to this page with their recency keys, and the match total, read in one snapshot so that
+    several libraries can be paged as one."""
+    with _matching(services, query, offset, limit, project_ids) as (db, where, args):
+        count = db.execute('SELECT count(*) FROM entities e WHERE ' + where, args).fetchone()[0]
+        rows = db.execute('SELECT e.updated_at,e.id FROM entities e WHERE ' + where + ' ORDER BY e.updated_at DESC,e.id LIMIT ?',
+                          [*args, offset + limit]).fetchall()
+        entries = _entries(services.workspace.repo, db, [row['id'] for row in rows])
+    return {'total': count, 'entries': [((row['updated_at'], row['id']), entry) for row, entry in zip(rows, entries, strict=True)]}

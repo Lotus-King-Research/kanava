@@ -95,11 +95,18 @@ export class ProjectSettings {
     const add = el('button', 'primary', 'Add editor');
     add.type = 'submit';
     let loading = 0;
-    /** Shows the current roster. False when a newer refresh replaced this one, so its change is not reported. */
+    /** Shows the current roster. False when a newer refresh replaced this one, so its change or failure is not reported. */
     const load = async () => {
-      const request = ++loading;
-      const {owner, editors} = await api<{owner: string; editors: {id: string; username: string; enabled: number}[]}>(path);
-      if (request !== loading || !section.isConnected) return false;
+      const request = ++loading, current = () => request === loading && section.isConnected;
+      let roster: {owner: string; editors: {id: string; username: string; enabled: number}[]};
+      try {
+        roster = await api<typeof roster>(path);
+      } catch (error) {
+        if (!current()) return false;
+        throw error;
+      }
+      if (!current()) return false;
+      const {owner, editors} = roster;
       people.replaceChildren(el('p', '', `${owner} · Owner`));
       for (const editor of editors) {
         const row = el('div', 'settings-item settings-actions');

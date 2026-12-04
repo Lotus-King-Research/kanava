@@ -14,13 +14,14 @@ async function hostedAccess(page: Page, editors: Editor[]) {
     await route.fulfill({response, body: (await response.text()).replace('<head>', '<head><meta name="kanava-account" content="access-test">')});
   });
   await page.route('**/api/account/recovery', route => route.fulfill({json: route.request().method() === 'GET' ? {entries: []} : {saved: true}}));
-  const roster = {editors: [...editors], reads: 0, grants: [] as string[], holdRead: null as Promise<void> | null, holdGrant: null as Promise<void> | null};
+  const roster = {editors: [...editors], reads: 0, grants: [] as string[], holdRead: null as Promise<void> | null, failRead: false, holdGrant: null as Promise<void> | null};
   await page.route(url => url.pathname === path || url.pathname.startsWith(path + '/'), async route => {
     const request = route.request();
     if (request.method() === 'GET') {
-      const snapshot = roster.editors.map(editor => ({...editor})), hold = roster.holdRead;
+      const snapshot = roster.editors.map(editor => ({...editor})), hold = roster.holdRead, failed = hold !== null && roster.failRead;
       roster.reads++; roster.holdRead = null;
       if (hold) await hold;
+      if (failed) return route.fulfill({status: 503, json: {code: 'UNAVAILABLE', message: 'The roster could not be read.'}});
       return route.fulfill({json: {owner: 'first', editors: snapshot}});
     }
     if (request.method() === 'PUT') {
@@ -44,21 +45,39 @@ function gate() {
   return {held: new Promise<void>(resolve => {release = resolve;}), release: () => release()};
 }
 
+/** Removes an editor while the refresh after the removal is held, and returns a check that the removal has finished:
+ * its button is enabled again only after the handler has handled that refresh. */
+async function removeWithHeldRefresh(access: Awaited<ReturnType<typeof hostedAccess>>['access'], roster: Awaited<ReturnType<typeof hostedAccess>>['roster'], name: string) {
+  const held = gate(); roster.holdRead = held.held;
+  const reads = roster.reads, remove = await access.getByRole('button', {name: `Remove access for ${name}`, exact: true}).elementHandle();
+  await remove!.click();
+  await expect.poll(() => roster.reads).toBe(reads + 1);
+  return {release: held.release, finished: () => expect.poll(() => remove!.evaluate(node => (node as HTMLButtonElement).disabled)).toBe(false)};
+}
+
 test('a superseded roster refresh does not report its removal over a newer grant', async ({page}) => {
-  const {access, roster, path, username, status} = await hostedAccess(page, [{id: 'account_x', username: 'xeditor', enabled: 1}]);
+  const {access, roster, username, status} = await hostedAccess(page, [{id: 'account_x', username: 'xeditor', enabled: 1}]);
   await expect(access.getByText('xeditor · Editor', {exact: true})).toBeVisible();
   // The refresh after the removal reads the roster without the editor, then arrives last.
-  const stale = gate(); roster.holdRead = stale.held;
-  const reads = roster.reads;
-  await access.getByRole('button', {name: 'Remove access for xeditor', exact: true}).click();
-  await expect.poll(() => roster.reads).toBe(reads + 1);
+  const removal = await removeWithHeldRefresh(access, roster, 'xeditor');
   await username.fill('xeditor'); await access.getByRole('button', {name: 'Add editor', exact: true}).click();
   await expect(status).toHaveText('Granted editor access to xeditor.');
-  const arrived = page.waitForResponse(response => new URL(response.url()).pathname === path && response.request().method() === 'GET');
-  stale.release(); await arrived;
-  await page.waitForTimeout(300);
+  removal.release(); await removal.finished();
   await expect(status).toHaveText('Granted editor access to xeditor.');
   await expect(access.getByText('xeditor · Editor', {exact: true})).toBeVisible();
+});
+
+test('a superseded roster refresh that fails is not reported over a newer one', async ({page}) => {
+  const {access, roster, username, status} = await hostedAccess(page, [{id: 'account_x', username: 'xeditor', enabled: 1}]);
+  await expect(access.getByText('xeditor · Editor', {exact: true})).toBeVisible();
+  roster.failRead = true;
+  const removal = await removeWithHeldRefresh(access, roster, 'xeditor');
+  roster.failRead = false;
+  await username.fill('yeditor'); await access.getByRole('button', {name: 'Add editor', exact: true}).click();
+  await expect(status).toHaveText('Granted editor access to yeditor.');
+  removal.release(); await removal.finished();
+  await expect(page.locator('#notifications .notice.error')).toHaveCount(0);
+  await expect(status).toHaveText('Granted editor access to yeditor.');
 });
 
 test('usernames up to 100 characters are accepted however the browser counts them', async ({page}) => {
@@ -109,7 +128,11 @@ test("a shared project's glossary table names its project", async ({page}) => {
   await pane.getByRole('searchbox', {name: 'Search glossary words', exact: true}).fill('purity');
   await pane.getByRole('button', {name: 'Edit word in table', exact: true}).click();
   await expect(page.getByRole('textbox', {name: 'Tibetan row 1', exact: true})).toBeFocused();
-  const hint = `?project_id=${project}`;
-  expect(tables).toEqual(expect.arrayContaining([`PATCH ${hint}`, `GET ${hint}`]));
+  const hint = `?project_id=${project}`, quickEntry = tables.length;
+  expect(tables).toEqual([`PATCH ${hint}`, `GET ${hint}`]);
+  // The table editor's own save names the project too.
+  await page.getByRole('textbox', {name: 'English row 1', exact: true}).fill('Primordial purity, revised');
+  await expect(page.locator('.glossary-table-status')).toHaveText('All changes saved');
+  expect(tables.slice(quickEntry)).toContain(`PATCH ${hint}`);
   expect(tables.every(entry => entry.endsWith(hint))).toBe(true);
 });
