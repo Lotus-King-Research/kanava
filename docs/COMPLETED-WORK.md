@@ -46,6 +46,8 @@ Ready needs an accepted revision, and AI review and policy checks read accepted 
 | What the edition still needs; no writes | `GET /api/editions/{edition_id}/imported-acceptance` | `kanava agent imported-status EDITION_ID` |
 | Start one durable run | `POST /api/editions/{edition_id}/imported-acceptance` (`ImportedAcceptanceStart`) | `kanava agent imported-accept EDITION_ID --operation-id ID [--batch-size 1–40] [--parallel 1–4]` |
 
+With [word matching](TRANSLATION-WORKFLOW.md#word-matching) switched off, the same operation asks no model: after words and phonetics it accepts every unchanged draft as it stands, without word links, in one pass (the action then reads **Accept imported English**).
+
 In the app: Processing → **Imported English** → **Align and accept imported English**. Each accepted revision is committed as agent work, with lineage naming the package, the unchanged English and the alignment's model evidence, `ai_review: not performed` and `human_ready: false`. The run queues no AI review, even with Auto-review on; Ready becomes possible for a person on each accepted passage. [IMPORTED-ACCEPTANCE.md](IMPORTED-ACCEPTANCE.md) is the operation's full reference: bounded requests, provenance and verification.
 
 Imported English is never retranslated by any translation run. A source correction carries imported working drafts into the new edition as drafts ([TRANSLATION-WORKFLOW.md](TRANSLATION-WORKFLOW.md#source-corrections-keep-unchanged-english)).

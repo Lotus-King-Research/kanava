@@ -46,7 +46,7 @@ The menu is the index of everything, and its shape never changes: what needs an 
 
 One place, one section at a time, grouped by whom a setting applies to:
 
-- **Project** (with a project picker): General (title, author, description, archive) · Access (hosted) · Processing (mode, batch size, Auto-fix rounds, the pipeline switches, the project's Reference dictionaries for agents) · Sources · Editions
+- **Project** (with a project picker): General (title, author, description, archive) · Access (hosted) · Processing (mode, batch size, Auto-fix rounds, the pipeline switches, Word matching, the project's Reference dictionaries for agents) · Sources · Editions
 - **Library:** Models · AI review · Dictionaries (the Padma dictionaries, downloaded in the background and looked up offline, with retained versions; the Reference dictionary allowlist for agents; concordance corpora) · Backups
 - **Personal:** Appearance · Workspace · Keyboard shortcuts
 
@@ -56,7 +56,7 @@ Project settings is one step from anywhere: the menu, a settings button on every
 
 The text is continuous: each passage is a row with its Tibetan beside its translation (stacked when the text area is narrower than 60 rem). The pair block has a fixed measure, so opening, closing or switching the inspector never re-breaks a line.
 
-- **Gutter.** The passage number, level with the top of its Tibetan, and a state glyph told apart by shape: ○ Awaiting translation, ◐ Draft, ● Translated · awaiting review, ✓ Ready, and a dotted ring for a draft whose alignment needs review. Below them, ◆ with a count for AI findings, a note mark with a count, and a tag for any style other than Paragraph (H1–H5, Cit, Col). The Reader uses the same names.
+- **Gutter.** The passage number, level with the top of its Tibetan, and a state glyph told apart by shape: ○ Awaiting translation, ◐ Draft, ● Translated · awaiting review, ✓ Ready, and a dotted ring for a draft whose alignment needs review (never shown when word matching is off). Below them, ◆ with a count for AI findings, a note mark with a count, and a tag for any style other than Paragraph (H1–H5, Cit, Col). The Reader uses the same names.
 - **Tools** float above the passage's first line only while it is hovered, focused or active: Review, History, Alignment, Word boundaries, Mark Ready and Passage style (¶, eight styles, stored against the source version). ⌘⌥P moves to them.
 - **Active passage.** A band with a gold mark in the gutter. The translation is each passage's only tab stop.
 - **Word boundaries** are edited on the Tibetan line itself: Space splits a word at the caret, Backspace or Delete joins words at a boundary or across a selection, ⌘Z undoes, and **Done**, Esc or moving to another passage saves. Input that would change the source is refused. The correction is a new word snapshot; the word links are then proposed again for an explicit decision. Another edition of the same passage can compare its word grouping with the preferred one and adopt it explicitly.
@@ -93,7 +93,7 @@ The **Library** is the home place, in two layouts:
 - **List:** a **Continue** card for the text you opened last, at the edition, view and passage you left, then every text with both titles, author, each edition's progress, last edit and processing.
 - **Table:** per project, text present, accepted translations, Ready, open notes and processing issues; each row has Open and Project settings, and expands for edition counts, token usage and project details. Agents read the same overview at `GET /api/library/desk?ids=…&overview=true` (at most 40 projects).
 
-**New project** is one dialog with three ways in: **Tibetan text** (paste or a Lotsawa House link), **Golden Edition** (continues to the Golden Edition place, which lists preparations to resume) and **Completed work** (a completed-work package; [COMPLETED-WORK.md](COMPLETED-WORK.md)). The palette offers each.
+**New project** is one dialog with three ways in (with Include Word translation and [Word matching](TRANSLATION-WORKFLOW.md#word-matching) among its options): **Tibetan text** (paste or a Lotsawa House link), **Golden Edition** (continues to the Golden Edition place, which lists preparations to resume) and **Completed work** (a completed-work package; [COMPLETED-WORK.md](COMPLETED-WORK.md)). The palette offers each.
 
 ## Glossary and Guidelines
 

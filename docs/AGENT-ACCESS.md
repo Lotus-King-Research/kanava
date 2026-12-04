@@ -137,7 +137,7 @@ Native translation backups continue to exclude passwords, sessions, credential s
 | --- | --- |
 | Connection | `connection-add`, `connection-list`, `connection-use`, `connection-status`, `connection-remove` |
 | Read | `api-get PATH`, `schema [NAME]`, `status PROJECT`, `wait PROJECT --timeout S`, `passage EDITION SEGMENT`, `alignments EDITION SEGMENT`, `usage [PROJECT]` |
-| Start and steer work | `translate`, `prepare`, `start`, `pipeline PROJECT [--set STAGE on/off]`, `control JOB pause/resume/retry/cancel`, `phonetics-generate SOURCE_EDITION SEGMENT` |
+| Start and steer work | `translate`, `prepare`, `start`, `pipeline PROJECT [--set STAGE on/off]` (stages `auto_translate`, `auto_review`, `auto_fix`, `final_edit`, and the `word_matching` setting), `control JOB pause/resume/retry/cancel`, `phonetics-generate SOURCE_EDITION SEGMENT` |
 | Change work | `fix-passage`, `accept-proposals`, `accept-alignment`, `save-draft`, `commit`, `carry-forward`, `carry-forward-run`, `use-memory-suggestion` |
 | Completed and imported work | `completed-inspect`, `completed-validate`, `completed-import`, `completed-export`, `imported-status`, `imported-accept` ([COMPLETED-WORK.md](COMPLETED-WORK.md)) |
 | Publication | `export PROJECT --input publication.json --format html/text/markdown/docx/pdf --operation-id ID --output FILE` |
@@ -148,7 +148,7 @@ Native translation backups continue to exclude passwords, sessions, credential s
 `kanava agent COMMAND --help` gives each command's arguments. The common setup options:
 
 - `translate --url URL --policy FILE --operation-id ID` imports a Lotsawa House page and starts processing. `prepare` takes `--url URL` or `--text FILE` and leaves processing paused until `control JOB resume`. `start PROJECT --policy FILE --operation-id ID` runs an existing project's selected source and active editions.
-- `--word-translation` adds the Word translation; `--fully-automatic` switches every pipeline stage on; `--auto-fix [ROUNDS]` sets the correction limit (1–5, default 3).
+- `--word-translation` adds the Word translation; `--no-word-matching` creates the project with [word matching](TRANSLATION-WORKFLOW.md#word-matching) off; `--fully-automatic` switches every pipeline stage on; `--auto-fix [ROUNDS]` sets the correction limit (1–5, default 3).
 - `--parallel 1–16` (default 4) and `--batch-size 1–100` set concurrency and batching ([TRANSLATION-WORKFLOW.md](TRANSLATION-WORKFLOW.md#the-pipeline)).
 
 Dictionary and corpus reads go through `api-get` with URL-encoded queries, for example `kanava agent api-get '/api/dictionaries/lookup?project_id=PROJECT_ID&q=chos&mode=exact&limit=20'`.

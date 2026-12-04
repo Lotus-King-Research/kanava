@@ -9,7 +9,7 @@ These are different facts and are never merged.
 | | Ready for review | Ready |
 | --- | --- | --- |
 | Who | The machine workflow (`ready_for_review` in `kanava agent status`) | A person, one passage at a time (**Mark Ready**, R at passage level, ⌘⌥↵) |
-| Means | Every passage of every active edition on the selected source version is translated, accepted, structurally valid, has current phonetics and a current AI review, and no work is pending | The person has read the passage and acknowledges any open findings |
+| Means | Every passage of every active edition on the selected source version is translated, accepted (with valid word links, unless word matching is off), structurally valid, has current phonetics and a current AI review, and no work is pending | The person has read the passage and acknowledges any open findings |
 | Can an agent do it | Yes: it is a report | No. An agent's request fails with `HUMAN_REVIEW_REQUIRED` (403) |
 | Counts for | Handing the text to a human | Final publication, the bar's "n / N Ready", the Library's Ready column |
 
@@ -45,7 +45,7 @@ One persistent queue per project, run by the pipeline worker:
 | --- | --- | --- |
 | Segmentation | The model proposes passages; Kanava checks exact source coverage. | `segmentation` |
 | Word tokenization | Botok, offline. Word boundaries can be corrected by hand later. | none |
-| Translation and word alignment | Every edition of a passage at once, each English word linked to its Tibetan. | `translation` |
+| Translation and word alignment | Every edition of a passage at once, each English word linked to its Tibetan (unless [word matching](#word-matching) is off). | `translation` |
 | Phonetics | BoPhono's Lotus King Translation (LKT) scheme, deterministic, from the current word snapshot, with project exceptions. Revisions keep their scheme and provenance; generating over a human-corrected passage makes a comparison candidate. | none |
 | Policy checks | Glossary and guideline checks on the accepted English. | none |
 | AI review | Each accepted revision is reviewed under its current inputs. | `review` |
@@ -67,9 +67,9 @@ A revision accepted by hand or by an agent queues its own attributed review. Sav
 | Auto-fix | off | Repeats correction and review for passages whose current review asks for changes or is uncertain, up to the round limit. |
 | Final edit | off | One whole-edition edit of each English Reader edition once everything else has settled. |
 
-Read and set them in Settings › Project › Processing, at `GET/PATCH /api/projects/{id}/pipeline` (`{operation_id, stage, enabled}`), or with `kanava agent pipeline PROJECT [--set final_edit on --operation-id ID]`. The keys are `auto_translate`, `auto_review`, `auto_fix` and `final_edit`. **Fully automatic** at setup (`--fully-automatic`, `"fully_automatic": true`) switches all four on.
+Read and set them in Settings › Project › Processing, at `GET/PATCH /api/projects/{id}/pipeline` (`{operation_id, stage, enabled}`), or with `kanava agent pipeline PROJECT [--set final_edit on --operation-id ID]`. The keys are `auto_translate`, `auto_review`, `auto_fix` and `final_edit`; the same endpoint also reports and sets [word matching](#word-matching), which is a setting rather than a stage. **Fully automatic** at setup (`--fully-automatic`, `"fully_automatic": true`) switches all four stages on.
 
-Switching Auto-review or Auto-fix on returns as soon as the switch is saved. Finding the passages it takes up runs afterwards as a `backfill` job (stage `auto_review` or `auto_fix`), a few passages per transaction, so saves never wait behind it. The job is listed with the project's jobs, holds the workflow report and Final edit until it finishes, and continues after a restart. Switching off stops it; switching on again checks every passage again without queuing the same work twice.
+Switching Auto-review or Auto-fix on returns as soon as the switch is saved. Finding the passages it takes up runs afterwards as a `backfill` job (stage `auto_review` or `auto_fix`), a few passages per transaction, so saves never wait behind it. The job is listed with the project's jobs, holds the workflow report (for the editions it has not passed yet) and Final edit until it finishes, and continues after a restart. Switching off stops it; switching on again checks every passage again without queuing the same work twice.
 
 ## AI review
 
@@ -92,6 +92,29 @@ Saving a glossary, guidelines, a shared-collection choice or Reference dictionar
 - **Explicit corrections by an agent** use selected proposals (`accept-proposals`), a guarded native draft (`save-draft`), alignment acceptance and a guarded `commit`, which queues a fresh review ([AGENT-ACCESS.md](AGENT-ACCESS.md#change-work-with-guarded-operations)).
 
 Technical retries of a failed model call are separate from the round limit.
+
+## Word matching
+
+Word matching links each English word to the Tibetan words it translates. It is a project setting: on by default, and on for every existing project.
+
+| | App | API | CLI |
+| --- | --- | --- | --- |
+| At setup | New project → **Word matching** (beside Include Word translation) | `POST /api/projects` with `word_matching: false` | `kanava agent translate … --no-word-matching` (or `prepare`) |
+| Later | Settings › Project › Processing → **Word matching** | `PATCH /api/projects/{id}/pipeline` `{operation_id, stage: "word_matching", enabled}` | `kanava agent pipeline PROJECT --set word_matching off --operation-id ID` (`on` to switch back) |
+
+It is not an automation stage: **Fully automatic** leaves it alone. `GET /api/projects/{id}/pipeline` reports it with the stages. The project record stores it only when off, so existing project records are unchanged.
+
+When it is off:
+
+- **Accepting.** A passage is accepted without word links. Links that validate are kept; any others are dropped, and none are required. A passage without its word grouping gets it locally when accepted. The accepted change records `word_matching: off`.
+- **Drafts.** A saved draft is complete without links, so no passage shows *alignment needs review*.
+- **Ready.** Unchanged: a human decision only. In the app, **Mark Ready** on an edited passage first accepts the edit.
+- **Translation.** The model is told to return no word links, and a translation is never retried or held back for its links.
+- **Word linking.** Nothing is queued automatically. Waiting automatic requests finish without a model call. An editor can still ask for links on one passage.
+- **Imported English.** Accepted as it stands, without any model call ([COMPLETED-WORK.md](COMPLETED-WORK.md#accept-imported-english-without-changing-it)).
+- **Publishing, backups and new source versions.** A revision accepted without links publishes, restores and carries across a source checkpoint like any other.
+
+Policy checks, AI review and every other requirement for Ready for review are unchanged. Switching it back on requires links again from the next edit. Passages already accepted without links keep none, and nothing is queued to add them; a passage gets links when it is next edited, or when an editor asks for them.
 
 ## Final edit
 

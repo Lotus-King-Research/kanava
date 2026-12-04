@@ -11,7 +11,7 @@ This operation takes an imported English edition to accepted text without changi
 
 ## Without word matching
 
-When the project's owner has switched **word matching** off ([WORD-MATCHING.md](WORD-MATCHING.md)), the same operation asks no model. After the local words and phonetics, it commits every unchanged imported draft as it stands, without word links, in one pass: minutes for a whole book, at no model cost. The action reads **Accept imported English**, and the section says no AI is used. Each revision's lineage is an `imported_english_acceptance` record: the same package, source commit, pair ID, baseline and payload hash as below, `word_matching: off`, and no alignment. Switching word matching off during a run makes the rest of that run accept without model calls.
+When the project's owner has switched **word matching** off ([TRANSLATION-WORKFLOW.md](TRANSLATION-WORKFLOW.md#word-matching)), the same operation asks no model. After the local words and phonetics, it commits every unchanged imported draft as it stands, without word links, in one pass: minutes for a whole book, at no model cost. The action reads **Accept imported English**, and the section says no AI is used. Each revision's lineage is an `imported_english_acceptance` record: the same package, source commit, pair ID, baseline and payload hash as below, `word_matching: off`, and no alignment. Switching word matching off during a run makes the rest of that run accept without model calls.
 
 ## Supported operation
 
