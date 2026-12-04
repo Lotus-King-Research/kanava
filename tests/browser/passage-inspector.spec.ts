@@ -93,8 +93,12 @@ const homes: [string, (page: Page) => Promise<void>, (page: Page) => Promise<voi
     async page => {await expect(page.locator('.fullscreen-view[data-view=guidelines]')).toBeVisible(); await expect(page.getByRole('textbox', {name: 'Style and voice', exact: true})).toBeVisible();}],
   ['the Appearance section opens in Settings over the text', page => openSettings(page, 'Appearance'),
     async page => {await expect(page.getByRole('region', {name: 'Settings', exact: true})).toBeVisible(); await expect(inspector(page)).toBeHidden();}],
-  ['Settings opens at its Appearance section', page => openSettings(page, 'Appearance'),
-    async page => {await expect(page.getByRole('region', {name: 'Settings', exact: true})).toBeVisible();}],
+  // Opened from the menu alone, with no section chosen, Settings shows the open project's General section; with no
+  // project open it shows Appearance (#191). Nothing here clicks a section, so a wrong default fails (#136).
+  ['Settings opens at the open project’s General section', page => menuCommand(page, 'Settings'),
+    async page => {const settings = page.getByRole('region', {name: 'Settings', exact: true}); await expect(settings).toBeVisible();
+      await expect(settings.getByRole('navigation', {name: 'Settings sections', exact: true}).getByRole('button', {name: 'General', exact: true})).toHaveAttribute('aria-current', 'page');
+      await expect(settings.getByRole('region', {name: 'General', exact: true})).toBeVisible(); await expect(settings.getByLabel('Edit appearance for', {exact: true})).toHaveCount(0);}],
   ['Ctrl/⌘ + Alt + , opens Settings', page => page.keyboard.press('ControlOrMeta+Alt+,'),
     async page => {await expect(page.getByRole('region', {name: 'Settings', exact: true})).toBeVisible();}],
   ['the Processing menu item opens the Processing place', page => menuCommand(page, 'Processing'),

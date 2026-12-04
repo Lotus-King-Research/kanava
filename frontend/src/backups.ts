@@ -22,10 +22,9 @@ export class BackupPane {
       saved: result => {this.preferencesVersion = Math.max(this.preferencesVersion, result.version);},
       labels: {enabled: 'Automatic backups', directory: 'Backup directory', interval_minutes: 'Interval (minutes)'}, valid,
     });
-    const recovered = await preferences.restore();
-    if (recovered) {enabled.checked = recovered.enabled; directory.value = recovered.directory; interval.value = String(recovered.interval_minutes);}
-    const saver = autosave([enabled, directory, interval], () => preferences.save(), {valid, invalid: 'backups need a directory and an interval from 15 to 10,080 minutes.', within: container, edited: preferences.keep});
-    if (recovered) saver.changed(true);
+    // Recovering unsaved preferences may first send a request again; the other controls do not wait for it, and the
+    // preferences stay disabled until it settles.
+    const fields = [enabled, directory, interval]; for (const control of fields) control.disabled = true;
     const toggle = field('Automatic backups', enabled); toggle.classList.add('backup-toggle');
     container.append(toggle, field('Backup directory', directory, 'Choose a location outside the library.'), field('Interval (minutes)', interval), this.status);
     container.append(button('Back up now', async () => { await flush(); await api('/backups', 'POST'); notify('Backup queued.'); await this.refresh(); }, 'primary'));
@@ -46,6 +45,11 @@ export class BackupPane {
     restore.append(el('p', 'muted', 'Processing starts paused in the restored library.'), field('Archive file', file), field('New library directory', destination), start, result);
     container.append(restore, el('h3', '', 'Backup and restore history'), this.activity);
     this.renderStatus(); this.poll();
+    const recovered = await preferences.restore();
+    if (recovered) {enabled.checked = recovered.enabled; directory.value = recovered.directory; interval.value = String(recovered.interval_minutes);}
+    for (const control of fields) control.disabled = false;
+    const saver = autosave(fields, () => preferences.save(), {valid, invalid: 'backups need a directory and an interval from 15 to 10,080 minutes.', within: container, edited: preferences.keep});
+    if (recovered) saver.changed(true);
   }
   private async refresh() { this.data = await api<Status>('/backups'); this.renderStatus(); }
   private poll() { window.setTimeout(() => { if (this.container.isConnected && !this.container.closest('[hidden]')) void this.refresh().catch(report).finally(() => this.poll()); }, 2000); }

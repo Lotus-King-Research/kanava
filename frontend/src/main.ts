@@ -2371,8 +2371,11 @@ class Workbench {
       if(this.boundary!==slot||!slot.wanted||this.edition?.translation_edition_id!==eid)return;
       // Boundary editing owns its snapshot independently of the currently
       // focused inspector. A simultaneous Alignment load may supersede activation.
-      const state=await api<SegmentState>(`/editions/${eid}/segments/${id}`), recovery=await boundaryRecovery(`kanava-word-boundaries:${this.appearance.libraryId}:${eid}:${id}`);
-      if (this.boundary !== slot || !slot.wanted || this.edition?.translation_edition_id !== eid) return;
+      // An editor cancelled meanwhile takes up no recovery copy, which stays for the window that opens it.
+      const wanted = () => this.boundary === slot && slot.wanted && this.edition?.translation_edition_id === eid;
+      const state=await api<SegmentState>(`/editions/${eid}/segments/${id}`); if (!wanted()) return;
+      const recovery=await boundaryRecovery(`kanava-word-boundaries:${this.appearance.libraryId}:${eid}:${id}`, wanted);
+      if (!wanted()) return;
       const row = this.scroll.querySelector<HTMLElement>(`[data-segment="${id}"]`), source = row?.querySelector<HTMLElement>('[data-side="source"]');
       if (!row || !source) return;
       slot.editor = wordBoundaries(source, state, recovery, async (boundaries, reason) => {

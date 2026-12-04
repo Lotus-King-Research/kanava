@@ -81,9 +81,11 @@ export function formSave<V extends Record<string, unknown>, R, B = unknown>(name
   valid?: () => boolean;
 }): FormSave<V> {
   type Attempt = {values: V; version: number; request: B; operation: string};
-  type Left = {base: V; version?: number; values: V; attempt?: Attempt};
+  /** A copy kept before #221 has no versions; its request still names the version it expected. */
+  type Left = {base: V; version?: number; values: V; attempt?: Omit<Attempt, 'version'> & {version?: number}};
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
   const refused = (error: unknown) => error instanceof ApiError && error.status >= 400 && error.status < 500;
+  const expected = (request: unknown) => {const sent = request as {expected_version?: unknown; expected_revision?: unknown} | null, value = sent?.expected_version ?? sent?.expected_revision; return typeof value === 'number' ? value : NaN;};
   const key = `${name}:${clientId}`;
   // `base` is what the library last confirmed, at `version`.
   let base = form.values(), version = form.version(), attempt: Attempt | undefined;
@@ -94,37 +96,57 @@ export function formSave<V extends Record<string, unknown>, R, B = unknown>(name
       if (attempt || !same(values, base)) recoveryStorage.setItem(key, JSON.stringify({base, version, values, attempt})); else recoveryStorage.removeItem(key);
     } catch { /* Without browser storage, unsaved values last while the window is open. */ }
   };
+  /** This window's copy, or one kept under the form's shared name before each window had its own (#216). One window takes
+   * that up, under a lock, and removes it only once its own copy is written: a full store leaves it where it was. */
+  const left = async (): Promise<Left | null> => {
+    const read = (from: string) => JSON.parse(recoveryStorage.getItem(from) ?? 'null') as Left | null;
+    const own = read(key); if (own) return own;
+    const take = () => {const shared = read(name); if (!shared) return null; recoveryStorage.setItem(key, JSON.stringify(shared)); recoveryStorage.removeItem(name); return shared;};
+    return typeof navigator.locks?.request === 'function' ? navigator.locks.request(`kanava-form-recovery:${name}`, take) : take();
+  };
+  /** A request sent again on reopening that is not answered in time stays unknown, so it never holds the form up. */
+  const answered = <T>(request: Promise<T>) => Promise.race([request, new Promise<never>((_, reject) => setTimeout(() => reject(new Error('The library did not answer in time.')), 8000))]);
   return {keep,
     async restore() {
-      let left: Left | null = null;
-      try {
-        left = JSON.parse(recoveryStorage.getItem(key) ?? 'null');
-        // A copy kept under the form's shared name, before each window had its own, is taken up by the first window to open it.
-        if (!left) {left = JSON.parse(recoveryStorage.getItem(name) ?? 'null'); if (left) {recoveryStorage.removeItem(name); recoveryStorage.setItem(key, JSON.stringify(left));}}
-      } catch { /* An unreadable copy restores nothing. */ }
-      if (!left?.base || !left.values) return null;
-      let replaced = left.base, based = left.version;
-      if (left.attempt) {
+      let copy: Left | null = null;
+      try { copy = await left(); } catch { /* An unreadable copy, or one that cannot be taken up, restores nothing. */ }
+      if (!copy?.base || !copy.values) return null;
+      const shown = form.values(), loaded = form.version(), restored: string[] = [], elsewhere: string[] = [];
+      // What the values left here replaced: the window's base, at `based`, or its request, or either while that is unknown.
+      let replaced: V[] = [copy.base], based = copy.version, pending: Attempt | undefined;
+      if (copy.attempt) {
+        const sent: Attempt = {...copy.attempt, version: copy.attempt.version ?? expected(copy.attempt.request)};
         try {
-          form.saved(await form.send(left.attempt.request, left.attempt.operation));
-          base = replaced = left.attempt.values; version = form.version(); based = left.attempt.version + 1;
+          form.saved(await answered(form.send(sent.request, sent.operation)));
+          if (form.version() > loaded) {
+            // Applied only now, so nothing else was saved after it: the values left here were made on top of it, and the
+            // form, loaded before it applied, shows them all.
+            base = sent.values; version = form.version();
+            for (const field of Object.keys(shown) as (keyof V)[]) if (field in copy.values && !same(copy.values[field], sent.values[field])) restored.push(form.labels[field]);
+            if (restored.length) notify(`Recovered unsaved changes: ${restored.join(', ')}.`);
+            return {...shown, ...copy.values};
+          }
+          // Applied before the form loaded: it shows the request's values, perhaps with changes saved elsewhere since.
+          replaced = [sent.values]; based = sent.version + 1;
         } catch (error) {
-          // Its outcome stays unknown: the unsaved values are shown, and saved once the library answers.
-          if (!refused(error)) {attempt = left.attempt; return left.values;}
+          // Refused, it was never applied. Unanswered, it may have been, and it is sent again before anything newer.
+          if (!refused(error)) {pending = sent; replaced = [copy.base, sent.values];}
         }
       }
-      const saved = form.values(), values = {...saved}, restored: string[] = [], elsewhere: string[] = [];
-      const unchanged = based !== undefined && based === form.version();
-      for (const field of Object.keys(saved) as (keyof V)[]) {
-        const mine = left.values[field];
-        if (!(field in left.values) || same(mine, saved[field])) continue;
-        // Changed only elsewhere: the saved value stays, unremarked.
-        if (!unchanged && same(mine, replaced[field])) continue;
-        if (unchanged || same(saved[field], replaced[field])) {values[field] = mine; restored.push(form.labels[field]);}
+      const values = {...shown}, unchanged = based !== undefined && based === form.version();
+      for (const field of Object.keys(shown) as (keyof V)[]) {
+        const mine = copy.values[field];
+        if (!(field in copy.values) || same(mine, shown[field])) continue;
+        // Changed only elsewhere: this window never changed it, so the saved value stays, unremarked.
+        if (!unchanged && replaced.every(value => same(mine, value[field]))) continue;
+        if (unchanged || replaced.some(value => same(shown[field], value[field]))) {values[field] = mine; restored.push(form.labels[field]);}
         else elsewhere.push(form.labels[field]);
       }
       if (restored.length) notify(`Recovered unsaved changes: ${restored.join(', ')}.`);
       if (elsewhere.length) notify(`Changed in another window, so unsaved changes here were not recovered: ${elsewhere.join(', ')}.`, true);
+      // A request whose outcome is unknown goes again first, with the save that follows; the values sent after it keep
+      // what was saved elsewhere.
+      if (pending) {attempt = pending; return values;}
       if (!restored.length) {keep(); return null;}
       return values;
     },
@@ -136,10 +158,13 @@ export function formSave<V extends Record<string, unknown>, R, B = unknown>(name
           if (form.valid && !form.valid() || same(form.values(), base)) return;
           const values = form.values(); attempt = {values, version: form.version(), request: form.request(values), operation: operation()};
         }
-        const sent = attempt; keep();
+        const sent = attempt, known = form.version(); keep();
         try {
           const result = await form.send(sent.request, sent.operation);
-          attempt = undefined; form.saved(result); base = sent.values; version = form.version(); keep();
+          attempt = undefined; form.saved(result);
+          // An answer sent again can be older than what the form already holds, which then stays what the library has.
+          if (!replay || form.version() > known) base = sent.values;
+          version = form.version(); keep();
           if (!replay) return;
         } catch (error) {
           if (refused(error)) attempt = undefined;
