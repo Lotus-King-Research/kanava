@@ -5,7 +5,7 @@ import json
 
 from .contracts import AnnotationSave, Project
 from .domain import Workspace
-from .errors import fail
+from .errors import KanavaError, fail
 from .integrity import digest
 from .storage import AUDIT_ACTOR, now
 
@@ -13,12 +13,42 @@ ANCHOR_FIELDS = ('anchor_side', 'draft_sequence', 'text_version_id', 'segment_id
                  'translation_edition_id', 'revision', 'start', 'end', 'anchor_text')
 
 
+# Lists an omitted value keeps (other passages; marks while the body is unchanged) and an explicitly empty one clears.
+CLEARABLE = ('additional_segments', 'body_marks')
+
+
 def attachment_fingerprint(payload, annotation):
-    """An explicitly emptied list of other passages differs from an omitted one, which keeps them; the
-    serialized request leaves both out, so the operation fingerprint names the explicit clear."""
-    if 'additional_segments' in annotation.model_fields_set and not annotation.additional_segments:
-        payload['clear_additional_segments'] = True
+    """An explicitly emptied list differs from an omitted one, which keeps the old values; the serialized request
+    leaves both out, so the operation fingerprint names each explicit clear."""
+    for field in CLEARABLE:
+        if field in type(annotation).model_fields and field in annotation.model_fields_set and not getattr(annotation, field):
+            payload[f'clear_{field}'] = True
     return payload
+
+
+def previous_operation(repo, db, operation_id, payload):
+    """The receipt of an operation already applied. One recorded before its explicit clears were named (before #224
+    and #228) has a fingerprint that cannot tell a clear from a keep, so its receipt decides: a retried clear gets it
+    when the list it clears is empty there, instead of IDEMPOTENCY_CONFLICT, and never the receipt of a keep."""
+    try:
+        return repo.operation(db, operation_id, payload)
+    except KanavaError as error:
+        if error.code != 'IDEMPOTENCY_CONFLICT':
+            raise
+        unnamed = {k: v for k, v in payload.items() if k != 'clear_body_marks'}
+        for earlier in (unnamed, {k: v for k, v in unnamed.items() if k != 'clear_additional_segments'}):
+            if earlier == payload:
+                continue
+            try:
+                receipt = repo.operation(db, operation_id, earlier)
+            except KanavaError as again:
+                if again.code != 'IDEMPOTENCY_CONFLICT':
+                    raise
+                continue
+            cleared = [field for field in CLEARABLE if payload.get(f'clear_{field}') and not earlier.get(f'clear_{field}')]
+            if isinstance(receipt, dict) and not any(receipt.get(field) for field in cleared):
+                return receipt
+        raise error
 
 
 class Annotations:
@@ -34,7 +64,7 @@ class Annotations:
     def save_in(self, db, project_id, annotation_id, request, *, actor="local-user", notify=True, extra=None, source_cache=None):
         payload = attachment_fingerprint({'project_id': project_id, 'annotation_id': annotation_id,
                                           'request': request.model_dump()}, request.annotation)
-        previous = self.r.operation(db, request.operation_id, payload)
+        previous = previous_operation(self.r, db, request.operation_id, payload)
         if previous is not None:
             return previous
         self.r.entity(db, project_id, Project, 'project')

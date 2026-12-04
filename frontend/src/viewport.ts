@@ -8,7 +8,7 @@ import type {Edition, Mark, Row, SourceContent} from './types';
 
 export type Layout = 'target' | 'target_phonetics' | 'target_phonetics_source' | 'source' | 'target_source';
 type Side = 'target' | 'source' | 'phonetic';
-export type Item = {segment_id: number; source_length: number; target_length: number; type: 'verse' | 'prose'; formatting: string; heading: string; source_content?: SourceContent; list_item_id?: string | null; statuses?: string[]};
+export type Item = {segment_id: number; source_length: number; target_length: number; type: 'verse' | 'prose'; formatting: string; heading: string; source_content?: SourceContent; list_item_id?: string | null; statuses?: string[]; fixed_boundaries?: boolean};
 type Join = 'first' | 'lead' | 'line' | 'paragraph' | 'break' | 'heading';
 // A list's items share an id prefix ("l7-2" is item 2 of list 7); ids without that
 // convention all count as one list.
@@ -225,6 +225,8 @@ export class TextViewport {
   }
   mountedIds() { return [...this.mounted.keys()]; }
   neighbour(id: number, direction: number) { return this.index.items[(this.indices.get(id) ?? -1) + direction]?.segment_id; }
+  /** Whether a passage keeps its boundaries, as an original source object does: it can be neither split nor joined. */
+  fixedBoundaries(id: number | undefined) { return id !== undefined && !!this.index.items[this.indices.get(id) ?? -1]?.fixed_boundaries; }
   private async fetch(ids: number[]) {
     ids.forEach(id => { this.loading.add(id); this.failed.delete(id); });
     try {

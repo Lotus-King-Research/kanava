@@ -253,6 +253,8 @@ def test_library_pages_shared_and_owned_projects_by_recency(hosted):
 
 
 def test_library_search_shows_each_project_as_it_matched(hosted, monkeypatch):
+    """A library's matches are ranked and read in one snapshot: a rename between the two still shows the project as it
+    matched, never as a project that does not match (#205)."""
     app, owner, first, second = hosted
     login(owner)
     editor = editor_client(app, second)
@@ -260,38 +262,48 @@ def test_library_search_shows_each_project_as_it_matched(hosted, monkeypatch):
     project, _, _ = create(owner, 'Lotus commentary')
     share(owner, project)
     services = app.state.libraries[first, 'library'].state.services
-    ranked = library.ranked
+    entries, renamed = library._entries, []
 
-    def renamed_meanwhile(source, *args, **kwargs):
-        page = ranked(source, *args, **kwargs)
-        if source is services:
-            with services.workspace.repo.connection() as db:
-                version = services.workspace.repo.entity(db, project, kind='project')[1]
+    def renamed_meanwhile(repo, db, ids):
+        if repo is services.workspace.repo and not renamed:
+            renamed.append(project)
+            with repo.connection() as other:
+                version = repo.entity(other, project, kind='project')[1]
             services.management.update_project(project, ProjectManage(
                 operation_id='rename-during-search', expected_version=version, title='Renamed text'))
-        return page
+        return entries(repo, db, ids)
 
-    monkeypatch.setattr(library, 'ranked', renamed_meanwhile)
+    monkeypatch.setattr(library, '_entries', renamed_meanwhile)
     page = editor.get('/api/library', params={'query': 'lotus'}).json()
-    assert page['total'] == 2
+    assert renamed and page['total'] == 2
     assert sorted(entry['title'] for entry in page['entries']) == ['Lotus commentary', 'Lotus notes']
+    with services.workspace.repo.connection() as db:
+        assert services.workspace.repo.entity(db, project, kind='project')[0]['title'] == 'Renamed text'
 
 
-def test_a_library_page_past_the_end_reads_no_projects(hosted, monkeypatch):
-    app, owner, _, second = hosted
+def test_a_library_page_reads_only_its_own_projects(hosted, monkeypatch):
+    """Paging owned and shared projects reads only the projects on the page, however deep, and each library's search
+    index is brought up to date once (#205); a page past the last match reads none."""
+    app, owner, first, second = hosted
     login(owner)
     editor = editor_client(app, second)
-    create(editor, 'Editor project')
-    project, _, _ = create(owner, 'Shared project')
+    for n in range(6):
+        create(editor, f'Editor lotus {n}')
+    project, _, _ = create(owner, 'Shared lotus')
     share(owner, project)
-    reads = []
-    ranked = library.ranked
-    monkeypatch.setattr(library, 'ranked', lambda *args, **kwargs: reads.append(args) or ranked(*args, **kwargs))
-    assert editor.get('/api/library', params={'offset': 1000, 'limit': 40}).json() == {
-        'entries': [], 'total': 2, 'next_offset': None}
+    reads, syncs = [], []
+    entries = library._entries
+    monkeypatch.setattr(library, '_entries', lambda repo, db, ids: reads.extend(ids) or entries(repo, db, ids))
+    for key in ((first, 'library'), (second, 'library')):
+        search = app.state.libraries[key].state.services.project_search
+        sync = search.sync
+        monkeypatch.setattr(search, 'sync', lambda sync=sync, key=key: syncs.append(key) or sync())
+    assert editor.get('/api/library', params={'offset': 1000, 'limit': 40}).json() == {'entries': [], 'total': 7, 'next_offset': None}
     assert reads == []
-    assert editor.get('/api/library', params={'offset': 1, 'limit': 40}).json()['total'] == 2
-    assert len(reads) == 2
+    page = editor.get('/api/library', params={'query': 'lotus', 'offset': 5, 'limit': 1}).json()
+    assert (page['total'], page['next_offset'], len(page['entries'])) == (7, 6, 1)
+    assert reads == [page['entries'][0]['project_id']]
+    assert sorted(syncs) == sorted([(first, 'library'), (second, 'library')])
 
 
 def test_a_shared_glossary_table_is_not_confused_with_an_owned_policy_of_the_same_id(hosted):

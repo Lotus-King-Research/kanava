@@ -154,19 +154,57 @@ def test_a_warm_poll_reuses_each_passages_verdict_after_a_large_glossary_change(
     for segment_id in (2, 3, 4):
         s.editor.ready(eid, segment_id, ReadyInput(revision=1, acknowledge_findings=True), f'big-ready-{segment_id}')
     s.policies.save('policy_big', PolicyInput(name='Big', scope='project', scope_id=pid, expected_revision=1, entries=terms[:1]), 'big-2')
-    calls = []
-    original = passages.policy_delta
-    monkeypatch.setattr(passages, 'policy_delta', lambda before, after: calls.append(1) or original(before, after))
+    calls, verdicts = [], []
+    original_delta, original_changed = passages.policy_delta, passages.changed_for
+    monkeypatch.setattr(passages, 'policy_delta', lambda before, after: calls.append(1) or original_delta(before, after))
+    monkeypatch.setattr(passages, 'changed_for', lambda delta, source: verdicts.append(1) or original_changed(delta, source))
     assert edition(desk.status(s, pid), 'readable')['ready'] == 3
-    assert len(calls) == 1
+    assert (len(calls), len(verdicts)) == (1, 3)
+    # A warm poll compares nothing again: each Ready passage's verdict is kept, not only the glossary change.
     assert edition(desk.status(s, pid), 'readable')['ready'] == 3
-    assert len(calls) == 1
-    # A full cache evicts its oldest inputs without disturbing the answer.
+    assert (len(calls), len(verdicts)) == (1, 3)
+    # A full cache evicts its oldest inputs without disturbing the answer. The other text has a Ready mark, so its poll
+    # inserts an entry of its own, which evicts this text's: the next poll here compares its passages again.
     monkeypatch.setattr(passages, 'CURRENT_POLICY_LIMIT', 1)
     other = seed(s, 'Another text', 'another-big')['project']['project_id']
-    assert edition(desk.status(s, other), 'readable')['ready'] == 0
+    other_edition = edition(desk.status(s, other), 'readable')['translation_edition_id']
+    s.editor.ready(other_edition, 1, ReadyInput(revision=1, acknowledge_findings=True), 'other-ready')
+    assert edition(desk.status(s, other), 'readable')['ready'] == 1
     assert edition(desk.status(s, pid), 'readable')['ready'] == 3
-    assert len(passages.CURRENT_POLICY) == 1
+    assert len(passages.CURRENT_POLICY) == 1 and len(verdicts) == 6
+
+
+def test_a_passage_scan_never_crowds_out_the_ready_verdicts(tmp_path, monkeypatch):
+    """A reading-index scan fills the verdict cache with every draft and accepted passage; the Ready marks keep their
+    own, so status polls compare nothing again. Even a verdict that does not fit never reloads the policies (#226)."""
+    from kanava import passages
+    s = Services(tmp_path / 'library')
+    project = rhythm(s)
+    pid = project['project']['project_id']
+    eid = edition(desk.status(s, pid), 'readable')['translation_edition_id']
+    with s.workspace.repo.connection() as db:
+        accepted = [sid for sid in range(1, 23) if s.workspace.head(db, eid, sid)]
+    terms = [GlossaryEntry(entry_id=f'term-{i}', headword=f'ཀཀ{i}', preferred=f'word {i}') for i in range(200)]
+    s.policies.save('policy_scan', PolicyInput(name='Scan', scope='project', scope_id=pid, expected_revision=0, entries=terms), 'scan-1')
+    for segment_id in accepted[-3:]:
+        s.editor.ready(eid, segment_id, ReadyInput(revision=1, acknowledge_findings=True), f'scan-ready-{segment_id}')
+    s.policies.save('policy_scan', PolicyInput(name='Scan', scope='project', scope_id=pid, expected_revision=1, entries=terms[:1]), 'scan-2')
+    # The scan meets the passages before the Ready ones and fills every verdict slot with theirs.
+    monkeypatch.setattr(passages, 'VERDICT_LIMIT', len(accepted) - 3)
+    s.reading.index(eid)
+    calls, verdicts = [], []
+    original_delta, original_changed = passages.policy_delta, passages.changed_for
+    monkeypatch.setattr(passages, 'policy_delta', lambda before, after: calls.append(1) or original_delta(before, after))
+    monkeypatch.setattr(passages, 'changed_for', lambda delta, source: verdicts.append(1) or original_changed(delta, source))
+    for _ in range(2):
+        assert edition(desk.status(s, pid), 'readable')['ready'] == 3
+    assert (calls, verdicts) == ([], [])
+    # With no room for any verdict, each poll compares the passages again, but against the change it already knows.
+    passages.CURRENT_POLICY.clear()
+    monkeypatch.setattr(passages, 'VERDICT_LIMIT', 0)
+    for _ in range(2):
+        assert edition(desk.status(s, pid), 'readable')['ready'] == 3
+    assert (len(calls), len(verdicts)) == (1, 6)
 
 
 def test_the_english_title_is_the_readable_editions_first_heading(tmp_path):

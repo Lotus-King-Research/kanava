@@ -67,7 +67,8 @@ export async function api<T>(path: string, method = 'GET', body?: unknown, op: s
   let response: Response; await identity;
   // A request the library never answers means it can't be reached; the bar then says Offline.
   try { response = await fetch('/api' + path, { method, headers: { 'Content-Type': 'application/json', 'X-Kanava-Client': clientId, 'X-Operation-Id': op }, body: body === undefined ? undefined : JSON.stringify(body), signal }); }
-  catch (error) { saveState.reach(false); throw error; }
+  // A request this window cancelled says nothing about whether the library can be reached.
+  catch (error) { if (!signal?.aborted) saveState.reach(false); throw error; }
   saveState.reach(true);
   if (!response.ok) {
     const data = await response.json().catch(() => ({code: 'CONNECTION_ERROR', message: 'The local service could not complete this operation.'}));

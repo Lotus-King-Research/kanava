@@ -325,3 +325,16 @@ def test_source_edits_that_would_break_an_original_object_are_refused(client, ma
         s.source_editing.save(draft['source_draft_id'], SourceDraftSave(operation_id='refuse-' + change, client_id='one',
                               expected_revision=draft['entity_version'], reason='Change the object', **request))
     assert refused.value.code == 'PARTITION_INVALID'
+
+
+def test_the_source_draft_index_marks_each_original_object_as_fixed(client, mapped):
+    """The editor offers no split or join of an original object; its draft index says which passages are objects (#222)."""
+    package, _ = mapped
+    result = imported(client, package)
+    s = client.app.state.services
+    _, draft = _source_draft(s, result['project_id'], 'fixed-open')
+    index = s.source_editing.index(draft['source_draft_id'])
+    with s.workspace.repo.connection() as db:
+        manifest, _ = s.workspace.manifest(db, draft['base_text_version_id'])
+    objects = {segment.segment_id for segment in manifest.segments if segment.source_content}
+    assert objects and {item['segment_id'] for item in index['items'] if item.get('fixed_boundaries')} == objects
