@@ -1,11 +1,20 @@
+import os
+
 import pytest
 
+from kanava import storage
 from kanava.contracts import ExecutionRecord, ProjectCreate, SegmentProposal, TranslationResponse
 from kanava.domain import Workspace
 from kanava.policies import Policies
 from kanava.projects import Projects
 from kanava.storage import Repository, identity, now
 from kanava.translation import Translations
+
+# KANAVA_TEST_SCHEMA=2 creates every new test library at schema 2, so shared artifacts are
+# exercised by the whole suite. Libraries created by subprocesses keep the default.
+if os.environ.get("KANAVA_TEST_SCHEMA"):
+    storage.SCHEMA_VERSION = int(os.environ["KANAVA_TEST_SCHEMA"])
+
 
 
 @pytest.fixture(autouse=True)

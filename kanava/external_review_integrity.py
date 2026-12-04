@@ -9,8 +9,9 @@ from __future__ import annotations
 import json
 from functools import lru_cache
 
+from .artifact_nodes import read_artifact
 from .concordance_contracts import ConcordanceEvidencePin
-from .errors import fail
+from .errors import KanavaError, fail
 from .integrity import digest
 from .review_contracts import FourPartReview, SegmentReviewRecord
 
@@ -42,10 +43,12 @@ def audit_external_reviews(db):
 
     @lru_cache(maxsize=512)
     def document(ref):
-        row = db.execute("SELECT content FROM artifacts WHERE hash=?", (ref,)).fetchone()
-        if row is None:
+        try:
+            raw = read_artifact(db, ref)
+        except KanavaError:
+            raw = b""
+        if raw is None:
             fail("BACKUP_DEPENDENCY_MISSING", f"External review artifact {ref} is missing.")
-        raw = bytes(row[0])
         require(digest(raw) == ref, "a retained artifact differs from its hash.")
         value = json.loads(raw)
         require(isinstance(value, dict), "a structured dependency is not an object.")

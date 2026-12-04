@@ -161,7 +161,9 @@ class BatchProcessing:
                          "For each item, use shared context together with its own context. "
                          "Return one result per item in the items array, copying each request_id. "
                          "Never merge, drop or duplicate items.")
-        return self.p._request(self.run, operation, None, instructions, compact_context(contexts), schema, role=role)
+        # Kept whole: passage_fix finds a saved batch member by reading this context in SQL (json_each).
+        return self.p._request(self.run, operation, None, instructions, compact_context(contexts), schema, role=role,
+                               share=False)
 
     def _apply(self, operation, value, execution, *, apply_member=None, stop_member=None, only_member=None, db=None):
         failure, stopped = None, {}

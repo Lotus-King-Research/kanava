@@ -326,7 +326,7 @@ class AntigravityReview:
         agent_definition = _agent_definition(agent_name, schema, file_input=file_input)
         with self.r.transaction() as db:
             profile_ref = self.r.artifact(db, profile)
-            prompt_ref = self.r.artifact(db, prompt_bytes, "application/json")
+            prompt_ref = self.r.artifact(db, prompt_bytes, "application/json", share=True)
             schema_ref = self.r.artifact(db, schema)
             agent_ref = self.r.artifact(db, agent_definition, "text/markdown")
             self.w.audit(db, request_id, "execution.started", {

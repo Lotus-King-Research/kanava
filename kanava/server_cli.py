@@ -159,8 +159,16 @@ def main(argv=None):
     restore = commands.add_parser('restore')
     restore.add_argument('--checkout', required=True, type=Path)
     restore.add_argument('--destination', required=True, type=Path)
+    rebuild = commands.add_parser('storage-rebuild', help='Rebuild a library database at another storage schema.')
+    rebuild.add_argument('library', type=Path, help='The library directory (it holds kanava.sqlite3).')
+    rebuild.add_argument('--schema', type=int, choices=[1, 2], default=2)
+    rebuild.add_argument('--swap', action='store_true', help='With Kanava stopped: catch up, audit and replace the database.')
     args = parser.parse_args(argv)
     try:
+        if args.command == 'storage-rebuild':
+            from .storage_rebuild import rebuild as rebuild_storage
+            print(json.dumps(rebuild_storage(args.library, args.schema, args.swap)))
+            return 0
         accounts = Accounts(args.root)
         if args.command == 'add-user':
             result = {'account_id': accounts.create(args.username, args.password_file.read_text().strip())}

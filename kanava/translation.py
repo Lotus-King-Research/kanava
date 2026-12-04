@@ -136,7 +136,7 @@ class Translations:
                 context["golden_source"] = source_evidence(self.w, db, source, segment)
             if repair:
                 context["repair"] = repair
-            context_ref = self.r.artifact(db, context)
+            context_ref = self.r.artifact(db, context, share=True)
             instruction_ref = self.r.artifact(db, {"schema_version": 1,
                 "profile_id": "translation-fix-1" if repair else "translation-prompt-1",
                 "instructions": TRANSLATION_INSTRUCTIONS + FIX_INSTRUCTIONS if repair else TRANSLATION_INSTRUCTIONS})

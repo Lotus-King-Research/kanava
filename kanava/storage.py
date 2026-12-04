@@ -14,11 +14,15 @@ from typing import TypeVar
 
 from pydantic import BaseModel
 
+from . import artifact_nodes
 from .errors import fail
 from .integrity import digest, json_bytes
 
 T = TypeVar("T", bound=BaseModel)
+# New libraries start at SCHEMA_VERSION. Schema 2 adds artifact_nodes, where shared JSON
+# artifacts keep their bytes (see artifact_nodes.py); libraries move to it only by rebuild.
 SCHEMA_VERSION = 1
+SCHEMA_VERSIONS = (1, 2)
 # HTTP request context is copied into FastAPI worker threads; native workers use system.
 AUDIT_ACTOR = ContextVar[str]("kanava_audit_actor", default="system")
 AUDIT_CREDENTIAL = ContextVar[str | None]("kanava_audit_credential", default=None)
@@ -119,22 +123,31 @@ CREATE TABLE IF NOT EXISTS settings(
  data TEXT NOT NULL, record_id TEXT NOT NULL REFERENCES records(id), PRIMARY KEY(scope,key)
 );
 """
+_NODES = """
+CREATE TABLE IF NOT EXISTS artifact_nodes(hash TEXT PRIMARY KEY, size INTEGER NOT NULL, body BLOB NOT NULL);
+"""
 _IMMUTABLE = ("artifacts", "records", "events", "manifests", "segments", "token_index", "revisions", "operations")
 
 
 class Repository:
-    def __init__(self, directory: str | Path):
+    def __init__(self, directory: str | Path, schema: int | None = None):
+        """Open a library, or create one at `schema` (default SCHEMA_VERSION). An existing
+        library keeps its own version; asking for a different one is refused."""
         self.directory = Path(directory).expanduser().resolve()
         self.directory.mkdir(parents=True, exist_ok=True)
         self.path = self.directory / "kanava.sqlite3"
         with self.connection() as db:
             exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='metadata'").fetchone()
             version = db.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone() if exists else None
-            if version and version[0] != str(SCHEMA_VERSION):
+            stored = version[0] if version else None
+            if stored is not None and (stored not in {str(v) for v in SCHEMA_VERSIONS} or schema and stored != str(schema)):
                 fail("SCHEMA_INVALID", "This library uses an unsupported database schema.", 409)
-            db.executescript(_SCHEMA)
-            db.execute("INSERT OR IGNORE INTO metadata VALUES('schema_version',?)", (str(SCHEMA_VERSION),))
-            for table in _IMMUTABLE:
+            self.schema = int(stored or schema or SCHEMA_VERSION)
+            if self.schema not in SCHEMA_VERSIONS:
+                fail("SCHEMA_INVALID", "This library uses an unsupported database schema.", 409)
+            db.executescript(_SCHEMA + (_NODES if self.schema >= 2 else ""))
+            db.execute("INSERT OR IGNORE INTO metadata VALUES('schema_version',?)", (str(self.schema),))
+            for table in _IMMUTABLE + (("artifact_nodes",) if self.schema >= 2 else ()):
                 for action in ("UPDATE", "DELETE"):
                     db.execute(f"CREATE TRIGGER IF NOT EXISTS immutable_{table}_{action} BEFORE {action} ON {table} "
                                "BEGIN SELECT RAISE(ABORT, 'immutable history'); END")
@@ -164,7 +177,13 @@ class Repository:
                 raise
 
     def artifact(self, db: sqlite3.Connection, value: bytes | str | BaseModel | dict | list,
-                 media_type: str | None = None) -> str:
+                 media_type: str | None = None, *, share: bool = False) -> str:
+        """Store value once by its SHA-256. `share` lets a schema-2 library keep repeated JSON
+        pieces once (artifact_nodes.py); only use it for content no SQL query reads."""
+        return self._store(db, value, media_type, share)[0]
+
+    def _store(self, db: sqlite3.Connection, value, media_type: str | None, share: bool) -> tuple[str, bool]:
+        """The artifact's hash, and whether its row holds the bytes (False: shared nodes do)."""
         if isinstance(value, bytes):
             data = value
             media_type = media_type or "application/octet-stream"
@@ -177,26 +196,40 @@ class Repository:
         ref = digest(data)
         existing = db.execute("SELECT content FROM artifacts WHERE hash=?", (ref,)).fetchone()
         if existing:
-            if bytes(existing[0]) != data:
+            stored = bytes(existing[0])
+            if stored == data:
+                return ref, True
+            # An empty row in schema 2 is a shared artifact: its nodes must give back these bytes.
+            if stored or self.schema < 2 or artifact_nodes.read_artifact(db, ref) != data:
                 fail("HASH_MISMATCH", "A stored artifact does not match its hash.", 500)
-        else:
-            db.execute("INSERT INTO artifacts VALUES(?,?,?,?)", (ref, data, media_type, now()))
+            return ref, False
+        nodes = artifact_nodes.encode(data) if share and self.schema >= 2 and artifact_nodes.shareable(media_type) else None
+        if nodes:
+            db.executemany("INSERT OR IGNORE INTO artifact_nodes VALUES(?,?,?)",
+                           [(key, size, body) for key, (size, body) in nodes.items()])
+            db.execute("INSERT INTO artifacts VALUES(?,?,?,?)", (ref, b"", media_type, now()))
+            return ref, False
+        db.execute("INSERT INTO artifacts VALUES(?,?,?,?)", (ref, data, media_type, now()))
+        return ref, True
+
+    def _authority(self, db: sqlite3.Connection, value) -> str:
+        """Queries read and json_extract record and event content, so it always stays raw."""
+        ref, raw = self._store(db, value, None, False)
+        if not raw:
+            fail("ARTIFACT_SHARED", "Record and event content cannot be stored as shared pieces.", 500)
         return ref
 
     def content(self, db: sqlite3.Connection, ref: str) -> bytes:
-        row = db.execute("SELECT content FROM artifacts WHERE hash=?", (ref,)).fetchone()
-        if row is None:
+        content = artifact_nodes.read_artifact(db, ref)
+        if content is None:
             fail("ARTIFACT_MISSING", f"Required artifact {ref} is missing.", 404)
-        content = bytes(row[0])
-        if digest(content) != ref:
-            fail("HASH_MISMATCH", "A retained artifact failed integrity verification.", 500)
         return content
 
     def document(self, db: sqlite3.Connection, ref: str) -> dict | list:
         return json.loads(self.content(db, ref))
 
     def record(self, db: sqlite3.Connection, record_id: str, kind: str, value: BaseModel | dict) -> str:
-        ref = self.artifact(db, value)
+        ref = self._authority(db, value)
         existing = db.execute("SELECT kind,artifact_ref FROM records WHERE id=?", (record_id,)).fetchone()
         if existing:
             if tuple(existing) != (kind, ref):
@@ -228,7 +261,7 @@ class Repository:
         data.pop("credential_id", None)
         if AUDIT_CREDENTIAL.get():
             data["credential_id"] = AUDIT_CREDENTIAL.get()
-        ref = self.artifact(db, data)
+        ref = self._authority(db, data)
         db.execute("INSERT INTO events(event_id,entity_id,kind,artifact_ref,created_at) VALUES(?,?,?,?,?)",
                    (event_id, entity_id, kind, ref, now()))
         return event_id
@@ -278,8 +311,9 @@ class Repository:
             fail("IDEMPOTENCY_CONFLICT", "This operation ID was already used with different input.", 409)
         return self.document(db, row[1])
 
-    def finish_operation(self, db: sqlite3.Connection, key: str, payload: BaseModel | dict, result: dict | list):
-        ref = self.artifact(db, result)
+    def finish_operation(self, db: sqlite3.Connection, key: str, payload: BaseModel | dict, result: dict | list,
+                         *, share: bool = False):
+        ref = self.artifact(db, result, share=share)
         db.execute("INSERT INTO operations VALUES(?,?,?,?)", (key, digest(json_bytes(payload)), ref, now()))
 
     def setting(self, db: sqlite3.Connection, scope: str, key: str, default=None):

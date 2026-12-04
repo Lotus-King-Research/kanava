@@ -87,7 +87,7 @@ class NoteTasks:
             'policy': policy}
         profile_ref = self.r.artifact(db, model_catalog.resolve(self.r, db, 'annotation'))
         request = ModelRequest(request_id=identity('annotation_request_'), operation='annotation', project_id=edition.project_id,
-            text_version_id=edition.text_version_id, segment_id=sid, context_ref=self.r.artifact(db, context),
+            text_version_id=edition.text_version_id, segment_id=sid, context_ref=self.r.artifact(db, context, share=True),
             instructions_ref=self.r.artifact(db, {'instructions': INSTRUCTIONS}), execution_profile_ref=profile_ref,
             response_schema_ref=self.r.artifact(db, AnnotationResponse.model_json_schema()), created_at=now())
         self.r.record(db, request.request_id, 'model_request', request)

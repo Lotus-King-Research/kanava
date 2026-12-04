@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 
+from .artifact_nodes import artifact_size
 from .contracts import TranslationEdition
 from .errors import fail
 from .integrity import digest, json_bytes
@@ -363,15 +364,14 @@ class ReviewContext:
 
     def _asset(self, db, add, unavailable, asset, *, source_first, attachment):
         ref = asset.get('bytes_ref', asset.get('sha256'))
-        row = db.execute('SELECT length(content) FROM artifacts WHERE hash=?', (ref,)).fetchone() if ref else None
-        raw = self.r.content(db, ref) if row else None
+        raw = self.r.content(db, ref) if ref and artifact_size(db, ref) is not None else None
         media = image_media(raw) if raw is not None else None
         available = bool(media)
         content = {
             'path': asset.get('path', ''), 'alt': asset.get('alt', ''), 'bytes_ref': ref,
             'media_type': media or asset.get('media_type'), 'byte_count': len(raw) if raw is not None else None,
             'image_available': available, 'bytes_supplied': False,
-            'artifact_url': '/api/artifacts/'+ref if ref and row else None,
+            'artifact_url': '/api/artifacts/'+ref if ref and raw is not None else None,
             'availability': 'retained_image' if available else 'retained_nonimage' if raw is not None else 'unavailable',
             'attachment': attachment,
         }

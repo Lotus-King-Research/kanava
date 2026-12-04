@@ -133,7 +133,7 @@ class Research:
                               'dictionary_supplied': len(seen_dictionary_rows), 'dictionary_limit': 12}}
             profile_ref = self.r.artifact(db, model_catalog.resolve(self.r, db, 'research'))
             model_request = ModelRequest(request_id=identity('research_'), operation='research', project_id=project_id,
-                text_version_id=edition.text_version_id, segment_id=request.segment_id, context_ref=self.r.artifact(db, context),
+                text_version_id=edition.text_version_id, segment_id=request.segment_id, context_ref=self.r.artifact(db, context, share=True),
                 instructions_ref=self.r.artifact(db, {'schema_version': 1, 'instructions': INSTRUCTIONS}), execution_profile_ref=profile_ref,
                 response_schema_ref=self.r.artifact(db, ResearchResponse.model_json_schema()), created_at=now())
             self.r.record(db, model_request.request_id, 'model_request', model_request)

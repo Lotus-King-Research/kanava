@@ -155,10 +155,10 @@ def test_all_model_research_operations_capture_full_context_and_complete_queue(l
     s,p,eid,_=library
     original = s.workspace.repo.artifact
 
-    def retained_profile(db, value, media_type=None):
+    def retained_profile(db, value, media_type=None, **options):
         if legacy_profile and isinstance(value, ExecutionProfile):
             value = {**value.model_dump(), 'model': 'gpt-6-astra'}
-        return original(db, value, media_type)
+        return original(db, value, media_type, **options)
 
     with monkeypatch.context() as retained:
         retained.setattr(s.workspace.repo, 'artifact', retained_profile)

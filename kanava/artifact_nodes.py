@@ -1,0 +1,291 @@
+"""Shared JSON pieces for schema-2 libraries, with every artifact hash unchanged.
+
+An artifact's hash stays the SHA-256 of its exact bytes. In a schema-2 library a shared
+JSON artifact keeps its `artifacts` row, with empty content. Its bytes live in
+`artifact_nodes` as a rope of literal byte runs and references to child nodes. Each node is
+keyed by the SHA-256 of the exact bytes it expands to. Every object, array or string of at
+least THRESHOLD bytes becomes a node, so a repeated piece (a whole source, a policy, a
+glossary entry) is stored once per library however many model inputs embed it.
+
+Encoding re-emits the parsed JSON compactly in its original key order. It applies only when
+that reproduces the input exactly. Anything else (indented JSON, other formats) stays raw.
+Reading reassembles the bytes and checks the artifact's SHA-256, so a missing or damaged
+node fails the read; it never returns different bytes.
+
+Queries read and json_extract the content of records and events, so those artifacts are
+never shared (see Repository._authority). Sharing is requested per write, for model inputs,
+prompts, review contexts and review pages.
+
+Node body: VERSION, then segments: LITERAL uvarint(length) bytes | CHILD 32-byte SHA-256.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+import threading
+from collections import OrderedDict
+
+from .errors import fail
+from .integrity import digest
+
+THRESHOLD = 512
+MAX_DEPTH = 64
+VERSION, LITERAL, CHILD = 1, 0, 1
+JSON_MEDIA = {"application/json", "application/schema+json"}
+CACHE_BYTES = 32 * 1024**2
+
+
+class DamagedNode(ValueError):
+    """A node is missing, malformed, too deep, or expands to the wrong length."""
+
+
+class _Pairs(list):
+    """A JSON object as its (key, value) pairs in their original order."""
+
+
+class _Child(bytes):
+    """The SHA-256 of a child node inside a rope."""
+
+
+def shareable(media_type: str) -> bool:
+    return media_type.split(";")[0].strip() in JSON_MEDIA
+
+
+def encode(data: bytes) -> dict[str, tuple[int, bytes]] | None:
+    """Nodes (hash -> size, body) that store data exactly, children first and the root last.
+
+    None means data stays raw: it is short, not JSON, or not compact JSON that re-emits to
+    the same bytes.
+    """
+    if len(data) < THRESHOLD:
+        return None
+    nodes: dict[str, tuple[int, bytes]] = {}
+    try:
+        emitted, _, depth = _encode(json.loads(data, object_pairs_hook=_Pairs), nodes)
+    except (ValueError, UnicodeEncodeError, RecursionError):
+        return None
+    if emitted != data or depth > MAX_DEPTH or digest(data) not in nodes:
+        return None
+    return nodes
+
+
+def _dumps(value) -> bytes:
+    return json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8")
+
+
+def _encode(value, nodes):
+    """The exact compact bytes of value, its rope as a parent sees it, and its node depth."""
+    kind = type(value)
+    if kind is _Pairs or kind is list:
+        opening, closing = (b"{", b"}") if kind is _Pairs else (b"[", b"]")
+        parts, rope, depth = [opening], [opening], 0
+        for index, item in enumerate(value):
+            prefix = b"," if index else b""
+            if kind is _Pairs:
+                key, item = item
+                prefix += _dumps(key) + b":"
+            data, inner, child_depth = _encode(item, nodes)
+            parts += (prefix, data)
+            rope.append(prefix)
+            rope.extend(inner)
+            depth = max(depth, child_depth)
+        parts.append(closing)
+        rope.append(closing)
+        data = b"".join(parts)
+    elif kind is str:
+        data = _dumps(value)
+        rope, depth = [data], 0
+    else:
+        data = _dumps(value)
+        return data, (data,), 0
+    if len(data) < THRESHOLD:
+        return data, rope, depth
+    key = hashlib.sha256(data).digest()
+    nodes.setdefault(key.hex(), (len(data), _body(rope)))
+    return data, (_Child(key),), depth + 1
+
+
+def _body(rope) -> bytes:
+    out, literal = [bytes((VERSION,))], []
+
+    def flush():
+        run = b"".join(literal)
+        if run:
+            out.append(bytes((LITERAL,)) + _uvarint(len(run)) + run)
+        literal.clear()
+
+    for piece in rope:
+        if type(piece) is _Child:
+            flush()
+            out.append(bytes((CHILD,)) + piece)
+        else:
+            literal.append(piece)
+    flush()
+    return b"".join(out)
+
+
+def _uvarint(value: int) -> bytes:
+    out = bytearray()
+    while value >= 0x80:
+        out.append(value & 0x7F | 0x80)
+        value >>= 7
+    out.append(value)
+    return bytes(out)
+
+
+def segments(body: bytes):
+    """Yield (LITERAL, bytes) and (CHILD, 32-byte hash) pieces of a node body."""
+    if not body or body[0] != VERSION:
+        raise DamagedNode("unknown node version")
+    index, end = 1, len(body)
+    while index < end:
+        tag = body[index]
+        index += 1
+        if tag == LITERAL:
+            length = shift = 0
+            while True:
+                if index >= end or shift > 63:
+                    raise DamagedNode("truncated literal length")
+                byte = body[index]
+                index += 1
+                length |= (byte & 0x7F) << shift
+                shift += 7
+                if byte < 0x80:
+                    break
+            if not length or index + length > end:
+                raise DamagedNode("truncated literal")
+            yield LITERAL, body[index:index + length]
+            index += length
+        elif tag == CHILD:
+            if index + 32 > end:
+                raise DamagedNode("truncated child reference")
+            yield CHILD, body[index:index + 32]
+            index += 32
+        else:
+            raise DamagedNode("unknown segment")
+
+
+class _Cache:
+    """Expanded node bytes by hash. Identical hashes are identical bytes in every library."""
+
+    def __init__(self, capacity: int):
+        self.capacity, self.used, self.items, self.lock = capacity, 0, OrderedDict(), threading.Lock()
+
+    def get(self, key: bytes) -> bytes | None:
+        with self.lock:
+            value = self.items.get(key)
+            if value is not None:
+                self.items.move_to_end(key)
+            return value
+
+    def add(self, entries):
+        with self.lock:
+            for key, value in entries:
+                if key in self.items or len(value) > self.capacity // 8:
+                    continue
+                self.items[key] = value
+                self.used += len(value)
+            while self.used > self.capacity:
+                _, value = self.items.popitem(last=False)
+                self.used -= len(value)
+
+
+_cache = _Cache(CACHE_BYTES)
+
+
+def _node(db, key: bytes):
+    try:
+        return db.execute("SELECT size,body FROM artifact_nodes WHERE hash=?", (key.hex(),)).fetchone()
+    except sqlite3.OperationalError as error:
+        if "no such table" in str(error):  # schema 1 has no shared artifacts
+            return None
+        raise
+
+
+def _expand(db, key: bytes, row, pending: dict, depth: int) -> bytes:
+    parts = []
+    for tag, piece in segments(bytes(row[1])):
+        if tag == CHILD:
+            child = pending.get(piece)
+            if child is None:
+                child = _cache.get(piece)
+            if child is None:
+                if depth >= MAX_DEPTH:
+                    raise DamagedNode("node references are too deep")
+                child_row = _node(db, piece)
+                if child_row is None:
+                    raise DamagedNode("missing node")
+                child = _expand(db, piece, child_row, pending, depth + 1)
+            piece = child
+        parts.append(piece)
+    value = b"".join(parts)
+    if len(value) != row[0]:
+        raise DamagedNode("node length differs")
+    pending[key] = value
+    return value
+
+
+def expand(db, ref: str) -> bytes | None:
+    """The bytes a shared artifact's nodes expand to, or None when it is not shared.
+
+    Raises DamagedNode when they cannot be assembled. Pieces are cached only once the whole
+    artifact matches ref.
+    """
+    key = bytes.fromhex(ref)
+    cached = _cache.get(key)
+    if cached is not None:
+        return cached
+    row = _node(db, key)
+    if row is None:
+        return None
+    pending: dict[bytes, bytes] = {}
+    data = _expand(db, key, row, pending, 0)
+    if digest(data) == ref:
+        _cache.add(pending.items())
+    return data
+
+
+def read_artifact(db, ref: str) -> bytes | None:
+    """An artifact's verified bytes from any connection, or None when it has no row."""
+    row = db.execute("SELECT content FROM artifacts WHERE hash=?", (ref,)).fetchone()
+    if row is None:
+        return None
+    data = bytes(row[0])
+    if not data:
+        try:
+            data = expand(db, ref) or b""
+        except DamagedNode:
+            data = None
+    if data is None or digest(data) != ref:
+        fail("HASH_MISMATCH", "A retained artifact failed integrity verification.", 500)
+    return data
+
+
+def artifact_size(db, ref: str) -> int | None:
+    """An artifact's length in bytes without reading it, or None when it has no row."""
+    row = db.execute("SELECT length(content) FROM artifacts WHERE hash=?", (ref,)).fetchone()
+    if row is None:
+        return None
+    if row[0]:
+        return row[0]
+    node = _node(db, bytes.fromhex(ref))
+    return node[0] if node else 0
+
+
+def check_graph(db, roots: set[str]):
+    """Raise DamagedNode unless every node parses, every child exists, every node belongs to an
+    artifact, and no record or event authority (which queries read directly) is shared."""
+    known, referenced = set(), set(roots)
+    for row in db.execute("SELECT hash,body FROM artifact_nodes"):
+        known.add(row[0])
+        referenced.update(piece.hex() for tag, piece in segments(bytes(row[1])) if tag == CHILD)
+    if referenced - known:
+        raise DamagedNode("a referenced node is missing")
+    if known - referenced:
+        raise DamagedNode("a node belongs to no artifact")
+    for table, name in (("records", "a record"), ("events", "an event")):
+        if db.execute(f"SELECT 1 FROM {table} t JOIN artifacts a ON a.hash=t.artifact_ref "
+                      "WHERE length(a.content)=0 AND a.hash IN (SELECT hash FROM artifact_nodes) LIMIT 1").fetchone():
+            raise DamagedNode(f"{name} is stored as shared nodes")
