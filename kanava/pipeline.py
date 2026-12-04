@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import fcntl
+import itertools
 import json
 import threading
 import time
@@ -695,6 +696,41 @@ class Pipeline:
             context['golden_source'] = evidence
         return self._request(run, 'review', pair.segment_id, REVIEW_PROMPT, context, ReviewResponse)
 
+    def _needs_translation(self, db, edition_id, segment_id):
+        """Native translation fills an empty passage; English carried across a source checkpoint is kept."""
+        carry = getattr(self.s, 'carry_forward', None)
+        return self.w.head(db, edition_id, segment_id) is None and not (carry and carry.carried(db, edition_id, segment_id))
+
+    def _carried_origins(self, db, pair):
+        """Earlier accepted revisions a carried revision reproduces exactly under their own bindings, nearest first."""
+        starts = [pair]
+        if pair.revision > 1:
+            row = db.execute('SELECT id FROM revisions WHERE edition_id=? AND segment_id=? AND revision=1 AND target_text=?',
+                             (pair.translation_edition_id, pair.segment_id, pair.target_text)).fetchone()
+            if row:
+                starts.append(self.r.load(db, row[0], PairRevision, 'pair_revision'))
+        content, tokens = {'target_text', 'alignment', 'translation_issues', 'source_sha256'}, None
+        for current in starts:
+            for _ in range(64):
+                if current.origin != 'memory_reuse':
+                    break
+                try:
+                    lineage_ref = self.r.document(db, current.change_record_ref).get('lineage_ref')
+                    provenance = self.r.document(db, lineage_ref) if lineage_ref else {}
+                    if provenance.get('kind') != 'memory_reuse' or provenance.get('mode') != 'carry_forward' \
+                            or self.r.reference(db, provenance['memory_record_id']) != provenance['memory_record_ref']:
+                        break
+                    origin = self.r.load(db, provenance['memory_record_id'], PairRevision, 'pair_revision')
+                    if tokens is None:
+                        tokens = self.r.load(db, pair.source_token_snapshot_id, kind='token_snapshot')['tokens']
+                    if (origin.model_dump(include=content) != pair.model_dump(include=content)
+                            or self.r.load(db, origin.source_token_snapshot_id, kind='token_snapshot')['tokens'] != tokens):
+                        break
+                except KanavaError:
+                    break
+                yield origin
+                current = origin
+
     def _existing_review(self, db, pair, policy_ref=None, editorial_notes=None):
         if editorial_notes is None:
             editorial_notes = self.s.annotations.review_notes(db, pair)
@@ -703,37 +739,41 @@ class Pipeline:
         source = self.w.segment(db, pair.text_version_id, pair.segment_id).source_text
         fingerprint = self.s.policies.fingerprint(expected, source)
         latest = None
-        for row in db.execute("""SELECT ar.content FROM revisions v
-                JOIN events ev ON ev.entity_id=v.id AND ev.kind='review.created'
-                JOIN artifacts ea ON ea.hash=ev.artifact_ref
-                JOIN records rr ON rr.id=json_extract(ea.content,'$.review_event_id')
-                JOIN artifacts ar ON ar.hash=rr.artifact_ref
-                WHERE v.edition_id=? AND v.segment_id=? AND v.target_text=? AND v.revision<=?
-                  AND json_extract(ar.content,'$.reviewer_kind')='ai'
-                ORDER BY v.revision DESC, ev.sequence DESC""",
-                (pair.translation_edition_id, pair.segment_id, pair.target_text, pair.revision)):
-            review = json.loads(row[0])
-            if review['pair_revision_id'] == pair.pair_revision_id:
-                latest = latest or review
-            if review['execution_ref'] is None or review.get('reused_from_review_id'):
-                continue
-            execution = self.r.document(db, review['execution_ref'])
-            if execution['status'] != 'completed' or not execution['context_verified']:
-                continue
-            request = self.r.load(db, execution['request_id'], ModelRequest, 'model_request')
-            context = self.r.document(db, request.context_ref)
-            original = context.get('pair', {})
-            if original.get('pair_revision_id') != review['pair_revision_id']:
-                continue
-            if review['revision_sha256'] != self.r.reference(db, review['pair_revision_id']):
-                continue
-            fields = {'translation_edition_id', 'text_version_id', 'segment_id', 'manifest_hash', 'source_sha256',
-                      'source_token_snapshot_id', 'target_text', 'alignment', 'translation_issues'}
-            if pair.model_dump(include=fields) != {k: original.get(k) for k in fields}:
-                continue
-            if (context.get('editorial_notes', []) == editorial_notes and context.get('policy')
-                    and self.s.policies.fingerprint(context['policy'], source) == fingerprint):
-                return review, latest
+        # Currentness is always evaluated under this revision's own binding. A carried revision may rely on its
+        # origin's verified review only for identical content and Tibetan tokens, the same attached notes and an
+        # equivalent policy for this passage; the review is then retained by reference, never copied silently.
+        for binding in itertools.chain([pair], self._carried_origins(db, pair)):
+            for row in db.execute("""SELECT ar.content FROM revisions v
+                    JOIN events ev ON ev.entity_id=v.id AND ev.kind='review.created'
+                    JOIN artifacts ea ON ea.hash=ev.artifact_ref
+                    JOIN records rr ON rr.id=json_extract(ea.content,'$.review_event_id')
+                    JOIN artifacts ar ON ar.hash=rr.artifact_ref
+                    WHERE v.edition_id=? AND v.segment_id=? AND v.target_text=? AND v.revision<=?
+                      AND json_extract(ar.content,'$.reviewer_kind')='ai'
+                    ORDER BY v.revision DESC, ev.sequence DESC""",
+                    (binding.translation_edition_id, binding.segment_id, binding.target_text, binding.revision)):
+                review = json.loads(row[0])
+                if review['pair_revision_id'] == pair.pair_revision_id:
+                    latest = latest or review
+                if review['execution_ref'] is None or review.get('reused_from_review_id'):
+                    continue
+                execution = self.r.document(db, review['execution_ref'])
+                if execution['status'] != 'completed' or not execution['context_verified']:
+                    continue
+                request = self.r.load(db, execution['request_id'], ModelRequest, 'model_request')
+                context = self.r.document(db, request.context_ref)
+                original = context.get('pair', {})
+                if original.get('pair_revision_id') != review['pair_revision_id']:
+                    continue
+                if review['revision_sha256'] != self.r.reference(db, review['pair_revision_id']):
+                    continue
+                fields = {'translation_edition_id', 'text_version_id', 'segment_id', 'manifest_hash', 'source_sha256',
+                          'source_token_snapshot_id', 'target_text', 'alignment', 'translation_issues'}
+                if binding.model_dump(include=fields) != {k: original.get(k) for k in fields}:
+                    continue
+                if (context.get('editorial_notes', []) == editorial_notes and context.get('policy')
+                        and self.s.policies.fingerprint(context['policy'], source) == fingerprint):
+                    return review, latest
         return None, latest
 
     def _retain_review(self, db, pair, policy_ref, editorial_notes):
@@ -1312,13 +1352,13 @@ class Pipeline:
                     accepted, missing = [], []
                     with self.r.connection() as db:
                         for segment in segments:
-                            has_all_editions = all(self.w.head(db, eid, segment.segment_id) is not None for eid in run.edition_ids)
+                            has_all_editions = all(not self._needs_translation(db, eid, segment.segment_id) for eid in run.edition_ids)
                             (accepted if has_all_editions else missing).append(segment)
                     self._group_failed(run, segments, exc, remaining=missing)
                     failure = exc
             else:
                 with self.r.connection() as db:
-                    missing = [eid for eid in run.edition_ids if self.w.head(db, eid, first) is None]
+                    missing = [eid for eid in run.edition_ids if self._needs_translation(db, eid, first)]
                 if missing:
                     self._step(run, f'translation:{first}', lambda: self.s.translations.prepare(
                         missing, first, identity('request_'), profile), TranslationResponse, profile, preflight,

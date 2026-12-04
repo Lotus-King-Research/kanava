@@ -10,7 +10,7 @@ import re
 import tempfile
 import time
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 import httpx
 from pydantic import ValidationError
@@ -144,6 +144,21 @@ def _parser():
     phonetics = commands.add_parser("phonetics-generate", help="Generate or compare deterministic LKT phonetics for a passage.")
     phonetics.add_argument("source_id")
     phonetics.add_argument("segment_id", type=int)
+    carry = commands.add_parser("carry-forward", help="Read which passages kept their English across a source checkpoint, and why others did not.")
+    carry.add_argument("edition_id")
+    carry.add_argument("--outcome", choices=("carried", "translate", "kept"))
+    carry.add_argument("--after", type=int, default=0, help="Return passages after this segment ID.")
+    carry.add_argument("--limit", type=int, default=100)
+    carry_run = commands.add_parser("carry-forward-run", help="Carry, or resume carrying, eligible English from the parent edition; edited passages are never overwritten.")
+    carry_run.add_argument("edition_id")
+    carry_run.add_argument("--operation-id", required=True)
+    suggestion = commands.add_parser("use-memory-suggestion", help="Apply one offered translation memory suggestion as a guarded draft (no human Ready).")
+    suggestion.add_argument("edition_id")
+    suggestion.add_argument("segment_id", type=int)
+    suggestion.add_argument("record_id", help="A suggestion record_id from the passage's memory.suggestions.")
+    suggestion.add_argument("--operation-id", required=True)
+    suggestion.add_argument("--expected-sequence", type=int, required=True, help="Exact draft sequence inspected by the caller.")
+    suggestion.add_argument("--expected-parent-revision", type=int, required=True, help="Exact accepted revision inspected by the caller (0 if absent).")
     export = commands.add_parser("export", help="Render and download a publication through the native task queue.")
     export.add_argument("project_id")
     export.add_argument("--input", type=Path, required=True, help="Native PublicationRequest JSON.")
@@ -152,7 +167,7 @@ def _parser():
     export.add_argument("--output", type=Path, required=True)
     export.add_argument("--timeout", type=_timeout, default=120)
     for command in (translate, prepare, start, status, control, wait, passage, alignments, proposals, alignment,
-                    commit, save_draft, fix, phonetics, export):
+                    commit, save_draft, fix, phonetics, export, carry, carry_run, suggestion):
         command.add_argument("--base-url", default=argparse.SUPPRESS)
     return parser
 
@@ -585,6 +600,18 @@ def _execute(client, args):
         return _export(client, args)
     if args.command == "passage":
         return _passage(client, args)
+    if args.command == "carry-forward":
+        query = urlencode({key: value for key, value in (("after", args.after), ("limit", args.limit), ("outcome", args.outcome))
+                           if value is not None})
+        return _request(client, "GET", f"/api/editions/{_id(args.edition_id)}/carry-forward?{query}")
+    if args.command == "carry-forward-run":
+        return _request(client, "POST", f"/api/editions/{_id(args.edition_id)}/carry-forward", operation_id=args.operation_id,
+                        json={"operation_id": args.operation_id})
+    if args.command == "use-memory-suggestion":
+        return _request(client, "POST", f"/api/editions/{_id(args.edition_id)}/segments/{args.segment_id}/memory-suggestions",
+                        operation_id=args.operation_id, json={"operation_id": args.operation_id, "record_id": args.record_id,
+                            "client_id": "agent-cli", "expected_sequence": args.expected_sequence,
+                            "expected_parent_revision": args.expected_parent_revision})
     if args.command == "fix-passage":
         return _request(client, "POST", f"/api/editions/{_id(args.edition_id)}/segments/{args.segment_id}/fix",
                         json={"operation_id": args.operation_id, "review_event_id": args.review_event_id,
