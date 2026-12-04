@@ -21,6 +21,8 @@ test('Word matching is chosen at project setup and switched in Settings', async 
   await form.getByRole('button', {name: 'Create project', exact: true}).click();
   const {project} = await (await creation).json();
   expect(project.word_matching).toBe(false);
+  // Settings is the open project's: wait until the new project has opened.
+  await expect(page.locator(`#app[data-project="${project.project_id}"]`)).toHaveCount(1);
 
   const settings = await openProjectSettings(page, 'Processing');
   const processing = settings.getByRole('region', {name: 'Processing', exact: true});
