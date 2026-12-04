@@ -118,7 +118,7 @@ class Management:
             edition = {**parent, 'translation_edition_id': new_id, 'name': request.name.strip(),
                        'parent_edition_id': edition_id, 'archived': False, 'created_at': now()}
             self.r.put_entity(db, new_id, 'translation_edition', edition, 0, parent['project_id'])
-            self.s.source_editing._copy_policies(db, edition_id, new_id, parent['project_id'])
+            self.s.projects.copy_edition_policies(db, edition_id, new_id, parent['project_id'])
             copied = 0
             if request.mode == 'drafts':
                 segments = db.execute('SELECT segment_id FROM heads WHERE edition_id=? UNION '
