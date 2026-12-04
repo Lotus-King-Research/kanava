@@ -289,21 +289,24 @@ class Verifier:
     """
 
     def __init__(self, db, capacity: int = 2 * CACHE_BYTES):
-        self.db, self.memo, self.verified = db, _Cache(capacity, capacity // 2), set()
+        # heights: each verified node's levels, itself included, so depth holds however a
+        # piece was reached (expanded here or taken from memo).
+        self.db, self.memo, self.heights = db, _Cache(capacity, capacity // 2), {}
 
     def artifact(self, ref: str) -> bool:
         """True when ref is stored as nodes and they all verify; False when it has none."""
         key = _key(ref)
-        if key in self.verified:
-            return True
-        row = _node(self.db, key)
-        if row is None:
-            return False
-        self._expand(key, row, 0, keep=False)
+        if key not in self.heights:
+            row = _node(self.db, key)
+            if row is None:
+                return False
+            self._expand(key, row, 0, keep=False)
+        if self.heights[key] > MAX_DEPTH + 1:  # a read reaches at most MAX_DEPTH levels below its root
+            raise DamagedNode("node references are too deep")
         return True
 
     def _expand(self, key: bytes, row, depth: int, keep: bool = True) -> bytes:
-        parts = []
+        parts, height = [], 1
         for tag, piece in segments(bytes(row[1])):
             if tag == CHILD:
                 child = self.memo.get(piece)
@@ -314,22 +317,23 @@ class Verifier:
                     if child_row is None:
                         raise DamagedNode("a referenced node is missing")
                     child = self._expand(piece, child_row, depth + 1)
+                height = max(height, self.heights[piece] + 1)
                 piece = child
             parts.append(piece)
         value = b"".join(parts)
         if len(value) != row[0]:
             raise DamagedNode("a node expands to a different length")
-        if key not in self.verified:  # rows cannot change within one read transaction
+        if key not in self.heights:  # rows cannot change within one read transaction
             if hashlib.sha256(value).digest() != key:
                 raise DamagedNode("a node's bytes differ from its hash")
-            self.verified.add(key)
+            self.heights[key] = height
         if keep:
             self.memo.add([(key, value)])
         return value
 
     def finish(self):
         for (ref,) in self.db.execute("SELECT hash FROM artifact_nodes"):
-            if _key(ref) not in self.verified:
+            if _key(ref) not in self.heights:
                 raise DamagedNode("a node belongs to no artifact")
         for table, name in (("records", "a record"), ("events", "an event")):
             if self.db.execute(f"SELECT 1 FROM {table} t JOIN artifacts a ON a.hash=t.artifact_ref "
@@ -338,10 +342,11 @@ class Verifier:
 
 
 def _key(ref) -> bytes:
+    """The 32 bytes a stored hash names. It must be spelled exactly as Kanava writes it: lowercase hex."""
     try:
         key = bytes.fromhex(ref)
     except (TypeError, ValueError):
         key = b""
-    if len(key) != 32:
+    if len(key) != 32 or key.hex() != ref:
         raise DamagedNode("a hash is malformed")
     return key

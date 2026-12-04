@@ -1,5 +1,6 @@
 """storage-rebuild moves a library between storage schemas without changing any content."""
 
+import fcntl
 import json
 import os
 import shutil
@@ -7,7 +8,7 @@ import shutil
 import pytest
 from conftest import response_for, retain_execution
 
-from kanava import storage
+from kanava import storage, storage_rebuild
 from kanava.backups import audit_database
 from kanava.errors import KanavaError
 from kanava.integrity import json_bytes
@@ -124,29 +125,44 @@ def test_an_interrupted_swap_always_leaves_a_whole_database(library, monkeypatch
     directory, _ = library
     before = contents(directory)
     rebuild(directory, schema=OTHER)
-    replace, rmtree = os.replace, shutil.rmtree
+    replace, rename, rmtree = os.replace, os.rename, shutil.rmtree
+    done = directory / f"{STAGE}.done"
 
     def interrupted(real, at):
-        def call(path, *args, **kwargs):
-            if at(path, *args):
+        def call(*args, **kwargs):
+            if at(*args, **kwargs):
                 raise OSError("interrupted")
-            return real(path, *args, **kwargs)
+            return real(*args, **kwargs)
         return call
 
+    # Before the rebuilt database moves in: the original is still in place.
     monkeypatch.setattr(os, "replace", interrupted(replace, lambda _, to: to == directory / "kanava.sqlite3"))
     with pytest.raises(OSError):
         rebuild(directory, schema=OTHER, swap=True)
     monkeypatch.undo()
     assert Repository(directory).schema == storage.SCHEMA_VERSION and contents(directory) == before
 
-    monkeypatch.setattr(shutil, "rmtree", interrupted(rmtree, lambda path, *_: path == directory / STAGE))
+    # After it moved in, before its stage was taken away.
+    monkeypatch.setattr(os, "rename", interrupted(rename, lambda source, *_: source == directory / STAGE))
     with pytest.raises(OSError):
         rebuild(directory, schema=OTHER, swap=True)
     monkeypatch.undo()
     assert Repository(directory).schema == OTHER and contents(directory) == before
+    assert (directory / STAGE / "source.json").is_file()
     again = rebuild(directory, schema=OTHER, swap=True)
-    assert again["unchanged"] and not (directory / STAGE).exists()
+    assert again["unchanged"] and not (directory / STAGE).exists() and not done.exists()
     assert len(list(directory.glob("kanava.sqlite3.schema*-*"))) == 1
+
+    # While the stage's files were being deleted: nothing named as a stage is left behind.
+    rebuild(directory, schema=storage.SCHEMA_VERSION)
+    monkeypatch.setattr(shutil, "rmtree", interrupted(
+        rmtree, lambda path, *_, **options: path == done and not options.get("ignore_errors")))
+    with pytest.raises(OSError):
+        rebuild(directory, schema=storage.SCHEMA_VERSION, swap=True)
+    monkeypatch.undo()
+    assert Repository(directory).schema == storage.SCHEMA_VERSION and not (directory / STAGE).exists()
+    assert rebuild(directory, schema=storage.SCHEMA_VERSION)["unchanged"] and not done.exists()
+    assert rebuild(directory, schema=OTHER)["copied_artifacts"] > 0
 
 
 def test_a_stopped_rebuild_resumes_and_an_unreadable_stage_is_refused(library):
@@ -180,3 +196,25 @@ def test_content_an_earlier_pass_shared_that_became_a_record_needs_a_new_rebuild
     with pytest.raises(KanavaError) as error:
         rebuild(source.directory, schema=2)
     assert error.value.code == "REBUILD_STALE"
+
+
+def test_one_rebuild_per_library_at_a_time(library):
+    directory, _ = library
+    held = os.open(directory, os.O_RDONLY)
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with pytest.raises(KanavaError) as error:
+            rebuild(directory, schema=OTHER)
+        assert error.value.code == "REBUILD_BUSY" and not (directory / STAGE).exists()
+    finally:
+        os.close(held)
+    assert rebuild(directory, schema=OTHER)["copied_artifacts"] > 0
+
+
+def test_a_swap_keeps_a_database_retained_under_the_same_name(library, monkeypatch):
+    directory, _ = library
+    monkeypatch.setattr(storage_rebuild, "_stamp", lambda: "20261204T000000Z")
+    retained = directory / f"kanava.sqlite3.schema{storage.SCHEMA_VERSION}-20261204T000000Z"
+    retained.write_bytes(b"retained by an earlier swap")
+    swapped = rebuild(directory, schema=OTHER, swap=True)
+    assert swapped["previous_database"] == f"{retained}-2" and retained.read_bytes() == b"retained by an earlier swap"

@@ -350,3 +350,45 @@ def test_only_pieces_matching_their_own_hash_are_cached(repo, tmp_path):
     other = Repository(tmp_path / "other", schema=2)
     other_ref = store(other, {"b": text})
     assert read(other, other_ref) == json_bytes({"b": text})
+
+
+def test_audit_requires_hashes_spelled_as_kanava_writes_them(repo):
+    ref = store(repo, {"whole_source": {"text": "བོད་" * 1000}})
+    with repo.connection() as db:
+        db.execute("INSERT INTO artifacts(hash,content,media_type,created_at) VALUES(?,?,?,?)",
+                   (ref.upper(), b"", "application/json", "2026-12-04T00:00:00Z"))
+    with pytest.raises(KanavaError, match="failed its SHA-256 check"):
+        audit_database(repo.path)
+
+    other = Repository(repo.directory.parent / "other", schema=2)
+    with other.transaction() as db:
+        db.execute("INSERT INTO metadata VALUES('library_id','library_other')")
+    ref = store(other, {"whole_source": {"text": "ཆོས་" * 1000}})
+    with other.connection() as db:
+        child = db.execute("SELECT hash FROM artifact_nodes WHERE hash<>? LIMIT 1", (ref,)).fetchone()[0]
+        db.execute("INSERT INTO artifact_nodes VALUES(?,?,?)",
+                   (child.upper(), 3, bytes((artifact_nodes.VERSION, artifact_nodes.LITERAL, 3)) + b"abc"))
+    with pytest.raises(KanavaError, match="hash is malformed"):
+        audit_database(other.path)
+
+
+def test_audit_limits_depth_however_pieces_were_reached(repo, monkeypatch):
+    inner = {"x": {"y": {"z": "ཀ" * 300}}}  # four levels of nodes: the string and three objects
+    data = json_bytes(inner)
+    inner_ref = store(repo, inner)
+
+    def literal(piece):
+        return bytes((artifact_nodes.LITERAL,)) + artifact_nodes._uvarint(len(piece)) + piece
+
+    outer = b'{"w":' + data + b"}"  # a fifth level, written by hand: the encoder would refuse it
+    body = bytes((artifact_nodes.VERSION,)) + literal(b'{"w":') + bytes((artifact_nodes.CHILD,)) + bytes.fromhex(inner_ref) + literal(b"}")
+    with repo.connection() as db:
+        db.execute("INSERT INTO artifact_nodes VALUES(?,?,?)", (digest(outer), len(outer), body))
+        db.execute("INSERT INTO artifacts(hash,content,media_type,created_at) VALUES(?,?,?,?)",
+                   (digest(outer), b"", "application/json", "2026-12-04T00:00:00Z"))
+    audit_database(repo.path)
+    monkeypatch.setattr(artifact_nodes, "MAX_DEPTH", 3)
+    with pytest.raises(KanavaError, match="failed its SHA-256 check"):
+        audit_database(repo.path)  # the inner artifact is checked first, so its pieces are already in memo
+    with pytest.raises(KanavaError):
+        read(repo, digest(outer))  # a read from the database refuses it too
