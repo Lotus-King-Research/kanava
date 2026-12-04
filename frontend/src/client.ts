@@ -8,28 +8,33 @@ export class ApiError extends Error {
  * open: a reload keeps it, and a window duplicated or opened from another, which copies its session, takes a different one,
  * so two windows never write one journal. A window opened later, after a restart for one, takes an identity no open window
  * holds, the most recently used first, so the journals and drafts it left are found again (#120). */
-const sessionKey = 'kanava-client', seenPrefix = `kanava-client-seen:${hostedAccount}:`;
+const sessionKey = 'kanava-client', seenPrefix = `kanava-client-seen:${hostedAccount}:`, movedPrefix = `kanava-client-moved:${hostedAccount}:`;
 const stored = (() => { try { return sessionStorage.getItem(sessionKey); } catch { return null; } })();
 export let clientId = stored ?? crypto.randomUUID();
 /** Every identity a window here has held, the most recently used first. Each window writes only its own entry, and
  * identities are taken up again rather than added, so the list stays as long as the most windows ever open at once (#221). */
 const known = (): [string, number][] => {
-  const seen = new Map<string, number>();
+  const seen = new Map<string, number>(), note = (id: string, time: number) => seen.set(id, Math.max(seen.get(id) ?? 0, time));
   try {
-    // The single list #216 kept becomes one entry each. A window still running that version writes it again on reload, so
-    // each identity keeps its newest time; one that cannot be written for a full store is still counted from the list.
+    // The single list #216 kept becomes one entry each, under names only this move writes: the window holding an identity
+    // may record a newer time under its own name meanwhile, which an older time from the list must never replace. A window
+    // still running that version writes the list again on reload, so each identity keeps its newest time; one that cannot
+    // be written for a full store is still counted from the list.
     const legacy = 'kanava-clients' + (hostedAccount ? ':' + hostedAccount : ''), old: unknown = JSON.parse(localStorage.getItem(legacy) ?? 'null');
     if (old && typeof old === 'object') {
       let moved = true;
       for (const [id, at] of Object.entries(old)) {
-        const time = Number(at) || 0; seen.set(id, time);
-        try { if (time > (Number(localStorage.getItem(seenPrefix + id)) || 0)) localStorage.setItem(seenPrefix + id, String(time)); } catch { moved = false; }
+        const time = Number(at) || 0; note(id, time);
+        try { if (time > (Number(localStorage.getItem(movedPrefix + id)) || 0)) localStorage.setItem(movedPrefix + id, String(time)); } catch { moved = false; }
       }
       if (moved) localStorage.removeItem(legacy);
     }
   } catch { /* An unreadable list is passed over. */ }
   try {
-    for (let i = 0; i < localStorage.length; i++) {const key = localStorage.key(i); if (key?.startsWith(seenPrefix)) {const id = key.slice(seenPrefix.length); seen.set(id, Math.max(seen.get(id) ?? 0, Number(localStorage.getItem(key)) || 0));}}
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i), prefix = key?.startsWith(seenPrefix) ? seenPrefix : key?.startsWith(movedPrefix) ? movedPrefix : null;
+      if (key && prefix) note(key.slice(prefix.length), Number(localStorage.getItem(key)) || 0);
+    }
   } catch { /* Without storage a window starts a new identity. */ }
   return [...seen].sort((a, b) => b[1] - a[1]);
 };

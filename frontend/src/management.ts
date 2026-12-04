@@ -68,7 +68,8 @@ export class ProjectSettings {
       // Auto-fix on or off is the saved pipeline's, which a switch's write has applied by now; the switch follows it.
       request: values => ({expected_version: project.entity_version, title: values.title, author: values.author, description: values.description, archived: project.archived, processing: values.processing, auto_fix: {enabled: detail.pipeline.auto_fix, rounds: values.rounds}}),
       send: (request, operation_id) => api<Project>(`/projects/${project.project_id}/management`, 'PATCH', {operation_id, ...request}),
-      saved: saved => Object.assign(project, {title: saved.title, author: saved.author, description: saved.description, processing: saved.processing, auto_fix: saved.auto_fix, entity_version: Math.max(project.entity_version, saved.entity_version)}),
+      // An answer sent again can be older than the project shown, which archiving would then send with the newer version.
+      saved: saved => {if (saved.entity_version >= project.entity_version) Object.assign(project, {title: saved.title, author: saved.author, description: saved.description, processing: saved.processing, auto_fix: saved.auto_fix, entity_version: saved.entity_version});},
       labels: {title: 'Title', author: 'Author', description: 'Description', processing: 'Processing mode', rounds: 'Auto-fix rounds'}, valid: titled,
     });
     const recovered = await general.restore();
@@ -216,7 +217,8 @@ export class ProjectSettings {
         values: () => ({name: name.value}), version: () => source.entity_version,
         request: values => ({expected_revision: source.entity_version, name: values.name}),
         send: (request, operation_id) => api<SourceEdition>(`/source-editions/${source.source_edition_id}`, 'PATCH', {operation_id, ...request}),
-        saved: saved => {source.name = saved.name; source.entity_version = Math.max(source.entity_version, saved.entity_version); heading.textContent = saved.name + (source.source_edition_id === project.selected_source_edition_id ? ' · in use' : '');},
+        saved: saved => {if (saved.entity_version < source.entity_version) return; source.name = saved.name; source.entity_version = saved.entity_version; heading.textContent = saved.name + (source.source_edition_id === project.selected_source_edition_id ? ' · in use' : '');},
+        stored: values => ({name: values.name.trim()}),
         labels: {name: source.is_original ? 'Original source' : 'Source edition'}, valid: () => !!name.value.trim(),
       });
       const recovered = project.archived ? null : await renaming.restore(); if (recovered) name.value = recovered.name;
@@ -272,7 +274,9 @@ export class ProjectSettings {
         values: () => ({name: name.value}), version: () => edition.entity_version,
         request: values => ({expected_version: edition.entity_version, name: values.name, archived: edition.archived}),
         send: (request, operation_id) => api<ManagedEdition>(`/editions/${edition.translation_edition_id}`, 'PATCH', {operation_id, ...request}),
-        saved: saved => {edition.name = saved.name; edition.entity_version = Math.max(edition.entity_version, saved.entity_version); heading.textContent = saved.name;},
+        // An answer sent again can be older than the edition shown, whose name Archive edition sends with its version.
+        saved: saved => {if (saved.entity_version < edition.entity_version) return; edition.name = saved.name; edition.entity_version = saved.entity_version; heading.textContent = saved.name;},
+        stored: values => ({name: values.name.trim()}),
         labels: {name: 'Edition name'}, valid: () => !!name.value.trim(),
       });
       const recovered = await renaming.restore(); if (recovered) name.value = recovered.name;

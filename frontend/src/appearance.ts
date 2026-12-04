@@ -112,19 +112,30 @@ export class Appearance {
   }
   /** Unsaved changes to an inherited layer that the version before #221 kept in that layer's own copy: taken up into this
    * window's changes while the library still holds the version they were made on. Otherwise, or when this window's copy
-   * cannot be written, they stay there for the layer's own comparison when it is edited. */
+   * cannot be written, they stay there for the layer's own comparison when it is edited. So does a copy that clears an
+   * override, which this window's changes cannot hold, and the copy another window keeps today while it edits the layer
+   * itself, which names that window: it is that window's to recover. This window's own is taken up like a legacy copy. */
   private adoptInherited(layer: Layer, changes: Record<string, [Values[string] | null, Values[string]]>) {
     const target = this.context.layers[layer]!, shared = `kanava-appearance:${this.context.library_id}:${target.scope}`;
     try {
-      const kept = JSON.parse(recoveryStorage.getItem(shared) ?? 'null') as {version?: number; data?: Preferences; touched?: string[]} | null;
-      if (!kept?.data?.values || kept.version !== target.version || !Array.isArray(kept.touched)) return;
+      const kept = JSON.parse(recoveryStorage.getItem(shared) ?? 'null') as {version?: number; data?: Preferences; touched?: string[]; client?: string} | null;
+      if (!kept?.data?.values || kept.version !== target.version || !Array.isArray(kept.touched) || kept.client !== undefined && kept.client !== clientId) return;
+      const values = kept.data.values; if (kept.touched.some(key => values[key] === undefined)) return;
       const taken = {...changes};
-      for (const key of kept.touched) if (!(key in taken) && kept.data.values[key] !== undefined) taken[key] = [target.data.values[key] ?? null, kept.data.values[key]];
+      for (const key of kept.touched) if (!(key in taken)) taken[key] = [target.data.values[key] ?? null, values[key]];
       recoveryStorage.setItem(this.inheritedKey(layer), JSON.stringify(taken)); recoveryStorage.removeItem(shared); Object.assign(changes, taken);
     } catch { /* The copy stays where it is. */ }
   }
   private edited(layer: Layer) { this.layerEdits.set(layer, (this.layerEdits.get(layer) ?? 0) + 1); }
-  private cache() { try { if (this.dirty) recoveryStorage.setItem(this.cacheKey(), JSON.stringify({version: this.version, data: {...this.saved, values: this.values}, touched: [...this.touched]})); else recoveryStorage.removeItem(this.cacheKey()); } catch { this.message = 'Browser recovery storage is unavailable. Keep this window open until settings are saved.'; } }
+  /** The edited layer's unsaved changes, named for this window so another window never takes them up as its own. */
+  private cache() { try { if (this.dirty) recoveryStorage.setItem(this.cacheKey(), JSON.stringify({version: this.version, data: {...this.saved, values: this.values}, touched: [...this.touched], client: clientId})); else recoveryStorage.removeItem(this.cacheKey()); } catch { this.message = 'Browser recovery storage is unavailable. Keep this window open until settings are saved.'; } }
+  /** This window's unsaved changes to `layer` that the library now holds are done, so none of them can later write over an
+   * edit back to the value it replaced. */
+  private settleInherited(layer: Layer, values: Values) {
+    const changes = this.inherited(layer); let settled = false;
+    for (const [key, [, after]] of Object.entries(changes)) if ((values[key] ?? null) === after) {delete changes[key]; settled = true;}
+    if (settled) this.keepInherited(layer, changes);
+  }
   private order(layer: Layer): Layer[] { return layer === 'global' ? ['global'] : layer === 'project' ? ['global', 'project'] : ['global', 'project', layer]; }
   resolved(layer: Layer = this.context.project_id ? this.context.view : 'global') {
     const values: Values = Object.fromEntries(this.parameters.map(p => [p.key, p.default])); const origins: Record<string, string> = Object.fromEntries(this.parameters.map(p => [p.key, 'default']));
@@ -240,6 +251,7 @@ export class Appearance {
       try {
         const result = await api<Settings<Preferences>>('/appearance/preferences', 'PUT', {project_id: projectId, layer, expected_version: this.version, data});
         this.version = result.version; this.saved = result.data; this.context.layers[layer] = {...this.context.layers[layer]!, ...result};
+        this.settleInherited(layer, result.data.values);
         if (!this.dirty) this.touched.clear(); this.message = this.dirty ? 'Unsaved changes' : 'Saved'; this.cache();
       } catch (error) { this.dirty = true; this.conflict = error instanceof ApiError && error.code === 'REVISION_CONFLICT'; this.message = error instanceof Error ? error.message : 'Settings were not saved.'; this.cache(); throw error; }
       finally { this.saveFlight = null; this.state(); }
