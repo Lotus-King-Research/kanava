@@ -29,13 +29,16 @@ def _nontext(content):
 
 
 def _keep_object(segment, text, split_offsets):
-    """Original source objects keep their boundaries; a non-text object also keeps its content."""
+    """Original source objects keep their boundaries; a non-text object also keeps its content, and a text
+    object keeps some text, because removing it would drop its identity, wrappers and assets."""
     if segment.source_content is None:
         return
     if split_offsets:
         fail('PARTITION_INVALID', 'Original source objects keep their boundaries; correct the text within them.')
     if _nontext(segment.source_content) and text != segment.source_text:
         fail('PARTITION_INVALID', 'Images and other non-text source objects cannot be edited.')
+    if not _nontext(segment.source_content) and is_separator(text):
+        fail('PARTITION_INVALID', 'Original source objects cannot be removed; correct their text instead.')
 
 
 def _partition(version, pieces):

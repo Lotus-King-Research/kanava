@@ -308,7 +308,7 @@ def test_finishing_a_source_edit_keeps_every_original_object(client, mapped):
     assert index['items'][0]['source_content']['heading'] == 'Chapter One' and index['total'] == 6
 
 
-@pytest.mark.parametrize('change', ['edit-image', 'split-object', 'join-objects'])
+@pytest.mark.parametrize('change', ['edit-image', 'split-object', 'join-objects', 'blank-object', 'empty-object'])
 def test_source_edits_that_would_break_an_original_object_are_refused(client, mapped, change):
     from kanava.contracts import SourceDraftSave, SourcePassageEdit
     package, _ = mapped
@@ -317,7 +317,10 @@ def test_source_edits_that_would_break_an_original_object_are_refused(client, ma
     _, draft = _source_draft(s, result['project_id'], 'refuse-open-' + change)
     request = {'edit-image': {'passages': [SourcePassageEdit(segment_id=1, text='ཀ')]},
                'split-object': {'passages': [SourcePassageEdit(segment_id=6, text='  བོད།\n', split_offsets=[3])]},
-               'join-objects': {'join_after': [5]}}[change]
+               'join-objects': {'join_after': [5]},
+               # Removing an imported text object would drop its pair ID, wrappers and assets.
+               'blank-object': {'passages': [SourcePassageEdit(segment_id=6, text='  \n')]},
+               'empty-object': {'passages': [SourcePassageEdit(segment_id=6, text='')]}}[change]
     with pytest.raises(KanavaError) as refused:
         s.source_editing.save(draft['source_draft_id'], SourceDraftSave(operation_id='refuse-' + change, client_id='one',
                               expected_revision=draft['entity_version'], reason='Change the object', **request))
