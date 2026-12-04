@@ -1,5 +1,6 @@
 """Shared JSON pieces in schema-2 libraries: byte-exact reads, unchanged hashes, audited storage."""
 
+import hashlib
 import json
 import random
 import sqlite3
@@ -295,3 +296,57 @@ def test_translation_input_is_shared_and_the_workflow_reads_it_exactly(schema2, 
     response = response_for(request)
     result = translations.commit(request.request_id, retain_execution(w, request, response), response)
     assert result["kind"] == "accepted" and len(result["revisions"]) == 2
+
+
+def test_audit_checks_every_node_itself_even_with_a_warm_cache(repo):
+    text = "ཀཁགང" * 500 + "audit"
+    ref = store(repo, {"whole_source": {"text": text}, "n": 1})
+    assert json.loads(read(repo, ref))["n"] == 1  # the process cache now holds every piece
+    key = hashlib.sha256(json.dumps(text, ensure_ascii=False).encode()).hexdigest()
+    with repo.connection() as db:
+        body = bytes(db.execute("SELECT body FROM artifact_nodes WHERE hash=?", (key,)).fetchone()[0])
+    damaged = body.replace("ཀ".encode(), "ཁ".encode(), 1)
+    assert damaged != body and len(damaged) == len(body)
+    damage(repo, ("UPDATE artifact_nodes SET body=? WHERE hash=?", (damaged, key)))
+    assert json.loads(read(repo, ref))["n"] == 1  # reads are still served exactly from verified pieces
+    with pytest.raises(KanavaError, match="failed its SHA-256 check"):
+        audit_database(repo.path)
+
+
+def test_audit_rejects_nodes_that_only_reference_each_other(repo):
+    store(repo, {"whole_source": {"text": "བོད་" * 1000}})
+    a, b = "a" * 64, "b" * 64
+    with repo.connection() as db:
+        for key, other in ((a, b), (b, a)):
+            db.execute("INSERT INTO artifact_nodes VALUES(?,?,?)",
+                       (key, 3, bytes((artifact_nodes.VERSION, artifact_nodes.CHILD)) + bytes.fromhex(other)))
+    with pytest.raises(KanavaError, match="belongs to no artifact"):
+        audit_database(repo.path)
+
+
+def test_verifier_recomputes_pieces_it_cannot_keep(repo):
+    refs = [store(repo, {"whole_source": {"text": "བོད་" * 1000}, "n": n}) for n in range(3)]
+    with repo.connection() as db:
+        nodes = artifact_nodes.Verifier(db, capacity=1)
+        assert all(nodes.artifact(ref) for ref in refs) and not nodes.artifact(digest(b"x"))
+        nodes.finish()
+
+
+def test_only_pieces_matching_their_own_hash_are_cached(repo, tmp_path):
+    text = "ཀ" * 400 + "ཁ" * 400
+    piece = json.dumps(text, ensure_ascii=False).encode()
+    child = hashlib.sha256(piece).digest()
+    ref = store(repo, {"a": text})
+
+    def literal(data):
+        return bytes((artifact_nodes.LITERAL,)) + artifact_nodes._uvarint(len(data)) + data
+
+    # Root and child altered together: the artifact still reassembles exactly, the child does not.
+    root_body = bytes((artifact_nodes.VERSION,)) + literal(b'{"a":"') + bytes((artifact_nodes.CHILD,)) + child + literal(b"}")
+    damage(repo, ("UPDATE artifact_nodes SET body=? WHERE hash=?", (root_body, ref)),
+           ("UPDATE artifact_nodes SET body=?,size=? WHERE hash=?",
+            (bytes((artifact_nodes.VERSION,)) + literal(piece[1:]), len(piece) - 1, child.hex())))
+    assert read(repo, ref) == json_bytes({"a": text})
+    other = Repository(tmp_path / "other", schema=2)
+    other_ref = store(other, {"b": text})
+    assert read(other, other_ref) == json_bytes({"b": text})

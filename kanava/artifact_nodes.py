@@ -10,7 +10,9 @@ glossary entry) is stored once per library however many model inputs embed it.
 Encoding re-emits the parsed JSON compactly in its original key order. It applies only when
 that reproduces the input exactly. Anything else (indented JSON, other formats) stays raw.
 Reading reassembles the bytes and checks the artifact's SHA-256, so a missing or damaged
-node fails the read; it never returns different bytes.
+node fails the read; it never returns different bytes. The process cache keeps only pieces
+whose bytes match their own hash. Audits (Verifier) check every node from the database
+itself, never the cache.
 
 Queries read and json_extract the content of records and events, so those artifacts are
 never shared (see Repository._authority). Sharing is requested per write, for model inputs,
@@ -170,8 +172,9 @@ def segments(body: bytes):
 class _Cache:
     """Expanded node bytes by hash. Identical hashes are identical bytes in every library."""
 
-    def __init__(self, capacity: int):
-        self.capacity, self.used, self.items, self.lock = capacity, 0, OrderedDict(), threading.Lock()
+    def __init__(self, capacity: int, item_limit: int | None = None):
+        self.capacity, self.item_limit = capacity, capacity // 8 if item_limit is None else item_limit
+        self.used, self.items, self.lock = 0, OrderedDict(), threading.Lock()
 
     def get(self, key: bytes) -> bytes | None:
         with self.lock:
@@ -183,7 +186,7 @@ class _Cache:
     def add(self, entries):
         with self.lock:
             for key, value in entries:
-                if key in self.items or len(value) > self.capacity // 8:
+                if key in self.items or len(value) > self.item_limit:
                     continue
                 self.items[key] = value
                 self.used += len(value)
@@ -231,7 +234,7 @@ def expand(db, ref: str) -> bytes | None:
     """The bytes a shared artifact's nodes expand to, or None when it is not shared.
 
     Raises DamagedNode when they cannot be assembled. Pieces are cached only once the whole
-    artifact matches ref.
+    artifact matches ref, and each only when its bytes match its own hash.
     """
     key = bytes.fromhex(ref)
     cached = _cache.get(key)
@@ -243,7 +246,8 @@ def expand(db, ref: str) -> bytes | None:
     pending: dict[bytes, bytes] = {}
     data = _expand(db, key, row, pending, 0)
     if digest(data) == ref:
-        _cache.add(pending.items())
+        _cache.add([(piece, value) for piece, value in pending.items()
+                    if piece == key or hashlib.sha256(value).digest() == piece])
     return data
 
 
@@ -274,18 +278,70 @@ def artifact_size(db, ref: str) -> int | None:
     return node[0] if node else 0
 
 
-def check_graph(db, roots: set[str]):
-    """Raise DamagedNode unless every node parses, every child exists, every node belongs to an
-    artifact, and no record or event authority (which queries read directly) is shared."""
-    known, referenced = set(), set(roots)
-    for row in db.execute("SELECT hash,body FROM artifact_nodes"):
-        known.add(row[0])
-        referenced.update(piece.hex() for tag, piece in segments(bytes(row[1])) if tag == CHILD)
-    if referenced - known:
-        raise DamagedNode("a referenced node is missing")
-    if known - referenced:
-        raise DamagedNode("a node belongs to no artifact")
-    for table, name in (("records", "a record"), ("events", "an event")):
-        if db.execute(f"SELECT 1 FROM {table} t JOIN artifacts a ON a.hash=t.artifact_ref "
-                      "WHERE length(a.content)=0 AND a.hash IN (SELECT hash FROM artifact_nodes) LIMIT 1").fetchone():
-            raise DamagedNode(f"{name} is stored as shared nodes")
+class Verifier:
+    """Checks one database's shared storage from its own node bytes, never the process cache.
+
+    artifact() expands a shared artifact and checks every node it reaches against that node's
+    SHA-256 and size; the root node's hash is the artifact's. finish() then requires every node
+    to belong to a shared artifact and no record or event authority (which queries read
+    directly) to be shared. Expanded pieces are kept only for this check, up to `capacity`,
+    and recomputed when evicted. Use it inside one read transaction.
+    """
+
+    def __init__(self, db, capacity: int = 2 * CACHE_BYTES):
+        self.db, self.memo, self.verified = db, _Cache(capacity, capacity // 2), set()
+
+    def artifact(self, ref: str) -> bool:
+        """True when ref is stored as nodes and they all verify; False when it has none."""
+        key = _key(ref)
+        if key in self.verified:
+            return True
+        row = _node(self.db, key)
+        if row is None:
+            return False
+        self._expand(key, row, 0, keep=False)
+        return True
+
+    def _expand(self, key: bytes, row, depth: int, keep: bool = True) -> bytes:
+        parts = []
+        for tag, piece in segments(bytes(row[1])):
+            if tag == CHILD:
+                child = self.memo.get(piece)
+                if child is None:
+                    if depth >= MAX_DEPTH:
+                        raise DamagedNode("node references are too deep")
+                    child_row = _node(self.db, piece)
+                    if child_row is None:
+                        raise DamagedNode("a referenced node is missing")
+                    child = self._expand(piece, child_row, depth + 1)
+                piece = child
+            parts.append(piece)
+        value = b"".join(parts)
+        if len(value) != row[0]:
+            raise DamagedNode("a node expands to a different length")
+        if key not in self.verified:  # rows cannot change within one read transaction
+            if hashlib.sha256(value).digest() != key:
+                raise DamagedNode("a node's bytes differ from its hash")
+            self.verified.add(key)
+        if keep:
+            self.memo.add([(key, value)])
+        return value
+
+    def finish(self):
+        for (ref,) in self.db.execute("SELECT hash FROM artifact_nodes"):
+            if _key(ref) not in self.verified:
+                raise DamagedNode("a node belongs to no artifact")
+        for table, name in (("records", "a record"), ("events", "an event")):
+            if self.db.execute(f"SELECT 1 FROM {table} t JOIN artifacts a ON a.hash=t.artifact_ref "
+                               "WHERE length(a.content)=0 AND a.hash IN (SELECT hash FROM artifact_nodes) LIMIT 1").fetchone():
+                raise DamagedNode(f"{name} is stored as shared nodes")
+
+
+def _key(ref) -> bytes:
+    try:
+        key = bytes.fromhex(ref)
+    except (TypeError, ValueError):
+        key = b""
+    if len(key) != 32:
+        raise DamagedNode("a hash is malformed")
+    return key

@@ -1,6 +1,8 @@
 """storage-rebuild moves a library between storage schemas without changing any content."""
 
 import json
+import os
+import shutil
 
 import pytest
 from conftest import response_for, retain_execution
@@ -116,3 +118,65 @@ def test_rebuild_shares_what_the_live_writer_shares(tmp_path):
     assert shared == {context, page}
     with Repository(source.directory).connection() as db:
         assert Repository(source.directory).content(db, context) == json_bytes({**big, "target_segment": 1})
+
+
+def test_an_interrupted_swap_always_leaves_a_whole_database(library, monkeypatch):
+    directory, _ = library
+    before = contents(directory)
+    rebuild(directory, schema=OTHER)
+    replace, rmtree = os.replace, shutil.rmtree
+
+    def interrupted(real, at):
+        def call(path, *args, **kwargs):
+            if at(path, *args):
+                raise OSError("interrupted")
+            return real(path, *args, **kwargs)
+        return call
+
+    monkeypatch.setattr(os, "replace", interrupted(replace, lambda _, to: to == directory / "kanava.sqlite3"))
+    with pytest.raises(OSError):
+        rebuild(directory, schema=OTHER, swap=True)
+    monkeypatch.undo()
+    assert Repository(directory).schema == storage.SCHEMA_VERSION and contents(directory) == before
+
+    monkeypatch.setattr(shutil, "rmtree", interrupted(rmtree, lambda path, *_: path == directory / STAGE))
+    with pytest.raises(OSError):
+        rebuild(directory, schema=OTHER, swap=True)
+    monkeypatch.undo()
+    assert Repository(directory).schema == OTHER and contents(directory) == before
+    again = rebuild(directory, schema=OTHER, swap=True)
+    assert again["unchanged"] and not (directory / STAGE).exists()
+    assert len(list(directory.glob("kanava.sqlite3.schema*-*"))) == 1
+
+
+def test_a_stopped_rebuild_resumes_and_an_unreadable_stage_is_refused(library):
+    directory, _ = library
+    stage = directory / STAGE
+    stage.mkdir()  # an older run stopped before creating its database
+    (stage / "source.json").write_text(json.dumps(
+        {"library_id": "library_rebuild", "source_schema": storage.SCHEMA_VERSION, "schema": OTHER}))
+    assert rebuild(directory, schema=OTHER)["copied_artifacts"] > 0
+    shutil.rmtree(stage)
+    partial = directory / f"{STAGE}.partial"  # a run stopped while preparing its stage
+    partial.mkdir()
+    (partial / "kanava.sqlite3").write_bytes(b"not a database")
+    assert rebuild(directory, schema=OTHER)["copied_artifacts"] > 0 and not partial.exists()
+    (stage / "source.json").write_text("{")
+    with pytest.raises(KanavaError) as error:
+        rebuild(directory, schema=OTHER)
+    assert error.value.code == "REBUILD_CONFLICT"
+
+
+def test_content_an_earlier_pass_shared_that_became_a_record_needs_a_new_rebuild(tmp_path):
+    source = Repository(tmp_path / "library", schema=1)
+    value = {"whole_source": {"text": "བོད་" * 300}, "target_segment": 1}
+    with source.transaction() as db:
+        db.execute("INSERT INTO metadata VALUES('library_id','library_stale')")
+        context = source.artifact(db, value)
+        source.record(db, "request_1", "model_request", {"context_ref": context})
+    rebuild(source.directory, schema=2)
+    with source.transaction() as db:
+        assert source.record(db, "record_same", "test", value) == context
+    with pytest.raises(KanavaError) as error:
+        rebuild(source.directory, schema=2)
+    assert error.value.code == "REBUILD_STALE"

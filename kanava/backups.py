@@ -139,22 +139,21 @@ def audit_snapshot(db):
         ):
             fail("BACKUP_INTEGRITY", "The archive database failed SQLite integrity or relation checks.")
         hashes = {row[0] for row in db.execute("SELECT hash FROM artifacts")}
-        shared = set()
+        # Shared artifacts are checked node by node from this database, never the process cache.
+        nodes = artifact_nodes.Verifier(db) if schema_version != "1" else None
         for row in db.execute("SELECT hash,content FROM artifacts"):
             raw = bytes(row[1])
-            if not raw and schema_version != "1":
+            if not raw and nodes is not None:
                 try:
-                    expanded = artifact_nodes.expand(db, row[0])
+                    if nodes.artifact(row[0]):
+                        continue  # its root node's verified hash is the artifact's
                 except artifact_nodes.DamagedNode:
                     fail("BACKUP_INTEGRITY", f"Artifact {row[0]} failed its SHA-256 check.")
-                if expanded is not None:
-                    raw = expanded
-                    shared.add(row[0])
             if digest(raw) != row[0]:
                 fail("BACKUP_INTEGRITY", f"Artifact {row[0]} failed its SHA-256 check.")
-        if schema_version != "1":
+        if nodes is not None:
             try:
-                artifact_nodes.check_graph(db, shared)
+                nodes.finish()
             except artifact_nodes.DamagedNode as exc:
                 fail("BACKUP_INTEGRITY", f"Shared artifact storage is inconsistent: {exc}.")
 
