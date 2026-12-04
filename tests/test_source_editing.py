@@ -122,6 +122,38 @@ def test_source_checkpoint_copies_edition_policy_but_not_ready_or_heads(edits, w
         assert db.execute('SELECT count(*) FROM ready WHERE ready=1').fetchone()[0] == 1
 
 
+def test_direct_derivation_copies_edition_glossary_and_guidelines(work, segmented):
+    """A derived source's editions keep their edition's own glossary terms and guidelines, as Finish does (#121)."""
+    w, projects, policies, _ = work
+    from kanava.contracts import GlossaryEntry, SegmentProposal
+    edition_id = segmented['editions'][0]['translation_edition_id']
+    term = GlossaryEntry(entry_id='term', headword='ཆོས', preferred='Dharma')
+    parent_policy = policies.save('edition-policy', PolicyInput(name='Edition terms', scope='edition', scope_id=edition_id,
+        entries=[term], guidelines={'style': 'Clear modern prose.'}), 'edition-policy')['policy']
+    source = segmented['source_edition']
+    with w.repo.connection() as db:
+        version = w.repo.entity(db, source['source_edition_id'], SourceEdition, 'source_edition')[1]
+    derived = projects.derive_source(source['source_edition_id'], 'བོད་ ཡིག།\n\nཆོས་གསར།', 'Corrected source', 'Correct transcription',
+        version, 'derive-with-policy', [SegmentProposal(text=text, type='prose', formatting='body', list_item_id=None,
+            boundary_uncertain=False, boundary_reason=None) for text in ('བོད་ ཡིག།', 'ཆོས་གསར།')])
+    child = next(e for e in derived['editions'] if e['parent_edition_id'] == edition_id)
+    with w.repo.connection() as db:
+        inherited = policies.effective(db, w.edition(db, child['translation_edition_id']))
+        assert [entry['entry_id'] for entry in inherited['entries']] == ['term']
+        assert inherited['guidelines'][0]['sections']['style'] == 'Clear modern prose.'
+        copy = next(c for c in inherited['collections'] if c['scope'] == 'edition')
+        assert copy['policy_id'] != 'edition-policy' and copy['scope_id'] == child['translation_edition_id']
+        event = db.execute("SELECT a.content FROM events e JOIN artifacts a ON a.hash=e.artifact_ref "
+                           "WHERE e.entity_id=? AND e.kind='policy.copied'", (copy['policy_id'],)).fetchone()
+        import json
+        assert json.loads(event[0])['parent_edition_id'] == edition_id
+        # The parent edition keeps its own collection, unchanged.
+        assert w.repo.entity(db, 'edition-policy', kind='policy')[0] == parent_policy
+    sibling = next(e for e in derived['editions'] if e['parent_edition_id'] != edition_id)
+    with w.repo.connection() as db:
+        assert policies.effective(db, w.edition(db, sibling['translation_edition_id']))['entries'] == []
+
+
 def test_invalid_splits_and_empty_source_never_checkpoint(edits):
     editor, draft, w, _ = edits
     with pytest.raises(KanavaError):

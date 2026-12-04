@@ -236,7 +236,7 @@ class SourceEditing:
                 if parent['source_edition_id'] == draft.parent_source_edition_id and parent['text_version_id'] == draft.base_text_version_id and not parent['archived']:
                     edition = self.projects._edition(db, draft.project_id, EditionCreate(name=parent['name'], language=parent['target_language'], purpose=parent['purpose'],
                         source_edition_id=source.source_edition_id, text_version_id=version.text_version_id, parent_edition_id=parent['translation_edition_id']))
-                    self._copy_policies(db, parent['translation_edition_id'], edition.translation_edition_id, draft.project_id)
+                    self.projects.copy_edition_policies(db, parent['translation_edition_id'], edition.translation_edition_id, draft.project_id)
                     editions.append(edition)
                     # Unchanged passages keep their English; only changed or unproven ones are translated again.
                     if self.carry_forward is not None and lineage['entries']:
@@ -254,15 +254,6 @@ class SourceEditing:
                       'job_id': self.projects._enqueue(db, draft.project_id, source.source_edition_id, [e.translation_edition_id for e in editions])}
             self.r.finish_operation(db, request.operation_id, payload, result)
             return result
-
-    def _copy_policies(self, db, parent_id, edition_id, project_id):
-        for policy in self.r.entities(db, 'policy', project_id):
-            if policy['scope'] == 'edition' and policy['scope_id'] == parent_id:
-                parent_ref = self.r.reference(db, db.execute('SELECT record_id FROM entities WHERE id=?', (policy['policy_id'],)).fetchone()[0])
-                policy.pop('entity_version', None)
-                policy.update(policy_id=identity('policy_'), scope_id=edition_id, revision=1, updated_at=now())
-                self.r.put_entity(db, policy['policy_id'], 'policy', policy, 0, project_id)
-                self.w.audit(db, policy['policy_id'], 'policy.copied', {'parent_policy_ref': parent_ref, 'parent_edition_id': parent_id})
 
     def abandon(self, draft_id, request: SourceDraftAction):
         payload = {'draft_id': draft_id, 'action': 'abandon', 'request': request.model_dump()}

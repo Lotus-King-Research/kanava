@@ -231,16 +231,29 @@ class Projects:
             editions = []
             for previous_edition in self.r.entities(db, "translation_edition", parent.project_id):
                 if previous_edition["source_edition_id"] == source_id and not previous_edition["archived"]:
-                    editions.append(self._edition(db, parent.project_id, EditionCreate(name=previous_edition["name"],
+                    edition = self._edition(db, parent.project_id, EditionCreate(name=previous_edition["name"],
                                     language=previous_edition["target_language"], purpose=previous_edition["purpose"],
                                     source_edition_id=child.source_edition_id, text_version_id=version.text_version_id,
-                                    parent_edition_id=previous_edition["translation_edition_id"])))
+                                    parent_edition_id=previous_edition["translation_edition_id"]))
+                    # Its own glossary and guidelines govern the new edition before any translation is queued.
+                    self.copy_edition_policies(db, previous_edition["translation_edition_id"], edition.translation_edition_id, parent.project_id)
+                    editions.append(edition)
             result = {"source_edition": child.model_dump(), "editions": [e.model_dump() for e in editions],
                       "job_id": self._enqueue(db, parent.project_id, child.source_edition_id,
                                               [e.translation_edition_id for e in editions],
                                               auto_process=golden_edition_ref is None)}
             self.r.finish_operation(db, operation_id, payload, result)
             return result
+
+    def copy_edition_policies(self, db, parent_id: str, edition_id: str, project_id: str):
+        """Give a new edition exact copies of its parent edition's own collections, each linked to the copied revision."""
+        for policy in self.r.entities(db, "policy", project_id):
+            if policy["scope"] == "edition" and policy["scope_id"] == parent_id:
+                parent_ref = self.r.reference(db, db.execute("SELECT record_id FROM entities WHERE id=?", (policy["policy_id"],)).fetchone()[0])
+                policy.pop("entity_version", None)
+                policy.update(policy_id=identity("policy_"), scope_id=edition_id, revision=1, updated_at=now())
+                self.r.put_entity(db, policy["policy_id"], "policy", policy, 0, project_id)
+                self.w.audit(db, policy["policy_id"], "policy.copied", {"parent_policy_ref": parent_ref, "parent_edition_id": parent_id})
 
     def segment(self, version_id: str, proposals: list[SegmentProposal], provenance_ref: str, operation_id: str | None = None, guard=None) -> str:
         payload = {"version_id": version_id, "proposals": [p.model_dump() for p in proposals], "provenance_ref": provenance_ref}
