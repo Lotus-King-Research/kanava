@@ -39,3 +39,75 @@ def test_pedurma_retains_witness_and_raw_apparatus_and_rejects_wrong_range(work,
     annotation.start = 1
     with pytest.raises(KanavaError):
         notes.save(project_id, "apparatus2", AnnotationSave(operation_id="a2", expected_revision=0, annotation=annotation))
+
+
+@pytest.fixture
+def joined(tmp_path):
+    """A note on passages 1 and 2 of a three-passage source, then a source checkpoint that joins 1 and 2."""
+    from kanava.api import Services
+    from kanava.contracts import (
+        ProjectCreate,
+        SegmentProposal,
+        SourceDraftAction,
+        SourceDraftOpen,
+        SourceDraftSave,
+    )
+    s = Services(tmp_path / 'library')
+    texts = ['བོད་ ཡིག།', 'ཆོས།', 'སངས་རྒྱས།']
+    project = s.projects.create(ProjectCreate(title='Joined', text='\n\n'.join(texts)), 'joined-import')
+    pid, source = project['project']['project_id'], project['source_edition']
+    with s.workspace.repo.transaction() as db:
+        provenance = s.workspace.repo.artifact(db, {'schema_version': 1, 'actor': 'test fixture'})
+    s.projects.segment(source['active_text_version_id'], [SegmentProposal(text=text, type='prose', formatting='body', list_item_id=None,
+                       boundary_uncertain=False, boundary_reason=None) for text in texts], provenance)
+    note = AnnotationInput(type='research', body='One reading spans both lines.', text_version_id=source['active_text_version_id'],
+                           segment_id=1, additional_segments=[2])
+    s.annotations.save(pid, 'annotation_both', AnnotationSave(operation_id='note-both', expected_revision=0, annotation=note))
+    draft = s.source_editing.open(source['source_edition_id'], SourceDraftOpen(operation_id='join-open',
+                                  base_text_version_id=source['active_text_version_id']))
+    draft = s.source_editing.save(draft['source_draft_id'], SourceDraftSave(operation_id='join-save', client_id='one',
+                                  expected_revision=draft['entity_version'], join_after=[1], reason='One syntactic unit'))
+    finished = s.source_editing.finish(draft['source_draft_id'], SourceDraftAction(operation_id='join-finish',
+                                       expected_revision=draft['entity_version']))
+    return s, pid, finished['source_edition']['active_text_version_id']
+
+
+def test_reattaching_after_a_join_applies_the_requested_passages(joined):
+    """An explicit list of other passages replaces the old one (#121)."""
+    from kanava.completion_contracts import AnnotationReattach
+    s, pid, version = joined
+    anchor = AnnotationInput(type='research', body='One reading spans both lines.', text_version_id=version, segment_id=1,
+                             additional_segments=[])
+    moved = s.editorial.reattach(pid, 'annotation_both', AnnotationReattach(operation_id='reattach-joined', expected_revision=1,
+                                 anchor=anchor, reason='Passages 1 and 2 are now one passage.'))
+    assert (moved['text_version_id'], moved['segment_id'], moved.get('additional_segments', [])) == (version, 1, [])
+    # Passage 2 of the new version is the old third line, so it is attached only when asked for.
+    again = s.editorial.reattach(pid, 'annotation_both', AnnotationReattach(operation_id='reattach-third', expected_revision=2,
+                                 anchor=anchor.model_copy(update={'additional_segments': [2]}), reason='Also the next line.'))
+    assert again['additional_segments'] == [2]
+    with pytest.raises(KanavaError) as missing:
+        s.editorial.reattach(pid, 'annotation_both', AnnotationReattach(operation_id='reattach-missing', expected_revision=3,
+                             anchor=anchor.model_copy(update={'additional_segments': [5]}), reason='No such passage.'))
+    assert missing.value.code == 'SEGMENT_MISMATCH'
+
+
+def test_moving_a_note_never_carries_its_other_passage_numbers_into_another_source(joined):
+    """Passage numbers belong to one source version; an update that omits them may keep them only there."""
+    from kanava.completion_contracts import AnnotationReattach
+    s, pid, version = joined
+    old = s.annotations.list(pid)[0]
+    moved = AnnotationInput(type='research', body='One reading spans both lines.', text_version_id=version, segment_id=1,
+                            reattachment_reason='Passages 1 and 2 are now one passage.')
+    for attempt in (
+        lambda: s.annotations.save(pid, 'annotation_both', AnnotationSave(operation_id='generic-move', expected_revision=1, annotation=moved)),
+        lambda: s.editorial.reattach(pid, 'annotation_both', AnnotationReattach(operation_id='reattach-omitted', expected_revision=1,
+                                     anchor=moved, reason='Passages 1 and 2 are now one passage.')),
+    ):
+        with pytest.raises(KanavaError) as refused:
+            attempt()
+        assert refused.value.code == 'ANNOTATION_ANCHOR_UNRESOLVED'
+    assert s.annotations.list(pid)[0]['additional_segments'] == old['additional_segments'] == [2]
+    # Within its own source version an edit that omits them keeps them.
+    kept = s.annotations.save(pid, 'annotation_both', AnnotationSave(operation_id='generic-body', expected_revision=1,
+        annotation=AnnotationInput(type='research', body='Both lines, one reading.', text_version_id=old['text_version_id'], segment_id=1)))
+    assert kept['additional_segments'] == [2]

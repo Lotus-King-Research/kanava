@@ -35,13 +35,6 @@ class Annotations:
             validate_prose_marks(a.body, a.body_marks)
         except ValueError as exc:
             fail('SCHEMA_INVALID', str(exc))
-        if a.additional_segments:
-            if a.anchor_side != 'source' or not a.text_version_id or a.segment_id is None or a.start is not None:
-                fail('SCHEMA_INVALID', 'Multiple passage attachments require whole source-passage anchors.')
-            if len({a.segment_id, *a.additional_segments}) != len(a.additional_segments) + 1:
-                fail('SCHEMA_INVALID', 'Each note attachment must identify a distinct passage.')
-            for sid in a.additional_segments:
-                self.w.segment(db, a.text_version_id, sid)
         if a.state == 'closed' and not a.parent_annotation_id and not a.closure_reason.strip():
             fail('SCHEMA_INVALID', 'A closed thread needs a reason; use Completed when its request was addressed.')
         if a.parent_annotation_id and a.assigned_to == 'translator':
@@ -54,10 +47,22 @@ class Annotations:
             if old_version != request.expected_revision:
                 fail('REVISION_CONFLICT', 'This note changed in another window.', 409)
             if 'additional_segments' not in a.model_fields_set:
-                a.additional_segments = old.get('additional_segments', [])
+                inherited = old.get('additional_segments', [])
+                # Passage numbers belong to one source version: in another they would name other passages.
+                if inherited and old.get('text_version_id') != a.text_version_id:
+                    fail('ANNOTATION_ANCHOR_UNRESOLVED', "Choose this note's other passages again in its new source version.", 409)
+                a.additional_segments = inherited
             if 'body_marks' not in a.model_fields_set and a.body == old['body']:
                 from .contracts import Mark
                 a.body_marks = [Mark.model_validate(m) for m in old.get('body_marks', [])]
+        # Validate the attachments the note will keep, inherited or requested.
+        if a.additional_segments:
+            if a.anchor_side != 'source' or not a.text_version_id or a.segment_id is None or a.start is not None:
+                fail('SCHEMA_INVALID', 'Multiple passage attachments require whole source-passage anchors.')
+            if len({a.segment_id, *a.additional_segments}) != len(a.additional_segments) + 1:
+                fail('SCHEMA_INVALID', 'Each note attachment must identify a distinct passage.')
+            for sid in a.additional_segments:
+                self.w.segment(db, a.text_version_id, sid)
         if old and old['type'] != a.type and db.execute(
                 "SELECT 1 FROM entities WHERE kind='annotation' AND json_extract(data,'$.parent_annotation_id')=? LIMIT 1",
                 (annotation_id,)).fetchone():
