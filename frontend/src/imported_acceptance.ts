@@ -6,14 +6,14 @@ export interface ImportedFailure {segment_id: number; pair_id: string; code: str
 export interface ImportedStatus {
   edition_id: string; imported: boolean; total: number; accepted: number; accepted_unchanged: number; pending: number;
   failed: number; changed: number; empty: number; missing: number; words: number; phonetics: number; running: boolean; can_start: boolean;
-  ready_possible: boolean; package: {package_id: string; title: string; source_revision: string; package_sha256: string};
+  ready_possible: boolean; word_matching: boolean; package: {package_id: string; title: string; source_revision: string; package_sha256: string};
   failures: ImportedFailure[]; changed_passages: {segment_id: number; pair_id: string}[];
   job: {job_id: string; state: string; current_stage: string | null; completed_segments: number; total_segments: number;
     failed_segments: number; error: {code: string; message: string} | null} | null;
 }
 
 const stages: Record<string, string> = {tokenization: 'preparing words', phonetics: 'adding phonetics', alignment: 'aligning words',
-  preflight: 'starting'};
+  acceptance: 'accepting passages', preflight: 'starting'};
 
 export const importedStatus = (editionId: string) => api<ImportedStatus>(`/editions/${encodeURIComponent(editionId)}/imported-acceptance`);
 
@@ -44,13 +44,17 @@ export function importedPanel(status: ImportedStatus, refresh: () => Promise<voi
   } else if (status.running && job) {
     root.append(el('p', 'muted', `The last run is ${job.state}${job.error ? `: ${job.error.message}` : ''}. Resume or cancel it under Runs.`));
   }
-  root.append(el('p', 'muted', 'Kanava links each passage’s English to its Tibetan words with the word-alignment model, then accepts the English exactly as imported. '
-    + 'It never translates or edits the English, starts AI review, or marks a passage Ready.'));
+  root.append(el('p', 'muted', status.word_matching
+    ? 'Kanava links each passage’s English to its Tibetan words with the word-alignment model, then accepts the English exactly as imported. '
+      + 'It never translates or edits the English, starts AI review, or marks a passage Ready.'
+    : 'Word matching is off for this project, so Kanava accepts the English exactly as imported, without word links and without AI. '
+      + 'It never translates or edits the English, starts AI review, or marks a passage Ready.'));
   const actions = el('div', 'panel-actions');
   // Passages that failed in the last run wait too: a new run retries them.
   if (status.pending + status.failed && !status.running && status.can_start) {
+    const verb = status.word_matching ? 'Align and accept' : 'Accept';
     const label = !status.pending ? 'Retry the passages that need attention'
-      : status.accepted || status.failed ? 'Align and accept the remaining passages' : 'Align and accept imported English';
+      : status.accepted || status.failed ? `${verb} the remaining passages` : `${verb} imported English`;
     actions.append(button(label, async () => {
       const id = operation();
       await api(`/editions/${encodeURIComponent(status.edition_id)}/imported-acceptance`, 'POST', {operation_id: id}, id);

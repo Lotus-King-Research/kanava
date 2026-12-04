@@ -9,6 +9,10 @@ This operation takes an imported English edition to accepted text without changi
 3. **Alignment.** Ask the model catalogue's `alignment` role to map each unchanged imported draft to its source words, several passages per call.
 4. **Acceptance.** Commit every imported draft whose mapping validates. A passage whose mapping cannot validate stays a draft, listed with its reason.
 
+## Without word matching
+
+When the project's owner has switched **word matching** off ([WORD-MATCHING.md](WORD-MATCHING.md)), the same operation asks no model. After the local words and phonetics, it commits every unchanged imported draft as it stands, without word links, in one pass: minutes for a whole book, at no model cost. The action reads **Accept imported English**, and the section says no AI is used. Each revision's lineage is an `imported_english_acceptance` record: the same package, source commit, pair ID, baseline and payload hash as below, `word_matching: off`, and no alignment. Switching word matching off during a run makes the rest of that run accept without model calls.
+
 ## Supported operation
 
 | | API | CLI |

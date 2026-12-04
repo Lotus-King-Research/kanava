@@ -55,6 +55,7 @@ class Editor:
     def __init__(self, workspace: Workspace, policies: Policies, translations: Translations):
         self.w, self.r, self.p, self.t = workspace, workspace.repo, policies, translations
         self.on_saved = None
+        self.ensure_words = None  # (db, version_id, segment_id) -> the source word grouping, made locally if missing.
         self.on_committed = None
         self.on_reviewed = None
         self.fix_status = None
@@ -86,7 +87,7 @@ class Editor:
         if snapshot_id is None:
             snapshot = self.w.latest_source_snapshot(db, edition.text_version_id, segment_id)
             snapshot_id = snapshot.token_snapshot_id if snapshot else None
-        diagnostics, valid = [], False
+        diagnostics, valid, alignment = [], False, request.alignment
         if snapshot_id and request.alignment is not None:
             source = self.w.load_snapshot(db, snapshot_id, edition.text_version_id, segment_id, "source")
             validate_tokens(segment.source_text, source.tokens, self.w.character(db, source.character_profile_ref))
@@ -98,6 +99,8 @@ class Editor:
                 diagnostics = exc.diagnostics or [Diagnostic(code=exc.code, path="alignment", message=str(exc))]
         else:
             diagnostics = [Diagnostic(code="ALIGNMENT_INCOMPLETE", path="alignment", message="Text is saved; alignment needs review.")]
+        if not valid and not self.w.word_matching(db, edition.project_id):
+            alignment, valid, diagnostics = [], True, []  # Word matching is off: a draft is complete without word links.
         origin = "agent" if AUDIT_ACTOR.get() == "agent" and request.origin == "human" else request.origin
         if origin not in {"human", "agent"} and request.provenance_ref is None:
             fail("ARTIFACT_MISSING", "Suggestion and memory edits need their retained origin.")
@@ -115,11 +118,11 @@ class Editor:
             'previous_pair_ref': self.r.reference(db, head['pair_revision_id']) if head else None})
         draft = Draft(project_id=edition.project_id, translation_edition_id=edition_id, text_version_id=edition.text_version_id,
                       segment_id=segment_id, client_id=request.client_id, sequence=sequence + 1, base_revision=revision,
-                      text=text, text_sha256=digest(text), source_token_snapshot_id=snapshot_id, alignment=request.alignment,
+                      text=text, text_sha256=digest(text), source_token_snapshot_id=snapshot_id, alignment=alignment,
                       alignment_valid=valid, diagnostics=diagnostics, marks=request.marks, origin=origin,
                       provenance_ref=provenance_ref, updated_at=now())
         self._write_draft(db, draft)
-        changed = not head or text != head["target_text"] or request.alignment != self._head_alignment(head) or snapshot_id != head["source_token_snapshot_id"] or [m.model_dump() for m in request.marks] != self._retained_marks(db, head)
+        changed = not head or text != head["target_text"] or alignment != self._head_alignment(head) or snapshot_id != head["source_token_snapshot_id"] or [m.model_dump() for m in request.marks] != self._retained_marks(db, head)
         if changed:
             db.execute("UPDATE ready SET ready=0 WHERE edition_id=? AND segment_id=?", (edition_id, segment_id))
         self.w.audit(db, edition_id, "draft.saved", {"segment_id": segment_id, "sequence": draft.sequence, "client_id": request.client_id, "action": request.action})
@@ -261,14 +264,27 @@ class Editor:
         if not draft_data or (draft_data["sequence"], head["revision"] if head else 0) != (request.expected_sequence, request.expected_parent_revision):
             fail("DRAFT_CONFLICT", "The draft or accepted revision changed before this save completed.", 409)
         draft = Draft.model_validate(draft_data)
-        if not draft.source_token_snapshot_id or draft.alignment is None:
+        word_matching = self.w.word_matching(db, edition.project_id)
+        if not word_matching and not draft.source_token_snapshot_id and self.ensure_words:
+            draft.source_token_snapshot_id = self.ensure_words(db, edition.text_version_id, segment_id).token_snapshot_id
+        if not draft.source_token_snapshot_id or draft.alignment is None and word_matching:
             fail("ALIGNMENT_INCOMPLETE", "Draft saved. Complete alignment before accepting the revision.")
         source = self.w.load_snapshot(db, draft.source_token_snapshot_id, edition.text_version_id, segment_id, "source")
         validate_tokens(segment.source_text, source.tokens, self.w.character(db, source.character_profile_ref))
         tokens = target_tokens(draft.text, edition.target_language, self.w.character(db))
-        notices = validate_alignment(source.tokens, tokens, draft.alignment, self.w.phonetic_profiles)
+        if word_matching:
+            notices = validate_alignment(source.tokens, tokens, draft.alignment, self.w.phonetic_profiles)
+        else:
+            # Word matching is off for this project: links that validate are kept, and none are required.
+            try:
+                notices = validate_alignment(source.tokens, tokens, draft.alignment or [], self.w.phonetic_profiles)
+            except KanavaError:
+                draft.alignment, notices = [], []
+            draft.alignment, draft.alignment_valid, draft.diagnostics = draft.alignment or [], True, []
         _, manifest_ref = self.w.manifest(db, edition.text_version_id)
         candidate = {"schema_version": 1, "draft": draft.model_dump(), "operation": request.model_dump()}
+        if not word_matching:
+            candidate["word_matching"] = "off"
         if translation_issues is not None:
             source_ids = {token.token_id for token in source.tokens if token.kind != 'whitespace'}
             if any(not set(issue.source_token_ids) <= source_ids for issue in translation_issues):

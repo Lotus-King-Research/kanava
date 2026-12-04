@@ -154,6 +154,11 @@
       "title": "Include Word Translation",
       "type": "boolean"
     },
+    "word_matching": {
+      "default": true,
+      "title": "Word Matching",
+      "type": "boolean"
+    },
     "auto_process": {
       "default": true,
       "title": "Auto Process",

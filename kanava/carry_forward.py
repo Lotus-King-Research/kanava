@@ -257,7 +257,8 @@ class CarryForward:
         origin = PairRevision.model_validate(head)
         source = self.w.load_snapshot(db, origin.source_token_snapshot_id, origin.text_version_id, origin.segment_id, 'source')
         tokens = target_tokens(origin.target_text, ctx['child'].target_language, self.w.character(db))
-        notices = validate_alignment(source.tokens, tokens, origin.alignment, self.w.phonetic_profiles)
+        # A revision accepted while word matching was off has no links to revalidate.
+        notices = validate_alignment(source.tokens, tokens, origin.alignment, self.w.phonetic_profiles) if origin.alignment else []
         owned = {token.token_id for token in source.tokens if token.kind != 'whitespace'}
         if any(not set(issue.source_token_ids) <= owned for issue in origin.translation_issues):
             fail('ALIGNMENT_REFERENCE_INVALID', 'A carried translation issue references an unavailable source token.')
@@ -327,7 +328,10 @@ class CarryForward:
                 if draft['alignment'] is not None and draft['alignment_valid']:
                     groups = [AlignmentGroup.model_validate(group) for group in draft['alignment']]
                     tokens = target_tokens(draft['text'], ctx['child'].target_language, self.w.character(db))
-                    diagnostics, alignment = validate_alignment(source.tokens, tokens, groups, self.w.phonetic_profiles), groups
+                    if groups:
+                        diagnostics, alignment = validate_alignment(source.tokens, tokens, groups, self.w.phonetic_profiles), groups
+                    else:
+                        alignment = []  # Saved while word matching was off: no links to rebind.
             except KanavaError:
                 source, alignment = None, None
                 diagnostics = [Diagnostic(code='ALIGNMENT_INCOMPLETE', path='alignment',

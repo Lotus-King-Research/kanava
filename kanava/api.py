@@ -127,6 +127,7 @@ class Services:
         self.imported_acceptance = ImportedAcceptance(self)
         self.editor.on_saved = self.realignment.on_saved
         self.projects.on_tokenized = self.realignment.on_tokenized
+        self.editor.ensure_words = lambda db, version_id, segment_id: self.projects.ensure_words(version_id, segment_id, db=db)
         self.editor.on_committed = self.pipeline.queue_review
         self.editor.on_reviewed = self.pipeline.fixes.review_created
         self.editor.fix_status = self.pipeline.fixes.status

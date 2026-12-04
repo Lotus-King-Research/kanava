@@ -190,6 +190,7 @@ class Translations:
                 existing = self.r.operation(db, request.idempotency_key, payload)
                 if existing is not None:
                     return existing
+                word_matching = self.w.word_matching(db, request.project_id)
                 refs, attempt = self._dependencies(db, request, attempt_id)
                 if attempt.response_ref != digest(json_bytes(response)):
                     fail("RESPONSE_ENVELOPE_INVALID", "Candidate differs from the retained execution response.")
@@ -229,10 +230,13 @@ class Translations:
                         groups = canonical_alignment(output.alignment, tokens)
                         notices = validate_alignment(source.tokens, tokens, groups, {request.transliteration_profile_ref})
                     except KanavaError as exc:
-                        if not retain_unaligned or accept_repair:
+                        if not word_matching:
+                            groups, notices = [], []  # Word matching is off for this project: no links are needed.
+                        elif not retain_unaligned or accept_repair:
                             raise
-                        alignment_error = alignment_error or exc
-                        groups, notices = None, []
+                        else:
+                            alignment_error = alignment_error or exc
+                            groups, notices = None, []
                     source_ids = {t.token_id for t in source.tokens if t.kind != "whitespace"}
                     if any(not set(i.source_token_ids) <= source_ids for i in output.translation_issues):
                         fail("ALIGNMENT_REFERENCE_INVALID", "A translation issue references an unavailable source token.")

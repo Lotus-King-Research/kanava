@@ -12,7 +12,8 @@
         "auto_translate",
         "auto_review",
         "auto_fix",
-        "final_edit"
+        "final_edit",
+        "word_matching"
       ],
       "title": "Stage",
       "type": "string"

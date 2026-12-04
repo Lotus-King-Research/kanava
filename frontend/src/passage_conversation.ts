@@ -24,7 +24,7 @@ export interface Finding {code: string; note: string; source_token_ids: number[]
 export interface Review {review_event_id?: string; reviewer_kind: string; outcome: string; findings: Finding[]; created_at?: string;
   reused_from_review_id?: string | null; policy_outdated?: boolean | null; policy_collections?: {name: string; revision: number}[]}
 interface Revision {pair_revision_id: string; revision: number; target_text: string; origin: string; created_at: string; reviews: Review[];
-  imported?: {source_revision: string; source_pair_id: string; alignment_model: string}}
+  imported?: {source_revision: string; source_pair_id: string; alignment_model: string | null}}
 interface Comments {thread: ThreadNote; entries: ThreadNote[]; next_after: number | null}
 interface Page {entries: ThreadNote[]; total: number; next_before: number | null}
 
@@ -519,7 +519,7 @@ export class PassageConversation {
   private revisedBy(revision: Revision, previous: Revision | undefined): [Who, string] {
     const afterReview = previous?.reviews.some(review => review.reviewer_kind === 'ai' && review.outcome !== 'pass');
     // Imported English is accepted exactly as delivered; only its word links are the model's.
-    if (revision.imported) return ['import', `supplied this English unchanged (${revision.imported.source_pair_id}); word links by ${revision.imported.alignment_model}`];
+    if (revision.imported) return ['import', `supplied this English unchanged (${revision.imported.source_pair_id}); ${revision.imported.alignment_model ? `word links by ${revision.imported.alignment_model}` : 'accepted without word links'}`];
     switch (revision.origin) {
       case 'ai': return ['translator', previous ? 'made a new draft' : 'made the first draft'];
       case 'ai_annotation': return ['translator', 'revised the wording in a thread'];

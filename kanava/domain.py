@@ -67,6 +67,10 @@ class Workspace:
     def edition(self, db, edition_id: str) -> TranslationEdition:
         return self.repo.entity(db, edition_id, TranslationEdition, "translation_edition")[0]
 
+    def word_matching(self, db, project_id: str) -> bool:
+        """Whether the project links every translation word to its source words (on unless switched off)."""
+        return self.repo.entity(db, project_id, kind="project")[0].get("word_matching", True) is not False
+
     def version(self, db, version_id: str) -> TextVersion:
         v = self.repo.load(db, version_id, TextVersion, "text_version")
         artifact = self.repo.load(db, v.source_artifact_id, kind="source_artifact")

@@ -135,7 +135,8 @@ test('A new project can opt into a bounded automatically repeated correction', a
   const settings = page.getByRole('region', {name: 'Settings', exact: true});
   const processing = settings.getByRole('region', {name: 'Processing', exact: true});
   await expect(processing.getByRole('heading', {name: 'Processing', exact: true})).toBeVisible();
-  await expect(processing.getByRole('switch')).toHaveText(names);
+  // Word matching is the project's own switch, after the pipeline stages.
+  await expect(processing.getByRole('switch')).toHaveText([...names, 'Word matching']);
   // Auto-fix is one control, with its rounds beside it.
   await expect(settings.getByText(/Auto-fix AI review findings|Maximum correction repeats/)).toHaveCount(0);
   const rounds = processing.getByLabel('Auto-fix rounds', {exact: true});

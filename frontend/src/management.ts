@@ -4,7 +4,7 @@ import {autosave, formSave, type Autosave} from './autosave';
 import {mountConcordanceSources} from './concordance_sources';
 import {mountDictionaryAccess} from './dictionary_access';
 import {processingControls} from './processing_controls';
-import {pipelineControls, type PipelineStage} from './project_pipeline';
+import {pipelineControls, type PipelineSetting, wordMatchingControl} from './project_pipeline';
 import type {SourceDraftState} from './source_editor';
 import type {Edition, Project, ProjectDetail, SourceEdition} from './types';
 /** An edition's purpose, as the translator says it. */
@@ -60,6 +60,7 @@ export class ProjectSettings {
     const state = {...detail.pipeline};
     let saving: Autosave | null = null;
     const pipeline = pipelineControls(state, (stage, enabled) => this.setStage(stage, enabled, () => saving?.flush()), {rounds: project.auto_fix?.rounds, disabled: project.archived});
+    const words = wordMatchingControl(detail.pipeline.word_matching !== false, enabled => this.setStage('word_matching', enabled, () => saving?.flush()), project.archived);
     const titled = () => !!title.value.trim();
     const general = formSave(`kanava-settings:project:${project.project_id}`, {
       values: () => ({title: title.value, author: author.value, description: description.value, processing: processing.value(), rounds: Number(pipeline.rounds.value)}),
@@ -84,7 +85,7 @@ export class ProjectSettings {
     if (hostedAccount) this.mountAccess();
 
     const run = this.section('processing', project.archived ? 'Restore the project to switch its pipeline stages.' : 'Mode, batch size and Auto-fix rounds apply to new runs. Pipeline switches take effect at once.');
-    run.append(processing.container, pipeline.section);
+    run.append(processing.container, pipeline.section, words.section);
     await mountDictionaryAccess(run, project.project_id);
 
     await this.sources(this.section('sources', project.archived ? 'Restore the project to edit its sources.' : 'The Tibetan each edition translates. Source edits save as a draft.'));
@@ -170,10 +171,10 @@ export class ProjectSettings {
     node.append(heading, el('p', 'muted settings-lead', lead)); this.root.append(node); this.sections.set(key, node);
     return node;
   }
-  private setStage(stage: PipelineStage, enabled: boolean, settle: () => Promise<void> | undefined) {
+  private setStage(stage: PipelineSetting, enabled: boolean, settle: () => Promise<void> | undefined) {
     const write = this.stages.catch(() => {}).then(() => this.writeStage(stage, enabled, settle)); this.stages = write; return write;
   }
-  private async writeStage(stage: PipelineStage, enabled: boolean, settle: () => Promise<void> | undefined) {
+  private async writeStage(stage: PipelineSetting, enabled: boolean, settle: () => Promise<void> | undefined) {
     const detail = this.detail, project = detail.project;
     // The project's other settings save first, so both writes see the same version.
     await settle();
@@ -184,7 +185,7 @@ export class ProjectSettings {
       return saved;
     })();
     this.stageWrite = write;
-    try { return (await write).pipeline[stage]; } finally { if (this.stageWrite === write) this.stageWrite = null; }
+    try { return (await write).pipeline[stage] !== false; } finally { if (this.stageWrite === write) this.stageWrite = null; }
   }
 
   private selectSource(sourceId: string, version: string) {

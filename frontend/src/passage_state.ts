@@ -32,11 +32,14 @@ export function glyph(shape: Shape) {
   node.innerHTML = `<svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">${shapes[shape]}</svg>`; return node;
 }
 
+/** Off while the open project's owner has switched word matching off: then no passage waits for word links. */
+export const wordLinks = {required: (): boolean => true};
+
 /** The state a row shows: a glyph in the gutter and, for exceptions only, a line of text. */
 export class PassageStatus {
   activity: Activity = '';
   constructor(readonly glyph: HTMLElement, readonly line: HTMLElement, public stage: Stage, public aligned = true) { this.render(); }
-  get shape(): Shape { return this.stage === 'draft' && !this.aligned ? 'alignment' : this.stage; }
+  get shape(): Shape { return this.stage === 'draft' && !this.aligned && wordLinks.required() ? 'alignment' : this.stage; }
   get label() { return this.shape === 'alignment' ? 'Draft · alignment needs review' : stageLabels[this.stage]; }
   get text() { return activities[this.activity] ?? (this.stage === 'draft' ? this.label : ''); }
   set(next: {stage?: Stage; aligned?: boolean; activity?: Activity}) { Object.assign(this, next); this.render(); }

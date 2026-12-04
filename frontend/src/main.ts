@@ -11,7 +11,7 @@ import {flushThreadInput,threadComposing} from './thread_composer';
 import {ProjectSettings, type ProjectSection} from './management';
 import {ProjectsView} from './projects_view';
 import {processingControls} from './processing_controls';
-import {pipelineControls, pipelineDefaults, pipelineStages, type PipelineStage} from './project_pipeline';
+import {pipelineControls, pipelineDefaults, pipelineStages, type PipelineStage, wordMatchingHint} from './project_pipeline';
 import {matchPlace, ProjectSearch, type ProjectMatch, type ProjectQuery} from './project_search';
 import {phoneticEditor, flushPhonetics, pendingPhonetics, phoneticComposing} from './phonetic_editing';
 import {loadWorkspace, updateWorkspace, flushWorkspace, workspacePending, workspacePanel} from './workspace_preferences';
@@ -38,7 +38,7 @@ import {projectURL, readProjectLink, type ProjectLink} from './project_links';
 import {FloatingPanel} from './floating_panel';
 import {iconButton} from './navigation_icons';
 import {pairTool, toolState, readyState, toolbarKey} from './pair_controls';
-import {glyph, passageFilters, PassageStatus, passageStyles, stageOf, styleTags} from './passage_state';
+import {glyph, passageFilters, PassageStatus, passageStyles, stageOf, styleTags, wordLinks} from './passage_state';
 import {PairDisclosure, InspectorMotion} from './surface_motion';
 import {PaneLayout} from './pane_layout';
 import {passageTerms, selectionAnswers, type WordsSelection} from './words';
@@ -222,6 +222,7 @@ class Workbench {
   private loadSequence = 0; private returnFocus: HTMLElement | null = null;
 
   async start() {
+    wordLinks.required = () => this.project?.pipeline.word_matching !== false;
     installTooltips(); watchTibetan(); this.registerCommands(); this.rail.bind((control, id) => this.commands.bind(control, id));
     // Installed as its own window, Kanava explains a stopped server instead of showing the browser's error (public/sw.js).
     if ('serviceWorker' in navigator) void navigator.serviceWorker.register('/sw.js').catch(() => {});
@@ -971,6 +972,7 @@ class Workbench {
     const url = input('', 'https://www.lotsawahouse.org/bo/…'); url.type = 'url'; url.hidden = true; mode.onchange = () => { text.hidden = lineBreaks.hidden = mode.value !== 'paste'; url.hidden = mode.value !== 'url'; };
     const processing = processingControls(), pipeline = pipelineDefaults(), controls = pipelineControls(pipeline);
     const includeWord = el('input'); includeWord.type = 'checkbox';
+    const wordMatching = el('input'); wordMatching.type = 'checkbox'; wordMatching.checked = true;
     const create = button('Create project', async () => {
       create.disabled = true;
       try {
@@ -980,7 +982,8 @@ class Workbench {
         const result = await api<{project: Project}>('/projects', 'POST', {
           title: title.value, author: author.value, text: mode.value === 'paste' ? readText(text) : null,
           url: mode.value === 'url' ? url.value : null, preserve_source_lines: mode.value === 'paste' && keepLines.checked,
-          target_language: 'en', include_word_translation: includeWord.checked, processing: processing.value(),
+          target_language: 'en', include_word_translation: includeWord.checked, ...(wordMatching.checked ? {} : {word_matching: false}),
+          processing: processing.value(),
           ...stages, auto_fix: {enabled: pipeline.auto_fix, rounds: Number(controls.rounds.value)},
           reference_dictionaries: dictionaries.value(),
         });
@@ -989,7 +992,7 @@ class Workbench {
     }, 'primary');
     const textPart = el('div', 'new-project-part'); textPart.dataset.way = 'text';
     textPart.append(field('Source', mode), text, url, lineBreaks, field('Include Word translation', includeWord, 'This choice is available only during project setup.'),
-      processing.container, controls.section, dictionaries.root);
+      field('Word matching', wordMatching, wordMatchingHint + ' You can change this later in Settings.'), processing.container, controls.section, dictionaries.root);
     // A Golden Edition: its place takes the witnesses and lists the preparations already started.
     const goldenPart = el('div', 'new-project-part'); goldenPart.dataset.way = 'golden';
     goldenPart.append(el('p', '', 'Golden Edition opens with this title and author. Add the witnesses there, then prepare the edition. Preparations already started are listed there to resume.'));
@@ -2454,13 +2457,25 @@ class Workbench {
       void this.viewport.refresh()?.catch(() => {});
     }, 2500);
   }
-  private async markReadyOnce(id: number, acknowledge = false) {
+  private async markReadyOnce(id: number, acknowledge = false, accepted = false): Promise<void> {
     const eid = this.edition?.translation_edition_id; if (!eid) return;
     await this.flush(); if (this.edition?.translation_edition_id !== eid) return;
     await this.activate(id); if (this.edition?.translation_edition_id !== eid || this.active !== id) return;
-    const state = this.activeState!; if (!state.head) throw new Error('Accept an aligned translation revision before marking Ready.');
+    const state = this.activeState!;
+    // Word matching off: Ready first accepts the edited text, which needs no word links.
+    const unlinked = !accepted && !state.ready && !!state.draft && this.project?.pipeline.word_matching === false;
+    const accept = async (): Promise<void> => { await this.acceptDraft(id, eid); return this.markReadyOnce(id, acknowledge, true); };
+    if (!state.head) { if (unlinked) return accept(); throw new Error('Accept an aligned translation revision before marking Ready.'); }
     const mark = async (acknowledge: boolean) => { if (this.edition?.translation_edition_id !== eid || this.active !== id) throw new Error('Return to the captured edition and passage before acknowledging Ready.'); await api(`/editions/${eid}/segments/${id}/ready`, 'POST', {revision: state.head!.revision, acknowledge_findings: acknowledge, ready: !state.ready}); if (this.edition?.translation_edition_id !== eid) return; notify(state.ready ? 'Ready marking removed.' : 'Passage marked Ready.'); await this.activate(id); if (this.edition?.translation_edition_id !== eid) return; const article = this.scroll.querySelector<HTMLElement>(`[data-segment="${id}"]`); if (article) article.dataset.ready = String(!state.ready); const ready = article?.querySelector('.ready-action'); readyState(ready ?? null, !state.ready); this.sessions.get(id)?.status.set({stage: state.ready ? stageOf(false, !!state.draft, !!state.head) : 'ready'}); };
-    try { await mark(acknowledge); } catch (error) { if ((error as {code?: string}).code !== 'REVIEW_ACKNOWLEDGEMENT_REQUIRED') throw error; const modal = dialog('Review remaining findings'); modal.append(...(state.head?.translation_issues??[]).map(f=>el('p','finding',f.note)),...(state.validation_findings??[]).map(f=>el('p','finding',f.message)),...state.terminology_findings.map(f => el('p', 'finding', f.message)), ...state.reviews.flatMap(r => r.findings.map(f => el('p', 'finding', f.note))), Object.assign(button('Mark Ready and acknowledge findings', async () => { await mark(true); modal.close(); }, 'primary'), {autofocus: true})); }
+    try { await mark(acknowledge); } catch (error) { if (unlinked && (error as {code?: string}).code === 'ALIGNMENT_INCOMPLETE') return accept(); if ((error as {code?: string}).code !== 'REVIEW_ACKNOWLEDGEMENT_REQUIRED') throw error; const modal = dialog('Review remaining findings'); modal.append(...(state.head?.translation_issues??[]).map(f=>el('p','finding',f.note)),...(state.validation_findings??[]).map(f=>el('p','finding',f.message)),...state.terminology_findings.map(f => el('p', 'finding', f.message)), ...state.reviews.flatMap(r => r.findings.map(f => el('p', 'finding', f.note))), Object.assign(button('Mark Ready and acknowledge findings', async () => { await mark(true); modal.close(); }, 'primary'), {autofocus: true})); }
+  }
+  /** Word matching off: accept the passage's edited text as its revision, without word links. */
+  private async acceptDraft(id: number, eid: string) {
+    const session = await this.editableSession(id, eid); await session.flush();
+    if (session.conflicted) throw new Error('This passage changed in another window. Check it before marking Ready.');
+    const result = await api<{revision: Pair; draft: Draft}>(`/editions/${eid}/segments/${id}/commit`, 'POST', {operation_id: operation(),
+      expected_sequence: session.sequence, expected_parent_revision: session.revision, reason: 'Accepted when marked Ready; word matching is off'});
+    session.replace(result.draft, result.revision);
   }
   private async editableSession(id: number, editionId: string) {
     if (this.edition?.translation_edition_id !== editionId) throw new Error('The translation edition changed. Reopen this action in its original edition.');

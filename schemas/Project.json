@@ -131,6 +131,11 @@
       "default": null,
       "title": "Include Word Translation"
     },
+    "word_matching": {
+      "default": true,
+      "title": "Word Matching",
+      "type": "boolean"
+    },
     "project_id": {
       "maxLength": 160,
       "minLength": 1,
