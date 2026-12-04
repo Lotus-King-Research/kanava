@@ -37,6 +37,9 @@ MAX_DEPTH = 64
 VERSION, LITERAL, CHILD = 1, 0, 1
 JSON_MEDIA = {"application/json", "application/schema+json"}
 CACHE_BYTES = 32 * 1024**2
+# The most bytes one node may expand to: SQLite's default limit for one stored value, which bounds every artifact the
+# writer could also have stored whole. A larger declared size marks a damaged node, never one to assemble.
+MAX_NODE_BYTES = 1_000_000_000
 
 
 class DamagedNode(ValueError):
@@ -207,8 +210,35 @@ def _node(db, key: bytes):
         raise
 
 
+def _declared(row) -> int:
+    size = row[0]
+    if type(size) is not int or not 0 <= size <= MAX_NODE_BYTES:
+        raise DamagedNode("a node's declared size is out of range")
+    return size
+
+
+class _Parts(list):
+    """A node's pieces, refused as soon as they outgrow its declared size, so a damaged node never assembles more
+    bytes than it declares."""
+
+    def __init__(self, size: int):
+        super().__init__()
+        self.size, self.length = size, 0
+
+    def add(self, piece: bytes):
+        self.length += len(piece)
+        if self.length > self.size:
+            raise DamagedNode("a node expands beyond its declared size")
+        self.append(piece)
+
+    def joined(self) -> bytes:
+        if self.length != self.size:
+            raise DamagedNode("a node expands to a different length")
+        return b"".join(self)
+
+
 def _expand(db, key: bytes, row, pending: dict, depth: int) -> bytes:
-    parts = []
+    parts = _Parts(_declared(row))
     for tag, piece in segments(bytes(row[1])):
         if tag == CHILD:
             child = pending.get(piece)
@@ -222,10 +252,8 @@ def _expand(db, key: bytes, row, pending: dict, depth: int) -> bytes:
                     raise DamagedNode("missing node")
                 child = _expand(db, piece, child_row, pending, depth + 1)
             piece = child
-        parts.append(piece)
-    value = b"".join(parts)
-    if len(value) != row[0]:
-        raise DamagedNode("node length differs")
+        parts.add(piece)
+    value = parts.joined()
     pending[key] = value
     return value
 
@@ -306,7 +334,7 @@ class Verifier:
         return True
 
     def _expand(self, key: bytes, row, depth: int, keep: bool = True) -> bytes:
-        parts, height = [], 1
+        parts, height = _Parts(_declared(row)), 1
         for tag, piece in segments(bytes(row[1])):
             if tag == CHILD:
                 child = self.memo.get(piece)
@@ -319,10 +347,8 @@ class Verifier:
                     child = self._expand(piece, child_row, depth + 1)
                 height = max(height, self.heights[piece] + 1)
                 piece = child
-            parts.append(piece)
-        value = b"".join(parts)
-        if len(value) != row[0]:
-            raise DamagedNode("a node expands to a different length")
+            parts.add(piece)
+        value = parts.joined()
         if key not in self.heights:  # rows cannot change within one read transaction
             if hashlib.sha256(value).digest() != key:
                 raise DamagedNode("a node's bytes differ from its hash")

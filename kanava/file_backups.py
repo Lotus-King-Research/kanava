@@ -120,7 +120,8 @@ def restore_library(source: Path, destination: Path):
         fail('RESTORE_DESTINATION', 'Restore requires a new, empty destination.', 409)
     manifest = load_manifest(source)
     version = manifest.get('schema_version')
-    if version not in FORMATS or manifest.get('format') != FORMATS[version]:
+    # Decoded JSON may hold any type: only an integer can name a format (an array or object cannot even be looked up).
+    if type(version) is not int or version not in FORMATS or manifest.get('format') != FORMATS[version]:
         fail('BACKUP_SCHEMA', 'Unsupported individual-file backup format.')
     schemas = expected_schema(version)
     trusted_tables = {name for kind, name in schemas if kind == 'table' and not name.startswith('memory_')} - {'sqlite_sequence'}
@@ -148,20 +149,20 @@ def restore_library(source: Path, destination: Path):
                 quoted = ','.join('"' + name + '"' for name in columns)
                 placeholders = ','.join('?' for _ in columns)
                 for name in description['rows']:
-                    if name not in manifest['files']:
+                    if not isinstance(name, str) or name not in manifest['files']:
                         fail('BACKUP_INTEGRITY', 'A table row is not included in the checkpoint.')
                     value = json.loads((source / name).read_bytes())
                     if table == 'artifacts':
                         content_name = value.pop('content_file')
                         if content_name is None and version >= 2:
                             value['content'] = b''
-                        elif content_name not in manifest['files']:
+                        elif not isinstance(content_name, str) or content_name not in manifest['files']:
                             fail('BACKUP_INTEGRITY', 'An artifact is not included in the checkpoint.')
                         else:
                             value['content'] = (source / content_name).read_bytes()
                     elif table == 'artifact_nodes':
                         body_name = value.pop('body_file', None)
-                        if body_name not in manifest['files']:
+                        if not isinstance(body_name, str) or body_name not in manifest['files']:
                             fail('BACKUP_INTEGRITY', 'A shared artifact piece is not included in the checkpoint.')
                         value['body'] = (source / body_name).read_bytes()
                     values = [value.pop('_rowid_'), *[value[column] for column in actual]]

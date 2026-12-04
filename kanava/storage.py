@@ -125,6 +125,9 @@ CREATE TABLE IF NOT EXISTS settings(
  data TEXT NOT NULL, record_id TEXT NOT NULL REFERENCES records(id), PRIMARY KEY(scope,key)
 );
 """
+# Created first and alone, so the version is recorded before any table that depends on it.
+_METADATA = "CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY, value TEXT NOT NULL);"
+assert _METADATA in _SCHEMA
 _NODES = """
 CREATE TABLE IF NOT EXISTS artifact_nodes(hash TEXT PRIMARY KEY, size INTEGER NOT NULL, body BLOB NOT NULL);
 """
@@ -139,16 +142,26 @@ class Repository:
         self.directory.mkdir(parents=True, exist_ok=True)
         self.path = self.directory / "kanava.sqlite3"
         with self.connection() as db:
-            exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='metadata'").fetchone()
-            version = db.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone() if exists else None
-            stored = version[0] if version else None
-            if stored is not None and (stored not in {str(v) for v in SCHEMA_VERSIONS} or schema and stored != str(schema)):
-                fail("SCHEMA_INVALID", "This library uses an unsupported database schema.", 409)
-            self.schema = int(stored or schema or SCHEMA_VERSION)
-            if self.schema not in SCHEMA_VERSIONS:
-                fail("SCHEMA_INVALID", "This library uses an unsupported database schema.", 409)
+            # One opener at a time reads or records the version, and the tables follow the version recorded: two
+            # creating a library at once never leave schema-2 tables under metadata that says schema 1.
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                db.execute(_METADATA)
+                version = db.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()
+                stored = version[0] if version else None
+                if stored is not None and (stored not in {str(v) for v in SCHEMA_VERSIONS}
+                                           or schema is not None and stored != str(schema)):
+                    fail("SCHEMA_INVALID", "This library uses an unsupported database schema.", 409)
+                self.schema = int(stored) if stored is not None else SCHEMA_VERSION if schema is None else schema
+                if self.schema not in SCHEMA_VERSIONS:
+                    fail("SCHEMA_INVALID", "This library uses an unsupported database schema.", 409)
+                if stored is None:
+                    db.execute("INSERT INTO metadata VALUES('schema_version',?)", (str(self.schema),))
+                db.commit()
+            except BaseException:
+                db.rollback()
+                raise
             db.executescript(_SCHEMA + (_NODES if self.schema >= 2 else ""))
-            db.execute("INSERT OR IGNORE INTO metadata VALUES('schema_version',?)", (str(self.schema),))
             for table in _IMMUTABLE + (("artifact_nodes",) if self.schema >= 2 else ()):
                 for action in ("UPDATE", "DELETE"):
                     db.execute(f"CREATE TRIGGER IF NOT EXISTS immutable_{table}_{action} BEFORE {action} ON {table} "
@@ -222,12 +235,32 @@ class Repository:
             return ref, False
         nodes = artifact_nodes.encode(data) if share and self.schema >= 2 and artifact_nodes.shareable(media_type) else None
         if nodes:
-            db.executemany("INSERT OR IGNORE INTO artifact_nodes VALUES(?,?,?)",
-                           [(key, size, body) for key, (size, body) in nodes.items()])
+            self._nodes(db, nodes)
             db.execute("INSERT INTO artifacts VALUES(?,?,?,?)", (ref, b"", media_type, now()))
             return ref, False
         db.execute("INSERT INTO artifacts VALUES(?,?,?,?)", (ref, data, media_type, now()))
         return ref, True
+
+    @staticmethod
+    def _nodes(db: sqlite3.Connection, nodes: dict[str, tuple[int, bytes]]):
+        """Store an artifact's nodes. A node already stored under a hash is reused only when it is the same node, or
+        verifies from its own bytes: a damaged one would let the artifact commit and then fail its first read."""
+        keys, existing = list(nodes), {}
+        for start in range(0, len(keys), 500):
+            chunk = keys[start:start + 500]
+            existing.update({row[0]: (row[1], bytes(row[2])) for row in db.execute(
+                f"SELECT hash,size,body FROM artifact_nodes WHERE hash IN ({','.join('?' * len(chunk))})", chunk)})
+        for key, stored in existing.items():
+            if stored != nodes[key]:
+                try:
+                    verified = artifact_nodes.Verifier(db).artifact(key)
+                except artifact_nodes.DamagedNode:
+                    verified = False
+                if not verified:
+                    fail("HASH_MISMATCH", "A stored shared artifact piece does not match its hash.", 500)
+        # A node another writer adds meanwhile comes from the same encoder, so it is these bytes.
+        db.executemany("INSERT OR IGNORE INTO artifact_nodes VALUES(?,?,?)",
+                       [(key, size, body) for key, (size, body) in nodes.items() if key not in existing])
 
     def _authority(self, db: sqlite3.Connection, value) -> str:
         """Queries read and json_extract record and event content, so it always stays raw."""
