@@ -91,6 +91,23 @@ def test_account_identity_recovery_requires_fresh_credentials(tmp_path):
     assert recovered.login('mikko', 'different-long-password', 'ip')
 
 
+def test_account_restore_reports_invalid_shared_project_access(tmp_path):
+    from kanava.accounts import Accounts
+    from kanava.integrity import json_bytes
+    accounts = Accounts(tmp_path / 'original')
+    aid = accounts.create('mikko', 'long-example-password')
+    identities = [entry | {'libraries': []} for entry in accounts.backup_identities()[0]]
+    checkout = tmp_path / 'backup'
+    checkout.mkdir()
+    for grant in ({'project_id': 'project_shared', 'member_id': aid, 'member_library': 'library'}, 'project_shared'):
+        (checkout / 'accounts.json').write_bytes(json_bytes({'format': 'kanava-accounts-1', 'accounts': identities,
+                                                           'project_editors': [grant]}))
+        with pytest.raises(KanavaError) as error:
+            restore_accounts(checkout, tmp_path / 'recovered')
+        assert error.value.code == 'BACKUP_SCHEMA'
+    assert not (tmp_path / 'recovered').exists()
+
+
 def test_incomplete_browser_recovery_is_preserved_without_becoming_domain_authority(work, tmp_path):
     repo = work[0].repo
     Services(repo.directory)

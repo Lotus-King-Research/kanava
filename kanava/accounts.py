@@ -243,16 +243,28 @@ class Accounts:
                 WHERE e.owner_id=? AND e.owner_library=? AND e.project_id=? ORDER BY a.username
             ''', (owner_id, library, project_id))]
 
-    def add_project_editor(self, owner_id, library, project_id, username):
+    @staticmethod
+    def _project_member(db, owner_id, username):
+        member = db.execute('SELECT id,library FROM accounts WHERE username=? AND enabled=1',
+                            (username.strip().lower(),)).fetchone()
+        if not member or member['id'] == owner_id:
+            fail('PROJECT_EDITOR_INVALID', 'Enter the username of another active Kanava account.', 404)
+        return dict(member)
+
+    def project_member(self, owner_id, username):
+        with self.connection() as db:
+            return self._project_member(db, owner_id, username)
+
+    def add_project_editor(self, owner_id, library, project_id, username, *, member_library=None):
+        """Grant access in the member's selected library, which a repeated grant moves the access to."""
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
-            member = db.execute('SELECT id,library FROM accounts WHERE username=? AND enabled=1',
-                                (username.strip().lower(),)).fetchone()
-            if not member or member['id'] == owner_id:
-                fail('PROJECT_EDITOR_INVALID', 'Enter the username of another active Kanava account.', 404)
+            member = self._project_member(db, owner_id, username)
+            if member_library is not None and member['library'] != member_library:
+                fail('PROJECT_EDITOR_CONFLICT', 'This account switched libraries while access was being added. Try again.', 409)
             try:
                 db.execute('''INSERT INTO project_editors VALUES(?,?,?,?,?)
-                    ON CONFLICT(owner_id,owner_library,project_id,member_id) DO NOTHING''',
+                    ON CONFLICT(owner_id,owner_library,project_id,member_id) DO UPDATE SET member_library=excluded.member_library''',
                            (owner_id, library, project_id, member['id'], member['library']))
             except sqlite3.IntegrityError:
                 fail('PROJECT_EDITOR_CONFLICT', 'This account already has access to a project with this identity.', 409)

@@ -81,6 +81,7 @@ _ENTITY_KINDS = {
     'phonetic-drafts': 'phonetic_draft', 'publication-tasks': 'publication_task',
     'review-runs': 'review_run',
     'review-records': 'segment_review', 'review-contexts': 'external_review_context', 'policies': 'policy',
+    'appearance-presets': 'appearance_preset',
 }
 _RECORD_KINDS = {'publication-documents': 'publication_document', 'publications': 'publication'}
 
@@ -169,8 +170,9 @@ class SharedProjects:
     def __init__(self, accounts, open_library):
         self.accounts, self.open_library = accounts, open_library
 
-    async def libraries(self, account, own):
-        grants = await asyncio.to_thread(self.accounts.shared_projects, account['id'], account['library'])
+    async def libraries(self, account, own, grants=None):
+        if grants is None:
+            grants = await asyncio.to_thread(self.accounts.shared_projects, account['id'], account['library'])
         if not grants:
             return
         # A restored copy can retain a project's ID. Keep the active library's
@@ -188,6 +190,17 @@ class SharedProjects:
                 raise
             app = await self.open_library(owner, name)
             yield app, projects
+
+    async def owns_copy(self, member, project_id):
+        """Whether the member's selected library holds its own project with this identity."""
+        try:
+            self.accounts.existing_library(member['id'], member['library'])
+        except KanavaError as exc:
+            if exc.code == 'LIBRARY_MISSING':
+                return False
+            raise
+        app = await self.open_library(member['id'], member['library'])
+        return bool(await asyncio.to_thread(_existing_projects, app.state.services, [project_id]))
 
     async def resolve(self, account, request, own):
         path, method = request.url.path, request.method
@@ -212,6 +225,8 @@ class SharedProjects:
             except ValueError:
                 return None
             group, keys = 'projects', [body.project_id] if body.project_id and body.layer != 'global' else []
+        elif method == 'GET' and len(parts) == 6 and parts[1:4] == ['api', 'appearance', 'presets'] and parts[5] == 'export':
+            group, keys = 'appearance-presets', [parts[4]]
         elif len(parts) >= 4 and parts[1] == 'api':
             group = parts[2]
             if group == 'artifacts' and method == 'GET' and len(parts) == 4:
@@ -223,18 +238,31 @@ class SharedProjects:
             return None
         if not keys:
             return None
-        async for app, projects in self.libraries(account, own):
+        grants = await asyncio.to_thread(self.accounts.shared_projects, account['id'], account['library'])
+        if not grants:
+            return None
+        # A glossary table is opened from a project, and an owned project may reuse a shared policy's ID.
+        hint = request.query_params.get('project_id') if group == 'policies' else None
+        # The account's own resources are resolved first and never depend on a collaborator's library.
+        if hint is not None:
+            if await asyncio.to_thread(_existing_projects, own, [hint]):
+                return None
+        elif await asyncio.to_thread(_belongs_to_library, own, group, keys):
+            return None
+        async for app, projects in self.libraries(account, own, grants):
+            if hint is not None:
+                if hint not in projects:
+                    continue
+                projects = {hint: projects[hint]}
             project = await asyncio.to_thread(_resolve, app.state.services, group, keys, projects)
             if project:
-                if not await asyncio.to_thread(_belongs_to_library, own, group, keys):
-                    # These native edits retain human attribution.
-                    if request.scope.get('kanava.actor') == 'agent' and method != 'GET' and len(parts) > 4 and (
-                        group == 'projects' and parts[4] in {'bibliography', 'witnesses'}
-                        or group == 'source-editions' and parts[4] == 'phonetics' and not path.endswith('/generate')
-                    ):
-                        fail('HUMAN_EDITOR_REQUIRED', 'Sign in as an editor to make this change.', 403)
-                    return app, project, projects[project]
-                return None
+                # These native edits retain human attribution.
+                if request.scope.get('kanava.actor') == 'agent' and method != 'GET' and len(parts) > 4 and (
+                    group == 'projects' and parts[4] in {'bibliography', 'witnesses'}
+                    or group == 'source-editions' and parts[4] == 'phonetics' and not path.endswith('/generate')
+                ):
+                    fail('HUMAN_EDITOR_REQUIRED', 'Sign in as an editor to make this change.', 403)
+                return app, project, projects[project]
         return None
 
     async def inventory(self, account, own):
@@ -258,15 +286,25 @@ class SharedProjects:
         return list(result.values())
 
     async def browse(self, account, own, query, offset, limit):
-        page = await asyncio.to_thread(library.browse, own, query, offset, limit)
-        entries, total = page['entries'], page['total']
-        async for app, allowed in self.libraries(account, own):
-            shared = await asyncio.to_thread(library.browse, app.state.services, query, max(0, offset - total),
-                                             max(1, limit - len(entries)), project_ids=allowed)
-            total += shared['total']
-            if len(entries) < limit:
-                entries.extend({**entry, 'shared_by': allowed[entry['project_id']]} for entry in shared['entries'])
-        return {'entries': entries, 'total': total, 'next_offset': offset + limit if offset + limit < total else None}
+        shared = [(app.state.services, allowed) async for app, allowed in self.libraries(account, own)]
+        if not shared:
+            return await asyncio.to_thread(library.browse, own, query, offset, limit)
+        # Page the owned and shared matches together, most recently updated first, as one library would.
+        sources = [(own, None), *shared]
+        ranked = [await asyncio.to_thread(library.ranked, services, query, offset, limit, project_ids=allowed)
+                  for services, allowed in sources]
+        order = sorted(((key, source) for source, page in enumerate(ranked) for key in page['keys']),
+                       key=lambda item: item[0][1])
+        order.sort(key=lambda item: item[0][0], reverse=True)
+        selected, entries = order[offset:offset + limit], {}
+        for source, (services, allowed) in enumerate(sources):
+            if ids := [key[1] for key, owner in selected if owner == source]:
+                for entry in await asyncio.to_thread(library.projects, services, ids):
+                    entries[entry['project_id']] = entry if allowed is None else {
+                        **entry, 'shared_by': allowed[entry['project_id']]}
+        total = sum(page['total'] for page in ranked)
+        return {'entries': [entries[key[1]] for key, _ in selected], 'total': total,
+                'next_offset': offset + limit if offset + limit < total else None}
 
     async def desk(self, account, own, ids, overview):
         result = await asyncio.to_thread(desk.desk, own, ids, overview)

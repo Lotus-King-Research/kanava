@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import json
+from contextlib import contextmanager
 
 from .errors import fail
 from .integrity import strict_text
 
 
-def browse(services, query='', offset=0, limit=40, *, project_ids=None):
+@contextmanager
+def _matching(services, query, offset, limit, project_ids):
+    """Yield a read snapshot and the clause selecting the library's matching, unarchived projects."""
     query = strict_text(query).strip().casefold()
     if len(query) > 1000 or '\x00' in query or offset < 0 or not 1 <= limit <= 100:
         fail('SCHEMA_INVALID', 'Use a valid library page and a query of at most 1,000 characters without NUL.')
@@ -37,11 +40,37 @@ def browse(services, query='', offset=0, limit=40, *, project_ids=None):
             metadata = "unicode_fold(coalesce(json_extract(e.data,'$.title'),'') || char(10) || coalesce(json_extract(e.data,'$.author'),'') || char(10) || coalesce(json_extract(e.data,'$.description'),''))"
             clauses.append(f'(instr({metadata},?)>0 OR e.id IN (SELECT d.project_id FROM memory_document_index d WHERE ' + ' AND '.join(text_clauses) + '))')
             args.extend((query, *text_args))
-        where = ' AND '.join(clauses)
+        yield db, ' AND '.join(clauses), args
+
+
+def _entries(r, db, ids):
+    entries = []
+    for project_id in ids:
+        value, version = r.entity(db, project_id, kind='project')
+        entries.append({**value, 'entity_version': version})
+    return entries
+
+
+def browse(services, query='', offset=0, limit=40, *, project_ids=None):
+    with _matching(services, query, offset, limit, project_ids) as (db, where, args):
         total = db.execute('SELECT count(*) FROM entities e WHERE ' + where, args).fetchone()[0]
         rows = db.execute('SELECT e.id FROM entities e WHERE ' + where + ' ORDER BY e.updated_at DESC,e.id LIMIT ? OFFSET ?', [*args, limit, offset]).fetchall()
-        entries = []
-        for row in rows:
-            value, version = r.entity(db, row['id'], kind='project')
-            entries.append({**value, 'entity_version': version})
-        return {'entries': entries, 'total': total, 'next_offset': offset + limit if offset + limit < total else None}
+        entries = _entries(services.workspace.repo, db, [row['id'] for row in rows])
+    return {'entries': entries, 'total': total, 'next_offset': offset + limit if offset + limit < total else None}
+
+
+def ranked(services, query='', offset=0, limit=40, *, project_ids=None):
+    """Recency keys of the matches up to this page, and the match total, to page several libraries as one."""
+    with _matching(services, query, offset, limit, project_ids) as (db, where, args):
+        total = db.execute('SELECT count(*) FROM entities e WHERE ' + where, args).fetchone()[0]
+        keys = [(row['updated_at'], row['id']) for row in db.execute(
+            'SELECT e.updated_at,e.id FROM entities e WHERE ' + where + ' ORDER BY e.updated_at DESC,e.id LIMIT ?',
+            [*args, offset + limit])]
+    return {'keys': keys, 'total': total}
+
+
+def projects(services, ids):
+    r = services.workspace.repo
+    with r.connection() as db:
+        db.execute('BEGIN')
+        return _entries(r, db, ids)

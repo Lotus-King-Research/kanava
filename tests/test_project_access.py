@@ -1,8 +1,12 @@
 import json
+import sqlite3
+import time
 
 from fastapi.testclient import TestClient
 
+from kanava.api import create_app
 from kanava.contracts import SegmentProposal
+from kanava.file_backups import export_library, restore_library
 from kanava.hosted import COOKIE, create_hosted_app
 from tests import test_hosted as protocol
 from tests.test_golden_edition import payload as golden_payload
@@ -131,6 +135,140 @@ def test_shared_glossary_and_project_notes_stay_project_bound(hosted):
     posted = editor.put(path + '/annotations/terminology-note', headers=USER, json=annotation)
     assert posted.status_code == 200, posted.text
     assert owner.get(path + '/editorial/notes/terminology-note').json()['body'] == 'Check terminology.'
+
+
+def editor_client(app, member):
+    return TestClient(app, base_url=ORIGIN, cookies={COOKIE: app.state.accounts.issue(member, 'session')})
+
+
+def share(owner, project, username='second'):
+    granted = owner.put(f'/api/projects/{project}/access', headers=USER, json={'username': username})
+    assert granted.status_code == 200, granted.text
+
+
+def test_re_adding_an_editor_binds_the_grant_to_their_selected_library(hosted):
+    app, owner, _, second = hosted
+    login(owner)
+    project, _, _ = create(owner, 'Shared across libraries')
+    editor = editor_client(app, second)
+    share(owner, project)
+    create_app(app.state.accounts.directory / 'accounts' / second / 'alternate', enable_workers=False)
+    assert editor.put('/api/account/library', headers=USER, json={'name': 'alternate'}).status_code == 200
+    assert editor.get(f'/api/projects/{project}').status_code == 404
+    share(owner, project)
+    assert editor.get(f'/api/projects/{project}').json()['shared_by'] == 'first'
+    assert [item['project_id'] for item in editor.get('/api/projects').json()] == [project]
+
+
+def test_a_grant_is_refused_while_the_editor_has_their_own_copy_of_the_project(hosted, tmp_path):
+    app, owner, first, second = hosted
+    login(owner)
+    project, _, _ = create(owner, 'Restored elsewhere')
+    accounts = app.state.accounts.directory / 'accounts'
+    export_library(accounts / first / 'library', tmp_path / 'export')
+    restore_library(tmp_path / 'export', accounts / second / 'restored')
+    editor = editor_client(app, second)
+    assert editor.put('/api/account/library', headers=USER, json={'name': 'restored'}).status_code == 200
+    assert 'shared_by' not in editor.get(f'/api/projects/{project}').json()
+    refused = owner.put(f'/api/projects/{project}/access', headers=USER, json={'username': 'second'})
+    assert refused.status_code == 409 and refused.json()['code'] == 'PROJECT_EDITOR_CONFLICT'
+    assert owner.get(f'/api/projects/{project}/access').json()['editors'] == []
+
+
+def test_editors_copy_an_edition_glossary_of_the_shared_project(hosted):
+    app, owner, _, second = hosted
+    login(owner)
+    project, edition, _ = create(owner, 'Edition glossary')
+    _, other_edition, _ = create(owner, 'Unshared edition glossary')
+    path = f'/api/projects/{project}'
+    share(owner, project)
+    for policy, target in [('edition-terms', edition), ('other-edition-terms', other_edition)]:
+        saved = owner.put(f'/api/policies/{policy}', headers={**USER, 'X-Operation-Id': policy},
+                          json={'name': policy, 'scope': 'edition', 'scope_id': target, 'entries': []})
+        assert saved.status_code == 200, saved.text
+    editor = editor_client(app, second)
+    version = editor.get(path + '/glossary', params={'edition_id': edition}).json()['selection_version']
+    copied = editor.post(path + '/glossary/collections', headers={**USER, 'X-Operation-Id': 'copy-edition-terms'},
+                         json={'name': 'Edition terms copy', 'source_id': 'edition-terms', 'expected_selection_version': version})
+    assert copied.status_code == 200, copied.text
+    collections = editor.get(path + '/glossary', params={'edition_id': edition}).json()['collections']
+    assert {'Edition terms copy', 'edition-terms'} <= {item['name'] for item in collections}
+    refused = editor.post(path + '/glossary/collections', headers={**USER, 'X-Operation-Id': 'copy-other-terms'},
+                          json={'name': 'Other copy', 'source_id': 'other-edition-terms',
+                                'expected_selection_version': copied.json()['selection_version']})
+    assert refused.json()['code'] == 'GLOSSARY_SCOPE'
+
+
+def test_editors_export_appearance_presets_saved_in_the_shared_project(hosted):
+    app, owner, _, second = hosted
+    login(owner)
+    project, _, _ = create(owner, 'Shared appearance')
+    share(owner, project)
+    created = owner.post('/api/appearance/presets', headers={**USER, 'X-Operation-Id': 'house-style'},
+                         json={'name': 'House style', 'project_id': project,
+                               'data': {'schema_version': 1, 'values': {'theme': 'daylight'}}})
+    assert created.status_code == 200, created.text
+    preset = created.json()['preset_id']
+    editor = editor_client(app, second)
+    listed = editor.get('/api/appearance/context', params={'project_id': project}).json()['presets']
+    assert preset in {item['preset_id'] for item in listed}
+    exported = editor.get(f'/api/appearance/presets/{preset}/export')
+    assert exported.status_code == 200, exported.text
+    assert exported.json() == owner.get(f'/api/appearance/presets/{preset}/export').json()
+
+
+def test_an_unavailable_collaborator_library_does_not_block_the_editors_own_project(hosted, monkeypatch):
+    app, owner, first, second = hosted
+    login(owner)
+    project, _, _ = create(owner, 'Collaborator project')
+    share(owner, project)
+    editor = editor_client(app, second)
+    own, own_edition, _ = create(editor, 'Editor project', 'ཡིག།')
+
+    def unavailable():
+        raise sqlite3.OperationalError('database is locked')
+
+    monkeypatch.setattr(app.state.libraries[first, 'library'].state.services.workspace.repo, 'connection', unavailable)
+    opened = editor.get(f'/api/projects/{own}')
+    assert opened.status_code == 200, opened.text
+    assert editor.get(f'/api/editions/{own_edition}/summary').status_code == 200
+
+
+def test_library_pages_shared_and_owned_projects_by_recency(hosted):
+    app, owner, _, second = hosted
+    login(owner)
+    editor = editor_client(app, second)
+    order = []
+    for client, title in [(editor, 'Editor older project'), (owner, 'Newer shared project'), (editor, 'Editor newest project')]:
+        order.insert(0, create(client, title)[0])
+        time.sleep(0.005)
+    share(owner, order[1])
+    pages = [editor.get('/api/library', params={'limit': 1, 'offset': offset}).json() for offset in range(3)]
+    assert [page['entries'][0]['project_id'] for page in pages] == order
+    assert [(page['total'], page['next_offset']) for page in pages] == [(3, 1), (3, 2), (3, None)]
+    assert pages[1]['entries'][0]['shared_by'] == 'first'
+    assert [entry['project_id'] for entry in editor.get('/api/library').json()['entries']] == order
+
+
+def test_a_shared_glossary_table_is_not_confused_with_an_owned_policy_of_the_same_id(hosted):
+    app, owner, _, second = hosted
+    login(owner)
+    project, _, _ = create(owner, 'Shared glossary table')
+    share(owner, project)
+    editor = editor_client(app, second)
+    own, _, _ = create(editor, 'Editor glossary table', 'ཡིག།')
+    for client, target in [(owner, project), (editor, own)]:
+        saved = client.put('/api/policies/house-terms', headers={**USER, 'X-Operation-Id': 'house-terms-' + target},
+                           json={'name': 'House terms', 'scope': 'project', 'scope_id': target, 'entries': []})
+        assert saved.status_code == 200, saved.text
+    table, row = '/api/policies/house-terms/table', ['ཆོས', 'dharma', '', '', '', '', '', '']
+    edited = editor.patch(table, params={'project_id': project}, headers=USER, json={
+        'operation_id': 'shared-row', 'client_id': 'editor', 'patches': [{'entry_id': 'dharma', 'before': None, 'after': row}]})
+    assert edited.status_code == 200, edited.text
+    assert [item['cells'] for item in owner.get(table).json()['rows']] == [row]
+    assert editor.get(table, params={'project_id': project}).json() == owner.get(table).json()
+    assert editor.get(table, params={'project_id': own}).json()['rows'] == []
+    assert editor.get(table).json()['rows'] == []
 
 
 def test_shared_golden_edition_opens_after_preparation_is_linked_to_project(hosted):

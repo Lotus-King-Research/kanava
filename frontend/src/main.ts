@@ -2675,7 +2675,7 @@ class Workbench {
     try {
     if(this.glossaryTable){await this.closeGlossaryTable(false);}
     await this.flush();this.tableFocus=document.activeElement as HTMLElement;this.tableInspector=this.inspectorMotion.open;
-    const table=new GlossaryTable(policyId,this.appearance.libraryId,this.edition.target_language,()=>this.closeGlossaryTable());
+    const table=new GlossaryTable(policyId,this.appearance.libraryId,this.edition.target_language,()=>this.closeGlossaryTable(),this.project?.shared_by?this.edition.project_id:undefined);
     this.glossaryTable=table;recoveryStorage.setItem(this.glossaryTableKey(),policyId);this.top.inert=true;this.scroll.inert=true;this.top.setAttribute('aria-hidden','true');this.scroll.setAttribute('aria-hidden','true');
     this.main.append(table.root);if(this.fullscreen)this.fullscreen.root.inert=true;void this.inspectorMotion.set(false);void this.syncPublish();this.syncToolbar();
     table.root.animate({opacity:[0,1],transform:['translateY(4px)','translateY(0)']},motion());
