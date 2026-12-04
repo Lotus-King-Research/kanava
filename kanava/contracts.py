@@ -1393,6 +1393,7 @@ class SourceDraft(ArtifactModel):
 
 
 class SourceEditionRename(Model):
+    operation_id: Identity | None = Field(default=None, exclude_if=lambda value: value is None)
     expected_revision: Positive
     name: Annotated[str, Field(min_length=1)]
 

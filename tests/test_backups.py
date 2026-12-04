@@ -272,6 +272,24 @@ def test_backup_settings_paths_and_worker_ownership(library):
         b.save_preferences(prefs["preferences"], 0)
 
 
+def test_backup_preferences_sent_again_with_their_operation_apply_once(library):
+    b, _, _ = library
+    prefs = b.status()
+    data = {**prefs["preferences"], "interval_minutes": 120}
+    first = b.save_preferences(data, prefs["version"], "backup-preferences-once")
+    # Its answer was lost: the same request again returns that answer rather than a version conflict (#120).
+    assert b.save_preferences(data, prefs["version"], "backup-preferences-once") == first
+    assert b.status()["version"] == first["version"]
+    with pytest.raises(KanavaError) as reused:
+        b.save_preferences({**data, "interval_minutes": 180}, prefs["version"], "backup-preferences-once")
+    assert reused.value.code == "IDEMPOTENCY_CONFLICT"
+    later = b.save_preferences({**data, "interval_minutes": 180}, first["version"], "backup-preferences-twice")
+    assert (later["data"]["interval_minutes"], later["version"]) == (180, first["version"] + 1)
+    # Without an operation, a stale version is still refused.
+    with pytest.raises(KanavaError):
+        b.save_preferences(data, first["version"])
+
+
 def test_interrupted_backup_keeps_prior_archive_and_retries(library):
     b, _, _ = library
     old = completed(b, b.enqueue("old"))

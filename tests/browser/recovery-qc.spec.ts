@@ -176,7 +176,10 @@ test('QC an inherited appearance change keeps its recovery when its save fails',
     const attempted = page.waitForRequest(request => request.url().endsWith('/api/appearance/preferences') && request.method() === 'PUT');
     await settings.getByLabel('Inspector width', {exact: true}).evaluate(node => {const range = node as HTMLInputElement; range.value = '480'; range.dispatchEvent(new Event('input', {bubbles: true}));});
     await attempted; await expect(save(page)).not.toHaveText('Saved');
-    await page.unroute('**/api/appearance/preferences'); page.on('dialog', dialog => dialog.accept()); await page.reload();
+    // Still unsaved after a reload, the width is shown from recovery; once the library can be reached, it is saved.
+    page.on('dialog', dialog => dialog.accept()); await page.reload(); await expect(page.locator('.text-scroll[data-mounted="true"]')).toBeVisible();
+    settings = await openSettings(page, 'Workspace'); await expect(settings.getByLabel('Inspector width', {exact: true})).toHaveValue('480');
+    await page.unroute('**/api/appearance/preferences'); await page.reload();
     await expect.poll(async () => (await (await page.request.get('/api/appearance/context')).json()).layers.global.data.values['inspector-width']).toBe(480);
   } finally {
     const context = await (await page.request.get('/api/appearance/context')).json(), global = context.layers.global, values = {...global.data.values};
@@ -189,7 +192,9 @@ test('QC closing Project settings with a cleared title leaves no lasting Not sav
   const p = await project(page);
   let settings = await openProjectSettings(page); await settings.getByLabel('Title', {exact: true}).fill('');
   await expect(save(page)).toHaveText('Not saved');
+  // Closing says the value was not saved, as closing any autosaving form does, and the bar does not stay at Not saved.
   await page.keyboard.press('Escape'); await expect(settings).toHaveCount(0); await expect(save(page)).toHaveText('Saved');
+  await expect(page.locator('#notifications')).toContainText('A change was not saved: a project needs a title.');
   settings = await openProjectSettings(page); const title = settings.getByLabel('Title', {exact: true});
   await expect(title).toHaveValue(p.project.title); await title.fill(p.project.title + ' renamed'); await expect(save(page)).toHaveText('Saved');
   await page.keyboard.press('Escape'); await expect(settings).toHaveCount(0); await expect(save(page)).toHaveText('Saved');

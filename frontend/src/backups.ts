@@ -1,6 +1,6 @@
 import {hostedAccount} from './account';
 import {api, button, clientId, el, field, input, notify, operation, report} from './client';
-import {autosave} from './autosave';
+import {autosave, formSave} from './autosave';
 import {exactly, stamped, timestamp} from './dates';
 
 type Task = {task_id: string; action: 'create' | 'restore'; automatic: boolean; available?: boolean; incremental?: boolean; state: string; stage: string; directory: string; destination: string | null; archive_bytes: number; archive_path: string | null; created_at: string; updated_at: string; error: {message: string} | null};
@@ -14,10 +14,18 @@ export class BackupPane {
     const enabled = input(); enabled.type = 'checkbox'; enabled.checked = this.data.preferences.enabled;
     const directory = input(this.data.preferences.directory); const interval = input(String(this.data.preferences.interval_minutes)); interval.type = 'number'; interval.min = '15'; interval.max = '10080';
     // The settings save themselves (H2); the bar shows Saving… and Saved.
-    autosave([enabled, directory, interval], async () => {
-      const result = await api<{version: number}>('/backups/preferences', 'PUT', {data: {schema_version: 1, enabled: enabled.checked, directory: directory.value, interval_minutes: Number(interval.value)}, expected_version: this.preferencesVersion});
-      this.preferencesVersion = result.version;
-    }, {valid: () => interval.checkValidity() && !!directory.value.trim(), invalid: 'backups need a directory and an interval from 15 to 10,080 minutes.', within: container});
+    const valid = () => interval.checkValidity() && !!directory.value.trim();
+    const preferences = formSave(`kanava-settings:backups:${this.data.library}`, {
+      values: () => ({enabled: enabled.checked, directory: directory.value, interval_minutes: Number(interval.value)}),
+      request: values => ({data: {schema_version: 1, ...values}, expected_version: this.preferencesVersion}),
+      send: (request, operation) => api<{version: number}>('/backups/preferences', 'PUT', request, operation),
+      saved: result => {this.preferencesVersion = Math.max(this.preferencesVersion, result.version);},
+      labels: {enabled: 'Automatic backups', directory: 'Backup directory', interval_minutes: 'Interval (minutes)'}, valid,
+    });
+    const recovered = preferences.restore();
+    if (recovered) {enabled.checked = recovered.enabled; directory.value = recovered.directory; interval.value = String(recovered.interval_minutes);}
+    const saver = autosave([enabled, directory, interval], () => preferences.save(), {valid, invalid: 'backups need a directory and an interval from 15 to 10,080 minutes.', within: container, edited: preferences.keep});
+    if (recovered) saver.changed(true);
     const toggle = field('Automatic backups', enabled); toggle.classList.add('backup-toggle');
     container.append(toggle, field('Backup directory', directory, 'Choose a location outside the library.'), field('Interval (minutes)', interval), this.status);
     container.append(button('Back up now', async () => { await flush(); await api('/backups', 'POST'); notify('Backup queued.'); await this.refresh(); }, 'primary'));

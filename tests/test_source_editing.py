@@ -9,6 +9,7 @@ from kanava.contracts import (
     SourceDraftOpen,
     SourceDraftSave,
     SourceEdition,
+    SourceEditionRename,
     SourcePassageEdit,
 )
 from kanava.errors import KanavaError
@@ -50,6 +51,26 @@ def test_source_draft_autosave_branch_restart_conflict_and_abandon(edits):
         assert w.version(db, source.active_text_version_id).source_text == 'བོད་ ཡིག།\n\nཆོས།'
         assert w.repo.entity(db, changed['working_source_edition_id'], SourceEdition, 'source_edition')[0].archived
         assert len(w.repo.entities(db, 'translation_edition')) == 2
+
+
+def test_a_source_rename_sent_again_with_its_operation_applies_once(edits):
+    editor, _, w, original = edits
+    source_id = original['source_edition']['source_edition_id']
+    with w.repo.connection() as db:
+        _, version = w.repo.entity(db, source_id, SourceEdition, 'source_edition')
+    request = SourceEditionRename(operation_id='rename-source-once', expected_revision=version, name='Renamed source')
+    first = editor.rename(source_id, request)
+    # Its answer was lost: the same request again returns that answer rather than a revision conflict (#120).
+    assert editor.rename(source_id, request) == first
+    later = editor.rename(source_id, SourceEditionRename(operation_id='rename-source-twice', expected_revision=first['entity_version'], name='Renamed again'))
+    assert (later['name'], later['entity_version']) == ('Renamed again', first['entity_version'] + 1)
+    with pytest.raises(KanavaError) as reused:
+        editor.rename(source_id, request.model_copy(update={'name': 'Other name'}))
+    assert reused.value.code == 'IDEMPOTENCY_CONFLICT'
+    # A rename without an operation keeps its revision check.
+    with pytest.raises(KanavaError) as stale:
+        editor.rename(source_id, SourceEditionRename(expected_revision=first['entity_version'], name='Stale rename'))
+    assert stale.value.code == 'REVISION_CONFLICT'
 
 
 def test_finish_exact_unicode_source_lineage_and_translation_branches(edits):

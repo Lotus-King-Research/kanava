@@ -328,13 +328,21 @@ class SourceEditing:
             return {'position': value, 'version': version}
 
     def rename(self, source_id, request: SourceEditionRename):
+        # A rename sent again with its operation, after its answer was lost, is applied once (#120).
+        payload = {'source_id': source_id, 'request': request.model_dump()}
         with self.r.transaction() as db:
+            prior = self.r.operation(db, request.operation_id, payload) if request.operation_id else None
+            if prior is not None:
+                return prior
             source, _ = self.r.entity(db, source_id, SourceEdition, 'source_edition')
             if not request.name.strip():
                 fail('SCHEMA_INVALID', 'The source edition needs a name.')
             source.name = request.name.strip()
             version = self.r.put_entity(db, source_id, 'source_edition', source, request.expected_revision, source.project_id)
-            return {**source.model_dump(), 'entity_version': version}
+            result = {**source.model_dump(), 'entity_version': version}
+            if request.operation_id:
+                self.r.finish_operation(db, request.operation_id, payload, result)
+            return result
 
     def lineage(self, version_id, after=None, limit=60):
         with self.r.connection() as db:

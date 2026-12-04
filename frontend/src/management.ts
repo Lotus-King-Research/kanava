@@ -1,6 +1,6 @@
 import {api, button, clientId, dialog, dialogActions, el, field, input, notify, operation, report, select} from './client';
 import {hostedAccount} from './account';
-import {autosave, type Autosave} from './autosave';
+import {autosave, formSave, type Autosave} from './autosave';
 import {mountConcordanceSources} from './concordance_sources';
 import {mountDictionaryAccess} from './dictionary_access';
 import {processingControls} from './processing_controls';
@@ -60,13 +60,23 @@ export class ProjectSettings {
     const state = {...detail.pipeline};
     let saving: Autosave | null = null;
     const pipeline = pipelineControls(state, (stage, enabled) => this.setStage(stage, enabled, () => saving?.flush()), {rounds: project.auto_fix?.rounds, disabled: project.archived});
+    const titled = () => !!title.value.trim();
+    const general = formSave(`kanava-settings:project:${project.project_id}`, {
+      values: () => ({title: title.value, author: author.value, description: description.value, processing: processing.value(), rounds: Number(pipeline.rounds.value)}),
+      // Auto-fix on or off is the saved pipeline's, which a switch's write has applied by now; the switch follows it.
+      request: values => ({expected_version: project.entity_version, title: values.title, author: values.author, description: values.description, archived: project.archived, processing: values.processing, auto_fix: {enabled: detail.pipeline.auto_fix, rounds: values.rounds}}),
+      send: (request, operation_id) => api<Project>(`/projects/${project.project_id}/management`, 'PATCH', {operation_id, ...request}),
+      saved: saved => Object.assign(project, {title: saved.title, author: saved.author, description: saved.description, processing: saved.processing, auto_fix: saved.auto_fix, entity_version: Math.max(project.entity_version, saved.entity_version)}),
+      labels: {title: 'Title', author: 'Author', description: 'Description', processing: 'Processing mode', rounds: 'Auto-fix rounds'}, valid: titled,
+    });
+    const recovered = general.restore();
+    if (recovered) {title.value = recovered.title; author.value = recovered.author; description.value = recovered.description; processing.set(recovered.processing); pipeline.rounds.value = String(recovered.rounds);}
     saving = this.save(autosave([title, author, description, ...processing.fields, pipeline.rounds], async () => {
       await this.stageWrite?.catch(() => {});
-      // Auto-fix on or off is the saved pipeline's, which a switch's write has applied by now; the switch follows it.
-      const saved = await api<Project>(`/projects/${project.project_id}/management`, 'PATCH', {operation_id: operation(), expected_version: project.entity_version, title: title.value, author: author.value, description: description.value, archived: project.archived, processing: processing.value(), auto_fix: {enabled: detail.pipeline.auto_fix, rounds: Number(pipeline.rounds.value)}});
-      Object.assign(project, {title: saved.title, author: saved.author, description: saved.description, processing: saved.processing, auto_fix: saved.auto_fix, entity_version: saved.entity_version});
+      await general.save();
       await this.host.renamed(project.project_id);
-    }, {valid: () => !!title.value.trim(), invalid: 'a project needs a title.', within: root}));
+    }, {valid: titled, invalid: 'a project needs a title.', within: root, edited: general.keep}));
+    if (recovered) saving.changed(true);
 
     const about = this.section('project', 'Changes save as you type.');
     about.append(field('Title', title), field('Author', author), field('Description', description));
@@ -138,8 +148,10 @@ export class ProjectSettings {
     const notice = this.root.querySelector<HTMLElement>('.settings-notice'); if (notice) notice.hidden = !parts.includes('project');
   }
   /** Saves what is waiting, then stops listening. */
-  dispose() {const saves = this.saves; this.saves = []; void Promise.all(saves.map(save => save.flush())).catch(report).finally(() => saves.forEach(save => save.dispose()));}
+  dispose() {const saves = this.saves; this.saves = []; void Promise.all(saves.map(save => save.close())).catch(report);}
   private save(handle: Autosave) {this.saves.push(handle); return handle;}
+  /** A pipeline switch in flight and the edits waiting to save land first, so an action sends the names and version they leave. */
+  private async settle() {await this.stages.catch(() => {}); await Promise.all(this.saves.map(save => save.flush()));}
   private section(key: ProjectSection, lead: string) {
     const node = el('section', 'settings-section'), title = projectSections.find(([name]) => name === key)![1], heading = el('h3', 'settings-heading', title);
     heading.id = `project-section-${key}`; heading.tabIndex = -1; node.dataset.section = key; node.setAttribute('aria-labelledby', heading.id);
@@ -187,11 +199,17 @@ export class ProjectSettings {
       const item = el('article', 'settings-item source-edition-entry'), name = input(source.name);
       const heading = el('h4', '', source.name + (source.source_edition_id === project.selected_source_edition_id ? ' · in use' : ''));
       name.disabled = project.archived;
-      this.save(autosave([name], async () => {
-        const saved = await api<SourceEdition>(`/source-editions/${source.source_edition_id}`, 'PATCH', {expected_revision: source.entity_version, name: name.value});
-        source.name = saved.name; source.entity_version = saved.entity_version; heading.textContent = saved.name + (source.source_edition_id === project.selected_source_edition_id ? ' · in use' : '');
-        await this.host.renamed(project.project_id);
-      }, {valid: () => !!name.value.trim(), invalid: 'a source edition needs a name.', within: this.root}));
+      const renaming = formSave(`kanava-settings:source:${source.source_edition_id}`, {
+        values: () => ({name: name.value}),
+        request: values => ({expected_revision: source.entity_version, name: values.name}),
+        send: (request, operation_id) => api<SourceEdition>(`/source-editions/${source.source_edition_id}`, 'PATCH', {operation_id, ...request}),
+        saved: saved => {source.name = saved.name; source.entity_version = Math.max(source.entity_version, saved.entity_version); heading.textContent = saved.name + (source.source_edition_id === project.selected_source_edition_id ? ' · in use' : '');},
+        labels: {name: source.is_original ? 'Original source' : 'Source edition'}, valid: () => !!name.value.trim(),
+      });
+      const recovered = project.archived ? null : renaming.restore(); if (recovered) name.value = recovered.name;
+      const saver = this.save(autosave([name], async () => {await renaming.save(); await this.host.renamed(project.project_id);},
+        {valid: () => !!name.value.trim(), invalid: 'a source edition needs a name.', within: this.root, edited: renaming.keep}));
+      if (recovered) saver.changed(true);
       item.append(heading, field(source.is_original ? 'Original source' : 'Source edition', name));
       const actions = el('div', 'settings-actions');
       if (!project.archived) {
@@ -237,11 +255,17 @@ export class ProjectSettings {
     for (const [index, edition] of editions.entries()) {
       const item = el('article', 'settings-item'), name = input(edition.name), heading = el('h4', '', edition.name);
       item.dataset.edition = edition.translation_edition_id;
-      this.save(autosave([name], async () => {
-        const saved = await api<ManagedEdition>(`/editions/${edition.translation_edition_id}`, 'PATCH', {operation_id: operation(), expected_version: edition.entity_version, name: name.value, archived: edition.archived});
-        edition.name = saved.name; edition.entity_version = saved.entity_version; heading.textContent = saved.name;
-        await this.host.renamed(project.project_id);
-      }, {valid: () => !!name.value.trim(), invalid: 'an edition needs a name.', within: this.root}));
+      const renaming = formSave(`kanava-settings:edition:${edition.translation_edition_id}`, {
+        values: () => ({name: name.value}),
+        request: values => ({expected_version: edition.entity_version, name: values.name, archived: edition.archived}),
+        send: (request, operation_id) => api<ManagedEdition>(`/editions/${edition.translation_edition_id}`, 'PATCH', {operation_id, ...request}),
+        saved: saved => {edition.name = saved.name; edition.entity_version = Math.max(edition.entity_version, saved.entity_version); heading.textContent = saved.name;},
+        labels: {name: 'Edition name'}, valid: () => !!name.value.trim(),
+      });
+      const recovered = renaming.restore(); if (recovered) name.value = recovered.name;
+      const saver = this.save(autosave([name], async () => {await renaming.save(); await this.host.renamed(project.project_id);},
+        {valid: () => !!name.value.trim(), invalid: 'an edition needs a name.', within: this.root, edited: renaming.keep}));
+      if (recovered) saver.changed(true);
       const meta = [edition.target_language, purposes[edition.purpose] ?? edition.purpose, sourceName(edition.source_edition_id), edition.archived ? 'archived' : ''].filter(Boolean).join(' · ');
       const context = contexts[index], collections = context ? context.effective.collections.map(p => `${p.name} · revision ${p.revision}`).join(' · ') || 'No selected collections' : 'Unavailable';
       const policies = el('p', 'settings-policies'); policies.append(el('span', 'field-label', 'Glossary & guidelines'), el('span', 'muted', collections));
@@ -252,6 +276,7 @@ export class ProjectSettings {
       actions.append(button(edition.archived ? 'Restore edition' : 'Archive edition', async () => {
         const confirm = dialog(edition.archived ? 'Restore this edition?' : 'Archive this edition?');
         confirm.append(el('p', '', edition.name), dialogActions(button(edition.archived ? 'Restore edition' : 'Archive edition', async () => {
+          await this.settle();
           await api(`/editions/${edition.translation_edition_id}`, 'PATCH', {operation_id: operation(), expected_version: edition.entity_version, name: edition.name, archived: !edition.archived});
           confirm.close(); await this.host.changed(project.project_id);
         }, 'primary')));
@@ -267,6 +292,7 @@ export class ProjectSettings {
   private archive(archived: boolean) {
     const project = this.detail.project, confirmation = dialog(archived ? 'Archive this project?' : 'Restore this project?');
     confirmation.append(el('p', '', project.title), dialogActions(button(archived ? 'Archive project' : 'Restore project', async () => {
+      await this.settle();
       await api(`/projects/${project.project_id}/management`, 'PATCH', {operation_id: operation(), expected_version: project.entity_version, title: project.title, author: project.author, description: project.description, archived});
       confirmation.close(); await this.host.changed(project.project_id, archived);
     }, 'primary')));

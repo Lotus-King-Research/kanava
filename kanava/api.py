@@ -909,8 +909,8 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
         return services.backups.status()
 
     @app.put('/api/backups/preferences')
-    def backup_preferences(body: SettingSave):
-        return services.backups.save_preferences(body.data, body.expected_version)
+    def backup_preferences(body: SettingSave, x_operation_id: str | None = Header(None)):
+        return services.backups.save_preferences(body.data, body.expected_version, x_operation_id)
 
     @app.post('/api/backups')
     def create_backup(x_operation_id: str = Header()):
