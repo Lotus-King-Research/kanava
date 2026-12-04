@@ -4,7 +4,9 @@ import time
 
 from fastapi.testclient import TestClient
 
+from kanava import library
 from kanava.api import create_app
+from kanava.completion_contracts import ProjectManage
 from kanava.contracts import SegmentProposal
 from kanava.file_backups import export_library, restore_library
 from kanava.hosted import COOKIE, create_hosted_app
@@ -250,6 +252,48 @@ def test_library_pages_shared_and_owned_projects_by_recency(hosted):
     assert [entry['project_id'] for entry in editor.get('/api/library').json()['entries']] == order
 
 
+def test_library_search_shows_each_project_as_it_matched(hosted, monkeypatch):
+    app, owner, first, second = hosted
+    login(owner)
+    editor = editor_client(app, second)
+    create(editor, 'Lotus notes')
+    project, _, _ = create(owner, 'Lotus commentary')
+    share(owner, project)
+    services = app.state.libraries[first, 'library'].state.services
+    ranked = library.ranked
+
+    def renamed_meanwhile(source, *args, **kwargs):
+        page = ranked(source, *args, **kwargs)
+        if source is services:
+            with services.workspace.repo.connection() as db:
+                version = services.workspace.repo.entity(db, project, kind='project')[1]
+            services.management.update_project(project, ProjectManage(
+                operation_id='rename-during-search', expected_version=version, title='Renamed text'))
+        return page
+
+    monkeypatch.setattr(library, 'ranked', renamed_meanwhile)
+    page = editor.get('/api/library', params={'query': 'lotus'}).json()
+    assert page['total'] == 2
+    assert sorted(entry['title'] for entry in page['entries']) == ['Lotus commentary', 'Lotus notes']
+
+
+def test_a_library_page_past_the_end_reads_no_projects(hosted, monkeypatch):
+    app, owner, _, second = hosted
+    login(owner)
+    editor = editor_client(app, second)
+    create(editor, 'Editor project')
+    project, _, _ = create(owner, 'Shared project')
+    share(owner, project)
+    reads = []
+    ranked = library.ranked
+    monkeypatch.setattr(library, 'ranked', lambda *args, **kwargs: reads.append(args) or ranked(*args, **kwargs))
+    assert editor.get('/api/library', params={'offset': 1000, 'limit': 40}).json() == {
+        'entries': [], 'total': 2, 'next_offset': None}
+    assert reads == []
+    assert editor.get('/api/library', params={'offset': 1, 'limit': 40}).json()['total'] == 2
+    assert len(reads) == 2
+
+
 def test_a_shared_glossary_table_is_not_confused_with_an_owned_policy_of_the_same_id(hosted):
     app, owner, _, second = hosted
     login(owner)
@@ -268,6 +312,13 @@ def test_a_shared_glossary_table_is_not_confused_with_an_owned_policy_of_the_sam
     assert [item['cells'] for item in owner.get(table).json()['rows']] == [row]
     assert editor.get(table, params={'project_id': project}).json() == owner.get(table).json()
     assert editor.get(table, params={'project_id': own}).json()['rows'] == []
+    assert editor.get(table).json()['rows'] == []
+    # A save still pending after access ends must not reach the owned policy with the same ID.
+    assert owner.delete(f'/api/projects/{project}/access/{second}', headers=USER).status_code == 200
+    late = editor.patch(table, params={'project_id': project}, headers=USER, json={
+        'operation_id': 'late-shared-row', 'client_id': 'editor', 'patches': [{'entry_id': 'late', 'before': None, 'after': row}]})
+    assert late.status_code == 404 and late.json()['code'] == 'NOT_FOUND'
+    assert editor.get(table, params={'project_id': project}).status_code == 404
     assert editor.get(table).json()['rows'] == []
 
 

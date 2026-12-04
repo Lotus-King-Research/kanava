@@ -241,16 +241,13 @@ class SharedProjects:
             return None
         if not keys:
             return None
-        grants = await asyncio.to_thread(self.accounts.shared_projects, account['id'], account['library'])
-        if not grants:
-            return None
         # A glossary table is opened from a project, and an owned project may reuse a shared policy's ID.
         hint = request.query_params.get('project_id') if group == 'policies' else None
         # The account's own resources are resolved first and never depend on a collaborator's library.
-        if hint is not None:
-            if await asyncio.to_thread(_existing_projects, own, [hint]):
-                return None
-        elif await asyncio.to_thread(_belongs_to_library, own, group, keys):
+        if hint is not None and await asyncio.to_thread(_existing_projects, own, [hint]):
+            return None
+        grants = await asyncio.to_thread(self.accounts.shared_projects, account['id'], account['library'])
+        if hint is None and (not grants or await asyncio.to_thread(_belongs_to_library, own, group, keys)):
             return None
         async for app, projects in self.libraries(account, own, grants):
             if hint is not None:
@@ -266,6 +263,9 @@ class SharedProjects:
                 ):
                     fail('HUMAN_EDITOR_REQUIRED', 'Sign in as an editor to make this change.', 403)
                 return app, project, projects[project]
+        if hint is not None:
+            # Access to the named project ended: never answer from an owned policy that reuses the ID.
+            fail('NOT_FOUND', 'The requested item does not exist.', 404)
         return None
 
     async def inventory(self, account, own):
@@ -292,21 +292,22 @@ class SharedProjects:
         shared = [(app.state.services, allowed) async for app, allowed in self.libraries(account, own)]
         if not shared:
             return await asyncio.to_thread(library.browse, own, query, offset, limit)
-        # Page the owned and shared matches together, most recently updated first, as one library would.
         sources = [(own, None), *shared]
-        ranked = [await asyncio.to_thread(library.ranked, services, query, offset, limit, project_ids=allowed)
-                  for services, allowed in sources]
-        order = sorted(((key, source) for source, page in enumerate(ranked) for key in page['keys']),
+        # A page past the last match reads no projects.
+        total = sum([await asyncio.to_thread(library.total, services, query, offset, limit, project_ids=allowed)
+                     for services, allowed in sources])
+        if offset >= total:
+            return {'entries': [], 'total': total, 'next_offset': None}
+        # Page the owned and shared matches together, most recently updated first, as one library would. Each library
+        # ranks and reads its matches in one snapshot, so a concurrent edit cannot put a non-match on the page.
+        pages = [await asyncio.to_thread(library.ranked, services, query, offset, limit, project_ids=allowed)
+                 for services, allowed in sources]
+        order = sorted(((key, entry if allowed is None else {**entry, 'shared_by': allowed[entry['project_id']]})
+                        for page, (_, allowed) in zip(pages, sources, strict=True) for key, entry in page['entries']),
                        key=lambda item: item[0][1])
         order.sort(key=lambda item: item[0][0], reverse=True)
-        selected, entries = order[offset:offset + limit], {}
-        for source, (services, allowed) in enumerate(sources):
-            if ids := [key[1] for key, owner in selected if owner == source]:
-                for entry in await asyncio.to_thread(library.projects, services, ids):
-                    entries[entry['project_id']] = entry if allowed is None else {
-                        **entry, 'shared_by': allowed[entry['project_id']]}
-        total = sum(page['total'] for page in ranked)
-        return {'entries': [entries[key[1]] for key, _ in selected], 'total': total,
+        total = sum(page['total'] for page in pages)
+        return {'entries': [entry for _, entry in order[offset:offset + limit]], 'total': total,
                 'next_offset': offset + limit if offset + limit < total else None}
 
     async def desk(self, account, own, ids, overview):
