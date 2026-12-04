@@ -53,7 +53,9 @@ export async function menuCommand(page:Page,name:string) {
  * Returns the dialog. */
 export async function newProject(page:Page,way:'Tibetan text'|'Golden Edition'|'Completed work'='Tibetan text') {
   const create=page.getByRole('button',{name:'New project',exact:true}).first();
-  if(await create.isVisible().catch(()=>false))await create.click();else await menuCommand(page,'New project…');
+  // The Library has its own button; with a project open, the menu has the command. Wait until the app shows which.
+  await expect(create.or(page.locator('#app[data-project]:not([data-project=""])')).first()).toBeVisible();
+  if(await create.isVisible())await create.click();else await menuCommand(page,'New project…');
   const modal=page.getByRole('dialog',{name:'New project',exact:true});await expect(modal).toBeVisible();
   const choice=modal.getByRole('group',{name:'Start from',exact:true}).getByRole('button',{name:way,exact:true});
   if(await choice.getAttribute('aria-pressed')!=='true')await choice.click();
