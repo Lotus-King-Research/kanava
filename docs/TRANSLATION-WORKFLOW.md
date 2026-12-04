@@ -1,0 +1,152 @@
+# Translation workflow
+
+How a fixed Tibetan source becomes complete English that is **Ready for review**, and how a person then marks passages **Ready**. The backend owns every rule here; the app and the agent CLI call the same operations. Agent commands and connection are in [AGENT-ACCESS.md](AGENT-ACCESS.md); the screens are in [PRODUCT.md](PRODUCT.md).
+
+## Ready for review and Ready
+
+These are different facts and are never merged.
+
+| | Ready for review | Ready |
+| --- | --- | --- |
+| Who | The machine workflow (`ready_for_review` in `kanava agent status`) | A person, one passage at a time (**Mark Ready**, R at passage level, ⌘⌥↵) |
+| Means | Every passage of every active edition on the selected source version is translated, accepted, structurally valid, has current phonetics and a current AI review, and no work is pending | The person has read the passage and acknowledges any open findings |
+| Can an agent do it | Yes: it is a report | No. An agent's request fails with `HUMAN_REVIEW_REQUIRED` (403) |
+| Counts for | Handing the text to a human | Final publication, the bar's "n / N Ready", the Library's Ready column |
+
+Agents and their reports say *Ready for review*; *Ready* always means the human decision. Agent work, carried English and imported English never become Ready on their own.
+
+`GET /api/projects/{id}/translation-workflow` (CLI `status`) gives a state:
+
+| State | When |
+| --- | --- |
+| `ready_for_review` | Nothing below applies. |
+| `processing` | A translation, review, correction or backfill job is queued or running. |
+| `blocked` | A job is blocked, paused or failed. |
+| `revision_required` | A current AI review asks for changes and no correction has settled it. |
+| `incomplete` | Anything else is missing. `blockers` names it with the passages, for example `TRANSLATION_MISSING`, `DRAFT_UNCOMMITTED`, `POLICY_CONFLICT`, `PHONETICS_MISSING_OR_STALE` or `AI_REVIEW_MISSING_OR_STALE`. |
+
+An AI review is current only for the exact accepted revision, under the edition's current glossary and guidelines and the editorial notes attached to the passage. Changing any of them makes the review stale. With Auto-fix on, a passage whose correction rounds ended at the limit, or ended with the text unchanged, no longer blocks Ready for review; its findings stay visible for the person who marks it Ready. Uncertain readings and provisional uses stay explicit too.
+
+CLI commands return a nonzero exit status for errors, an expired `wait`, `blocked` and `revision_required`.
+
+## Starting a translation
+
+1. **A source.** New project offers a Tibetan text (pasted or a Lotsawa House link), a Golden Edition, or completed work ([COMPLETED-WORK.md](COMPLETED-WORK.md)). Agents use `kanava agent translate` (new source), `prepare` (new source, processing paused) or `start` (an existing project's selected source).
+2. **Glossary and guidelines first.** Install the selected glossary and guidelines before translation starts. The CLI's `--policy FILE` takes a native `PolicyInput` with the exact glossary and full guidelines, retains the file, installs and selects one stable project policy, and keeps unrelated shared policies out. The policy's source and revision stay recorded.
+3. **Editions.** A new project gets one **Readable translation**. **Include Word translation** at setup (CLI `--word-translation`) adds a close **Word translation**; the project keeps the choice. More languages and editions can be added later.
+
+A **Golden Edition** prepares the source itself before translation: from a BDRC work ID or identified Unicode witnesses, through the stages discover, verify, extract, collate, choose, review and handoff, as a faithful base, a base with documented exceptions, or an eclectic edition. Opening and closing readings bound the work when a digital copy holds more; a facsimile can stay as evidence, supply Unicode through its PDF text layer, or pair an image-only scan with a page-checked transcription. The verifier records its witness checks, the reading agent selects attested readings, and a separate review checks the choices before the edition is frozen, either fully automatically or with editor checkpoints. Its notes and evidence stay with the passages. **Start translation project** activates the frozen edition in the same project; translation and review requests, and source-first external review, receive its witness evidence.
+
+## The pipeline
+
+One persistent queue per project, run by the pipeline worker:
+
+| Stage | How | Model role |
+| --- | --- | --- |
+| Segmentation | The model proposes passages; Kanava checks exact source coverage. | `segmentation` |
+| Word tokenization | Botok, offline. Word boundaries can be corrected by hand later. | none |
+| Translation and word alignment | Every edition of a passage at once, each English word linked to its Tibetan. | `translation` |
+| Phonetics | BoPhono's Lotus King Translation (LKT) scheme, deterministic, from the current word snapshot, with project exceptions. Revisions keep their scheme and provenance; generating over a human-corrected passage makes a comparison candidate. | none |
+| Policy checks | Glossary and guideline checks on the accepted English. | none |
+| AI review | Each accepted revision is reviewed under its current inputs. | `review` |
+
+A revision accepted by hand or by an agent queues its own attributed review. Saved text or word-boundary corrections schedule word-link proposals, which wait for an explicit decision; they never rewrite the saved words. Research requests and proposed word-link repairs share the queue and can run between translated passages.
+
+**Concurrency.** `max_parallel_segments` bounds how many passages run at once: 1 by default in the app and the API, 4 for new CLI runs (`--parallel 1–16`). Retries keep the recorded value.
+
+**Processing mode** (Settings › Project › Processing, or at creation): *Segment by segment* (default), *Batch* (balanced groups of up to *Batch size* passages from one edition, 1–100, default 30) or *Whole text*. The CLI's `--batch-size` sets it for `translate`, `prepare` and `start`. A batch shares identical source and policy content; the worker splits it when the request is too large or times out, and keeps the valid passages before retrying the rest. Queued work uses the setting in force when it starts. Corrections and their reviews follow the same setting; a manual passage fix runs on that passage.
+
+**Pause, resume, retry, cancel** through `POST /api/jobs/{job_id}/control` (CLI `control`), with an optional `expected_state` guard. A restart resumes unfinished work; completed attempts are kept and reused.
+
+## Project switches
+
+| Switch | Default | What it does |
+| --- | --- | --- |
+| Auto-translate | on for a project created with processing started (the app's default); off for one created paused, as the CLI's `translate` and `prepare` create theirs before starting their own run | Starts translation automatically. **Translate untranslated passages** starts a run by hand. |
+| Auto-review | on | Reviews accepted text automatically, including what was waiting when it was switched on. |
+| Auto-fix | off | Repeats correction and review for passages whose current review asks for changes or is uncertain, up to the round limit. |
+| Final edit | off | One whole-edition edit of each English Reader edition once everything else has settled. |
+
+Read and set them in Settings › Project › Processing, at `GET/PATCH /api/projects/{id}/pipeline` (`{operation_id, stage, enabled}`), or with `kanava agent pipeline PROJECT [--set final_edit on --operation-id ID]`. The keys are `auto_translate`, `auto_review`, `auto_fix` and `final_edit`. **Fully automatic** at setup (`--fully-automatic`, `"fully_automatic": true`) switches all four on.
+
+Switching Auto-review or Auto-fix on returns as soon as the switch is saved. Finding the passages it takes up runs afterwards as a `backfill` job (stage `auto_review` or `auto_fix`), a few passages per transaction, so saves never wait behind it. The job is listed with the project's jobs, holds the workflow report and Final edit until it finishes, and continues after a restart. Switching off stops it; switching on again checks every passage again without queuing the same work twice.
+
+## AI review
+
+The `review` role can use a Codex, Claude or Gemini model. Gemini runs through the Gemini API with a per-library key (Settings › Library › AI review, or `kanava agent review-key-set --key-file FILE`), or through the managed Antigravity CLI where the host enables it ([OPERATIONS.md](OPERATIONS.md#ai-providers-on-the-host)).
+
+Outcomes are `pass`, `uncertain` and `changes_requested`. A review keeps the exact revision, policy snapshot, attached editorial and research notes and model evidence it used. A current review with `changes_requested` blocks Ready for review until a correction settles it.
+
+Batch reviews keep every valid, uniquely bound passage result. Missing, duplicated or malformed members are retried individually; a malformed batch falls back to single reviews. A passage that still returns format errors after its bounded attempts waits and resumes automatically, after 1, 2, 4, 8, 16 and then 30 minutes; explicit Retry or Resume clears the wait. Large Antigravity requests travel as read-only input files, and every byte is checked against the delivered messages before a verdict is accepted (`REVIEW_INPUT_TRUNCATED` and `REVIEW_OUTPUT_MISSING` are retried within the limit). An absent review never counts as coverage.
+
+`GET /api/jobs/{job_id}/failures-page` lists failures, including provider errors seen while a CLI is still retrying (`phase: "inference"`). `MODEL_AT_CAPACITY` is a model-capacity rejection, separate from the account's usage allowance; the timeout bounds generation and capacity waiting separately.
+
+### Policy changes
+
+Saving a glossary, guidelines, a shared-collection choice or Reference dictionary permissions commits with a `backfill` job (stage `policy_review`), and the reviews the change calls for are queued afterwards, a bounded chunk of passages per transaction. Until that check finishes, the project's queued policy reviews wait, so a newer change can still replace them; a newer change while one is pending takes over the passages it had not reached. Metadata-only and unrelated-term changes queue nothing. Switching Auto-review off stops the check. Neither policy edits nor reviews change accepted English, drafts or Ready.
+
+## Corrections and Auto-fix
+
+- **Ask the translator to revise** (the passage inspector's foot; `POST /api/editions/{id}/segments/{n}/fix`, CLI `fix-passage`) queues one correction and a fresh review of the result.
+- **Auto-fix** repeats that cycle. The limit is the project's `auto_fix.rounds`: 1–5 per passage and edition, default 3, set at creation (`--auto-fix [ROUNDS]`) or in Settings. A round ends the cycle early when the review passes, or when the correction left the text unchanged and the review is still uncertain. Reaching the limit keeps the current English and its findings and lets the workflow continue; it never turns findings into a pass or into Ready. Restarts and repeated review events keep the rounds spent. After the limit, the passage's foot offers **Allow another round** in place of *Ask the translator to revise*, which runs one more correction by hand.
+- **Explicit corrections by an agent** use selected proposals (`accept-proposals`), a guarded native draft (`save-draft`), alignment acceptance and a guarded `commit`, which queues a fresh review ([AGENT-ACCESS.md](AGENT-ACCESS.md#change-work-with-guarded-operations)).
+
+Technical retries of a failed model call are separate from the round limit.
+
+## Final edit
+
+Final edit arms one whole-edition edit for each English Reader edition on the selected source. It waits until the English is complete, aligned and accepted and translation, review and correction work on that source version has finished, including scheduled automatic retries. Paused work and stopped runs awaiting a person leave it eligible once the English is complete.
+
+The editor works from the current saved English of every passage, with review findings, policy conflicts and open notes as evidence. A question becomes a note; a suggested wording applies to its exact saved text through the normal proposal operations, and formatting on surviving words carries through. If earlier processing resumes during a final edit, the worker waits and rechecks the edition before publishing suggestions; note changes invalidate an edit in flight. Switching it off and on again arms a new pass.
+
+## Questions and notes
+
+A passage's notes are its conversation ([PRODUCT.md](PRODUCT.md#the-passage-inspector)). **Ask the translator** sends a thread to the AI translator (`annotation` role, "Thread replies"), which replies in the thread and saves any change as a draft, never Ready.
+
+When an investigation settles a translator question without changing the English, `POST /api/editions/{id}/segments/{n}/translation-issues/resolve` (`TranslationIssueResolution`) records the questions and evidence in a completed source note, accepts a revision with the remaining questions and queues a fresh review. English, source, alignment, formatting and Ready are unchanged.
+
+## Source corrections keep unchanged English
+
+Edit source → **Finish and translate** creates a new source version and one new translation edition per parent edition. Each new edition starts from its parent's English wherever the source lineage proves the passage's inputs unchanged ([`carry_forward.py`](../kanava/carry_forward.py)):
+
+| Check | Rule |
+| --- | --- |
+| Lineage | One-to-one `unchanged`; exact Tibetan and source hash. |
+| Layout | Same passage type, formatting and list item. |
+| Context | Both neighbours unchanged and adjacent, with identical separators. A change next door retranslates the neighbours. |
+| Policy | The child's effective policy is equivalent, by the passage fingerprint, to the policy the English was made under or to the parent edition's. |
+| Language and purpose | Same target language, edition name and purpose. |
+| Evidence | Same Golden Edition witness variants. |
+| Mapping | Alignment, translation issues and marks revalidate against the corrected passage. |
+| Destination | The new passage is empty. Existing work there is never overwritten (`kept`). |
+
+Accepted revisions carry as revision 1 with origin `memory_reuse`; differing working drafts (imported English included) carry as drafts, with their mapping only if it revalidates. Every carried record names its origin, policy snapshot, lineage and the checks that passed. Ready never carries. English that was already outdated in the parent stays outdated, and its review stale, until the normal workflow brings it current. An origin's AI review counts for a carried revision only when content, tokens, notes and policy fingerprint are identical; it is then referenced, never copied, and never starts Auto-fix.
+
+The job then translates only passages with no accepted revision that were not carried. A carried draft protects its passage only while it holds text. Each passage's outcome is `carried`, `translate` or `kept`, with a reason such as `source_edited`, `context_changed`, `policy_changed`, `mapping_unverified` or `destination_edited`.
+
+| Where | What |
+| --- | --- |
+| Finish | `carry_forward` per new edition; the workbench says how many passages kept their English. |
+| Passage | `memory` in `GET /api/editions/{id}/segments/{n}` (`policy_current` against today's glossary and guidelines, `policy_current_when_carried` as found then); the Review tab shows "Carried from the earlier source" and, for a changed line, "Earlier English for this passage" with **Use this wording**. |
+| Report | `GET /api/editions/{id}/carry-forward?after=&limit=&outcome=` |
+| Resume | `POST /api/editions/{id}/carry-forward` (`MemoryCarryForward`), idempotent. |
+| Suggestion | `POST /api/editions/{id}/segments/{n}/memory-suggestions` (`MemoryReuse`) applies only an offered candidate, through guarded memory reuse. |
+| CLI | `passage`, `carry-forward`, `carry-forward-run`, `use-memory-suggestion`. |
+
+## Imported English is never retranslated
+
+No translation run, however started (Translate untranslated passages, `POST /api/projects/{id}/process`, a retry, Auto-translate), translates an imported English edition. Its drafts stay exactly as imported until a person or the imported-acceptance operation accepts them ([COMPLETED-WORK.md](COMPLETED-WORK.md)).
+
+## Models
+
+Settings › Library › Models (`GET/PUT /api/settings/models`, `POST /api/settings/models/refresh`, with the settings version) assigns three slots and each role to a slot:
+
+| Slot | Default |
+| --- | --- |
+| Primary | Codex `gpt-6.2-sol`, max reasoning |
+| Secondary | Gemini `gemini-4-hydrogen`, xhigh |
+| Tertiary | Claude `claude-opus-5-5`, max |
+
+**Refresh** discovers the models the installed providers offer; **Add model** adds a name and reasoning level by hand. Roles: segmentation, translation, corrections and Auto-fix, review, final edit, thread replies, word alignment and research. Review uses Secondary by default; every other role uses Primary. Only review accepts Gemini. Codex accepts the Sol family only, Gemini the Hydrogen, Carbon and Neon families, and Claude any model except the Astra and Fable families. Kanava resolves the slot before each new attempt, including retries; completed attempts keep their original model evidence. A slot whose model is no longer allowed needs a replacement in Settings before work assigned to it runs.
+
+Codex runs through Codex CLI 0.166.0 or later with its ChatGPT login and delegation disabled; Claude runs through Claude Code with its own subscription sign-in. Source text and the selected translation context go to the assigned provider. Prompts, schemas, outputs, logs, validation results and token usage are retained in the library (`kanava agent usage [PROJECT]`, `GET /api/projects/{id}/token-usage`).

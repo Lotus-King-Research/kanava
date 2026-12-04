@@ -1,6 +1,6 @@
 # Imported English: align and accept without changing it
 
-A completed-package import ([COMPLETED-PACKAGES.md](COMPLETED-PACKAGES.md)) keeps each book's reviewed English as uncommitted drafts: no word grouping, no phonetics, no fine alignment and no accepted head. Every passage is therefore a draft forever. Ready needs an accepted head, so no passage can be marked Ready and Final publication is impossible. AI review and policy checks also read accepted heads.
+A completed-package import ([COMPLETED-WORK.md](COMPLETED-WORK.md)) keeps each book's reviewed English as uncommitted drafts: no word grouping, no phonetics, no fine alignment and no accepted head. Every passage is therefore a draft forever. Ready needs an accepted head, so no passage can be marked Ready and Final publication is impossible. AI review and policy checks also read accepted heads.
 
 This operation takes an imported English edition to accepted text without changing a character of the English:
 
@@ -46,11 +46,11 @@ The run never marks Ready (an agent cannot) and queues no AI review, even when t
 
 ## Imported English is never retranslated
 
-A translation run never translates an imported edition, however it is started: **Translate untranslated passages** (hidden when every edition is imported), `POST /api/projects/{id}/process` (refused with `IMPORTED_ENGLISH` when only imported editions are requested; otherwise imported editions are dropped and `pipeline.imported_english_kept` is recorded on the project), a retry from Processing history or Auto-translate. The worker drops imported editions from any queued run before translation and records `pipeline.imported_english_kept`. Passages left as drafts therefore stay exactly as imported.
+A translation run never translates an imported edition, however it is started: **Translate untranslated passages** (hidden when every edition is imported), `POST /api/projects/{id}/process` (refused with `IMPORTED_ENGLISH` when only imported editions are requested; otherwise imported editions are dropped and `pipeline.imported_english_kept` is recorded on the project), a retry from Processing or Auto-translate. The worker drops imported editions from any queued run before translation and records `pipeline.imported_english_kept`. Passages left as drafts therefore stay exactly as imported.
 
 ## Verification
 
 - `tests/test_imported_acceptance.py`: byte-identical commits with marks and truthful provenance; batching, single-passage repair and a listed reason for a mapping that cannot validate; a later run retrying only what waits; changed drafts left alone; translation never retranslating imported English; tokenization outside a run still queueing per-passage alignment; start rules, idempotency and the CLI adapter; pause and resume reusing retained calls. Model responses there are structural fixtures, not live alignment.
 - `tests/browser/imported-acceptance.spec.ts`: the Processing section, the start action, progress, completion, the hidden Translate action and the conversation's attribution.
 - [`scripts/prove_imported_acceptance.py`](../scripts/prove_imported_acceptance.py): browser-free before/after evidence through the local API only.
-- Live runs on the four owner packages in an isolated local library: [evidence](evidence/imported-acceptance-20261204.md).
+- Live runs on the four owner packages in an isolated local library: [evidence](history/evidence/imported-acceptance-20261204.md).

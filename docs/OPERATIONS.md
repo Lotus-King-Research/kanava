@@ -1,0 +1,103 @@
+# Operations
+
+Running Kanava on one computer or as the hosted service, keeping its work backed up, and recovering it. Agent credentials are in [AGENT-ACCESS.md](AGENT-ACCESS.md).
+
+## On one computer
+
+`uv run kanava` serves one library at `http://127.0.0.1:8743`, on loopback only. The default library is `~/.local/share/kanava` (or `KANAVA_LIBRARY`); `--library PATH` and `--port N` choose others, which is also how a restored library is opened. For interface work, run `npm run dev` beside it: Vite serves on port 4173 and proxies to 8743. The window can be installed as an app from the browser ([PRODUCT.md](PRODUCT.md#the-window)).
+
+The library is one SQLite database with its content-addressed artifacts. Original sources are never edited in place; drafts, revisions, reviews and history are kept immutably.
+
+## Hosted mode
+
+Hosted mode adds invite-only accounts around the same library application. Each account owns native library folders; humans use secure cookies and agents use revocable bearer credentials. The legacy tokens expire after 30 days. For recurring unattended work, named persistent grants and automatically discovered CLI profiles provide an explicit account and library connection across projects; see [AGENT-ACCESS.md](AGENT-ACCESS.md). Authentication covers every work endpoint, download and publication. Local mode keeps its API and storage keys. Account identity is retained alongside the existing human/agent attribution, and agent credentials cannot grant human Ready.
+
+`python -m kanava serve --root /var/lib/kanava --origin https://translate.padma.io` starts hosted mode. The operator CLI is `python -m kanava.server_cli` (`--root`, default `KANAVA_SERVER_ROOT` or `/var/lib/kanava`):
+
+| Command | Does |
+| --- | --- |
+| `add-user USER --password-file FILE`, `reset-password USER --password-file FILE`, `list-users` | Accounts. Passwords never appear in arguments or logs; there is no public signup or administration panel. |
+| `issue-agent USER --label LABEL --library library --persistent --output FILE`, `list-agents USER`, `revoke-agent USER CREDENTIAL_ID` | Named agent grants ([AGENT-ACCESS.md](AGENT-ACCESS.md#establish-a-connection-once)). |
+| `issue-token USER --output FILE` | A legacy 30-day token, used with `KANAVA_TOKEN_FILE=FILE kanava agent --no-profile --base-url …`. |
+| `import-library USER LIBRARY` | Copy an existing local library, through a verified export and restore, into an account that has no library yet. |
+| `concordance-sync USER --library library --github OWNER/REPO …` | Install or update a concordance corpus ([CONCORDANCE.md](CONCORDANCE.md)). |
+| `backup --checkout DIR`, `restore --checkout DIR --destination DIR` | Private Git checkpoints and empty-server recovery (below). |
+| `storage-rebuild LIBRARY [--schema 2/1] [--swap]` | Move a library between storage schemas (below). |
+
+Browser recovery is scoped to the account. Pending work caches are mirrored into native immutable records every two seconds while connected; failures appear in the bar's save state. Offline keystrokes remain on their originating browser until reconnection. Sign-out flushes normal saves and recovery. Local mode does not run the recovery mirror.
+
+## Shared projects
+
+Open **Settings › Project › Access** and add an existing Kanava username as an editor. The project appears in that user's selected library. Both users work on the same passages, drafts, editions, and notes. Their reading position and workspace preferences are personal. The owner manages access and can archive or restore the project. Removing an editor takes effect on their next request.
+
+The hosted API uses the same project and edition IDs for both accounts. With an owner session, use `GET /api/projects/PROJECT_ID/access` to list editors, `PUT /api/projects/PROJECT_ID/access` with `{"username":"EDITOR"}` to grant access, and `DELETE /api/projects/PROJECT_ID/access/ACCOUNT_ID` to remove it. Editor access is bound to the libraries selected when it was granted. Named credentials for the editor's library can read shared passages and save drafts under the existing agent permissions.
+
+The private server checkpoint preserves project access alongside account identities. A portable library backup contains the project's native work and history. Access belongs to the original hosted library.
+
+## Deployment
+
+The service runs on s0. `s0-control-plane/kanava/` owns the release command, the Compose configuration, the HTTPS route and the backup service and timer; its installer puts the runtime Compose file at `/etc/kanava/compose.yml` behind the existing Nginx edge. Application data stays in `/var/lib/kanava`.
+
+The container (`deploy/Dockerfile` in this repository) runs one non-root Python process (UID 10001) with the native workers, limited to 2 CPUs and 2 GiB of memory. Hosted workers run at most two model executions, and separately two reviews, at a time. Node and headless Chromium render PDF publications; the frontend is built once.
+
+A merge to `main` triggers `.github/workflows/deploy.yml`, which uses a dedicated key restricted to the installed Kanava release command. That command verifies the merged revision and uses the existing deployment lock and build; superseded events skip rather than downgrade. Control-plane reapplication uses the same command with current application main, so no second application pin needs updating. After the release, the workflow requests the public `/login` page and requires HTTP 200 and an `X-Kanava-Revision` header matching the merged revision; a stale revision, missing header, redirect or unreachable route fails the deployment. Deployment runs appear in the **Kanava application repository's** Actions, not as s0-control-plane runs. Authenticated `/api/health` reports the deployed `revision` (null outside a configured deployment). Saved publication files keep their original rendering across deployments; an unsaved preview or a new publication shows rendering changes.
+
+## AI providers on the host
+
+The Processing place shows recent attempts under failed steps, with links to their retained output and error logs, and the authenticated `GET /api/jobs/{job_id}/steps-page` adds the CLI version, recovery window, inference events and provider request IDs when the CLI supplies them. If a translation reaches its deadline while a Codex transport retry is under way, Kanava gives the same invocation one bounded recovery window.
+
+- **Codex.** The worker refreshes Codex CLI on startup and nightly and binds each invocation to the release checked during preflight. Its writable ChatGPT credentials are in `/var/lib/kanava/codex`, excluded from work backups. Install or refresh that login through the CLI before running AI work.
+- **Claude Code.** Run `docker compose -f /etc/kanava/compose.yml exec kanava claude auth login` on the host and complete the subscription sign-in, then open Claude Code once under the same service account to populate its model catalogue. It keeps `/var/lib/kanava/claude`. Refresh **Settings › Library › Models** afterwards. A Claude slot can be saved while disconnected; work assigned to it stops until it is connected.
+- **Gemini API.** Set the key under **Settings › Library › AI review**, or pass an owner-only key file to `kanava agent review-key-set --key-file FILE`. Each library stores its key separately from translation records and backups, so a restored library needs its own key.
+- **Antigravity.** Gemini reviews can instead run through the managed Antigravity CLI. Hosted, install the verified binary as `antigravity/agy` under the server root, use `antigravity/home` as its private CLI home for the service user and complete its Google sign-in there; once the signed-in CLI confirms the model, create `antigravity/enabled` under the server root. Locally, sign in with `agy` and set `KANAVA_AI_REVIEW_TRANSPORT=antigravity`; `agy -p /model --model gemini-4-hydrogen-xhigh` confirms access. The worker then retries reviews that the API's authentication, billing or quota had blocked; new sign-in or quota errors appear in job status.
+
+## Processing failure email
+
+After a translation batch exhausts its pinned attempts, the hosted worker queues one Resend alert for the run's retry cycle. Healthy work continues independently. An alert includes the failure code and a project link; the original processing evidence stays in the account. Processing and the authenticated job summary report delivery state.
+
+Production release provisions alert delivery from the Kanava repository Actions secrets `KANAVA_RESEND_API_KEY` and `KANAVA_RESEND_ALERTS_JSON`. The key has sending-only access to the verified sender domain. The JSON contains `from` for the sender, `admin` for the approved superadmin address, and `recipients` mapping each native account ID to its approved address. Update the Actions secrets and run Deploy Kanava on main to rotate or reapply them. The release verifies the UID-10001 private bundle at `/run/secrets/kanava-resend/config.json` in the running container. The account and superadmin get separate messages unless the addresses match. The configuration stays outside native library backups.
+
+For a separate hosted installation, set `KANAVA_RESEND_BUNDLE_FILE` to an owner-only JSON file with the same routing fields and a `key` field, or supply the routing as `resend-alerts.json` under the server root and mount the key at `/run/secrets/resend_api_key` (overridable with `KANAVA_RESEND_KEY_FILE`). The email loop makes at most three delivery attempts within twelve hours, preserving the same request and Resend idempotency key across restarts.
+
+## Backups
+
+**Settings › Library › Backups** (`GET /api/backups`, `PUT /api/backups/preferences`) controls automatic backups, their directory and interval, shows failures and retries, creates manual backups, downloads portable archives, and restores an archive into a new library. Backups are written outside the live library, by default every 60 minutes when the library has changed (15 minutes to a week), with no automatic deletion of older copies.
+
+- **Automatic restore points.** The first automatic backup writes a baseline to `automatic.kanava-store` in the backup directory. Later ones reuse identical 64 KiB blocks and sections of the block index, and each restore point lists everything it needs, so recovering one never replays earlier changes. The worker still reads the whole library through a temporary SQLite snapshot for consistency and validation; allow space for it. An interrupted write commits neither a partial point nor its new blocks.
+- **Manual backups and downloads** are standalone `.kanava` archives: SQLite's online backup of the database, every retained dictionary version, pending dictionary imports, pinned fonts and licences, and partial logs of unfinished model attempts. They are published atomically and never replace an existing file.
+- **Restore** checks the declared schema and file list, hashes and sizes, SQLite integrity and relations, immutable references, source reconstruction, token ownership, accepted alignment, query projections and dictionary and font dependencies before publishing. Unsafe paths, duplicate, encrypted, symlinked or undeclared entries are rejected; inputs are bounded to 64 GiB compressed and 256 GiB expanded. The restored library gets a new identity, its copied processing is paused, and it is published atomically into a directory that does not exist yet. Restoring never changes the original library. Open it with `--library PATH` (hosted: **Open restored library**).
+
+Keep an independent copy of the store: shared blocks serve several restore points. Copy it while the worker is stopped, or with SQLite's online backup. Without the original library, the installed package lists and exports restore points by itself; then restore the exported archive from Backups:
+
+```sh
+python -m kanava.incremental_backups /backup/automatic.kanava-store
+python -m kanava.incremental_backups /backup/automatic.kanava-store --point POINT_ID --output recovered.kanava
+```
+
+Export checks the point, its blocks and file hashes before publishing the archive. Native backups exclude passwords, sessions and credential secrets.
+
+## Private Git checkpoints
+
+Hosted, every account's work is also checkpointed as individual files to the private repository `Lotus-King-Research/kanava-backup`, through a repository-scoped writable key; a separate read-only key fetches the application source. The `kanava-backup` timer runs `server_cli backup` five minutes after the previous run finishes, in a dedicated disposable container with a 45-minute timeout and worker cleanup on cancellation. The checkout lock excludes concurrent manual and scheduled writers, and unpushed commits are retried even without new work. The export audits and reads one SQLite transaction and writes only changed files. Settings › Library › Backups also reports the checkpoint status.
+
+A checkpoint counts only once its push succeeds; a failed push leaves the local commit for retry and reports failure. Work since the last successful checkpoint is the recovery window, and disconnected browser edits are not yet server backups.
+
+The writer keeps its local commits and advances the private remote by fast-forward only. It starts from the actual remote tip, sends at most eight checkpoints per push, and retries smaller groups if a batch fails. A divergent remote stops the run; the next run resumes from the last accepted checkpoint. Large library indexes are split into pieces of at most 4 MiB, reassembled in byte order and checked against the original SHA-256 on restore. For unpublished checkpoints that already contain oversized indexes, the writer creates transport commits that carry the original commit ID in `Kanava-Source`, and records the mapping under `refs/kanava/transport/`; preserve those refs when moving the writer. A fresh recovery from the remote needs only the checked-out files.
+
+## Empty-server recovery
+
+1. Clone the private backup repository, then run `python -m kanava.server_cli restore --checkout /backup --destination /var/lib/kanava-rebuilt`.
+2. The checkpoint contains `accounts.json`, per-library manifests, individual SQLite row JSON files, original content-addressed artifacts, fonts, dictionary objects and incomplete execution output. It contains no SQLite binary, passwords, login sessions, API tokens, SSH keys or Codex credentials. Search indexes are rebuilt. Native validation verifies hashes, source and translation relations, projections and retained history before publishing the recovered folder.
+3. Reset each account's password with the operator command, provision the named agent grants again, and re-establish Codex, Claude and Git authentication separately. Select the rebuilt root in the service configuration. Recovered jobs stay paused until resumed. A failed restore leaves the destination absent and never replaces an existing datastore.
+
+The first hosted deployment's live verification, including a rebuild from a fresh private-Git clone into an empty datastore, is recorded in [history/evidence/hosted-accounts.json](history/evidence/hosted-accounts.json).
+
+## Shared artifact storage
+
+Schema 2 stores each repeated piece of a library's model inputs, prompts, review contexts and review pages once, as content-addressed nodes. Artifact hashes, records, receipts and history are unchanged, and every read is checked against the artifact's SHA-256. A library moves to schema 2, or back to schema 1, by rebuilding its database file in place:
+
+1. While Kanava runs, in the Kanava container: `python -m kanava.server_cli storage-rebuild /var/lib/kanava/accounts/ACCOUNT_ID/library`. This copies the library into `storage-rebuild/` beside its database without blocking work. Run it again to catch up.
+2. Stop Kanava, then run the same command with `--swap`. It takes the database exclusively (and refuses while anything still has it open), copies what was added since, runs the full native audit, checks that every table equals the original, and moves the rebuilt database into place in one atomic rename, so the library path always names a whole database. The previous database stays beside it as `kanava.sqlite3.schema<N>-TIME`. If a run is interrupted, run it again: it continues where it stopped, or reports `unchanged` once the library is already at the requested schema. A second rebuild of the same library is refused (`REBUILD_BUSY`) while one runs.
+3. Start Kanava. Agent grants, sessions and settings are unaffected because the library directory stays the same.
+
+To go back, repeat both steps with `--schema 1`. While nothing has been written since the swap, moving the kept original back into place also works. Git checkpoints of a schema-2 library use the `kanava-files-2` format: shared rows have no content file and each node is a `nodes/` file. Restore accepts both formats. The first automatic restore point after a swap is a full copy of the new, smaller database.
