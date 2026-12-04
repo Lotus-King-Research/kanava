@@ -52,6 +52,12 @@ def passages(client, edition_id, total):
     return rows
 
 
+def notes(client, project_id):
+    """Imported notes keep their importer attribution, identity, state and exact body."""
+    return sorted([item['annotation_id'], item.get('actor'), item.get('imported_note_id'), item.get('state'),
+                   sha(item.get('body') or '')] for item in get(client, f'/projects/{project_id}/annotations'))
+
+
 def snapshot(base_url, edition_id, output):
     with httpx.Client(base_url=base_url, timeout=120) as client:
         status = get(client, f'/editions/{edition_id}/imported-acceptance')
@@ -61,7 +67,7 @@ def snapshot(base_url, edition_id, output):
         export.raise_for_status()
         value = {'edition_id': edition_id, 'project_id': status['project_id'], 'status': status,
                  'package_id': package_id, 'mappings': package['mappings'],
-                 'export_sha256': sha(canonical(export.json())),
+                 'export_sha256': sha(canonical(export.json())), 'notes': notes(client, status['project_id']),
                  'passages': passages(client, edition_id, status['total'])}
     with open(output, 'w', encoding='utf-8') as handle:
         json.dump(value, handle, ensure_ascii=False)
@@ -78,6 +84,7 @@ def report(base_url, edition_id, before_path, output):
         export = client.get(f'/api/completed-packages/{package_id}/export', headers=HEADERS)
         export.raise_for_status()
         after = passages(client, edition_id, status['total'])
+        after_notes = notes(client, status['project_id'])
         workflow = get(client, f"/projects/{status['project_id']}/translation-workflow")
         jobs = get(client, f"/projects/{status['project_id']}/jobs")
         usage, items, offset = None, [], 0
@@ -121,6 +128,10 @@ def report(base_url, edition_id, before_path, output):
         'pair_mappings_identical': before['mappings'] == package['mappings'],
         'source_kinds': kinds,
         'original_export_identical': sha(canonical(export.json())) == before['export_sha256'],
+        'imported_notes': {'count': len(after_notes), 'actors': sorted({n[1] for n in after_notes}),
+                           'identical_to_before': after_notes == before['notes'] if 'notes' in before else None,
+                           'note_ids_match_package': sorted(n[2] for n in after_notes)
+                           == sorted(m['note_id'] for m in package.get('note_mappings', package.get('notes', [])))},
         'heads': {'origins': sorted({r['head']['origin'] for r in accepted}),
                   'native_ai_translation_ids': sum(1 for r in accepted if r['head']['request_id'] or r['head']['attempt_id']),
                   'draft_matches_head': sum(1 for r in accepted if r['head']['draft_matches_head']),
