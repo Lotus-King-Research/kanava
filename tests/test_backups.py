@@ -290,6 +290,19 @@ def test_backup_preferences_sent_again_with_their_operation_apply_once(library):
         b.save_preferences(data, first["version"])
 
 
+def test_a_backup_preferences_replay_answers_before_checking_the_directory_again(library, tmp_path_factory):
+    b, _, _ = library
+    prefs = b.status()
+    elsewhere = tmp_path_factory.mktemp("outside") / "elsewhere"
+    elsewhere.mkdir()
+    data = {**prefs["preferences"], "directory": str(elsewhere)}
+    first = b.save_preferences(data, prefs["version"], "backup-directory-once")
+    # The directory now resolves inside the live library; the committed save's answer is still its answer (#221).
+    elsewhere.rmdir()
+    elsewhere.symlink_to(b.r.directory, target_is_directory=True)
+    assert b.save_preferences(data, prefs["version"], "backup-directory-once") == first
+
+
 def test_interrupted_backup_keeps_prior_archive_and_retries(library):
     b, _, _ = library
     old = completed(b, b.enqueue("old"))
