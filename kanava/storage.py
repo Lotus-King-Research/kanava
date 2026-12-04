@@ -26,6 +26,11 @@ AUDIT_ACCOUNT = ContextVar[str | None]("kanava_audit_account", default=None)
 SHARED_PROJECT = ContextVar[str | None]("kanava_shared_project", default=None)
 
 
+def editor_actor() -> str:
+    """Who an editorial write belongs to: the agent client that made it, otherwise the person using Kanava."""
+    return "agent" if AUDIT_ACTOR.get() == "agent" else "local-user"
+
+
 def identity(prefix: str = "") -> str:
     return prefix + uuid.uuid4().hex
 
