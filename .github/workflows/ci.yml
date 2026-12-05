@@ -1,0 +1,81 @@
+name: PR CI
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kanava-pr-ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Python tests
+            suite: python
+          - name: Browser tests (1/3)
+            suite: browser
+            shard: 1/3
+          - name: Browser tests (2/3)
+            suite: browser
+            shard: 2/3
+          - name: Browser tests (3/3)
+            suite: browser
+            shard: 3/3
+          - name: Reader scale test
+            suite: reader-scale
+          - name: Glossary scale test
+            suite: policy-scale
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: '3.12'
+          version: latest-known
+          require-checksums: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - run: uv sync --locked --extra dev
+      - run: npm ci
+      # Pytest also verifies the built manifest and service worker.
+      - run: npm run build
+        env:
+          UV_NO_SYNC: '1'
+      # Python publication tests also use Chromium to render PDFs.
+      - run: npx playwright install --with-deps chromium --only-shell
+      - if: matrix.suite == 'python'
+        run: uv run --no-sync pytest -ra
+      # Each shard starts a fresh test library with one Playwright worker.
+      - if: matrix.suite == 'browser'
+        run: npm run test:e2e -- --shard="$KANAVA_SHARD" --grep-invert @reader-scale
+        env:
+          KANAVA_SHARD: ${{ matrix.shard }}
+      - if: matrix.suite == 'reader-scale'
+        run: npm run test:e2e -- --grep @reader-scale
+      - if: matrix.suite == 'policy-scale'
+        run: npm run test:e2e -- --config=playwright.policy-scale.config.ts
+
+  required:
+    name: Kanava tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs: test
+    if: ${{ always() }}
+    steps:
+      - name: Check that every test job passed
+        env:
+          TEST_RESULT: ${{ needs.test.result }}
+        run: test "$TEST_RESULT" = success

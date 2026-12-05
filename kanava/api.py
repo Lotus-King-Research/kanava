@@ -426,7 +426,8 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
 
     @app.get('/api/editions/{edition_id}/reading-index')
     def reading_index(edition_id: str, query: str = '', scope: str = 'all', status: str = 'all'):
-        return services.reading.index(edition_id, query, scope, status)
+        # The index already contains JSON values, even for its largest documents.
+        return JSONResponse(services.reading.index(edition_id, query, scope, status))
 
     @app.get('/api/editions/{edition_id}/unresolved')
     def unresolved_passage(edition_id: str, after: int = 0, direction: int = 1, query: str = '', scope: str = 'all', status: str = 'all'):

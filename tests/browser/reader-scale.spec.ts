@@ -3,7 +3,7 @@ import {test, expect} from '@playwright/test';
 import {writeFile} from 'node:fs/promises';
 import {cpus, platform, release, totalmem} from 'node:os';
 
-test('100-project corpus reads 20,000 passages continuously with a bounded DOM and warm navigation', async ({page}) => {
+test('100-project corpus reads 20,000 passages continuously with a bounded DOM and warm navigation', {tag: '@reader-scale'}, async ({page}) => {
   test.setTimeout(120000);
   const response = await page.request.post('/__test/reader/scale', {headers: {'X-Kanava-Client': 'scale-fixture'}, timeout: 60000});
   expect(response.ok(), await response.text()).toBeTruthy(); const fixture = await response.json();
@@ -11,6 +11,7 @@ test('100-project corpus reads 20,000 passages continuously with a bounded DOM a
   await page.goto('/'); await page.getByRole('searchbox', {name: 'Search projects', exact: true}).fill('Long reading');
   await chooseProject(page, /Long reading acceptance fixture/);
   await page.getByRole('button', {name: 'Read', exact: true}).click();
+  await expect(page.locator('.text-scroll.reader-view[data-mounted="true"]')).toBeVisible({timeout: 15000});
   await goToPassage(page, 1);
   await expect(page.locator('.reading-unit[data-segment="1"] .source-text')).toBeVisible();
   await goToPassage(page, 19500);
@@ -47,13 +48,31 @@ test('100-project corpus reads 20,000 passages continuously with a bounded DOM a
   // while the first view is still loading the 20,000-passage index.
   await expect(page.getByRole('textbox', {name: 'Translation passage 19500', exact: true})).toHaveText('A retained scale-test draft. Measured.');
   await expect(page.getByRole('textbox', {name: 'Translation passage 19500', exact: true})).toBeInViewport();
-  const start = performance.now(); await page.getByRole('button', {name: 'Read', exact: true}).click();
-  // Assertion retry backoff can add a second after the text has rendered.
-  // Observe the first animation frame containing the exact requested text.
-  await page.waitForFunction(() => document.querySelector('.reading-unit[data-segment="19500"] .target-text')?.textContent === 'A retained scale-test draft. Measured.', null, {timeout: 10000});
-  const navigationMs = performance.now() - start;
-  const proof = {fixture: fixture.scale, machine: {platform: platform(), release: release(), cpu: cpus()[0].model, memory_gb: totalmem()/1024**3}, conditions: 'Warm local storage, bundled browser fonts and a fully rendered editor; acquisition and first load excluded. Navigation includes button interaction and animation-frame observation of the exact retained reader text.', warm_navigation_ms: navigationMs, literal_search_ms: searchMs, typing_to_frame_ms: typingMs, selection_to_frame_ms: selectionMs, mounted_rows: await page.locator('.reading-unit').count()};
+  const read = page.getByRole('button', {name: 'Read', exact: true});
+  // Measure the browser's click-to-render interval on its own clock.
+  await read.evaluate(button => button.addEventListener('click', () => performance.mark('reader-switch'), {capture: true, once: true}));
+  const [navigation] = await Promise.all([
+    page.waitForFunction(() => {
+      const start = performance.getEntriesByName('reader-switch', 'mark')[0];
+      const text = document.querySelector('.reading-unit[data-segment="19500"] .target-text')?.textContent;
+      return start && text === 'A retained scale-test draft. Measured.' ? performance.now() - start.startTime : false;
+    }, null, {timeout: 10000}),
+    read.click(),
+  ]);
+  const navigationMs = await navigation.jsonValue();
+  const proof = {fixture: fixture.scale, machine: {platform: platform(), release: release(), cpu: cpus()[0].model, memory_gb: totalmem()/1024**3}, conditions: 'Warm local storage, bundled browser fonts and a fully rendered editor; acquisition and first load excluded. Navigation starts at the browser click and ends on the first frame with the exact retained reader text.', warm_navigation_ms: navigationMs, literal_search_ms: searchMs, typing_to_frame_ms: typingMs, selection_to_frame_ms: selectionMs, mounted_rows: await page.locator('.reading-unit').count()};
   await writeFile('test-results/reader-scale.json', JSON.stringify(proof, null, 2)+'\n');
-  expect(navigationMs).toBeLessThan(1000); expect(searchMs).toBeLessThan(300);
+  const navigationBudgetMs = 1000;
+  if (navigationMs >= navigationBudgetMs) {
+    const requests = await page.evaluate(() => {
+      const start = performance.getEntriesByName('reader-switch', 'mark')[0].startTime;
+      return performance.getEntriesByType('resource')
+        .filter(entry => entry.startTime >= start && new URL(entry.name).pathname.startsWith('/api/'))
+        .map(entry => ({endpoint: new URL(entry.name).pathname.split('/').at(-1),
+          start_ms: Math.round(entry.startTime - start), duration_ms: Math.round(entry.duration)}));
+    });
+    console.log('Warm Reader requests', JSON.stringify(requests));
+  }
+  expect(navigationMs).toBeLessThan(navigationBudgetMs); expect(searchMs).toBeLessThan(300);
   await page.screenshot({path: 'test-results/reader-scale.png'});
 });
