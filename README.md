@@ -18,6 +18,8 @@ One living document per area:
 
 References: the [external review protocol](docs/EXTERNAL-REVIEW.md), the [API-first catalogue](docs/API-FIRST-CATALOGUE.md), [Tibetan concordance](docs/CONCORDANCE.md) and [imported English acceptance](docs/IMPORTED-ACCEPTANCE.md). Dated change and verification records are indexed in [docs/history](docs/history/README.md).
 
+To host your own Kanava, [deploy a fork](docs/OPERATIONS.md#deploy-a-fork).
+
 ## Run locally
 
 Requires Python 3.12+, uv, and Node.js 20.19+ or 22.12+.

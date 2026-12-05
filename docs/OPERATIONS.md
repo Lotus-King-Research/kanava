@@ -36,11 +36,38 @@ The private server checkpoint preserves project access alongside account identit
 
 ## Deployment
 
+### Deploy a fork
+
+1. Fork the repository and enable Actions in the fork. Provision a dedicated Ubuntu 24.04 host reachable over SSH. Point your domain at the host and allow incoming HTTP and HTTPS on ports 80 and 443. Authorize a dedicated SSH key for root or for a user with passwordless sudo.
+2. Set these **repository Actions secrets** in the fork.
+
+   | Secret | Value |
+   | --- | --- |
+   | `KANAVA_DEPLOY_HOST` | SSH hostname or IP address |
+   | `KANAVA_DEPLOY_ORIGIN` | Public HTTPS origin, for example `https://kanava.example.org` |
+   | `KANAVA_DEPLOY_SSH_KEY` | Dedicated deployment private key |
+   | `KANAVA_DEPLOY_KNOWN_HOSTS` | Server host-key entry, verified against the host console |
+   | `KANAVA_DEPLOY_FIRST_USER`, `KANAVA_DEPLOY_FIRST_PASSWORD` | Account name and password (12–256 characters) to create on an empty installation |
+   | `KANAVA_DEPLOY_USER`, `KANAVA_DEPLOY_PORT` | Optional SSH user and port. Defaults are `root` and `22`. |
+   | `KANAVA_RESEND_API_KEY`, `KANAVA_RESEND_ALERTS_JSON` | Optional pair for [processing alerts](#processing-failure-email) |
+
+3. Run **Deploy Kanava** on the fork’s `main`. The workflow sends that revision over SSH, installs Docker and Compose if needed, builds Kanava, and starts it behind Caddy with automatic HTTPS. It verifies the revision at your origin. Future pushes to `main` use the same path and retain the library volume.
+4. Sign in at your configured origin. Deployment creates the initial account when the installation has no accounts. Use the operator CLI for later accounts, to create the first account manually, or to rotate a password.
+
+   ```sh
+   sudo docker compose --project-directory /etc/kanava-standalone exec -T kanava \
+     python -m kanava.server_cli add-user YOUR_USER --password-file /dev/stdin < /path/to/private-password-file
+   ```
+
+Connect your own model providers using the [host provider instructions](#ai-providers-on-the-host) with `/etc/kanava-standalone/compose.yml`.
+
+### Padma deployment
+
 The service runs on s0. `s0-control-plane/kanava/` owns the release command, the Compose configuration, the HTTPS route and the backup service and timer; its installer puts the runtime Compose file at `/etc/kanava/compose.yml` behind the existing Nginx edge. Application data stays in `/var/lib/kanava`.
 
 The container (`deploy/Dockerfile` in this repository) runs one non-root Python process (UID 10001) with the native workers, limited to 2 CPUs and 2 GiB of memory. Hosted workers run at most two model executions, and separately two reviews, at a time. Node and headless Chromium render PDF publications; the frontend is built once.
 
-A merge to `main` triggers `.github/workflows/deploy.yml`, which uses a dedicated key restricted to the installed Kanava release command. That command verifies the merged revision and uses the existing deployment lock and build; superseded events skip rather than downgrade. Control-plane reapplication uses the same command with current application main, so no second application pin needs updating. After the release, the workflow requests the public `/login` page and requires HTTP 200 and an `X-Kanava-Revision` header matching the merged revision; a stale revision, missing header, redirect or unreachable route fails the deployment. Deployment runs appear in the **Kanava application repository's** Actions, not as s0-control-plane runs. Authenticated `/api/health` reports the deployed `revision` (null outside a configured deployment). Saved publication files keep their original rendering across deployments; an unsaved preview or a new publication shows rendering changes.
+A merge to `main` triggers `.github/workflows/deploy.yml`. Padma sets `KANAVA_DEPLOY_MODE` to `managed` and configures its HTTPS origin using `KANAVA_DEPLOY_ORIGIN`. The workflow uses a dedicated key restricted to the installed Kanava release command. That command verifies the merged revision and uses the existing deployment lock and build. Superseded events skip the release. Control-plane reapplication uses the same command with current application main. After the release, the workflow requests the public `/login` page and requires HTTP 200 and an `X-Kanava-Revision` header matching the merged revision. Authenticated `/api/health` reports the deployed `revision` (null outside a configured deployment). Saved publication files keep their original rendering across deployments.
 
 ## AI providers on the host
 
