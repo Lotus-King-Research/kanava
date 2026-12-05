@@ -68,6 +68,7 @@ from .contracts import (
     PublicationRequest,
     ReadingPositionSave,
     ReadingWindow,
+    ProjectReadyInput,
     ReadyInput,
     ResearchInput,
     RestoreInput,
@@ -298,6 +299,16 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     def translation_workflow(project_id: str):
         from .translation_workflow import status
         return status(services, project_id)
+
+    @app.get("/api/projects/{project_id}/ready")
+    def project_readiness(project_id: str):
+        from .project_ready import check
+        return check(services, project_id)
+
+    @app.post("/api/projects/{project_id}/ready")
+    def approve_project(project_id: str, body: ProjectReadyInput, x_operation_id: str = Header()):
+        from .project_ready import approve
+        return approve(services, project_id, body, x_operation_id)
 
     @app.get("/api/projects/{project_id}/pipeline")
     def project_pipeline(project_id: str):
