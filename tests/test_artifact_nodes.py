@@ -381,17 +381,23 @@ def test_audit_limits_depth_however_pieces_were_reached(repo, monkeypatch):
         return bytes((artifact_nodes.LITERAL,)) + artifact_nodes._uvarint(len(piece)) + piece
 
     outer = b'{"w":' + data + b"}"  # a fifth level, written by hand: the encoder would refuse it
+    outer_ref = digest(outer)
     body = bytes((artifact_nodes.VERSION,)) + literal(b'{"w":') + bytes((artifact_nodes.CHILD,)) + bytes.fromhex(inner_ref) + literal(b"}")
     with repo.connection() as db:
-        db.execute("INSERT INTO artifact_nodes VALUES(?,?,?)", (digest(outer), len(outer), body))
+        db.execute("INSERT INTO artifact_nodes VALUES(?,?,?)", (outer_ref, len(outer), body))
         db.execute("INSERT INTO artifacts(hash,content,media_type,created_at) VALUES(?,?,?,?)",
-                   (digest(outer), b"", "application/json", "2026-12-04T00:00:00Z"))
+                   (outer_ref, b"", "application/json", "2026-12-04T00:00:00Z"))
     audit_database(repo.path)
     monkeypatch.setattr(artifact_nodes, "MAX_DEPTH", 3)
+    with repo.connection() as db:
+        verifier = artifact_nodes.Verifier(db)
+        assert verifier.artifact(inner_ref)  # populate memo before checking the deeper artifact
+        with pytest.raises(artifact_nodes.DamagedNode, match="node references are too deep"):
+            verifier.artifact(outer_ref)
     with pytest.raises(KanavaError, match="failed its SHA-256 check"):
-        audit_database(repo.path)  # the inner artifact is checked first, so its pieces are already in memo
+        audit_database(repo.path)
     with pytest.raises(KanavaError):
-        read(repo, digest(outer))  # a read from the database refuses it too
+        read(repo, outer_ref)  # a read from the database refuses it too
 
 
 # Review follow-up for #233 (#234).
