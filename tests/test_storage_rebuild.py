@@ -213,13 +213,28 @@ def test_an_interrupted_swap_always_leaves_a_whole_database(library, monkeypatch
     assert contents(directory) == before
 
 
-def test_rebuild_clears_a_marked_done_directory_from_an_older_run(library):
+def test_rebuild_clears_a_marked_done_directory_from_an_older_run(library, monkeypatch):
     directory, _ = library
     done = directory / f"{STAGE}.done"
     done.mkdir()
-    (done / "source.json").write_text(json.dumps(
+    marker = done / "source.json"
+    marker.write_text(json.dumps(
         {"library_id": "library_rebuild", "source_schema": OTHER, "schema": storage.SCHEMA_VERSION}))
     (done / "kanava.sqlite3-shm").touch()
+    read_text = Path.read_text
+
+    def unreadable_marker(path, *args, **kwargs):
+        if path == marker:
+            raise PermissionError("stage marker unreadable")
+        return read_text(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_text", unreadable_marker)
+        with pytest.raises(PermissionError, match="stage marker unreadable"):
+            rebuild(directory, schema=storage.SCHEMA_VERSION)
+        with pytest.raises(PermissionError, match="stage marker unreadable"):
+            rebuild(directory, schema=OTHER, swap=True)
+    assert Repository(directory).schema == storage.SCHEMA_VERSION
     assert rebuild(directory, schema=storage.SCHEMA_VERSION)["unchanged"]
     assert not done.exists()
 

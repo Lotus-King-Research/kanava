@@ -24,6 +24,7 @@ import json
 import os
 import shutil
 import sqlite3
+import stat
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -253,10 +254,10 @@ def _compare(db, schema: int):
 def _marker(stage: Path, library_id: str) -> dict | None:
     path = stage / _MARKER
     try:
-        if stage.is_symlink() or path.is_symlink() or not path.is_file():
+        if not stat.S_ISDIR(stage.lstat().st_mode) or not stat.S_ISREG(path.lstat().st_mode):
             return None
         marker = json.loads(path.read_text())
-    except (OSError, ValueError, RecursionError):
+    except (FileNotFoundError, NotADirectoryError, ValueError, RecursionError):
         return None
     if (isinstance(marker, dict) and marker.get("library_id") == library_id
             and all(type(marker.get(key)) is int and marker[key] in SCHEMA_VERSIONS
