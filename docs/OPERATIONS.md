@@ -117,7 +117,7 @@ The writer keeps its local commits and advances the private remote by fast-forwa
 2. The checkpoint contains `accounts.json`, per-library manifests, individual SQLite row JSON files, original content-addressed artifacts, fonts, dictionary objects and incomplete execution output. It contains no SQLite binary, passwords, login sessions, API tokens, SSH keys or Codex credentials. Search indexes are rebuilt. Native validation verifies hashes, source and translation relations, projections and retained history before publishing the recovered folder.
 3. Reset each account's password with the operator command, provision the named agent grants again, and re-establish Codex, Claude and Git authentication separately. Select the rebuilt root in the service configuration. Recovered jobs stay paused until resumed. A failed restore leaves the destination absent and never replaces an existing datastore.
 
-The first hosted deployment's live verification, including a rebuild from a fresh private-Git clone into an empty datastore, is recorded in [history/evidence/hosted-accounts.json](history/evidence/hosted-accounts.json).
+The first hosted deployment's live verification, including a rebuild from a fresh private-Git clone into an empty datastore, is recorded in [history/evidence/hosted-accounts.json](https://github.com/Lotus-King-Research/kanava/blob/c348e3c06b2e07d3f0ec040699b29e22c74ca2fc/docs/history/evidence/hosted-accounts.json).
 
 ## Shared artifact storage
 

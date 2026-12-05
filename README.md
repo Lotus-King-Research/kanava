@@ -16,7 +16,7 @@ One living document per area:
 | Imported and completed work | [docs/COMPLETED-WORK.md](docs/COMPLETED-WORK.md) |
 | Operations: local and hosted running, deployment, backups, recovery, storage | [docs/OPERATIONS.md](docs/OPERATIONS.md) |
 
-References: the [external review protocol](docs/EXTERNAL-REVIEW.md), the [API-first catalogue](docs/API-FIRST-CATALOGUE.md), [Tibetan concordance](docs/CONCORDANCE.md) and [imported English acceptance](docs/IMPORTED-ACCEPTANCE.md). Dated change and verification records are indexed in [docs/history](docs/history/README.md).
+References: the [external review protocol](docs/EXTERNAL-REVIEW.md), the [API-first catalogue](docs/API-FIRST-CATALOGUE.md), [Tibetan concordance](docs/CONCORDANCE.md) and [imported English acceptance](docs/IMPORTED-ACCEPTANCE.md). Dated change and verification records are indexed in [docs/history](https://github.com/Lotus-King-Research/kanava/blob/c348e3c06b2e07d3f0ec040699b29e22c74ca2fc/docs/history/README.md).
 
 To host your own Kanava, [deploy a fork](docs/OPERATIONS.md#deploy-a-fork).
 

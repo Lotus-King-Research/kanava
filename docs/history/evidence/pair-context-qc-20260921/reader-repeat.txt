@@ -1,7 +1,0 @@
-
-Running 3 tests using 1 worker
-
-[1/3] tests/browser/reader.spec.ts:5:1 › reader keeps logical grouping, all layouts, saved position, and exact editing navigation
-[2/3] tests/browser/reader.spec.ts:5:1 › reader keeps logical grouping, all layouts, saved position, and exact editing navigation
-[3/3] tests/browser/reader.spec.ts:5:1 › reader keeps logical grouping, all layouts, saved position, and exact editing navigation
-  3 passed (15.6s)

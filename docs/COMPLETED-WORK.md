@@ -54,4 +54,4 @@ Imported English is never retranslated by any translation run. A source correcti
 
 ## History
 
-The original Blazing Lamp migration contract, the three additional packages and their 5 October 2026 verification are recorded in [history/COMPLETED-PACKAGES.md](history/COMPLETED-PACKAGES.md); the local acceptance runs on the four packages in [history/evidence/imported-acceptance-20261204.md](history/evidence/imported-acceptance-20261204.md).
+The original Blazing Lamp migration contract, the three additional packages and their 5 October 2026 verification are recorded in [history/COMPLETED-PACKAGES.md](https://github.com/Lotus-King-Research/kanava/blob/c348e3c06b2e07d3f0ec040699b29e22c74ca2fc/docs/history/COMPLETED-PACKAGES.md); the local acceptance runs on the four packages in [history/evidence/imported-acceptance-20261204.md](https://github.com/Lotus-King-Research/kanava/blob/c348e3c06b2e07d3f0ec040699b29e22c74ca2fc/docs/history/evidence/imported-acceptance-20261204.md).
