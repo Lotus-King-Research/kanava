@@ -197,6 +197,74 @@ test.describe('Stage 2 · one language', () => {
   });
 });
 
+test.describe('Stage 3 · the working loop', () => {
+  for (const [width, height] of [[1280, 800], [1024, 768]]) test(`W1: at ${width}×${height} the open inspector covers no translation`, async ({page}) => {
+    await page.setViewportSize({width, height}); await rhythm(page);
+    const covered = () => page.evaluate(() => {
+      const shell = document.querySelector('.inspector-shell[data-open=true]'); if (!shell) return null;
+      const pane = shell.getBoundingClientRect();
+      return [...document.querySelectorAll('.text-scroll [data-side="target"]')].map(node => node.getBoundingClientRect())
+        .filter(box => box.width && box.bottom > pane.top && box.top < pane.bottom && box.right > pane.left + 1).length;
+    });
+    await page.locator('article[aria-label="Passage 9"]').getByRole('button', {name: /finding to review/}).click();
+    await expect(page.locator('.inspector-shell[data-open=true]')).toBeVisible(); await page.waitForTimeout(700);
+    expect(await covered()).toBe(0);
+    // The passage worked on stays in view, and closing gives the text its room back.
+    await expect(page.locator('article[aria-label="Passage 9"] [role=textbox]')).toBeInViewport();
+    const narrow = await page.locator('article[aria-label="Passage 9"] [role=textbox]').evaluate(node => node.getBoundingClientRect().width);
+    await page.getByRole('button', {name: 'Close inspector', exact: true}).click(); await page.waitForTimeout(700);
+    expect(await page.locator('article[aria-label="Passage 9"] [role=textbox]').evaluate(node => node.getBoundingClientRect().width)).toBeGreaterThan(narrow);
+  });
+
+  test('W2: Find marks every occurrence in both scripts and steps through them', async ({page}) => {
+    await rhythm(page);
+    await page.locator('article[aria-label="Passage 4"] [role=textbox]').click(); await page.keyboard.press('ControlOrMeta+f');
+    const field = page.getByRole('searchbox', {name: 'Find in text', exact: true}); await field.fill('mind');
+    const count = page.locator('.find-count'); await expect(count).toHaveText('2 matches');
+    expect(await page.evaluate(() => CSS.highlights.get('kanava-find')?.size ?? 0)).toBe(2);
+    await field.press('Enter'); await expect(count).toHaveText('1 of 2');
+    await field.press('Enter'); await expect(count).toHaveText('2 of 2');
+    await field.press('Enter'); await expect(count).toHaveText('1 of 2');
+    await field.press('Shift+Enter'); await expect(count).toHaveText('2 of 2');
+    expect(await page.evaluate(() => CSS.highlights.get('kanava-find-current')?.size ?? 0)).toBe(1);
+    // The Tibetan is found and marked the same way.
+    await field.fill('སེམས'); await expect(count).toHaveText(/^\d+ match(es)?$/);
+    expect(await page.evaluate(() => CSS.highlights.get('kanava-find')?.size ?? 0)).toBeGreaterThan(0);
+  });
+
+  test('W3: Search with no words never changes a switch; a named switch offers Undo; Go to opens on passages', async ({page}) => {
+    const p = await rhythm(page), pipeline = async () => (await (await page.request.get(`/api/projects/${p.project.project_id}`)).json()).pipeline;
+    const before = await pipeline();
+    await page.locator('article[aria-label="Passage 2"] [role=textbox]').click(); await page.keyboard.press('Escape');
+    await page.keyboard.press('ControlOrMeta+k');
+    const field = page.getByRole('combobox', {name: 'Search', exact: true}); await expect(field).toBeFocused();
+    await expect(page.locator('.quick-open .pipeline-row')).toHaveCount(0);
+    await field.press('Enter'); await page.waitForTimeout(800);
+    expect(await pipeline()).toEqual(before);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('ControlOrMeta+k'); await field.fill('Auto-review'); await expect(page.locator('.quick-open .pipeline-row')).toHaveCount(1);
+    await field.press('Enter'); await expect.poll(async () => (await pipeline()).auto_review).toBe(!before.auto_review);
+    await page.keyboard.press('Escape');
+    await page.locator('#notifications .notice-undo').getByRole('button', {name: 'Undo', exact: true}).click();
+    await expect.poll(async () => (await pipeline()).auto_review).toBe(before.auto_review);
+    await page.keyboard.press('ControlOrMeta+p');
+    await expect(page.getByRole('combobox', {name: 'Search', exact: true})).toHaveAttribute('placeholder', /Go to a passage/);
+    await expect(page.locator('.quick-open-option').first()).toContainText('Passage');
+  });
+
+  test('W8: Read’s options are in the bar, and the menu fits a laptop window', async ({page}) => {
+    await page.setViewportSize({width: 1280, height: 800}); await rhythm(page);
+    await page.getByRole('navigation', {name: 'Mode'}).getByRole('button', {name: 'Read', exact: true}).click();
+    const reading = page.getByRole('button', {name: 'Reading layout', exact: true}); await expect(reading).toBeVisible();
+    await reading.click(); await page.getByRole('menuitemradio', {name: 'Translation', exact: true}).click();
+    await expect(reading).toHaveText('Translation');
+    await page.getByRole('button', {name: 'Application menu', exact: true}).click();
+    const menu = page.getByRole('menu', {name: 'Application menu', exact: true}); await expect(menu).toBeVisible();
+    await expect(menu.getByRole('menuitemradio', {name: 'Translation + Tibetan', exact: true})).toHaveCount(0);
+    expect(await menu.evaluate(node => node.scrollHeight <= node.clientHeight + 1 && node.getBoundingClientRect().bottom <= innerHeight)).toBe(true);
+  });
+});
+
 test.describe('Stage 0 · defects', () => {
   test('B1: another Settings section opens at its top', async ({page}) => {
     await page.setViewportSize({width: 1280, height: 600});

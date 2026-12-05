@@ -8,8 +8,10 @@ import {compact} from './breakpoints';
  * block's full measure beside the inspector, the inspector takes the margin and the block
  * moves over. Where it has not, the inspector keeps a column of its own, docked, and the block
  * a narrower width, even while closed, as long as the block keeps two thirds of its measure and
- * its pairs stay side by side; below that it floats over the text. Floating can also be chosen
- * (the pin), and below the compact breakpoint the inspector is a sheet.
+ * its pairs stay side by side. Below that, the block makes room for the inspector while it is open,
+ * re-breaking its lines once, rather than being covered (coherence review Q8); only where even that
+ * leaves too little text does it float. Floating can also be chosen (the pin), and below the
+ * compact breakpoint the inspector is a sheet.
  *
  * The frame is decided once for a window width, from the pair block, the wider of the two text
  * modes, so Translate and Read place the rail and the inspector alike and a mode switch changes
@@ -56,6 +58,12 @@ export class PaneLayout {
   rail: 'column' | 'strip' | 'none' = 'none';
   /** Focus mode (stage 6) hides the rail; the text keeps its block. */
   focus = false;
+  /** Whether the inspector is open (InspectorMotion tells it). Where it cannot dock beside the block's full measure, the
+   * block makes room for it while it is open, re-breaking its lines once, and takes the room back when it closes: the
+   * inspector never covers the text you are working on (coherence review Q8). */
+  open = false;
+  /** The narrowest text worth making room for; below it the inspector floats, as before. */
+  private floor() { return 24 * parseFloat(getComputedStyle(document.documentElement).fontSize); }
   update() {
     const style = getComputedStyle(this.scroll), chrome = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) + (this.scroll.offsetWidth - this.scroll.clientWidth);
     const full = this.measure(), frame = this.measure('pairs'), least = this.least(frame), pane = this.width, railWidth = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--rail-width')) || 160;
@@ -70,6 +78,7 @@ export class PaneLayout {
     if (narrow) this.mode = 'sheet';
     else if (room - pane >= frame) this.mode = 'beside';
     else if (this.pinned && this.dockable) { this.mode = 'pinned'; block = Math.min(full, room - pane); }
+    else if (this.pinned && this.open && room - pane >= this.floor()) { this.mode = 'pinned'; block = room - pane; }
     else this.mode = 'over';
     this.body.dataset.pane = this.mode;
     if (this.view === 'other') this.scroll.style.removeProperty('--text-block');

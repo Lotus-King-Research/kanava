@@ -88,6 +88,12 @@ export function notify(message: string, error = false) {
   const box = document.createElement('div'); box.className = 'notice' + (error ? ' error' : ''); box.textContent = message;
   document.querySelector('#notifications')!.append(box); setTimeout(() => box.remove(), error ? 14000 : 5000);
 }
+/** A notice for a change that starts or stops work, with Undo beside it (coherence review W3). */
+export function notifyUndo(message: string, undo: () => unknown) {
+  const box = document.createElement('div'); box.className = 'notice notice-undo'; box.append(message);
+  const action = button('Undo', async () => {box.remove(); await undo();}, 'quiet'); box.append(action);
+  document.querySelector('#notifications')!.append(box); setTimeout(() => box.remove(), 8000);
+}
 export function report(error: unknown) { notify(error instanceof Error ? error.message : 'The operation did not complete.', true); }
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag); node.className = className; if (text !== undefined) node.textContent = text; return node;

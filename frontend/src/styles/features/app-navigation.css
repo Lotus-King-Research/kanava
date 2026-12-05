@@ -60,7 +60,12 @@
   .workspace-header:empty { display: none; }
 
   .app-menu { width: var(--measure-menu); max-block-size: calc(100vh - var(--chrome-height) - var(--space-4)); overflow-y: auto; padding: var(--space-2); }
-  .app-menu :is([role=menuitem], [role=menuitemradio], [role=menuitemcheckbox]) { display: flex; align-items: center; width: 100%; min-height: var(--control-lg); padding: 0 var(--space-3); text-align: left; }
+  /* Rows at the control height, so the whole menu fits a laptop window without scrolling (coherence review W8). */
+  .app-menu :is([role=menuitem], [role=menuitemradio], [role=menuitemcheckbox]) { display: flex; align-items: center; width: 100%; min-height: var(--control-md); padding: 0 var(--space-3); text-align: left; }
+  @media (pointer: coarse) { .app-menu :is([role=menuitem], [role=menuitemradio], [role=menuitemcheckbox]) { min-height: var(--control-lg); } }
+  /* Read's options, in the bar beside the edition menu: the layout in use, opening its choices. */
+  .bar-reading { flex: none; min-height: var(--control-sm); font-size: var(--text-sm); }
+  .bar-reading::after { content: '▾' / ''; margin-inline-start: var(--space-1); color: var(--muted); }
   /* A check sits in a gutter before its label, and every item keeps that gutter, as native menus do. */
   .app-menu :is([role=menuitem], [role=menuitemradio], [role=menuitemcheckbox])::before { content: ''; flex: none; inline-size: 1.5em; }
   .app-menu :is([role=menuitemradio], [role=menuitemcheckbox])[aria-checked=true] { color: var(--ink); }

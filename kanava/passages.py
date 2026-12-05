@@ -205,7 +205,12 @@ class Passages:
                 if not include_items or status != 'all' and not flags[status]:
                     continue
                 content = json.loads(row['source_content']) if row['source_content'] else None
+                # Where Find's words occur in the passage, for its marks and its "n of N" (coherence review W2): the
+                # Tibetan's occurrences first, then the translation's, as the editor marks them.
+                matches = ((source.count(query) if scope in {'all', 'source'} else 0)
+                           + (target.count(query) if scope in {'all', 'target'} else 0)) if query else 0
                 items.append({'segment_id': row['segment_id'], 'source_length': len(source), 'target_length': len(target),
+                    **({'matches': matches} if query else {}),
                     'type': row['type'], 'formatting': row['formatting'], 'list_item_id': row['list_item_id'],
                     'heading': (target or source)[:180] if row['formatting'].startswith('h') else '',
                     **({'source_content': content} if content else {}),

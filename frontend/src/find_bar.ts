@@ -1,4 +1,5 @@
 import {button, el, input} from './client';
+import {count} from './labels';
 import {iconButton} from './navigation_icons';
 import {passageFilters} from './passage_state';
 
@@ -31,15 +32,19 @@ export function chips(label: string, values: readonly (readonly [string, string]
 export class FindBar {
   readonly node = el('section', 'find-bar');
   readonly field = input('', 'Find in text');
+  /** How many times the words occur, and which one Enter stepped to (coherence review W2). */
+  readonly count = el('span', 'find-count');
   private readonly scope; private readonly filter; private timer = 0;
-  constructor(private state: Find, private change: (next: Find) => void, private close: () => void, project: (query: string, scope: string) => void, projectKeys: string) {
+  constructor(private state: Find, private change: (next: Find) => void, private close: () => void, project: (query: string, scope: string) => void, projectKeys: string,
+    private step?: (direction: number) => void) {
     this.node.setAttribute('aria-label', 'Find in text'); this.field.type = 'search'; this.field.autocomplete = 'off'; this.field.setAttribute('aria-label', 'Find in text'); this.field.className = 'find-field';
     this.scope = chips('Search in', scopes, state.scope, scope => this.update({scope}));
     this.filter = chips('Show', passageFilters, state.filter, filter => this.update({filter}));
     const whole = button('Project search', () => project(this.field.value, this.state.scope), 'quiet find-project'); whole.setAttribute('aria-label', 'Project search');
     if (projectKeys) { whole.append(el('kbd', '', projectKeys)); whole.dataset.command = 'find.project'; }
     const top = el('div', 'find-row'), bottom = el('div', 'find-row find-filters');
-    top.append(this.field, this.scope.group, whole, iconButton('close', 'Close find', () => this.close()));
+    this.count.setAttribute('role', 'status'); this.count.hidden = true;
+    top.append(this.field, this.count, this.scope.group, whole, iconButton('close', 'Close find', () => this.close()));
     bottom.append(el('span', 'find-label', 'Show passages'), this.filter.group); this.node.append(top, bottom);
     this.field.value = state.query;
     // The words apply as they are typed, once an input method has finished composing them, unless the bar has closed meanwhile.
@@ -48,7 +53,11 @@ export class FindBar {
     this.field.addEventListener('compositionend', typed);
     this.field.addEventListener('keydown', event => {
       if (event.isComposing) return;
-      if (event.key === 'Enter') { event.preventDefault(); clearTimeout(this.timer); this.update({query: this.field.value}, true); }
+      if (event.key !== 'Enter') return;
+      event.preventDefault(); clearTimeout(this.timer);
+      // Words already found: Enter steps to the next occurrence, ⇧Enter to the one before. New words are found first.
+      if (this.step && this.field.value === this.state.query && this.field.value) this.step(event.shiftKey ? -1 : 1);
+      else this.update({query: this.field.value}, true);
     });
     this.node.addEventListener('keydown', event => { if (event.key === 'Escape' && !event.isComposing) { event.preventDefault(); event.stopPropagation(); this.close(); } });
   }
@@ -65,4 +74,9 @@ export class FindBar {
   /** Counts among the passages the words match; every passage is either Ready or not, so together they are all of them. */
   counts(counts: Record<string, number>) { for (const [value] of passageFilters) this.filter.count(value, value === 'all' ? (counts.not_ready ?? 0) + (counts.ready ?? 0) : counts[value] ?? 0); }
   focus() { this.field.focus({preventScroll: true}); this.field.select(); }
+  /** "3 of 12" once Enter has stepped to one, "12 matches" before, "No matches" when the words occur nowhere shown. */
+  matches(current: number, total: number) {
+    this.count.hidden = !this.state.query;
+    this.count.textContent = !total ? 'No matches' : current ? `${current} of ${total}` : count(total, 'match', 'matches');
+  }
 }

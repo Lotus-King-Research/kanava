@@ -57,6 +57,10 @@
   .find-filters > .find-label { flex: none; line-height: var(--control-sm); }
   .find-filters > .chip-group { flex: 1 1 0; min-width: 0; }
   .find-project { display: inline-flex; align-items: center; }
+  /* Find's marks (find_marks.ts): every occurrence of the words, and, over it, the one Enter stepped to. */
+  ::highlight(kanava-find) { background-color: var(--selected); }
+  ::highlight(kanava-find-current) { background-color: var(--selection); color: var(--ink); }
+  .find-count { flex: none; color: var(--muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
   /* The way back when nothing matches. */
   .empty-state { max-width: var(--measure-prose); margin: var(--space-12) auto; padding-inline: var(--space-4); text-align: center; }

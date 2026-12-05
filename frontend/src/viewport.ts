@@ -8,7 +8,9 @@ import type {Edition, Mark, Row, SourceContent} from './types';
 
 export type Layout = 'target' | 'target_phonetics' | 'target_phonetics_source' | 'source' | 'target_source';
 type Side = 'target' | 'source' | 'phonetic';
-export type Item = {segment_id: number; source_length: number; target_length: number; type: 'verse' | 'prose'; formatting: string; heading: string; source_content?: SourceContent; list_item_id?: string | null; statuses?: string[]; fixed_boundaries?: boolean};
+export type Item = {segment_id: number; source_length: number; target_length: number; type: 'verse' | 'prose'; formatting: string; heading: string; source_content?: SourceContent; list_item_id?: string | null; statuses?: string[];
+  /** With Find's words, how often they occur in the passage (its Tibetan, then its translation). */
+  matches?: number; fixed_boundaries?: boolean};
 type Join = 'first' | 'lead' | 'line' | 'paragraph' | 'break' | 'heading';
 // A list's items share an id prefix ("l7-2" is item 2 of list 7); ids without that
 // convention all count as one list.

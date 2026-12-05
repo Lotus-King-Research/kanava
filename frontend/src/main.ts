@@ -57,8 +57,9 @@ import {Publications} from './publications';
 import {layouts, TextViewport, type Item, type ReadingPosition, type ViewUnit} from './viewport';
 import {SourceEditor, type SourceDraftState} from './source_editor';
 import {sourceHeader, sourceObject} from './source_content';
-import {actionBar, api, ApiError, button, clientId, dialog, dialogActions, el, field, identity, input, notify, operation, report, select, retryRead, type PlaceSave} from './client';
+import {actionBar, api, ApiError, button, clientId, dialog, dialogActions, el, field, identity, input, notify, notifyUndo, operation, report, select, retryRead, type PlaceSave} from './client';
 import {count, originLabel, passageLabel} from './labels';
+import {findRanges, markCurrent, markFinds} from './find_marks';
 import {motion} from './motion';
 import {stamped} from './dates';
 import {DraftSession, pendingDrafts, forgetPending, undoPassage} from './drafts';
@@ -183,7 +184,9 @@ class Workbench {
   private editingSelection:{eid:string;id:number;range:TextSelection;text:string}|null=null;
   private readonly main = el('main', 'workspace'); private readonly top = el('header', 'workspace-header');
   private readonly scroll = el('section', 'text-scroll'); private readonly inspector = el('aside', 'inspector');
-  private readonly inspectorMotion = new InspectorMotion(this.inspector, () => this.viewport?.preserveLayout(), () => this.scroll.querySelector<HTMLElement>('.reading-canvas'));
+  private readonly inspectorMotion = new InspectorMotion(this.inspector, () => this.viewport?.preserveLayout(), () => this.scroll.querySelector<HTMLElement>('.reading-canvas'),
+    // The frame follows the inspector: where it cannot dock beside the full block, the text makes room, keeping its place.
+    open => {const apply = () => {this.layout.open = open; this.layout.update();}; if (this.viewport) this.viewport.relayout(apply); else apply();});
   private readonly layout = new PaneLayout(this.body, this.scroll, () => `kanava-pane-pinned:${this.appearance.libraryId}`, () => `kanava-rail-collapsed:${this.appearance.libraryId}`);
   private versionsPane:TranslationVersionsPane|null=null; private answers: ReturnType<typeof selectionAnswers> | null = null;
   // The inspector: a header naming the passage, four tabs, and Ready in its footer.
@@ -450,11 +453,13 @@ class Workbench {
     const actions = (query: string): Entry[] => {
       const pipeline: Entry[] = project && !project.project.archived ? pipelineStages.map(([stage, title]) => ({
         id: 'pipeline:' + stage, title, section: 'Project pipeline', checked: () => project.pipeline[stage],
-        run: () => this.setPipeline(project, stage),
+        // A switch that starts or stops AI work says what it did and offers to undo it (coherence review W3).
+        run: async () => {await this.setPipeline(project, stage); notifyUndo(`${title} ${project.pipeline[stage] ? 'on' : 'off'}.`, () => this.setPipeline(project, stage));},
       })) : [];
       const all: Entry[] = [...pipeline, ...this.commands.available().filter(command => command.id !== 'palette').map(command => ({id: command.id, title: command.title, detail: command.detail?.() || undefined, section: command.group, keys: this.commands.keysOf(command.id), aliases: command.aliases, run: () => this.commands.run(command.id, true)})), ...editions()];
       const order = (entry: Entry) => groups.indexOf(entry.section as Group);
-      if (!query) return all.map((entry, index) => ({entry, index})).sort((a, b) => order(a.entry) - order(b.entry) || a.index - b.index).map(({entry}) => entry);
+      // With no words, Search lists what applies now and never a switch: Enter on an empty query changes nothing (Q9).
+      if (!query) return all.filter(entry => !entry.checked).map((entry, index) => ({entry, index})).sort((a, b) => order(a.entry) - order(b.entry) || a.index - b.index).map(({entry}) => entry);
       // With words, commands come first (they answer at once, so the list below them can fill in without moving them), and only the best few.
       // A command found only by its group's name ranks below every command its own words match.
       return all.map((entry, index) => ({entry, index, rank: score(query, entry.title, ...(entry.aliases ?? [])) * 2 || (score(query, entry.section) ? 1 : 0)})).filter(item => item.rank)
@@ -463,7 +468,10 @@ class Workbench {
     const words = (query: string) => !!projectId && !!edition && !this.sourceEditor && Array.from(query).length >= 2 && !/^\d+$/.test(query);
     // This text's passages: by number, or by words in the Tibetan or this edition's translation.
     const passages: Source = async (query, signal) => {
-      if (!edition || !viewport || this.sourceEditor || !query) return [];
+      if (!edition || !viewport || this.sourceEditor) return [];
+      // Go to (⌘P) opens on passages: with no words yet, the ones from where you are.
+      if (!query) return commandsFirst ? [] : this.nearPassages(viewport).map(id => ({id: 'passage:' + id, title: passageLabel(id), section: 'Passages',
+        detail: readText(this.scroll.querySelector(`[data-segment="${id}"] [data-side="target"]`) ?? document.createElement('span')) || undefined, run: () => this.goToPassage(id)}));
       if (/^\d+$/.test(query)) {
         const id = Number(query); if (id < 1 || id > viewport.total) return [];
         return [{id: 'passage:' + id, title: `Passage ${id}`, section: 'Passages', detail: viewport.contains(id) ? undefined : 'Outside the current find: shows all passages', run: () => this.goToPassage(id)}];
@@ -514,7 +522,13 @@ class Workbench {
       }
     };
     const places = [passages, projects, terms, notes];
-    this.quick.show({label: 'Search', placeholder: 'Search passages, projects, terms, notes and commands', empty: 'Nothing matches.', sources: commandsFirst ? [actions, ...places, whole] : [passages, switcherProjects, terms, notes, query => query ? actions(query) : [], whole]});
+    this.quick.show({label: 'Search', placeholder: commandsFirst ? 'Search passages, projects, terms, notes and commands' : 'Go to a passage by its number or words, or a note, term or project', empty: 'Nothing matches.', sources: commandsFirst ? [actions, ...places, whole] : [passages, switcherProjects, terms, notes, query => query ? actions(query) : [], whole]});
+  }
+  /** The passages Go to offers before any words: the active one and the next few, or the first few in view. */
+  private nearPassages(viewport: TextViewport) {
+    const items = viewport.items, from = this.active ?? viewport.visibleRange()?.first ?? items[0]?.segment_id;
+    const at = Math.max(0, items.findIndex(item => item.segment_id === from));
+    return items.slice(at, at + 6).map(item => item.segment_id);
   }
   private async goToPassage(id: number, level = true) {
     await this.jump(async () => {
@@ -689,11 +703,31 @@ class Workbench {
   private renderFind() {
     const trigger = this.top.querySelector<HTMLElement>('[data-command="find"]');
     if (!this.project || !this.edition || this.sourceEditor || !(this.findOpen || this.searching)) {this.findBar?.node.remove(); trigger?.setAttribute('aria-expanded', 'false'); return;}
-    if (!this.findBar) this.findBar = new FindBar(this.findState, next => void this.applyFind(next).catch(report), () => void this.closeFind().catch(report), (query, scope) => void this.searchProject(query, scope).catch(report), this.commands.shortcut('find.project'));
+    if (!this.findBar) this.findBar = new FindBar(this.findState, next => void this.applyFind(next).catch(report), () => void this.closeFind().catch(report), (query, scope) => void this.searchProject(query, scope).catch(report), this.commands.shortcut('find.project'), direction => void this.stepFind(direction).catch(report));
     else this.findBar.set(this.findState);
     if (this.findBar.node.parentElement !== this.top) this.top.append(this.findBar.node);
     if (this.viewport) this.findBar.counts(this.viewport.counts);
+    this.markFind();
     trigger?.setAttribute('aria-expanded', 'true');
+  }
+  /** Find's marks and its place among them (coherence review W2): every occurrence in the passages on screen is marked, and
+   * Enter steps through them in reading order, the Tibetan's before the translation's in each passage. */
+  private findAt = 0;
+  private findTotal() {return (this.viewport?.items ?? []).reduce((sum, item) => sum + (item.matches ?? 0), 0);}
+  private markFind() {
+    const total = this.findTotal(); if (this.findAt > total) this.findAt = 0;
+    markFinds(this.scroll, this.searchQuery, this.searchScope); if (!this.searchQuery) markCurrent(null);
+    this.findBar?.matches(this.findAt, total);
+  }
+  private async stepFind(direction: number) {
+    const viewport = this.viewport, total = this.findTotal(); if (!viewport || !total) return;
+    this.findAt = (((this.findAt ? this.findAt - 1 + direction : direction > 0 ? 0 : total - 1) % total) + total) % total + 1;
+    let left = this.findAt - 1;
+    const item = viewport.items.find(entry => {const here = entry.matches ?? 0; if (left < here) return true; left -= here; return false;}); if (!item) return;
+    if (!this.scroll.querySelector(`[data-segment="${item.segment_id}"]`)) await viewport.jump(item.segment_id);
+    const row = this.scroll.querySelector(`[data-segment="${item.segment_id}"]`), range = row ? findRanges(row, this.searchQuery, this.searchScope)[left] ?? null : null;
+    markCurrent(range); this.markFind();
+    if (range) {const box = range.getBoundingClientRect(), view = this.scroll.getBoundingClientRect(); if (box.top < view.top + 48 || box.bottom > view.bottom - 48) this.scroll.scrollBy({top: box.top - view.top - view.height / 3});}
   }
   private openFind() {this.findOpen = true; this.renderFind(); this.findBar?.focus();}
   private async closeFind() {
@@ -702,6 +736,7 @@ class Workbench {
     if (this.active && this.view === 'editor') this.passageLevel(this.active); else this.enterRegion(this.scroll);
   }
   private async applyFind(next: Find) {
+    if (next.query !== this.searchQuery || next.scope !== this.searchScope) {this.findAt = 0; markCurrent(null);}
     this.searchQuery = next.query; this.searchScope = next.scope; this.passageFilter = next.filter; this.rememberView();
     this.active = null; this.activeState = null; if (this.inspectorMotion.open) await this.renderPanel(); await this.loadRows(); this.renderFind();
   }
@@ -787,7 +822,21 @@ class Workbench {
     for (const node of this.scroll.querySelectorAll<HTMLElement>('.reading-unit')) node.toggleAttribute('data-held', node.dataset.segment === id);
   }
   private theme() { return String(this.appearance.parameters.length ? this.appearance.current('theme') : 'dark'); }
+  /** Read's layout and review state, from the bar's Reading control. */
+  private readingButton: HTMLButtonElement | null = null; private readingPanel: FloatingPanel | null = null;
+  private readingMenu(trigger: HTMLButtonElement) {
+    if (this.readingPanel?.trigger === trigger && this.readingPanel.open) {void this.readingPanel.set(false, true); return;}
+    this.readingPanel?.dispose(); const menu = this.readingPanel = new FloatingPanel(trigger, 'Reading', true); menu.body.classList.add('app-menu');
+    for (const [value, label] of Object.entries(layouts)) {
+      const item = button(label, async () => {await menu.set(false, true); this.setReadingLayout(value as keyof typeof layouts);}, 'quiet');
+      item.setAttribute('role', 'menuitemradio'); item.setAttribute('aria-checked', String(this.viewport?.readingLayout === value)); menu.body.append(item);
+    }
+    const review = button('Show review state', async () => {await menu.set(false, true); this.setReviewShown(!this.reviewShown);}, 'quiet');
+    review.setAttribute('role', 'menuitemcheckbox'); review.setAttribute('aria-checked', String(this.reviewShown)); menu.body.append(el('div', 'menu-rule'), review);
+    void menu.set(true, true);
+  }
   private syncChecks() {
+    if (this.readingButton) this.readingButton.textContent = layouts[this.viewport?.readingLayout ?? 'target_source'] ?? 'Reading';
     for (const [item, checked] of this.menuChecks) item.setAttribute('aria-checked', String(checked()));
     for (const [item, enabled] of this.menuEnabled) {const on = enabled(); item.setAttribute('aria-disabled', String(!on)); item.dataset.tooltip = on ? '' : item.dataset.command === 'manage' ? 'Open a project first' : 'Open a project with an edition first'; if (on) delete item.dataset.tooltip;}
   }
@@ -1115,6 +1164,11 @@ class Workbench {
         const meter = el('progress', 'bar-meter'), text = el('span', 'bar-progress-text'), draft = el('span', 'bar-draft', 'Draft'), progress = el('div', 'bar-progress');
         meter.setAttribute('aria-label', 'Passages Ready'); draft.hidden = true; progress.append(meter, text, draft); this.barProgress = {meter, text, draft};
         place.append(editionMenu, progress);
+        // Read's options belong to Read: one control in the bar, like the edition menu (coherence review W8).
+        if (this.view === 'reader' && !this.publishing) {
+          const reading = button(layouts[this.viewport?.readingLayout ?? 'target_source'] ?? 'Reading', () => this.readingMenu(reading), 'quiet bar-reading');
+          reading.setAttribute('aria-label', 'Reading layout'); this.readingButton = reading; place.append(reading);
+        } else this.readingButton = null;
       }
     }
     // The modes work from anywhere: over a place, a mode closes it and shows the text in that mode.
@@ -1154,7 +1208,6 @@ class Workbench {
     const panel = this.menu; if (!panel) return;
     type Item = {label: string; id: string; enabled?: () => boolean; checked?: () => boolean; radio?: boolean; run?: () => unknown; panel?: string};
     const open = () => !!this.project && !!this.edition, text = () => open() && !this.fullscreen && !this.glossaryTable && !this.publishing;
-    const reading = this.project && this.edition && this.view === 'reader' && !this.publishing && this.viewport ? this.viewport : null;
     const theme = (value: 'dark' | 'daylight' | 'system'): Item => ({label: themeLabels[value], id: `theme.${value}`, radio: true, checked: () => this.theme() === value, run: () => this.appearance.choose('theme', value)});
     const sections: {label?: string; items: Item[]}[] = [
       {items: [{label: 'Library', id: 'library', panel: 'library'}, {label: 'New project…', id: 'new'}]},
@@ -1165,9 +1218,6 @@ class Workbench {
         {label: 'Edit source', id: 'source.edit', enabled: () => open() && !this.project!.project.archived, panel: 'source'},
         {label: 'Project settings', id: 'manage', enabled: () => !!this.settingsProject(), panel: 'settings:project'}]},
       {items: [{label: 'Settings', id: 'settings', panel: 'settings:other'}, {label: 'Keyboard shortcuts', id: 'shortcuts'}]},
-      ...(reading ? [{label: 'Reading', items: [
-        ...Object.entries(layouts).map(([value, label]): Item => ({label, id: `reading.layout.${value}`, radio: true, checked: () => this.viewport?.readingLayout === value, run: () => this.setReadingLayout(value as keyof typeof layouts)})),
-        {label: 'Show review state', id: 'reading.review', checked: () => this.reviewShown, run: () => this.setReviewShown(!this.reviewShown)}]}] : []),
       {items: [{label: 'Focus mode', id: 'focus', checked: () => this.focusMode, enabled: () => this.focusMode || text()}]},
       {label: 'Theme', items: [theme('dark'), theme('daylight'), theme('system')]},
       ...(hostedAccount ? [{items: [{label: 'Sign out', id: 'account.signout', run: async () => {await this.flush(true); await signOut();}}]}] : []),
@@ -1408,7 +1458,7 @@ class Workbench {
         await this.loadRows();if(position&&this.viewport?.contains(position.segment_id))await this.viewport.jump(position.segment_id,position);
       });
     void this.refreshNoteCounts(true).catch(report);
-    viewport.emptyState = (total, counts) => this.emptyState(total, counts); viewport.bare = true; viewport.onRender = () => {this.rail.update(); this.markHeld();};
+    viewport.emptyState = (total, counts) => this.emptyState(total, counts); viewport.bare = true; viewport.onRender = () => {this.rail.update(); this.markHeld(); if (this.searchQuery) markFinds(this.scroll, this.searchQuery, this.searchScope);};
     // The Reader's estimate knows whether each passage's state line is in the flow before it measures one.
     if (this.view === 'reader') this.scroll.dataset.review = String(this.reviewShown); else delete this.scroll.dataset.review;
     this.viewport = viewport; await viewport.mount(query,this.searchScope,this.passageFilter);
