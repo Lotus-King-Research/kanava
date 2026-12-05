@@ -55,8 +55,11 @@ test('alignment toggles symmetrically, follows the selected pair and leaves the 
   expect(await page.evaluate(() => getSelection()?.toString())).toBe('betan');
   await pair.hover();await toggle.click(); await expect(page.locator('.inspector')).toBeHidden(); await expect(toggle).toHaveAttribute('aria-pressed', 'false');
   await expect(target).toBeFocused(); expect(await page.evaluate(() => getSelection()?.toString())).toBe('betan');
-  await row(page, 2).hover();await row(page, 2).getByRole('button', {name: 'Alignment', exact: true}).click();
-  await expect(row(page, 2).getByRole('button', {name: 'Alignment', exact: true})).toHaveAttribute('aria-pressed', 'true');
+  const nextPair = row(page, 2);
+  await nextPair.getByRole('button', {name: 'Select passage 2', exact: true}).hover();
+  const nextToggle = nextPair.getByRole('button', {name: 'Alignment', exact: true});
+  await nextToggle.click();
+  await expect(nextToggle).toHaveAttribute('aria-pressed', 'true');
   await expect(toggle).toHaveAttribute('aria-pressed', 'false'); await expect(target).toHaveText(before!);
 });
 

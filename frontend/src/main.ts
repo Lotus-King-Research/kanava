@@ -2674,7 +2674,8 @@ class Workbench {
       if (this.viewport && this.edition?.translation_edition_id === eid && eid && textVersionId) {
         const reader = this.viewport;
         if (!reader.total) {
-          if (status.source_status?.total) { await this.loadRows(); return; }
+          // A new viewport reports zero until its first index loads.
+          if (this.scroll.dataset.mounted === 'true' && status.source_status?.total) { await this.loadRows(); return; }
           reader.setSegmentationStatus(segmentationStatus(status.source_status));
         }
         if (changed || processing.state === 'running' || reader.pendingRefresh) {
