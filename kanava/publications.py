@@ -8,6 +8,7 @@ from .backups import FONTS
 from .contracts import (
     Diagnostic,
     Mark,
+    PairRevision,
     Project,
     PublicationAnnotation,
     PublicationDocument,
@@ -22,9 +23,10 @@ from .contracts import (
     ValidationRecord,
 )
 from .errors import KanavaError, fail
-from .integrity import digest, json_bytes, validate_alignment, validate_manifest, validate_tokens
+from .integrity import digest, json_bytes, validate_manifest, validate_tokens
 from .phonetics import input_fingerprint
 from .storage import identity, now
+from .word_matching import validate_accepted_alignment
 
 
 class _UnsavedPreview(Exception):
@@ -82,9 +84,8 @@ class Publications:
             target = self.w.load_snapshot(db, head['target_token_snapshot_id'], edition.text_version_id, segment.segment_id, 'target')
             validate_tokens(segment.source_text, source.tokens, self.w.character(db, source.character_profile_ref))
             validate_tokens(text, target.tokens, self.w.character(db, target.character_profile_ref))
-            from .contracts import AlignmentGroup
-            if head['alignment']:  # A revision accepted while word matching was off has no word links to check.
-                validate_alignment(source.tokens, target.tokens, [AlignmentGroup.model_validate(g) for g in head['alignment']], self.w.phonetic_profiles)
+            validate_accepted_alignment(db, PairRevision.model_validate(head), source.tokens, target.tokens,
+                                        self.w.phonetic_profiles)
             validation = self.r.load(db, head['validation_record_id'], ValidationRecord, 'validation')
             if validation.result != 'pass':
                 fail('PUBLICATION_INVALID', 'A selected accepted translation lacks structural validation.')
