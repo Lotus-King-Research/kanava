@@ -127,10 +127,7 @@ class Passages:
     def __init__(self, services):
         self.s, self.w, self.r = services, services.workspace, services.workspace.repo
 
-    def index(self, edition_id, query='', scope='all', status='all', *, db=None, include_items=True, policy=True):
-        """The edition's passages with their states and counts. `policy=False` leaves out the comparison with the
-        current glossary and guidelines (no passage then counts as a policy update), for readers that need only
-        findings and Ready marks, such as Waiting for you: on a large glossary that comparison is the costly part."""
+    def index(self, edition_id, query='', scope='all', status='all', *, db=None, include_items=True):
         if scope not in SCOPES or status not in {'all', *FILTERS}:
             fail('SCHEMA_INVALID', 'Choose an available search scope and passage status.')
         with (nullcontext(db) if db is not None else self.r.connection()) as db:
@@ -138,7 +135,7 @@ class Passages:
             if not db.in_transaction:
                 db.execute('BEGIN')
             edition = self.w.edition(db, edition_id)
-            outdated = self._outdated(db, edition) if policy else (lambda *args, **kwargs: False)
+            outdated = self._outdated(db, edition)
 
             note_matches = set()
             if scope == 'annotations' or query and scope == 'all':
@@ -184,7 +181,6 @@ class Passages:
             """, (edition_id, edition_id, edition.text_version_id)).fetchall()
             counts = dict.fromkeys(FILTERS, 0)
             items = []
-            waiting, first_waiting = 0, None
             for row in rows:
                 source, target = row['source_text'], row['target_text']
                 if query:
@@ -206,13 +202,6 @@ class Passages:
                     policy_updates=policy_changed, not_ready=not ready, ready=ready)
                 for key, value in flags.items():
                     counts[key] += int(value)
-                # Waiting for you (coherence review W4): findings, and no Ready mark on the version shown, which is what
-                # the inspector's foot calls Waiting for you (a passage marked Ready stays Ready there after a glossary or
-                # guideline change, which is its policy update). The first is where the Library's band opens the text.
-                if flags['ai_findings'] and not (authority and not row['dirty']):
-                    waiting += 1
-                    if first_waiting is None:
-                        first_waiting = row['segment_id']
                 if not include_items or status != 'all' and not flags[status]:
                     continue
                 content = json.loads(row['source_content']) if row['source_content'] else None
@@ -227,8 +216,43 @@ class Passages:
                     **({'source_content': content} if content else {}),
                     'statuses': [key for key, value in flags.items() if value]})
             return {'text_version_id': edition.text_version_id, 'total': len(rows), 'items': items, 'counts': counts,
-                    'waiting': {'count': waiting, 'first': first_waiting},
                     'query': query, 'scope': scope, 'status': status}
+
+    def waiting(self, edition_id, db):
+        """Waiting for you on one edition (coherence review W4): its passages with findings and no Ready mark on the
+        version shown, which is what a passage's inspector foot calls Waiting for you (a passage marked Ready stays Ready
+        there after a glossary or guideline change: that is its policy update, not a finding). Findings live on accepted
+        revisions, so only those are read: an untranslated text costs nothing, and no glossary is compared."""
+        rows = db.execute("""
+            SELECT h.segment_id,h.record_id AS head_id,h.revision,hr.artifact_ref AS head_ref,
+              COALESCE(json_array_length(json_extract(ha.content,'$.translation_issues')),0) AS translation_findings,
+              COALESCE(""" + VALIDATION_FINDINGS.format(validation="json_extract(ha.content,'$.validation_record_id')") + """,0)
+                + COALESCE(""" + TERM_FINDINGS.format(revision='h.record_id') + """,0) AS check_findings,
+              """ + DIRTY + """ AS dirty,
+              rd.revision AS ready_revision,rd.ready,rd.policy_ref AS ready_policy,
+              re.kind AS ready_kind,re.entity_id AS ready_edition,ra.content AS ready_event,
+              (""" + AI_REVIEW.format(revision='h.record_id') + """) AS ai_review
+            FROM heads h
+            LEFT JOIN revisions v ON v.id=h.record_id
+            LEFT JOIN records hr ON hr.id=h.record_id
+            LEFT JOIN artifacts ha ON ha.hash=hr.artifact_ref
+            LEFT JOIN drafts d ON d.edition_id=h.edition_id AND d.segment_id=h.segment_id
+            LEFT JOIN records mr ON mr.id=h.record_id||'_marks'
+            LEFT JOIN artifacts ma ON ma.hash=mr.artifact_ref
+            LEFT JOIN ready rd ON rd.edition_id=h.edition_id AND rd.segment_id=h.segment_id
+            LEFT JOIN events re ON re.event_id=rd.event_id
+            LEFT JOIN artifacts ra ON ra.hash=re.artifact_ref
+            WHERE h.edition_id=? ORDER BY h.segment_id""", (edition_id,))
+        count, first = 0, None
+        for row in rows:
+            review = json.loads(row['ai_review']) if row['ai_review'] else None
+            if not finding_count(row['translation_findings'], review, row['check_findings'] or 0):
+                continue
+            if human_ready(row, edition_id) and not row['dirty']:
+                continue
+            count += 1
+            first = row['segment_id'] if first is None else first
+        return {'count': count, 'first': first}
 
     def _outdated(self, db, edition):
         """Whether the policy a decision was retained under differs, for one passage's source, from the

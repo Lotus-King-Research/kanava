@@ -297,7 +297,7 @@ def waiting(services, limit=8, read=16):
                 complete = False
                 break
             done += 1
-            found = passages.index(edition_id, db=db, include_items=False, policy=False)['waiting']
+            found = passages.waiting(edition_id, db)
             if found['count']:
                 texts.append({'project_id': project_id, 'title': project.get('title') or '', 'title_en': _title(db, edition_id, version),
                               'translation_edition_id': edition_id, 'edition_name': edition.get('name'),

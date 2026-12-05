@@ -406,3 +406,17 @@ def test_waiting_reads_findings_and_ready_marks_without_comparing_the_glossary(t
         raise AssertionError('Waiting for you compared the glossary.')
     monkeypatch.setattr(Passages, '_outdated', compiled)
     assert [item['segment_id'] for item in desk.waiting(services)['texts'] if item['project_id'] == project['project']['project_id']] == [9, 9]
+
+
+def test_waiting_agrees_with_what_the_index_marks_as_findings_and_not_ready(tmp_path):
+    # Waiting for you reads accepted revisions only; on a text without glossary changes it counts what the passage
+    # index marks as having findings and not being Ready, and starts where the first of them is.
+    services = Services(tmp_path / 'library')
+    project = rhythm(services)
+    passages = Passages(services)
+    for edition in project['editions']:
+        eid = edition['translation_edition_id']
+        items = passages.index(eid)['items']
+        expected = [item['segment_id'] for item in items if 'ai_findings' in item['statuses'] and 'ready' not in item['statuses']]
+        with services.workspace.repo.connection() as db:
+            assert passages.waiting(eid, db) == {'count': len(expected), 'first': expected[0] if expected else None}
