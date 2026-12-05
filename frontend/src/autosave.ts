@@ -19,7 +19,8 @@ export function autosave(fields: readonly HTMLElement[], save: () => Promise<voi
   let timer = 0, dirty = false, flight: Promise<void> | null = null;
   const run = async (): Promise<void> => {
     clearTimeout(timer); timer = 0;
-    if (flight) { await flight; return dirty ? run() : undefined; }
+    // A change made during a save that fails still gets a save of its own: that one may be answered (#285).
+    if (flight) { await flight.catch(() => {}); return dirty ? run() : undefined; }
     if (!dirty) return;
     if (options.valid && !options.valid()) { saveState.check(); return; }
     dirty = false;

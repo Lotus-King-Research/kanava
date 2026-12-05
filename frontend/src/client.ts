@@ -13,23 +13,26 @@ const stored = (() => { try { return sessionStorage.getItem(sessionKey); } catch
 export let clientId = stored ?? crypto.randomUUID();
 /** Every identity a window here has held, the most recently used first. Each window writes only its own entry, and
  * identities are taken up again rather than added, so the list stays as long as the most windows ever open at once (#221). */
-const known = (): [string, number][] => {
+const known = async (): Promise<[string, number][]> => {
   const seen = new Map<string, number>(), note = (id: string, time: number) => seen.set(id, Math.max(seen.get(id) ?? 0, time));
-  try {
-    // The single list #216 kept becomes one entry each, under names only this move writes: the window holding an identity
-    // may record a newer time under its own name meanwhile, which an older time from the list must never replace. A window
-    // still running that version writes the list again on reload, so each identity keeps its newest time; one that cannot
-    // be written for a full store is still counted from the list.
-    const legacy = 'kanava-clients' + (hostedAccount ? ':' + hostedAccount : ''), old: unknown = JSON.parse(localStorage.getItem(legacy) ?? 'null');
-    if (old && typeof old === 'object') {
+  // The single list #216 kept becomes one entry each, under names only this move writes: the window holding an identity
+  // may record a newer time under its own name meanwhile, which an older time from the list must never replace. A window
+  // still running that version writes the list again on reload, so each identity keeps its newest time; one that cannot be
+  // written for a full store is still counted from the list. Windows move it one at a time, each reading the list and the
+  // times already moved afresh, so two copies of the list never write out of order (#285).
+  const legacy = 'kanava-clients' + (hostedAccount ? ':' + hostedAccount : '');
+  const move = () => {
+    try {
+      const old: unknown = JSON.parse(localStorage.getItem(legacy) ?? 'null'); if (!old || typeof old !== 'object') return;
       let moved = true;
       for (const [id, at] of Object.entries(old)) {
         const time = Number(at) || 0; note(id, time);
         try { if (time > (Number(localStorage.getItem(movedPrefix + id)) || 0)) localStorage.setItem(movedPrefix + id, String(time)); } catch { moved = false; }
       }
       if (moved) localStorage.removeItem(legacy);
-    }
-  } catch { /* An unreadable list is passed over. */ }
+    } catch { /* An unreadable list is passed over. */ }
+  };
+  try { if (localStorage.getItem(legacy) !== null) await navigator.locks.request(`kanava-clients-move:${hostedAccount}`, move); } catch { move(); }
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i), prefix = key?.startsWith(seenPrefix) ? seenPrefix : key?.startsWith(movedPrefix) ? movedPrefix : null;
@@ -53,7 +56,7 @@ export const identity: Promise<void> = (async () => {
       let id = stored && await hold(stored, 1500) ? stored : null;
       if (!id) {
         const {held = [], pending = []} = await navigator.locks.query(), taken = new Set([...held, ...pending].map(lock => lock.name));
-        for (const [other, seen] of known()) {
+        for (const [other, seen] of await known()) {
           if (other === stored || taken.has('kanava-client:' + other)) continue;
           // An identity let go a moment ago may belong to a window that is reloading: it gets the first chance to take it back (#221).
           const recent = seen + 1000 - Date.now(); if (recent > 0) await new Promise(resolve => setTimeout(resolve, Math.min(recent, 1000)));

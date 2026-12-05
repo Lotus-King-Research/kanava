@@ -42,7 +42,7 @@ export class Appearance {
   private install(context: Context) {
     this.context = context; const remembered = recoveryStorage.getItem(this.scopeKey()) as Layer | null; if (remembered && context.layers[remembered]) this.editing = remembered; if (!context.layers[this.editing]) this.editing = 'global';
     const layer = context.layers[this.editing]!; this.version = layer.version; this.saved = layer.data; this.values = {...layer.data.values}; this.dirty = false; this.touched.clear(); this.conflict = false; this.message = 'Saved';
-    const raw = recoveryStorage.getItem(this.cacheKey());
+    const raw = recoveryStorage.getItem(this.cacheKey()) ?? this.takeShared(this.editing);
     if (raw) {
       try {
         const pending = JSON.parse(raw) as {version: number; data: Preferences; touched: string[]};
@@ -80,7 +80,20 @@ export class Appearance {
   private scopeKey() { return `kanava-appearance-scope:${this.context.library_id}:${this.context.project_id ?? 'global'}`; }
   /** The layer Settings edited last, kept while Publish edits the publication layer. */
   private viewScopeKey() { return `${this.scopeKey()}:view`; }
-  private cacheKey() { return `kanava-appearance:${this.context.library_id}:${this.context.layers[this.editing]!.scope}`; }
+  /** The name the versions before #285 kept a layer's unsaved changes under, one for every window. */
+  private sharedKey(layer: Layer) { return `kanava-appearance:${this.context.library_id}:${this.context.layers[layer]!.scope}`; }
+  /** This window's unsaved changes to the layer it edits, which no other window reads, takes up or removes (#285). */
+  private cacheKey() { return `${this.sharedKey(this.editing)}:${clientId}`; }
+  /** A copy of the layer's unsaved changes under the shared name, moved to this window's own: one kept before windows had
+   * their own, or this window's. A copy that names another window is that window's, and stays. Removed only once this
+   * window's copy is written, so a full store leaves it where it was. */
+  private takeShared(layer: Layer) {
+    try {
+      const shared = this.sharedKey(layer), raw = recoveryStorage.getItem(shared); if (!raw) return null;
+      const client = (JSON.parse(raw) as {client?: unknown} | null)?.client; if (client !== undefined && client !== clientId) return null;
+      recoveryStorage.setItem(`${shared}:${clientId}`, raw); recoveryStorage.removeItem(shared); return raw;
+    } catch { return null; }
+  }
   /** This window's changes to a layer this view inherits that have not saved yet: for each control, the value it replaced
    * and the value set, kept apart from the edited layer's copy and from other windows' (#221). */
   private inheritedKey(layer: Layer) { return `kanava-appearance-inherited:${this.context.library_id}:${this.context.layers[layer]!.scope}:${clientId}`; }
@@ -110,24 +123,27 @@ export class Appearance {
     }
     if (elsewhere.length) notify(`Changed in another window, so unsaved changes here were not recovered: ${elsewhere.join(', ')}.`, true);
   }
-  /** Unsaved changes to an inherited layer that the version before #221 kept in that layer's own copy: taken up into this
-   * window's changes while the library still holds the version they were made on. Otherwise, or when this window's copy
-   * cannot be written, they stay there for the layer's own comparison when it is edited. So does a copy that clears an
-   * override, which this window's changes cannot hold, and the copy another window keeps today while it edits the layer
-   * itself, which names that window: it is that window's to recover. This window's own is taken up like a legacy copy. */
+  /** Unsaved changes kept in a layer's own copy, taken up into this window's changes to it once the layer is inherited, while
+   * the library still holds the version they were made on: this window's draft from editing the layer itself, and a copy
+   * the versions before #221 kept under the layer's shared name. Otherwise, or when this window's copy cannot be written,
+   * they stay there for the layer's own comparison when it is edited. So does a copy that clears an override, which this
+   * window's changes cannot hold, and a copy that names another window: it is that window's to recover. This window's
+   * draft is newer than its changes to the layer from before it edited it; a copy from before #221 is older (#285). */
   private adoptInherited(layer: Layer, changes: Record<string, [Values[string] | null, Values[string]]>) {
-    const target = this.context.layers[layer]!, shared = `kanava-appearance:${this.context.library_id}:${target.scope}`;
-    try {
-      const kept = JSON.parse(recoveryStorage.getItem(shared) ?? 'null') as {version?: number; data?: Preferences; touched?: string[]; client?: string} | null;
-      if (!kept?.data?.values || kept.version !== target.version || !Array.isArray(kept.touched) || kept.client !== undefined && kept.client !== clientId) return;
-      const values = kept.data.values; if (kept.touched.some(key => values[key] === undefined)) return;
-      const taken = {...changes};
-      for (const key of kept.touched) if (!(key in taken)) taken[key] = [target.data.values[key] ?? null, values[key]];
-      recoveryStorage.setItem(this.inheritedKey(layer), JSON.stringify(taken)); recoveryStorage.removeItem(shared); Object.assign(changes, taken);
-    } catch { /* The copy stays where it is. */ }
+    const target = this.context.layers[layer]!, shared = this.sharedKey(layer);
+    for (const name of [`${shared}:${clientId}`, shared]) {
+      try {
+        const kept = JSON.parse(recoveryStorage.getItem(name) ?? 'null') as {version?: number; data?: Preferences; touched?: string[]; client?: string} | null;
+        if (!kept?.data?.values || kept.version !== target.version || !Array.isArray(kept.touched) || kept.client !== undefined && kept.client !== clientId) continue;
+        const values = kept.data.values; if (kept.touched.some(key => values[key] === undefined)) continue;
+        const newer = kept.client === clientId, taken = {...changes};
+        for (const key of kept.touched) if (newer || !(key in taken)) taken[key] = [key in taken ? taken[key][0] : target.data.values[key] ?? null, values[key]];
+        recoveryStorage.setItem(this.inheritedKey(layer), JSON.stringify(taken)); recoveryStorage.removeItem(name); Object.assign(changes, taken);
+      } catch { /* The copy stays where it is. */ }
+    }
   }
   private edited(layer: Layer) { this.layerEdits.set(layer, (this.layerEdits.get(layer) ?? 0) + 1); }
-  /** The edited layer's unsaved changes, named for this window so another window never takes them up as its own. */
+  /** The edited layer's unsaved changes, in this window's own copy, which also names it. */
   private cache() { try { if (this.dirty) recoveryStorage.setItem(this.cacheKey(), JSON.stringify({version: this.version, data: {...this.saved, values: this.values}, touched: [...this.touched], client: clientId})); else recoveryStorage.removeItem(this.cacheKey()); } catch { this.message = 'Browser recovery storage is unavailable. Keep this window open until settings are saved.'; } }
   /** This window's unsaved changes to `layer` that the library now holds are done, so none of them can later write over an
    * edit back to the value it replaced. */
