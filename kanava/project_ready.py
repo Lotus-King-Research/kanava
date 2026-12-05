@@ -9,7 +9,7 @@ def _check(services, project_id, db):
     report = status(services, project_id, db=db, for_approval=True)
     editions = report['approval_editions']
     total = report['total_segments'] * len(editions)
-    ready = sum(p['ready_event_id'] is not None for edition in editions for p in edition['passages'])
+    ready = sum(p['already_ready'] for edition in editions for p in edition['passages'])
     blockers = report['blockers']
     state = 'blocked'
     if total and ready == total and not any(b['code'] == 'ARCHIVED' for b in blockers):
@@ -50,7 +50,7 @@ def approve(services, project_id, request, operation_id):
             edition = workspace.edition(db, binding['translation_edition_id'])
             policy_ref = services.policies.pin(db, edition)
             for passage in binding['passages']:
-                if passage['ready_event_id'] is None:
+                if not passage['already_ready']:
                     services.editor.record_ready(db, edition, passage['segment_id'], passage['revision'],
                         passage['pair_revision_ref'], policy_ref, project_approval_event_id=approval_id)
         receipt = {'state': 'ready', 'ready': result['total'], 'total': result['total'],

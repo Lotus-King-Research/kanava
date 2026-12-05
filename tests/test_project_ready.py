@@ -88,6 +88,19 @@ def test_project_approval_is_attributed_once_and_updates_publication_and_library
         assert db.execute("SELECT count(*) FROM records JOIN artifacts ON artifact_ref=hash "
                           "WHERE kind='review' AND json_extract(content,'$.reviewer_kind')='human'").fetchone()[0] == 1
 
+    second_passage = f'/api/editions/{eid}/segments/2/ready'
+    snapshots = []
+    for cycle in range(2):
+        response = client.post(second_passage, headers={'X-Operation-Id': f'reopen-{cycle}'},
+                               json={'revision': 1, 'ready': False})
+        assert response.status_code == 200 and not response.json()['ready']
+        snapshots.append(client.get(path).json()['snapshot_ref'])
+        if cycle:
+            stale = approval(client, path, snapshots[0], operation='stale-reapproval')
+            assert stale.status_code == 409 and stale.json()['code'] == 'REVISION_CONFLICT'
+        accepted = approval(client, path, snapshots[-1], operation=f'reapprove-{cycle}')
+        assert accepted.status_code == 200 and accepted.json()['ready'] == 4
+
     draft = client.put(passage + '/draft', json={'client_id': 'editor', 'operation_id': 'later-draft',
                       'expected_sequence': 0, 'expected_parent_revision': 1, 'text': 'A revised translation.'})
     assert draft.status_code == 200, draft.text

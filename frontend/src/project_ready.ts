@@ -55,6 +55,7 @@ export class ProjectReady {
   }
 
   private show(state: Readiness | null) {
+    if (state?.state === 'ready') this.attempt = null;
     const key = JSON.stringify(state);
     if (key === this.key) return;
     this.state = state;

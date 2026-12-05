@@ -94,6 +94,8 @@ def status(services, project_id: str, *, db=None, for_approval=False) -> dict:
             policy = policies.effective(db, edition)
             current_policy_ref = digest(json_bytes(policy))
             marks = Passages(services).ready_marks(db, edition) if for_approval else {}
+            ready_events = dict(db.execute(
+                "SELECT segment_id,event_id FROM ready WHERE edition_id=?", (eid,))) if for_approval else {}
             proposals = _open_proposals(r, db, eid) if for_approval else {}
             members = []
             counts = dict(total=len(segments), translated=0, reviewed=0, structurally_valid=0,
@@ -176,7 +178,7 @@ def status(services, project_id: str, *, db=None, for_approval=False) -> dict:
                     members.append({'segment_id': sid, 'revision': head['revision'],
                         'pair_revision_ref': r.reference(db, head['pair_revision_id']),
                         'review_event_id': retained['review_event_id'] if retained else None,
-                        'ready_event_id': ready_mark['ready_event_id'] if ready_mark else None})
+                        'ready_event_id': ready_events.get(sid), 'already_ready': ready_mark is not None})
             for code, detail in pending.items():
                 block(code, detail['message'], edition_id=eid, segment_ids=detail['segment_ids'])
             results.append({'translation_edition_id': eid, 'name': edition.name, 'target_language': edition.target_language,

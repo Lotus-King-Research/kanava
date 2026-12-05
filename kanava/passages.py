@@ -46,7 +46,7 @@ DIRTY = """(d.record_id IS NOT NULL AND (h.record_id IS NULL OR
 READY_MARKS = """
     SELECT s.segment_id,s.source_text,h.record_id AS head_id,h.revision,hr.artifact_ref AS head_ref,
       """ + DIRTY + """ AS dirty,
-      rd.revision AS ready_revision,rd.ready,rd.policy_ref AS ready_policy,rd.event_id AS ready_event_id,
+      rd.revision AS ready_revision,rd.ready,rd.policy_ref AS ready_policy,
       re.kind AS ready_kind,re.entity_id AS ready_edition,re.created_at AS ready_at,ra.content AS ready_event
     FROM ready rd
     JOIN heads h ON h.edition_id=rd.edition_id AND h.segment_id=rd.segment_id AND h.revision=rd.revision
