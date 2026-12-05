@@ -456,6 +456,12 @@ class Pipeline:
     def _archived_edition(self, db, edition_id):
         return bool(db.execute("SELECT json_extract(data,'$.archived') FROM entities WHERE id=?", (edition_id,)).fetchone()[0])
 
+    def _only_archived(self, run, edition_ids):
+        """Whether every edition is archived while the project and source stay in use; their archive still stops the run."""
+        with self.r.connection() as db:
+            self.refuse_archived(db, run.source_edition_id)
+            return all(self._archived_edition(db, edition_id) for edition_id in edition_ids)
+
     def _update(self, run: PipelineRun, *, error_observed_at=None, **changes):
         with self.r.transaction() as db:
             current, version = self.r.entity(db, run.pipeline_run_id, PipelineRun, 'pipeline_run')
@@ -1449,10 +1455,16 @@ class Pipeline:
                 with self.r.connection() as db:
                     missing = [eid for eid in run.edition_ids if self._needs_translation(db, eid, first)]
                 if missing:
-                    self._step(run, f'translation:{first}', lambda: self.s.translations.prepare(
-                        missing, first, identity('request_'), profile), TranslationResponse, profile, preflight,
-                        lambda value, execution: self.s.translations.commit(execution.request_id, execution.attempt_id,
-                            value, guard=guard, retain_unaligned=True), halted=halted)
+                    try:
+                        self._step(run, f'translation:{first}', lambda: self.s.translations.prepare(
+                            missing, first, identity('request_'), profile), TranslationResponse, profile, preflight,
+                            lambda value, execution: self.s.translations.commit(execution.request_id, execution.attempt_id,
+                                value, guard=guard, retain_unaligned=True), halted=halted)
+                    except KanavaError as exc:
+                        # Every edition this passage was requested for was archived during its generation: none
+                        # receives it, the passage needs nothing more for the editions in use, and the run goes on.
+                        if exc.code != 'EDITION_ARCHIVED' or not self._only_archived(run, missing):
+                            raise
             for segment in accepted:
                 self.phonetics.generate(run.source_edition_id, segment.segment_id, guard=guard)
             return accepted, failure

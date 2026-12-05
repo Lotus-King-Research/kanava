@@ -1,20 +1,26 @@
 """Archiving stops translation work: nothing new is written to, or reviewed in, archived work (#118)."""
 import pytest
+from conftest import response_for, retain_execution
 from test_pipeline import FixtureCli
 
 from kanava.api import Services
 from kanava.completion_contracts import EditionUpdate, ProjectManage
-from kanava.contracts import ProjectCreate, SourceEdition
+from kanava.contracts import ProjectCreate, SegmentProposal, SourceEdition
+from kanava.storage import identity
+
+
+def make_library(path, **settings):
+    s = Services(path / 'library')
+    created = s.projects.create(ProjectCreate(title='Archive fixture', text='བོད་ ཡིག།\n\nབོད་ ཡིག།', include_word_translation=True,
+                                              **settings), 'archive-import')
+    fixture = FixtureCli(s)
+    s.pipeline.cli = fixture
+    return s, created, fixture
 
 
 @pytest.fixture
 def library(tmp_path):
-    s = Services(tmp_path / 'library')
-    created = s.projects.create(ProjectCreate(title='Archive fixture', text='བོད་ ཡིག།\n\nབོད་ ཡིག།', include_word_translation=True),
-                                'archive-import')
-    fixture = FixtureCli(s)
-    s.pipeline.cli = fixture
-    return s, created, fixture
+    return make_library(tmp_path)
 
 
 def archive_project(s, project_id, archived=True):
@@ -29,6 +35,13 @@ def archive_edition(s, edition_id):
         edition, version = s.workspace.repo.entity(db, edition_id, kind='translation_edition')
     s.management.update_edition(edition_id, EditionUpdate(operation_id='archive-' + edition_id, expected_version=version,
                                                           name=edition['name'], archived=True))
+
+
+def archive_source(s, source_id):
+    with s.workspace.repo.transaction() as db:
+        source, version = s.workspace.repo.entity(db, source_id, SourceEdition, 'source_edition')
+        source.archived = True
+        s.workspace.repo.put_entity(db, source_id, 'source_edition', source, version, source.project_id)
 
 
 def written(s, edition_id):
@@ -121,16 +134,13 @@ def test_a_source_archived_during_a_review_blocks_the_run_instead_of_completing_
     s, created, fixture = library
     source_id = created['source_edition']['source_edition_id']
 
-    def archive_source(operation):
+    def archive_on_last_review(operation):
         # The last review is the run's last guarded write, so nothing after it could block the run instead.
         if operation == 'review' and [name for name, _ in fixture.calls].count('review') == 4:
             fixture.during_call = None
-            with s.workspace.repo.transaction() as db:
-                source, version = s.workspace.repo.entity(db, source_id, SourceEdition, 'source_edition')
-                source.archived = True
-                s.workspace.repo.put_entity(db, source_id, 'source_edition', source, version, source.project_id)
+            archive_source(s, source_id)
 
-    fixture.during_call = archive_source
+    fixture.during_call = archive_on_last_review
     assert s.pipeline.run_next()
     job = s.pipeline.detail(created['job_id'])['job']
     assert job['state'] == 'blocked' and 'EDITION_ARCHIVED' in job['error']
@@ -160,3 +170,65 @@ def test_an_archived_editions_discarded_output_is_not_judged(library):
     assert written(s, archived) == (0, 0, 0)
     first = s.editor.state(active, 1)
     assert first['head'] is None and [p['state'] for p in first['proposals']] == ['pending']
+
+
+def translate_first_by_hand(s, created, edition_id):
+    """Fill one edition's first passage outside the run, so the run asks only its sibling for that passage."""
+    version = created['source_edition']['active_text_version_id']
+    with s.workspace.repo.transaction() as db:
+        ref = s.workspace.repo.artifact(db, {'actor': 'test fixture'})
+    s.projects.segment(version, [SegmentProposal(text='བོད་ ཡིག།', type='prose', formatting='body', list_item_id=None,
+                                                 boundary_uncertain=False, boundary_reason=None)] * 2, ref)
+    s.projects.tokenize(version, 1, ['བོད་', 'ཡིག', '།'], ref)
+    request = s.translations.prepare([edition_id], 1, identity())
+    response = response_for(request)
+    s.translations.commit(request.request_id, retain_execution(s.workspace, request, response), response)
+
+
+@pytest.mark.parametrize('processing', [None, {'mode': 'batch', 'batch_size': 2}], ids=['passage', 'batch'])
+def test_an_edition_archived_as_a_passages_only_target_never_stops_its_siblings(tmp_path, processing):
+    """Archived mid-call while it is the only edition a passage was requested for, it receives nothing, and
+    the run still translates and reviews its active sibling's remaining passages."""
+    s, created, fixture = make_library(tmp_path, **({'processing': processing} if processing else {}))
+    archived, active = [e['translation_edition_id'] for e in created['editions']]
+    translate_first_by_hand(s, created, active)
+    calls = []
+
+    def archive_once(operation):
+        if operation == 'translation' and not calls:
+            calls.append(operation)
+            archive_edition(s, archived)
+
+    fixture.during_call = archive_once
+    assert s.pipeline.run_next()
+    job = s.pipeline.detail(created['job_id'])['job']
+    assert job['state'] == 'completed', job.get('error')
+    assert written(s, archived) == (0, 0, 0)
+    first, second = s.editor.state(active, 1), s.editor.state(active, 2)
+    assert first['head'] is not None
+    if processing:
+        # One generation served both passages; its second passage was requested for both editions, so the
+        # active edition keeps that share as a proposal, never a partial commit.
+        assert second['head'] is None and [p['state'] for p in second['proposals']] == ['pending']
+    else:
+        # The second passage was requested after the archive, for the active edition alone.
+        assert second['head'] is not None
+        assert written(s, active)[:2] == (2, 2)
+
+
+def test_a_source_archived_with_a_passages_only_target_still_blocks_the_run(library):
+    s, created, fixture = library
+    archived, active = [e['translation_edition_id'] for e in created['editions']]
+    translate_first_by_hand(s, created, active)
+
+    def archive_both(operation):
+        if operation == 'translation':
+            fixture.during_call = None
+            archive_edition(s, archived)
+            archive_source(s, created['source_edition']['source_edition_id'])
+
+    fixture.during_call = archive_both
+    assert s.pipeline.run_next()
+    job = s.pipeline.detail(created['job_id'])['job']
+    assert job['state'] == 'blocked' and 'source edition was archived' in job['error']
+    assert written(s, archived) == (0, 0, 0) and s.editor.state(active, 2)['head'] is None
