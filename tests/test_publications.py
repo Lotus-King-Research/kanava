@@ -408,11 +408,15 @@ def test_pdf_splits_an_oversized_unit_without_losing_text(published, tmp_path):
     pdf, runtime = render(render_html(doc, style, fonts))
     reader = PdfReader(io.BytesIO(pdf))
     assert len(reader.pages) >= 3
-    extracted = '\n'.join(page.extract_text() for page in reader.pages)
+    pages = [page.extract_text() for page in reader.pages]
+    extracted = '\n'.join(pages)
     for i in range(60):
         assert extracted.count(f'Line {i:03d}:') == 1
     assert 'བོད་ ཡིག།' in extracted and 'bö yik.' in extracted
-    assert all(doc.edition_name in page.extract_text() for page in reader.pages)
+    # PDF text extraction can insert a space between adjacent glyphs.
+    edition = ''.join(doc.edition_name.split())
+    for number, page_text in enumerate(pages, 1):
+        assert f'{edition}·{number}' in ''.join(page_text.split())
     assert runtime['network'] == 'disabled' and runtime['engine_version']
     (tmp_path / 'long-unit.pdf').write_bytes(pdf)
 
