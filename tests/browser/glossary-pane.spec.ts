@@ -1,6 +1,6 @@
 import {readFile} from 'node:fs/promises';
 import {test,expect,type Page} from '@playwright/test';
-import {chooseProject, collectionSettings, glossaryAdvanced, glossaryTerms, menuCommand} from './navigation_helpers';
+import {answersRead, answersTaken, chooseProject, collectionSettings, countAnswers, glossaryAdvanced, glossaryTerms, menuCommand} from './navigation_helpers';
 const headers={'X-Kanava-Client':'glossary-pane-test'};
 async function open(page:Page){
   const p=await(await page.request.post('/__test/alignment/project',{headers})).json();
@@ -354,7 +354,7 @@ test('an import shows its collection even when another read of the collections o
 
 // Review follow-ups for #263 (#264, #266).
 test('a read of the collections overtaken by one already shown does not draw the pane again under a word being typed',async({page})=>{
-  const {p}=await open(page);const project=p.project.project_id,shared=page.locator('.shared-collections');
+  await countAnswers(page);const {p}=await open(page);const project=p.project.project_id,shared=page.locator('.shared-collections');
   await glossaryAdvanced(page);await shared.locator(':scope > summary').click();
   await expect(shared.getByLabel('Shared collection selection',{exact:true})).toBeVisible();
   // Applying shared collections reads the collections again; that read is held.
@@ -369,8 +369,8 @@ test('a read of the collections overtaken by one already shown does not draw the
     await page.evaluate(()=>{(document.activeElement as HTMLElement|null)?.blur();document.dispatchEvent(new Event('visibilitychange'));});
     await page.waitForFunction(node=>!node?.isConnected,before);
     await tibetan.click();await tibetan.pressSequentially('བོད');
-    const finished=page.waitForEvent('requestfinished',{predicate:request=>new URL(request.url()).pathname===`/api/projects/${project}/glossary`&&request.method()==='GET',timeout:0});
-    reading.release();await finished;await page.evaluate(()=>new Promise(resolve=>setTimeout(resolve,200)));
+    // The held answer is released; the check waits until the page has read it and done all it does with it (#271).
+    const path=`/api/projects/${project}/glossary`,read=await answersRead(page,path);reading.release();await answersTaken(page,path,read+1);
     await expect(tibetan).toBeFocused();await expect(tibetan).toHaveValue('བོད');
   }finally{reading.release();}
 });

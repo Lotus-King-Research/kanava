@@ -110,3 +110,23 @@ export async function glossaryTerms(page:Page,timeout=5000) {
   const terms=page.locator('.glossary-term-fields');await expect(terms).toBeVisible({timeout});
   if(await terms.getAttribute('open')===null)await terms.locator(':scope > summary').click();
 }
+
+/** Counts, per path, the JSON answers the page has read, so a test can wait until an answer released late has been taken
+ * in, not for a fixed time (#271). Call it before the page loads. */
+export async function countAnswers(page:Page) {
+  await page.addInitScript(()=>{
+    const read=Response.prototype.json,counts:Record<string,number>={};
+    (window as unknown as {kanavaAnswers:Record<string,number>}).kanavaAnswers=counts;
+    Response.prototype.json=function(this:Response){const path=new URL(this.url).pathname;return read.call(this).finally(()=>{counts[path]=(counts[path]??0)+1;});};
+  });
+}
+/** How many JSON answers from `path` the page has read so far. */
+export function answersRead(page:Page,path:string) {
+  return page.evaluate(path=>(window as unknown as {kanavaAnswers?:Record<string,number>}).kanavaAnswers?.[path]??0,path);
+}
+/** Resolves once the page has read `count` JSON answers from `path` and run everything they set off before its next task:
+ * what follows a read in the page continues in microtasks, which all run before a timer does. */
+export async function answersTaken(page:Page,path:string,count:number) {
+  await page.waitForFunction(([path,count])=>((window as unknown as {kanavaAnswers?:Record<string,number>}).kanavaAnswers?.[path]??0)>=count,[path,count] as const);
+  await page.evaluate(()=>new Promise(resolve=>setTimeout(resolve,0)));
+}
