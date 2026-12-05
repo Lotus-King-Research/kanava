@@ -106,6 +106,8 @@ Do not rewrite the translation automatically, mark anything Ready, or call tools
 NO_WORD_LINKS = ('Word matching is off for this project. Return an empty alignment list for every output and spend no '
                  'effort on word links; this supersedes the alignment instructions above. Still translate the whole passage.')
 BLOCKING = {'NETWORK_UNAVAILABLE', 'AUTHENTICATION_REQUIRED', 'MODEL_UNAVAILABLE', 'RATE_LIMITED', 'BILLING_REQUIRED', 'CONTEXT_TOO_LARGE', 'CONTEXT_UNVERIFIED', 'EXECUTION_DISABLED', 'PROJECT_ARCHIVED', 'EDITION_ARCHIVED', 'SOURCE_POLICY_REQUIRED'}
+# Jobs that write translations or reviews stop once their project, source or edition is archived.
+ARCHIVE_STOPS = {'pipeline', 'review', 'alignment', 'passage_fix', 'final_edit'}
 CODEX_SIGN_IN_ERRORS = (CODEX_SESSION_EXPIRED, CODEX_SESSION_REJECTED, CODEX_SIGN_IN_REQUIRED)
 LEGACY_REVIEW_BLOCKERS = (
     'Gemini API review quota is exhausted.',
@@ -425,12 +427,40 @@ class Pipeline:
             return self.backfills.switched(db, project.project_id, stage, enabled)
         return None
 
-    def guard(self, job_id: str, *, halted=None):
+    def guard(self, job_id: str, *, halted=None, edition_id=None):
         def check(db):
-            row = db.execute('SELECT state FROM jobs WHERE id=?', (job_id,)).fetchone()
+            row = db.execute('SELECT state,kind,payload FROM jobs WHERE id=?', (job_id,)).fetchone()
             if self.stopping.is_set() or (halted is not None and halted.is_set()) or row is None or row[0] != 'running':
                 fail('EXECUTION_CANCELLED', 'Processing was paused, cancelled or interrupted before acceptance.', 409)
+            # Translator keeps its own archive rule (its answer becomes a stale reply); research writes only notes.
+            if row['kind'] in ARCHIVE_STOPS:
+                payload = json.loads(row['payload'])
+                # A pipeline run leaves an archived edition out and completes its siblings; other jobs serve their editions alone.
+                editions = [edition_id] if edition_id else [] if row['kind'] == 'pipeline' else payload.get('edition_ids', [])
+                self.refuse_archived(db, payload['source_edition_id'], editions)
         return check
+
+    def refuse_archived(self, db, source_edition_id, edition_ids=()):
+        """Archiving stops processing: nothing new is accepted into an archived project, source edition or translation edition."""
+        def archived(entity_id):
+            row = db.execute("SELECT project_id,json_extract(data,'$.archived') FROM entities WHERE id=?", (entity_id,)).fetchone()
+            return row[0] if row else None, bool(row and row[1])
+        project_id, source_archived = archived(source_edition_id)
+        if project_id and archived(project_id)[1]:
+            fail('PROJECT_ARCHIVED', 'This project was archived, so its processing stopped. Restore it, then resume.', 409)
+        if source_archived:
+            fail('EDITION_ARCHIVED', 'This source edition was archived, so its processing stopped. Restore it, then resume.', 409)
+        if any(archived(edition_id)[1] for edition_id in edition_ids):
+            fail('EDITION_ARCHIVED', 'This translation edition was archived, so its processing stopped. Restore it, then resume.', 409)
+
+    def _archived_edition(self, db, edition_id):
+        return bool(db.execute("SELECT json_extract(data,'$.archived') FROM entities WHERE id=?", (edition_id,)).fetchone()[0])
+
+    def _only_archived(self, run, edition_ids):
+        """Whether every edition is archived while the project and source stay in use; their archive still stops the run."""
+        with self.r.connection() as db:
+            self.refuse_archived(db, run.source_edition_id)
+            return all(self._archived_edition(db, edition_id) for edition_id in edition_ids)
 
     def _update(self, run: PipelineRun, *, error_observed_at=None, **changes):
         with self.r.transaction() as db:
@@ -598,7 +628,7 @@ class Pipeline:
 
     def queue_review(self, db, pair, draft_sequence, *, refresh=None):
         """Queue a review of this revision; True when a new job was queued, False when one already covers it."""
-        if not self._review_enabled(db, pair.project_id):
+        if not self._review_enabled(db, pair.project_id) or self._archived_edition(db, pair.translation_edition_id):
             return False
         job_id = 'review_job_' + digest(pair.pair_revision_id + (':' + digest(json_bytes(refresh)) if refresh else ''))[:32]
         if db.execute("SELECT 1 FROM jobs WHERE id=?", (job_id,)).fetchone():
@@ -742,9 +772,9 @@ class Pipeline:
         return self._request(run, 'review', pair.segment_id, REVIEW_PROMPT, context, ReviewResponse)
 
     def _needs_translation(self, db, edition_id, segment_id):
-        """Native translation fills an empty passage. English carried across a source checkpoint is kept while it is
-        there: a carried working draft cleared since leaves the passage empty, and it is translated like any other."""
-        if self.w.head(db, edition_id, segment_id) is not None:
+        """Native translation fills an empty passage of an edition in use. English carried across a source checkpoint is
+        kept while it is there: a carried working draft cleared since leaves the passage empty, and it is translated like any other."""
+        if self.w.head(db, edition_id, segment_id) is not None or self._archived_edition(db, edition_id):
             return False
         carry = getattr(self.s, 'carry_forward', None)
         if not (carry and carry.carried(db, edition_id, segment_id)):
@@ -1425,10 +1455,16 @@ class Pipeline:
                 with self.r.connection() as db:
                     missing = [eid for eid in run.edition_ids if self._needs_translation(db, eid, first)]
                 if missing:
-                    self._step(run, f'translation:{first}', lambda: self.s.translations.prepare(
-                        missing, first, identity('request_'), profile), TranslationResponse, profile, preflight,
-                        lambda value, execution: self.s.translations.commit(execution.request_id, execution.attempt_id,
-                            value, guard=guard, retain_unaligned=True), halted=halted)
+                    try:
+                        self._step(run, f'translation:{first}', lambda: self.s.translations.prepare(
+                            missing, first, identity('request_'), profile), TranslationResponse, profile, preflight,
+                            lambda value, execution: self.s.translations.commit(execution.request_id, execution.attempt_id,
+                                value, guard=guard, retain_unaligned=True), halted=halted)
+                    except KanavaError as exc:
+                        # Every edition this passage was requested for was archived during its generation: none
+                        # receives it, the passage needs nothing more for the editions in use, and the run goes on.
+                        if exc.code != 'EDITION_ARCHIVED' or not self._only_archived(run, missing):
+                            raise
             for segment in accepted:
                 self.phonetics.generate(run.source_edition_id, segment.segment_id, guard=guard)
             return accepted, failure
@@ -1445,13 +1481,19 @@ class Pipeline:
         try:
             batch = BatchProcessing(self, run, profile, preflight) if len(segments) > 1 else None
             failure = None
-            for edition_id in run.edition_ids:
+            with self.r.connection() as db:
+                active = [edition_id for edition_id in run.edition_ids if not self._archived_edition(db, edition_id)]
+            for edition_id in active:
                 try:
                     if batch:
                         batch.review(segments, edition_id, f'{first}-{last}', REVIEW_PROMPT)
                     else:
                         self._review_segment(run, segments[0], edition_id, profile, preflight)
                 except KanavaError as exc:
+                    if exc.code == 'EDITION_ARCHIVED':
+                        with self.r.connection() as db:
+                            if self._archived_edition(db, edition_id):
+                                continue  # Archived while its review ran: it receives none, and its siblings carry on.
                     if exc.code not in RETRYABLE:
                         raise
                     failure = failure or exc
@@ -1479,7 +1521,7 @@ class Pipeline:
             pair = PairRevision.model_validate(head)
             edition = self.w.edition(db, edition_id)
         with self.r.transaction() as db:
-            self.guard(run.job_id)(db)
+            self.guard(run.job_id, edition_id=edition_id)(db)
             policy = self.s.policies.effective(db, edition)
             policy_ref = self.r.artifact(db, policy)
             self._policy_check(db, pair, segment, policy, policy_ref)
@@ -1489,7 +1531,8 @@ class Pipeline:
 
         def apply_review(value, execution):
             return self.s.editor.review(pair.pair_revision_id, value, 'ai', self._execution_ref(execution),
-                operation_id=execution.request_id, guard=self.guard(run.job_id), proposals=self.review_proposals(pair, value, execution))
+                operation_id=execution.request_id, guard=self.guard(run.job_id, edition_id=edition_id),
+                proposals=self.review_proposals(pair, value, execution))
 
         key = self._review_key(run, pair, policy_ref, editorial_notes)
         self._step(run, key, lambda: self._review_request(run, pair, policy_ref=policy_ref, editorial_notes=editorial_notes),

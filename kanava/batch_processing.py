@@ -244,6 +244,18 @@ class BatchProcessing:
                         continue
                 if counts[member_id] != 1 or member_id not in outputs:
                     continue
+                if operation == "review" and apply_member is None and self.p._archived_edition(
+                        db, {**batch_context["shared"], **binding["context"]}["pair"]["translation_edition_id"]):
+                    # An edition archived while its review ran receives none; the batch's other passages still do.
+                    stopped[member_id] = {"code": "EDITION_ARCHIVED",
+                                          "message": "The translation edition was archived before this review was accepted."}
+                    continue
+                if operation == "translation" and apply_member is None and all(
+                        self.p._archived_edition(db, target["translation_edition_id"])
+                        for target in self.r.load(db, member_id)["edition_targets"]):
+                    # Every edition this passage was requested for was archived while the batch ran: none receives
+                    # it, and the batch's other passages still do.
+                    continue
                 item = outputs[member_id]
                 if operation == "review":
                     result = ReviewResponse(outcome=item.outcome, findings=item.findings)
