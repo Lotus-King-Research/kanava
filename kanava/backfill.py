@@ -86,7 +86,7 @@ class Backfills:
         self._stop(db, project_id, stage, 'restarted' if enabled else 'switched_off')
         if not enabled:
             if stage == 'auto_review':
-                # Switching Auto-review on again checks every passage, including those a policy change left.
+                # The switch-on check takes over: it rechecks the policy for waiting reviews before they can run.
                 self._stop(db, project_id, POLICY, 'switched_off')
             return None
         return self._queue(db, project_id, {'stage': stage, 'after': None, 'checked': 0, 'started': 0})
