@@ -1,16 +1,8 @@
-# Persistent agent access
+# Agent access and API
+
+Agents use the same backend operations as the app, through Kanava's HTTP API or the `kanava agent` CLI that wraps it. This document covers connecting to a hosted account, the API's conventions, the commands, and agents' dictionary permissions. What the workflow does is in [TRANSLATION-WORKFLOW.md](TRANSLATION-WORKFLOW.md); the review protocol for existing drafts is in [EXTERNAL-REVIEW.md](EXTERNAL-REVIEW.md); capabilities the agent interface does not expose yet are in the [API-first catalogue](API-FIRST-CATALOGUE.md).
 
 Hosted Kanava separates a person's browser session from an agent's authorization. Signing in to Chrome supplies a cookie to that browser profile. It does not authenticate another browser, a remote process, or the agent CLI.
-
-The worker's Antigravity reviewer has its own Google sign-in. For local processing, sign in interactively with `agy` and set `KANAVA_AI_REVIEW_TRANSPORT=antigravity` in the Kanava service environment. Confirm access with `agy -p /model --model gemini-4-hydrogen-xhigh`.
-
-For hosted processing, install the verified Antigravity binary as `antigravity/agy` under the persistent server root and use `antigravity/home` as the CLI home for the Kanava service user. Keep that directory private and use the CLI's Google OAuth flow there. Once the signed-in CLI confirms the model, create `antigravity/enabled` under the server root. AI review settings then show the managed transport. The worker resumes reviews blocked by the previous API's authentication, billing, or quota and retries their retained requests through Antigravity. New sign-in or quota errors appear in job status.
-
-Large Antigravity review requests use ordered, read-only input files in an isolated temporary directory. The reviewer receives the exact paths and descriptions; only those reads and completion are allowed. Kanava verifies every input byte against the native reader's delivered messages before accepting a verdict. A reported inline input cutoff is recorded as `REVIEW_INPUT_TRUNCATED` and retried through files within the existing retry limit; a missing structured verdict is recorded as `REVIEW_OUTPUT_MISSING`.
-
-File-based completions carry the full review JSON in one string field to preserve nested findings through the CLI. Kanava parses it against the original review schema before acceptance. Repeating the same native argument rejection ends the attempt with recorded diagnostics and the existing bounded retry policy. Confirmed input loss keeps file delivery selected for the same request after a worker restart or quota wait.
-
-Batch reviews retain every valid, uniquely bound passage result. Missing, duplicated or malformed members produce a warning and are retried individually against their original requests; valid siblings are not sent again. A malformed batch envelope falls back to individual reviews. If a passage still returns format errors after the bounded attempts, the job waits and resumes automatically, with increasing delays from one to thirty minutes. Other work continues, pauses remain effective, and restart recovery retains the unfinished requests. Warnings and retry times are available through the existing `/api/jobs/JOB_ID/failures-page` feed and retained in job events and payloads. Explicit Retry or Resume clears the scheduled delay. An absent review never counts as completed coverage.
 
 The supported unattended connection is a **named, revocable agent grant** and a saved CLI profile. The profile belongs to an account and one native library, and works across that library's existing and future projects. No project ID, book title, review script, or browser cookie is part of connection setup.
 
@@ -37,80 +29,6 @@ kanava agent --profile padma review-runs PROJECT_ID
 ```
 
 Use the existing native workflow commands and their exact revision and operation-ID guards for changes. `api-get` only reads relative `/api/` paths through the same authenticated transport. Account authorization never supplies permission to grant human Ready or counts as an independent semantic review.
-
-## Reference dictionary permissions
-
-**Organization glossary** means the governing terminology supplied in the effective policy. **Reference dictionaries** are the separately installed author dictionaries. Human lookup preferences remain independent of agent permissions.
-
-In Dictionaries, set the Organization Reference dictionary allowlist. New project setup selects a subset for the project; Settings › Project › Processing can change that selection later. Both lists default to empty. Agent access is their intersection, so an organization revocation takes effect without rewriting project selections. These selections are user-controlled; agent credentials cannot change them.
-
-The same operations are available through the native API: `PUT /api/settings/global/reference_dictionaries` and `PUT /api/settings/PROJECT_ID/reference_dictionaries`, with `{"expected_version": 0, "data": {"sources": ["lotus_king"]}}`. Project creation accepts `reference_dictionaries: ["lotus_king"]`. Version conflicts use the existing settings guard. `GET /api/dictionaries/access?project_id=PROJECT_ID` reports configured and effective selections.
-
-Agent lookups require the exact project scope:
-
-```sh
-kanava agent api-get '/api/dictionaries/lookup?project_id=PROJECT_ID&q=chos&mode=exact&limit=20'
-```
-
-Research uses only permitted sources, regardless of human lookup preferences. Source filters cannot widen permissions; the glossary search endpoint applies the same restriction for agents. Dictionaries remain indexed locally; neither selection nor policy sends complete dictionary files. Queued research containing newly disallowed entries must be started again. Each model execution receives current permissions, including retries; retained execution prompts preserve what was delivered. Permission changes also invalidate affected policy/review evidence through the existing workflow.
-
-When no Reference dictionaries are allowed, the policy states: “Use the Organization glossary and your own language knowledge. Do not consult any other dictionary or glossary.” This governs external consultation; it does not remove the model's learned language knowledge.
-
-### Project pipeline
-
-For a new fully automatic project, pass `--fully-automatic` to `kanava agent translate` or `prepare`.
-It turns on Auto-translate, Auto-review, Auto-fix, and Final edit. Use `--auto-fix ROUNDS` to change
-the correction limit. `prepare` keeps processing paused. The native `POST /api/projects` request
-accepts `"fully_automatic": true`.
-
-Translator, reviewer, and editor agents can use `kanava agent concordance --input query.json --compact` for the same source evidence. Include the project and the acting role. Complementary tests let an agent check a different cue in the same request. [Tibetan concordance](CONCORDANCE.md)
-
-Read the project's switches with `kanava agent pipeline PROJECT_ID`. Set one with
-`kanava agent pipeline PROJECT_ID --set final_edit on --operation-id UNIQUE_ID`.
-The same operations are available at `GET/PATCH /api/projects/{project_id}/pipeline`.
-The keys are `auto_translate`, `auto_review`, `auto_fix`, and `final_edit`.
-
-Auto-translate governs automatic translation starts. The manual Translate untranslated passages
-command can start a specific run. Auto-review schedules AI review of accepted text, including
-outstanding reviews when switched on. Auto-fix uses the project's saved round limit and reviews
-each correction before considering another round.
-Switching Auto-review or Auto-fix on returns as soon as the switch is saved. Finding the passages
-it takes up runs afterwards as a `backfill` job, a few passages per transaction, so saves never wait
-behind it. The job is listed with the project's jobs and holds the translation-workflow report and
-Final edit until it finishes. It continues after a restart. Switching off stops it; switching on
-again checks every passage again without queuing the same work twice.
-Saving a glossary, guidelines, a shared-collection choice or Reference dictionary permissions works
-the same way: the change commits with a `backfill` job, and the AI reviews it calls for are queued
-afterwards. Until that check finishes, the project's queued policy reviews wait, so a newer change can
-still replace them. A newer change while a check is pending takes over the passages it had not reached.
-Switching Auto-review off stops the check.
-The project Processing mode and Batch size also govern automatic corrections and their
-follow-up reviews. Batch groups up to the saved number of eligible passages from one
-edition in a model request. Each passage keeps its revision, findings and round count.
-Queued work uses the setting when it starts. A manual passage fix runs on that passage.
-
-`GET /api/jobs/{job_id}/failures-page` includes provider failures observed while Codex
-is still retrying. Entries with `phase: "inference"` report the provider wait without
-declaring the whole attempt finished. Model-capacity rejections use `MODEL_AT_CAPACITY`;
-they are separate from the account's usage allowance.
-The configured timeout bounds generation and model-capacity waiting separately, so a
-capacity rejection does not consume the generation window. Both waits remain bounded.
-
-After an investigation settles a translator question without changing its English,
-use `POST /api/editions/{edition_id}/segments/{segment_id}/translation-issues/resolve`
-with the `TranslationIssueResolution` schema. Supply the exact revision, draft sequence,
-current passing AI review, selected issue indexes, completed translator-AI evidence notes,
-and the supported reading. The operation retains the original questions and evidence in
-a completed source note, accepts a new revision with the remaining questions, and queues
-a fresh review. It preserves the English, source, alignment, formatting and human Ready state.
-
-Auto-fix uses the existing project `auto_fix.rounds` cap (1–5, default 3), available at creation and in project settings. Both correction requests and uncertain reviews use the same correction/review loop. A passing review or unchanged result can finish early. Reaching the cap retains the current translation and its findings and continues the workflow; it does not turn those findings into a pass or human Ready. Restart and repeated review events preserve the spent cap.
-
-Final edit is off by default. Enabling it arms one whole-edition edit for each English Reader edition on the selected source. It waits for complete, aligned, accepted English and for translation, review and correction work on that source version to finish, including scheduled automatic retries. Paused work and stopped runs awaiting manual intervention leave Final Edit eligible when the English is complete.
-
-The editor works from the current saved English for every passage, including titles and marked text. Review findings, policy conflicts and open comments travel as evidence. A query becomes a Note, and the editor can improve the rest of the same passage while carrying the queried wording forward. Suggestions apply to their exact saved text through the native proposal operations. Formatting on surviving marked wording carries through. Processing history retains the exact input, model request and result. Switching off and back on arms a new final-edit pass.
-
-If earlier processing resumes during a final edit, the worker waits for it to settle and rechecks the edition before publishing suggestions. Comment changes still invalidate an in-flight edit or its unaccepted suggestions; the worker resumes with current evidence. Technical retry recovery remains separate from the project correction cap.
 
 ## Establish a connection once
 
@@ -195,7 +113,7 @@ An authentication rejection means the selected credential is no longer accepted;
 
 ## Scope and operational limits
 
-The server binds a named grant to its account and native library directory name. Switching the account's selected library in the browser does not retarget that agent connection. A named agent grant cannot change the account's selected library or mint further grants. To access a deliberately restored or different library, establish an explicit connection for that library. This binding does not detect an operator deliberately replacing the contents of that same directory; normal empty-server recovery excludes credentials and requires new provisioning.
+The server binds a named grant to its account and native library directory name. Switching the account's selected library in the browser does not retarget that agent connection. A named agent grant cannot change the account's selected library or mint further grants. To access a deliberately restored or different library, establish an explicit connection for that library. This binding does not detect an operator deliberately replacing the contents of that same directory; normal empty-server recovery excludes credentials and requires new provisioning. A project another account shared with this one is reachable with the same IDs; see [OPERATIONS.md](OPERATIONS.md#shared-projects).
 
 Audit events retain `actor=agent`, the account ID, and the public credential ID. A device label identifies an authorized integration; it does not cryptographically bind a bearer to one physical machine or prove which model performed a review. Separate reviewer sessions and retained execution evidence remain required by the [native review protocol](EXTERNAL-REVIEW.md).
 
@@ -204,6 +122,65 @@ A persistent bearer avoids calendar expiry but increases the consequence of secr
 Future agents using the installed CLI under the same OS account can reconnect without browser login or per-process token exports. The machine, remote execution connection, service, and valid credential must still be available. A cloud agent without access to that machine needs its own authorized connection; a Mac-local file cannot authenticate an unrelated cloud browser. A hosted OAuth/MCP adapter is a separate integration if that access pattern is required.
 
 Native translation backups continue to exclude passwords, sessions, credential secrets, and credential hashes. An empty-server restore therefore requires deliberate credential provisioning again. Keep the persistent profile separate from translation libraries and project Git checkouts.
+
+## API conventions
+
+- **One API.** The app, the CLI and any future adapter call the same routes. `/openapi.json` describes them; `kanava agent schema` lists the native request models and `kanava agent schema NAME` returns one as a complete JSON Schema. The generated schemas are also under `schemas/` in the repository.
+- **Writes** need an `X-Kanava-Client` header. The CLI sends `agent-cli`, which the audit records as `agent`; locally, other clients are recorded as the local user, and hosted requests take their actor from the credential.
+- **Operation IDs.** Every change takes an operation ID. Retrying the same ID with the same input returns the original receipt (`GET /api/operations/OPERATION_ID`); the same ID with different input is rejected.
+- **Guards.** Edits carry the exact state they were based on, such as `expected_sequence` and `expected_parent_revision` for a draft or `expected_version` for settings. A stale guard fails; the CLI never refreshes a guard for you.
+- **Output.** CLI commands print JSON and exit nonzero on errors, an expired `wait`, and `blocked` or `revision_required` workflow states.
+
+## Commands
+
+| Group | Commands |
+| --- | --- |
+| Connection | `connection-add`, `connection-list`, `connection-use`, `connection-status`, `connection-remove` |
+| Read | `api-get PATH`, `schema [NAME]`, `status PROJECT`, `wait PROJECT --timeout S`, `passage EDITION SEGMENT`, `alignments EDITION SEGMENT`, `usage [PROJECT]` |
+| Start and steer work | `translate`, `prepare`, `start`, `pipeline PROJECT [--set STAGE on/off]` (stages `auto_translate`, `auto_review`, `auto_fix`, `final_edit`, and the `word_matching` setting), `control JOB pause/resume/retry/cancel`, `phonetics-generate SOURCE_EDITION SEGMENT` |
+| Change work | `fix-passage`, `accept-proposals`, `accept-alignment`, `save-draft`, `commit`, `carry-forward`, `carry-forward-run`, `use-memory-suggestion` |
+| Completed and imported work | `completed-inspect`, `completed-validate`, `completed-import`, `completed-export`, `imported-status`, `imported-accept` ([COMPLETED-WORK.md](COMPLETED-WORK.md)) |
+| Publication | `export PROJECT --input publication.json --format html/text/markdown/docx/pdf --operation-id ID --output FILE` |
+| Review of existing drafts | `review-start`, `review-runs`, `review-status`, `review-session`, `review-context`, `review-page`, `review-collect`, `review-reading`, `review-submit`, `review-correct`, `review-verify`, `review-record`, `review-terminology`, `review-usage` ([EXTERNAL-REVIEW.md](EXTERNAL-REVIEW.md)) |
+| Concordance | `concordance --input query.json [--compact]`, `concordance-register-records` ([CONCORDANCE.md](CONCORDANCE.md)) |
+| Library settings | `review-key-set --key-file FILE` (the Gemini API key for AI review) |
+
+`kanava agent COMMAND --help` gives each command's arguments. The common setup options:
+
+- `translate --url URL --policy FILE --operation-id ID` imports a Lotsawa House page and starts processing. `prepare` takes `--url URL` or `--text FILE` and leaves processing paused until `control JOB resume`. `start PROJECT --policy FILE --operation-id ID` runs an existing project's selected source and active editions.
+- `--word-translation` adds the Word translation; `--no-word-matching` creates the project with [word matching](TRANSLATION-WORKFLOW.md#word-matching) off; `--fully-automatic` switches every pipeline stage on; `--auto-fix [ROUNDS]` sets the correction limit (1–5, default 3).
+- `--parallel 1–16` (default 4) and `--batch-size 1–100` set concurrency and batching ([TRANSLATION-WORKFLOW.md](TRANSLATION-WORKFLOW.md#the-pipeline)).
+
+Dictionary and corpus reads go through `api-get` with URL-encoded queries, for example `kanava agent api-get '/api/dictionaries/lookup?project_id=PROJECT_ID&q=chos&mode=exact&limit=20'`.
+
+## Change work with guarded operations
+
+To act on a review finding:
+
+1. `passage EDITION SEGMENT` shows the accepted revision, the draft, the current review and its proposals.
+2. `accept-proposals PROPOSAL_ID … --operation-id ID` applies only the chosen suggestions to the draft and queues word alignment when needed. When no proposal fits, `save-draft EDITION SEGMENT --input draft.json` writes a native `DraftSave` (`client_id`, `operation_id`, exact `expected_sequence` and `expected_parent_revision`, `text`, and the intended alignment, marks, source snapshot and provenance). Stale writes fail instead of refreshing the base.
+3. `alignments EDITION SEGMENT` lists the mapping proposals; `accept-alignment REQUEST_ID --operation-id ID` accepts a suitable one.
+4. `commit EDITION SEGMENT --operation-id ID --expected-sequence N --expected-parent-revision N --reason TEXT` accepts the draft and queues a fresh AI review.
+
+Each step takes its own operation ID for a safe retry. None of them chooses suggestions or grants Ready. `fix-passage` asks the AI translator for one correction instead.
+
+## Reference dictionary permissions
+
+**Organization glossary** means the governing terminology supplied in the effective policy. **Reference dictionaries** are the separately installed author dictionaries. Human lookup preferences remain independent of agent permissions.
+
+In Settings › Library › Dictionaries, set the Organization Reference dictionary allowlist. New project setup selects a subset for the project; Settings › Project › Processing can change that selection later. Both lists default to empty. Agent access is their intersection, so an organization revocation takes effect without rewriting project selections. These selections are user-controlled; agent credentials cannot change them.
+
+The same operations are available through the native API: `PUT /api/settings/global/reference_dictionaries` and `PUT /api/settings/PROJECT_ID/reference_dictionaries`, with `{"expected_version": 0, "data": {"sources": ["lotus_king"]}}`. Project creation accepts `reference_dictionaries: ["lotus_king"]`. Version conflicts use the existing settings guard. `GET /api/dictionaries/access?project_id=PROJECT_ID` reports configured and effective selections.
+
+Agent lookups require the exact project scope:
+
+```sh
+kanava agent api-get '/api/dictionaries/lookup?project_id=PROJECT_ID&q=chos&mode=exact&limit=20'
+```
+
+Research uses only permitted sources, regardless of human lookup preferences. Source filters cannot widen permissions; the glossary search endpoint applies the same restriction for agents. Dictionaries remain indexed locally; neither selection nor policy sends complete dictionary files. Queued research containing newly disallowed entries must be started again. Each model execution receives current permissions, including retries; retained execution prompts preserve what was delivered. Permission changes also invalidate affected policy/review evidence through the existing workflow.
+
+When no Reference dictionaries are allowed, the policy states: “Use the Organization glossary and your own language knowledge. Do not consult any other dictionary or glossary.” This governs external consultation; it does not remove the model's learned language knowledge.
 
 ## Verification requirements
 

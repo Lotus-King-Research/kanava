@@ -39,4 +39,4 @@ The [retained proof summary](evidence/api-first-patrul.json) records all 27 chec
 
 Final integration passed 562 backend tests, Ruff, the frontend build and three focused browser tests covering live updates, offscreen revisits, selection/focus and human draft protection. A subsequent automatic-resume cancellation guard passed three focused CLI checks. The broad browser baseline had 302 passes and two failures; its reader failure passed a focused rerun, while the publication-close timeout remains a recorded baseline limitation. No new full browser run is claimed.
 
-The API-first development rule is in [AGENTS.md](../AGENTS.md). Remaining capabilities and agent-interface work are in the [API-first catalogue](API-FIRST-CATALOGUE.md). Further translation work is stopped at the user’s request; no second-text completion is claimed.
+The API-first development rule is in [AGENTS.md](../../AGENTS.md). Remaining capabilities and agent-interface work are in the [API-first catalogue](../API-FIRST-CATALOGUE.md). Further translation work is stopped at the user’s request; no second-text completion is claimed.

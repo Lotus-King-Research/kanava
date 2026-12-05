@@ -63,7 +63,7 @@ See [reference verification](evidence/completion-reference.json), [visual record
 
 ## KVP conformance
 
-The engine's upstream tests and data are pinned to `Esukhia/bophono` commit `0c7872d1f467f4306f4a9ee3416f2d0e85ad8e06`, with verified acquisition hashes and its MIT license. All 302 upstream tests pass against the vendored engine. The normal Python suite includes a wrapper that rechecks these files and runs the offline corpus. This establishes those particular engine conventions, not universal agreement among KVP guides or correctness of arbitrary model word segmentation. See [the manifest](../fixtures/kvp-upstream/manifest.json).
+The engine's upstream tests and data are pinned to `Esukhia/bophono` commit `0c7872d1f467f4306f4a9ee3416f2d0e85ad8e06`, with verified acquisition hashes and its MIT license. All 302 upstream tests pass against the vendored engine. The normal Python suite includes a wrapper that rechecks these files and runs the offline corpus. This establishes those particular engine conventions, not universal agreement among KVP guides or correctness of arbitrary model word segmentation. See [the manifest](../../fixtures/kvp-upstream/manifest.json).
 
 ## Live research and external blockers
 

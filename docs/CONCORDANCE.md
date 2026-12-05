@@ -1,6 +1,6 @@
 # Tibetan concordance
 
-Agents, translators, and editors can look for wording variants and observable grammatical cues in the same corpus. The Words pane offers Tibetan concordance under Ask AI. Agents use the native API or CLI.
+Agents, translators, and editors can look for wording variants and observable grammatical cues in the same corpus. The passage inspector's Words tab offers Tibetan concordance under Ask AI. Agents use the native API or CLI.
 
 ## Install a corpus revision
 
@@ -27,7 +27,7 @@ The checkout and index are library-local. An incremental refresh stages a copy o
 
 ## Connect additional GitHub repositories
 
-The library's installed corpus is shared across projects. Open **Project settings → Sources → Tibetan concordance corpora** to connect a repository to a project, or **Dictionaries → Tibetan concordance corpora** to make a repository available across the organization. Paste the repository's root GitHub URL. A repository linked to several projects is downloaded and indexed once in that library.
+The library's installed corpus is shared across projects. Open **Settings › Project › Sources → Tibetan concordance corpora** to connect a repository to a project, or **Settings › Library › Dictionaries → Tibetan concordance corpora** to make a repository available across the organization. Paste the repository's root GitHub URL. A repository linked to several projects is downloaded and indexed once in that library.
 
 The native `POST /api/concordance/sources` operation accepts `url` and an optional `project_id`. A background worker initializes the corpus and checks Git daily. It continues serving the last published snapshot during updates and retains it if an update fails. `GET /api/concordance/sources` reports repository status. Pass `project_id` to show the sources visible to a project. For a private GitHub repository, provision a read-only deploy key at `concordance-credentials/OWNER/REPO/deploy_key` within the library and trusted host keys at `concordance-credentials/known_hosts`. Use lowercase directory names for the owner and repository.
 

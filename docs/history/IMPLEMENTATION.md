@@ -72,6 +72,6 @@ Actual native operating-system IME behavior, Microsoft Word rendering, every typ
 - [Read-only reference browser inspection](evidence/completion-reference-browser.json)
 - [Visual inspection and its sample limits](evidence/completion-visual.json)
 - [Live research usage-limit evidence](evidence/completion-live-research.json)
-- [Pinned KVP test corpus](../fixtures/kvp-upstream/manifest.json)
+- [Pinned KVP test corpus](../../fixtures/kvp-upstream/manifest.json)
 
 Historical dictionary, CLI, integrity and earlier browser evidence remains linked from [the archived ledger](IMPLEMENTATION-HISTORY-20260915.md).
