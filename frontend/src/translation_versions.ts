@@ -85,10 +85,11 @@ export class TranslationVersionsPane {
     finally{if(ticket===this.ticket){this.loading=false;this.more.disabled=false;this.root.removeAttribute('aria-busy');}}
   }
   private async loadOlder(){
-    if(this.loading||this.before===null)return;const ticket=++this.ticket;this.loading=true;this.more.disabled=true;
+    // Busy while the older page loads, as on a refresh: what is shown is about to grow.
+    if(this.loading||this.before===null)return;const ticket=++this.ticket;this.loading=true;this.more.disabled=true;this.root.setAttribute('aria-busy','true');
     try{const page=await api<Page>(this.endpoint+'?before='+this.before);if(!this.alive||ticket!==this.ticket)return;
       this.insert(page);this.before=page.next_before;this.more.hidden=this.before===null;
-    }finally{if(ticket===this.ticket){this.loading=false;this.more.disabled=false;}}
+    }finally{if(ticket===this.ticket){this.loading=false;this.more.disabled=false;this.root.removeAttribute('aria-busy');}}
   }
   private poll(){clearTimeout(this.timer);this.timer=window.setTimeout(async()=>{
     if(!this.alive||!this.root.isConnected||this.root.closest('[hidden]'))return;
