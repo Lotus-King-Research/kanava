@@ -96,13 +96,14 @@ export class ProjectReady {
       await api(this.path, 'POST', {snapshot_ref: snapshot}, this.attempt.operation);
       this.show({state: 'ready'});
       notify('Project marked Ready.');
-      await this.changed();
     } catch (error) {
       report(error);
       await this.check();
+      return;
     } finally {
       this.mark.disabled = false;
       this.saving = false;
     }
+    await this.changed();
   }
 }
