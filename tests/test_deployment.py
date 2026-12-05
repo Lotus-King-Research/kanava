@@ -7,8 +7,10 @@ from pathlib import Path
 
 import pytest
 
-WORKFLOW = Path(__file__).resolve().parents[1] / '.github/workflows/deploy.yml'
+ROOT = Path(__file__).resolve().parents[1]
+WORKFLOW = ROOT / '.github/workflows/deploy.yml'
 REVISION = 'a' * 40
+ORIGIN = 'https://kanava.example.test'
 
 
 @pytest.mark.parametrize(('served', 'status', 'exit_code', 'main', 'successful'), [
@@ -31,6 +33,7 @@ command = Path(sys.argv[0]).name
 if command == 'gh':
     print(os.environ['RELEASE_TEST_MAIN'])
 elif command == 'curl':
+    assert sys.argv[-1] == os.environ['KANAVA_DEPLOY_ORIGIN'] + '/login'
     Path(os.environ['RELEASE_TEST_CALLED']).touch()
     headers = Path(sys.argv[sys.argv.index('--dump-header') + 1])
     headers.write_bytes(('HTTP/2 ' + os.environ['RELEASE_TEST_STATUS'] + '\\r\\n'
@@ -43,9 +46,9 @@ elif command == 'curl':
         executable.write_text('#!/bin/sh\nexit 0\n' if name == 'sleep' else mock)
         executable.chmod(0o755)
     # Negative cases launch 36 curl fixtures; allow interpreter startup on a busy workstation.
-    result = subprocess.run(['bash', '-c', script], text=True, capture_output=True, timeout=30, env={
+    result = subprocess.run(['bash', '-c', script], cwd=ROOT, text=True, capture_output=True, timeout=30, env={
         **os.environ, 'PATH': str(commands) + os.pathsep + os.environ['PATH'],
-        'REVISION': REVISION, 'GITHUB_REPOSITORY': 'Lotus-King-Research/kanava',
+        'GITHUB_SHA': REVISION, 'GITHUB_REPOSITORY': 'example/kanava-fork', 'KANAVA_DEPLOY_ORIGIN': ORIGIN,
         'RELEASE_TEST_MAIN': main, 'RELEASE_TEST_SERVED': served, 'RELEASE_TEST_STATUS': status,
         'RELEASE_TEST_EXIT': exit_code, 'RELEASE_TEST_CALLED': str(tmp_path / 'called'),
     })
@@ -53,6 +56,6 @@ elif command == 'curl':
     if main != REVISION:
         assert 'Superseded' in result.stdout and not (tmp_path / 'called').exists()
     elif successful:
-        assert f'translate.padma.io serves {REVISION}.' in result.stdout
+        assert f'HTTPS serves {REVISION}.' in result.stdout
     else:
         assert 'did not serve the expected release' in result.stderr
