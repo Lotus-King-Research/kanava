@@ -1,12 +1,12 @@
 import {test, expect, type Page} from '@playwright/test';
-import {chooseProject,glossaryTerms} from '../browser/navigation_helpers';
+import {chooseProject, glossaryTerms, menuCommand} from '../browser/navigation_helpers';
 import {writeFile} from 'node:fs/promises';
 import {cpus, totalmem, platform} from 'node:os';
 
 async function openPolicy(page: Page) {
   await page.goto('/');
   await chooseProject(page,/Large policy acceptance fixture/,60000);
-  await page.getByRole('button', {name: 'Glossary', exact: true}).click();
+  await menuCommand(page, 'Glossary');
   const menu = page.getByLabel('Glossary collection', {exact: true});
   await expect(menu.locator('option[value="scale-policy"]')).toHaveCount(1);
   await menu.selectOption('scale-policy');
@@ -41,15 +41,15 @@ test('100,001 terms retain last-entry typing, undo, reload and recovery within i
   });
   for (const character of ' revised') await page.keyboard.insertText(character);
   const afterInput = performance.now();
-  await expect(page.locator('.policy-save-status')).toContainText('Draft saved in library', {timeout: 60000});
+  await expect(page.locator('.policy-save-status')).toHaveText('Changes saved · apply them to use them in translation.', {timeout: 60000});
   const saveMs = performance.now() - afterInput;
   const samples = await page.evaluate(() => (window as any).policyTypingSamples as number[]);
   await page.screenshot({path: 'test-results/policy-scale/last-term.png'});
   await openPolicy(page); await findLateTerm(page); await page.locator('.glossary-entry summary').click();
   await expect(page.getByLabel('Preferred translation', {exact: true})).toHaveValue('Rendering 100000 revised');
-  await page.getByRole('button', {name: 'Undo policy change', exact: true}).click();
+  await page.getByRole('button', {name: 'Undo change', exact: true}).click();
   await expect(page.getByLabel('Preferred translation', {exact: true})).toHaveValue('Rendering 100000');
-  await expect(page.locator('.policy-save-status')).toContainText('Draft saved in library', {timeout: 60000});
+  await expect(page.locator('.policy-save-status')).toHaveText('Changes saved · apply them to use them in translation.', {timeout: 60000});
   await context.route('**/api/policy-drafts/*', route => route.request().method() === 'PUT' ? route.abort('failed') : route.continue());
   await page.getByLabel('Preferred translation', {exact: true}).fill('Rendering 100000 recovered');
   await expect(page.locator('.policy-save-status')).toContainText('Draft save failed', {timeout: 60000});
@@ -57,7 +57,7 @@ test('100,001 terms retain last-entry typing, undo, reload and recovery within i
   await openPolicy(page); await findLateTerm(page); await page.locator('.glossary-entry summary').click();
   await expect(page.getByLabel('Preferred translation', {exact: true})).toHaveValue('Rendering 100000 recovered');
   await page.getByRole('button', {name: 'Retry draft save', exact: true}).click();
-  await expect(page.locator('.policy-save-status')).toContainText('Draft saved in library', {timeout: 60000});
+  await expect(page.locator('.policy-save-status')).toHaveText('Changes saved · apply them to use them in translation.', {timeout: 60000});
   const editionId = await page.getByLabel('Translation edition', {exact: true}).inputValue();
   const pageOfDrafts = await (await page.request.get(`/api/editions/${editionId}/policy-drafts`)).json();
   const draft = await (await page.request.get(`/api/policy-drafts/${pageOfDrafts.items[0].id}`, {timeout: 60000})).json();

@@ -3,7 +3,7 @@ import {test, expect} from '@playwright/test';
 import {writeFile} from 'node:fs/promises';
 import {cpus, platform, release, totalmem} from 'node:os';
 
-test('100-project corpus reads 20,000 passages continuously with a bounded DOM and warm navigation', async ({page}) => {
+test('100-project corpus reads 20,000 passages continuously with a bounded DOM and warm navigation', {tag: '@reader-scale'}, async ({page}) => {
   test.setTimeout(120000);
   const response = await page.request.post('/__test/reader/scale', {headers: {'X-Kanava-Client': 'scale-fixture'}, timeout: 60000});
   expect(response.ok(), await response.text()).toBeTruthy(); const fixture = await response.json();

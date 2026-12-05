@@ -6,6 +6,11 @@ import {chooseProject} from './navigation_helpers';
 const headers = {'X-Kanava-Client': 'passage-conversation'};
 async function open(page: Page) {
   const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
+  // Earlier specs can install library-wide glossaries in the shared test server.
+  const selection = await page.request.put(`/api/projects/${p.project.project_id}/shared-policies`, {
+    headers: {...headers, 'X-Operation-Id': crypto.randomUUID()}, data: {expected_version: 0, collection_ids: []},
+  });
+  expect(selection.ok(), await selection.text()).toBeTruthy();
   await page.goto('/'); await chooseProject(page, new RegExp(p.project.title));
   return {pid: p.project.project_id as string, eid: await page.getByLabel('Translation edition', {exact: true}).inputValue()};
 }
