@@ -1,6 +1,6 @@
 # Translation workflow
 
-How a fixed Tibetan source becomes complete English that is **Ready for review**, and how a person then marks passages **Ready**. The backend owns every rule here; the app and the agent CLI call the same operations. Agent commands and connection are in [AGENT-ACCESS.md](AGENT-ACCESS.md); the screens are in [PRODUCT.md](PRODUCT.md).
+How a fixed Tibetan source becomes complete English that is **Ready for review**, and how a person then marks the project or individual passages **Ready**. The backend owns these rules. Agent commands are in [AGENT-ACCESS.md](AGENT-ACCESS.md) and screens are in [PRODUCT.md](PRODUCT.md).
 
 ## Ready for review and Ready
 
@@ -8,12 +8,16 @@ These are different facts and are never merged.
 
 | | Ready for review | Ready |
 | --- | --- | --- |
-| Who | The machine workflow (`ready_for_review` in `kanava agent status`) | A person, one passage at a time (**Mark Ready**, R at passage level, ⌘⌥↵) |
-| Means | Every passage of every active edition on the selected source version is translated, accepted (with valid word links, unless word matching is off), structurally valid, has current phonetics and a current AI review, and no work is pending | The person has read the passage and acknowledges any open findings |
+| Who | The machine workflow (`ready_for_review` in `kanava agent status`) | A person via **Mark Ready** on a passage or **Mark project Ready** in the Library |
+| Means | Every passage of every active edition on the selected source version is translated, accepted (with valid word links, unless word matching is off), structurally valid, has current phonetics and a current AI review, and no work is pending | The person has approved the passage directly or as part of project sign-off |
 | Can an agent do it | Yes: it is a report | No. An agent's request fails with `HUMAN_REVIEW_REQUIRED` (403) |
 | Counts for | Handing the text to a human | Final publication, the bar's "n / N Ready", the Library's Ready column |
 
 Agents and their reports say *Ready for review*; *Ready* always means the human decision. Agent work, carried English and imported English never become Ready on their own.
+
+**Mark project Ready** signs off in one click on every active translation edition of the selected source version. It requires accepted coverage, current policy checks and attributed AI reviews, finished processing and cleared editorial decisions. **Review blockers** links to work that still needs attention, including findings left by Auto-fix. Each new passage Ready mark links to the same project approval event. A later edit or applicable policy change reopens the passages it affects.
+
+Read eligibility at `GET /api/projects/{id}/ready`. An authorized human client sends the returned `snapshot_ref` to `POST /api/projects/{id}/ready` with an `X-Operation-Id` header. The backend rechecks the exact snapshot and writes the approval and Ready marks together. Retrying the same operation returns its original receipt.
 
 `GET /api/projects/{id}/translation-workflow` (CLI `status`) gives a state:
 
@@ -35,7 +39,7 @@ CLI commands return a nonzero exit status for errors, an expired `wait`, `blocke
 2. **Glossary and guidelines first.** Install the selected glossary and guidelines before translation starts. The CLI's `--policy FILE` takes a native `PolicyInput` with the exact glossary and full guidelines, retains the file, installs and selects one stable project policy, and keeps unrelated shared policies out. The policy's source and revision stay recorded.
 3. **Editions.** A new project gets one **Readable translation**. **Include Word translation** at setup (CLI `--word-translation`) adds a close **Word translation**; the project keeps the choice. More languages and editions can be added later.
 
-A **Golden Edition** prepares the source itself before translation: from a BDRC work ID or identified Unicode witnesses, through the stages discover, verify, extract, collate, choose, review and handoff, as a faithful base, a base with documented exceptions, or an eclectic edition. Opening and closing readings bound the work when a digital copy holds more; a facsimile can stay as evidence, supply Unicode through its PDF text layer, or pair an image-only scan with a page-checked transcription. The verifier records its witness checks, the reading agent selects attested readings, and a separate review checks the choices before the edition is frozen, either fully automatically or with editor checkpoints. Its notes and evidence stay with the passages. The editor reads the edition in fixed pages (Page N of M), set as print sets Tibetan, and chooses at each variant between reading cards that list the witnesses for each reading; turning a page keeps the inspector and takes the page's first variant. **Choose** takes the variants one at a time, and a touch phone opens the Golden Edition there: the phrase around the variant with the reading in place, the readings as tiles with their witnesses, Keep this reading or another reading with a reason, Skip, and Undo. **Start translation project** activates the frozen edition in the same project; translation and review requests, and source-first external review, receive its witness evidence.
+A **Golden Edition** prepares the source itself before translation: from a BDRC work ID or identified Unicode witnesses, through the stages discover, verify, extract, collate, choose, review and handoff, as a faithful base, a base with documented exceptions, or an eclectic edition. Opening and closing readings bound the work when a digital copy holds more; a facsimile can stay as evidence, supply Unicode through its PDF text layer, or pair an image-only scan with a page-checked transcription. The verifier records its witness checks, the reading agent selects attested readings, and a separate review checks the choices before the edition is frozen, either fully automatically or with editor checkpoints. Its notes and evidence stay with the passages. The editor reads the edition in fixed pages (Page N of M), set as print sets Tibetan, and chooses at each variant between reading cards that list the witnesses for each reading; turning a page keeps the inspector and takes the page's first variant. **Choose** takes the variants one at a time, and a touch phone opens the Golden Edition there: the phrase around the variant with the reading in place, the readings as tiles with their witnesses, Keep this reading or another reading, Skip, and Undo. **Start translation project** activates the frozen edition in the same project; translation and review requests, and source-first external review, receive its witness evidence.
 
 ## The pipeline
 
@@ -83,7 +87,7 @@ Batch reviews keep every valid, uniquely bound passage result. Missing, duplicat
 
 ### Policy changes
 
-Saving a glossary, guidelines, a shared-collection choice or Reference dictionary permissions commits with a `backfill` job (stage `policy_review`), and the reviews the change calls for are queued afterwards, a bounded chunk of passages per transaction. Until that check finishes, the project's queued policy reviews wait, so a newer change can still replace them; a newer change while one is pending takes over the passages it had not reached. Metadata-only and unrelated-term changes queue nothing. Switching Auto-review off stops the check. Neither policy edits nor reviews change accepted English, drafts or Ready.
+Saving a glossary, guidelines, a shared-collection choice or Reference dictionary permissions commits with a `backfill` job (stage `policy_review`), and the reviews the change calls for are queued afterwards, a bounded chunk of passages per transaction. The project's queued policy reviews wait for the check to finish. If it fails, Retry continues from the last completed chunk while translation can proceed. A newer change takes over the passages the check had yet to reach. Metadata-only and unrelated-term changes queue nothing. Switching Auto-review off stops the check. Switching it back on checks waiting policy reviews against the current instructions before they run. Neither policy edits nor reviews change accepted English, drafts or Ready.
 
 ## Corrections and Auto-fix
 

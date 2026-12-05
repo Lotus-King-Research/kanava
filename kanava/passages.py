@@ -47,7 +47,7 @@ READY_MARKS = """
     SELECT s.segment_id,s.source_text,h.record_id AS head_id,h.revision,hr.artifact_ref AS head_ref,
       """ + DIRTY + """ AS dirty,
       rd.revision AS ready_revision,rd.ready,rd.policy_ref AS ready_policy,
-      re.kind AS ready_kind,re.entity_id AS ready_edition,ra.content AS ready_event
+      re.kind AS ready_kind,re.entity_id AS ready_edition,re.created_at AS ready_at,ra.content AS ready_event
     FROM ready rd
     JOIN heads h ON h.edition_id=rd.edition_id AND h.segment_id=rd.segment_id AND h.revision=rd.revision
     JOIN segments s ON s.text_version_id=? AND s.segment_id=rd.segment_id
@@ -241,13 +241,17 @@ class Passages:
     def ready_count(self, edition_id, *, db):
         """The index's Ready count without reading every passage: human Ready on the current accepted
         revision, with no differing draft, and no glossary or guideline change since that applies."""
-        edition = self.w.edition(db, edition_id)
-        marked = [row for row in db.execute(READY_MARKS, (edition.text_version_id, edition_id))
-                  if human_ready(row, edition_id) and not row['dirty']]
+        return len(self.ready_marks(db, self.w.edition(db, edition_id)))
+
+    def ready_marks(self, db, edition):
+        eid = edition.translation_edition_id
+        marked = [row for row in db.execute(READY_MARKS, (edition.text_version_id, eid))
+                  if human_ready(row, eid) and not row['dirty']]
         if not marked:
-            return 0
+            return {}
         outdated = self._outdated(db, edition)
-        return sum(not outdated(row['ready_policy'], row['segment_id'], row['source_text'], ready=True) for row in marked)
+        return {row['segment_id']: row for row in marked
+                if not outdated(row['ready_policy'], row['segment_id'], row['source_text'], ready=True)}
 
     def unresolved(self, edition_id, after, direction, query='', scope='all', status='all'):
         if direction not in {-1, 1} or after < 0:

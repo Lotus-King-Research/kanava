@@ -619,19 +619,30 @@ class Editor:
             if request.ready and findings and not request.acknowledge_findings:
                 fail("REVIEW_ACKNOWLEDGEMENT_REQUIRED", "Review the outstanding findings and acknowledge them when marking Ready.", 409)
             policy_ref = self.p.pin(db, edition)
-            event_id = self.w.audit(db, edition_id, "ready.changed", {"segment_id": segment_id, "revision": request.revision,
-                                       "actor": "agent" if AUDIT_ACTOR.get() == "agent" else "local-user",
-                                       "pair_revision_ref": self.r.reference(db, head["pair_revision_id"]),
-                                       "text_version_id": edition.text_version_id, "policy_snapshot_ref": policy_ref,
-                                       "ready": request.ready, "acknowledge_findings": request.acknowledge_findings})
-            db.execute("INSERT INTO ready VALUES(?,?,?,?,?,?) ON CONFLICT(edition_id,segment_id) DO UPDATE SET "
-                       "revision=excluded.revision,policy_ref=excluded.policy_ref,ready=excluded.ready,event_id=excluded.event_id",
-                       (edition_id, segment_id, request.revision, policy_ref, int(request.ready), event_id))
+            event_id = self.record_ready(db, edition, segment_id, request.revision,
+                                         self.r.reference(db, head["pair_revision_id"]), policy_ref,
+                                         ready=request.ready, acknowledge_findings=request.acknowledge_findings)
             if request.ready:
                 self._review(db, head["pair_revision_id"], ReviewResponse(outcome="pass", findings=[]), "human", None)
             result = {"ready": request.ready, "revision": request.revision, "event_id": event_id, "policy_snapshot_ref": policy_ref}
             self.r.finish_operation(db, operation_id, payload, result)
             return result
+
+    def record_ready(self, db, edition, segment_id, revision, pair_ref, policy_ref, *,
+                     ready=True, acknowledge_findings=False, project_approval_event_id=None):
+        """Store the Ready authority and projection inside the caller's validated transaction."""
+        edition_id = edition.translation_edition_id
+        event = {"segment_id": segment_id, "revision": revision,
+                 "actor": "agent" if AUDIT_ACTOR.get() == "agent" else "local-user",
+                 "pair_revision_ref": pair_ref, "text_version_id": edition.text_version_id,
+                 "policy_snapshot_ref": policy_ref, "ready": ready, "acknowledge_findings": acknowledge_findings}
+        if project_approval_event_id:
+            event["project_approval_event_id"] = project_approval_event_id
+        event_id = self.w.audit(db, edition_id, "ready.changed", event)
+        db.execute("INSERT INTO ready VALUES(?,?,?,?,?,?) ON CONFLICT(edition_id,segment_id) DO UPDATE SET "
+                   "revision=excluded.revision,policy_ref=excluded.policy_ref,ready=excluded.ready,event_id=excluded.event_id",
+                   (edition_id, segment_id, revision, policy_ref, int(ready), event_id))
+        return event_id
 
     def ready_status_in(self, db, edition, segment, head):
         """Return native approval currentness without treating a historical row as approval."""

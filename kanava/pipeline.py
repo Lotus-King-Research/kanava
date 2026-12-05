@@ -623,6 +623,28 @@ class Pipeline:
         return db.execute("""SELECT coalesce(json_extract(data,'$.auto_review'),1)
             FROM entities WHERE id=? AND kind='project'""", (project_id,)).fetchone()[0]
 
+    @staticmethod
+    def _waiting_reviews(db, pair):
+        return db.execute("""SELECT id,run_id,state,json_extract(payload,'$.reason') AS reason,
+                coalesce(json_extract(payload,'$.policy_snapshot_ref'),?) AS policy_ref
+            FROM jobs WHERE project_id=? AND kind='review' AND state IN ('queued','running','paused')
+                AND json_extract(payload,'$.pair_revision_id')=?
+            ORDER BY state='running' DESC, reason IS 'policy_change', rowid""",
+            (pair.policy_snapshot_ref, pair.project_id, pair.pair_revision_id)).fetchall()
+
+    def _matching_review_job(self, db, pair, policy_ref, waiting):
+        expected = None
+        fingerprint = self.s.policies.fingerprint
+        for job in waiting:
+            if job['policy_ref'] == policy_ref:
+                return job['id']
+            if expected is None:
+                source = self.w.segment(db, pair.text_version_id, pair.segment_id).source_text
+                expected = fingerprint(self.r.document(db, policy_ref), source)
+            if fingerprint(self.r.document(db, job['policy_ref']), source) == expected:
+                return job['id']
+        return None
+
     def queue_review(self, db, pair, draft_sequence, *, refresh=None):
         """Queue a review of this revision; True when a new job was queued, False when one already covers it."""
         if not self._review_enabled(db, pair.project_id) or self._archived_edition(db, pair.translation_edition_id):
@@ -630,10 +652,7 @@ class Pipeline:
         job_id = 'review_job_' + digest(pair.pair_revision_id + (':' + digest(json_bytes(refresh)) if refresh else ''))[:32]
         if db.execute("SELECT 1 FROM jobs WHERE id=?", (job_id,)).fetchone():
             return False
-        if refresh and db.execute("""SELECT 1 FROM jobs WHERE project_id=? AND kind='review'
-                AND state IN ('queued','running','paused') AND json_extract(payload,'$.pair_revision_id')=?
-                AND coalesce(json_extract(payload,'$.policy_snapshot_ref'),?)=?""",
-                (pair.project_id, pair.pair_revision_id, pair.policy_snapshot_ref, refresh['policy_snapshot_ref'])).fetchone():
+        if refresh and self._matching_review_job(db, pair, refresh['policy_snapshot_ref'], self._waiting_reviews(db, pair)):
             return False
         settings, _ = self.r.setting(db, 'global', 'execution', {})
         payload = {'source_edition_id': pair.source_edition_id, 'text_version_id': pair.text_version_id,
@@ -665,6 +684,9 @@ class Pipeline:
             policy = self.s.policies.effective(db, self.w.edition(db, pair.translation_edition_id))
             policies[pair.translation_edition_id] = policy, self.r.artifact(db, policy)
         policy, policy_ref = policies[pair.translation_edition_id]
+        waiting = self._waiting_reviews(db, pair)
+        if any(job['state'] == 'queued' and job['reason'] == 'policy_change' for job in waiting):
+            return self._policy_review(db, pair, policy_ref, waiting)
         draft = self.w.draft(db, pair.translation_edition_id, pair.segment_id)
         notes = self.s.annotations.review_notes(db, pair, cache=notes_cache)
         if self._existing_review(db, pair, policy, notes)[0]:
@@ -703,18 +725,19 @@ class Pipeline:
         """Review a current passage under the policy that changed for it. A matching retained review is reused by
         reference, and a newer policy replaces queued policy reviews. True when this queued or reactivated one."""
         pair = self.r.load(db, record_id, PairRevision, 'pair_revision')
+        return self._policy_review(db, pair, policy_ref, self._waiting_reviews(db, pair))
+
+    def _policy_review(self, db, pair, policy_ref, waiting):
         edition_id = pair.translation_edition_id
         existing_review = self._retain_review(db, pair, policy_ref, None)
         job_id = 'policy_review_' + digest(pair.pair_revision_id + ':' + policy_ref)[:32]
-        # A review already waiting for this revision under this policy covers it, such as one queued when the
-        # revision was accepted after the change: another would repeat it.
-        waiting = None if existing_review else db.execute("""SELECT id FROM jobs WHERE state IN ('queued','running','paused')
-            AND kind='review' AND id!=? AND json_extract(payload,'$.pair_revision_id')=?
-            AND coalesce(json_extract(payload,'$.policy_snapshot_ref'),?)=?""",
-            (job_id, pair.pair_revision_id, pair.policy_snapshot_ref, policy_ref)).fetchone()
-        replacement = None if existing_review else waiting['id'] if waiting else job_id
+        # A review queued at acceptance can already cover a carried glossary change for this passage.
+        matching = None if existing_review else self._matching_review_job(db, pair, policy_ref, waiting)
+        replacement = None if existing_review else (matching or job_id)
         # A newer policy replaces queued policy work; running requests keep their original inputs.
-        for pending in db.execute("SELECT id,run_id FROM jobs WHERE kind='review' AND state='queued' AND json_extract(payload,'$.reason')='policy_change' AND json_extract(payload,'$.pair_revision_id')=? AND id!=?", (pair.pair_revision_id, job_id)).fetchall():
+        for pending in waiting:
+            if pending['state'] != 'queued' or pending['reason'] != 'policy_change' or pending['id'] == (matching or job_id):
+                continue
             db.execute("UPDATE jobs SET state='cancelled',error=?,updated_at=? WHERE id=?",
                 (json_bytes({'code': 'POLICY_SUPERSEDED', 'message': 'A newer policy review replaced this queued request.'}).decode(), now(), pending['id']))
             if db.execute('SELECT 1 FROM entities WHERE id=?', (pending['run_id'],)).fetchone():
@@ -723,7 +746,7 @@ class Pipeline:
                 superseded.error = Diagnostic(code='POLICY_SUPERSEDED', path='policy', message='A newer policy replaced this queued review.')
                 self.r.put_entity(db, superseded.pipeline_run_id, 'pipeline_run', superseded, version, pair.project_id)
             self.w.audit(db, pending['id'], 'review.superseded', {'replacement_job_id': replacement, 'retained_review_event_id': existing_review['review_event_id'] if existing_review else None, 'policy_snapshot_ref': policy_ref})
-        if existing_review or waiting:
+        if existing_review or matching:
             return False
         draft = self.w.draft(db, edition_id, pair.segment_id)
         sequence = draft['sequence'] if draft and draft['text'] == pair.target_text and draft['source_token_snapshot_id'] == pair.source_token_snapshot_id and draft['base_revision'] == pair.revision else 0
