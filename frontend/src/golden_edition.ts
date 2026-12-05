@@ -3,6 +3,7 @@ import {PassageConversation} from './passage_conversation';
 import {iconButton} from './navigation_icons';
 import {FloatingPanel} from './floating_panel';
 import {compact} from './breakpoints';
+import {goldenDeck} from './golden_deck';
 import {motion} from './motion';
 import type {SourceNoteAnchor} from './thread_composer';
 
@@ -60,6 +61,14 @@ function labelledLink(label: string, href: string) {
   link.href = href; link.target = '_blank'; link.rel = 'noopener noreferrer';
   return link;
 }
+
+/** Whether readings can be chosen now: the preparation waits for the editor at choosing, review or handoff. */
+function choosable(current: Preparation) {
+  return !!current.collation_ref && !current.result && !['queued', 'running'].includes(current.state) &&
+    ['choose', 'review', 'handoff'].includes(current.stage);
+}
+/** A phone or a tablet held upright: there the Golden Edition opens on the Deck. */
+const handheld = () => matchMedia(compact).matches && matchMedia('(pointer: coarse)').matches;
 
 /** The header's one line of progress: the step, and how far it has come or whose turn it is. */
 function progress(current: Preparation) {
@@ -327,9 +336,9 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
   let draft: Preparation | null = null, timer = 0;
   let tab = 'Workflow', selected: number | null = null, jumpTo: number | null = null, offset = 0, discussionTab = false;
   let readerTop = 0, generation = 0, disposed = false, sheetOpen = false;
-  let witnessPanel: FloatingPanel | null = null, desk: Desk | null = null;
+  let witnessPanel: FloatingPanel | null = null, desk: Desk | null = null, deck: ReturnType<typeof goldenDeck> | null = null;
   const route = () => paths + '/' + draft!.preparation_id;
-  const views = ['Text', 'Sources', 'Workflow'].map(name => {
+  const views = ['Text', 'Choose', 'Sources', 'Workflow'].map(name => {
     const control = button(name, async () => {tab = name; await draw();}, 'segment');
     nav.append(control); return {name, control};
   });
@@ -355,7 +364,7 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
     const result = await api<Preparation>(paths + '/' + id);
     if (disposed) return;
     draft = result;
-    if (result.collation_ref) tab = 'Text';
+    if (result.collation_ref) tab = choosable(result) && handheld() ? 'Choose' : 'Text';
     await draw();
   }
 
@@ -369,7 +378,7 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
         if (current.entity_version !== draft?.entity_version) {
           const firstText = !draft?.collation_ref && !!current.collation_ref;
           draft = current;
-          if (firstText) tab = 'Text';
+          if (firstText) tab = choosable(current) && handheld() ? 'Choose' : 'Text';
           if (discussionTab && tab === 'Text') poll(); else await draw();
         } else poll();
       } catch (error) {report(error); poll();}
@@ -390,8 +399,9 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
     context.textContent = current.title;
     if (/[ༀ-࿿]/u.test(current.title)) context.lang = 'bo'; else context.removeAttribute('lang');
     nav.hidden = false;
+    if (tab === 'Choose' && !choosable(current)) tab = current.collation_ref ? 'Text' : 'Workflow';
     for (const {name, control} of views) {
-      control.hidden = name === 'Text' && !current.collation_ref;
+      control.hidden = (name === 'Text' && !current.collation_ref) || (name === 'Choose' && !choosable(current));
       control.setAttribute('aria-pressed', String(tab === name));
     }
     root.dataset.section = tab.toLowerCase();
@@ -400,12 +410,28 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
     const active = ['queued', 'running'].includes(current.state);
     const status = el('span', 'muted golden-status', progress(current));
     status.setAttribute('role', 'status');
+    if (tab !== 'Choose') {deck?.dispose(); deck = null;}
     if (tab === 'Text') {
       if (!desk || desk.collation !== current.collation_ref || !root.contains(desk.root)) {
         desk?.dispose(); root.replaceChildren();
         desk = textDesk(current); root.append(desk.root);
       }
       await desk.refresh(current, active, status, ticket);
+    } else if (tab === 'Choose') {
+      // The Deck keeps its place while the preparation changes under it; it fetches each variant itself.
+      desk?.dispose(); desk = null;
+      if (!deck || !root.contains(deck.root)) {
+        root.replaceChildren();
+        deck = goldenDeck<Preparation>({
+          route: route(),
+          preparation: () => draft!,
+          changed: next => {draft = next; void draw().catch(report);},
+          read: variantId => {
+            tab = 'Text'; jumpTo = selected = variantId; readerTop = 0; discussionTab = false; void draw().catch(report);
+          },
+        });
+        root.append(deck.root);
+      }
     } else {
       desk?.dispose(); desk = null;
       root.replaceChildren();
@@ -876,7 +902,7 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
   void start().catch(report);
   return () => {
     disposed = true; clearTimeout(timer); document.removeEventListener('keydown', pageKey);
-    desk?.dispose(); desk = null; witnessPanel?.dispose();
+    desk?.dispose(); desk = null; deck?.dispose(); deck = null; witnessPanel?.dispose();
   };
 }
 

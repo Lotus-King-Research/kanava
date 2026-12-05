@@ -2,7 +2,7 @@
 
 from fastapi import Header
 
-from .golden import GoldenChoice, GoldenControl, GoldenSources, GoldenStart
+from .golden import GoldenChoice, GoldenClear, GoldenControl, GoldenSources, GoldenStart
 
 
 def routes(app, services):
@@ -32,9 +32,17 @@ def routes(app, services):
     def reading(preparation_id: str, body: GoldenChoice, x_operation_id: str = Header()):
         return golden.choose(preparation_id, body, x_operation_id)
 
+    @app.post("/api/golden-editions/{preparation_id}/reading/clear")
+    def clear_reading(preparation_id: str, body: GoldenClear, x_operation_id: str = Header()):
+        return golden.clear(preparation_id, body, x_operation_id)
+
     @app.get("/api/golden-editions/{preparation_id}/text")
     def text(preparation_id: str, offset: int = 0, variant_id: int | None = None):
         return golden.window(preparation_id, offset, variant_id)
+
+    @app.get("/api/golden-editions/{preparation_id}/variant")
+    def variant(preparation_id: str, variant_id: int | None = None, after: int = 0):
+        return golden.variant(preparation_id, variant_id, after)
 
     @app.get("/api/editions/{edition_id}/segments/{segment_id}/source-evidence")
     def evidence(edition_id: str, segment_id: int):
