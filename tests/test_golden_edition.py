@@ -289,3 +289,45 @@ def test_text_pages_keep_their_numbers_and_contents(tmp_path):
     assert api(client, "GET", route + "/text?offset=" + str(middle["start"] + 9))["start"] == middle["start"]
     last = pages[-1]["variants"][-1]["variant_id"]
     assert api(client, "GET", route + "/text?variant_id=" + str(last))["page"] == len(pages)
+
+
+def test_variant_view_walks_open_variants_and_clearing_reopens_one(tmp_path):
+    app = create_app(tmp_path, enable_workers=False)
+    client = TestClient(app, base_url="http://localhost")
+    view = api(client, "POST", "/golden-editions", payload([]), "deck")
+    route = "/golden-editions/" + view["preparation_id"]
+    for action in ("run", "run", "accept", "run"):
+        view = step(client, app.state.services, route, view, action)
+    window = api(client, "GET", route + "/text")
+    first = api(client, "GET", route + "/variant")
+    assert (first["variant"]["variant_id"], first["open_count"], first["variant_count"]) == (1, 4, 4)
+    assert (first["page"], first["pages"], first["previous_id"], first["next_id"]) == (1, 1, None, 2)
+    # The edition text either side of the site, as the page shows it.
+    site = window["variants"][0]
+    assert first["before"] == window["text"][: site["passage_start"]][-400:]
+    assert first["after"] == window["text"][site["passage_end"] :][:400]
+    assert first["variant"]["readings"] == [
+        {"text": r["text"], "attestations": r["attestations"]} for r in site["readings"]
+    ]
+    view = api(client, "PUT", route + "/reading", {
+        "expected_version": view["entity_version"], "variant_id": 1, "reading": 0, "reason": "",
+    })
+    following = api(client, "GET", route + "/variant?after=1")
+    assert (following["variant"]["variant_id"], following["open_count"], following["decision_count"]) == (2, 3, 1)
+    # Past the last open variant the walk wraps to the first open one; a decided variant is passed over.
+    assert api(client, "GET", route + "/variant?after=4")["variant"]["variant_id"] == 2
+    assert api(client, "GET", route + "/variant?variant_id=1")["variant"]["decision"]["reading"] == 0
+    missing = client.get("/api" + route + "/variant?variant_id=9")
+    assert missing.status_code == 404
+    # Clearing withdraws the decision and the variant is open again; clearing an open one changes nothing.
+    view = api(client, "POST", route + "/reading/clear", {"expected_version": view["entity_version"], "variant_id": 1})
+    assert view["decision_count"] == 0
+    assert api(client, "GET", route + "/variant?after=4")["variant"]["variant_id"] == 1
+    again = api(client, "POST", route + "/reading/clear", {"expected_version": view["entity_version"], "variant_id": 1})
+    assert again["entity_version"] == view["entity_version"]
+    for variant_id in range(1, 5):
+        view = api(client, "PUT", route + "/reading", {
+            "expected_version": view["entity_version"], "variant_id": variant_id, "reading": 0, "reason": "",
+        })
+    done = api(client, "GET", route + "/variant")
+    assert (done["variant"], done["open_count"], done["decision_count"]) == (None, 0, 4)

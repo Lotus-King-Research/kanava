@@ -1,0 +1,186 @@
+/* The Deck (golden_deck.ts): choosing readings one variant at a time, made for a phone. The phrase sits on top with the
+   variant in place, the readings are tiles under the thumb, and Skip and the record button stay at the bottom. */
+@layer features {
+  .fullscreen-view[data-view=golden] .fullscreen-body[data-section=choose] { display: flex; padding: 0; overflow: hidden; }
+  .fullscreen-view[data-view=golden] .fullscreen-body[data-section=choose] > .golden-deck { max-inline-size: none; margin: 0; }
+  .golden-deck { position: relative; display: flex; flex: 1; flex-direction: column; min-inline-size: 0; min-block-size: 0; }
+
+  .golden-deck-status { display: grid; gap: var(--space-2); padding: var(--space-3) var(--space-4) 0; }
+  .golden-deck-status-line {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-3);
+    color: var(--muted);
+    font-size: var(--text-sm);
+    font-variant-numeric: tabular-nums;
+  }
+  .golden-deck-progress { block-size: var(--indicator); overflow: hidden; border-radius: var(--radius-control); background: var(--hairline); }
+  .golden-deck-progress-done { block-size: 100%; background: var(--accent-text); transition: inline-size var(--motion-slow) var(--motion-curve); }
+
+  .golden-deck-stage { display: flex; flex: 1; flex-direction: column; gap: var(--space-3); min-block-size: 0; overflow: auto; padding: var(--space-4); }
+  .golden-deck-stage > * { inline-size: 100%; max-inline-size: var(--measure-dialog); margin-inline: auto; }
+  /* Centred while there is room; when the readings and reasons need it, the phrase moves up without being cut off. */
+  .golden-deck-context { display: flex; flex: 1 0 auto; flex-direction: column; align-items: center; gap: var(--space-1); }
+  .golden-deck-context > :first-child { margin-block-start: auto; }
+  .golden-deck-context > :last-child { margin-block-end: auto; }
+  .golden-deck-phrase { margin: 0; text-align: center; overflow-wrap: anywhere; }
+  /* Drawn on the letters' own band, as the text's marks are (golden-edition.css): Tibetan's font box is far taller. */
+  .golden-deck-variant {
+    padding-inline: var(--space-1);
+    box-decoration-break: clone;
+    background:
+      linear-gradient(var(--accent-text), var(--accent-text)) 0 82% / 100% var(--indicator) no-repeat,
+      linear-gradient(var(--selected), var(--selected)) 0 50% / 100% 64% no-repeat;
+  }
+  .golden-deck-gap {
+    display: inline-block;
+    inline-size: var(--indicator);
+    block-size: 1em;
+    margin-inline: var(--space-2);
+    padding: 0;
+    vertical-align: -.1em;
+    background: var(--accent-text);
+    box-shadow: none;
+  }
+  button.quiet.golden-deck-link { min-block-size: var(--control-lg); color: var(--accent-text); font-size: var(--text-sm); }
+  button.quiet.golden-deck-link:hover { color: var(--ink); }
+  .golden-deck-meta { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); color: var(--muted); font-size: var(--text-sm); }
+
+  /* Two readings side by side, three in a row when each is one syllable, four as a grid; longer ones in a column. */
+  .golden-deck-tiles { display: grid; grid-template-columns: repeat(var(--deck-columns, 2), minmax(0, 1fr)); gap: var(--space-2); }
+  /* A tile: the reading, then a dot per witness with the choice's mark beside them, then the witnesses' names. */
+  .golden-deck-tile {
+    display: grid;
+    grid-template-areas: "word word" "dots check" "names names";
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-content: space-between;
+    gap: var(--space-2);
+    min-inline-size: 0;
+    min-block-size: calc(var(--control-lg) * 3);
+    margin: 0;
+    padding: var(--space-3);
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-container);
+    background: var(--raised);
+    color: var(--ink);
+    font: inherit;
+    text-align: start;
+    white-space: normal;
+    transition: border-color var(--motion-fast) var(--motion-curve), background-color var(--motion-fast) var(--motion-curve);
+  }
+  .golden-deck-tile:hover { border-color: var(--border); background: var(--raised); }
+  .golden-deck-tile[aria-checked=true] { border-color: var(--accent-text); background: var(--selected); }
+  /* Longer readings: one row each, the reading first, its witnesses and the mark after it. */
+  .golden-deck-tiles[data-layout=list] .golden-deck-tile {
+    grid-template-areas: "word dots check" "word names check";
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-content: center;
+    align-items: center;
+    column-gap: var(--space-3);
+    min-block-size: calc(var(--control-lg) * 1.75);
+  }
+  .golden-deck-tiles[data-layout=list] .golden-deck-dots { justify-self: end; align-self: end; }
+  .golden-deck-tiles[data-layout=list] .golden-deck-names { justify-self: end; align-self: start; text-align: end; }
+  .golden-deck-word { grid-area: word; min-inline-size: 0; overflow-wrap: anywhere; }
+  .golden-deck-word[data-size=short] { font-size: var(--display-lg); }
+  /* Where readings share syllables, only the ones that differ are marked. */
+  .golden-deck-differs { background: linear-gradient(var(--accent-text), var(--accent-text)) 0 82% / 100% var(--indicator) no-repeat; }
+  .golden-deck-omitted { color: var(--muted); font-family: var(--font-ui); font-size: var(--text-md); font-style: italic; }
+  .golden-deck-check {
+    display: grid;
+    grid-area: check;
+    place-items: center;
+    inline-size: var(--space-6);
+    block-size: var(--space-6);
+    box-sizing: border-box;
+    border: 1px solid var(--border);
+    border-radius: 50%;
+  }
+  .golden-deck-tile[aria-checked=true] .golden-deck-check { border-color: var(--accent); background: var(--accent); }
+  .golden-deck-tile[aria-checked=true] .golden-deck-check::after {
+    content: '';
+    inline-size: 28%;
+    block-size: 50%;
+    border: solid var(--on-accent);
+    border-width: 0 var(--indicator) var(--indicator) 0;
+    transform: translateY(-12%) rotate(45deg);
+  }
+  /* One dot per witness, always in the same order, filled where the witness has this reading. */
+  .golden-deck-dots { display: flex; grid-area: dots; align-self: center; gap: var(--space-1); }
+  .golden-deck-dot { inline-size: var(--space-2); block-size: var(--space-2); box-sizing: border-box; border: 1px solid var(--border); border-radius: 50%; }
+  .golden-deck-dot[data-on=true] { border-color: var(--accent-text); background: var(--accent-text); }
+  .golden-deck-names { grid-area: names; color: var(--muted); font-size: var(--text-xs); line-height: var(--leading-ui); white-space: pre-line; }
+
+  .golden-deck-why { display: grid; gap: var(--space-2); }
+  .golden-deck-why-label { color: var(--muted); font-size: var(--text-sm); }
+  .golden-deck-chips { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+  .golden-deck-chip {
+    min-block-size: var(--control-lg);
+    padding-inline: var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-container);
+    background: var(--raised);
+    color: var(--ink);
+    font-size: var(--text-sm);
+  }
+  .golden-deck-chip[aria-pressed=true] { border-color: var(--accent-text); background: var(--selected); }
+  .golden-deck-why .field { margin: 0; }
+  .golden-deck-reason { display: block; inline-size: 100%; min-block-size: 3lh; max-block-size: 8lh; field-sizing: content; resize: none; }
+
+  .golden-deck-bar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+    gap: var(--space-2);
+    padding: var(--space-3) var(--space-4) calc(var(--space-4) + env(safe-area-inset-bottom));
+    border-block-start: 1px solid var(--hairline);
+  }
+  .golden-deck-bar[hidden] { display: none; }
+  .golden-deck-bar > button { min-block-size: calc(var(--control-lg) + var(--space-1)); }
+  .golden-deck-toast {
+    position: absolute;
+    inset-inline: var(--space-4);
+    inset-block-end: calc(var(--control-lg) + var(--space-12));
+    z-index: var(--layer-raised);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    min-block-size: var(--control-lg);
+    padding-inline: var(--space-4) var(--space-1);
+    border-radius: var(--radius-container);
+    background: var(--overlay);
+    box-shadow: var(--shadow-popover);
+    font-size: var(--text-sm);
+  }
+  .golden-deck-toast[hidden] { display: none; }
+  button.quiet.golden-deck-undo { color: var(--accent-text); font-weight: var(--weight-strong); }
+
+  .golden-deck-sheet {
+    position: absolute;
+    inset: 0;
+    z-index: var(--layer-pane);
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    background: var(--scrim);
+  }
+  .golden-deck-sheet-panel {
+    display: grid;
+    gap: var(--space-3);
+    max-block-size: 75%;
+    overflow: auto;
+    padding: var(--space-3) var(--space-4) calc(var(--space-6) + env(safe-area-inset-bottom));
+    border-start-start-radius: var(--radius-container);
+    border-start-end-radius: var(--radius-container);
+    background: var(--overlay);
+    box-shadow: var(--shadow-dialog);
+  }
+  .golden-deck-sheet-head { display: flex; align-items: center; justify-content: space-between; }
+  .golden-deck-sheet-title { font-weight: var(--weight-strong); }
+  .golden-deck-source { display: grid; gap: var(--space-2); padding-block-start: var(--space-3); border-block-start: 1px solid var(--hairline); }
+  .golden-deck-source-witness { display: grid; gap: var(--space-1); font-size: var(--text-sm); }
+  .golden-deck-source-exact { font-size: var(--text-bo-sm); }
+
+  .golden-deck-done { display: grid; flex: 1; place-content: center; justify-items: center; gap: var(--space-3); text-align: center; }
+  .golden-deck-done-title { margin: 0; font-size: var(--text-lg); font-weight: var(--weight-strong); }
+}

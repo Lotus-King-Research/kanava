@@ -61,6 +61,13 @@ class GoldenChoice(Choice):
     expected_version: int
 
 
+class GoldenClear(Model):
+    """Withdraw the recorded reading at one variant, so it is open again."""
+
+    expected_version: int
+    variant_id: int = Field(ge=1)
+
+
 class Choices(Model):
     choices: list[Choice]
 
@@ -85,6 +92,8 @@ class ReviewedBatch(Model):
 
 
 PAGE_SCALARS = 1200
+# Edition text returned on each side of a variant viewed on its own; the client shows the phrase around it.
+CONTEXT_SCALARS = 400
 
 
 def _page_starts(text: str) -> list[int]:
@@ -331,12 +340,7 @@ class GoldenEditions:
         return self._mutate(draft_id, request, operation_id, self._choose)
 
     def _choose(self, db, draft, version, request):
-        if draft["stage"] not in {"choose", "review", "handoff"} or self._job(db, draft)["state"] in {
-            "running",
-            "queued",
-            "completed",
-        }:
-            fail("REVISION_CONFLICT", "Pause at the reading or review stage to choose a reading.", 409)
+        self._choosing(db, draft)
         variants = self._variants(db, draft)
         if request.variant_id < 1 or request.variant_id > len(variants):
             fail("TARGET_MISMATCH", "This variant is unavailable in the current collation.", 404)
@@ -344,11 +348,34 @@ class GoldenEditions:
         draft["decisions"][str(request.variant_id)] = self._decision(
             request.reading, request.reason, AUDIT_ACTOR.get()
         )
+        return self._reopen_review(db, draft, version)
+
+    def _choosing(self, db, draft):
+        if draft["stage"] not in {"choose", "review", "handoff"} or self._job(db, draft)["state"] in {
+            "running",
+            "queued",
+            "completed",
+        }:
+            fail("REVISION_CONFLICT", "Pause at the reading or review stage to choose a reading.", 409)
+
+    def _reopen_review(self, db, draft, version):
+        """A changed decision voids the review of the choices and returns a handed-off edition to review."""
         draft["review"], draft["review_batches"], draft["review_issues"] = None, {}, []
         if draft["stage"] == "handoff":
             draft["stage"] = "review"
         self._status(db, draft, "paused")
         return self._save(db, draft, version)
+
+    def clear(self, draft_id, request, operation_id):
+        return self._mutate(draft_id, request, operation_id, self._clear)
+
+    def _clear(self, db, draft, version, request):
+        self._choosing(db, draft)
+        if request.variant_id > len(self._variants(db, draft)):
+            fail("TARGET_MISMATCH", "This variant is unavailable in the current collation.", 404)
+        if draft["decisions"].pop(str(request.variant_id), None) is None:
+            return version
+        return self._reopen_review(db, draft, version)
 
     @staticmethod
     def _decision(reading, reason, actor, execution_ref=None):
@@ -413,6 +440,60 @@ class GoldenEditions:
                 "pages": len(starts),
                 "total": len(text),
                 "variants": selected,
+            }
+
+    def variant(self, draft_id, variant_id=None, after=0):
+        """One variant on its own, as it is chosen on a phone: its readings and witnesses, the edition text either
+        side of it, and where it sits. Without a variant, the first one after `after` that still has no recorded
+        reading, wrapping round to the start; none when every variant has one."""
+        with self.r.connection() as db:
+            draft, version = self.r.entity(db, draft_id, kind=KIND)
+            if not draft["collation_ref"]:
+                return None
+            base_text = self.r.content(db, self._base(draft)["text_ref"]).decode()
+            decisions = draft["decisions"]
+            text, mapped = edition_text(base_text, self._variants(db, draft), decisions)
+            open_ids = [site["variant_id"] for site in mapped if str(site["variant_id"]) not in decisions]
+            if variant_id is None:
+                variant_id = next((i for i in open_ids if i > after), open_ids[0] if open_ids else None)
+            elif not 1 <= variant_id <= len(mapped):
+                fail("TARGET_MISMATCH", "That variant is unavailable.", 404)
+            view = {
+                "entity_version": version,
+                "variant_count": len(mapped),
+                "decision_count": len(decisions),
+                "open_count": len(open_ids),
+                "variant": None,
+            }
+            if variant_id is None:
+                return view
+            site = mapped[variant_id - 1]
+            starts = _page_starts(text)
+            witnesses = {item["witness_id"]: item for item in draft["witnesses"]}
+            readings = [
+                {
+                    "text": reading["text"],
+                    "attestations": [
+                        {**a, "locators": locators_at(witnesses[a["witness_id"]], a["start"], a["end"])}
+                        for a in reading["attestations"]
+                    ],
+                }
+                for reading in site["readings"]
+            ]
+            return view | {
+                "variant": {
+                    "variant_id": variant_id,
+                    "reading": site["reading"],
+                    "readings": readings,
+                    "decision": decisions.get(str(variant_id)),
+                    "needs_review": draft["review"] is None,
+                },
+                "before": text[max(0, site["start"] - CONTEXT_SCALARS) : site["start"]],
+                "after": text[site["end"] : site["end"] + CONTEXT_SCALARS],
+                "page": max(0, bisect_right(starts, site["start"]) - 1) + 1,
+                "pages": len(starts),
+                "previous_id": variant_id - 1 if variant_id > 1 else None,
+                "next_id": variant_id + 1 if variant_id < len(mapped) else None,
             }
 
     def evidence(self, edition_id, segment_id):

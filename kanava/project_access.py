@@ -65,7 +65,7 @@ _ROUTES = {
     'publication-documents': {'GET': ('',)},
     'publications': {'GET': ('preview', 'outputs/{format_}')},
     'policies': {'GET': ('table',), 'PATCH': ('table',)},
-    'golden-editions': {'GET': ('', 'text')},
+    'golden-editions': {'GET': ('', 'text', 'variant')},
     'review-runs': {'GET': ('status', 'terminology')},
     'review-records': {'GET': ('',)},
     'review-contexts': {'GET': ('evidence',)},

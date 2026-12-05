@@ -286,18 +286,19 @@
   .golden-source-link { justify-self: start; font-size: var(--text-sm); }
 
   /* The Text view's header needs about 72 interface ems on one line (title, views, witnesses, legend, progress and
-     Close). Narrower, at any interface text size, the views and controls take a second line under the title. */
+     Close). Narrower, at any interface text size and in every view, the views and controls take a second line under
+     the title. */
   .fullscreen-view[data-view=golden] { container: golden-place / inline-size; }
   @container golden-place (width < 72em) {
-    .fullscreen-header:has(.golden-view-controls:not([hidden])) {
+    .fullscreen-header:has(.segmented:not([hidden])) {
       display: grid;
       grid-template-columns: minmax(0, 1fr) auto;
       block-size: auto;
       padding-block: var(--space-2);
     }
-    .fullscreen-header:has(.golden-view-controls:not([hidden])) .pane-actions { display: contents; }
-    .golden-view-bar:has(.golden-view-controls:not([hidden])) { grid-column: 1 / -1; grid-row: 2; flex-wrap: wrap; }
-    .fullscreen-header:has(.golden-view-controls:not([hidden])) .pane-actions > .icon-control { grid-column: 2; grid-row: 1; }
+    .fullscreen-header:has(.segmented:not([hidden])) .pane-actions { display: contents; }
+    .golden-view-bar:has(.segmented:not([hidden])) { grid-column: 1 / -1; grid-row: 2; flex-wrap: wrap; }
+    .fullscreen-header:has(.segmented:not([hidden])) .pane-actions > .icon-control { grid-column: 2; grid-row: 1; }
     .golden-view-activity { flex-wrap: wrap; }
   }
   /* Narrower still, each step's choice goes under its name. */

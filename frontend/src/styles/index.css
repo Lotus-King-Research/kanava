@@ -13,6 +13,7 @@
 @import './features/app-navigation.css';
 @import './features/projects.css';
 @import './features/golden-edition.css';
+@import './features/golden-deck.css';
 @import './features/places.css';
 @import './features/publish.css';
 @import './features/translation-versions.css';
