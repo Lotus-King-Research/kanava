@@ -170,6 +170,7 @@
   /* Each project in the list, with its settings one step away beside it. */
   .library-row { display: flex; align-items: flex-start; gap: var(--space-1); }
   .library-row > .project-link { flex: 1; min-width: 0; }
+  .library-row > .project-ready { margin-top: var(--space-3); min-width: 0; }
   .library-row > .library-settings { flex: none; margin-top: var(--space-3); color: var(--muted); }
   .library-row > .library-settings:hover { color: var(--ink); }
   .library-count { flex: none; margin: var(--space-2) 0; font-size: var(--text-sm); }
