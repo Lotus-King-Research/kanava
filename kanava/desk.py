@@ -168,6 +168,19 @@ def place(services, project_id):
         return summary
 
 
+# What the Library table lists under Activity & attention, each with its singular and plural reading.
+ATTENTION = (('alignment', 'passage needs alignment', 'passages need alignment'),
+             ('draft', 'unaccepted draft', 'unaccepted drafts'),
+             ('untranslated', 'untranslated passage', 'untranslated passages'),
+             ('ai_findings', 'passage with AI findings', 'passages with AI findings'),
+             ('policy_updates', 'passage with policy updates', 'passages with policy updates'))
+
+
+def attention_counts(totals):
+    """Each nonzero count as a phrase that agrees with its number: "1 passage needs alignment", "3 unaccepted drafts"."""
+    return [f'{totals[key]} {one if totals[key] == 1 else many}' for key, one, many in ATTENTION if totals.get(key)]
+
+
 def _overview(services, db, project, summary):
     """Current-source coverage and project review debt in the same read snapshot as the desk."""
     from .passages import FILTERS
@@ -212,11 +225,7 @@ def _overview(services, db, project, summary):
         attention.append('No current translation editions')
     elif totals['total'] is None:
         attention.append('Source not segmented')
-    for key, text in (('alignment', 'need alignment'), ('draft', 'unaccepted drafts'),
-                      ('untranslated', 'untranslated passages'), ('ai_findings', 'passages with AI findings'),
-                      ('policy_updates', 'passages with policy updates')):
-        if totals[key]:
-            attention.append(f'{totals[key]} {text}')
+    attention.extend(attention_counts(totals))
     priority = (0 if any(jobs[state] for state in ('blocked', 'failed', 'paused')) else
                 1 if jobs['running'] or jobs['queued'] else 2 if sum(assignments.values()) or attention else 3)
     summary['editions'] = current

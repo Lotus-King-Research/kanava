@@ -59,6 +59,20 @@
   input[type=checkbox], input[type=radio] { min-height: 0; margin: 0; padding: 0; accent-color: var(--accent); }
   input[type=range] { min-width: 0; margin: 0; padding: 0; border: 0; background: none; accent-color: var(--accent-text); }
   input[type=color] { width: 100%; padding: var(--space-1); }
+  /* A file picker keeps the platform's control (its label, focus and file dialog) but draws its button as ours. */
+  input[type=file] { display: flex; align-items: center; padding: 0 var(--space-1); color: var(--muted); font-size: var(--text-sm); cursor: pointer; }
+  input[type=file]::file-selector-button {
+    min-height: var(--control-sm);
+    margin-inline-end: var(--space-3);
+    padding: 0 var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-control);
+    background: var(--control);
+    color: var(--ink);
+    font: inherit;
+    cursor: pointer;
+  }
+  input[type=file]:hover::file-selector-button { background: var(--control-hover); }
 
   /* One icon button: every icon-only control in the bar, toolbar, panes and passage tools. */
   .icon-control {

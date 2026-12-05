@@ -1243,7 +1243,8 @@ class Workbench {
       const [id] = conflicted; await this.goToPassage(id, false);
       this.scroll.querySelector<HTMLElement>(`.pair-row[data-segment="${id}"] .recovery`)?.focus({preventScroll: true}); return;
     }
-    await this.flush(true); notify('Saved to the library.');
+    // The bar already says Saving… then Saved; a toast would only repeat it.
+    await this.flush(true);
   }
   private rememberView(view = this.view) {
     if (!this.project || !this.edition) return;
@@ -1565,6 +1566,8 @@ class Workbench {
   private async activate(id: number, render = true):Promise<void> {
     const ticket=++this.activationIntent;
     if (!this.edition) return; if (this.selectionSegment !== id || this.selectionEdition !== this.edition.translation_edition_id) this.selected = null; const moved = this.active !== id; this.active = id; this.scroll.querySelectorAll('.segment-row').forEach(row => row.classList.toggle('active', (row as HTMLElement).dataset.segment === String(id)));
+    // A selection left in another passage is no longer what Words answers, so it does not stay marked there.
+    if (moved) {const chosen = getSelection(), row = this.scroll.querySelector(`.segment-row[data-segment="${id}"]`); if (chosen?.rangeCount && chosen.anchorNode && row && !row.contains(chosen.anchorNode) && this.scroll.contains(chosen.anchorNode)) chosen.removeAllRanges();}
     if (moved && this.focusMode && this.view === 'editor') void this.viewport?.hold(id, this.focusLine());
     const eid = this.edition.translation_edition_id; const state = await api<SegmentState>(`/editions/${eid}/segments/${id}`); if (ticket!==this.activationIntent||this.active !== id || this.edition?.translation_edition_id !== eid) return;
     const local=this.sessions.get(id);if(local&&((state.draft?.sequence??0)<local.sequence||(state.head?.revision??0)<local.revision))return this.activate(id,render);
@@ -2009,7 +2012,9 @@ class Workbench {
       settings = created; this.projectSettings = created; return created;
     };
     const show = async (next: SettingsSection) => {
-      const own = ++ticket; leave?.(); leave = undefined; current = next; this.settingsSection = next; view.section = next;
+      const own = ++ticket, moved = current !== null && current !== next; leave?.(); leave = undefined; current = next; this.settingsSection = next; view.section = next;
+      // Another section opens at its top, not at the depth the last one was read to.
+      if (moved) body.scrollTop = 0;
       for (const link of nav.querySelectorAll<HTMLElement>('[data-section]')) {if (link.dataset.section === next) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current');}
       const title = settingsSections.find(([key]) => key === next)![1], panel = el('section', 'settings-panel'), parts = projectParts[next];
       // A project section's own parts are its regions (General, Processing…); other sections are one region each.

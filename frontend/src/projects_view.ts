@@ -3,6 +3,7 @@ import {iconButton} from './navigation_icons';
 import {timestamp} from './dates';
 import {describe, type EditionProgress, type TextStatus} from './processing_status';
 import {pipelineStages} from './project_pipeline';
+import {count} from './labels';
 import type {Project, ProjectDetail} from './types';
 
 type Counts = Record<'untranslated' | 'draft' | 'alignment' | 'ai_findings' | 'policy_updates' | 'not_ready' | 'ready', number>;
@@ -212,7 +213,8 @@ export class ProjectsView {
     for (const e of summary.editions) {
       container.append(el('h4', '', `${e.name} · ${e.target_language}`), el('p', '', e.total === null ? 'No segmented passages' :
         `${pair(e.total - e.counts.untranslated, e.total)} with text · ${n(e.accepted)} accepted · ${n(e.ready)} Ready`),
-      el('p', 'muted', `${n(e.counts.draft)} drafts · ${n(e.counts.alignment)} need alignment · ${n(e.counts.ai_findings)} passages with AI findings · ${n(e.counts.policy_updates)} with policy updates`));
+      el('p', 'muted', [count(e.counts.draft, 'draft'), count(e.counts.alignment, 'passage needs alignment', 'passages need alignment'),
+        count(e.counts.ai_findings, 'passage with AI findings', 'passages with AI findings'), count(e.counts.policy_updates, 'passage with policy updates', 'passages with policy updates')].join(' · ')));
     }
     const o = summary.overview;
     container.append(el('p', '', `${n(o.open_threads)} open notes · ` + Object.entries(o.assignments).map(([who, count]) => `${n(count)} ${who === 'unassigned' ? who : 'for ' + who}`).join(' · ')));
