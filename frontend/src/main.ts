@@ -1741,7 +1741,7 @@ class Workbench {
     let head = '', sentence = '';
     if (!state) {head = ''; sentence = '';}
     else if (!state.head) {head = 'Not translated yet'; sentence = this.acceptsOnReady(state) ? 'Mark Ready accepts this draft as its first revision.' : 'Accept an aligned translation revision before marking Ready.';}
-    else if (state.ready) {head = 'Ready'; sentence = state.needs_policy_review ? 'The glossary or guidelines changed after you marked it Ready.' : 'You marked it Ready. Reopen the review to work on it again.';}
+    else if (state.ready) {head = 'Ready'; sentence = state.needs_policy_review ? 'The glossary or guidelines changed after approval.' : 'Reopen the review to work on this passage.';}
     else if (active) {
       head = fix!.state === 'paused' ? 'Revision paused' : fix!.state === 'blocked' ? 'Revision blocked' : fix!.state === 'failed' ? 'Revision failed'
         : fix!.stage === 'fix_review' ? 'The reviewer is checking the revision' : 'The translator is revising';

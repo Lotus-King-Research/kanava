@@ -48,6 +48,7 @@ def test_shared_project_retains_one_working_copy_and_revokes_access(hosted):
     editor = TestClient(app, base_url=ORIGIN, cookies={COOKIE: app.state.accounts.issue(second, 'session')})
     own_project, _, _ = create(editor, 'Editor project', 'ཡིག།')
     assert editor.get(path).status_code == 404
+    assert editor.get(path + '/ready').status_code == 404
     assert editor.get(passage).status_code == 404
     assert owner.put(access, headers=USER, json={'username': 'unknown'}).status_code == 404
     for _ in range(2):
@@ -56,6 +57,7 @@ def test_shared_project_retains_one_working_copy_and_revokes_access(hosted):
     assert owner.get(access).json() == {'owner': 'first', 'editors': [{'id': second, 'username': 'second', 'enabled': 1}]}
     assert editor.put(access, headers=USER, json={'username': 'second'}).status_code == 404
     assert editor.get(path).json()['shared_by'] == 'first'
+    assert editor.get(path + '/ready').json()['state'] == 'blocked'
     assert {item['project_id'] for item in editor.get('/api/projects').json()} == {project, own_project}
     assert {item['project_id'] for item in owner.get('/api/projects').json()} == {project, private}
     page = editor.get('/api/library?limit=1').json()
@@ -107,6 +109,9 @@ def test_shared_project_retains_one_working_copy_and_revokes_access(hosted):
         assert reopened.get(passage, headers=agent).json()['draft']['text'] == 'Dharma.'
         ready = reopened.post(passage + '/ready', headers={**agent, 'X-Operation-Id': 'agent-ready'},
                               json={'revision': 1, 'ready': True})
+        assert ready.status_code == 403 and ready.json()['code'] == 'HUMAN_REVIEW_REQUIRED'
+        ready = reopened.post(path + '/ready', headers={**agent, 'X-Operation-Id': 'agent-project-ready'},
+                              json={'snapshot_ref': 'a' * 64})
         assert ready.status_code == 403 and ready.json()['code'] == 'HUMAN_REVIEW_REQUIRED'
     assert owner.delete(f'{access}/{second}', headers=USER).status_code == 200
     assert editor.get(path).status_code == 404

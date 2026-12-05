@@ -342,6 +342,10 @@ class ReadyInput(Model):
     ready: bool = True
 
 
+class ProjectReadyInput(Model):
+    snapshot_ref: Hash
+
+
 def validate_prose_marks(text: str, marks: list[Mark]) -> None:
     """Presentation ranges are scalar offsets into exact retained plain text."""
     from urllib.parse import urlsplit
