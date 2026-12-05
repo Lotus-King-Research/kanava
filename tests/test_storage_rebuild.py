@@ -1,10 +1,12 @@
 """storage-rebuild moves a library between storage schemas without changing any content."""
 
+import errno
 import fcntl
 import json
 import os
 import shutil
 import sqlite3
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -100,6 +102,23 @@ def test_another_rebuild_in_progress_is_not_overwritten(library):
     assert error.value.code == "REBUILD_CONFLICT"
 
 
+@pytest.mark.parametrize("marked", [False, True])
+def test_rebuild_keeps_an_unrelated_done_directory(library, marked):
+    directory, _ = library
+    done = directory / f"{STAGE}.done"
+    done.mkdir()
+    backup = done / "backup"
+    backup.write_bytes(b"keep this backup")
+    if marked:
+        (done / "source.json").write_text(json.dumps(
+            {"library_id": "another_library", "source_schema": storage.SCHEMA_VERSION, "schema": OTHER}))
+
+    assert rebuild(directory, schema=storage.SCHEMA_VERSION)["unchanged"]
+    assert backup.read_bytes() == b"keep this backup"
+    assert rebuild(directory, schema=OTHER, swap=True)["swapped"]
+    assert backup.read_bytes() == b"keep this backup"
+
+
 def test_rebuild_shares_what_the_live_writer_shares(tmp_path):
     source = Repository(tmp_path / "library", schema=1)
     big = {"whole_source": {"text": "བོད་" * 300}}
@@ -135,7 +154,7 @@ def test_an_interrupted_swap_always_leaves_a_whole_database(library, monkeypatch
     before = contents(directory)
     rebuild(directory, schema=OTHER)
     replace, rename, rmtree = os.replace, os.rename, shutil.rmtree
-    done = directory / f"{STAGE}.done"
+    stage = directory / STAGE
 
     def interrupted(real, at):
         def call(*args, **kwargs):
@@ -157,21 +176,86 @@ def test_an_interrupted_swap_always_leaves_a_whole_database(library, monkeypatch
         rebuild(directory, schema=OTHER, swap=True)
     monkeypatch.undo()
     assert Repository(directory).schema == OTHER and contents(directory) == before
-    assert (directory / STAGE / "source.json").is_file()
+    assert (stage / "source.json").is_file()
     again = rebuild(directory, schema=OTHER, swap=True)
-    assert again["unchanged"] and not (directory / STAGE).exists() and not done.exists()
+    assert again["unchanged"] and not stage.exists()
     assert len(list(directory.glob("kanava.sqlite3.schema*-*"))) == 1
 
     # While the stage's files were being deleted: nothing named as a stage is left behind.
     rebuild(directory, schema=storage.SCHEMA_VERSION)
-    monkeypatch.setattr(shutil, "rmtree", interrupted(
-        rmtree, lambda path, *_, **options: path == done and not options.get("ignore_errors")))
-    with pytest.raises(OSError):
+    leftovers = stage / "leftovers"
+    leftovers.mkdir()
+    (leftovers / "removed").touch()
+    (leftovers / "remaining").touch()
+
+    def remove_partway(path, *args, **kwargs):
+        if path.name == leftovers.name:
+            (path / "removed").unlink(missing_ok=True)
+            raise PermissionError("unfinished cleanup")
+        return rmtree(path, *args, **kwargs)
+
+    monkeypatch.setattr(shutil, "rmtree", remove_partway)
+    with pytest.raises(PermissionError, match="unfinished cleanup"):
         rebuild(directory, schema=storage.SCHEMA_VERSION, swap=True)
+    done, = directory.glob(f"{STAGE}.done-*")
+    assert not (done / "leftovers" / "removed").exists()
+    assert (done / "leftovers" / "remaining").is_file()
+    assert (done / "source.json").is_file()
+    assert Repository(directory).schema == storage.SCHEMA_VERSION and not stage.exists()
+    with pytest.raises(PermissionError, match="unfinished cleanup"):
+        rebuild(directory, schema=storage.SCHEMA_VERSION)
+    with pytest.raises(PermissionError, match="unfinished cleanup"):
+        rebuild(directory, schema=OTHER, swap=True)
+    assert Repository(directory).schema == storage.SCHEMA_VERSION and contents(directory) == before
     monkeypatch.undo()
-    assert Repository(directory).schema == storage.SCHEMA_VERSION and not (directory / STAGE).exists()
     assert rebuild(directory, schema=storage.SCHEMA_VERSION)["unchanged"] and not done.exists()
-    assert rebuild(directory, schema=OTHER)["copied_artifacts"] > 0
+    assert rebuild(directory, schema=OTHER, swap=True)["swapped"]
+    assert contents(directory) == before
+
+
+def test_rebuild_clears_a_marked_done_directory_from_an_older_run(library, monkeypatch):
+    directory, _ = library
+    done = directory / f"{STAGE}.done"
+    done.mkdir()
+    marker = done / "source.json"
+    marker.write_text(json.dumps(
+        {"library_id": "library_rebuild", "source_schema": OTHER, "schema": storage.SCHEMA_VERSION}))
+    (done / "kanava.sqlite3-shm").touch()
+    read_text = Path.read_text
+
+    def unreadable_marker(path, *args, **kwargs):
+        if path == marker:
+            raise PermissionError("stage marker unreadable")
+        return read_text(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_text", unreadable_marker)
+        with pytest.raises(PermissionError, match="stage marker unreadable"):
+            rebuild(directory, schema=storage.SCHEMA_VERSION)
+        with pytest.raises(PermissionError, match="stage marker unreadable"):
+            rebuild(directory, schema=OTHER, swap=True)
+    assert Repository(directory).schema == storage.SCHEMA_VERSION
+    assert rebuild(directory, schema=storage.SCHEMA_VERSION)["unchanged"]
+    assert not done.exists()
+
+
+def test_cleanup_interrupted_after_marker_removal_allows_the_next_swap(library, monkeypatch):
+    directory, _ = library
+    rmdir = Path.rmdir
+
+    def interrupt_rmdir(path):
+        if path.parent == directory and path.name.startswith(f"{STAGE}.done-"):
+            assert list(path.iterdir()) == []
+            raise PermissionError("interrupted after marker removal")
+        return rmdir(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "rmdir", interrupt_rmdir)
+        with pytest.raises(PermissionError, match="interrupted after marker removal"):
+            rebuild(directory, schema=OTHER, swap=True)
+    done, = directory.glob(f"{STAGE}.done-*")
+    assert rebuild(directory, schema=OTHER)["unchanged"] and done.is_dir()
+    assert rebuild(directory, schema=storage.SCHEMA_VERSION, swap=True)["swapped"]
 
 
 def test_a_stopped_rebuild_resumes_and_an_unreadable_stage_is_refused(library):
@@ -182,10 +266,17 @@ def test_a_stopped_rebuild_resumes_and_an_unreadable_stage_is_refused(library):
         {"library_id": "library_rebuild", "source_schema": storage.SCHEMA_VERSION, "schema": OTHER}))
     assert rebuild(directory, schema=OTHER)["copied_artifacts"] > 0
     shutil.rmtree(stage)
-    partial = directory / f"{STAGE}.partial"  # a run stopped while preparing its stage
+    partial = directory / f"{STAGE}.partial"
     partial.mkdir()
-    (partial / "kanava.sqlite3").write_bytes(b"not a database")
-    assert rebuild(directory, schema=OTHER)["copied_artifacts"] > 0 and not partial.exists()
+    backup = partial / "backup"
+    backup.write_bytes(b"keep this backup")
+    stopped = directory / f"{STAGE}.partial-stopped"
+    stopped.mkdir()
+    (stopped / "source.json").write_text(json.dumps(
+        {"library_id": "library_rebuild", "source_schema": storage.SCHEMA_VERSION, "schema": OTHER}))
+    (stopped / "kanava.sqlite3").touch()
+    assert rebuild(directory, schema=OTHER)["copied_artifacts"] > 0 and not stopped.exists()
+    assert backup.read_bytes() == b"keep this backup"
     (stage / "source.json").write_text("{")
     with pytest.raises(KanavaError) as error:
         rebuild(directory, schema=OTHER)
@@ -218,6 +309,27 @@ def test_one_rebuild_per_library_at_a_time(library):
     finally:
         os.close(held)
     assert rebuild(directory, schema=OTHER)["copied_artifacts"] > 0
+
+
+def test_a_failed_flock_closes_the_library_descriptor(library, monkeypatch):
+    directory, _ = library
+    held = []
+
+    def fail_flock(fd, _):
+        held.append(fd)
+        raise OSError("flock failed")
+
+    monkeypatch.setattr(fcntl, "flock", fail_flock)
+    with pytest.raises(OSError, match="flock failed"):
+        rebuild(directory, schema=OTHER)
+    fd, = held
+    try:
+        os.fstat(fd)
+    except OSError as error:
+        assert error.errno == errno.EBADF
+    else:
+        os.close(fd)
+        pytest.fail("the library directory descriptor is still open")
 
 
 def test_a_swap_keeps_a_database_retained_under_the_same_name(library, monkeypatch):
