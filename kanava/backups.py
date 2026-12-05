@@ -15,7 +15,6 @@ import json
 import logging
 import os
 import re
-import shutil
 import sqlite3
 import stat
 import sys
@@ -55,19 +54,20 @@ MAX_FILES = 100000
 HASH = re.compile(r"^[0-9a-f]{64}$")
 FONTS = Path(__file__).resolve().parent.parent / "frontend" / "public" / "fonts"
 STAGING = ".kanava-backup-"  # prefix of each run's snapshot folder in the backup directory
+STAGING_MARK = ".kanava-staging"  # written into each such folder; a sweep removes no folder without it
 log = logging.getLogger(__name__)
 
 
 @contextmanager
-def folder_lock(path, operation):
-    """flock a folder, never through a symbolic link; yields False if it is busy or cannot be locked."""
-    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+def folder_lock(path, operation, *, dir_fd=None):
+    """flock a folder, never through a symbolic link; yields its descriptor, or None if busy or unlockable."""
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dir_fd)
     try:
         try:
             fcntl.flock(fd, operation)
-            held = True
+            held = fd
         except OSError:
-            held = False
+            held = None
         yield held
     finally:
         os.close(fd)  # releases the lock, as the kernel does for a killed process
@@ -75,47 +75,65 @@ def folder_lock(path, operation):
 
 @contextmanager
 def staging_folder(directory):
-    """A run's staging folder, locked until removed, so that a sweep can tell it from a killed run's."""
+    """A run's staging folder, marked and locked until removed, so a sweep can tell it from a killed run's."""
     with ExitStack() as stack:
         # Folders appear only under the directory's shared lock, so no sweep sees one its run has not locked.
         with folder_lock(directory, fcntl.LOCK_SH):
             folder = tempfile.TemporaryDirectory(prefix=STAGING, dir=directory)
             stack.enter_context(folder_lock(folder.name, fcntl.LOCK_EX | fcntl.LOCK_NB))
-            path = stack.enter_context(folder)  # removed before its lock is released
-        yield Path(path)
+            path = Path(stack.enter_context(folder))  # removed before its lock is released
+            (path / STAGING_MARK).touch(exist_ok=False)
+        yield path
 
 
 def remove_stale_staging(directory):
     """Remove staging folders, each a full database copy, that runs killed mid-backup left in a directory.
 
-    A run holds its folder's lock until the folder is gone, and the kernel releases a killed run's lock.
-    So only unheld `.kanava-backup-*` folders directly in this directory are removed, never a live run's,
-    whatever process or library it belongs to. Where the file system cannot lock, nothing is removed.
-    Never raises.
+    A run marks its folder and holds its lock until the folder is gone; the kernel releases a killed run's lock.
+    So only an unlocked, marked `.kanava-backup-*` folder directly in this directory, holding nothing but
+    regular files, is removed, file by file. A live run's folder, a library or any other folder that merely
+    shares the name is never touched, nor what an older release left unmarked. Where the file system cannot
+    lock, nothing is removed. Never raises.
     """
     removed = []
     try:
-        with folder_lock(directory, fcntl.LOCK_EX) as held:  # no run is between creating and locking a folder
-            if not held:
+        with folder_lock(directory, fcntl.LOCK_EX) as parent:  # no run is between creating and locking a folder
+            if parent is None:
                 return removed
-            with os.scandir(directory) as entries:
-                folders = [
-                    e.path for e in entries if e.name.startswith(STAGING) and e.is_dir(follow_symlinks=False)
+            with os.scandir(parent) as entries:
+                names = [
+                    e.name for e in entries if e.name.startswith(STAGING) and e.is_dir(follow_symlinks=False)
                 ]
-            for folder in folders:
+            for name in names:
+                path = os.path.join(directory, name)
                 try:
-                    with folder_lock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB) as stale:
-                        if stale:
-                            shutil.rmtree(folder)
-                            removed.append(folder)
-                            log.warning("Removed %s, left behind by a backup that was killed.", folder)
+                    if remove_staging_folder(parent, name):
+                        removed.append(path)
+                        log.warning("Removed %s, left behind by a backup that was killed.", path)
                 except FileNotFoundError:
                     pass  # its run finished meanwhile
                 except OSError as exc:
-                    log.warning("Could not remove the backup staging folder %s: %s", folder, exc)
+                    log.warning("Could not remove the backup staging folder %s: %s", path, exc)
     except OSError:
         pass  # e.g. no backup has created the directory yet
     return removed
+
+
+def remove_staging_folder(parent, name):
+    """Remove one folder of the locked directory if no run holds it and it is provably a staging folder."""
+    with folder_lock(name, fcntl.LOCK_EX | fcntl.LOCK_NB, dir_fd=parent) as folder:
+        if folder is None:
+            return False  # a live run's, or the file system cannot tell
+        with os.scandir(folder) as it:
+            entries = list(it)
+        marked = any(e.name == STAGING_MARK for e in entries)
+        if not marked or not all(e.is_file(follow_symlinks=False) for e in entries):
+            return False  # not provably a staging folder, so never removed
+        # The mark goes last, so a folder left partly removed is still recognised next time.
+        for entry in sorted(entries, key=lambda e: e.name == STAGING_MARK):
+            os.unlink(entry.name, dir_fd=folder)
+        os.rmdir(name, dir_fd=parent)
+    return True
 
 
 def fsync_directory(path):

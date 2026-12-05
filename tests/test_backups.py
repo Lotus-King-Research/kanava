@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 from kanava import incremental_backups
 from kanava.api import Services, create_app
-from kanava.backups import Backups, audit_database, hash_file, publish_directory
+from kanava.backups import STAGING_MARK, Backups, audit_database, hash_file, publish_directory
 from kanava.contracts import BackupTask, DraftSave
 from kanava.domain import Workspace
 from kanava.editing import Editor
@@ -342,13 +342,18 @@ def test_a_killed_backups_staging_copy_is_removed_but_a_running_backups_is_kept(
     runner.start()
     outside = tmp_path_factory.mktemp("outside")
     (outside / "keep.txt").write_text("not a backup")
+    killed = directory / ".kanava-backup-killed01"
+
+    def leave_killed_copy():
+        # A run killed mid-backup leaves its marked staging folder, with a full database copy, and no lock on it.
+        killed.mkdir()
+        (killed / STAGING_MARK).touch()
+        (killed / "kanava.sqlite3").write_bytes(b"\0" * 4096)
+
     try:
         assert staged.wait(30)
         [live] = directory.glob(".kanava-backup-*")
-        # A run killed mid-backup leaves its staging folder, with a full database copy, and no lock on it.
-        killed = directory / ".kanava-backup-x_pd05c8"
-        killed.mkdir()
-        (killed / "kanava.sqlite3").write_bytes(b"\0" * 4096)
+        leave_killed_copy()
         # Only real folders with the staging prefix, directly in the backup directory, are the sweep's.
         (directory / ".kanava-backup-link").symlink_to(outside, target_is_directory=True)
         (directory / ".kanava-verify-keep").mkdir()
@@ -363,7 +368,7 @@ def test_a_killed_backups_staging_copy_is_removed_but_a_running_backups_is_kept(
         assert not killed.exists() and live.is_dir()
 
         # Each run sweeps its directory again before it stages another copy.
-        killed.mkdir()
+        leave_killed_copy()
         completed(b, b.enqueue("after-restart"))
         assert not killed.exists() and live.is_dir()
     finally:
@@ -380,6 +385,7 @@ def test_where_folders_cannot_be_locked_backups_run_and_nothing_is_swept(library
     directory = Path(b.status()["preferences"]["directory"])
     unproven = directory / ".kanava-backup-unproven"
     unproven.mkdir(parents=True)
+    (unproven / STAGING_MARK).touch()
 
     def unsupported(fd, operation):
         raise OSError(errno.ENOTSUP, "Operation not supported")
@@ -388,6 +394,31 @@ def test_where_folders_cannot_be_locked_backups_run_and_nothing_is_swept(library
     completed(b, b.enqueue("unlockable"))
     assert unproven.is_dir()
     assert [p.name for p in directory.glob(".kanava-backup-*")] == [unproven.name]
+
+
+def test_the_sweep_never_removes_a_library_or_a_folder_no_run_staged(tmp_path_factory, caplog):
+    # A live library whose folder merely has the staging prefix, backed up into its parent (review of #260).
+    parent = tmp_path_factory.mktemp("parent")
+    library = parent / ".kanava-backup-library"
+    b = Backups(Workspace(Repository(library)))
+    prefs = b.status()
+    b.save_preferences({**prefs["preferences"], "directory": str(parent)}, prefs["version"])
+    # Even a stray mark does not make it one: a run's staging folder holds nothing but files.
+    (library / STAGING_MARK).touch()
+    # An older release left its copies unmarked, so they are not provably staging folders either.
+    legacy = parent / ".kanava-backup-x_pd05c8"
+    legacy.mkdir()
+    (legacy / "kanava.sqlite3").write_bytes(b"left by an older release")
+    killed = parent / ".kanava-backup-killed01"
+    killed.mkdir()
+    (killed / STAGING_MARK).touch()
+    (killed / "kanava.sqlite3").write_bytes(b"\0" * 4096)
+    assert [Path(p).name for p in b.sweep()] == [killed.name]
+    assert "Could not remove" not in caplog.text  # nothing in the library was even attempted
+    assert (library / "kanava.sqlite3").is_file() and (library / "backup-incoming").is_dir()
+    assert (legacy / "kanava.sqlite3").read_bytes() == b"left by an older release"
+    completed(b, b.enqueue("still-backs-up"))
+    assert sorted(p.name for p in parent.glob(".kanava-backup-*")) == [library.name, legacy.name]
 
 
 def test_http_backup_download_upload_restore_and_preferences(tmp_path):
