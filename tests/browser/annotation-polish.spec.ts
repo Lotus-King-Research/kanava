@@ -4,7 +4,7 @@ const headers={'X-Kanava-Client':'annotation-polish'};
 async function open(page:Page){const p=await(await page.request.post('/__test/alignment/project',{headers})).json();await page.goto('/');await chooseProject(page,new RegExp(p.project.title));const eid=await page.getByLabel('Translation edition',{exact:true}).inputValue();return {p,pid:p.project.project_id,eid};}
 const pane=(page:Page)=>page.locator('#passage-inspector .conversation');
 const threads=(page:Page)=>pane(page).locator('.conv-thread[data-status]');
-async function showPair(page:Page,id=1){await page.locator(`.pair-row[data-segment="${id}"]`).hover();await page.locator(`.pair-row[data-segment="${id}"]`).getByRole('button',{name:'Review',exact:true}).click();await expect(page.locator('#passage-inspector .inspector-header .pane-title')).toHaveText(`Passage ${String(id).padStart(2,'0')}`);await expect(pane(page)).toBeVisible();}
+async function showPair(page:Page,id=1){await page.locator(`.pair-row[data-segment="${id}"]`).hover();await page.locator(`.pair-row[data-segment="${id}"]`).getByRole('button',{name:'Review',exact:true}).click();await expect(page.locator('#passage-inspector .inspector-header .pane-title')).toHaveText(`Passage ${id}`);await expect(pane(page)).toBeVisible();}
 async function create(page:Page,pid:string,eid:string,body:string,parent_id?:string){const response=await page.request.post(`/api/projects/${pid}/threads`,{headers,data:{operation_id:crypto.randomUUID(),note_id:crypto.randomUUID(),edition_id:eid,segment_id:1,parent_id:parent_id??null,body,assigned_to:'reviewer'}});expect(response.ok()).toBe(true);return response.json();}
 async function change(page:Page,pid:string,eid:string,note:any,patch:object){const response=await page.request.patch(`/api/projects/${pid}/threads/${note.annotation_id}`,{headers,data:{operation_id:crypto.randomUUID(),edition_id:eid,expected_revision:note.entity_version,...patch}});expect(response.ok()).toBe(true);return response.json();}
 
@@ -69,7 +69,7 @@ test('AI completion never overwrites typing whose draft save is still in flight'
 test('opening an anchored note from another edition follows the same pair thread',async({page})=>{
   const {pid,eid,p}=await open(page);const other=p.editions.find((e:any)=>e.translation_edition_id!==eid).translation_edition_id;await create(page,pid,other,'Belongs to the other edition.');
   await menuCommand(page, 'Notes');await expect(page.locator('.thread-card')).toHaveCount(1);
-  await page.locator('.thread-card').getByRole('button',{name:'Passage 01',exact:true}).click();await expect(page.getByLabel('Translation edition',{exact:true})).toHaveValue(other);
-  await expect(page.locator('#passage-inspector .inspector-header .pane-title')).toHaveText('Passage 01');await expect(threads(page)).toContainText('Belongs to the other edition.');
+  await page.locator('.thread-card').getByRole('button',{name:'Passage 1',exact:true}).click();await expect(page.getByLabel('Translation edition',{exact:true})).toHaveValue(other);
+  await expect(page.locator('#passage-inspector .inspector-header .pane-title')).toHaveText('Passage 1');await expect(threads(page)).toContainText('Belongs to the other edition.');
   await pane(page).getByRole('textbox',{name:'New note',exact:true}).fill('Continue in the destination pair.');await pane(page).locator('.conv-start').getByRole('button',{name:'Add note',exact:true}).click();await expect(threads(page)).toHaveCount(2);
 });

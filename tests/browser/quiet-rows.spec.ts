@@ -67,7 +67,7 @@ test('each passage is one tab stop, and the toolbar is reached with Ctrl/⌘ + A
 
 test('the gutter shows state by shape: findings are marked, and each stage has its own glyph', async ({page}) => {
   await open(page);
-  const finding = row(page, 9).getByRole('button', {name: '1 AI finding to review', exact: true});
+  const finding = row(page, 9).getByRole('button', {name: '1 finding to review', exact: true});
   await expect(finding).toHaveAttribute('data-mark', 'finding'); await expect(finding).toContainText('1');
   await expect(page.locator('.pair-row [data-mark=finding]')).toHaveCount(1);
   await expect(row(page, 2).getByRole('img', {name: 'Translated · awaiting review', exact: true})).toHaveAttribute('data-shape', 'translated');

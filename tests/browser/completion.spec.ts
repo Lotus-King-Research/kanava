@@ -1,4 +1,4 @@
-import {menuCommand, openSettings, openProjectSettings} from './navigation_helpers';
+import {menuCommand, openGuidelines, openSettings, openProjectSettings} from './navigation_helpers';
 import {collectionSettings} from './navigation_helpers';
 import {openPublish} from './view_helpers';
 import {chooseProject} from './navigation_helpers';
@@ -169,7 +169,7 @@ test('guideline presets apply as undoable drafts, keep blank style explicit, and
 
 test('policy impact opens the attributed edition and exact source passage without changing readiness', async ({page}) => {
   const p = await open(page);
-  await menuCommand(page, 'Guidelines');
+  await openGuidelines(page);
   await page.getByRole('textbox', {name: 'Style and voice', exact: true}).fill('Explicit new review requirement.');
   await page.getByRole('button', {name: 'Apply changes', exact: true}).click();
   await expect(page.locator('.policy-save-status')).toHaveText('Saved revision 1');
@@ -180,7 +180,7 @@ test('policy impact opens the attributed edition and exact source passage withou
   await expect(page.getByRole('textbox', {name: 'Translation passage 1', exact: true})).toBeVisible();
   // The Guidelines view gives way to the passage, whose Review tab carries policy findings.
   await expect(page.locator('.fullscreen-view')).toHaveCount(0); await expect(page.getByRole('tab', {name: /^Review/})).toHaveAttribute('aria-selected', 'true');
-  await expect(page.locator('#passage-inspector .inspector-header .pane-title')).toHaveText('Passage 01');
+  await expect(page.locator('#passage-inspector .inspector-header .pane-title')).toHaveText('Passage 1');
   for (const edition of p.editions) expect((await (await page.request.get(`/api/editions/${edition.translation_edition_id}/segments/1`)).json()).ready).toBeFalsy();
 });
 

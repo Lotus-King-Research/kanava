@@ -42,7 +42,7 @@ for (const actual of [false, true]) {
     if (actual) {
       await goToPassage(page, 2); const supplement = page.locator('.pair-row[data-segment="2"]'); await supplement.hover();
       // Navigation updates the already-open conversation; clicking its toggle would close it.
-      await expect(page.locator('#passage-inspector .inspector-header .pane-title')).toHaveText('Passage 02');
+      await expect(page.locator('#passage-inspector .inspector-header .pane-title')).toHaveText('Passage 2');
       const evidence = page.locator('#passage-inspector .conv-thread .note-evidence').first(); await evidence.locator('summary').click();
       await expect(evidence.locator('img')).toBeVisible();
       await expect.poll(() => evidence.locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);

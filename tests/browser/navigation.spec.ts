@@ -1,5 +1,5 @@
 import {test,expect,type Page} from '@playwright/test';
-import {chooseProject, menuCommand, goToPassage, showRail} from './navigation_helpers';
+import {chooseProject, menuCommand, goToPassage, showRail, readingCommand} from './navigation_helpers';
 import {selectView} from './view_helpers';
 const headers={'X-Kanava-Client':'navigation-tests'};
 async function open(page:Page){const p=await(await page.request.post('/__test/alignment/project',{headers})).json();await page.goto('/');await chooseProject(page,new RegExp(p.project.title));await expect(page.getByRole('textbox',{name:'Translation passage 1',exact:true})).toBeVisible();return p;}
@@ -56,8 +56,8 @@ test('Library finds text inside a working translation and reopens it without los
 test('passage jumps live in ⌘P and reading layouts in the menu, without a toolbar row',async({page})=>{
   await open(page);await goToPassage(page, 3);
   await expect(page.locator('.pair-row[data-segment="3"]')).toBeVisible();await selectView(page,'reader');
-  // Read's options are in the menu, under Reading; the rail is the same in every mode.
-  await menuCommand(page,'Translation + phonetics + Tibetan');await expect(page.locator('.reading-unit[data-segment="3"] [data-reader-part]')).toHaveCount(3);
+  // Read's options are in the bar's Reading control; the rail is the same in every mode.
+  await readingCommand(page,'Translation + phonetics + Tibetan');await expect(page.locator('.reading-unit[data-segment="3"] [data-reader-part]')).toHaveCount(3);
   const rail=await showRail(page);await expect(rail.getByLabel('Reading layout',{exact:true})).toHaveCount(0);
   await selectView(page,'editor');await expect(page.locator('.pair-row .phonetics')).toHaveCount(0);
 });

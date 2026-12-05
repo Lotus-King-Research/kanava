@@ -67,7 +67,7 @@ test('QC typing during a glossary response must not silently rebase over a concu
 async function notes(page:Page){const p=await(await page.request.post('/__test/alignment/project',{headers})).json();await page.goto('/');await chooseProject(page,new RegExp(p.project.title));return p;}
 // A passage's notes are threads in its Review tab, the passage conversation.
 const conversation=(page:Page)=>page.locator('#passage-inspector .conversation');
-async function pairNotes(page:Page,id=1){await page.locator(`.pair-row[data-segment="${id}"]`).hover();await page.locator(`.pair-row[data-segment="${id}"]`).getByRole('button',{name:'Review',exact:true}).click();await expect(page.locator('#passage-inspector .inspector-header .pane-title')).toHaveText(`Passage ${String(id).padStart(2,'0')}`);await expect(conversation(page)).toBeVisible();}
+async function pairNotes(page:Page,id=1){await page.locator(`.pair-row[data-segment="${id}"]`).hover();await page.locator(`.pair-row[data-segment="${id}"]`).getByRole('button',{name:'Review',exact:true}).click();await expect(page.locator('#passage-inspector .inspector-header .pane-title')).toHaveText(`Passage ${id}`);await expect(conversation(page)).toBeVisible();}
 const startField=(page:Page)=>conversation(page).getByRole('textbox',{name:'New note',exact:true});
 const addNote=(page:Page)=>conversation(page).locator('.conv-start').getByRole('button',{name:'Add note',exact:true});
 
