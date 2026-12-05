@@ -14,28 +14,31 @@ concurrency:
 
 jobs:
   test:
-    name: ${{ matrix.name }}
+    name: ${{ matrix.name }}${{ matrix.shard && format(' ({0})', matrix.shard) || '' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 6
     strategy:
       fail-fast: false
       matrix:
         include:
-          - name: Python tests
-            suite: python
-          - name: Browser tests (1/3)
-            suite: browser
-            shard: 1/3
-          - name: Browser tests (2/3)
-            suite: browser
-            shard: 2/3
-          - name: Browser tests (3/3)
-            suite: browser
-            shard: 3/3
-          - name: Reader scale test
-            suite: reader-scale
-          - name: Glossary scale test
-            suite: policy-scale
+          - {name: Python tests, suite: python, shard: 1/4}
+          - {name: Python tests, suite: python, shard: 2/4}
+          - {name: Python tests, suite: python, shard: 3/4}
+          - {name: Python tests, suite: python, shard: 4/4}
+          - {name: Browser tests, suite: browser, shard: 1/12}
+          - {name: Browser tests, suite: browser, shard: 2/12}
+          - {name: Browser tests, suite: browser, shard: 3/12}
+          - {name: Browser tests, suite: browser, shard: 4/12}
+          - {name: Browser tests, suite: browser, shard: 5/12}
+          - {name: Browser tests, suite: browser, shard: 6/12}
+          - {name: Browser tests, suite: browser, shard: 7/12}
+          - {name: Browser tests, suite: browser, shard: 8/12}
+          - {name: Browser tests, suite: browser, shard: 9/12}
+          - {name: Browser tests, suite: browser, shard: 10/12}
+          - {name: Browser tests, suite: browser, shard: 11/12}
+          - {name: Browser tests, suite: browser, shard: 12/12}
+          - {name: Reader scale test, suite: reader-scale}
+          - {name: Glossary scale test, suite: policy-scale}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -57,7 +60,9 @@ jobs:
       # Python publication tests also use Chromium to render PDFs.
       - run: npx playwright install --with-deps chromium --only-shell
       - if: matrix.suite == 'python'
-        run: uv run --no-sync pytest -ra
+        run: uv run --no-sync pytest -ra --ci-shard "$KANAVA_SHARD"
+        env:
+          KANAVA_SHARD: ${{ matrix.shard }}
       # Each shard starts a fresh test library with one Playwright worker.
       - if: matrix.suite == 'browser'
         run: npm run test:e2e -- --shard="$KANAVA_SHARD" --grep-invert @reader-scale
