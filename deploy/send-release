@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+: "${GITHUB_SHA:?A release must name its Git commit}"
+: "${KANAVA_DEPLOY_HOST:?Set KANAVA_DEPLOY_HOST}"
+: "${KANAVA_DEPLOY_ORIGIN:?Set KANAVA_DEPLOY_ORIGIN}"
+: "${KANAVA_DEPLOY_SSH_KEY:?Set KANAVA_DEPLOY_SSH_KEY}"
+: "${KANAVA_DEPLOY_KNOWN_HOSTS:?Set KANAVA_DEPLOY_KNOWN_HOSTS}"
+if [[ ! "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ || ! "$KANAVA_DEPLOY_ORIGIN" =~ ^https://[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]]; then
+    echo 'Deployment requires a full commit SHA and an HTTPS origin such as https://kanava.example.org.' >&2
+    exit 1
+fi
+
+umask 077
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+printf '%s\n' "$KANAVA_DEPLOY_SSH_KEY" > "$scratch/ssh-key"
+printf '%s\n' "$KANAVA_DEPLOY_KNOWN_HOSTS" > "$scratch/known-hosts"
+ssh_command=(ssh -F /dev/null -T -l "${KANAVA_DEPLOY_USER:-root}" -p "${KANAVA_DEPLOY_PORT:-22}" -i "$scratch/ssh-key"
+    -o "UserKnownHostsFile=$scratch/known-hosts" -o IdentitiesOnly=yes
+    -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=20 -- "$KANAVA_DEPLOY_HOST")
+
+release="$scratch/release"
+mkdir "$release"
+if [[ -n "${KANAVA_RESEND_API_KEY:-}" && -n "${KANAVA_RESEND_ALERTS_JSON:-}" ]]; then
+    python3 - > "$release/resend.json" <<'PY'
+import json
+import os
+
+settings = json.loads(os.environ["KANAVA_RESEND_ALERTS_JSON"])
+settings["key"] = os.environ["KANAVA_RESEND_API_KEY"]
+print(json.dumps(settings, separators=(",", ":")))
+PY
+elif [[ -n "${KANAVA_RESEND_API_KEY:-}" || -n "${KANAVA_RESEND_ALERTS_JSON:-}" ]]; then
+    echo 'Set both Resend secrets to provision alert delivery.' >&2
+    exit 1
+fi
+
+case "${KANAVA_DEPLOY_MODE:-standalone}" in
+    managed)
+        # Preserve the protocol for the restricted production release key.
+        {
+            printf '%s\n' "$GITHUB_SHA"
+            if [[ -f "$release/resend.json" ]]; then cat "$release/resend.json"; fi
+        } | "${ssh_command[@]}" | tee "$scratch/release.log"
+        if [[ -f "$release/resend.json" ]] \
+            && ! grep -Fxq 'Verified Kanava Resend configuration.' "$scratch/release.log" \
+            && ! grep -Eq '^Skipped superseded Kanava release [a-f0-9]{40}; main is [a-f0-9]{40}\.$' "$scratch/release.log"; then
+            echo 'The production release did not verify Kanava Resend configuration.' >&2
+            exit 1
+        fi
+        ;;
+    standalone)
+        if [[ -n "${KANAVA_DEPLOY_FIRST_USER:-}" || -n "${KANAVA_DEPLOY_FIRST_PASSWORD:-}" ]]; then
+            : "${KANAVA_DEPLOY_FIRST_USER:?Set the initial account name and password together}"
+            : "${KANAVA_DEPLOY_FIRST_PASSWORD:?Set the initial account name and password together}"
+            printf '%s\n' "$KANAVA_DEPLOY_FIRST_USER" > "$release/first-user"
+            printf '%s' "$KANAVA_DEPLOY_FIRST_PASSWORD" > "$release/first-password"
+        fi
+        printf '%s\n' "$GITHUB_SHA" > "$release/revision"
+        printf '%s\n' "$KANAVA_DEPLOY_ORIGIN" > "$release/origin"
+        git archive "$GITHUB_SHA" > "$release/source.tar"
+
+        # The destination expands this command. Configuration arrives inside the archive.
+        # shellcheck disable=SC2016
+        remote='set -eu
+umask 077
+stage=$(mktemp -d)
+trap "rm -rf -- \"$stage\"" EXIT
+tar --no-same-owner -xzf - -C "$stage"
+mkdir "$stage/source"
+tar --no-same-owner -xpf "$stage/source.tar" -C "$stage/source"
+bash "$stage/source/deploy/install-standalone" "$stage"'
+        elevate=
+        if [[ "${KANAVA_DEPLOY_USER:-root}" != root ]]; then elevate='sudo -n '; fi
+        tar -czf - -C "$release" . | "${ssh_command[@]}" "${elevate}bash -c '$remote'"
+        ;;
+    *)
+        echo 'KANAVA_DEPLOY_MODE must be standalone or managed.' >&2
+        exit 1
+        ;;
+esac

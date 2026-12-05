@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+release=$1
+install_dir=/etc/kanava-standalone
+revision=$(cat "$release/revision")
+origin=$(cat "$release/origin")
+exec 9>/run/lock/kanava-standalone
+flock 9
+
+if ! docker compose version >/dev/null 2>&1 || ! docker buildx version >/dev/null 2>&1; then
+    # shellcheck source=/dev/null
+    . /etc/os-release
+    if [[ "$ID" != ubuntu || "$VERSION_ID" != 24.04 ]]; then
+        echo 'Use Ubuntu 24.04 or install Docker Engine, Buildx, and Compose v2 first.' >&2
+        exit 1
+    fi
+    apt-get update
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        ca-certificates docker.io docker-buildx docker-compose-v2
+    systemctl enable --now docker
+fi
+
+docker build --file "$release/source/deploy/Dockerfile" --tag "kanava-standalone:$revision" "$release/source"
+
+install -d -m 755 "$install_dir"
+install -d -m 700 -o 10001 -g 10001 "$install_dir/resend"
+if [[ -f "$release/resend.json" ]]; then
+    install -m 600 -o 10001 -g 10001 "$release/resend.json" "$install_dir/resend/config.json.new"
+    mv -f "$install_dir/resend/config.json.new" "$install_dir/resend/config.json"
+fi
+printf 'KANAVA_DEPLOY_ORIGIN=%s\nKANAVA_REVISION=%s\n' "$origin" "$revision" > "$release/compose.env"
+install -m 600 "$release/compose.env" "$install_dir/.env"
+install -m 644 "$release/source/deploy/standalone.compose.yml" "$install_dir/compose.yml"
+cd "$install_dir"
+docker compose up -d
+
+if [[ -f "$release/first-user" ]]; then
+    accounts=$(docker compose exec -T kanava python -m kanava.server_cli list-users |
+        docker compose exec -T kanava python -c 'import json, sys; print(len(json.load(sys.stdin)["accounts"]))')
+    if [[ "$accounts" = 0 ]]; then
+        if ! docker compose exec -T kanava python -m kanava.server_cli add-user \
+            "$(cat "$release/first-user")" --password-file /dev/stdin < "$release/first-password" >/dev/null; then
+            echo 'Could not create the initial account. Check the first-user secrets and the server logs.' >&2
+            exit 1
+        fi
+    fi
+fi

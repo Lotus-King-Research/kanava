@@ -1,0 +1,29 @@
+name: kanava-standalone
+
+services:
+  kanava:
+    image: kanava-standalone:${KANAVA_REVISION:?}
+    command: ["python", "-m", "kanava", "serve", "--root", "/var/lib/kanava",
+              "--origin", "${KANAVA_DEPLOY_ORIGIN:?}", "--host", "0.0.0.0"]
+    environment:
+      KANAVA_REVISION: ${KANAVA_REVISION:?}
+      KANAVA_RESEND_BUNDLE_FILE: /run/secrets/kanava-resend/config.json
+    volumes:
+      - library:/var/lib/kanava
+      - ./resend:/run/secrets/kanava-resend:ro
+    init: true
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+  caddy:
+    image: caddy:2-alpine
+    command: ["caddy", "reverse-proxy", "--from", "${KANAVA_DEPLOY_ORIGIN:?}", "--to", "kanava:8743"]
+    ports: ["80:80", "443:443"]
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+    restart: unless-stopped
+
+volumes:
+  library:
+  caddy-data:
+  caddy-config:
