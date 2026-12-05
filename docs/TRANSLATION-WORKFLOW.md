@@ -87,7 +87,7 @@ Batch reviews keep every valid, uniquely bound passage result. Missing, duplicat
 
 ### Policy changes
 
-Saving a glossary, guidelines, a shared-collection choice or Reference dictionary permissions commits with a `backfill` job (stage `policy_review`), and the reviews the change calls for are queued afterwards, a bounded chunk of passages per transaction. Until that check finishes, the project's queued policy reviews wait, so a newer change can still replace them; a newer change while one is pending takes over the passages it had not reached. Metadata-only and unrelated-term changes queue nothing. Switching Auto-review off stops the check. Neither policy edits nor reviews change accepted English, drafts or Ready.
+Saving a glossary, guidelines, a shared-collection choice or Reference dictionary permissions commits with a `backfill` job (stage `policy_review`), and the reviews the change calls for are queued afterwards, a bounded chunk of passages per transaction. The project's queued policy reviews wait for the check to finish. If it fails, Retry continues from the last completed chunk while translation can proceed. A newer change takes over the passages the check had yet to reach. Metadata-only and unrelated-term changes queue nothing. Switching Auto-review off stops the check. Switching it back on checks waiting policy reviews against the current instructions before they run. Neither policy edits nor reviews change accepted English, drafts or Ready.
 
 ## Corrections and Auto-fix
 
