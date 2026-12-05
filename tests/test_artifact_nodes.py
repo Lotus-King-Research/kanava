@@ -517,3 +517,124 @@ def test_a_damaged_node_already_stored_under_a_hash_is_never_reused(repo):
     assert error.value.code == "HASH_MISMATCH"
     with repo.connection() as db:
         assert db.execute("SELECT 1 FROM artifacts WHERE hash=?", (root,)).fetchone() is None
+
+
+# Review follow-up for #249 (#250).
+def test_an_artifact_larger_than_any_node_may_declare_stays_whole(repo, monkeypatch):
+    """The reader refuses a node declaring more than MAX_NODE_BYTES, so the writer never shares such an artifact."""
+    monkeypatch.setattr(artifact_nodes, "MAX_NODE_BYTES", 4096)
+    value = {"pieces": ["ཀ" * 600, "ཁ" * 600, "ག" * 600]}  # each piece fits a node; the whole does not
+    ref = store(repo, value)
+    assert stored_row(repo, ref) == json_bytes(value) and node_count(repo) == 0
+    assert read(repo, ref) == json_bytes(value)
+    audit_database(repo.path)
+
+
+def test_a_child_larger_than_its_parent_has_left_is_refused_before_it_is_read(repo):
+    import tracemalloc
+
+    piece = b"a" * 8_000_000
+    child = hashlib.sha256(piece).digest()
+    _insert_node(repo, child, len(piece), bytes((1, 0)) + artifact_nodes._uvarint(len(piece)) + piece)
+    root = hashlib.sha256(b"root").digest()
+    _insert_node(repo, root, 10, bytes((1, 1)) + child)
+    with repo.connection() as db:
+        db.execute("BEGIN")
+        tracemalloc.start()
+        try:
+            with pytest.raises(artifact_nodes.DamagedNode, match="beyond its declared size"):
+                artifact_nodes.Verifier(db).artifact(root.hex())
+            with pytest.raises(artifact_nodes.DamagedNode, match="beyond its declared size"):
+                artifact_nodes.expand(db, root.hex())
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+    assert peak < 1024**2
+
+
+@pytest.mark.parametrize("name", ["metadata", "METADATA"])
+def test_a_metadata_view_is_refused_before_any_table_is_made(tmp_path, name):
+    directory = tmp_path / "library"
+    directory.mkdir()
+    db = sqlite3.connect(directory / "kanava.sqlite3")
+    db.execute(f"CREATE VIEW {name} AS SELECT 'schema_version' AS key, '2' AS value")
+    db.commit()
+    db.close()
+    with pytest.raises(KanavaError) as error:
+        Repository(directory)
+    assert error.value.code == "SCHEMA_INVALID"
+    db = sqlite3.connect(directory / "kanava.sqlite3")
+    assert db.execute("SELECT type,name FROM sqlite_master").fetchall() == [("view", name)]
+    db.close()
+
+
+@pytest.mark.parametrize("schema", [True, 2.0, "2"])
+def test_a_schema_that_is_not_an_integer_is_refused(tmp_path, schema):
+    with pytest.raises(KanavaError) as error:
+        Repository(tmp_path / "library", schema=schema)
+    assert error.value.code == "SCHEMA_INVALID"
+    assert Repository(tmp_path / "library").schema == storage.SCHEMA_VERSION  # nothing was recorded for it
+
+
+@pytest.mark.parametrize("insert", [
+    ("INSERT INTO artifact_nodes VALUES(?,?,?)", "not a node body"),
+    ("INSERT INTO artifact_nodes VALUES(?,?,CAST(? AS TEXT))", b"\x01\xff\xfe"),  # not even UTF-8
+])
+def test_a_node_body_stored_as_text_is_a_hash_mismatch(repo, insert):
+    value = {"whole_source": {"text": "བོད་" * 1000}}
+    data = json_bytes(value)
+    sql, body = insert
+    with repo.transaction() as db:
+        db.execute(sql, (digest(data), len(data), body))
+    with pytest.raises(KanavaError) as error:
+        store(repo, value)
+    assert error.value.code == "HASH_MISMATCH"
+    with repo.connection() as db:
+        assert db.execute("SELECT 1 FROM artifacts WHERE hash=?", (digest(data),)).fetchone() is None
+        with pytest.raises(artifact_nodes.DamagedNode):
+            artifact_nodes.Verifier(db).artifact(digest(data))
+
+
+def test_a_reused_node_never_takes_a_new_artifact_past_the_depth_limit(repo):
+    """A stored node verified on its own may already be as deep as reads allow: one more parent would be too deep."""
+    piece = "a" * 600
+    data = json.dumps(piece).encode()
+
+    def literal(run):
+        return bytes((artifact_nodes.LITERAL,)) + artifact_nodes._uvarint(len(run)) + run
+
+    # The piece as a chain of MAX_DEPTH + 1 nodes, each one byte and a reference to the rest: valid, at the limit.
+    with repo.transaction() as db:
+        for start in range(artifact_nodes.MAX_DEPTH, -1, -1):
+            if start == artifact_nodes.MAX_DEPTH:
+                body = literal(data[start:])
+            else:
+                body = literal(data[start:start + 1]) + bytes((artifact_nodes.CHILD,)) + hashlib.sha256(data[start + 1:]).digest()
+            db.execute("INSERT INTO artifact_nodes VALUES(?,?,?)",
+                       (digest(data[start:]), len(data) - start, bytes((artifact_nodes.VERSION,)) + body))
+        db.execute("INSERT INTO artifacts VALUES(?,?,?,?)", (digest(data), b"", "application/json", "2026-12-04T00:00:00Z"))
+    audit_database(repo.path)
+    value = {"embeds": piece}
+    ref = store(repo, value)
+    assert read(repo, ref) == json_bytes(value)
+    audit_database(repo.path)
+
+
+def test_restore_reports_an_artifact_row_without_its_content_file(repo, tmp_path):
+    store(repo, {"whole_source": {"text": "བོད་" * 1000}})
+    store(repo, {"n": 1})
+    checkpoint = tmp_path / "checkpoint"
+    export_library(repo.directory, checkpoint)
+    manifest = load_manifest(checkpoint)
+    for name in manifest["tables"]["artifacts"]["rows"]:
+        row = json.loads((checkpoint / name).read_bytes())
+        if row["content_file"] is not None:
+            break
+    del row["content_file"]
+    data = json_bytes(row)
+    (checkpoint / name).write_bytes(data)
+    manifest["files"][name] = {**manifest["files"][name], "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+    (checkpoint / "manifest.json").write_bytes(json_bytes(manifest))
+    with pytest.raises(KanavaError) as error:
+        restore_library(checkpoint, tmp_path / "restored")
+    assert error.value.code == "BACKUP_INTEGRITY"

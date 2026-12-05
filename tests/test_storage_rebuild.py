@@ -241,8 +241,14 @@ def test_a_lock_taken_after_the_checks_is_a_library_in_use(library, monkeypatch)
             self.connection = connection
 
         def execute(self, sql, *args):
-            if sql == "BEGIN EXCLUSIVE":
-                raise sqlite3.OperationalError("database is locked")
+            if sql == "BEGIN EXCLUSIVE":  # another connection takes the library first
+                other = sqlite3.connect(directory / "kanava.sqlite3", isolation_level=None)
+                other.execute("BEGIN IMMEDIATE")
+                try:
+                    return self.connection.execute(sql, *args)
+                finally:
+                    other.rollback()
+                    other.close()
             return self.connection.execute(sql, *args)
 
         def __getattr__(self, name):
@@ -295,3 +301,40 @@ def test_only_node_backed_artifacts_count_as_shared(tmp_path):
     there = rebuild(source.directory, schema=2, swap=True)
     assert there["shared"] == 0 and stored(source.directory, empty) == b""
     assert rebuild(source.directory, schema=1, swap=True)["shared"] == 0
+
+
+# Review follow-up for #249 (#250).
+def test_a_resumed_rebuild_shares_what_an_earlier_pass_staged_whole(tmp_path):
+    """An earlier pass copies an artifact whole when nothing names it for sharing yet (or when an older build did not
+    know the name); the finished rebuild still shares it as the live writer does."""
+    source = Repository(tmp_path / "library", schema=1)
+    big = {"whole_source": {"text": "བོད་" * 300}}
+    with source.transaction() as db:
+        db.execute("INSERT INTO metadata VALUES('library_id','library_resumed')")
+        prompt = source.artifact(db, {**big, "prompt": "an attempt named after the first pass"})
+    stage = source.directory / STAGE
+    rebuild(source.directory, schema=2)
+    assert stored(stage, prompt) != b""
+    with source.transaction() as db:
+        source.event(db, "request_1", "execution.started", {"attempt_id": "attempt_1", "prompt_ref": prompt})
+    rebuild(source.directory, schema=2)
+    assert stored(stage, prompt) == b""
+    assert rebuild(source.directory, schema=2, swap=True)["swapped"]
+    assert stored(source.directory, prompt) == b""
+    with Repository(source.directory).connection() as db:
+        assert Repository(source.directory).content(db, prompt) == json_bytes({**big, "prompt": "an attempt named after the first pass"})
+    audit_database(source.directory / "kanava.sqlite3")
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes to a read-only file")
+def test_a_database_error_while_taking_the_library_is_not_reported_as_in_use(library):
+    directory, _ = library
+    path = directory / "kanava.sqlite3"
+    path.chmod(0o444)  # SQLite then fails with a disk I/O error, which is no other process holding the library
+    try:
+        with pytest.raises(sqlite3.OperationalError, match="disk I/O error"):
+            rebuild(directory, schema=OTHER, swap=True)
+    finally:
+        for name in directory.glob("kanava.sqlite3*"):  # SQLite gives its -wal and -shm files the database's mode
+            name.chmod(0o644)
+    assert Repository(directory).schema == storage.SCHEMA_VERSION

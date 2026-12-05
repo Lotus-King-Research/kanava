@@ -32,7 +32,7 @@ from . import artifact_nodes
 from .backups import audit_database, expected_schema, fsync_directory
 from .errors import fail
 from .integrity import digest
-from .storage import _IMMUTABLE, SCHEMA_VERSIONS, Repository
+from .storage import _IMMUTABLE, SCHEMA_VERSIONS, Repository, immutable_trigger
 
 STAGE = "storage-rebuild"
 BATCH_BYTES = 64 * 1024**2
@@ -48,6 +48,8 @@ PAGE_KEYS = frozenset({"context_id", "context_ref", "stage", "items", "offset", 
                        "page_bytes", "byte_limit", "supplied_not_consulted"})
 # A saved batch input (batch_processing.compact_context) stays whole: a query reads it.
 BATCH_KEYS = frozenset({"shared", "items"})
+# What SQLite reports when another connection holds the database: only that is a library in use.
+CONTENTION = (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
 
 
 def _derived(name: str) -> bool:
@@ -154,6 +156,31 @@ def _copy_artifacts(db, schema: int, start: int, classification, until: int | No
     return start, stats
 
 
+def _share_staged(db, start: int, classification) -> int:
+    """Share what an earlier pass copied whole (rowid <= start) because nothing named it for sharing yet, or because an
+    older build did not know the name, so a resumed rebuild ends as a fresh one would. Returns how many it shared."""
+    shared, receipts, _ = classification
+    count = 0
+    for ref in sorted(shared | receipts):
+        row = db.execute("SELECT rowid,content,media_type FROM dst.artifacts WHERE hash=? AND rowid<=? AND length(content)>=?",
+                         (ref, start, artifact_nodes.THRESHOLD)).fetchone()
+        if row is None:
+            continue
+        data = bytes(row[1])
+        nodes = artifact_nodes.encode(data) if _shareable(data, row[2], ref, shared, receipts) else None
+        if not nodes:
+            continue
+        if not count:  # the stage is this rebuild's own: a row may go from whole to shared, its bytes never change
+            db.execute("DROP TRIGGER dst.immutable_artifacts_UPDATE")
+        db.executemany("INSERT OR IGNORE INTO dst.artifact_nodes VALUES(?,?,?)",
+                       [(key, size, body) for key, (size, body) in nodes.items()])
+        db.execute("UPDATE dst.artifacts SET content=x'' WHERE rowid=?", (row[0],))
+        count += 1
+    if count:
+        db.execute(immutable_trigger("artifacts", "UPDATE", "dst"))
+    return count
+
+
 def _batched(db, sql, args, size=32):
     """Rows in rowid order, a bounded number at a time, without a read cursor open across commits."""
     last = args[0]
@@ -176,6 +203,8 @@ def _finish(db, schema: int, start: int) -> dict:
             "AND a.hash IN (SELECT artifact_ref FROM main.records UNION SELECT artifact_ref FROM main.events) LIMIT 1").fetchone():
         fail("REBUILD_STALE", f"An earlier pass shared content that is now a record or event. Remove {STAGE}/ and "
              "run the rebuild again.", 409)
+    if schema >= 2:
+        _share_staged(db, start, classification)
     appended, mutable = _tables(schema)
     for table in appended:
         columns = _columns(db, "dst", table)
@@ -277,7 +306,7 @@ def _library(db) -> tuple[int, str]:
 def rebuild(library: Path, schema: int = 2, swap: bool = False) -> dict:
     library = Path(library).resolve()
     source = library / "kanava.sqlite3"
-    if schema not in SCHEMA_VERSIONS or not source.is_file():
+    if type(schema) is not int or schema not in SCHEMA_VERSIONS or not source.is_file():
         fail("REBUILD_SOURCE", "Name an existing library directory and a supported schema.", 422)
     # One rebuild per library at a time: overlapping runs would prepare the same stage.
     held = os.open(library, os.O_RDONLY)
@@ -305,7 +334,10 @@ def _rebuild(library: Path, source: Path, schema: int, swap: bool) -> dict:
                 db.execute("PRAGMA main.locking_mode=EXCLUSIVE")
                 db.execute("BEGIN EXCLUSIVE")
                 db.execute("COMMIT")  # the exclusive lock stays until this connection closes
-        except sqlite3.OperationalError:
+        except sqlite3.OperationalError as error:
+            if error.sqlite_errorcode & 0xFF not in CONTENTION:  # a failure of its own, reported as itself
+                db.close()
+                raise
             exclusive = False
         if not exclusive:
             db.close()
