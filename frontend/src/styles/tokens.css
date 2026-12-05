@@ -159,6 +159,9 @@
     --motion-base: 180ms;
     --motion-slow: 240ms;
     --motion-curve: cubic-bezier(.22, 1, .36, 1);
+    /* How long the pointer rests on something before its secondary details unfold (Golden Edition readings).
+       A pause, not motion: it stays when motion is reduced. */
+    --reveal-delay: 1s;
 
     /* Layers, lowest to highest. Dialogs, popovers and tooltips use the browser's top layer, above all of these. */
     --layer-beneath: -1;

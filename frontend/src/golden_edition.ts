@@ -3,6 +3,7 @@ import {PassageConversation} from './passage_conversation';
 import {iconButton} from './navigation_icons';
 import {FloatingPanel} from './floating_panel';
 import {compact} from './breakpoints';
+import {motion} from './motion';
 import type {SourceNoteAnchor} from './thread_composer';
 
 const stages = [
@@ -16,6 +17,7 @@ const strategies = [
   {value: 'eclectic', label: 'Eclectic edition'},
 ];
 const paths = '/golden-editions';
+const states: Record<string, string> = {queued: 'queued', running: 'running', paused: 'waiting for the editor', blocked: 'blocked', completed: 'done'};
 
 interface WitnessInput {
   witness_id: string; name: string; source_url: string; facsimile_url: string; locator: string;
@@ -24,14 +26,19 @@ interface WitnessInput {
 interface Witness {
   witness_id: string; name: string; source_url: string; facsimile_url: string; locator: string; raw_ref: string;
 }
-interface Reading {text: string; attestations: {witness_id: string; text: string; start: number; end: number; locators: string[]}[]}
+interface Attestation {witness_id: string; text: string; start: number; end: number; locators: string[]}
+interface Reading {text: string; attestations: Attestation[]}
 interface Decision {reading: number; actor: string; reason: string}
-interface Discussion extends SourceNoteAnchor {segment_id: number}
+interface Discussion extends SourceNoteAnchor {segment_id: number; notes?: {parent_annotation_id: string | null}[]}
 interface Variant {
   variant_id: number; passage_start: number; passage_end: number; reading: number; needs_review?: boolean;
   readings: Reading[]; decision: Decision | null; discussion: Discussion;
 }
-interface TextWindow {text: string; start: number; next_offset: number | null; total: number; variants: Variant[]}
+/** One fixed page of the edition: it keeps its number and contents while the edition's readings stay the same. */
+interface TextWindow {
+  text: string; start: number; next_offset: number | null; previous_offset: number | null; page: number; pages: number;
+  total: number; variants: Variant[];
+}
 interface Preparation {
   preparation_id: string; title: string; strategy: string; automatic: Stage[]; stage: Stage; state: string;
   entity_version: number; project_id: string | null; discussion_edition_id: string | null;
@@ -46,11 +53,21 @@ interface Evidence {
 }
 interface Host {libraryId: string; openProject: (id: string) => Promise<void>}
 export interface GoldenPreparationOptions {preparationId?: string; title?: string; author?: string}
+interface Picker {reading: number; choose: (reading: number) => void}
 
 function labelledLink(label: string, href: string) {
   const link = el('a', '', label);
   link.href = href; link.target = '_blank'; link.rel = 'noopener noreferrer';
   return link;
+}
+
+/** The header's one line of progress: the step, and how far it has come or whose turn it is. */
+function progress(current: Preparation) {
+  if (current.result) return 'Golden Edition frozen';
+  const stage = stages.find(([key]) => key === current.stage)?.[1] ?? current.stage;
+  if (current.state === 'paused' && (current.stage === 'choose' || current.stage === 'review') && current.variant_count)
+    return stage + ' · ' + current.decision_count + ' of ' + current.variant_count + ' recorded';
+  return stage + ' · ' + (states[current.state] ?? current.state);
 }
 
 function witnessFilter(witnesses: Witness[], hidden: Set<string>, update: () => void) {
@@ -105,6 +122,16 @@ function markState(variant: Variant, hidden: ReadonlySet<string>, selected = fal
   return {count, openReview, visible};
 }
 
+/** Tibetan as it is set in print: a line never begins with a shad, so a shad keeps the space before it (as the second
+ * shad of ། ། does) and the line can only turn after it. Only the presentation changes; the text and its offsets are
+ * the source's. */
+const shad = '[\\u0f0d-\\u0f12\\u0f14]', shadSpaces = new RegExp(`([ \\u00a0]+${shad})`, 'u');
+const shadSpace = new RegExp(`^[ \\u00a0]+${shad}$`, 'u');
+function typeset(text: string): Node[] {
+  return text.split(shadSpaces).filter(Boolean).map(part =>
+    shadSpace.test(part) ? el('span', 'golden-nobreak', part) : document.createTextNode(part));
+}
+
 function sourceRow(node: HTMLElement, text: string, variants: Variant[], selected: number | null,
     hidden: ReadonlySet<string>, open: (v: Variant) => void) {
   const chars = Array.from(text), parts: Node[] = [];
@@ -115,12 +142,12 @@ function sourceRow(node: HTMLElement, text: string, variants: Variant[], selecte
     const {count, openReview, visible} = markState(variant, hidden, isSelected);
     if (!visible) continue;
     const hiddenSupport = count > 0 && !visibleAttestations(variant.readings[variant.reading], hidden).length;
-    parts.push(document.createTextNode(chars.slice(cursor, start).join('')));
+    parts.push(...typeset(chars.slice(cursor, start).join('')));
     const wording = chars.slice(start, end).join('');
     const mark = el('span', 'golden-mark');
     for (const fragment of wording.split(/(\n+)/)) {
       if (fragment.startsWith('\n')) mark.append(fragment);
-      else if (fragment) mark.append(el('span', 'golden-highlight', fragment));
+      else if (fragment) {const highlight = el('span', 'golden-highlight'); highlight.append(...typeset(fragment)); mark.append(highlight);}
     }
     mark.setAttribute('role', 'button'); mark.tabIndex = 0;
     mark.onclick = () => open(variant);
@@ -140,7 +167,7 @@ function sourceRow(node: HTMLElement, text: string, variants: Variant[], selecte
     parts.push(mark);
     cursor = end;
   }
-  parts.push(document.createTextNode(chars.slice(cursor).join('')));
+  parts.push(...typeset(chars.slice(cursor).join('')));
   node.replaceChildren(...parts);
 }
 
@@ -158,48 +185,74 @@ function previewReading(page: TextWindow, site: Variant, reading: number) {
   };
 }
 
-function readingRows(variant: Variant, witnesses: Witness[], hidden: ReadonlySet<string>,
-    picker?: {reading: number; choose: (reading: number) => void}) {
-  const rows: HTMLElement[] = [];
+/** What a witness has at this site, beyond its name: where it is, its text and facsimile, and its exact form when the
+ * witness spells the reading differently. Shown after the name once the pointer rests on the reading. */
+function sourceDetails(witness: Witness | undefined, attestation: Attestation, reading: string) {
+  const inner = el('div', 'golden-source-detail');
+  inner.append(el('span', 'golden-source-locator', attestation.locators.length ? attestation.locators.join(', ') :
+    'Characters ' + attestation.start + '–' + attestation.end));
+  if (witness?.source_url) inner.append(labelledLink('Text', witness.source_url));
+  if (witness?.facsimile_url) inner.append(labelledLink('Facsimile', witness.facsimile_url));
+  if (attestation.text && attestation.text !== reading) {
+    const exact = el('span', 'golden-source-exact'), wording = el('span', 'golden-source-wording', attestation.text);
+    wording.lang = 'bo';
+    exact.append(el('span', '', 'Exact form'), wording);
+    inner.append(exact);
+  }
+  const more = el('div', 'golden-source-more');
+  more.append(inner);
+  return more;
+}
+
+/** The readings at a variant as cards: each reading's Tibetan, then every visible witness that has it. With a picker
+ * the cards are one choice (a radio group); without, they show the edition's reading as the chosen card. */
+function readingCards(variant: Variant, witnesses: Witness[], hidden: ReadonlySet<string>, picker?: Picker) {
+  const list = el('div', 'golden-reading-list');
+  if (picker) {list.setAttribute('role', 'radiogroup'); list.setAttribute('aria-label', 'Readings');}
   for (const [index, reading] of variant.readings.entries()) {
     const attestations = visibleAttestations(reading, hidden);
-    const inEdition = variant.reading === index;
-    const preview = picker?.reading === index && !inEdition;
-    if (!inEdition && !preview && !attestations.length) continue;
-    const text = inEdition || picker ? reading.text : attestations[0].text;
-    const card = el('div', 'golden-reading'), quote = el('span', text ? '' : 'muted', text || 'Text absent at this position');
+    const recorded = variant.reading === index, chosen = picker ? picker.reading === index : recorded;
+    if (!recorded && !chosen && !attestations.length) continue;
+    const text = picker || recorded ? reading.text : attestations[0].text;
+    const card = el('div', 'golden-reading');
+    card.dataset.reading = String(index); card.dataset.chosen = String(chosen);
+    const quote = el('span', text ? 'golden-reading-text' : 'golden-reading-text golden-reading-omitted', text || 'Omitted');
     if (text) quote.lang = 'bo';
-    if (picker) {
-      const choose = button('', () => picker.choose(index), 'quiet golden-reading-choice');
-      choose.dataset.reading = String(index);
-      choose.setAttribute('aria-pressed', String(picker.reading === index));
-      choose.append(quote); card.append(choose);
-    } else {
-      const line = el('div'); line.append(quote); card.append(line);
-    }
-    if (inEdition) {
-      const state = variant.decision ? 'Recorded by ' + variant.decision.actor : 'In edition';
-      card.append(el('span', 'muted', attestations.length ? state : state + ' · Supported only by hidden witnesses'));
-    }
-    if (preview) card.append(el('span', 'muted', 'Preview'));
+    const sources = el('ul', 'golden-reading-sources');
+    sources.id = 'golden-sources-' + crypto.randomUUID();
     for (const attestation of attestations) {
-      const witness = witnesses.find(w => w.witness_id === attestation.witness_id);
-      const row = el('div', 'golden-attestation');
-      row.append(el('p', '', witness?.name ?? attestation.witness_id));
-      row.append(el('p', 'muted', attestation.locators.length ? attestation.locators.join(', ') :
-        'Scalars ' + attestation.start + '–' + attestation.end));
-      const links = el('div', 'golden-links');
-      if (witness?.source_url) links.append(labelledLink('Text', witness.source_url));
-      if (witness?.facsimile_url) links.append(labelledLink('Facsimile', witness.facsimile_url));
-      if (links.childElementCount) row.append(links);
-      if (attestation.text !== text && attestation.text) {
-        const wording = el('p', '', attestation.text); wording.lang = 'bo'; row.append(wording);
-      }
-      card.append(row);
+      const witness = witnesses.find(w => w.witness_id === attestation.witness_id), item = el('li', 'golden-source');
+      item.append(el('span', 'golden-source-name', witness?.name ?? attestation.witness_id), sourceDetails(witness, attestation, text));
+      sources.append(item);
     }
-    rows.push(card);
+    if (!attestations.length) sources.append(el('li', 'golden-source golden-source-hidden', 'Only in hidden witnesses'));
+    if (picker) {
+      const choice = button('', () => picker.choose(index), 'golden-reading-choice');
+      choice.setAttribute('role', 'radio'); choice.setAttribute('aria-checked', String(chosen));
+      choice.setAttribute('aria-describedby', sources.id);
+      choice.dataset.reading = String(index); choice.tabIndex = chosen ? 0 : -1;
+      choice.append(quote); card.append(choice, sources);
+      // The whole card chooses; its links only open their source.
+      card.addEventListener('click', event => {
+        if (!(event.target instanceof Element) || !event.target.closest('a, button')) picker.choose(index);
+      });
+    } else {
+      const line = el('div', 'golden-reading-line');
+      line.append(quote); card.append(line, sources);
+      if (chosen) card.setAttribute('aria-current', 'true');
+    }
+    list.append(card);
   }
-  return rows;
+  if (picker) list.addEventListener('keydown', event => {
+    const choices = [...list.querySelectorAll<HTMLButtonElement>('.golden-reading-choice')];
+    const at = choices.indexOf(document.activeElement as HTMLButtonElement);
+    const step = event.key === 'ArrowDown' || event.key === 'ArrowRight' ? 1 : event.key === 'ArrowUp' || event.key === 'ArrowLeft' ? -1 : 0;
+    if (at < 0 || (!step && event.key !== 'Home' && event.key !== 'End')) return;
+    event.preventDefault();
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? choices.length - 1 : (at + step + choices.length) % choices.length;
+    picker.choose(Number(choices[next].dataset.reading));
+  });
+  return list;
 }
 
 function discussionPane(root: HTMLElement, host: Host, projectId: string, editionId: string, target: Discussion) {
@@ -252,6 +305,11 @@ function sourceFields(root: HTMLElement, previous: WitnessInput[] = []) {
   return () => Promise.all(editors.map(read => read()));
 }
 
+interface Desk {
+  root: HTMLElement; collation: string | null; dispose: () => void;
+  refresh: (current: Preparation, active: boolean, status: HTMLElement, ticket: number) => Promise<void>;
+}
+
 export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, context: HTMLElement,
     host: Host & {showProject: (id: string | null) => void}, options: GoldenPreparationOptions = {}) {
   root.classList.add('golden-workspace');
@@ -266,13 +324,10 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
   viewBar.append(nav, viewControls, activity); actions.prepend(viewBar);
   const view = root.parentElement ?? root;
   const hidden = new Set<string>();
-  let draft: Preparation | null = null, timer = 0, conversation: PassageConversation | null = null;
+  let draft: Preparation | null = null, timer = 0;
   let tab = 'Workflow', selected: number | null = null, jumpTo: number | null = null, offset = 0, discussionTab = false;
   let readerTop = 0, generation = 0, disposed = false, sheetOpen = false;
-  // A page boundary can extend past the nominal length to finish a syllable.
-  const previousPages = new Map<number, number>();
-  let pagingCollation: string | null = null;
-  let witnessPanel: FloatingPanel | null = null;
+  let witnessPanel: FloatingPanel | null = null, desk: Desk | null = null;
   const route = () => paths + '/' + draft!.preparation_id;
   const views = ['Text', 'Sources', 'Workflow'].map(name => {
     const control = button(name, async () => {tab = name; await draw();}, 'segment');
@@ -285,7 +340,7 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
     if (!direction || tab !== 'Text' || event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
         event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     if (!(target instanceof HTMLElement) || (target !== document.body && !view.contains(target)) ||
-        target.isContentEditable || target.closest('input:not([type=checkbox]), textarea, select, [role=tablist]') ||
+        target.isContentEditable || target.closest('input:not([type=checkbox]), textarea, select, [role=tablist], [role=radiogroup]') ||
         document.querySelector('dialog[open], .floating-panel:popover-open:not([inert])')) return;
     const turn = root.querySelector<HTMLButtonElement>(`.golden-turn[data-action="${direction}"]`);
     if (!turn) return;
@@ -327,11 +382,10 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
     await draw();
   }
 
-  async function draw(window?: TextWindow) {
+  /** Draws the view for the preparation as it now is. The Text view's desk stays on screen and is brought up to date. */
+  async function draw() {
     if (!draft || disposed) return;
     const ticket = ++generation, current = draft;
-    conversation?.dispose(); conversation = null;
-    witnessPanel?.dispose(); witnessPanel = null;
     host.showProject(current.project_id);
     context.textContent = current.title;
     if (/[ༀ-࿿]/u.test(current.title)) context.lang = 'bo'; else context.removeAttribute('lang');
@@ -343,30 +397,43 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
     root.dataset.section = tab.toLowerCase();
     viewControls.hidden = activity.hidden = tab !== 'Text';
     activity.replaceChildren();
-    const stage = stages.find(([key]) => key === current.stage)?.[1];
     const active = ['queued', 'running'].includes(current.state);
-    const status = el('span', 'muted golden-status', current.result ? 'Golden Edition frozen' : stage + ' · ' + current.state);
+    const status = el('span', 'muted golden-status', progress(current));
     status.setAttribute('role', 'status');
-    root.replaceChildren();
-    if (tab === 'Text') await drawText(current, active, status, ticket, window);
-    else {
+    if (tab === 'Text') {
+      if (!desk || desk.collation !== current.collation_ref || !root.contains(desk.root)) {
+        desk?.dispose(); root.replaceChildren();
+        desk = textDesk(current); root.append(desk.root);
+      }
+      await desk.refresh(current, active, status, ticket);
+    } else {
+      desk?.dispose(); desk = null;
+      root.replaceChildren();
       if (tab === 'Sources') drawSources(current, active);
       else drawWorkflow(current, active, status);
     }
     poll();
   }
 
+  /** The witnesses: each with its role and check, where it is, and its text and facsimile. */
   function drawSources(current: Preparation, active: boolean) {
     const list = el('section', 'golden-sources');
+    list.setAttribute('aria-label', 'Witnesses');
     for (const witness of current.inputs) {
-      const row = el('div', 'golden-source-row');
-      row.append(el('strong', '', witness.name));
+      const row = el('article', 'golden-source-row'), head = el('div', 'golden-source-head');
       const error = current.witness_errors[witness.witness_id];
       const verified = current.witnesses.find(w => w.witness_id === witness.witness_id);
-      row.append(el('span', 'muted', error?.message ?? (verified ? 'Unicode checked' : witness.include ? 'Candidate' : 'Evidence')));
+      head.append(el('strong', 'golden-source-title', witness.name));
+      if (witness.witness_id === current.base_witness_id) head.append(el('span', 'golden-tag', 'Base'));
+      const check = el('span', 'golden-tag', error ? 'Needs attention' : verified ? 'Unicode checked' : witness.include ? 'Candidate' : 'Evidence');
+      check.dataset.state = error ? 'error' : verified ? 'checked' : 'pending';
+      head.append(check); row.append(head);
+      if (error) row.append(el('p', 'golden-error', error.message));
       if (witness.locator) row.append(el('p', 'muted', witness.locator));
-      if (witness.source_url) row.append(labelledLink('Unicode source', witness.source_url));
-      if (witness.facsimile_url) row.append(labelledLink('Facsimile', witness.facsimile_url));
+      const links = el('p', 'golden-links');
+      if (witness.source_url) links.append(labelledLink('Unicode source', witness.source_url));
+      if (witness.facsimile_url) links.append(labelledLink('Facsimile', witness.facsimile_url));
+      if (links.childElementCount) row.append(links);
       list.append(row);
     }
     if (!current.project_id && !active) list.append(button('Edit witness list', () => {
@@ -380,13 +447,15 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
         editor.close(); await draw();
       }, 'primary'));
       editor.append(box);
-    }, 'quiet'));
+    }, 'quiet golden-edit-witnesses'));
     root.append(list);
   }
 
+  /** The workflow: what to do now, then the steps in order, each done, current or to come, and whether it runs by
+   * itself or pauses for the editor. */
   function drawWorkflow(current: Preparation, active: boolean, status: HTMLElement) {
     const form = el('div', 'golden-form');
-    const activity = el('div', 'golden-actions'); activity.append(status);
+    const activity = el('div', 'golden-actions golden-workflow-actions'); activity.append(status);
     if (current.result) activity.append(button('Open translation project', () => host.openProject(current.result!.project_id), 'primary'));
     else activity.append(button(active ? 'Pause' : current.stage === 'handoff' ? 'Start translation project' : 'Run this step',
       () => control(active ? 'pause' : 'run'), active ? 'quiet' : 'primary'));
@@ -401,74 +470,74 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
       tab = 'Text'; jumpTo = selected = issue.variant_id || null; readerTop = 0; discussionTab = false; await draw();
     }, 'quiet golden-issue'));
     const controlled = !active && !current.result;
-    const automatic = new Set(current.automatic), group = el('div', 'golden-actions');
+    const automatic = new Set(current.automatic);
     const set = (values: Stage[]) => control('configure', values);
+    const workflow = el('section', 'golden-stages'), head = el('div', 'golden-stages-head');
+    workflow.setAttribute('aria-labelledby', 'golden-stages-title');
+    const title = el('h3', 'golden-stages-title', 'Steps'); title.id = 'golden-stages-title';
+    const presets = el('div', 'segmented'); presets.setAttribute('role', 'group'); presets.setAttribute('aria-label', 'Automation');
     for (const [label, values] of [['Fully automated', stages.map(([key]) => key)], ['Step by step', []]] as const) {
-      const preset = button(label, () => set([...values]), 'quiet');
+      const preset = button(label, () => set([...values]), 'segment');
       preset.disabled = !controlled;
-      preset.setAttribute('aria-pressed', String(automatic.size === values.length)); group.append(preset);
+      preset.setAttribute('aria-pressed', String(automatic.size === values.length)); presets.append(preset);
     }
-    const workflow = el('section', 'golden-stages'); workflow.append(group);
-    for (const [key, title] of stages) {
-      const choice = select([{value: 'automatic', label: 'Run automatically'}, {value: 'editor', label: 'Pause for editor'}],
-        automatic.has(key) ? 'automatic' : 'editor');
-      choice.disabled = !controlled;
-      choice.onchange = () => {
-        if (choice.value === 'automatic') automatic.add(key); else automatic.delete(key);
-        void set([...automatic]).catch(report);
-      };
-      workflow.append(field(title, choice));
+    head.append(title, presets);
+    const list = el('ol', 'golden-stage-list');
+    const at = current.result ? stages.length : stages.findIndex(([key]) => key === current.stage);
+    for (const [index, [key, name]] of stages.entries()) {
+      const item = el('li', 'golden-stage');
+      item.dataset.state = index < at ? 'done' : index > at ? 'upcoming' : current.state === 'blocked' ? 'blocked' : active ? 'running' : 'current';
+      if (index === at) item.setAttribute('aria-current', 'step');
+      const mode = el('div', 'segmented golden-stage-mode');
+      mode.setAttribute('role', 'group'); mode.setAttribute('aria-label', name);
+      for (const [value, label] of [['automatic', 'Run automatically'], ['editor', 'Pause for editor']] as const) {
+        const choice = button(label, () => {
+          if (value === 'automatic') automatic.add(key); else automatic.delete(key);
+          return set([...automatic]);
+        }, 'segment');
+        choice.disabled = !controlled;
+        choice.setAttribute('aria-pressed', String(automatic.has(key) === (value === 'automatic')));
+        mode.append(choice);
+      }
+      item.append(el('span', 'golden-stage-name', name), mode); list.append(item);
     }
     const strategy = strategies.find(item => item.value === current.strategy)?.label ?? current.strategy;
-    workflow.append(el('p', 'muted', strategy));
+    workflow.append(head, list, el('p', 'muted golden-strategy', 'Editorial strategy · ' + strategy));
     form.append(workflow); root.append(form);
   }
 
-  async function drawText(current: Preparation, active: boolean, status: HTMLElement, ticket: number, loaded?: TextWindow) {
-    const reveal = jumpTo !== null;
-    const params = jumpTo === null ? 'offset=' + offset : 'variant_id=' + jumpTo;
-    const page = loaded ?? await api<TextWindow>(route() + '/text?' + params);
-    if (ticket !== generation || disposed) return;
-    jumpTo = null;
-    offset = page.start;
-    if (pagingCollation !== current.collation_ref) {previousPages.clear(); pagingCollation = current.collation_ref;}
+  /** The Text view's desk: the page on the canvas and the variant inspector beside it. Both stay on screen while
+   * pages turn and readings are recorded; a turn eases the page's text out and the next page in, and the inspector
+   * takes the new page's first variant. */
+  function textDesk(first: Preparation): Desk {
+    let current = first, active = false, page: TextWindow | null = null, ended = false;
+    let variant: Variant | undefined, preview: number | null = null, reasonDraft = '';
+    let stepping = false, turning = false, queuedTurn: -1 | 1 | null = null;
+    let conversation: PassageConversation | null = null, conversationFor: number | null = null;
+    const exhausted = new Set<number>();
+    const canChoose = () => !active && !current.result && ['choose', 'review', 'handoff'].includes(current.stage);
     const desk = el('div', 'golden-desk'), documentPane = el('section', 'golden-document');
-    const navigate = async (start: number, control: HTMLButtonElement) => {
-      const focused = document.activeElement === control;
-      offset = start; selected = null; readerTop = 0; sheetOpen = discussionTab = false; await draw();
-      if (focused && !disposed) {
-        const same = root.querySelector<HTMLButtonElement>(`[data-action="${control.dataset.action}"]`);
-        (same && !same.disabled ? same : root.querySelector<HTMLButtonElement>('.golden-turn:not(:disabled)'))?.focus({preventScroll: true});
-      }
-    };
-    const previous = iconButton('left', 'Previous page', () => navigate(previousPages.get(page.start) ?? Math.max(0, page.start - 1200), previous));
-    const next = iconButton('right', 'Next page', async () => {
-      if (page.next_offset === null) return;
-      previousPages.set(page.next_offset, page.start);
-      await navigate(page.next_offset, next);
-    });
-    previous.disabled = page.start === 0; next.disabled = page.next_offset === null;
+
+    const previous = iconButton('left', 'Previous page', () => turnPage(-1, previous));
+    const next = iconButton('right', 'Next page', () => turnPage(1, next));
+    previous.disabled = next.disabled = true;
     previous.classList.add('golden-turn'); next.classList.add('golden-turn');
     previous.setAttribute('aria-keyshortcuts', 'ArrowLeft ArrowUp');
     next.setAttribute('aria-keyshortcuts', 'ArrowRight ArrowDown');
     previous.dataset.shortcut = '← / ↑'; next.dataset.shortcut = '→ / ↓';
-    witnessPanel = new FloatingPanel(filters, 'Visible witnesses');
-    witnessPanel.body.classList.add('golden-witness-popover');
-    witnessPanel.body.append(witnessFilter(current.witnesses, hidden, () => {
-      exhausted.clear(); updateComparison();
-    }));
-    activity.append(status);
-    if (current.result) activity.append(button('Open translation project', () => host.openProject(current.result!.project_id), 'primary'));
-    if (active) activity.append(button('Pause', () => control('pause'), 'quiet'));
-    if (current.error || current.review_issues.length) activity.append(button('Review findings', async () => {
-      tab = 'Workflow'; await draw();
-    }, 'quiet'));
-
     const canvas = el('div', 'golden-canvas'), scroll = el('div', 'pane-body golden-document-body'), reader = el('article', 'golden-reader');
     const text = el('div', 'tibetan golden-text'); text.lang = 'bo'; text.tabIndex = -1;
+    const folio = el('p', 'golden-folio'); folio.setAttribute('aria-live', 'polite');
     reader.append(text); scroll.append(reader);
-    canvas.append(previous, legend, scroll, next); documentPane.append(canvas);
+    canvas.append(previous, legend, scroll, folio, next); documentPane.append(canvas);
     scroll.addEventListener('scroll', () => {if (scroll.isConnected) readerTop = scroll.scrollTop;});
+
+    witnessPanel?.dispose();
+    witnessPanel = new FloatingPanel(filters, 'Visible witnesses');
+    witnessPanel.body.classList.add('golden-witness-popover');
+    witnessPanel.body.append(witnessFilter(first.witnesses, hidden, () => {
+      exhausted.clear(); renderText(); renderBody(false); syncVariantNavigation();
+    }));
 
     const panel = el('aside', 'inspector golden-variant-panel');
     panel.setAttribute('aria-label', 'Variant inspector');
@@ -483,27 +552,24 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
     close.classList.add('golden-sheet-close'); panelActions.append(previousVariant, nextVariant, close);
     header.append(heading, panelActions);
     const tabs = el('div', 'inspector-tabs'); tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', 'Variant inspector');
-    const body = el('div', 'pane-body'), footer = el('footer', 'pane-footer inspector-footer golden-decision');
+    const body = el('div', 'pane-body golden-variant-body'), footer = el('footer', 'pane-footer inspector-footer golden-decision');
     body.id = 'golden-variant-content'; body.setAttribute('role', 'tabpanel');
     const readings = el('div', 'golden-readings');
+    const threadCount = el('span', 'tab-count');
     const controls = ['Readings', 'Discussion'].map((label, index) => {
-      const control = button(label, () => {discussionTab = index === 1; update();}, 'inspector-tab');
+      const control = button(label, () => {discussionTab = index === 1; renderBody();}, 'inspector-tab');
       control.id = 'golden-variant-tab-' + index;
       control.setAttribute('role', 'tab'); control.setAttribute('aria-controls', body.id); tabs.append(control); return control;
     });
+    controls[1].append(threadCount);
     tabs.addEventListener('keydown', event => {
       if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
       event.preventDefault();
       discussionTab = event.key === 'Home' ? false : event.key === 'End' ? true : !discussionTab;
-      update(); controls[Number(discussionTab)].focus();
+      renderBody(); controls[Number(discussionTab)].focus();
     });
     panel.append(header, tabs, body, footer);
-    desk.append(documentPane, panel); root.append(desk);
-    let variant = page.variants.find(v => v.variant_id === selected), preview: number | null = null;
-    let reasonDraft = variant?.decision?.reason ?? '';
-    let stepping = false;
-    const exhausted = new Set<number>();
-    const canChoose = !active && !current.result && ['choose', 'review', 'handoff'].includes(current.stage);
+    desk.append(documentPane, panel);
     panel.addEventListener('keydown', event => {
       if (event.key === 'Escape' && matchMedia(compact).matches && !event.defaultPrevented) {
         event.stopPropagation(); closeSheet();
@@ -514,15 +580,40 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
       sheetOpen = false; panel.dataset.open = 'false';
       (text.querySelector<HTMLElement>('[aria-pressed=true]') ?? text).focus({preventScroll: true});
     }
-    function choose(next: Variant) {
+    const visible = (site: Variant) => markState(site, hidden).visible;
+    /** Takes a variant into the inspector. Another variant, or a new recorded reading here, starts from the edition's
+     * reading. Returns whether the variant changed. */
+    function select(site: Variant | undefined) {
+      const changed = variant?.variant_id !== site?.variant_id;
+      const decided = !changed && !!site && !!variant &&
+        (site.reading !== variant.reading || JSON.stringify(site.decision) !== JSON.stringify(variant.decision));
+      if (changed || decided) {preview = null; reasonDraft = site?.decision?.reason ?? '';}
+      if (changed) exhausted.clear();
+      variant = site; selected = site?.variant_id ?? null;
+      return changed;
+    }
+    function choose(site: Variant) {
       const focused = text.contains(document.activeElement);
       const top = scroll.scrollTop;
-      if (variant?.variant_id !== next.variant_id) {preview = null; reasonDraft = next.decision?.reason ?? ''; exhausted.clear();}
-      variant = next; selected = next.variant_id;
-      sheetOpen = true; panel.dataset.open = 'true'; update();
+      const changed = select(site);
+      sheetOpen = true; panel.dataset.open = 'true'; renderVariant(changed);
       scroll.scrollTop = top;
       if (matchMedia(compact).matches) panelTitle.focus({preventScroll: true});
       else if (focused) text.querySelector<HTMLElement>('[aria-pressed=true]')?.focus({preventScroll: true});
+    }
+    /** Shows a page and the variant the inspector takes there: the one asked for, the one already selected, or the
+     * page's first (last, stepping back) highlighted variant. */
+    function showPage(window: TextWindow, target: 'keep' | 'first' | 'last' | number) {
+      page = window; offset = window.start;
+      const shown = window.variants.filter(visible);
+      const site = typeof target === 'number' ? window.variants.find(v => v.variant_id === target) :
+        target === 'last' ? shown.at(-1) :
+        (target === 'keep' ? window.variants.find(v => v.variant_id === selected) : undefined) ?? shown[0];
+      const changed = select(site);
+      previous.disabled = window.previous_offset === null;
+      next.disabled = window.next_offset === null;
+      folio.textContent = 'Page ' + window.page + ' of ' + window.pages;
+      renderVariant(changed);
     }
     function revealVariant() {
       const line = text.querySelector('[aria-pressed=true]')?.getClientRects()[0];
@@ -534,7 +625,7 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
     }
     function nearest(window: TextWindow, from: number, step: -1 | 1) {
       const entries = step === 1 ? window.variants : [...window.variants].reverse();
-      return entries.find(site => (site.variant_id - from) * step > 0 && markState(site, hidden).visible);
+      return entries.find(site => (site.variant_id - from) * step > 0 && visible(site));
     }
     function edge(window: TextWindow, step: -1 | 1) {
       return (step === 1 ? window.variants.at(-1) : window.variants[0])?.variant_id;
@@ -542,37 +633,75 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
     function inEdition(id: number) {return id >= 1 && id <= current.variant_count;}
     function syncVariantNavigation() {
       for (const [step, control] of [[-1, previousVariant], [1, nextVariant]] as const) {
-        const boundary = edge(page, step);
-        control.disabled = stepping || exhausted.has(step) || (step === -1 && !variant) ||
+        const boundary = page ? edge(page, step) : undefined;
+        control.disabled = stepping || turning || exhausted.has(step) || (step === -1 && !variant) || !page ||
           boundary === undefined || !(nearest(page, variant?.variant_id ?? 0, step) || inEdition(boundary + step));
       }
     }
+    /** The page turn: the text eases a little towards the way it is going and fades, the next page arrives from the
+     * other side. The inspector stays where it is. A turn asked for during another runs when that one lands. */
+    async function swapPage(request: Promise<TextWindow>, step: -1 | 1, target: 'first' | 'last' | number) {
+      turning = true; syncVariantNavigation();
+      const shift = (direction: number) => `translateX(${direction * .75}rem)`;
+      const leaving = reader.animate([{opacity: 1, transform: 'none'}, {opacity: 0, transform: shift(-step)}],
+        {...motion('fast'), easing: 'cubic-bezier(.4, 0, 1, 1)', fill: 'forwards'});
+      try {
+        const [window] = await Promise.all([request, leaving.finished.catch(() => undefined)]);
+        if (ended) return;
+        readerTop = 0;
+        showPage(window, target);
+        scroll.scrollTop = 0;
+        if (target !== 'first') revealVariant();
+        leaving.cancel();
+        reader.animate([{opacity: 0, transform: shift(step)}, {opacity: 1, transform: 'none'}], motion('slow'));
+      } catch (error) {
+        leaving.cancel(); throw error;
+      } finally {
+        turning = false;
+        if (!ended) syncVariantNavigation();
+      }
+    }
+    async function turnPage(step: -1 | 1, control: HTMLButtonElement) {
+      if (turning || stepping) {queuedTurn = step; return;}
+      const target = step === 1 ? page?.next_offset : page?.previous_offset;
+      if (target === null || target === undefined) return;
+      const focused = document.activeElement === control;
+      await swapPage(api<TextWindow>(route() + '/text?offset=' + target), step, 'first');
+      if (ended) return;
+      if (focused) (control.disabled ? control === next ? previous : next : control).focus({preventScroll: true});
+      await queued();
+    }
+    /** A turn asked for while another turn or a variant step was under way runs once that lands. */
+    async function queued() {
+      const step = queuedTurn; queuedTurn = null;
+      if (step !== null && !ended) await turnPage(step, step === 1 ? next : previous);
+    }
     async function stepVariant(step: -1 | 1, control: HTMLButtonElement) {
-      if (stepping || control.disabled) return;
+      if (stepping || turning || control.disabled || !page) return;
       const from = variant?.variant_id ?? 0, focused = document.activeElement === control;
       const nearby = nearest(page, from, step);
       if (nearby) {
-        choose(nearby); revealVariant();
+        const changed = select(nearby);
+        sheetOpen = true; panel.dataset.open = 'true'; renderVariant(changed); revealVariant();
         if (focused) (control.disabled ? panelTitle : control).focus({preventScroll: true});
         return;
       }
       const currentEdge = edge(page, step);
       if (currentEdge === undefined) return;
       let boundary: number = currentEdge;
-      const hiddenBefore = JSON.stringify([...hidden]);
+      const hiddenBefore = JSON.stringify([...hidden]), version = current.entity_version;
       stepping = true; syncVariantNavigation();
       try {
         while (inEdition(boundary + step)) {
           const anchor = boundary + step;
           const window = await api<TextWindow>(route() + '/text?variant_id=' + anchor);
-          if (disposed || generation !== ticket || current.entity_version !== draft?.entity_version ||
-              (variant?.variant_id ?? 0) !== from || JSON.stringify([...hidden]) !== hiddenBefore) return;
+          if (ended || version !== draft?.entity_version || (variant?.variant_id ?? 0) !== from ||
+              JSON.stringify([...hidden]) !== hiddenBefore) return;
           const target = nearest(window, boundary, step);
           if (target) {
-            jumpTo = selected = target.variant_id; readerTop = 0; sheetOpen = true;
-            await draw(window);
-            if (focused) (root.querySelector<HTMLElement>(`[aria-label="${control.getAttribute('aria-label')}"]:enabled`) ??
-              root.querySelector<HTMLElement>('.golden-variant-panel .pane-title'))?.focus({preventScroll: true});
+            stepping = false;
+            await swapPage(Promise.resolve(window), step, target.variant_id);
+            if (focused && !ended) (control.disabled ? panelTitle : control).focus({preventScroll: true});
             return;
           }
           boundary = edge(window, step) ?? anchor;
@@ -580,32 +709,89 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
           if ((boundary - anchor) * step < 0) boundary = anchor;
         }
         exhausted.add(step);
-      } finally {stepping = false; syncVariantNavigation();}
+      } finally {
+        stepping = false;
+        if (!ended) syncVariantNavigation();
+        void queued().catch(report);
+      }
     }
-    function updateComparison() {
+    function renderText() {
+      if (!page) return;
       const shown = variant && preview !== null ? previewReading(page, variant, preview) : page;
-      sourceRow(text, shown.text, shown.variants, variant?.variant_id ?? null, hidden, next => {
-        const site = page.variants.find(v => v.variant_id === next.variant_id);
-        if (site) choose(site);
+      sourceRow(text, shown.text, shown.variants, variant?.variant_id ?? null, hidden, site => {
+        const target = page?.variants.find(v => v.variant_id === site.variant_id);
+        if (target) choose(target);
       });
-      readings.replaceChildren(...(variant ? readingRows(variant, current.witnesses, hidden,
-        canChoose ? {reading: preview ?? variant.reading, choose: selectReading} : undefined) : []));
+    }
+    /** The heading, tabs, readings and decision for the selected variant; the text marks it. */
+    function renderVariant(changed = true) {
+      renderText();
+      panelTitle.textContent = variant ? 'Variant ' + variant.variant_id + ' of ' + current.variant_count : '';
+      panelTitle.hidden = tabs.hidden = !variant;
+      const threads = variant?.discussion.notes?.filter(note => !note.parent_annotation_id).length ?? 0;
+      threadCount.textContent = threads ? String(threads) : '';
       syncVariantNavigation();
+      renderBody(changed);
+    }
+    function disposeConversation() {conversation?.dispose(); conversation = null; conversationFor = null;}
+    function renderBody(changed = true) {
+      for (const [index, control] of controls.entries()) {
+        const on = index === Number(discussionTab);
+        control.setAttribute('aria-selected', String(on)); control.tabIndex = on ? 0 : -1;
+      }
+      body.setAttribute('aria-labelledby', controls[Number(discussionTab)].id);
+      if (!variant) {
+        disposeConversation(); footer.replaceChildren(); footer.hidden = true;
+        body.replaceChildren(el('p', 'pane-empty', !page?.variants.length ? 'No variants on this page.' :
+          'No variants from the visible witnesses on this page.'));
+        return;
+      }
+      if (discussionTab && current.project_id && current.discussion_edition_id) {
+        footer.replaceChildren(); footer.hidden = true;
+        if (conversation && conversationFor === variant.variant_id && body.contains(conversation.root)) return;
+        disposeConversation(); body.replaceChildren(); body.scrollTop = 0;
+        conversation = discussionPane(body, host, current.project_id, current.discussion_edition_id, variant.discussion);
+        conversationFor = variant.variant_id;
+        return;
+      }
+      disposeConversation();
+      const top = body.scrollTop;
+      readings.replaceChildren(readingCards(variant, current.witnesses, hidden,
+        canChoose() ? {reading: preview ?? variant.reading, choose: selectReading} : undefined));
+      if (!body.contains(readings)) body.replaceChildren(readings);
+      body.scrollTop = changed ? 0 : top;
+      if (changed) readings.animate({opacity: [.35, 1]}, motion('base'));
+      updateDecision(variant);
     }
     function selectReading(reading: number) {
       if (!variant) return;
-      const top = body.scrollTop;
+      // Focus follows the choice within the cards (arrow keys); a click elsewhere on a card leaves focus where it was.
+      const within = readings.contains(document.activeElement);
       if (reading !== (preview ?? variant.reading)) reasonDraft = reading === variant.reading ? variant.decision?.reason ?? '' : '';
       preview = reading === variant.reading ? null : reading;
-      updateComparison(); updateDecision(variant);
-      body.scrollTop = top;
-      readings.querySelector<HTMLElement>(`[data-reading="${reading}"]`)?.focus({preventScroll: true});
+      renderText();
+      for (const card of readings.querySelectorAll<HTMLElement>('.golden-reading')) {
+        const on = card.dataset.reading === String(reading), choice = card.querySelector<HTMLElement>('.golden-reading-choice');
+        card.dataset.chosen = String(on);
+        if (choice) {choice.setAttribute('aria-checked', String(on)); choice.tabIndex = on ? 0 : -1;}
+      }
+      updateDecision(variant);
+      if (within) readings.querySelector<HTMLElement>(`.golden-reading-choice[data-reading="${reading}"]`)?.focus({preventScroll: true});
     }
     function updateDecision(site: Variant) {
-      footer.replaceChildren(); footer.hidden = !canChoose;
-      if (!canChoose) return;
-      const reading = preview ?? site.reading;
-      const reason = input(reasonDraft);
+      footer.replaceChildren();
+      const reading = preview ?? site.reading, decision = site.decision;
+      const recorded = decision && decision.reading === reading ? el('p', 'golden-recorded', 'Recorded by ' + decision.actor) : null;
+      if (!canChoose()) {
+        footer.hidden = !decision;
+        if (decision) footer.append(el('p', 'golden-recorded', 'Recorded by ' + decision.actor));
+        if (decision?.reason) footer.append(el('p', 'golden-recorded-reason', decision.reason));
+        return;
+      }
+      footer.hidden = false;
+      if (recorded) footer.append(recorded);
+      const reason = el('textarea', 'golden-reason');
+      reason.rows = 2; reason.value = reasonDraft;
       const record = button('Record reading', async () => {
         record.disabled = true;
         try {
@@ -616,41 +802,43 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
         } finally {syncRecord();}
       }, 'primary');
       const syncRecord = () => {record.disabled = reading !== 0 && (current.strategy === 'faithful' || !reasonDraft.trim());};
+      record.setAttribute('aria-keyshortcuts', 'Meta+Enter Control+Enter');
       if (reading !== 0 && current.strategy !== 'faithful') {
         footer.append(field('Editorial reason', reason));
         reason.addEventListener('input', () => {reasonDraft = reason.value; syncRecord();});
+        // ⌘↵ records from the reason, as it posts from the note composer.
+        reason.addEventListener('keydown', event => {
+          if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || event.isComposing || event.repeat || record.disabled) return;
+          event.preventDefault(); record.click();
+        });
       }
       if (reading !== 0 && current.strategy === 'faithful') footer.append(el('p', 'muted', 'This strategy keeps the base reading.'));
       footer.append(record); syncRecord();
     }
-    function update() {
-      conversation?.dispose(); conversation = null;
-      const currentVariant = variant;
-      updateComparison();
-      body.replaceChildren(); body.scrollTop = 0; footer.replaceChildren(); footer.hidden = true;
-      const locus = currentVariant?.discussion.text.trim();
-      panelTitle.textContent = locus || (currentVariant ? 'Insertion point' : '');
-      panelTitle.hidden = !currentVariant;
-      if (locus) panelTitle.lang = 'bo'; else panelTitle.removeAttribute('lang');
-      tabs.hidden = !currentVariant;
-      if (!currentVariant) {
-        body.append(el('p', 'pane-empty', page.variants.length ? 'Select a highlighted variant.' : 'No variants on this page.'));
-        return;
-      }
-      for (const [index, control] of controls.entries()) {
-        const selected = index === Number(discussionTab);
-        control.setAttribute('aria-selected', String(selected)); control.tabIndex = selected ? 0 : -1;
-      }
-      body.setAttribute('aria-labelledby', controls[Number(discussionTab)].id);
-      if (discussionTab && current.project_id && current.discussion_edition_id) {
-        conversation = discussionPane(body, host, current.project_id, current.discussion_edition_id, currentVariant.discussion);
-        return;
-      }
-      body.append(readings);
-      updateDecision(currentVariant);
-    }
-    update(); scroll.scrollTop = readerTop;
-    if (reveal) revealVariant();
+
+    return {
+      root: desk, collation: first.collation_ref,
+      async refresh(latest, isActive, status, ticket) {
+        current = latest; active = isActive;
+        activity.append(status);
+        if (current.result) activity.append(button('Open translation project', () => host.openProject(current.result!.project_id), 'primary'));
+        if (active) activity.append(button('Pause', () => control('pause'), 'quiet'));
+        if (current.error || current.review_issues.length) activity.append(button('Review findings', async () => {
+          tab = 'Workflow'; await draw();
+        }, 'quiet'));
+        const reveal = jumpTo !== null, opening = page === null;
+        const window = await api<TextWindow>(route() + '/text?' + (jumpTo === null ? 'offset=' + offset : 'variant_id=' + jumpTo));
+        if (ticket !== generation || disposed || ended) return;
+        jumpTo = null;
+        const top = scroll.scrollTop;
+        showPage(window, 'keep');
+        scroll.scrollTop = opening ? readerTop : top;
+        if (reveal) revealVariant();
+      },
+      dispose() {
+        ended = true; disposeConversation(); witnessPanel?.dispose(); witnessPanel = null; desk.remove();
+      },
+    };
   }
 
   async function start() {
@@ -688,7 +876,7 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
   void start().catch(report);
   return () => {
     disposed = true; clearTimeout(timer); document.removeEventListener('keydown', pageKey);
-    conversation?.dispose(); witnessPanel?.dispose();
+    desk?.dispose(); desk = null; witnessPanel?.dispose();
   };
 }
 
@@ -714,7 +902,7 @@ export async function showSourceEvidence(host: Host, projectId: string, editionI
     sourceRow(text, tibetan, evidence!.variants, active?.variant_id ?? null, hidden, next => {active = next; show();});
     supportKey.hidden = !text.querySelector('[data-hidden-support="true"]');
     if (active) {
-      readings.replaceChildren(...readingRows(active, evidence!.witnesses, hidden));
+      readings.replaceChildren(readingCards(active, evidence!.witnesses, hidden));
       return;
     }
     readings.replaceChildren();
@@ -733,7 +921,8 @@ export async function showSourceEvidence(host: Host, projectId: string, editionI
     const variant = active;
     if (variant) {
       detail.append(readings);
-      if (variant.decision?.reason) detail.append(el('p', '', variant.decision.reason));
+      if (variant.decision) detail.append(el('p', 'golden-recorded', 'Recorded by ' + variant.decision.actor));
+      if (variant.decision?.reason) detail.append(el('p', 'golden-recorded-reason', variant.decision.reason));
       detail.append(button('Discussion', () => {
         pane?.dispose();
         const thread = el('div'); detail.replaceChildren(button('Readings', show, 'quiet'), thread);

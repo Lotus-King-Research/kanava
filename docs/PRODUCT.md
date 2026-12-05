@@ -50,7 +50,7 @@ One place, one section at a time, grouped by whom a setting applies to:
 - **Library:** Models · AI review · Dictionaries (the Padma dictionaries, downloaded in the background and looked up offline, with retained versions; the Reference dictionary allowlist for agents; concordance corpora) · Backups
 - **Personal:** Appearance · Workspace · Keyboard shortcuts
 
-Project settings is one step from anywhere: the menu, a settings button on every project in the Library, and Golden Edition's header. Opened from the Library, a Golden Edition or Edit source, Settings is that place's child, so Close returns there. Edit glossary and Edit guidelines open as children of Settings. Everything saves as you type; buttons remain only for creating things and for decisions.
+Project settings is one step from anywhere: the menu (which also serves the project a Golden Edition shows) and a settings button on every project in the Library. Opened from the Library, a Golden Edition or Edit source, Settings is that place's child, so Close returns there. Edit glossary and Edit guidelines open as children of Settings. Everything saves as you type; buttons remain only for creating things and for decisions.
 
 ## Translate: the paired editor
 

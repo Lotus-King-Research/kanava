@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {expect, test} from '@playwright/test';
 
-test('Golden Edition pages at the canvas edges and keeps decisions and discussion on the selected variant', async ({page}) => {
+test('Golden Edition pages at the canvas edges, keeps its inspector across pages and keeps decisions and discussion on the selected variant', async ({page}) => {
   const body = 'དང་པོ་ནི། རཏྣ་བྷ་ཝ་བཛྲ། དཱི་པཾ་ཀ་ར། དབྱིངས་ཉིད་རང་གྲོལ། '.repeat(40) +
     'ཟབ་མོ་སྙིང་ཐིག་སྦས་པའི་གཏེར་དུ་བཞག །';
   const title = 'ཆོས་ཀྱི་དབྱིངས།\n\n', opening = 'རིག་པའི་རང་བཞིན། གནས་ལུགས་འདི་ལས། ';
@@ -38,6 +38,8 @@ test('Golden Edition pages at the canvas edges and keeps decisions and discussio
   expect(otherSite.discussion.segment_id).toBe(insertSite.discussion.segment_id);
   const later = await (await page.request.get(path + '/text?offset=' + window.next_offset)).json();
   const laterSite = later.variants.at(-1);
+  // Pages are fixed: each knows its number and the edition's page count.
+  expect([window.page, window.pages, window.previous_offset, later.page, later.previous_offset]).toEqual([1, 2, null, 2, window.start]);
   expect(laterSite.variant_id).toBeGreaterThan(otherSite.variant_id);
   for (const [site, body] of [[insertSite, 'Note at the insertion.'], [otherSite, 'Note at the other variant.']]) {
     const note = await page.request.post('/api/projects/' + preparation.project_id + '/threads', {headers: headers(), data: {
@@ -109,6 +111,13 @@ test('Golden Edition pages at the canvas edges and keeps decisions and discussio
   await legendSwitch.check();
   await expect(legend.getByRole('listitem')).toHaveCount(7);
   expect((await legend.boundingBox())!.y).toBeLessThan((await reader.boundingBox())!.y);
+  const folio = place.locator('.golden-folio');
+  const heading = (site: {variant_id: number}) => 'Variant ' + site.variant_id + ' of ' + preparation.variant_count;
+  // The desk opens with its page's first highlight already in the inspector. Project settings are the menu's, not this header's.
+  await expect(folio).toHaveText('Page 1 of 2');
+  await expect(selectedMark).toHaveAttribute('data-variant', String(window.variants[0].variant_id));
+  await expect(readingHeading).toHaveText(heading(window.variants[0]));
+  await expect(viewBar.getByRole('button', {name: 'Project settings'})).toHaveCount(0);
 
   const next = place.getByRole('button', {name: 'Next page'}), previous = place.getByRole('button', {name: 'Previous page'});
   const canvas = (await place.locator('.golden-document-body').boundingBox())!;
@@ -120,13 +129,23 @@ test('Golden Edition pages at the canvas edges and keeps decisions and discussio
   expect((await reader.boundingBox())!.width).toBeGreaterThan(700);
   const firstText = await reader.innerText();
   await expect(previous).toBeDisabled();
+  await inspector.evaluate(node => {node.dataset.kept = 'true';});
   for (const [forward, back] of [['ArrowRight', 'ArrowLeft'], ['ArrowDown', 'ArrowUp']]) {
     await page.keyboard.press(forward);
     await expect(reader).not.toHaveText(firstText);
+    await expect(folio).toHaveText('Page 2 of 2');
+    // Set as print sets Tibetan: flush to both edges, and a shad keeps the space before it so no line opens on a shad.
+    await expect(reader).toHaveCSS('text-align', 'justify');
+    await expect(reader.locator('.golden-nobreak')).toHaveText([' །']);
+    await expect(selectedMark).toHaveAttribute('data-variant', String(later.variants[0].variant_id));
+    await expect(readingHeading).toHaveText(heading(later.variants[0]));
     await expect(previous).toBeEnabled();
     await page.keyboard.press(back);
     await expect(reader).toHaveText(firstText);
+    await expect(folio).toHaveText('Page 1 of 2');
   }
+  // A page turn changes the page's text and the inspector's contents; the inspector itself stays.
+  await expect(inspector).toHaveAttribute('data-kept', 'true');
   await expect(legend).toBeVisible();
   await legendSwitch.uncheck();
   await expect(legend).toBeHidden();
@@ -144,16 +163,37 @@ test('Golden Edition pages at the canvas edges and keeps decisions and discussio
     expect(overflow.every(value => value <= 1)).toBe(true);
   };
   await insertion.click();
-  await expect(readingHeading).toHaveText('Insertion point');
+  await expect(readingHeading).toHaveText(heading(insertSite));
   const arrowTop = (await nextVariant.boundingBox())!.y;
   await expect(record).toBeInViewport();
   await checkWidth();
+  // Readings are cards to choose between: each reading's Tibetan, then the witnesses that have it, and no status words.
+  await expect(inspector.getByRole('radio')).toHaveCount(2);
+  await expect(inspector.getByRole('radio', {checked: true})).toHaveAttribute('data-reading', '0');
+  await expect(inspector.getByText('In edition')).toHaveCount(0);
+  const otherCard = inspector.locator('.golden-reading[data-reading="1"]');
+  await expect(otherCard.locator('.golden-source-name')).toHaveText(['A witness with a long additional passage and a long name']);
+  // Where a witness has the reading unfolds only once the pointer has rested on the card for a moment.
+  const details = otherCard.locator('.golden-source-more');
+  await expect(details).toBeHidden();
+  await otherCard.hover();
+  await page.waitForTimeout(400);
+  await expect(details).toBeHidden();
+  await expect(details).toBeVisible();
   await alternative.click();
   await expect(reader).toContainText(addition);
+  // Arrow keys move the choice between the cards, previewing each reading, and leave the page where it is.
+  await expect(alternative).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect(reader).not.toContainText(addition);
+  await expect(inspector.getByRole('radio', {checked: true})).toHaveAttribute('data-reading', '0');
+  await page.keyboard.press('ArrowDown');
+  await expect(reader).toContainText(addition);
+  await expect(folio).toHaveText('Page 1 of 2');
   expect((await (await page.request.get(path)).json()).decision_count).toBe(0);
   await nextVariant.click();
   await expect(reader).not.toContainText(addition);
-  await expect(readingHeading).toHaveText(otherSite.discussion.text.trim());
+  await expect(readingHeading).toHaveText(heading(otherSite));
   expect((await nextVariant.boundingBox())!.y).toBe(arrowTop);
   await expect(selectedMark).toHaveAttribute('data-variant', String(otherSite.variant_id));
   await nextVariant.click();
