@@ -41,7 +41,8 @@ export class LibraryBrowser {
     this.list.onkeydown=event=>{const choices=[...this.list.querySelectorAll<HTMLButtonElement>('.project-link')];const at=choices.indexOf(document.activeElement as HTMLButtonElement);if(event.key==='ArrowDown'||event.key==='ArrowUp'){event.preventDefault();const next=at+(event.key==='ArrowDown'?1:-1);if(next<0)this.search.focus();else choices[Math.min(next,choices.length-1)]?.focus();}else if(event.key==='Home'||event.key==='End'){event.preventDefault();choices[event.key==='Home'?0:choices.length-1]?.focus();}};
     await this.load();
     if (this.root.isConnected) this.refreshTimer = window.setInterval(() => {
-      if (!document.hidden && !this.list.inert) void this.refreshSummaries();
+      if (!this.root.isConnected) {this.dispose(); return;}
+      if (!document.hidden && !this.list.inert && !this.root.closest('[inert]')) void this.refreshSummaries();
     }, 15000);
   }
   focus() {this.search.focus({preventScroll:true});}
@@ -96,6 +97,7 @@ export class LibraryBrowser {
   }
   /** Each entry's English title, progress per edition, last edit and processing, and the Continue card on the first page. */
   private async summarise(entries:Map<string,HTMLElement>,ticket:number,first:boolean) {
+    if(ticket!==this.ticket||!this.root.isConnected)return;
     if(!entries.size){if(first)this.continued.hidden=true;return;}
     const {projects}=await api<{projects:Record<string,TextStatus>}>('/library/desk?'+new URLSearchParams({ids:[...entries.keys()].join(',')}));
     if(ticket!==this.ticket||!this.root.isConnected)return;
