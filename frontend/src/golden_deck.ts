@@ -233,7 +233,7 @@ export function goldenDeck<P extends DeckPreparation>(host: DeckHost<P>) {
       last = previous ? null : {variantId: site.variant_id, pick: chosen, reason, other};
       const text = plain(site.readings[chosen].text).trim();
       notify((chosen === site.reading ? 'Kept ' : 'Recorded ') + (text || 'the omission'), !!last);
-    } finally {busy = false;}
+    } finally {busy = false; if (!ended) sync();}
     await load('?after=' + site.variant_id);
   }
 
