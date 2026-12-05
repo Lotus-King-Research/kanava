@@ -134,10 +134,19 @@ CREATE TABLE IF NOT EXISTS artifact_nodes(hash TEXT PRIMARY KEY, size INTEGER NO
 _IMMUTABLE = ("artifacts", "records", "events", "manifests", "segments", "token_index", "revisions", "operations")
 
 
+def immutable_trigger(table: str, action: str, schema: str = "") -> str:
+    """The trigger that refuses `action` (UPDATE or DELETE) on a history table, in `schema` (an attached database) or the
+    main one. SQLite stores the same definition either way."""
+    return (f"CREATE TRIGGER IF NOT EXISTS {schema + '.' if schema else ''}immutable_{table}_{action} BEFORE {action} "
+            f"ON {table} BEGIN SELECT RAISE(ABORT, 'immutable history'); END")
+
+
 class Repository:
     def __init__(self, directory: str | Path, schema: int | None = None):
         """Open a library, or create one at `schema` (default SCHEMA_VERSION). An existing
         library keeps its own version; asking for a different one is refused."""
+        if schema is not None and (type(schema) is not int or schema not in SCHEMA_VERSIONS):
+            fail("SCHEMA_INVALID", "This library uses an unsupported database schema.", 409)
         self.directory = Path(directory).expanduser().resolve()
         self.directory.mkdir(parents=True, exist_ok=True)
         self.path = self.directory / "kanava.sqlite3"
@@ -147,6 +156,10 @@ class Repository:
             db.execute("BEGIN IMMEDIATE")
             try:
                 db.execute(_METADATA)
+                # CREATE TABLE IF NOT EXISTS leaves a view or anything else named metadata in place (names are
+                # case-insensitive), and a version read from it would decide the tables.
+                if db.execute("SELECT group_concat(type) FROM sqlite_master WHERE lower(name)='metadata'").fetchone()[0] != "table":
+                    fail("SCHEMA_INVALID", "This library uses an unsupported database schema.", 409)
                 version = db.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()
                 stored = version[0] if version else None
                 if stored is not None and (stored not in {str(v) for v in SCHEMA_VERSIONS}
@@ -164,8 +177,7 @@ class Repository:
             db.executescript(_SCHEMA + (_NODES if self.schema >= 2 else ""))
             for table in _IMMUTABLE + (("artifact_nodes",) if self.schema >= 2 else ()):
                 for action in ("UPDATE", "DELETE"):
-                    db.execute(f"CREATE TRIGGER IF NOT EXISTS immutable_{table}_{action} BEFORE {action} ON {table} "
-                               "BEGIN SELECT RAISE(ABORT, 'immutable history'); END")
+                    db.execute(immutable_trigger(table, action))
 
     @contextmanager
     def connection(self, busy_ms: int = 30000) -> Iterator[sqlite3.Connection]:
@@ -235,33 +247,47 @@ class Repository:
                 fail("HASH_MISMATCH", "A stored artifact does not match its hash.", 500)
             return ref, False
         nodes = artifact_nodes.encode(data) if share and self.schema >= 2 and artifact_nodes.shareable(media_type) else None
-        if nodes:
-            self._nodes(db, nodes)
+        if nodes and self._nodes(db, nodes):
             db.execute("INSERT INTO artifacts VALUES(?,?,?,?)", (ref, b"", media_type, now()))
             return ref, False
         db.execute("INSERT INTO artifacts VALUES(?,?,?,?)", (ref, data, media_type, now()))
         return ref, True
 
     @staticmethod
-    def _nodes(db: sqlite3.Connection, nodes: dict[str, tuple[int, bytes]]):
-        """Store an artifact's nodes. A node already stored under a hash is reused only when it is the same node, or
-        verifies from its own bytes: a damaged one would let the artifact commit and then fail its first read."""
+    def _nodes(db: sqlite3.Connection, nodes: dict[str, tuple[int, bytes]]) -> bool:
+        """Store an artifact's nodes (children first, the root last), or return False when it must stay whole.
+
+        A node already stored under a hash is reused only when it is the same node, or verifies from its own bytes: a
+        damaged one would let the artifact commit and then fail its first read. A verified node can be deeper than the
+        one encoded here, so the artifact is shared only while reads still reach its deepest node."""
         keys, existing = list(nodes), {}
         for start in range(0, len(keys), 500):
             chunk = keys[start:start + 500]
-            existing.update({row[0]: (row[1], bytes(row[2])) for row in db.execute(
-                f"SELECT hash,size,body FROM artifact_nodes WHERE hash IN ({','.join('?' * len(chunk))})", chunk)})
-        for key, stored in existing.items():
-            if stored != nodes[key]:
+            # A body stored as anything but bytes comes back as None, so it differs and is verified (and refused).
+            existing.update({row[0]: (row[1], row[2]) for row in db.execute(
+                "SELECT hash,size,CASE WHEN typeof(body)='blob' THEN body END FROM artifact_nodes "
+                f"WHERE hash IN ({','.join('?' * len(chunk))})", chunk)})
+        reused = [key for key, stored in existing.items() if stored != nodes[key]]
+        if reused:
+            verifier = artifact_nodes.Verifier(db)
+            for key in reused:
                 try:
-                    verified = artifact_nodes.Verifier(db).artifact(key)
+                    verified = verifier.artifact(key)
                 except artifact_nodes.DamagedNode:
                     verified = False
                 if not verified:
                     fail("HASH_MISMATCH", "A stored shared artifact piece does not match its hash.", 500)
+            heights = {}  # each node's levels, itself included, with reused nodes as stored
+            for key, (_, body) in nodes.items():
+                heights[key] = verifier.heights[bytes.fromhex(key)] if key in reused else 1 + max(
+                    (heights[piece.hex()] for tag, piece in artifact_nodes.segments(body) if tag == artifact_nodes.CHILD),
+                    default=0)
+            if heights[keys[-1]] > artifact_nodes.MAX_DEPTH + 1:  # a read reaches at most MAX_DEPTH levels below the root
+                return False
         # A node another writer adds meanwhile comes from the same encoder, so it is these bytes.
         db.executemany("INSERT OR IGNORE INTO artifact_nodes VALUES(?,?,?)",
                        [(key, size, body) for key, (size, body) in nodes.items() if key not in existing])
+        return True
 
     def _authority(self, db: sqlite3.Connection, value) -> str:
         """Queries read and json_extract record and event content, so it always stays raw."""
