@@ -15,6 +15,7 @@ from kanava.contracts import (
     ReadyInput,
 )
 from kanava.errors import KanavaError
+from kanava.passages import Passages
 from scripts.serve_test import rhythm, seed
 
 
@@ -394,3 +395,14 @@ def test_waiting_lists_the_passages_that_are_yours_to_settle_until_they_are_read
     assert mine() == [(eid, 1, 9) for eid in editions]
     services.editor.ready(editions[0], 9, ReadyInput(revision=1, acknowledge_findings=True), 'waiting-ready')
     assert mine() == [(editions[1], 1, 9)]
+
+
+def test_waiting_reads_findings_and_ready_marks_without_comparing_the_glossary(tmp_path, monkeypatch):
+    # The Library's band stays cheap on a large glossary (the 100,001-term scale fixture): it never compiles the
+    # current glossary and guidelines, which only a passage's policy update needs.
+    services = Services(tmp_path / 'library')
+    project = rhythm(services)
+    def compiled(self, db, edition):
+        raise AssertionError('Waiting for you compared the glossary.')
+    monkeypatch.setattr(Passages, '_outdated', compiled)
+    assert [item['segment_id'] for item in desk.waiting(services)['texts'] if item['project_id'] == project['project']['project_id']] == [9, 9]

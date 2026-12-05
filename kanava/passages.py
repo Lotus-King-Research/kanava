@@ -127,7 +127,10 @@ class Passages:
     def __init__(self, services):
         self.s, self.w, self.r = services, services.workspace, services.workspace.repo
 
-    def index(self, edition_id, query='', scope='all', status='all', *, db=None, include_items=True):
+    def index(self, edition_id, query='', scope='all', status='all', *, db=None, include_items=True, policy=True):
+        """The edition's passages with their states and counts. `policy=False` leaves out the comparison with the
+        current glossary and guidelines (no passage then counts as a policy update), for readers that need only
+        findings and Ready marks, such as Waiting for you: on a large glossary that comparison is the costly part."""
         if scope not in SCOPES or status not in {'all', *FILTERS}:
             fail('SCHEMA_INVALID', 'Choose an available search scope and passage status.')
         with (nullcontext(db) if db is not None else self.r.connection()) as db:
@@ -135,7 +138,7 @@ class Passages:
             if not db.in_transaction:
                 db.execute('BEGIN')
             edition = self.w.edition(db, edition_id)
-            outdated = self._outdated(db, edition)
+            outdated = self._outdated(db, edition) if policy else (lambda *args, **kwargs: False)
 
             note_matches = set()
             if scope == 'annotations' or query and scope == 'all':
@@ -203,9 +206,10 @@ class Passages:
                     policy_updates=policy_changed, not_ready=not ready, ready=ready)
                 for key, value in flags.items():
                     counts[key] += int(value)
-                # Waiting for you (coherence review W4): not Ready, with findings that are yours to settle, which is what
-                # the inspector's foot calls Waiting for you. The first is where the Library's band opens the text.
-                if flags['ai_findings'] and not ready:
+                # Waiting for you (coherence review W4): findings, and no Ready mark on the version shown, which is what
+                # the inspector's foot calls Waiting for you (a passage marked Ready stays Ready there after a glossary or
+                # guideline change, which is its policy update). The first is where the Library's band opens the text.
+                if flags['ai_findings'] and not (authority and not row['dirty']):
                     waiting += 1
                     if first_waiting is None:
                         first_waiting = row['segment_id']
