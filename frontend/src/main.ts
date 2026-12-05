@@ -2225,9 +2225,8 @@ class Workbench {
       const subtitle = el('p', 'pane-context');
       titles.append(subtitle);
       view.dispose = prepareGoldenEdition(body, actions, subtitle, {...this.goldenHost(), showProject: id => {
-        if (this.fullscreen === view && id && view.project !== id) {view.project = id; this.remember(); this.goldenSettings(view);}
+        if (this.fullscreen === view && id && view.project !== id) {view.project = id; this.remember();}
       }}, options.golden);
-      this.goldenSettings(view);
     } else await this.mountPlace(view, options);
     if (this.fullscreen === view && !root.contains(document.activeElement)) root.focus({preventScroll: true});
     if (this.fullscreen === view && options.history !== false && !this.restoring && !this.jumping) {this.remember(push); if (push) view.depth = this.depth;}
@@ -2244,13 +2243,6 @@ class Workbench {
     else if (name === 'references') await this.referencesPlace(body, view, options.references ?? (options.section === 'witnesses' ? 'witness' : 'bibliography'));
     else if (name === 'source') await this.sourcePlace(body, view, options);
     else if (name === 'glossary' || name === 'guidelines') await this.policyPanel(body, name);
-  }
-  /** The Golden Edition's header links to its project's settings once a preparation has made the project. */
-  private goldenSettings(view: PlaceView) {
-    view.actions.querySelector('.golden-project-settings')?.remove();
-    if (!view.project) return;
-    const settings = iconButton('settings', 'Project settings', () => {void this.openSettings('general', view.project);});
-    settings.classList.add('golden-project-settings'); view.actions.insertBefore(settings, view.actions.lastElementChild);
   }
   /** A section of the place on screen: Settings' sections, or References' lists. */
   private async placeSection(section: string) {

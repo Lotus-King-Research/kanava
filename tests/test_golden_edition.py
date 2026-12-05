@@ -249,3 +249,43 @@ def test_automatic_workflow_retains_separate_review_and_resumes(tmp_path, monkey
     finished = api(client, "GET", route)
     assert finished["state"] == "completed" and finished["review"]["execution_refs"]
     assert calls == ["verify", "choose", "review", "choose", "review"]
+
+
+def test_pages_open_on_the_first_syllable_past_their_length():
+    import unicodedata
+
+    from kanava.golden import PAGE_SCALARS, _page_starts
+
+    text = "༄༅། །" + "བཀྲ་ཤིས་བདེ་ལེགས། །ཕུན་སུམ་ཚོགས། " * 200
+    starts = _page_starts(text)
+    assert starts[0] == 0 and len(starts) > 3
+    # No page opens on a shad or a space: those close the page before.
+    assert all(not unicodedata.category(text[at]).startswith("P") and not text[at].isspace() for at in starts[1:])
+    assert all(b - a > PAGE_SCALARS for a, b in zip(starts, starts[1:], strict=False))
+    assert _page_starts("") == [0]
+
+
+def test_text_pages_keep_their_numbers_and_contents(tmp_path):
+    app = create_app(tmp_path, enable_workers=False)
+    client = TestClient(app, base_url="http://localhost")
+    letters = "ཀཁགངཅཆཇཉཏཐདནཔཕབམཙཚཛཝཞཟའཡརལཤསཧཨ"
+    lines = [BASE + " " + letters[i % 30] + "་" + letters[i // 30] + "།" for i in range(70)]
+    body = payload([])
+    body["witnesses"][0]["text"] = "\n".join(lines)
+    body["witnesses"][1]["text"] = "\n".join([OTHER] + lines[1:-1] + [lines[-1].replace(BASE, OTHER)])
+    view = api(client, "POST", "/golden-editions", body, "pages")
+    route = "/golden-editions/" + view["preparation_id"]
+    for action in ("run", "run", "accept", "run"):
+        view = step(client, app.state.services, route, view, action)
+    pages = [api(client, "GET", route + "/text")]
+    while pages[-1]["next_offset"] is not None:
+        pages.append(api(client, "GET", route + "/text?offset=" + str(pages[-1]["next_offset"])))
+    assert len(pages) > 2
+    assert [(p["page"], p["pages"]) for p in pages] == [(n, len(pages)) for n in range(1, len(pages) + 1)]
+    assert [p["previous_offset"] for p in pages] == [None] + [p["start"] for p in pages[:-1]]
+    assert "".join(p["text"] for p in pages) == "\n".join(lines)
+    # An offset anywhere on a page, or a variant on it, opens that same page.
+    middle = pages[1]
+    assert api(client, "GET", route + "/text?offset=" + str(middle["start"] + 9))["start"] == middle["start"]
+    last = pages[-1]["variants"][-1]["variant_id"]
+    assert api(client, "GET", route + "/text?variant_id=" + str(last))["page"] == len(pages)

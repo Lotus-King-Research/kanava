@@ -7,10 +7,10 @@
   }
   .golden-workspace { align-content: start; }
   .golden-form, .golden-sources { inline-size: 100%; }
-  .golden-source-row p, .golden-reading p { margin: 0; }
+  .golden-source-row p { margin: 0; }
   .golden-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
   .golden-actions [aria-pressed='true'] { background: var(--selected); }
-  .golden-witness-fields, .golden-stages, .golden-witness-filter {
+  .golden-witness-fields, .golden-witness-filter {
     border: 1px solid var(--hairline);
     padding: var(--space-3);
   }
@@ -18,8 +18,58 @@
   .golden-witness-filter .golden-actions { gap: var(--space-2) var(--space-4); }
   .golden-witness-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
   .golden-split { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--space-3); align-items: start; }
-  .golden-source-row, .golden-reading { border-block-start: 1px solid var(--hairline); padding-block-start: var(--space-2); }
-  .golden-source-row > * { margin-inline-end: var(--space-2); }
+  /* Witnesses: name, role and check on one line, then where the witness is and its links. */
+  .golden-sources { gap: 0; }
+  .golden-source-row { display: grid; gap: var(--space-1); padding-block: var(--space-3); border-block-start: 1px solid var(--hairline); }
+  .golden-source-row:first-child { border-block-start: 0; }
+  .golden-source-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); }
+  .golden-source-title { font-weight: var(--weight-strong); }
+  .golden-tag {
+    padding: 0 var(--space-2);
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-control);
+    color: var(--muted);
+    font-size: var(--text-xs);
+    line-height: var(--leading-ui);
+  }
+  .golden-tag[data-state=checked] { border-color: var(--border); color: var(--ink); }
+  .golden-tag[data-state=error] { border-color: var(--accent-text); color: var(--accent-text); }
+  .golden-links { display: flex; flex-wrap: wrap; gap: var(--space-3); margin: 0; }
+  .golden-edit-witnesses { justify-self: start; margin-block-start: var(--space-3); }
+  /* The workflow's steps, in order: a filled mark when done, a ring around a dot for the step now, a ring to come. */
+  .golden-stages { gap: var(--space-3); padding: var(--space-4); border: 1px solid var(--hairline); border-radius: var(--radius-container); }
+  .golden-stages-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
+  .golden-stages-title { margin: 0; font: var(--weight-strong) var(--text-md) / var(--leading-tight) var(--font-ui); }
+  .golden-stage-list { display: grid; margin: 0; padding: 0; list-style: none; }
+  .golden-stage {
+    display: grid;
+    grid-template-columns: var(--space-6) minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-2);
+    min-block-size: var(--control-lg);
+    padding-block: var(--space-1);
+    border-block-start: 1px solid var(--hairline);
+  }
+  .golden-stage:first-child { border-block-start: 0; }
+  .golden-stage::before {
+    content: '';
+    justify-self: center;
+    inline-size: var(--space-3);
+    block-size: var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: 50%;
+  }
+  .golden-stage[data-state=done]::before { border-color: var(--accent-text); background: var(--accent-text); }
+  .golden-stage:is([data-state=current], [data-state=running])::before {
+    border-color: var(--accent-text);
+    background: radial-gradient(circle closest-side, var(--accent-text) 45%, transparent 55%);
+  }
+  .golden-stage[data-state=blocked]::before { border: 1px dashed var(--accent-text); }
+  .golden-stage[data-state=upcoming] .golden-stage-name { color: var(--muted); }
+  .golden-stage[aria-current=step] .golden-stage-name { font-weight: var(--weight-strong); }
+  .golden-stage-mode { flex-wrap: wrap; }
+  .golden-strategy { margin: 0; font-size: var(--text-sm); }
+  .golden-workflow-actions .golden-status { margin-inline-start: 0; margin-inline-end: auto; }
   .golden-split .golden-variant-panel {
     background: var(--raised);
     border-radius: var(--radius-container);
@@ -36,9 +86,9 @@
   .golden-canvas {
     display: grid;
     flex: 1;
-    grid-template-areas: "previous legend next" "previous text next";
+    grid-template-areas: "previous legend next" "previous text next" "previous folio next";
     grid-template-columns: var(--control-lg) minmax(0, 1fr) var(--control-lg);
-    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
     min-block-size: 0;
   }
   .golden-canvas > .golden-turn { place-self: center; inline-size: 100%; block-size: var(--control-lg); }
@@ -47,6 +97,16 @@
   .golden-canvas > .golden-turn:disabled { background: transparent; }
   .golden-document-body { grid-area: text; padding: var(--space-6) var(--space-3); }
   .golden-document-body .golden-reader { max-inline-size: calc(var(--reader-measure) * 1.4); margin-inline: auto; }
+  /* Where the reader is in the edition, under the page like a folio. */
+  .golden-folio {
+    grid-area: folio;
+    justify-self: center;
+    margin: 0;
+    padding-block: var(--space-2) var(--space-3);
+    color: var(--muted);
+    font-size: var(--text-sm);
+    font-variant-numeric: tabular-nums;
+  }
   .golden-legend {
     display: flex;
     grid-area: legend;
@@ -70,40 +130,146 @@
   .golden-key-swatch .golden-highlight { display: block; block-size: var(--space-3); }
   .golden-key-swatch .golden-mark[data-gap=true] { font-size: var(--text-lg); }
   .golden-desk .golden-variant-panel { min-inline-size: 0; }
-  .golden-variant-heading { line-height: calc(var(--text-bo-sm) * var(--leading-bo)); }
+  .golden-variant-heading { font-variant-numeric: tabular-nums; line-height: calc(var(--text-bo-sm) * var(--leading-bo)); }
   .golden-variant-heading[lang=bo] { font-family: var(--font-tibetan); font-size: var(--text-bo-sm); font-weight: 400; }
   .golden-sheet-close { display: none; }
   .golden-decision .field { min-inline-size: 0; margin: 0 0 var(--space-2); }
   .golden-decision :is(input, select) { inline-size: 100%; min-inline-size: 0; }
-  .golden-reading { min-inline-size: 0; overflow-wrap: anywhere; }
+  /* The reason grows with what is written, up to a few lines. */
+  .golden-reason { display: block; inline-size: 100%; min-inline-size: 0; max-block-size: 10lh; field-sizing: content; min-block-size: 3lh; resize: none; }
+  /* Readings are cards to choose between: the reading's Tibetan, then each witness that has it. Resting on a card
+     for a moment unfolds where each witness has it, its text and facsimile, and its exact form. */
+  .golden-reading-list { display: grid; gap: var(--space-2); min-inline-size: 0; }
+  .golden-reading {
+    display: grid;
+    gap: var(--space-2);
+    min-inline-size: 0;
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-container);
+    overflow-wrap: anywhere;
+    transition: border-color var(--motion-fast) var(--motion-curve), background-color var(--motion-fast) var(--motion-curve);
+  }
+  .golden-reading-list[role=radiogroup] .golden-reading { cursor: pointer; }
+  .golden-reading-list[role=radiogroup] .golden-reading:hover { border-color: var(--border); background: var(--raised); }
+  .golden-reading[data-chosen=true],
+  .golden-reading-list[role=radiogroup] .golden-reading[data-chosen=true]:hover { border-color: var(--accent-text); background: var(--selected); }
+  .golden-reading:has(.golden-reading-choice:focus-visible) { outline: var(--focus-ring) solid var(--accent-text); outline-offset: var(--focus-offset); }
   .golden-reading-choice {
-    display: block;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
     inline-size: 100%;
-    padding-block: var(--space-1);
+    min-block-size: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
     color: var(--ink);
+    font: inherit;
     text-align: start;
     white-space: normal;
-    overflow-wrap: anywhere;
+    cursor: inherit;
   }
-  .golden-reading-choice[aria-pressed=true] { background: var(--selected); }
-  .golden-attestation { margin-block-start: var(--space-2); font-size: var(--text-sm); }
-  .golden-links { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+  .golden-reading-choice:hover, .golden-reading-choice:active { background: transparent; }
+  .golden-reading-choice:focus-visible { outline: none; }
+  /* The choice's own mark: a ring, filled when the reading is chosen. */
+  .golden-reading-choice::after {
+    content: '';
+    flex: none;
+    inline-size: var(--space-4);
+    block-size: var(--space-4);
+    border: 1px solid var(--border);
+    border-radius: 50%;
+    transition: border-color var(--motion-fast) var(--motion-curve);
+  }
+  .golden-reading-choice[aria-checked=true]::after {
+    border-color: var(--accent-text);
+    background: radial-gradient(circle closest-side, var(--accent-text) 50%, transparent 58%);
+  }
+  .golden-reading-text { min-inline-size: 0; }
+  .golden-reading-text[lang=bo] { font-family: var(--font-tibetan); font-size: var(--bo-size); line-height: var(--leading-bo); }
+  .golden-reading-omitted { color: var(--muted); font-style: italic; }
+  .golden-reading-sources { display: grid; gap: var(--space-1); margin: 0; padding: 0; color: var(--ink); font-size: var(--text-sm); list-style: none; }
+  .golden-source-hidden { color: var(--muted); }
+  .golden-source-more {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    visibility: hidden;
+    transition: grid-template-rows var(--motion-slow) var(--motion-curve), opacity var(--motion-slow) var(--motion-curve), visibility var(--motion-slow) var(--motion-curve);
+  }
+  .golden-reading:is(:hover, :focus-within) .golden-source-more {
+    grid-template-rows: 1fr;
+    opacity: 1;
+    visibility: visible;
+    transition-delay: var(--reveal-delay);
+  }
+  .golden-source-detail {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 var(--space-3);
+    min-block-size: 0;
+    overflow: hidden;
+    color: var(--muted);
+  }
+  .golden-source-exact { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); }
+  .golden-source-wording { color: var(--ink); font-family: var(--font-tibetan); font-size: var(--text-bo-sm); line-height: var(--leading-bo); }
+  .golden-recorded, .golden-recorded-reason { margin: 0; font-size: var(--text-sm); }
+  .golden-recorded { color: var(--muted); }
+  .golden-decision .golden-recorded { margin-block-end: var(--space-1); }
+  @media (hover: none) {
+    .golden-source-more { grid-template-rows: 1fr; opacity: 1; visibility: visible; }
+  }
   .golden-witness-popover .golden-witness-filter { padding: 0; border: 0; }
   .golden-witness-popover .golden-actions { flex-direction: column; align-items: stretch; gap: var(--space-2); }
   .golden-witness-popover .field { margin: 0; }
-  .golden-text { white-space: pre-wrap; overflow-wrap: anywhere; }
-  .golden-mark { cursor: pointer; }
-  .golden-highlight {
-    border-radius: var(--radius-control);
-    box-decoration-break: clone;
-    background: var(--variant-quiet);
+  /* The source's own line breaks and spaces stay; a paragraph's last lines are balanced so none ends on a lone syllable. */
+  .golden-text { white-space: pre-wrap; overflow-wrap: anywhere; text-wrap: pretty; }
+  .golden-nobreak { white-space: nowrap; }
+  /* Set as a pecha or a book is set: lines run flush to both edges, the extra space shared between the letters
+     rather than poured into the few spaces after shads. A block's last line, and a line the source ends itself, stay
+     as they are. Browsers that cannot share it that way keep the ragged edge. */
+  @supports (text-justify: inter-character) {
+    .golden-document-body .golden-text { text-align: justify; text-justify: inter-character; }
   }
-  .golden-mark[data-density='0'] .golden-highlight { background: transparent; }
-  .golden-mark[data-density='2'] .golden-highlight { background: var(--variant-middle); }
-  .golden-mark[data-density='3'] .golden-highlight { background: var(--variant-dense); }
-  .golden-mark[data-open='true'] .golden-highlight { border-block-end: 1px dotted var(--accent-text); }
-  .golden-mark:is([aria-pressed='true'], [data-selected='true']) .golden-highlight,
+  .golden-mark { cursor: pointer; }
+  /* A highlight is drawn, not filled: Tibetan's font box is far taller than its line, so a plain background would
+     cover the lines above and below. The mark's layers sit on the letters' own band: its fill, an outline when
+     selected or hovered, a dotted rule when it needs review and a dashed top edge when only hidden witnesses
+     support the chosen reading. */
+  .golden-highlight {
+    --mark: var(--variant-quiet);
+    --mark-edge: transparent;
+    --mark-rule: transparent;
+    --mark-dash: transparent;
+    --mark-band: 64%;
+    --mark-top: 18%;
+    --mark-bottom: 82%;
+    box-decoration-break: clone;
+    background:
+      repeating-linear-gradient(90deg, var(--mark-dash) 0 .2em, transparent .2em .32em) 0 var(--mark-top) / 100% 1px no-repeat,
+      repeating-linear-gradient(90deg, var(--mark-rule) 0 1px, transparent 1px .14em) 0 var(--mark-bottom) / 100% 1px no-repeat,
+      linear-gradient(var(--mark-edge), var(--mark-edge)) 0 var(--mark-top) / 100% 1px no-repeat,
+      linear-gradient(var(--mark-edge), var(--mark-edge)) 0 var(--mark-bottom) / 100% 1px no-repeat,
+      linear-gradient(var(--mark-edge), var(--mark-edge)) 0 50% / 1px var(--mark-band) no-repeat,
+      linear-gradient(var(--mark-edge), var(--mark-edge)) 100% 50% / 1px var(--mark-band) no-repeat,
+      linear-gradient(var(--mark), var(--mark)) 0 50% / 100% var(--mark-band) no-repeat;
+  }
+  .golden-key-swatch .golden-highlight { --mark-band: 100%; --mark-top: 0%; --mark-bottom: 100%; }
+  .golden-mark[data-density='0'] .golden-highlight { --mark: transparent; }
+  .golden-mark[data-density='2'] .golden-highlight { --mark: var(--variant-middle); }
+  .golden-mark[data-density='3'] .golden-highlight { --mark: var(--variant-dense); }
+  .golden-mark[data-open='true'] .golden-highlight { --mark-rule: var(--accent-text); }
+  .golden-mark[data-hidden-support='true'] .golden-highlight { --mark-dash: var(--accent-text); }
+  .golden-mark:not([aria-pressed='true']):hover .golden-highlight { --mark-edge: var(--border); }
+  .golden-mark:is([aria-pressed='true'], [data-selected='true']) .golden-highlight { --mark-edge: var(--accent-text); }
   .golden-mark[data-gap='true'][aria-pressed='true'] { outline: 1px solid var(--accent-text); }
+  .golden-mark:focus-visible { outline: none; }
+  .golden-mark:focus-visible .golden-highlight { --mark-edge: var(--accent-text); --mark: var(--selected); }
   .golden-mark[data-gap='true'] {
     display: inline-block;
     inline-size: .35em;
@@ -114,27 +280,34 @@
     border-radius: 0;
     background: transparent;
   }
-  .golden-mark[data-hidden-support='true'] .golden-highlight,
   .golden-mark[data-gap='true'][data-hidden-support='true'] { border-block-start: 1px dashed var(--accent-text); }
   .golden-error { color: var(--ink); border-inline-start: 1px solid var(--accent-text); padding-inline-start: var(--space-2); }
   .golden-issue { white-space: normal; text-align: start; overflow-wrap: anywhere; }
   .golden-source-link { justify-self: start; font-size: var(--text-sm); }
 
-  @media (width < 900px) {
-    .golden-split, .golden-witness-fields { grid-template-columns: minmax(0, 1fr); }
-    .fullscreen-view[data-view=golden] .fullscreen-header:has(.golden-view-controls:not([hidden])) {
+  /* The Text view's header needs about 72 interface ems on one line (title, views, witnesses, legend, progress and
+     Close). Narrower, at any interface text size, the views and controls take a second line under the title. */
+  .fullscreen-view[data-view=golden] { container: golden-place / inline-size; }
+  @container golden-place (width < 72em) {
+    .fullscreen-header:has(.golden-view-controls:not([hidden])) {
       display: grid;
       grid-template-columns: minmax(0, 1fr) auto;
       block-size: auto;
       padding-block: var(--space-2);
     }
-    .fullscreen-view[data-view=golden] .fullscreen-header:has(.golden-view-controls:not([hidden])) .pane-actions { display: contents; }
+    .fullscreen-header:has(.golden-view-controls:not([hidden])) .pane-actions { display: contents; }
     .golden-view-bar:has(.golden-view-controls:not([hidden])) { grid-column: 1 / -1; grid-row: 2; flex-wrap: wrap; }
-    .fullscreen-view[data-view=golden] .fullscreen-header:has(.golden-view-controls:not([hidden])) .pane-actions > .icon-control {
-      grid-column: 2;
-      grid-row: 1;
-    }
+    .fullscreen-header:has(.golden-view-controls:not([hidden])) .pane-actions > .icon-control { grid-column: 2; grid-row: 1; }
     .golden-view-activity { flex-wrap: wrap; }
+  }
+  /* Narrower still, each step's choice goes under its name. */
+  @container golden-place (width < 44em) {
+    .golden-stage { grid-template-columns: var(--space-6) minmax(0, 1fr); }
+    .golden-stage-mode { grid-column: 2; justify-self: start; margin-block-end: var(--space-1); }
+  }
+
+  @media (width < 900px) {
+    .golden-split, .golden-witness-fields { grid-template-columns: minmax(0, 1fr); }
     .golden-canvas { grid-template-columns: var(--control-md) minmax(0, 1fr) var(--control-md); }
     .golden-document-body { padding: var(--space-4) var(--space-2); }
     .golden-desk .golden-variant-panel {

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import unicodedata
 from bisect import bisect_right
 from typing import Literal
 
@@ -81,6 +82,20 @@ class ReviewIssue(Model):
 
 class ReviewedBatch(Model):
     issues: list[ReviewIssue]
+
+
+PAGE_SCALARS = 1200
+
+
+def _page_starts(text: str) -> list[int]:
+    """Where each reading page begins. A page ends before the first syllable past PAGE_SCALARS, so the shads and
+    spaces that close its last phrase stay with it and no page opens on punctuation."""
+    spans = source_atom_spans(text)
+    starts = [spans[0][0] if spans else 0]
+    syllables = [start for start, _ in spans if not unicodedata.category(text[start]).startswith("P")]
+    while (boundary := bisect_right(syllables, starts[-1] + PAGE_SCALARS)) < len(syllables):
+        starts.append(syllables[boundary])
+    return starts
 
 
 def _passages(text: str):
@@ -364,18 +379,15 @@ class GoldenEditions:
             if variant_id is not None:
                 if not 1 <= variant_id <= len(mapped):
                     fail("TARGET_MISMATCH", "That variant is unavailable.", 404)
-                offset = max(0, mapped[variant_id - 1]["start"] - 300)
+                offset = mapped[variant_id - 1]["start"]
             if not 0 <= offset <= len(text):
                 fail("SCHEMA_INVALID", "The source window is outside the edition.")
-            # Keep windows on syllable/formatting boundaries. Variant ranges
-            # crossing a window are clipped only for presentation.
-            content = source_atom_spans(text)
-            positions = [position for position, _ in content]
-            start = (
-                positions[max(0, bisect_right(positions, offset) - 1)] if offset < len(text) else len(text)
-            )
-            boundary = bisect_right(positions, start + 1200)
-            end = positions[boundary] if boundary < len(positions) else len(text)
+            # Fixed pages on syllable/formatting boundaries: an offset or a variant opens the page that holds it,
+            # so a page keeps its number and contents. Variant ranges crossing a page are clipped only for presentation.
+            starts = _page_starts(text)
+            page = max(0, bisect_right(starts, offset) - 1)
+            start = starts[page]
+            end = starts[page + 1] if page + 1 < len(starts) else len(text)
             witnesses = {item["witness_id"]: item for item in draft["witnesses"]}
             selected = passage_variants(mapped, start, end, len(text))
             manifest, _ = self.w.manifest(db, draft["source_version_id"])
@@ -396,6 +408,9 @@ class GoldenEditions:
                 "text": text[start:end],
                 "start": start,
                 "next_offset": end if end < len(text) else None,
+                "previous_offset": starts[page - 1] if page else None,
+                "page": page + 1,
+                "pages": len(starts),
                 "total": len(text),
                 "variants": selected,
             }
