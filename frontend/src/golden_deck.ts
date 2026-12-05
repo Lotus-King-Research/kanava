@@ -2,8 +2,8 @@ import {api, button, el, field, report} from './client';
 import {motion} from './motion';
 
 /** The Deck: choosing readings one variant at a time, made for a phone. The phrase around the variant sits on top
- * with the reading in place; the readings are tiles under the thumb. Keep this reading records the edition's reading,
- * another reading asks why, Skip leaves the variant open, and Undo withdraws what was just recorded. */
+ * with the reading in place. The readings are tiles under the thumb. Skip leaves the variant open, and Undo withdraws
+ * what was just recorded. */
 
 interface Attestation {witness_id: string; text: string; start: number; end: number; locators: string[]}
 interface Reading {text: string; attestations: Attestation[]}
@@ -105,7 +105,7 @@ export function goldenDeck<P extends DeckPreparation>(host: DeckHost<P>) {
   const departing = () => !!view?.variant && pick !== view.variant.reading;
   const faithful = () => host.preparation().strategy === 'faithful';
   const reasonText = () => reason === 'Other…' ? other.trim() : reason;
-  const blocked = () => departing() && pick !== 0 && (faithful() || !reasonText());
+  const blocked = () => departing() && pick !== 0 && faithful();
 
   function sync() {
     const site = view?.variant;
@@ -196,7 +196,7 @@ export function goldenDeck<P extends DeckPreparation>(host: DeckHost<P>) {
         why.append(chips);
         if (reason === 'Other…') {
           const own = el('textarea', 'golden-deck-reason'); own.rows = 2; own.value = other;
-          own.addEventListener('input', () => {other = own.value; sync();});
+          own.addEventListener('input', () => {other = own.value;});
           why.append(field('Editorial reason', own));
           queueMicrotask(() => own.focus());
         }

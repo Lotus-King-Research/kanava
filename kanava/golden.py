@@ -58,6 +58,7 @@ class Choice(Model):
 
 
 class GoldenChoice(Choice):
+    reason: str = Field(default="", max_length=2000)
     expected_version: int
 
 
@@ -385,11 +386,8 @@ class GoldenEditions:
     def _validate_choice(draft, variant, choice):
         if not 0 <= choice.reading < len(variant["readings"]):
             fail("WITNESS_READING", "Choose an attested reading at this variant.")
-        if choice.reading and (draft["strategy"] == "faithful" or not choice.reason.strip()):
-            fail(
-                "WITNESS_READING",
-                "Departures need an edition strategy that permits them and an editorial reason.",
-            )
+        if choice.reading and draft["strategy"] == "faithful":
+            fail("WITNESS_READING", "This strategy keeps the base reading.")
 
     def _variants(self, db, draft):
         return self.r.document(db, draft["collation_ref"]) if draft["collation_ref"] else []
@@ -830,6 +828,8 @@ class GoldenEditions:
                 fail("WITNESS_READING", "The reading agent must address every variant in its current batch.")
             for choice in value.choices:
                 self._validate_choice(draft, indexed[choice.variant_id], choice)
+                if choice.reading and not choice.reason.strip():
+                    fail("WITNESS_READING", "Departures need an editorial reason.")
                 draft["decisions"][str(choice.variant_id)] = self._decision(
                     choice.reading, choice.reason, "agent", execution
                 )
