@@ -76,3 +76,9 @@ Scope: Waiting for you lists the texts of the library the window has open; proje
 
 Not done as planned: dictionary install progress in the processing chip. The chip follows a project's processing; a dictionary install belongs to the library, so its progress shows where it was started (the Words tab's status line, Settings › Dictionaries' resource activity).
 
+## Verification
+
+- Backend: `pytest -q`, all passing.
+- `tests/browser/coherence.spec.ts`: 28 checks, every stage's "Done when", passing.
+- Full browser suite (alternate port 8771, one worker): 441 passed, 18 failed, 4 skipped. The failures that came from renamed strings and the stage 3 layout were fixed in the specs; those and every other failure then passed on a fresh server (49 of 49). Four specs address port 8754 directly and passed there (12 of 12). Six fail only late in a full run, as they did before this work: `projects.spec` under load, and `passage-conversation` round one, which meets a shared glossary term an earlier spec leaves behind and so sees its glossary check as an open point.
+
