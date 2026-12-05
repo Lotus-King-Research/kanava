@@ -1,5 +1,5 @@
 import {test, expect, type Page} from '@playwright/test';
-import {chooseProject, menuCommand, newProject, openSettings, settingsSection} from './navigation_helpers';
+import {chooseProject, menuCommand, newProject, openSettings, settingsSection, showRail} from './navigation_helpers';
 
 // The coherence review of 5 December 2026 (docs/history/COHERENCE-20261205.md): each stage's "Done when", as checks.
 const headers = {'X-Kanava-Client': 'coherence'};
@@ -118,7 +118,7 @@ test.describe('Stage 1 · one page kit', () => {
       await page.keyboard.press('Escape');
     }
     // A passage with no external review shows no section for it.
-    await page.locator('article[aria-label="Passage 9"]').getByRole('button', {name: /AI finding/}).click();
+    await page.locator('article[aria-label="Passage 9"]').getByRole('button', {name: /finding to review/}).click();
     await expect(page.locator('.conv-overview')).toBeVisible();
     await expect(page.locator('#passage-inspector .external-reviews')).toBeHidden();
   });
@@ -144,7 +144,7 @@ test.describe('Stage 1 · one page kit', () => {
 
   test('A7: the serif sets the work and the place title; the app speaks in its interface face', async ({page}) => {
     await rhythm(page);
-    await page.locator('article[aria-label="Passage 9"]').getByRole('button', {name: /AI finding/}).click();
+    await page.locator('article[aria-label="Passage 9"]').getByRole('button', {name: /finding to review/}).click();
     const family = (selector: string) => page.locator(selector).first().evaluate(node => getComputedStyle(node).fontFamily);
     expect(await family('.conv-overview')).not.toContain('Lora');
     expect(await family('.inspector-sentence')).not.toContain('Lora');
@@ -152,6 +152,48 @@ test.describe('Stage 1 · one page kit', () => {
     await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
     const region = await place(page, 'Notes');
     expect(await region.locator('.place-header .pane-title').evaluate(node => getComputedStyle(node).fontFamily)).toContain('Lora');
+  });
+});
+
+test.describe('Stage 2 · one language', () => {
+  test('V1–V2: what people read uses one name for each thing', async ({page}) => {
+    test.setTimeout(150000);
+    // PRODUCT.md's naming table, executable: alignment (link for one pair), passage, note, glossary and guidelines.
+    const retired = /\b(mappings?|relationships?|segments?|segmentation|threads?|polic(?:y|ies)|annotations?)\b|unresolved checks/i;
+    const found: string[] = [];
+    const scan = async (where: string) => {
+      const text = await page.evaluate(() => document.body.innerText);
+      for (const line of text.split('\n')) if (retired.test(line)) found.push(`${where}: ${line.trim().slice(0, 90)}`);
+    };
+    await rhythm(page); await scan('Translate');
+    await page.locator('article[aria-label="Passage 9"]').getByRole('button', {name: /finding/}).click();
+    for (const tab of ['Review', 'Words', 'History']) {await page.getByRole('tab', {name: new RegExp(`^${tab}`)}).first().click(); await page.waitForTimeout(500); await scan(`Inspector · ${tab}`);}
+    const second = page.locator('article[aria-label="Passage 2"]'); await second.hover();
+    await second.getByRole('button', {name: 'Alignment', exact: true}).click(); await page.waitForTimeout(600); await scan('Inspector · Alignment');
+    await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+    for (const name of places.filter(name => name !== 'Settings')) {await place(page, name); await scan(name); await page.keyboard.press('Escape'); await page.waitForTimeout(200);}
+    const settings = await openSettings(page, 'General');
+    for (const section of ['General', 'Processing', 'Sources', 'Editions', 'Models', 'AI review', 'Dictionaries', 'Backups', 'Appearance', 'Workspace', 'Keyboard shortcuts']) {
+      await settingsSection(settings, section); await page.waitForTimeout(200); await scan(`Settings › ${section}`);
+    }
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('ControlOrMeta+k'); await page.waitForTimeout(400); await scan('Search'); await page.keyboard.press('Escape');
+    expect(found).toEqual([]);
+  });
+
+  test('V3: a passage has one name, and History names who made each revision', async ({page}) => {
+    await rhythm(page);
+    await page.locator('article[aria-label="Passage 9"]').getByRole('button', {name: /finding/}).click();
+    await expect(page.locator('.inspector-header .pane-title')).toHaveText('Passage 9');
+    await page.getByRole('tab', {name: /^History/}).first().click();
+    await expect(page.locator('.history-entry small').first()).toContainText('Translator · AI');
+  });
+
+  test('V4: a count says what it counts', async ({page}) => {
+    await rhythm(page);
+    const rail = await showRail(page);
+    await expect(rail.locator('.rail-findings')).toContainText('1 passage with findings');
+    await expect(page.locator('article[aria-label="Passage 9"]').getByRole('button', {name: /finding/})).toHaveAccessibleName('1 finding to review');
   });
 });
 
@@ -168,7 +210,7 @@ test.describe('Stage 0 · defects', () => {
 
   test('B2: the Review summary wraps plainly in the narrow inspector', async ({page}) => {
     await rhythm(page);
-    await page.locator('article[aria-label="Passage 9"]').getByRole('button', {name: /AI finding/}).click();
+    await page.locator('article[aria-label="Passage 9"]').getByRole('button', {name: /finding to review/}).click();
     const overview = page.locator('.conv-overview');
     await expect(overview).toBeVisible();
     expect(await overview.evaluate(node => getComputedStyle(node).getPropertyValue('text-wrap-style'))).not.toBe('pretty');
@@ -180,7 +222,7 @@ test.describe('Stage 0 · defects', () => {
     const word = page.locator('article[aria-label="Passage 2"] .source-text');
     await word.dblclick({position: {x: 12, y: 12}});
     await expect.poll(() => page.evaluate(() => getSelection()?.toString() ?? '')).not.toBe('');
-    await page.locator('article[aria-label="Passage 9"]').getByRole('button', {name: /AI finding/}).click();
+    await page.locator('article[aria-label="Passage 9"]').getByRole('button', {name: /finding to review/}).click();
     await expect.poll(() => page.evaluate(() => getSelection()?.toString() ?? '')).toBe('');
   });
 

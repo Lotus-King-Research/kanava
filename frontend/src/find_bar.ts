@@ -40,7 +40,7 @@ export class FindBar {
     if (projectKeys) { whole.append(el('kbd', '', projectKeys)); whole.dataset.command = 'find.project'; }
     const top = el('div', 'find-row'), bottom = el('div', 'find-row find-filters');
     top.append(this.field, this.scope.group, whole, iconButton('close', 'Close find', () => this.close()));
-    bottom.append(el('span', 'find-label', 'Show'), this.filter.group); this.node.append(top, bottom);
+    bottom.append(el('span', 'find-label', 'Show passages'), this.filter.group); this.node.append(top, bottom);
     this.field.value = state.query;
     // The words apply as they are typed, once an input method has finished composing them, unless the bar has closed meanwhile.
     const typed = () => { clearTimeout(this.timer); this.timer = window.setTimeout(() => { if (this.node.isConnected) this.update({query: this.field.value}); }, 300); };

@@ -62,20 +62,32 @@ READY_MARKS = """
     WHERE rd.edition_id=? AND rd.ready=1"""
 
 
-def finding_count(issues, review):
-    """AI findings on a revision: its translation issues and the latest AI review's findings.
-    A review that did not pass without naming a finding still counts as one."""
+# What Ready asks a person to acknowledge on a revision, counted where the passage is marked (coherence review V5):
+# its validation diagnostics, and the glossary and guideline checks retained when it was reviewed. A check against a
+# glossary that changed since is the passage's policy update, which the policy_updates flag carries.
+VALIDATION_FINDINGS = """(SELECT COALESCE(json_array_length(json_extract(va.content,'$.diagnostics')),0)
+    FROM records vr JOIN artifacts va ON va.hash=vr.artifact_ref WHERE vr.id={validation})"""
+TERM_FINDINGS = """(SELECT COALESCE(json_array_length(json_extract(pa.content,'$.findings')),0)
+    FROM records pr JOIN artifacts pa ON pa.hash=pr.artifact_ref WHERE pr.id='policy_check_'||{revision})"""
+
+
+def finding_count(issues, review, checks=0):
+    """Findings on a revision: its translation issues, the latest AI review's findings, and `checks`, its validation
+    diagnostics and retained glossary checks. A review that did not pass without naming a finding still counts as one."""
     if not review:
-        return issues
-    return issues + len(review['findings']) + int(review['outcome'] != 'pass' and not review['findings'])
+        return issues + checks
+    return issues + checks + len(review['findings']) + int(review['outcome'] != 'pass' and not review['findings'])
 
 
 def ai_findings(db, head):
-    """The AI finding count for one head revision, as the passage filter counts it."""
+    """The finding count for one head revision, as the passage filter, the gutter and Contents count it: everything
+    Ready asks to acknowledge as a finding."""
     if not head:
         return 0
     review = db.execute(AI_REVIEW.format(revision='?'), (head['pair_revision_id'],)).fetchone()
-    return finding_count(len(head.get('translation_issues') or []), json.loads(review[0]) if review else None)
+    validation = db.execute('SELECT ' + VALIDATION_FINDINGS.format(validation='?'), (head.get('validation_record_id'),)).fetchone()[0] or 0
+    terms = db.execute('SELECT ' + TERM_FINDINGS.format(revision='?'), (head['pair_revision_id'],)).fetchone()[0] or 0
+    return finding_count(len(head.get('translation_issues') or []), json.loads(review[0]) if review else None, validation + terms)
 
 
 def human_ready(row, edition_id):
@@ -145,6 +157,8 @@ class Passages:
                   COALESCE(json_extract(d.data,'$.text'),v.target_text,'') AS target_text,
                   h.record_id AS head_id,h.revision,hr.artifact_ref AS head_ref,v.policy_ref AS head_policy,
                   COALESCE(json_array_length(json_extract(ha.content,'$.translation_issues')),0) AS translation_findings,
+                  COALESCE(""" + VALIDATION_FINDINGS.format(validation="json_extract(ha.content,'$.validation_record_id')") + """,0)
+                    + COALESCE(""" + TERM_FINDINGS.format(revision='h.record_id') + """,0) AS check_findings,
                   json_extract(d.data,'$.policy_snapshot_ref') AS draft_policy,
                   """ + DIRTY + """ AS dirty,
                   CASE WHEN d.record_id IS NOT NULL THEN json_extract(d.data,'$.alignment_valid') ELSE h.record_id IS NOT NULL END AS aligned,
@@ -184,7 +198,7 @@ class Passages:
                 review = json.loads(row['ai_review']) if row['ai_review'] else None
                 flags = dict(untranslated=not bool(target.strip()), draft=bool(row['dirty']),
                     alignment=bool(target.strip()) and not bool(row['aligned']),
-                    ai_findings=bool(finding_count(row['translation_findings'], review)),
+                    ai_findings=bool(finding_count(row['translation_findings'], review, row['check_findings'] or 0)),
                     policy_updates=policy_changed, not_ready=not ready, ready=ready)
                 for key, value in flags.items():
                     counts[key] += int(value)

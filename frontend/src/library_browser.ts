@@ -111,7 +111,7 @@ export class LibraryBrowser {
     if(place.english_title)card.append(el('span','library-english',place.english_title));
     const where=el('span','continue-place'),parts:string[]=[];
     if(edition?.total&&place.place.segment_id)parts.push(`Passage ${place.place.segment_id} of ${edition.total}`);else if(edition?.total)parts.push(`${edition.total} passages`);
-    if(edition)parts.push(`${short(edition.name)} (${edition.target_language})`);
+    if(edition)parts.push(`${short(edition.name)} · ${edition.target_language}`);
     where.append(parts.join(' · '));if(place.last_edited_at){where.append(parts.length?' · ':'');where.append(timestamp(place.last_edited_at));}
     card.append(where);card.setAttribute('aria-label',`Continue ${place.title}${parts.length?' · '+parts.join(' · '):''}`);
     this.continued.replaceChildren(el('p','eyebrow','Continue'),card);this.continued.hidden=!!this.search.value;

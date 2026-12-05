@@ -26,12 +26,12 @@ from .storage import now
 
 Slot = Literal["primary", "secondary", "tertiary"]
 ROLES = {
-    "segmentation": "Segmentation",
+    "segmentation": "Dividing into passages",
     "translation": "Translation",
     "correction": "Corrections and Auto-fix",
     "review": "Review",
     "final_edit": "Final edit",
-    "annotation": "Thread replies",
+    "annotation": "Note replies",
     "alignment": "Word alignment",
     "research": "Research",
 }

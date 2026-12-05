@@ -172,13 +172,15 @@ def place(services, project_id):
 ATTENTION = (('alignment', 'passage needs alignment', 'passages need alignment'),
              ('draft', 'unaccepted draft', 'unaccepted drafts'),
              ('untranslated', 'untranslated passage', 'untranslated passages'),
-             ('ai_findings', 'passage with AI findings', 'passages with AI findings'),
-             ('policy_updates', 'passage with policy updates', 'passages with policy updates'))
+             ('ai_findings', 'passage with findings', 'passages with findings'),
+             ('policy_updates', 'passage with glossary or guideline updates', 'passages with glossary or guideline updates'))
 
 
-def attention_counts(totals):
-    """Each nonzero count as a phrase that agrees with its number: "1 passage needs alignment", "3 unaccepted drafts"."""
-    return [f'{totals[key]} {one if totals[key] == 1 else many}' for key, one, many in ATTENTION if totals.get(key)]
+def attention_counts(totals, editions=1):
+    """Each nonzero count as a phrase that agrees with its number: "1 passage needs alignment", "3 unaccepted drafts".
+    The totals add up every current edition, so with more than one the phrase says so (coherence review V4)."""
+    across = f' across {editions} editions' if editions > 1 else ''
+    return [f'{totals[key]} {one if totals[key] == 1 else many}{across}' for key, one, many in ATTENTION if totals.get(key)]
 
 
 def _overview(services, db, project, summary):
@@ -224,8 +226,8 @@ def _overview(services, db, project, summary):
     if not current:
         attention.append('No current translation editions')
     elif totals['total'] is None:
-        attention.append('Source not segmented')
-    attention.extend(attention_counts(totals))
+        attention.append('Source not divided into passages')
+    attention.extend(attention_counts(totals, len(current)))
     priority = (0 if any(jobs[state] for state in ('blocked', 'failed', 'paused')) else
                 1 if jobs['running'] or jobs['queued'] else 2 if sum(assignments.values()) or attention else 3)
     summary['editions'] = current

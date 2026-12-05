@@ -230,7 +230,9 @@ export class ProjectSettings {
         const pending = drafts.find(d => d.state === 'editing' && [d.parent_source_edition_id, d.working_source_edition_id].includes(source.source_edition_id));
         // Only versions an unarchived edition translates can be shown; an archived edition is restored under Editions first (#146).
         const editions = detail.editions.filter(e => e.source_edition_id === source.source_edition_id && !e.archived), versions = [...new Set(editions.map(e => e.text_version_id))];
-        for (const [index, version] of versions.entries()) actions.append(button(version === source.active_text_version_id ? 'Use this source edition' : `Open earlier source · ${index + 1}`,
+        // The edition already in use is shown again, not chosen again (coherence review B6).
+        const inUse = source.source_edition_id === project.selected_source_edition_id;
+        for (const [index, version] of versions.entries()) actions.append(button(version === source.active_text_version_id ? (inUse ? 'Show this source' : 'Use this source edition') : `Open earlier source · ${index + 1}`,
           () => this.selectSource(source.source_edition_id, version), 'quiet'));
         actions.append(button(pending ? 'Resume source draft' : 'Edit source', async () => {
           const draft = pending ?? await api<SourceDraftState>(`/source-editions/${source.source_edition_id}/drafts/open`, 'POST', {operation_id: operation(), base_text_version_id: source.active_text_version_id});
