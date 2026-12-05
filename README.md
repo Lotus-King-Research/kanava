@@ -20,6 +20,8 @@ References: the [external review protocol](docs/EXTERNAL-REVIEW.md), the [API-fi
 
 To host your own Kanava, [deploy a fork](docs/OPERATIONS.md#deploy-a-fork).
 
+Kanava’s original code is available under the [MIT License](LICENSE).
+
 ## Run locally
 
 Requires Python 3.12+, uv, and Node.js 20.19+ or 22.12+.
