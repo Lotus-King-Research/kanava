@@ -9,6 +9,8 @@
     --row-after: var(--rhythm-flush);
     --source-size: var(--bo-size);
     --source-leading: var(--bo-leading);
+    /* Both columns reserve the same first-line height. Wrapped lines keep their own leading. */
+    --pair-line-difference: calc(var(--source-size) * var(--source-leading) - var(--target-size) * var(--target-leading) - var(--space-1));
     isolation: isolate;
     column-gap: var(--gutter);
     row-gap: 0;
@@ -25,10 +27,11 @@
     --row-after: var(--rhythm-heading-after);
     --source-size: round(var(--bo-size) * var(--passage-heading-ratio) * var(--heading-scale), 1px);
     --source-leading: var(--heading-bo-leading);
+    --pair-line-difference: var(--rhythm-flush);
   }
-  .pair-row .source-text { margin-bottom: 0; }
+  .pair-row .source-text { margin-bottom: max(var(--rhythm-flush), -1 * var(--pair-line-difference)); }
   .pair-row .target-wrap { position: relative; max-width: none; padding-top: var(--space-1); }
-  .pair-row .target-text { max-width: var(--target-width); margin-bottom: 0; }
+  .pair-row .target-text { max-width: var(--target-width); margin-bottom: max(var(--rhythm-flush), var(--pair-line-difference)); }
 
   /* The active passage: a band a little stronger than a raised surface, with an accent rule in the gutter. */
   .continuous-editor .pair-row.active { background: transparent; }
@@ -111,7 +114,7 @@
   /* A narrow text area stacks each pair, which then needs more room around it than within it;
      its tools float above the Tibetan. */
   @container text (width < 60rem) {
-    .continuous-editor .pair-row { gap: var(--pair-spacing); }
+    .continuous-editor .pair-row { --pair-line-difference: var(--rhythm-flush); gap: var(--pair-spacing); }
     .continuous-editor .pair-row:is([data-join=line], [data-join=paragraph]) { --row-before: var(--rhythm-stacked); }
     .pair-row .target-wrap { position: static; padding-top: 0; }
     .pair-row .row-actions { right: var(--passage-inset); bottom: calc(100% - var(--row-before) - var(--space-2)); }
