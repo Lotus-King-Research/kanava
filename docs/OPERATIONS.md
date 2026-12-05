@@ -36,11 +36,38 @@ The private server checkpoint preserves project access alongside account identit
 
 ## Deployment
 
+### Deploy a fork
+
+1. Fork the repository and enable Actions in the fork. Provision a dedicated Ubuntu 24.04 host reachable over SSH. Point your domain at the host and allow incoming HTTP and HTTPS on ports 80 and 443. Authorize a dedicated SSH key for root or for a user with passwordless sudo.
+2. Set these **repository Actions secrets** in the fork.
+
+   | Secret | Value |
+   | --- | --- |
+   | `KANAVA_DEPLOY_HOST` | SSH hostname or IP address |
+   | `KANAVA_DEPLOY_ORIGIN` | Public HTTPS origin, for example `https://kanava.example.org` |
+   | `KANAVA_DEPLOY_SSH_KEY` | Dedicated deployment private key |
+   | `KANAVA_DEPLOY_KNOWN_HOSTS` | Server host-key entry, verified against the host console |
+   | `KANAVA_DEPLOY_FIRST_USER`, `KANAVA_DEPLOY_FIRST_PASSWORD` | Account name and password (12–256 characters) to create on an empty installation |
+   | `KANAVA_DEPLOY_USER`, `KANAVA_DEPLOY_PORT` | Optional SSH user and port. Defaults are `root` and `22`. |
+   | `KANAVA_RESEND_API_KEY`, `KANAVA_RESEND_ALERTS_JSON` | Optional pair for [processing alerts](#processing-failure-email) |
+
+3. Run **Deploy Kanava** on the fork’s `main`. The workflow sends that revision over SSH, installs Docker and Compose if needed, builds Kanava, and starts it behind Caddy with automatic HTTPS. It verifies the revision at your origin. Future pushes to `main` use the same path and retain the library volume.
+4. Sign in at your configured origin. Deployment creates the initial account when the installation has no accounts. Use the operator CLI for later accounts, to create the first account manually, or to rotate a password.
+
+   ```sh
+   sudo docker compose --project-directory /etc/kanava-standalone exec -T kanava \
+     python -m kanava.server_cli add-user YOUR_USER --password-file /dev/stdin < /path/to/private-password-file
+   ```
+
+Connect your own model providers using the [host provider instructions](#ai-providers-on-the-host) with `/etc/kanava-standalone/compose.yml`.
+
+### Padma deployment
+
 The service runs on s0. `s0-control-plane/kanava/` owns the release command, the Compose configuration, the HTTPS route and the backup service and timer; its installer puts the runtime Compose file at `/etc/kanava/compose.yml` behind the existing Nginx edge. Application data stays in `/var/lib/kanava`.
 
 The container (`deploy/Dockerfile` in this repository) runs one non-root Python process (UID 10001) with the native workers, limited to 2 CPUs and 2 GiB of memory. Hosted workers run at most two model executions, and separately two reviews, at a time. Node and headless Chromium render PDF publications; the frontend is built once.
 
-A merge to `main` triggers `.github/workflows/deploy.yml`, which uses a dedicated key restricted to the installed Kanava release command. That command verifies the merged revision and uses the existing deployment lock and build; superseded events skip rather than downgrade. Control-plane reapplication uses the same command with current application main, so no second application pin needs updating. After the release, the workflow requests the public `/login` page and requires HTTP 200 and an `X-Kanava-Revision` header matching the merged revision; a stale revision, missing header, redirect or unreachable route fails the deployment. Deployment runs appear in the **Kanava application repository's** Actions, not as s0-control-plane runs. Authenticated `/api/health` reports the deployed `revision` (null outside a configured deployment). Saved publication files keep their original rendering across deployments; an unsaved preview or a new publication shows rendering changes.
+A merge to `main` triggers `.github/workflows/deploy.yml`. Padma sets `KANAVA_DEPLOY_MODE` to `managed` and configures its HTTPS origin using `KANAVA_DEPLOY_ORIGIN`. The workflow uses a dedicated key restricted to the installed Kanava release command. That command verifies the merged revision and uses the existing deployment lock and build. Superseded events skip the release. Control-plane reapplication uses the same command with current application main. After the release, the workflow requests the public `/login` page and requires HTTP 200 and an `X-Kanava-Revision` header matching the merged revision. Authenticated `/api/health` reports the deployed `revision` (null outside a configured deployment). Saved publication files keep their original rendering across deployments.
 
 ## AI providers on the host
 
@@ -90,14 +117,14 @@ The writer keeps its local commits and advances the private remote by fast-forwa
 2. The checkpoint contains `accounts.json`, per-library manifests, individual SQLite row JSON files, original content-addressed artifacts, fonts, dictionary objects and incomplete execution output. It contains no SQLite binary, passwords, login sessions, API tokens, SSH keys or Codex credentials. Search indexes are rebuilt. Native validation verifies hashes, source and translation relations, projections and retained history before publishing the recovered folder.
 3. Reset each account's password with the operator command, provision the named agent grants again, and re-establish Codex, Claude and Git authentication separately. Select the rebuilt root in the service configuration. Recovered jobs stay paused until resumed. A failed restore leaves the destination absent and never replaces an existing datastore.
 
-The first hosted deployment's live verification, including a rebuild from a fresh private-Git clone into an empty datastore, is recorded in [history/evidence/hosted-accounts.json](history/evidence/hosted-accounts.json).
+The first hosted deployment's live verification, including a rebuild from a fresh private-Git clone into an empty datastore, is recorded in [history/evidence/hosted-accounts.json](https://github.com/Lotus-King-Research/kanava/blob/c348e3c06b2e07d3f0ec040699b29e22c74ca2fc/docs/history/evidence/hosted-accounts.json).
 
 ## Shared artifact storage
 
 Schema 2 stores each repeated piece of a library's model inputs, prompts, review contexts and review pages once, as content-addressed nodes. Artifact hashes, records, receipts and history are unchanged, and every read is checked against the artifact's SHA-256. A library moves to schema 2, or back to schema 1, by rebuilding its database file in place:
 
 1. While Kanava runs, in the Kanava container: `python -m kanava.server_cli storage-rebuild /var/lib/kanava/accounts/ACCOUNT_ID/library`. This copies the library into `storage-rebuild/` beside its database without blocking work. Run it again to catch up.
-2. Stop Kanava, then run the same command with `--swap`. It takes the database exclusively (and refuses while anything still has it open), copies what was added since, runs the full native audit, checks that every table equals the original, and moves the rebuilt database into place in one atomic rename, so the library path always names a whole database. The previous database stays beside it as `kanava.sqlite3.schema<N>-TIME`. If a run is interrupted, run it again: it continues where it stopped, or reports `unchanged` once the library is already at the requested schema. A second rebuild of the same library is refused (`REBUILD_BUSY`) while one runs.
+2. Stop Kanava, then run the same command with `--swap`. It takes the database exclusively (and refuses while anything still has it open), copies what was added since, runs the full native audit, checks that every table equals the original, and moves the rebuilt database into place in one atomic rename, so the library path always names a whole database. The previous database stays beside it as `kanava.sqlite3.schema<N>-TIME`. If a run is interrupted, run it again. The retry clears marked rebuild leftovers and reports any cleanup error. Once cleanup succeeds, it resumes the rebuild or reports `unchanged` if the library is already at the requested schema. A second rebuild of the same library is refused (`REBUILD_BUSY`) while one runs.
 3. Start Kanava. Agent grants, sessions and settings are unaffected because the library directory stays the same.
 
 To go back, repeat both steps with `--schema 1`. While nothing has been written since the swap, moving the kept original back into place also works. Git checkpoints of a schema-2 library use the `kanava-files-2` format: shared rows have no content file and each node is a `nodes/` file. Restore accepts both formats. The first automatic restore point after a swap is a full copy of the new, smaller database.

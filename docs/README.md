@@ -1,6 +1,6 @@
 # Kanava documentation
 
-These documents describe Kanava as it is on `main`. Each area has one living document; dated records of how it got here are in [history/](history/README.md).
+These documents describe Kanava as it is on `main`. Each area has one living document.
 
 | Area | Living document |
 | --- | --- |
@@ -22,5 +22,5 @@ Detailed references that the living documents link to:
 ## Keeping these current
 
 - A change that alters behaviour updates the living document for its area in the same pull request, and removes what it replaces. Living documents state what is true now; they carry no dated change logs.
-- A dated change or verification record, if one is kept, goes in `history/` with its evidence in `history/evidence/`, and gets one line in [history/README.md](history/README.md). Records there are not edited afterwards.
+- The [archive of dated change and verification records](https://github.com/Lotus-King-Research/kanava/blob/c348e3c06b2e07d3f0ec040699b29e22c74ca2fc/docs/history/README.md) is available in Git history.
 - Fixtures and software proofs never count as translation review; evidence names what it covers.

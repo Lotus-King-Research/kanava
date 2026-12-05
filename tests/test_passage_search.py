@@ -115,6 +115,22 @@ def test_latest_ai_review_is_separate_from_human_ready_and_never_transfers_revis
 def test_finding_count_is_the_ai_findings_filter_as_a_number():
     passing, silent, named = {'outcome': 'pass', 'findings': []}, {'outcome': 'uncertain', 'findings': []}, {'outcome': 'changes_requested', 'findings': [{}, {}]}
     assert [finding_count(0, None), finding_count(2, None), finding_count(1, passing), finding_count(0, silent), finding_count(1, named)] == [0, 2, 1, 1, 3]
+    # Validation diagnostics and retained glossary checks count too: what Ready asks to acknowledge is what is marked.
+    assert [finding_count(0, None, 2), finding_count(1, passing, 1)] == [2, 2]
+
+
+def test_retained_glossary_checks_mark_the_passage_where_ready_asks_about_them(published):
+    # Coherence review V5: a passage Ready stops on carries a mark. A glossary check retained with its revision counts
+    # in the window (the gutter), the filter and Contents alike.
+    s, _, request = published
+    eid = request.translation_edition_id
+    pair = s.editor.state(eid, 1)['head']
+    with s.workspace.repo.transaction() as db:
+        s.workspace.repo.record(db, 'policy_check_' + pair['pair_revision_id'], 'policy_check', {
+            'schema_version': 1, 'pair_revision_id': pair['pair_revision_id'], 'policy_ref': pair['policy_snapshot_ref'],
+            'findings': [{'code': 'preferred_rendering', 'message': 'Use the preferred rendering.'}], 'created_at': '2026-12-05T00:00:00Z'})
+    counts = {row['segment'].segment_id: row['findings'] for row in s.reading.window(eid, ReadingWindow(segment_ids=[1, 2]), editable=True)['rows']}
+    assert counts == {1: 1, 2: 0} and ids(s, eid, 'ai_findings') == [1]
 
 
 def test_editing_window_counts_ai_findings_as_the_filter_does(published):

@@ -24,9 +24,11 @@ import json
 import os
 import shutil
 import sqlite3
+import stat
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from uuid import uuid4
 
 from . import artifact_nodes
 from .backups import audit_database, expected_schema, fsync_directory
@@ -35,6 +37,7 @@ from .integrity import digest
 from .storage import _IMMUTABLE, SCHEMA_VERSIONS, Repository, immutable_trigger
 
 STAGE = "storage-rebuild"
+_MARKER = "source.json"
 BATCH_BYTES = 64 * 1024**2
 # Record kind -> JSON fields naming artifacts the live writer stores shared.
 REFERENCES = {
@@ -248,50 +251,82 @@ def _compare(db, schema: int):
         fail("REBUILD_MISMATCH", "The rebuilt library metadata differs from the source.")
 
 
-def _marker(stage: Path) -> dict | None:
+def _marker(stage: Path, library_id: str) -> dict | None:
+    path = stage / _MARKER
     try:
-        marker = json.loads((stage / "source.json").read_text())
-    except (OSError, ValueError):
+        if not stat.S_ISDIR(stage.lstat().st_mode) or not stat.S_ISREG(path.lstat().st_mode):
+            return None
+        marker = json.loads(path.read_text())
+    except (FileNotFoundError, NotADirectoryError, ValueError, RecursionError):
         return None
-    return marker if isinstance(marker, dict) else None
+    if (isinstance(marker, dict) and marker.get("library_id") == library_id
+            and all(type(marker.get(key)) is int and marker[key] in SCHEMA_VERSIONS
+                    for key in ("source_schema", "schema"))
+            and marker["source_schema"] != marker["schema"]):
+        return marker
+    return None
 
 
 def _stage(library: Path, source_schema: int, schema: int, library_id: str) -> Path:
     """This rebuild's staging database: created whole, or resumed once it is known to be ours."""
     stage = library / STAGE
     expected = {"library_id": library_id, "source_schema": source_schema, "schema": schema}
-    if not stage.exists():
-        partial = library / f"{STAGE}.partial"
-        shutil.rmtree(partial, ignore_errors=True)  # left by a run stopped while preparing
+    if not stage.exists() and not stage.is_symlink():
+        partial = library / f"{STAGE}.partial-{uuid4().hex}"
         partial.mkdir()
-        (partial / "source.json").write_text(json.dumps(expected))
+        (partial / _MARKER).write_text(json.dumps(expected))
         Repository(partial, schema=schema)
         os.rename(partial, stage)  # a later run only ever finds a complete stage
         fsync_directory(library)
-    elif _marker(stage) != expected:
+    elif _marker(stage, library_id) != expected:
         fail("REBUILD_CONFLICT", f"{stage} belongs to another rebuild. Remove it to start over.", 409)
     else:
         Repository(stage, schema=schema)  # anything the schema gained since the stage was made
     return stage / "kanava.sqlite3"
 
 
+def _remove_stage(stage: Path):
+    """Keep the ownership marker until all other contents have been removed."""
+    marker = stage / _MARKER
+    for path in stage.iterdir():
+        if path == marker:
+            continue
+        if not path.is_symlink() and path.is_dir():
+            shutil.rmtree(path)
+        else:
+            path.unlink()
+    fsync_directory(stage)
+    marker.unlink()
+    stage.rmdir()
+
+
 def _discard(stage: Path):
-    """Remove a finished stage. One rename takes it away whole, so an interrupted deletion
-    never leaves a stage without its marker; leftovers are cleared on the next run."""
-    done = stage.with_name(f"{STAGE}.done")
-    shutil.rmtree(done, ignore_errors=True)
-    os.rename(stage, done)
-    shutil.rmtree(done)
+    """Move a finished stage aside before deleting it so it can never block the next stage."""
+    done = stage.with_name(f"{STAGE}.done-{uuid4().hex}")
+    done.mkdir()
+    try:
+        os.rename(stage, done)
+    except OSError:
+        done.rmdir()
+        raise
+    fsync_directory(stage.parent)
+    _remove_stage(done)
 
 
 def _clear_finished(library: Path, library_id: str, schema: int):
-    """Remove the stage of a swap interrupted after its database had moved into place."""
+    """Clear this library's marked leftovers, including stages from older releases."""
+    for suffix in ("done", "partial"):
+        name = f"{STAGE}.{suffix}"
+        for leftover in itertools.chain((library / name,), library.glob(f"{name}-*")):
+            if _marker(leftover, library_id) is None:
+                continue
+            if suffix == "done" and (leftover / "kanava.sqlite3").exists():
+                continue
+            _remove_stage(leftover)
     stage = library / STAGE
-    marker = _marker(stage)
-    if (stage.is_dir() and not (stage / "kanava.sqlite3").exists() and marker is not None
-            and marker.get("library_id") == library_id and marker.get("schema") == schema):
+    marker = _marker(stage, library_id)
+    if marker is not None and marker["schema"] == schema and not (stage / "kanava.sqlite3").exists():
         _discard(stage)
-    shutil.rmtree(library / f"{STAGE}.done", ignore_errors=True)
 
 
 def _library(db) -> tuple[int, str]:
@@ -311,11 +346,10 @@ def rebuild(library: Path, schema: int = 2, swap: bool = False) -> dict:
     # One rebuild per library at a time: overlapping runs would prepare the same stage.
     held = os.open(library, os.O_RDONLY)
     try:
-        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        os.close(held)
-        fail("REBUILD_BUSY", "Another storage-rebuild is running for this library.", 409)
-    try:
+        try:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            fail("REBUILD_BUSY", "Another storage-rebuild is running for this library.", 409)
         return _rebuild(library, source, schema, swap)
     finally:
         os.close(held)
@@ -346,8 +380,8 @@ def _rebuild(library: Path, source: Path, schema: int, swap: bool) -> dict:
         db = sqlite3.connect(f"{source.as_uri()}?mode=ro", uri=True, isolation_level=None)
     try:
         source_schema, library_id = _library(db)
+        _clear_finished(library, library_id, source_schema)
         if source_schema == schema:
-            _clear_finished(library, library_id, schema)
             return {"library": str(library), "library_id": library_id, "source_schema": source_schema,
                     "schema": schema, "unchanged": True}
         target = _stage(library, source_schema, schema, library_id)

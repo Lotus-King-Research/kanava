@@ -1,4 +1,5 @@
 import {el, select} from './client';
+import {count} from './labels';
 import {iconButton} from './navigation_icons';
 import type {Item, Layout} from './viewport';
 
@@ -71,7 +72,7 @@ export class OutlineRail {
     this.nav.hidden = !total;
     this.map.setAttribute('aria-valuemax', String(Math.max(1, total)));
     const findings = this.items.filter(item => has(item, 'ai_findings')).length, ready = this.items.filter(item => has(item, 'ready')).length;
-    this.findings.replaceChildren(el('span', 'rail-mark', '◆'), `${findings} ${findings === 1 ? 'finding' : 'findings'}`); this.findings.hidden = !findings;
+    this.findings.replaceChildren(el('span', 'rail-mark', '◆'), count(findings, 'passage with findings', 'passages with findings')); this.findings.hidden = !findings;
     this.findings.dataset.tooltip = 'Next passage with findings'; this.findings.setAttribute('aria-label', `${findings} ${findings === 1 ? 'passage' : 'passages'} with findings · go to the next`);
     this.ready.replaceChildren(el('span', 'rail-mark', '✓'), `${ready} Ready`);
     this.headings.replaceChildren(...this.items.flatMap(item => [

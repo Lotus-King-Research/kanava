@@ -96,6 +96,12 @@ export function notify(message: string, error = false) {
   const box = document.createElement('div'); box.className = 'notice' + (error ? ' error' : ''); box.textContent = message;
   document.querySelector('#notifications')!.append(box); setTimeout(() => box.remove(), error ? 14000 : 5000);
 }
+/** A notice for a change that starts or stops work, with Undo beside it (coherence review W3). */
+export function notifyUndo(message: string, undo: () => unknown) {
+  const box = document.createElement('div'); box.className = 'notice notice-undo'; box.append(message);
+  const action = button('Undo', async () => {box.remove(); await undo();}, 'quiet'); box.append(action);
+  document.querySelector('#notifications')!.append(box); setTimeout(() => box.remove(), 8000);
+}
 export function report(error: unknown) { notify(error instanceof Error ? error.message : 'The operation did not complete.', true); }
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag); node.className = className; if (text !== undefined) node.textContent = text; return node;
@@ -114,6 +120,23 @@ export function field(label: string, control: HTMLElement, hint?: string) {
 }
 /** A dialog's actions: they stay in view at the foot of a long form. */
 export function dialogActions(...actions: HTMLElement[]) { const node = el('div', 'dialog-actions'); node.append(...actions); return node; }
+/** A section's actions, at its end and aligned to the right: the main one last, the others quiet before it. An action
+ * marked `apart` (one that discards or removes) stands at the left, away from the rest. One rule for every place. */
+export function actionBar(...actions: (HTMLElement | null | undefined | false)[]) {
+  const node = el('div', 'action-bar'); for (const action of actions) if (action) node.append(action); return node;
+}
+/** Marks an action that discards or removes, so an action bar sets it apart from the others. */
+export function apart<T extends HTMLElement>(action: T): T { action.dataset.apart = 'true'; return action; }
+/** Where a place's own work stands, for its header's save line: Unsaved changes, Draft · not applied, Unsaved preview. */
+export interface PlaceSave {text: string; state: 'saved' | 'saving' | 'draft' | 'failed' | 'conflict' | 'unsaved'}
+/** Tells the place a node is in where its own work stands; an empty text clears the save line. */
+export function announceSave(node: Element, text: string, state: PlaceSave['state'] = 'saved') {
+  node.dispatchEvent(new CustomEvent<PlaceSave>('kanava:place-save', {bubbles: true, detail: {text, state}}));
+}
+/** What an empty list or section says: what will appear here, and the one action that starts it. */
+export function emptyState(line: string, action?: HTMLElement | null) {
+  const node = el('div', 'empty-state'); node.append(el('p', 'muted', line)); if (action) node.append(action); return node;
+}
 export function input(value = '', placeholder = '') { const node = el('input'); node.value = value; node.placeholder = placeholder; return node; }
 export function select(options: {label: string; value: string}[], value: string) { const node = el('select'); for (const option of options) { const child = el('option', '', option.label); child.value = option.value; node.append(child); } node.value = value; return node; }
 const fields = 'input:not([type=hidden]):not([type=file]):not([disabled]), select:not([disabled]), textarea:not([disabled]), [contenteditable="true"]';

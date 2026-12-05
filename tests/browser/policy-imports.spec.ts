@@ -1,4 +1,4 @@
-import {collectionSettings, glossaryAdvanced, glossaryTerms, menuCommand} from './navigation_helpers';
+import {collectionSettings, glossaryAdvanced, glossaryTerms, menuCommand, openGuidelines} from './navigation_helpers';
 import {chooseProject} from './navigation_helpers';
 import {test, expect, type Page} from '@playwright/test';
 const headers = {'X-Kanava-Client': 'policy-import-fixture'};
@@ -50,7 +50,7 @@ test('changed mapping invalidates its preview and a changed library rejects stal
 test('new instructions queue review and label earlier reviews and suggestions without changing text', async ({page}) => {
   const {p, modal} = await open(page);await modal.getByRole('button', {name: 'Close', exact: true}).click();const eid = await page.getByLabel('Translation edition', {exact: true}).inputValue();
   await page.request.post(`/__test/review/${eid}/1`, {headers});
-  await menuCommand(page, 'Guidelines');await page.getByLabel('Applies to', {exact: true}).selectOption('edition');
+  await openGuidelines(page);await page.getByLabel('Applies to', {exact: true}).selectOption('edition');
   await page.getByRole('textbox', {name: 'Style and voice', exact: true}).fill('Use short, direct sentences.');await page.getByRole('button', {name: 'Apply changes', exact: true}).click();await expect(page.locator('.policy-save-status')).toHaveText('Saved revision 1');
   const jobs = await (await page.request.get(`/api/projects/${p.project.project_id}/jobs`)).json();expect(jobs.filter((job: any) => job.kind === 'review')).toHaveLength(4);
   // Back in the text, the passage's Review tab labels the earlier review and suggestion.

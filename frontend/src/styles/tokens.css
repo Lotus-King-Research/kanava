@@ -7,6 +7,9 @@
     color-scheme: dark;
     /* How far a floating inspector reaches over the text block's right edge (pane_layout.ts sets it). */
     --pane-cover: 0px;
+    /* The width a classic scrollbar takes from a scrolling body (0 where scrollbars overlay the content); main.ts measures
+       it once, so a place header lines up with the scrolling content under it. */
+    --scrollbar: 0px;
 
     /* Colour: the three registry colours give the page its ground and ink, and four surfaces, the
        active passage's band, two rules and three inks are mixed from those two and the accent.

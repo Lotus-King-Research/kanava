@@ -1,12 +1,27 @@
 /* Places the menu opens (main.ts placeHeader): every place has the same header, and its content keeps one
    measure unless it is a table. Settings list their sections beside the section that is open. */
 @layer features {
-  .fullscreen-body { padding: var(--space-6); }
-  .fullscreen-view:not([data-view=library], [data-view=settings], [data-view=source]) .fullscreen-body > *,
-  .place-body[data-layout=list] > .library-list,
-  .fullscreen-body[data-layout=list] > .library-list { max-inline-size: var(--measure-dialog-wide); margin-inline: auto; }
-
-  .fullscreen-header .pane-context[lang=bo] { line-height: 1.6; }
+  /* One frame for every place (coherence review A1): the header and the content share one measure, so the title starts
+     where the content starts and the header's last action ends where the content ends. A place's content is one of
+     three widths: the form measure, Settings' sections beside their list, or the whole width for a table or workspace. */
+  .fullscreen-view, .library-home { --place-measure: var(--measure-dialog-wide); }
+  .fullscreen-view[data-width=full], .library-home[data-width=full] { --place-measure: 100%; }
+  .fullscreen-view[data-view=settings] { --place-measure: calc(12rem + var(--space-8) + var(--measure-dialog)); }
+  .fullscreen-body, .library-home > .place-body { padding: var(--space-6); }
+  .fullscreen-view:not([data-view=settings], [data-view=source]) .fullscreen-body > *,
+  .library-home > .place-body > * { max-inline-size: var(--place-measure); margin-inline: auto; }
+  /* The scrolling body keeps a gutter for a classic scrollbar on its right; the header keeps the same, and centres its
+     contents on the same measure, without a scrollbar of its own. */
+  .place-header {
+    padding-inline-start: max(var(--space-6), calc((100% - var(--scrollbar) - var(--place-measure)) / 2));
+    padding-inline-end: calc(max(var(--space-6), calc((100% - var(--scrollbar) - var(--place-measure)) / 2)) + var(--scrollbar));
+  }
+  /* The title: the one title of the place, in the display face (Q12). */
+  .place-header .pane-title { font: var(--heading-weight) var(--display-sm) / var(--leading-tight) var(--font-display); letter-spacing: var(--heading-tracking); }
+  .place-header .pane-context:has([lang=bo]) { line-height: 1.6; }
+  /* The save line: where the place's own work stands (Saved, Draft · not applied, Unsaved preview), before its actions. */
+  .place-save { margin: 0 var(--space-2) 0 0; color: var(--muted); font-size: var(--text-sm); white-space: nowrap; }
+  .place-save[data-state=failed], .place-save[data-state=conflict] { color: var(--accent-text); }
 
   /* The Library home is the Library place shown without Close: the same header at the same place, over the whole text area. */
   .text-scroll:has(> .library-home) { padding: 0; scrollbar-gutter: auto; }
@@ -15,11 +30,11 @@
 
   /* A child place names the place it came from: the parent, a chevron, then its own title. */
   .fullscreen-header[data-child] .pane-title { display: flex; align-items: center; gap: var(--space-1); }
-  .place-parent { min-height: var(--control-sm); margin-inline-start: calc(var(--space-2) * -1); padding: 0 var(--space-2); color: var(--muted); font: inherit; }
+  .place-parent { min-height: var(--control-sm); max-inline-size: 18rem; margin-inline-start: calc(var(--space-2) * -1); padding: 0 var(--space-2); overflow-x: clip; color: var(--muted); font: inherit; text-overflow: ellipsis; white-space: nowrap; }
   .place-parent:hover { color: var(--ink); }
   .place-crumb { color: var(--muted); }
   .place-current { min-width: 0; overflow-x: clip; text-overflow: ellipsis; }
-  .pane-actions > .library-new-project { min-height: var(--control-sm); }
+  .pane-actions > :is(.library-new-project, .references-new) { min-height: var(--control-sm); }
 
   /* Two or more mutually exclusive layouts, pressed like a toolbar. */
   .segmented { display: inline-flex; flex: none; gap: var(--space-1); border: 1px solid var(--hairline); border-radius: var(--radius-control); }
@@ -33,17 +48,24 @@
   /* The sections by whom they apply to: one project (chosen in the list), every project in the library, and you. */
   .settings-group { display: flex; flex-direction: column; gap: var(--space-1); }
   .settings-group + .settings-group { padding-top: var(--space-4); border-top: 1px solid var(--hairline); }
-  .settings-group-title { margin: 0; padding: 0 var(--space-3); color: var(--muted); font-size: var(--text-xs); font-weight: var(--weight-strong); text-transform: uppercase; letter-spacing: .06em; }
+  .settings-group-title { margin: 0; padding: 0 var(--space-3); color: var(--muted); }
   .settings-project-picker { width: 100%; min-width: 0; margin-block: var(--space-1); }
   .settings-link { justify-content: flex-start; min-height: var(--control-md); padding: 0 var(--space-3); color: var(--muted); text-align: start; }
   .settings-link:hover { color: var(--ink); }
   .settings-link[aria-current=page] { color: var(--ink); background: var(--marker) left center / var(--indicator) calc(100% - var(--radius-control) * 2) no-repeat, var(--control); }
   .settings-content { min-width: 0; }
-  .settings-title { margin: 0 0 var(--space-4); font-family: var(--font-display); font-size: var(--display-sm); font-weight: var(--heading-weight); }
+  /* A Settings section's title is a section heading (base.css h3); the place's title above it is the one in the display face. */
+  .settings-title { margin: 0 0 var(--space-4); }
   .model-settings { min-width: 0; margin: 0; padding: 0; border: 0; }
   .model-settings h4 { margin: var(--space-6) 0 var(--space-3); }
   .model-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: var(--space-3) var(--space-4); }
   .model-fields .field, .model-fields select { min-width: 0; width: 100%; }
+  /* Models save on purpose: their actions stay in view at the foot of the long form, over the place's bottom padding. */
+  .model-actions {
+    position: sticky; bottom: calc(var(--space-6) * -1); z-index: var(--layer-raised);
+    margin-inline: calc(var(--space-2) * -1); padding: var(--space-3) var(--space-2) var(--space-6);
+    border-top: 1px solid var(--hairline); background: var(--ground);
+  }
   .settings-panel > :first-child { margin-top: 0; }
 
   /* Project settings: titled sections separated by rules, actions in a row. */
@@ -51,7 +73,7 @@
   .settings-section { padding-block: var(--space-6); border-bottom: 1px solid var(--hairline); }
   .settings-section:first-child { padding-top: 0; }
   .settings-section:last-child { border-bottom: 0; }
-  .settings-heading { margin: 0 0 var(--space-1); font-family: var(--font-display); font-size: var(--display-sm); font-weight: var(--heading-weight); }
+  .settings-heading { margin: 0 0 var(--space-1); }
   .settings-lead { margin: 0 0 var(--space-4); font-size: var(--text-sm); }
   .settings-item { padding-block: var(--space-4); border-top: 1px solid var(--hairline); }
   .settings-item > h4 { margin: 0 0 var(--space-3); }
@@ -94,6 +116,7 @@
 
   @media (width < 900px) {
     .fullscreen-body, .library-home > .place-body { padding: var(--space-4) var(--space-2); }
+    .place-header { padding-inline: var(--space-2) calc(var(--space-2) + var(--scrollbar)); }
     .fullscreen-view[data-view=settings] .fullscreen-body { grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
     .settings-nav { position: static; }
     .settings-group { flex-flow: row wrap; }

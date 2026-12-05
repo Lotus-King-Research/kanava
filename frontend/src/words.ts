@@ -1,10 +1,11 @@
-import {api, button, el, input, report, select} from './client';
-import {dictionaryEntry} from './dictionaries';
-import type {DictionaryMatches, MemoryEntry, SegmentState, Term} from './types';
+import {actionBar, api, button, el, input, report, select} from './client';
+import {dictionaryEntry, installLabel, missingBytes} from './dictionaries';
+import {count, passageLabel} from './labels';
+import type {DictionaryMatches, DictionaryOverview, DictionaryTask, MemoryEntry, SegmentState, Term} from './types';
 
 export interface WordsSelection {text: string; side: 'source' | 'target'; start: number; end: number}
 export interface WordsContext {
-  editionId: string; segmentId: number; state: SegmentState; selection: WordsSelection | null;
+  editionId: string; textVersionId: string; segmentId: number; state: SegmentState; selection: WordsSelection | null;
   addTerm: (tibetan: string, english: string) => Promise<void>;
   catalogue: () => Promise<void>;
   open: (entry: MemoryEntry) => Promise<void>;
@@ -12,6 +13,16 @@ export interface WordsContext {
 
 const characters = (text: string, start: number, end: number) => Array.from(text).slice(start, end).join('');
 const bare = (text: string) => text.trim().replace(/[་།༎\s]+$/u, '');
+/** A long passage cut to the words that matched and a little either side, at syllable boundaries, so a one-syllable
+ * selection does not bring up a whole colophon (coherence review W7). */
+export function excerpt(text: string, query: string, around = 48) {
+  const at = text.indexOf(query);
+  if (at < 0 || text.length <= query.length + around * 2) return text;
+  let from = Math.max(0, at - around), to = Math.min(text.length, at + query.length + around);
+  if (from > 0) { const cut = text.slice(from, at).search(/[་\s]/u); if (cut >= 0) from += cut + 1; }
+  if (to < text.length) { const tail = text.slice(at + query.length, to), cut = Math.max(tail.lastIndexOf('་'), tail.lastIndexOf(' ')); if (cut >= 0) to = at + query.length + cut + 1; }
+  return `${from > 0 ? '…' : ''}${text.slice(from, to).trim()}${to < text.length ? '…' : ''}`;
+}
 
 /** What the saved alignment links a selection to on the other side, one run of adjacent words at a time. */
 export function counterpart(state: SegmentState, side: 'source' | 'target', start: number, end: number) {
@@ -84,6 +95,27 @@ export function selectionAnswers(context: WordsContext) {
   const status = el('p', 'muted dictionary-status'), results = el('div', 'dictionary-results'); status.setAttribute('role', 'status');
   form.append(query, mode); dictionaries.heading.append(button('Manage', context.catalogue, 'quiet words-catalogue')); dictionaries.node.append(form, status, results); root.append(dictionaries.node);
   let serial = 0;
+  // The way forward when the chosen dictionaries are not installed: install them here, with their size, and follow the
+  // install on the status line until the lookup can run again (coherence review W6).
+  const offerInstall = async (result: DictionaryMatches, ticket: number) => {
+    const labels = result.unavailable.filter(source => source.state === 'missing' || source.state === 'damaged').map(source => source.source_label);
+    if (!labels.length) return;
+    const overview = await api<DictionaryOverview>('/dictionaries'); if (!alive || ticket !== serial) return;
+    const install = button(installLabel(missingBytes(overview, labels)), async () => {
+      install.disabled = true;
+      const task = await api<DictionaryTask>('/dictionaries/install', 'POST', {catalog_id: overview.catalog.catalog_id, labels});
+      let current: DictionaryTask | undefined = task;
+      while (alive && current && ['queued', 'running'].includes(current.state)) {
+        status.textContent = `${Object.keys(current.completed).length} of ${count(labels.length, 'dictionary', 'dictionaries')} installed…`;
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        current = (await api<DictionaryOverview>('/dictionaries')).tasks.find(item => item.task_id === task.task_id);
+      }
+      if (!alive) return;
+      if (current && current.state !== 'completed') { status.textContent = current.error?.message ?? 'The dictionaries could not be installed.'; install.disabled = false; return; }
+      run();
+    }, 'words-install');
+    results.append(actionBar(install));
+  };
   const lookUp = async (offset = 0, fixed = '') => {
     const ticket = ++serial, text = query.value.trim(); if (!text) { status.textContent = ''; results.replaceChildren(); return; }
     results.setAttribute('aria-busy', 'true'); if (!offset) status.textContent = 'Looking up…';
@@ -98,6 +130,7 @@ export function selectionAnswers(context: WordsContext) {
     results.querySelector('.words-more')?.remove(); if (!offset) results.replaceChildren();
     status.textContent = result.state === 'no_sources_selected' ? 'No dictionaries are selected.' : result.state === 'resources_missing' ? 'The selected dictionaries are not installed.'
       : `${result.matched.toLocaleString()} matching ${result.matched === 1 ? 'entry' : 'entries'} · query: ${result.normalized_query}`;
+    if (result.state === 'resources_missing') void offerInstall(result, ticket).catch(report);
     for (const entry of result.entries) results.append(dictionaryEntry(entry));
     if (result.next_offset !== null) { const next = result.next_offset; results.append(button(`More entries · ${result.matched - next} more`, () => lookUp(next, used), 'quiet words-more')); }
   };
@@ -110,13 +143,22 @@ export function selectionAnswers(context: WordsContext) {
   if (!tibetan) { found.append(el('p', 'muted', selection ? 'Align this translation to find its Tibetan in earlier work.' : 'Earlier translations of a selection appear here.')); }
   else void (async () => {
     found.append(el('p', 'muted', 'Searching…'));
-    const data = await api<{entries: MemoryEntry[]}>('/memory?' + new URLSearchParams({q: tibetan, limit: '6'})); if (!alive) return;
-    // This passage's own versions are in History.
-    const entries = data.entries.filter(entry => !(entry.translation_edition_id === context.editionId && entry.segment_id === context.segmentId)).slice(0, 3);
+    const data = await api<{entries: MemoryEntry[]}>('/memory?' + new URLSearchParams({q: tibetan, limit: '20'})); if (!alive) return;
+    // This passage's own versions are in History. Every other passage once, at its best-ranked version; the same passage
+    // in another edition of this text after the rest and labelled, so the first suggestion is never the passage you are
+    // on (coherence review W7).
+    const seen = new Set<string>(), sibling = (entry: MemoryEntry) => entry.text_version_id === context.textVersionId && entry.segment_id === context.segmentId;
+    const distinct = data.entries.filter(entry => {
+      const key = `${entry.translation_edition_id}:${entry.segment_id}`;
+      if (seen.has(key) || entry.translation_edition_id === context.editionId && entry.segment_id === context.segmentId) return false;
+      seen.add(key); return true;
+    });
+    const entries = [...distinct.filter(entry => !sibling(entry)), ...distinct.filter(sibling)].slice(0, 3);
     found.replaceChildren(...(entries.length ? [] : [el('p', 'muted', 'Not found in earlier translations.')]));
     for (const entry of entries) {
-      const card = el('article', 'words-memory-entry'), source = el('p', 'tibetan words-memory-source', entry.source_text); source.lang = 'bo';
-      card.append(el('p', 'words-memory-origin', `${entry.project_title} · ${entry.edition_name} · ${entry.segment_id}`), source, el('p', 'translation-preview words-memory-target', entry.target_text), button('Open origin', () => context.open(entry), 'quiet'));
+      const card = el('article', 'words-memory-entry'), source = el('p', 'tibetan words-memory-source', excerpt(entry.source_text, tibetan)); source.lang = 'bo';
+      const origin = [sibling(entry) ? 'Other edition' : entry.project_title, entry.edition_name, passageLabel(entry.segment_id)].join(' · ');
+      card.append(el('p', 'words-memory-origin', origin), source, el('p', 'translation-preview words-memory-target', entry.target_text), button('Open origin', () => context.open(entry), 'quiet'));
       found.append(card);
     }
   })().catch(error => { if (alive) found.replaceChildren(el('p', 'muted', 'Translation memory could not be searched.')); report(error); });

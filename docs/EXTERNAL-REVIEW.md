@@ -106,14 +106,14 @@ Focused software checks and the bounded Tashi input probe:
 uv run pytest tests/test_external_reviews.py tests/test_external_review_audit.py tests/test_review_context.py tests/test_agent_review.py -q
 npm run build
 npx playwright test tests/browser/external-review.spec.ts tests/browser/review-refresh.spec.ts
-uv run python scripts/external_review_proof.py --tashi-package /Users/mikkokotila/Downloads/Tashi-Kanava-66308728.json --output docs/history/evidence/external-review-proof.json
+uv run python scripts/external_review_proof.py --tashi-package /path/to/Tashi-Kanava-66308728.json --output /path/to/external-review-proof.json
 ```
 
 The probe reads the pinned Tashi package into an isolated temporary native library, enumerates all 117 bindings, checks bounded evidence delivery and empty-library restore, and leaves its semantic coverage at zero. It does not change live Tashi English. Native backups retain review runs, contexts, readings, canonical records, corrections, checks and operation receipts. Application main merges trigger the installed s0 release command through deployment CI; a pushed/deployed version does not approve any translation.
 
 ### Recorded verification — 6 October 2026
 
-The [machine-readable Tashi proof](history/evidence/external-review-proof.json) passed against package SHA-256 `2da6e5810394340e3e1dac5aca790b5555ca0e208455e8ee17e6cc2f32810099`. All 117 original source/draft bindings matched. Samples BMD-000001, 000002, 000004, 000112 and 000117 included title, image-only source, a secondary note attachment and closing material. The probe checked 429 distinct evidence artifact pins and 12 image payloads (659,618 bytes); receiving those bytes is not image interpretation. All 264 operation receipts survived restart and empty-library restore, including 22 exact mutation replays at each stage. The native checkpoint contained 6,072 files with matching export/restore counts. Final semantic coverage remained **0 reviewed / 117 unreviewed**, with zero corrections, verifications, accepted heads or human Ready.
+The [machine-readable Tashi proof](https://github.com/Lotus-King-Research/kanava/blob/c348e3c06b2e07d3f0ec040699b29e22c74ca2fc/docs/history/evidence/external-review-proof.json) passed against package SHA-256 `2da6e5810394340e3e1dac5aca790b5555ca0e208455e8ee17e6cc2f32810099`. All 117 original source/draft bindings matched. Samples BMD-000001, 000002, 000004, 000112 and 000117 included title, image-only source, a secondary note attachment and closing material. The probe checked 429 distinct evidence artifact pins and 12 image payloads (659,618 bytes); receiving those bytes is not image interpretation. All 264 operation receipts survived restart and empty-library restore, including 22 exact mutation replays at each stage. The native checkpoint contained 6,072 files with matching export/restore counts. Final semantic coverage remained **0 reviewed / 117 unreviewed**, with zero corrections, verifications, accepted heads or human Ready.
 
 | Check | Recorded result |
 | --- | --- |

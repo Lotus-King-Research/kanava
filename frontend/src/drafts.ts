@@ -87,7 +87,7 @@ export class DraftSession {
     this.changed(false, true);
   }
   get sourceSnapshot(){return this.stable.source;}
-  setAlignment(groups:Alignment[],source:string){if(this.composing||this.conflicted)throw new Error('Resolve the current text input before editing its mapping.');this.before=this.snapshot();this.inputKind='alignment';this.stable.alignment=structuredClone(groups);this.stable.source=source;this.changed(true,true);}
+  setAlignment(groups:Alignment[],source:string){if(this.composing||this.conflicted)throw new Error('Resolve the current text input before editing its alignment.');this.before=this.snapshot();this.inputKind='alignment';this.stable.alignment=structuredClone(groups);this.stable.source=source;this.changed(true,true);}
   format(command: 'bold' | 'italic' | 'createLink' | 'unlink', value?: string) { if (this.composing || this.conflicted) return; this.before = this.snapshot(); this.inputKind = 'format'; document.execCommand(command, false, value); }
   recover(pending: Pending) { this.attempt=pending.attempt?structuredClone(pending.attempt):undefined; this.before = this.snapshot(); this.inputKind = 'recovery'; this.stable.alignment = pending.alignment ?? null; this.stable.source = pending.source ?? this.stable.source; renderText(this.node, pending.text, pending.marks ?? []); this.changed(true, true); }
   async flush(): Promise<void> {

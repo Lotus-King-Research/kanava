@@ -1,4 +1,5 @@
 import {api, ApiError, button, el, field, notify, operation, report, select} from './client';
+import {count} from './labels';
 import {stamped} from './dates';
 import type {Appearance} from './appearance';
 import type {Edition, ProjectDetail} from './types';
@@ -218,8 +219,8 @@ export class Publications {
     container.replaceChildren(); if (!diagnostics.length) return;
     const list = el('ul', 'publication-findings');
     for (const item of diagnostics.slice(0, 100)) list.append(el('li', '', `${item.path ? item.path + ' · ' : ''}${item.message}`));
-    const details = el('details'); details.append(el('summary', '', `${diagnostics.length} unresolved checks`), list);
-    if (diagnostics.length > 100) details.append(el('p', 'muted', 'Showing the first 100 checks.'));
+    const details = el('details'); details.append(el('summary', '', `${count(diagnostics.length, 'problem')} for a final publication`), list);
+    if (diagnostics.length > 100) details.append(el('p', 'muted', 'Showing the first 100 problems.'));
     container.append(details);
   }
 

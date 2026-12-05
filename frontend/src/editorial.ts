@@ -1,6 +1,6 @@
 import {recoveryStorage} from './account';
 import {autosave, type Autosave} from './autosave';
-import {api, ApiError, button, clientId, dialog, el, field, input, notify, operation, report, select} from './client';
+import {api, ApiError, button, clientId, dialog, el, emptyState, field, input, notify, operation, report, select} from './client';
 import {stamped} from './dates';
 import {readText} from './text';
 import type {SourceDraftState} from './source_editor';
@@ -224,7 +224,8 @@ export class NoteTools {
       }
       if (before) nav.append(button(kind === 'bibliography' ? 'Newest references' : 'Newest witnesses', () => load(), 'quiet'));
       if (page.next_before !== null) nav.append(button(kind === 'bibliography' ? 'Older references' : 'Older witnesses', () => load(page.next_before!), 'quiet'));
-      if (!page.entries.length) list.append(el('p', 'muted', kind === 'bibliography' ? 'No references yet. Add the works your notes cite.' : 'No witnesses yet. Add the witnesses your apparatus readings cite.'));
+      if (!page.entries.length) list.append(emptyState(kind === 'bibliography' ? 'No references yet. Add the works your notes cite.' : 'No witnesses yet. Add the witnesses your apparatus readings cite.',
+        button(kind === 'bibliography' ? 'Add the first reference' : 'Add the first witness', () => edit())));
     };
     root.replaceChildren(button(kind === 'bibliography' ? 'New reference' : 'New witness', () => edit(), 'primary references-new'), list, nav); await load();
   }

@@ -18,73 +18,45 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - name: Release merged main on s0
-        env:
-          DEPLOY_SSH_KEY: ${{ secrets.KANAVA_DEPLOY_SSH_KEY }}
-          KNOWN_HOSTS: ${{ secrets.KANAVA_DEPLOY_KNOWN_HOSTS }}
-          HOST: ${{ secrets.KANAVA_DEPLOY_HOST }}
-          REVISION: ${{ github.sha }}
-          RESEND_KEY: ${{ secrets.KANAVA_RESEND_API_KEY }}
-          RESEND_SETTINGS: ${{ secrets.KANAVA_RESEND_ALERTS_JSON }}
-        run: |
-          set -euo pipefail
-          install -d -m 700 ~/.ssh
-          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/kanava_deploy
-          chmod 600 ~/.ssh/kanava_deploy
-          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
-          payload=''
-          if [ -n "$RESEND_KEY" ] && [ -n "$RESEND_SETTINGS" ]; then
-            payload=$(python3 - <<'PYTHON'
-          import json
-          import os
-
-          settings = json.loads(os.environ["RESEND_SETTINGS"])
-          settings["key"] = os.environ["RESEND_KEY"]
-          print(json.dumps(settings, separators=(",", ":")))
-          PYTHON
-            )
-          elif [ -n "$RESEND_KEY" ] || [ -n "$RESEND_SETTINGS" ]; then
-            echo 'Both Kanava Resend secrets are required to provision alert delivery.' >&2
-            exit 1
-          fi
-          unset RESEND_KEY RESEND_SETTINGS
-          release_log=$(mktemp)
-          trap 'rm -f "$release_log"' EXIT
-          {
-            printf '%s\n' "$REVISION"
-            if [ -n "$payload" ]; then printf '%s\n' "$payload"; fi
-          } | ssh -T -i ~/.ssh/kanava_deploy \
-            -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o BatchMode=yes "root@$HOST" | tee "$release_log"
-          if [ -n "$payload" ] && ! grep -Fxq 'Verified Kanava Resend configuration.' "$release_log" \
-            && ! grep -Eq '^Skipped superseded Kanava release [a-f0-9]{40}; main is [a-f0-9]{40}\.$' "$release_log"; then
-            echo 'The production release did not verify Kanava Resend configuration.' >&2
-            exit 1
-          fi
-      - name: Verify the revision served by translate.padma.io
+      - name: Check that the release is current
+        id: revision
         env:
           GH_TOKEN: ${{ github.token }}
-          REVISION: ${{ github.sha }}
         run: |
-          set -euo pipefail
           latest=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
-          if [ "$latest" != "$REVISION" ]; then
-            echo "Superseded by $latest; its queued deployment verifies the public release."
-            exit 0
+          if [[ "$latest" = "$GITHUB_SHA" ]]; then
+            echo 'current=true' >> "$GITHUB_OUTPUT"
+          else
+            echo "Superseded by $latest."
           fi
-          headers_file=$(mktemp)
-          trap 'rm -f "$headers_file"' EXIT
-          # The startup Codex refresh can run for up to 125 seconds.
-          for _ in $(seq 1 36); do
-            if code=$(curl --silent --show-error --fail --max-time 10 \
-                --header 'Cache-Control: no-cache' --dump-header "$headers_file" \
-                --output /dev/null --write-out '%{http_code}' https://translate.padma.io/login); then
-              served=$(awk 'tolower($1) == "x-kanava-revision:" {gsub("\r", "", $2); print $2}' "$headers_file")
-              if [ "$code" = 200 ] && [ "$served" = "$REVISION" ]; then
-                echo "translate.padma.io serves $REVISION."
-                exit 0
-              fi
-            fi
-            sleep 5
-          done
-          echo "translate.padma.io did not serve the expected release $REVISION." >&2
-          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.revision.outputs.current == 'true'
+        with:
+          persist-credentials: false
+      - name: Deploy merged main
+        if: steps.revision.outputs.current == 'true'
+        env:
+          KANAVA_DEPLOY_MODE: ${{ vars.KANAVA_DEPLOY_MODE }}
+          KANAVA_DEPLOY_HOST: ${{ secrets.KANAVA_DEPLOY_HOST }}
+          KANAVA_DEPLOY_ORIGIN: ${{ secrets.KANAVA_DEPLOY_ORIGIN }}
+          KANAVA_DEPLOY_SSH_KEY: ${{ secrets.KANAVA_DEPLOY_SSH_KEY }}
+          KANAVA_DEPLOY_KNOWN_HOSTS: ${{ secrets.KANAVA_DEPLOY_KNOWN_HOSTS }}
+          KANAVA_DEPLOY_USER: ${{ secrets.KANAVA_DEPLOY_USER }}
+          KANAVA_DEPLOY_PORT: ${{ secrets.KANAVA_DEPLOY_PORT }}
+          KANAVA_DEPLOY_FIRST_USER: ${{ secrets.KANAVA_DEPLOY_FIRST_USER }}
+          KANAVA_DEPLOY_FIRST_PASSWORD: ${{ secrets.KANAVA_DEPLOY_FIRST_PASSWORD }}
+          KANAVA_RESEND_API_KEY: ${{ secrets.KANAVA_RESEND_API_KEY }}
+          KANAVA_RESEND_ALERTS_JSON: ${{ secrets.KANAVA_RESEND_ALERTS_JSON }}
+        run: bash deploy/send-release
+      - name: Verify the served revision
+        if: steps.revision.outputs.current == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KANAVA_DEPLOY_ORIGIN: ${{ secrets.KANAVA_DEPLOY_ORIGIN }}
+        run: |
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [[ "$latest" = "$GITHUB_SHA" ]]; then
+            bash deploy/verify-release
+          else
+            echo "Superseded by $latest; its queued deployment verifies the release."
+          fi

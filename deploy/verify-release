@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+: "${GITHUB_SHA:?A release must name its Git commit}"
+: "${KANAVA_DEPLOY_ORIGIN:?Set KANAVA_DEPLOY_ORIGIN}"
+headers=$(mktemp)
+trap 'rm -f -- "$headers"' EXIT
+
+# Give the startup Codex refresh and HTTPS certificate issuance time to finish.
+for _ in $(seq 1 36); do
+    if code=$(curl --silent --show-error --fail --max-time 10 \
+        --header 'Cache-Control: no-cache' --dump-header "$headers" \
+        --output /dev/null --write-out '%{http_code}' "$KANAVA_DEPLOY_ORIGIN/login"); then
+        served=$(awk 'tolower($1) == "x-kanava-revision:" {gsub("\r", "", $2); print $2}' "$headers")
+        if [[ "$code" == 200 && "$served" == "$GITHUB_SHA" ]]; then
+            echo "HTTPS serves $GITHUB_SHA."
+            exit 0
+        fi
+    fi
+    sleep 5
+done
+echo "HTTPS did not serve the expected release $GITHUB_SHA." >&2
+exit 1

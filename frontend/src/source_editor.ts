@@ -1,5 +1,5 @@
 import {accountDatabase} from './account';
-import {api, ApiError, button, clientId, dialog, el, field, input, notify, operation, report} from './client';
+import {actionBar, api, ApiError, apart, button, clientId, dialog, el, field, input, notify, operation, report} from './client';
 import {capture, insertPlainText, readText, restoreSelection, type TextSelection} from './text';
 import {TextViewport, type ViewUnit} from './viewport';
 import type {Edition, Row, Segment} from './types';
@@ -26,10 +26,14 @@ const same = (a:Content,b:Content)=>JSON.stringify(a)===JSON.stringify(b);
 export class SourceEditor {
   private content: Content; private mounted=new Map<number,Mounted>();private originals=new Map<number,string>();private composing=new Set<number>();private compositionDone:(()=>void)[]=[];
   private viewport:TextViewport|null=null;private toolbar=el('div','source-edit-bar');private host=el('div','source-edit-host');private status=el('span','source-edit-status');private recovery=button('Review local recovery',()=>this.recover(),'recovery');
+  /** Shown only once a save to the library has failed; a draft that is saving or saved has nothing to retry. */
+  private retry=button('Retry source save',()=>this.flush(),'quiet');
   private name=input();private reason=input();private timer=0;private flight:Promise<void>|null=null;private generation=0;private token='';private dirty=false;private conflicted=false;private alive=true;private history:Change[]=[];private redoStack:Change[]=[];
   private pendingBefore=new Map<number,{content:Content;selection:TextSelection|null;kind:string}>();private stored:Journal|null=null;
   constructor(private scroll:HTMLElement,public draft:SourceDraftState,private edition:Edition,private libraryId:string,private close:()=>Promise<void>,private saved:()=>void) {this.content=this.fromDraft(draft);}
   get id(){return this.draft.source_draft_id;}
+  /** Where the draft stands (saving, saved, not saved, changed elsewhere): the place shows it in its header's save line. */
+  get statusNode(){return this.status;}
   get pending(){return this.dirty||this.composing.size>0;}
   private get path(){return '/source-drafts/'+this.id;}
   /** Each window keeps its own copy, so two windows editing one draft never overwrite each other's recovery. */
@@ -39,8 +43,10 @@ export class SourceEditor {
   private passage(id:number){return this.content.passages.find(p=>p.segment_id===id);}
   async mount(passage?:number){
     this.scroll.replaceChildren(this.toolbar,this.host);this.scroll.classList.remove('reader-view');this.scroll.classList.add('source-edit-workspace');this.host.classList.add('text-scroll');
-    this.name.value=this.content.name;this.reason.value=this.content.reason;this.name.oninput=()=>this.metadata();this.reason.oninput=()=>this.metadata();this.status.role='status';this.status.textContent='Source draft · autosaved';this.recovery.hidden=true;
-    const commands=el('div','source-edit-commands');commands.append(button('Undo source edit',()=>this.undo(),'quiet'),button('Redo source edit',()=>this.undo(true),'quiet'),button('Preview passages',()=>this.preview(),'quiet'),button('Finish source edit',()=>this.preview(),'primary'),button('Abandon source draft',()=>this.abandon(),'quiet'),this.status,this.recovery,button('Retry source save',()=>this.flush(),'quiet'));
+    this.name.value=this.content.name;this.reason.value=this.content.reason;this.name.oninput=()=>this.metadata();this.reason.oninput=()=>this.metadata();this.status.role='status';this.status.textContent='Source draft · autosaved';this.recovery.hidden=true;this.retry.hidden=true;
+    // One action bar: Abandon apart at the left, the editing commands, then Finish last. Where the draft stands is the
+    // place's save line (statusNode), not one more item in this row.
+    const commands=actionBar(apart(button('Abandon source draft',()=>this.abandon(),'quiet')),button('Undo source edit',()=>this.undo(),'quiet'),button('Redo source edit',()=>this.undo(true),'quiet'),button('Preview passages',()=>this.preview(),'quiet'),this.recovery,this.retry,button('Finish source edit',()=>this.preview(),'primary'));commands.classList.add('source-edit-commands');
     this.toolbar.append(el('p','muted','Edit the Tibetan beside the original text.'),field('Source edition name',this.name),field('Editorial reason',this.reason),commands);
     this.viewport=new TextViewport(this.host,{...this.edition,name:this.content.name},this.libraryId,async()=>{},async()=>{}, {
       dataPath:this.path,label:'Source draft · base source comparison',mount:(row,unit)=>this.row(row,unit),update:row=>row,
@@ -72,7 +78,7 @@ export class SourceEditor {
   private render(){this.name.value=this.content.name;this.reason.value=this.content.reason;for(const [id,item]of this.mounted){item.node.textContent=this.passage(id)?.text??item.original;this.boundaries(id);}}
   async undo(redo=false){if(this.composing.size||this.conflicted)return;const from=redo?this.redoStack:this.history,to=redo?this.history:this.redoStack;const change=from.pop();if(!change)return;to.push(change);this.content=structuredClone(redo?change.after:change.before);this.render();this.changed();if(change.id){await this.viewport?.jump(change.id);const node=this.mounted.get(change.id)?.node;node?.focus({preventScroll:true});if(node&&change.selection)restoreSelection(node,change.selection);}}
   async flush():Promise<void>{clearTimeout(this.timer);if(this.composing.size){await new Promise<void>(resolve=>this.compositionDone.push(resolve));return this.flush();}await this.viewport?.flush();if(this.flight){await this.flight;if(this.dirty)return this.flush();return;}if(this.conflicted)throw new Error('Resolve the source draft conflict before leaving it.');if(!this.dirty)return;const generation=this.generation,token=this.token,content=this.snapshot();
-    this.flight=(async()=>{try{const result=await api<SourceDraftState>(this.path,'PUT',{operation_id:operation(),expected_revision:this.draft.entity_version,client_id:clientId,...content,replace_passages:true});this.draft=result;if(generation===this.generation){this.dirty=false;await journal(this.key,null,token);if(generation===this.generation)this.status.textContent='Source draft saved';}if(this.alive)this.saved();}catch(error){this.conflicted=error instanceof ApiError&&['DRAFT_CONFLICT','REVISION_CONFLICT'].includes(error.code);this.status.textContent=this.conflicted?'Changed elsewhere · local draft retained':'Not saved to library · draft stored in this browser';this.stored=await journal(this.key);this.recovery.hidden=false;throw error;}finally{this.flight=null;}})();await this.flight;if(this.dirty)return this.flush();
+    this.flight=(async()=>{try{const result=await api<SourceDraftState>(this.path,'PUT',{operation_id:operation(),expected_revision:this.draft.entity_version,client_id:clientId,...content,replace_passages:true});this.draft=result;if(generation===this.generation){this.dirty=false;await journal(this.key,null,token);if(generation===this.generation)this.status.textContent='Source draft saved';}this.retry.hidden=true;if(this.alive)this.saved();}catch(error){this.conflicted=error instanceof ApiError&&['DRAFT_CONFLICT','REVISION_CONFLICT'].includes(error.code);this.retry.hidden=this.conflicted;this.status.textContent=this.conflicted?'Changed elsewhere · local draft retained':'Not saved to library · draft stored in this browser';this.stored=await journal(this.key);this.recovery.hidden=false;throw error;}finally{this.flight=null;}})();await this.flight;if(this.dirty)return this.flush();
   }
   /** A local copy made before the editor knew original objects keep their boundaries may split or join one: those
    * changes are left out, and said so, so every later save is not refused for them. */

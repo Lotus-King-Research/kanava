@@ -1,4 +1,4 @@
-import {ApiError, button, el, field, input, operation} from './client';
+import {ApiError, button, dialogActions, el, field, input, operation} from './client';
 import {importCompleted, inspectCompleted, type CompletedReceipt} from './completed_packages';
 import type {LibraryHost} from './library_browser';
 
@@ -62,6 +62,7 @@ export function completedImportForm(modal: HTMLDialogElement, root: HTMLElement,
   };
   modal.addEventListener('close', () => {generation++;});
   root.append(el('p', 'muted', 'Select a completed-work JSON file.'),
-    field('Completed package JSON', file), inspect, summary, status, errors, submit);
+    // Like the dialog's other two ways, its actions are in the footer: Inspect file, then Import, last.
+    field('Completed package JSON', file), summary, status, errors, dialogActions(inspect, submit));
   sync(); return root;
 }

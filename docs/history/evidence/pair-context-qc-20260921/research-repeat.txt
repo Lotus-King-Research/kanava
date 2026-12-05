@@ -1,6 +1,0 @@
-
-Running 2 tests using 1 worker
-
-[1/2] tests/browser/research.spec.ts:25:1 › local examples retain origins, pin notes, and search all translation versions
-[2/2] tests/browser/research.spec.ts:25:1 › local examples retain origins, pin notes, and search all translation versions
-  2 passed (7.2s)

@@ -47,7 +47,7 @@ One persistent queue per project, run by the pipeline worker:
 
 | Stage | How | Model role |
 | --- | --- | --- |
-| Segmentation | The model proposes passages; Kanava checks exact source coverage. | `segmentation` |
+| Dividing into passages | The model proposes passages; Kanava checks exact source coverage. | `segmentation` |
 | Word tokenization | Botok, offline. Word boundaries can be corrected by hand later. | none |
 | Translation and word alignment | Every edition of a passage at once, each English word linked to its Tibetan (unless [word matching](#word-matching) is off). | `translation` |
 | Phonetics | BoPhono's Lotus King Translation (LKT) scheme, deterministic, from the current word snapshot, with project exceptions. Revisions keep their scheme and provenance; generating over a human-corrected passage makes a comparison candidate. | none |
@@ -58,7 +58,7 @@ A revision accepted by hand or by an agent queues its own attributed review. Sav
 
 **Concurrency.** `max_parallel_segments` bounds how many passages run at once: 1 by default in the app and the API, 4 for new CLI runs (`--parallel 1–16`). Retries keep the recorded value.
 
-**Processing mode** (Settings › Project › Processing, or at creation): *Segment by segment* (default), *Batch* (balanced groups of up to *Batch size* passages from one edition, 1–100, default 30) or *Whole text*. The CLI's `--batch-size` sets it for `translate`, `prepare` and `start`. A batch shares identical source and policy content; the worker splits it when the request is too large or times out, and keeps the valid passages before retrying the rest. Queued work uses the setting in force when it starts. Corrections and their reviews follow the same setting; a manual passage fix runs on that passage.
+**Processing mode** (Settings › Project › Processing, or at creation): *Passage by passage* (default), *Batch* (balanced groups of up to *Batch size* passages from one edition, 1–100, default 30) or *Whole text*. The CLI's `--batch-size` sets it for `translate`, `prepare` and `start`. A batch shares identical source and policy content; the worker splits it when the request is too large or times out, and keeps the valid passages before retrying the rest. Queued work uses the setting in force when it starts. Corrections and their reviews follow the same setting; a manual passage fix runs on that passage.
 
 **Pause, resume, retry, cancel** through `POST /api/jobs/{job_id}/control` (CLI `control`), with an optional `expected_state` guard. A restart resumes unfinished work; completed attempts are kept and reused.
 
@@ -128,7 +128,7 @@ The editor works from the current saved English of every passage, with review fi
 
 ## Questions and notes
 
-A passage's notes are its conversation ([PRODUCT.md](PRODUCT.md#the-passage-inspector)). **Ask the translator** sends a thread to the AI translator (`annotation` role, "Thread replies"), which replies in the thread and saves any change as a draft, never Ready.
+A passage's notes are its conversation ([PRODUCT.md](PRODUCT.md#the-passage-inspector)). **Ask the translator** sends a note to the AI translator (`annotation` role, "Note replies"), which replies in it and saves any change as a draft, never Ready.
 
 When an investigation settles a translator question without changing the English, `POST /api/editions/{id}/segments/{n}/translation-issues/resolve` (`TranslationIssueResolution`) records the questions and evidence in a completed source note, accepts a revision with the remaining questions and queues a fresh review. English, source, alignment, formatting and Ready are unchanged.
 

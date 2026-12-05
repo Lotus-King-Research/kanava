@@ -11,7 +11,7 @@ export const styleTags: Partial<Record<string, string>> = {h1: 'H1', h2: 'H2', h
 export const stageLabels: Record<Stage, string> = {untranslated: 'Awaiting translation', draft: 'Draft', translated: 'Translated · awaiting review', ready: 'Ready'};
 export const stageOf = (ready: boolean, draft: boolean, translated: boolean): Stage => ready ? 'ready' : draft ? 'draft' : translated ? 'translated' : 'untranslated';
 // The passage filter uses the same names: a stage, or a flag that cuts across stages.
-export const passageFilters = [['all', 'All passages'], ['untranslated', stageLabels.untranslated], ['draft', 'Drafts'], ['alignment', 'Alignment needs attention'], ['ai_findings', 'AI findings'], ['policy_updates', 'Glossary / guideline updates'], ['not_ready', 'Not Ready'], ['ready', stageLabels.ready]] as const;
+export const passageFilters = [['all', 'All passages'], ['untranslated', stageLabels.untranslated], ['draft', 'Drafts'], ['alignment', 'Alignment needs attention'], ['ai_findings', 'Findings'], ['policy_updates', 'Glossary / guideline updates'], ['not_ready', 'Not Ready'], ['ready', stageLabels.ready]] as const;
 const activities: Partial<Record<Activity, string>> = {saving: 'Saving…', failed: 'Not saved to library · draft stored in this browser', conflict: 'Changed elsewhere · local draft retained', incoming: 'Newer edit saved · local draft retained'};
 
 // The icon grid (navigation_icons.ts) and its stroke, kept at 1.5 px at the glyph's small size: hollow, half and

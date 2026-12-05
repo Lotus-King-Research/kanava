@@ -21,7 +21,7 @@
   /* A quiet button's label is its edge: first in a row of actions, or last in a header, it lines up with the text
      around it, and its hover shape reaches into the margin. Icons at the edge of a header or a row are moved out by
      their inset (without moving what lies beside them), so the glyph, not its button, meets the edge. */
-  .panel-actions > button.quiet:first-child, :is(.pane-section-header, .version-entry-heading) > button.quiet:first-child { margin-inline-start: calc(var(--button-inset) * -1); }
+  .panel-actions > button.quiet:first-child, .settings-actions > button.quiet:first-child, :is(.pane-section-header, .version-entry-heading) > button.quiet:first-child { margin-inline-start: calc(var(--button-inset) * -1); }
   :is(.pane-section-header, .version-entry-heading, .parameter-row) > button.quiet:last-child { margin-inline-end: calc(var(--button-inset) * -1); }
   :is(.pane-section-header, .thread-compose-rail) > .icon-control:last-child, :is(.pane-header, .pane-section-header) > .pane-actions, .version-entry-actions, .thread-pane-actions { position: relative; inset-inline-end: calc(var(--icon-inset) * -1); }
   .thread-compose-rail > .thread-role-group { position: relative; inset-inline-start: calc(var(--icon-inset) * -1); }
@@ -59,6 +59,20 @@
   input[type=checkbox], input[type=radio] { min-height: 0; margin: 0; padding: 0; accent-color: var(--accent); }
   input[type=range] { min-width: 0; margin: 0; padding: 0; border: 0; background: none; accent-color: var(--accent-text); }
   input[type=color] { width: 100%; padding: var(--space-1); }
+  /* A file picker keeps the platform's control (its label, focus and file dialog) but draws its button as ours. */
+  input[type=file] { display: flex; align-items: center; padding: 0 var(--space-1); color: var(--muted); font-size: var(--text-sm); cursor: pointer; }
+  input[type=file]::file-selector-button {
+    min-height: var(--control-sm);
+    margin-inline-end: var(--space-3);
+    padding: 0 var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-control);
+    background: var(--control);
+    color: var(--ink);
+    font: inherit;
+    cursor: pointer;
+  }
+  input[type=file]:hover::file-selector-button { background: var(--control-hover); }
 
   /* One icon button: every icon-only control in the bar, toolbar, panes and passage tools. */
   .icon-control {
@@ -81,19 +95,33 @@
   .field-label { color: var(--muted); font-size: var(--text-sm); font-weight: var(--label-weight); }
   .field small { color: var(--muted); }
   .panel-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: var(--space-2) 0 var(--space-4); }
+  /* A section's actions (client.ts actionBar): at its end, to the right, the main action last; one that discards or
+     removes stands apart at the left. */
+  .action-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2); margin-block: var(--space-4) 0; }
+  .action-bar > [data-apart] { margin-inline-end: auto; }
+  .action-bar > button.quiet[data-apart]:first-child { margin-inline-start: calc(var(--button-inset) * -1); }
+  /* What an empty list or section says, and the one action that starts it (client.ts emptyState). */
+  .empty-state > button { margin-top: var(--space-3); }
 
   .muted { color: var(--muted); }
   .spacer { flex: 1; }
-  .eyebrow, .caption { font-family: var(--font-ui); font-size: var(--text-xs); font-weight: var(--label-weight); letter-spacing: var(--tracking-label); text-transform: uppercase; color: var(--muted); }
+  /* The group label: the fourth heading role (base.css), one voice for every small uppercase label: a section's label in a
+     pane, Settings' groups, the menu's groups, the palette's sections, Contents, and the disclosure for exact details. */
+  .eyebrow, .caption, .pane-section-label, .settings-group-title, .pipeline-heading, .menu-heading, .quick-open-section, .rail-label, details.details > summary {
+    font-family: var(--font-ui); font-size: var(--text-xs); font-weight: var(--label-weight); line-height: var(--leading-tight);
+    letter-spacing: var(--tracking-label); text-transform: uppercase;
+  }
+  .eyebrow, .caption { color: var(--muted); }
   .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 
   /* One disclosure: a chevron that turns, for every <details> and button toggle. The chevron is decoration, so it is left out of the control's name. */
-  summary { display: flex; align-items: center; gap: var(--space-1); min-height: var(--control-md); list-style: none; cursor: pointer; font-weight: var(--label-weight); color: var(--ink); }
+  /* A disclosure speaks as a subsection (base.css h4): one voice wherever it opens more. */
+  summary { display: flex; align-items: center; gap: var(--space-1); min-height: var(--control-md); list-style: none; cursor: pointer; font-size: var(--text-md); font-weight: var(--weight-strong); color: var(--ink); }
   summary::-webkit-details-marker { display: none; }
   summary::before, .disclosure-toggle::before { content: '›' / ''; flex: none; inline-size: 1em; font-size: var(--text-lg); line-height: 1; text-align: center; color: var(--muted); transition: transform var(--motion-fast) var(--motion-curve); }
   details[open] > summary::before, .disclosure-toggle[aria-expanded=true]::before { transform: rotate(90deg); }
   /* Details: hashes and IDs, available but not at eye level (client.ts details()). */
-  details.details > summary { min-height: var(--control-sm); color: var(--muted); font-size: var(--text-sm); font-weight: normal; }
+  details.details > summary { min-height: var(--control-sm); color: var(--muted); }
   .details-body { color: var(--muted); font-size: var(--text-sm); overflow-wrap: anywhere; }
   .details-body > p { margin: var(--space-1) 0; }
 
@@ -139,6 +167,7 @@
   #notifications { position: fixed; right: var(--space-6); bottom: var(--space-6); z-index: var(--layer-toast); display: flex; flex-direction: column; gap: var(--space-2); max-width: var(--measure-popover); }
   .notice { padding: var(--space-3); border: 1px solid var(--border); border-left: var(--indicator) solid var(--accent-text); border-radius: var(--radius-control); background: var(--overlay); color: var(--ink); line-height: var(--leading-prose); box-shadow: var(--shadow-popover); }
   .notice.error { font-weight: var(--label-weight); }
+  .notice-undo { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
 
   .icon-tooltip {
     position: fixed;
