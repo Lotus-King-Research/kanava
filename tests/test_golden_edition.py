@@ -294,7 +294,12 @@ def test_text_pages_keep_their_numbers_and_contents(tmp_path):
 def test_variant_view_walks_open_variants_and_clearing_reopens_one(tmp_path):
     app = create_app(tmp_path, enable_workers=False)
     client = TestClient(app, base_url="http://localhost")
-    view = api(client, "POST", "/golden-editions", payload([]), "deck")
+    # The same long run either side of the lineage, so the context either side of a variant runs past its cap.
+    pad = "བཀྲ་ཤིས་བདེ་ལེགས། " * 24
+    body = payload([])
+    for witness in body["witnesses"]:
+        witness["text"] = pad + witness["text"] + " " + pad
+    view = api(client, "POST", "/golden-editions", body, "deck")
     route = "/golden-editions/" + view["preparation_id"]
     for action in ("run", "run", "accept", "run"):
         view = step(client, app.state.services, route, view, action)
@@ -306,6 +311,7 @@ def test_variant_view_walks_open_variants_and_clearing_reopens_one(tmp_path):
     site = window["variants"][0]
     assert first["before"] == window["text"][: site["passage_start"]][-400:]
     assert first["after"] == window["text"][site["passage_end"] :][:400]
+    assert len(first["before"]) == len(first["after"]) == 400
     assert first["variant"]["readings"] == [
         {"text": r["text"], "attestations": r["attestations"]} for r in site["readings"]
     ]

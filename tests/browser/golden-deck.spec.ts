@@ -4,16 +4,23 @@ import {expect, test, type APIRequestContext} from '@playwright/test';
 const headers = () => ({'x-kanava-client': 'golden-deck-test', 'x-operation-id': randomUUID()});
 const addition = 'དྷརྨ་ཀཱིརྟི་';
 
-/** A preparation paused at choosing readings, with three variants: an addition, a substitution and a late one. */
-async function preparation(request: APIRequestContext) {
-  const body = 'དང་པོ་ནི། རཏྣ་བྷ་ཝ་བཛྲ། དཱི་པཾ་ཀ་ར། དབྱིངས་ཉིད་རང་གྲོལ། '.repeat(40) + 'ཟབ་མོ་སྙིང་ཐིག་སྦས་པའི་གཏེར་དུ་བཞག །';
-  const title = 'ཆོས་ཀྱི་དབྱིངས།\n\n', opening = 'རིག་པའི་རང་བཞིན། གནས་ལུགས་འདི་ལས། ';
+const body = 'དང་པོ་ནི། རཏྣ་བྷ་ཝ་བཛྲ། དཱི་པཾ་ཀ་ར། དབྱིངས་ཉིད་རང་གྲོལ། '.repeat(40) + 'ཟབ་མོ་སྙིང་ཐིག་སྦས་པའི་གཏེར་དུ་བཞག །';
+const title = 'ཆོས་ཀྱི་དབྱིངས།\n\n', opening = 'རིག་པའི་རང་བཞིན། གནས་ལུགས་འདི་ལས། ';
+const sources = {
+  base: {locator: 'Delhi 1999, vol. 3, f. 12a', source_url: 'https://purl.bdrc.io/resource/W1KG0001', facsimile_url: 'https://library.bdrc.io/show/bdr:W1KG0001'},
+  other: {locator: 'Beijing 2009, p. 45', source_url: 'https://purl.bdrc.io/resource/W1KG0002', facsimile_url: ''},
+};
+
+/** A preparation paused at choosing readings. By default it has three variants: an addition, a substitution and a late one. */
+async function preparation(request: APIRequestContext, texts = {
+  base: title + opening + body,
+  other: title + addition.repeat(2) + opening.replace('རང་བཞིན', 'ངོ་བོ') + body.replace('གཏེར་དུ་བཞག', 'གཏེར་དུ་བཀོད'),
+}, variants = 3) {
   const start = await request.post('/api/golden-editions', {headers: headers(), data: {
     title: 'Golden Edition deck fixture', automatic: [], base_witness_id: 'base',
     witnesses: [
-      {witness_id: 'base', name: 'Base witness, Delhi 1999', text: title + opening + body},
-      {witness_id: 'other', name: 'Other witness, Beijing 2009',
-        text: title + addition.repeat(2) + opening.replace('རང་བཞིན', 'ངོ་བོ') + body.replace('གཏེར་དུ་བཞག', 'གཏེར་དུ་བཀོད')},
+      {witness_id: 'base', name: 'Base witness, Delhi 1999', text: texts.base, ...sources.base},
+      {witness_id: 'other', name: 'Other witness, Beijing 2009', text: texts.other, ...sources.other},
     ],
   }});
   expect(start.ok()).toBe(true);
@@ -24,7 +31,7 @@ async function preparation(request: APIRequestContext) {
     if (action === 'run') expect(await (await request.post('/__test/golden-edition/run', {headers: headers()})).json()).toEqual({processed: true});
     draft = await (await request.get(path)).json();
   }
-  expect([draft.stage, draft.variant_count]).toEqual(['choose', 3]);
+  expect([draft.stage, draft.variant_count]).toEqual(['choose', variants]);
   return {draft, path};
 }
 
@@ -36,7 +43,8 @@ test('the Deck chooses readings one variant at a time: keep, depart with a reaso
   const place = page.getByRole('region', {name: 'Golden Edition', exact: true});
   // On a desk with a mouse the Golden Edition still opens on its text; the Deck is the Choose view.
   await expect(place.locator('.golden-text')).toBeVisible();
-  await place.getByRole('button', {name: 'Choose', exact: true}).click();
+  const choose = place.getByRole('button', {name: 'Choose', exact: true});
+  await choose.click();
   const deck = place.getByRole('region', {name: 'Choose readings'});
   const position = deck.locator('.golden-deck-position'), phrase = deck.locator('.golden-deck-phrase');
   const tiles = deck.getByRole('radio'), toast = deck.getByRole('status');
@@ -45,6 +53,12 @@ test('the Deck chooses readings one variant at a time: keep, depart with a reaso
   await expect(deck.locator('.golden-deck-open')).toHaveText('3 open');
   // The edition's reading is chosen first; here the base omits what the other witness adds.
   await expect(tiles).toHaveCount(2);
+  await expect(tiles.nth(0)).toHaveAttribute('aria-checked', 'true');
+  // The digits work straight away, while focus is still on the Choose switch.
+  await expect(choose).toBeFocused();
+  await page.keyboard.press('2');
+  await expect(tiles.nth(1)).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('1');
   await expect(tiles.nth(0)).toHaveAttribute('aria-checked', 'true');
   await expect(tiles.nth(0)).toContainText('Omitted');
   await expect(tiles.nth(1)).toContainText('Other witness');
@@ -83,13 +97,149 @@ test('the Deck chooses readings one variant at a time: keep, depart with a reaso
   // Each witness's page and links, since a phone has no hover.
   await deck.getByRole('button', {name: 'Witnesses'}).click();
   const sheet = deck.getByRole('dialog', {name: 'Witnesses for variant 2'});
-  await expect(sheet).toContainText('Base witness, Delhi 1999');
-  await expect(sheet).toContainText('Other witness, Beijing 2009');
+  const rows = sheet.locator('.golden-deck-source-witness');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0)).toContainText('Base witness, Delhi 1999');
+  await expect(rows.nth(0)).toContainText(sources.base.locator);
+  await expect(rows.nth(0).getByRole('link', {name: 'Text'})).toHaveAttribute('href', sources.base.source_url);
+  await expect(rows.nth(0).getByRole('link', {name: 'Facsimile'})).toHaveAttribute('href', sources.base.facsimile_url);
+  await expect(rows.nth(1)).toContainText('Other witness, Beijing 2009');
+  await expect(rows.nth(1)).toContainText(sources.other.locator);
+  await expect(rows.nth(1).getByRole('link', {name: 'Text'})).toHaveAttribute('href', sources.other.source_url);
+  await expect(rows.nth(1).getByRole('link', {name: 'Facsimile'})).toHaveCount(0);
+  // The sheet is modal: Tab goes round its own controls and never reaches the Deck behind it.
+  const done = sheet.getByRole('button', {name: 'Done'});
+  await expect(done).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(rows.nth(1).getByRole('link', {name: 'Text'})).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(done).toBeFocused();
+  for (let step = 0; step < 4; step++) {
+    await page.keyboard.press('Shift+Tab');
+    expect(await sheet.evaluate(node => node.contains(document.activeElement))).toBe(true);
+  }
   await page.keyboard.press('Escape');
   await expect(sheet).toHaveCount(0);
-  // The text shows what was recorded.
+  // A departure here, with a chip for its reason.
+  await tiles.nth(1).click();
+  await deck.getByRole('button', {name: 'Grammar'}).click();
+  await use.click();
+  await expect(toast).toContainText('Recorded');
+  await expect(position).toHaveText('Variant 3 of 3 · Page 2 of 2');
+  // The text shows what was recorded: the departure in place with its reason, the kept omission left out.
   await place.getByRole('button', {name: 'Text', exact: true}).click();
-  await expect(place.locator('.golden-text')).toBeVisible();
+  const reader = place.locator('.golden-text'), departure = reader.locator('.golden-mark[data-variant="2"]');
+  await expect(departure).toHaveText(/ངོ་བོ/u);
+  await expect(reader).toContainText('ཆོས་ཀྱི་དབྱིངས།');
+  await expect(reader).not.toContainText('རིག་པའི་རང་བཞིན');
+  await expect(reader).not.toContainText(addition);
+  await departure.click();
+  await expect(place.getByRole('heading', {name: 'Variant 2 of 3'})).toBeVisible();
+  await expect(place.getByText('Recorded by local-user')).toBeVisible();
+  await expect(place.getByRole('textbox', {name: 'Editorial reason'})).toHaveValue('Grammar');
+});
+
+test('the Deck saves against the card it shows: other editors, failed requests and a slow next card', async ({page}) => {
+  const {draft, path} = await preparation(page.request);
+  const current = async () => (await page.request.get(path)).json();
+  const decision = async (id: number) => (await (await page.request.get(path + '/variant?variant_id=' + id)).json()).variant.decision;
+  await page.setViewportSize({width: 1280, height: 900});
+  await page.goto('/?project=' + draft.project_id);
+  const place = page.getByRole('region', {name: 'Golden Edition', exact: true});
+  await place.getByRole('button', {name: 'Choose', exact: true}).click();
+  const deck = place.getByRole('region', {name: 'Choose readings'});
+  const position = deck.locator('.golden-deck-position'), tiles = deck.getByRole('radio'), toast = deck.getByRole('status');
+  const keep = deck.getByRole('button', {name: 'Keep this reading'}), skip = deck.getByRole('button', {name: 'Skip'});
+  const undo = toast.getByRole('button', {name: 'Undo'});
+  await expect(position).toHaveText('Variant 1 of 3 · Page 1 of 2');
+  // Another editor records this variant while the card is open: keeping is a conflict, not an overwrite.
+  const theirs = async (variantId: number) => {
+    const response = await page.request.put(path + '/reading', {headers: headers(), data: {
+      expected_version: (await current()).entity_version, variant_id: variantId, reading: 1, reason: 'Another editor',
+    }});
+    expect(response.ok()).toBe(true);
+  };
+  await theirs(1);
+  await keep.click();
+  await expect(toast).toContainText('The edition changed meanwhile');
+  await expect(position).toHaveText('Variant 1 of 3 · Page 1 of 2');
+  await expect(tiles.nth(1)).toHaveAttribute('aria-checked', 'true');
+  expect(await decision(1)).toMatchObject({reading: 1, reason: 'Another editor'});
+  await expect(skip).toBeEnabled();
+  // A save that fails leaves the controls usable.
+  await skip.click();
+  await expect(position).toHaveText('Variant 2 of 3 · Page 1 of 2');
+  await page.route('**/reading', route => route.request().method() === 'PUT'
+    ? route.fulfill({status: 503, json: {code: 'UNAVAILABLE', message: 'The library is busy.'}}) : route.fallback(), {times: 1});
+  await keep.click();
+  await expect(page.getByText('The library is busy.')).toBeVisible();
+  await expect(skip).toBeEnabled();
+  await expect(keep).toBeEnabled();
+  expect(await decision(2)).toBeNull();
+  // Undo works while the next card is still on its way, and the late card does not replace the one Undo brings back.
+  let release = () => {};
+  const held = new Promise<void>(resolve => {release = resolve;});
+  await page.route('**/variant?after=2', async route => {await held; await route.continue();}, {times: 1});
+  await keep.click();
+  await expect(undo).toBeVisible();
+  await undo.click();
+  await expect(toast).toBeHidden();
+  expect(await decision(2)).toBeNull();
+  await expect(position).toHaveText('Variant 2 of 3 · Page 1 of 2');
+  const late = page.waitForResponse(response => response.url().includes('/variant?after=2'));
+  release();
+  await late;
+  await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 400)));
+  await expect(position).toHaveText('Variant 2 of 3 · Page 1 of 2');
+  await expect(keep).toBeEnabled();
+  // An Undo that fails keeps its button, and a second tap goes through.
+  await keep.click();
+  await expect(undo).toBeVisible();
+  await page.route('**/reading/clear', route => route.fulfill({status: 503, json: {code: 'UNAVAILABLE', message: 'The library is busy.'}}), {times: 1});
+  await undo.click();
+  await expect(toast).toContainText('Undo did not go through');
+  expect(await decision(2)).toMatchObject({reading: 0});
+  await undo.click();
+  await expect(position).toHaveText('Variant 2 of 3 · Page 1 of 2');
+  expect(await decision(2)).toBeNull();
+  // Undo never clears a decision once someone else has changed the edition since.
+  await keep.click();
+  await expect(undo).toBeVisible();
+  await theirs(3);
+  await undo.click();
+  await expect(toast).toContainText('can no longer be undone');
+  expect(await decision(2)).toMatchObject({reading: 0});
+  expect(await decision(3)).toMatchObject({reading: 1, reason: 'Another editor'});
+});
+
+test('a witness that opens with a shad shows its phrase, and added syllables are marked', async ({page}) => {
+  const opens = '། བཀྲ་ཤིས་བདེ་ལེགས། ';
+  const {draft} = await preparation(page.request, {base: opens + body, other: opens.replace('ལེགས', 'ཆེན') + body}, 1);
+  // Readings that share their opening, one longer: the added syllables are the difference.
+  let longer = false;
+  await page.route('**/variant?*', async route => {
+    const response = await route.fetch(), view = await response.json();
+    if (longer && view.variant) {
+      view.variant.readings[0].text = 'བདེ་ལེགས་';
+      view.variant.readings[1].text = 'བདེ་ལེགས་ཆེན་པོ་';
+    }
+    await route.fulfill({response, json: view});
+  });
+  await page.setViewportSize({width: 1280, height: 900});
+  await page.goto('/?project=' + draft.project_id);
+  const place = page.getByRole('region', {name: 'Golden Edition', exact: true});
+  await place.getByRole('button', {name: 'Choose', exact: true}).click();
+  const deck = place.getByRole('region', {name: 'Choose readings'});
+  // The variant sits three syllables in: the phrase before it is all there is, back to the opening shad.
+  await expect(deck.locator('.golden-deck-position')).toHaveText('Variant 1 of 1 · Page 1 of 2');
+  await expect(deck.locator('.golden-deck-phrase')).toHaveText(/^བཀྲ་ཤིས་བདེ་ལེགས/u);
+  await expect(deck.getByRole('radio')).toHaveCount(2);
+  longer = true;
+  await deck.getByRole('button', {name: 'Skip'}).click();
+  const tiles = deck.getByRole('radio');
+  await expect(tiles.nth(1)).toContainText('བདེ་ལེགས་ཆེན་པོ་');
+  await expect(tiles.nth(0).locator('.golden-deck-differs')).toHaveCount(0);
+  await expect(tiles.nth(1).locator('.golden-deck-differs')).toHaveText(['ཆེན་', 'པོ་']);
 });
 
 test('a touch phone opens the Golden Edition on the Deck', async ({browser, baseURL}) => {
