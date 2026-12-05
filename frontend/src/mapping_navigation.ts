@@ -20,7 +20,7 @@ export function mappingNavigation(state: SegmentState, groups: () => Alignment[]
     const items = ordered(), position = items.findIndex(item => item.group === selected);
     previous.disabled = !items.length || position === 0;
     next.disabled = !items.length || position === items.length - 1;
-    status.textContent = position < 0 ? `${items.length} relationships · source order` : `Relationship ${position + 1} of ${items.length} · ${selected!.kind.replaceAll('_', ' ')}`;
+    status.textContent = position < 0 ? `${items.length} ${items.length === 1 ? 'link' : 'links'} · source order` : `Link ${position + 1} of ${items.length} · ${selected!.kind.replaceAll('_', ' ')}`;
   };
   const show = (index: number) => {
     const group = groups()[index], text = nodes();
@@ -47,8 +47,8 @@ export function mappingNavigation(state: SegmentState, groups: () => Alignment[]
     const next = position < 0 ? direction > 0 ? 0 : items.length - 1 : Math.max(0, Math.min(items.length - 1, position + direction));
     show(items[next].index);
   };
-  const previous = button('Previous relationship', () => step(-1), 'quiet');
-  const next = button('Next relationship', () => step(1), 'quiet');
+  const previous = button('Previous link', () => step(-1), 'quiet');
+  const next = button('Next link', () => step(1), 'quiet');
   previous.title = 'Ctrl/⌘ + Alt + ←'; next.title = 'Ctrl/⌘ + Alt + →';
   root.append(previous, next, status);
   root.addEventListener('kanava-mapping-step', event => {const direction = (event as CustomEvent<number>).detail;if (direction === 1 || direction === -1) step(direction);});

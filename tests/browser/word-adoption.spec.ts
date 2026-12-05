@@ -61,7 +61,7 @@ test('a delayed adoption response cannot overwrite the edition switched to', asy
   await page.getByLabel('Translation edition', {exact: true}).selectOption(other);
   const target = page.getByRole('textbox', {name: 'Translation passage 1', exact: true});
   await target.fill('The other edition keeps its own words.'); await expect(page.locator('[data-segment="1"] .save-status')).toHaveAttribute('data-activity','saved');
-  release(); await expect(page.getByText('Word grouping adopted. Review the proposed mapping before saving a revision.', {exact: true})).toBeVisible();
+  release(); await expect(page.getByText('Word grouping adopted. Review the proposed alignment before saving a revision.', {exact: true})).toBeVisible();
   await expect(target).toHaveText('The other edition keeps its own words.');
   expect((await state(page, eid)).draft.text).toBe('Tibetan text.');
 });

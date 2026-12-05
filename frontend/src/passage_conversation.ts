@@ -72,7 +72,7 @@ const MEMORY_REASONS: Record<string, string> = {
   policy_changed: 'The glossary or guidelines for this passage changed since it was translated, so it is translated again.',
   language_changed: 'This edition translates into another language.',
   purpose_changed: 'This edition has another name or purpose.',
-  mapping_unverified: 'Its word mapping could not be checked against the corrected source, so it is translated again.',
+  mapping_unverified: 'Its alignment could not be checked against the corrected source, so it is translated again.',
   destination_edited: 'This passage already had its own wording here, which was kept.',
   no_translation: 'The earlier edition had no English for this passage.',
   no_lineage: 'Kanava could not match this passage to the earlier source.',

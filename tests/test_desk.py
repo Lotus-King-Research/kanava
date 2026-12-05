@@ -15,6 +15,7 @@ from kanava.contracts import (
     ReadyInput,
 )
 from kanava.errors import KanavaError
+from kanava.passages import Passages
 from scripts.serve_test import rhythm, seed
 
 
@@ -370,3 +371,52 @@ def test_unsegmented_status_tracks_the_requested_source(tmp_path):
         assert summary['source_status']['total'] is None
         assert edition(summary, 'readable')['total'] is None
         assert 'source_status' not in client.get(status_url, headers=headers).json()
+
+
+def test_attention_phrases_agree_with_their_numbers():
+    # The Library table's Activity & attention reads correctly at one and at many (coherence review B7).
+    totals = {'alignment': 1, 'draft': 1, 'untranslated': 0, 'ai_findings': 27, 'policy_updates': 2}
+    assert desk.attention_counts(totals) == ['1 passage needs alignment', '1 unaccepted draft', '27 passages with findings',
+                                             '2 passages with glossary or guideline updates']
+    assert desk.attention_counts({'alignment': 3, 'draft': 0}) == ['3 passages need alignment']
+    # The totals add up every current edition; with two, the phrase says so (coherence review V4).
+    assert desk.attention_counts({'ai_findings': 27}, 2) == ['27 passages with findings across 2 editions']
+
+
+def test_waiting_lists_the_passages_that_are_yours_to_settle_until_they_are_ready(tmp_path):
+    # Coherence review W4: the Library's "Waiting for you" is what each passage's inspector calls Waiting for you:
+    # findings that are yours, and not Ready. Passage 9 of the rhythm fixture has a translator's question in each edition.
+    services = Services(tmp_path / 'library')
+    project = rhythm(services)
+    pid = project['project']['project_id']
+    def mine():
+        return sorted((item['translation_edition_id'], item['count'], item['segment_id']) for item in desk.waiting(services)['texts'] if item['project_id'] == pid)
+    editions = sorted(e['translation_edition_id'] for e in project['editions'])
+    assert mine() == [(eid, 1, 9) for eid in editions]
+    services.editor.ready(editions[0], 9, ReadyInput(revision=1, acknowledge_findings=True), 'waiting-ready')
+    assert mine() == [(editions[1], 1, 9)]
+
+
+def test_waiting_reads_findings_and_ready_marks_without_comparing_the_glossary(tmp_path, monkeypatch):
+    # The Library's band stays cheap on a large glossary (the 100,001-term scale fixture): it never compiles the
+    # current glossary and guidelines, which only a passage's policy update needs.
+    services = Services(tmp_path / 'library')
+    project = rhythm(services)
+    def compiled(self, db, edition):
+        raise AssertionError('Waiting for you compared the glossary.')
+    monkeypatch.setattr(Passages, '_outdated', compiled)
+    assert [item['segment_id'] for item in desk.waiting(services)['texts'] if item['project_id'] == project['project']['project_id']] == [9, 9]
+
+
+def test_waiting_agrees_with_what_the_index_marks_as_findings_and_not_ready(tmp_path):
+    # Waiting for you reads accepted revisions only; on a text without glossary changes it counts what the passage
+    # index marks as having findings and not being Ready, and starts where the first of them is.
+    services = Services(tmp_path / 'library')
+    project = rhythm(services)
+    passages = Passages(services)
+    for edition in project['editions']:
+        eid = edition['translation_edition_id']
+        items = passages.index(eid)['items']
+        expected = [item['segment_id'] for item in items if 'ai_findings' in item['statuses'] and 'ready' not in item['statuses']]
+        with services.workspace.repo.connection() as db:
+            assert passages.waiting(eid, db) == {'count': len(expected), 'first': expected[0] if expected else None}

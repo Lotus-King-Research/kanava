@@ -14,7 +14,7 @@ test('Versions opens the History tab with original AI text, exact string hash an
   await expect(item.locator('.version-author')).toHaveText('Translator · AI');await expect(item.locator('.version-text')).toHaveText('Tibetan text.');
   const hash=await page.evaluate(async()=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('Tibetan text.')))].map(v=>v.toString(16).padStart(2,'0')).join(''));
   await expect(item.locator('code')).toHaveText(hash);expect(await item.locator('time').getAttribute('datetime')).toMatch(/T.*Z$/);
-  await expect(page.locator('#passage-inspector')).toContainText('Saved versions');await expect(page.getByRole('tab',{name:/^History/})).toHaveAttribute('aria-selected','true');await expect(inspected(page)).toHaveText('Passage 01');
+  await expect(page.locator('#passage-inspector')).toContainText('Saved versions');await expect(page.getByRole('tab',{name:/^History/})).toHaveAttribute('aria-selected','true');await expect(inspected(page)).toHaveText('Passage 1');
   const box=await pane(page).boundingBox(),workspace=await page.locator('.workspace').boundingBox();expect(box!.x).toBeGreaterThanOrEqual(workspace!.x+workspace!.width-1);
   await expect(page.locator('.app-bar')).toBeVisible();
   await pair(page).hover();await pair(page).getByRole('button',{name:'History',exact:true}).click();await expect(pane(page)).toHaveCount(0);
@@ -44,7 +44,7 @@ test('a delayed version response cannot reopen a closed pane or switch its pair'
   await setup(page);let arrived!:()=>void,release!:()=>void;const sent=new Promise<void>(r=>arrived=r),held=new Promise<void>(r=>release=r);let first=true;
   await page.route('**/api/editions/*/segments/1/versions',async route=>{if(!first)return route.continue();first=false;const response=await route.fetch();arrived();await held;await route.fulfill({response});});
   await pair(page).hover();await pair(page).getByRole('button',{name:'History',exact:true}).click();await sent;await pair(page).hover();await pair(page).getByRole('button',{name:'History',exact:true}).click();
-  release();await expect(pane(page)).toHaveCount(0);await open(page,2);await expect(inspected(page)).toHaveText('Passage 02');
+  release();await expect(pane(page)).toHaveCount(0);await open(page,2);await expect(inspected(page)).toHaveText('Passage 2');
   await expect(pair(page,1).getByRole('button',{name:'History',exact:true})).toHaveAttribute('aria-expanded','false');
 });
 
@@ -82,8 +82,8 @@ test('all history pages remain reachable without jumping the inspected text on n
 
 test('rapid toggle reversal and pair switching leave one truthful version pane',async({page})=>{
   await setup(page);await open(page);const toggle=pair(page).getByRole('button',{name:'History',exact:true});
-  await pair(page).hover();await toggle.click();await page.waitForTimeout(55);await pair(page).hover();await toggle.click();await expect(inspected(page)).toHaveText('Passage 01');await expect(pane(page)).toBeVisible();
-  await pair(page,2).hover();await pair(page,2).getByRole('button',{name:'History',exact:true}).click();await expect(inspected(page)).toHaveText('Passage 02');
+  await pair(page).hover();await toggle.click();await page.waitForTimeout(55);await pair(page).hover();await toggle.click();await expect(inspected(page)).toHaveText('Passage 1');await expect(pane(page)).toBeVisible();
+  await pair(page,2).hover();await pair(page,2).getByRole('button',{name:'History',exact:true}).click();await expect(inspected(page)).toHaveText('Passage 2');
   await expect(pane(page)).toHaveCount(1);await expect(toggle).toHaveAttribute('aria-expanded','false');
   await expect(pair(page,2).getByRole('button',{name:'History',exact:true})).toHaveAttribute('aria-expanded','true');
 });
@@ -95,7 +95,7 @@ test('version controls cannot trigger Ready and failed saves are not shown as pe
   await page.getByRole('textbox',{name:'Translation passage 1',exact:true}).fill('Not yet saved.');await expect(pair(page).locator('.save-status')).toContainText('Not saved');
   await expect(pane(page).locator('.version-entry')).toHaveCount(1);
   await expect(page.getByRole('textbox',{name:'Translation passage 1',exact:true})).toHaveText('Not yet saved.');
-  await open(page,2);await pair(page,1).hover();await pair(page,1).getByRole('button',{name:'History',exact:true}).click();await expect(inspected(page)).toHaveText('Passage 02');
+  await open(page,2);await pair(page,1).hover();await pair(page,1).getByRole('button',{name:'History',exact:true}).click();await expect(inspected(page)).toHaveText('Passage 2');
   await expect(pair(page,1).getByRole('button',{name:'History',exact:true})).toHaveAttribute('aria-expanded','false');await expect(pair(page,2).getByRole('button',{name:'History',exact:true})).toHaveAttribute('aria-expanded','true');
 });
 

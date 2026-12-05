@@ -1,4 +1,5 @@
-import {api,button,dialog,el,input,operation,report,select} from './client';
+import {api,button,dialog,el,emptyState,input,operation,report,select} from './client';
+import {passageLabel} from './labels';
 import {motion} from './motion';
 import {timestamp} from './dates';
 import {iconButton} from './navigation_icons';
@@ -60,10 +61,10 @@ class ThreadCard {
     // A note's kind shows when it is not the conversation's own: research references and Pedurma apparatus.
     if(note.type!=='editorial')this.header.append(el('span','thread-type',noteTypes[note.type]));
     if(!this.host.sourceAnchor){
-      if(note.segment_id){const jump=button(`Passage ${String(note.segment_id).padStart(2,'0')}`,()=>this.host.navigate(note),'quiet thread-scope');jump.title=note.edition_name??'Open the attached pair';this.header.append(jump);}
+      if(note.segment_id){const jump=button(passageLabel(note.segment_id),()=>this.host.navigate(note),'quiet thread-scope');jump.title=note.edition_name??'Open the attached pair';this.header.append(jump);}
       else this.header.append(el('span','thread-scope muted','Project'));
     }
-    for(const sid of note.additional_segments??[]){this.header.append(button(`Passage ${String(sid).padStart(2,'0')}`,()=>this.host.navigate({...note,segment_id:sid}),'quiet thread-scope'));}
+    for(const sid of note.additional_segments??[]){this.header.append(button(passageLabel(sid),()=>this.host.navigate({...note,segment_id:sid}),'quiet thread-scope'));}
     if(!this.editing&&(force||bodyKey(previous)!==bodyKey(note))){this.body.replaceChildren();if(note.anchor_text){const anchor=el('blockquote',note.anchor_side==='source'?'tibetan':'',note.anchor_text);anchor.dataset.noteField='anchor_text';this.body.append(anchor);}this.body.append(renderNoteBody(note));
       if(note.raw_apparatus){const raw=el('p','thread-prose tibetan',note.raw_apparatus);raw.dataset.noteField='raw_apparatus';this.body.append(raw);}
       if(note.reference){const reference=el('details','thread-result');reference.append(el('summary','','Reference · '+(note.reference.title||'Earlier text')),el('p','muted',[note.reference.author,note.reference.locator].filter(Boolean).join(' · ')),el('blockquote','thread-prose',note.reference.passage));this.body.append(reference);}
@@ -81,9 +82,9 @@ class ThreadCard {
   private commands(){
     const focused=this.actions.contains(document.activeElement)?document.activeElement?.getAttribute('aria-label'):null;
     this.commentsButton.disabled=this.busy;
-    const roles=el('div','thread-action-group');roles.role='group';roles.setAttribute('aria-label','Thread assignment');
+    const roles=el('div','thread-action-group');roles.role='group';roles.setAttribute('aria-label','Note assignment');
     for(const [role,label] of [['reviewer','Reviewer'],['translator','Translator · AI']] as const){if(role==='translator'&&this.note.tags?.includes('golden-edition'))continue;const control=iconButton(role,'Assign to '+label,()=>this.change({assigned_to:(this.note.assigned_to??'reviewer')===role?'unassigned':role}));const active=(this.note.assigned_to??'reviewer')===role;control.setAttribute('aria-pressed',String(active));control.removeAttribute('title');control.dataset.tooltip=active?'Unassign '+label:'Assign to '+label;roles.append(control);}
-    const states=el('div','thread-action-group');states.role='group';states.setAttribute('aria-label','Thread status');
+    const states=el('div','thread-action-group');states.role='group';states.setAttribute('aria-label','Note status');
     for(const [value,icon,label] of [['open','open','Reopen note'],['completed','check','Resolve note'],['closed','close','Close without resolving']] as const){const control=iconButton(icon,label,()=>value==='closed'?this.closeReason():this.change({state:value}));control.setAttribute('aria-pressed',String(stateOf(this.note)===value));control.disabled=stateOf(this.note)===value;states.append(control);}
     const more=el('div','thread-action-group');more.role='group';more.setAttribute('aria-label','Note tools');
     more.append(iconButton('editor','Edit note',()=>this.editPost()),iconButton('style','Edit note details',()=>this.host.notes.edit(this.note)),iconButton('history','Note history',()=>this.history()));
@@ -184,7 +185,7 @@ export class ThreadPane {
   constructor(readonly root:HTMLElement,private host:ThreadHost){this.composer=new ThreadComposer({...host,posted:()=>this.refresh(),details:(type,body)=>host.notes.edit(undefined,undefined,{type,body})});}
   async mount(){
     this.root.classList.add('thread-pane');this.root.dataset.segment=String(this.host.segmentId??'project');
-    const top=el('div','thread-pane-rail'),context=el('span','thread-context',this.host.sourceAnchor?'Source notes':this.host.segmentId===null?'Project notes':`Passage ${String(this.host.segmentId).padStart(2,'0')}`),actions=el('div','thread-pane-actions');
+    const top=el('div','thread-pane-rail'),context=el('span','thread-context',this.host.sourceAnchor?'Source notes':this.host.segmentId===null?'Project notes':passageLabel(this.host.segmentId)),actions=el('div','thread-pane-actions');
     actions.role='group';actions.setAttribute('aria-label','Notes navigation');
     if(this.host.segmentId!==null&&!this.host.sourceAnchor)actions.append(iconButton('navigate','All project notes',this.host.allNotes));
     const filter=iconButton('filter','Filter notes',async()=>{if(this.filters.open&&this.filters.node.contains(document.activeElement))filter.focus({preventScroll:true});filter.setAttribute('aria-expanded',String(!this.filters.open));await this.filters.set(!this.filters.open);if(this.filters.open)this.search.focus({preventScroll:true});});filter.setAttribute('aria-controls',this.filters.node.id);filter.setAttribute('aria-expanded','false');
@@ -232,7 +233,7 @@ export class ThreadPane {
       if(!before){let previous:HTMLElement|null=null;for(const note of entries){const node=this.cards.get(note.annotation_id)!.root;
         if(previous?previous.nextElementSibling!==node:this.list.firstElementChild!==node){if(previous)previous.after(node);else this.list.prepend(node);}previous=node;
       }}
-      this.list.querySelector('.thread-empty')?.remove();if(!page.total&&!this.cards.size)this.list.append(el('p','thread-empty muted',this.host.segmentId===null?'No notes match this view.':'No notes on this passage yet.'));
+      this.list.querySelector('.thread-empty')?.remove();if(!page.total&&!this.cards.size){const empty=emptyState(this.host.segmentId===null?'No notes match this view.':'No notes on this passage yet.',button('Write a note',()=>this.composer.focus()));empty.classList.add('thread-empty');this.list.append(empty);}
       this.summary.textContent=`${page.total} ${page.total===1?'note':'notes'}`;
       this.paging.replaceChildren();this.next=page.next_before;if(page.next_before!==null)this.paging.append(button('More notes',()=>this.load(page.next_before!,false),'quiet'));
       document.dispatchEvent(new Event('kanava:note-counts-refresh'));

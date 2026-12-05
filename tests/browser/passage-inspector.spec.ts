@@ -41,19 +41,19 @@ async function resetWidth(page: Page) {
 test('the inspector shows only the selected passage: header, tabs with counts, and Ready in its footer', async ({page}) => {
   await open(page); await jump(page, 9);
   await row(page, 9).locator('.passage-mark[data-mark=finding]').click();
-  await expect(title(page)).toHaveText('Passage 09'); await expect(inspector(page).locator('.inspector-context')).toHaveText('Primordial wisdom is present.');
+  await expect(title(page)).toHaveText('Passage 9'); await expect(inspector(page).locator('.inspector-context')).toHaveText('Primordial wisdom is present.');
   await expect(tab(page, 'Review')).toHaveAttribute('aria-selected', 'true'); await expect(tab(page, 'Review')).toHaveText('Review1');
   await expect(tab(page, 'Words')).toHaveText('Words'); await expect(tab(page, 'History')).toHaveText('History1');
   // The foot says where the passage stands and what Ready acknowledges.
   await expect(inspector(page).locator('.inspector-standing')).toHaveText('Waiting for you');
-  await expect(inspector(page).locator('.inspector-sentence')).toHaveText('One thread is yours to settle. Ready acknowledges it.');
+  await expect(inspector(page).locator('.inspector-sentence')).toHaveText('One point is yours to settle. Ready acknowledges it.');
   // The footer shows Ready's chord as the platform writes it, from the command registry.
   await expect(inspector(page).locator('.inspector-footer .shortcut')).toHaveText(/^(⌘⌥↵|Ctrl\+Alt\+↵)$/);
   // The arrows move the inspector, and the active passage, to the next passage.
   await inspector(page).getByRole('button', {name: 'Next passage', exact: true}).click();
   await expect(title(page)).toHaveText('Passage 10'); await expect(row(page, 10)).toHaveClass(/active/); await expect(tab(page, 'Review')).toHaveText('Review');
   await expect(inspector(page).getByRole('button', {name: 'Mark Ready', exact: true})).toBeVisible();
-  await inspector(page).getByRole('button', {name: 'Previous passage', exact: true}).click(); await expect(title(page)).toHaveText('Passage 09');
+  await inspector(page).getByRole('button', {name: 'Previous passage', exact: true}).click(); await expect(title(page)).toHaveText('Passage 9');
   // Tabs are one tab stop; the arrow keys move between them.
   await tab(page, 'Review').focus(); await page.keyboard.press('ArrowRight');
   await expect(tab(page, 'Words')).toBeFocused(); await expect(tab(page, 'Words')).toHaveAttribute('aria-selected', 'true');
@@ -112,7 +112,7 @@ const homes: [string, (page: Page) => Promise<void>, (page: Page) => Promise<voi
   ['Workspace in Settings sets the inspector width', page => openSettings(page, 'Workspace'),
     async page => {await expect(page.getByRole('region', {name: 'Settings', exact: true}).getByLabel('Inspector width', {exact: true})).toHaveValue('350');}],
   ['the Research button opens Words with its AI commands', async page => {await row(page, 4).locator('.segment-number').click(); await page.keyboard.press('ControlOrMeta+Alt+r');},
-    async page => {await expect(tab(page, 'Words')).toHaveAttribute('aria-selected', 'true'); await expect(page.locator('.words-research')).toHaveAttribute('open', ''); await expect(title(page)).toHaveText('Passage 04');}],
+    async page => {await expect(tab(page, 'Words')).toHaveAttribute('aria-selected', 'true'); await expect(page.locator('.words-research')).toHaveAttribute('open', ''); await expect(title(page)).toHaveText('Passage 4');}],
   ['Ctrl/⌘ + Alt + R opens Words for the selection', async page => {await row(page, 4).locator('.segment-number').click(); await page.keyboard.press('ControlOrMeta+Alt+r');},
     async page => {await expect(tab(page, 'Words')).toHaveAttribute('aria-selected', 'true'); await expect(page.getByRole('button', {name: 'Lookup word', exact: true})).toBeVisible();}],
   ['the Alignment tool opens Words at the alignment', page => tool(page, 4, 'Alignment'),
@@ -120,7 +120,7 @@ const homes: [string, (page: Page) => Promise<void>, (page: Page) => Promise<voi
   ['Ctrl/⌘ + Alt + M opens Words at the alignment', async page => {await row(page, 4).getByRole('textbox').click(); await page.keyboard.press('ControlOrMeta+Alt+m');},
     async page => {await expect(page.locator('.words-alignment')).toHaveAttribute('open', ''); await expect(page.locator('.token-bank')).toHaveCount(2);}],
   ['the Review tool opens the conversation', page => tool(page, 4, 'Review'),
-    async page => {await expect(tab(page, 'Review')).toHaveAttribute('aria-selected', 'true'); await expect(title(page)).toHaveText('Passage 04'); await expect(inspector(page).locator('.conversation')).toBeVisible();}],
+    async page => {await expect(tab(page, 'Review')).toHaveAttribute('aria-selected', 'true'); await expect(title(page)).toHaveText('Passage 4'); await expect(inspector(page).locator('.conversation')).toBeVisible();}],
   ['the History tool opens History', page => tool(page, 4, 'History'),
     async page => {await expect(tab(page, 'History')).toHaveAttribute('aria-selected', 'true'); await expect(page.getByRole('region', {name: 'Translation versions'}).locator('.version-entry')).toHaveCount(1); await expect(page.locator('.translation-history')).toContainText('Revision 1');}],
   ['the findings mark opens Review', async page => {await jump(page, 9); await row(page, 9).locator('.passage-mark[data-mark=finding]').click();},
@@ -133,12 +133,17 @@ for (const [name, act, check] of homes) test(name, async ({page}) => {
   await open(page); await act(page); await check(page); expect(errors).toEqual([]);
 });
 
-for (const width of [1280, 1440, 1920]) test(`opening, closing and switching the inspector change no line break at ${width} px`, async ({page}) => {
+for (const width of [1280, 1440, 1920]) test(`opening, closing and switching the inspector break the lines again at most once at ${width} px`, async ({page}) => {
   await open(page, width); await jump(page, 6); await settle(page);
-  const closed = await lines(page), block = await page.locator('.reading-canvas').evaluate(node => node.getBoundingClientRect().width);
-  await tool(page, 6, 'Alignment'); await settle(page); same(closed, await lines(page), 'Words');
-  for (const name of ['Review', 'History']) { await tab(page, name).click(); await settle(page); same(closed, await lines(page), name); }
-  expect(await page.locator('.reading-canvas').evaluate(node => node.getBoundingClientRect().width)).toBe(block);
+  const canvas = () => page.locator('.reading-canvas').evaluate(node => node.getBoundingClientRect().width);
+  const closed = await lines(page), block = await canvas();
+  await tool(page, 6, 'Alignment'); await settle(page);
+  // Below the docking width the text makes room once, at a narrower measure (coherence review Q8); where the inspector
+  // docks, nothing moves. Switching tabs changes nothing either way, and closing gives the lines back.
+  const opened = await lines(page), narrow = await canvas();
+  if (width === 1280) expect(narrow).toBeLessThan(block); else {same(closed, opened, 'Words'); expect(narrow).toBe(block);}
+  for (const name of ['Review', 'History']) { await tab(page, name).click(); await settle(page); same(opened, await lines(page), name); }
+  expect(await canvas()).toBe(narrow);
   await page.keyboard.press('Escape'); await settle(page); same(closed, await lines(page), 'closed again');
   const mode = await page.locator('.workbench-body').getAttribute('data-pane'); expect(mode).toBe(width === 1920 ? 'beside' : width === 1440 ? 'pinned' : 'over');
   if (width !== 1440) return;
@@ -158,8 +163,11 @@ for (const width of [1280, 1440, 1920]) test(`opening, closing and switching the
   expect(text.x + text.width).toBeLessThanOrEqual(pane.x + 1);
 });
 
-test('where there is no room the inspector floats over the text, below the bar, which stays in reach', async ({page}) => {
-  await open(page, 1280); await tool(page, 4, 'Alignment'); await settle(page);
+test('where too little text would remain beside it, the inspector floats over the text, below the bar, which stays in reach', async ({page}) => {
+  try {
+  // The text makes room while at least 24 rem of it remains (coherence review Q8); at 960 px the widest inspector leaves less.
+  await open(page, 960); await tool(page, 4, 'Alignment'); await settle(page);
+  await page.getByRole('separator', {name: 'Inspector width', exact: true}).focus(); await page.keyboard.press('End'); await settle(page);
   await expect(page.locator('.workbench-body')).toHaveAttribute('data-pane', 'over');
   const shell = (await page.locator('.inspector-shell').boundingBox())!, bar = (await page.locator('.app-bar').boundingBox())!;
   expect(shell.y).toBeGreaterThanOrEqual(bar.y + bar.height - 1);
@@ -171,6 +179,7 @@ test('where there is no room the inspector floats over the text, below the bar, 
   const tools = (await row(page, 4).getByRole('toolbar').boundingBox())!, floating = (await page.locator('.inspector-shell').boundingBox())!;
   expect(tools.x + tools.width).toBeLessThanOrEqual(floating.x + 1);
   await inspector(page).getByRole('button', {name: 'Close inspector', exact: true}).click(); await expect(inspector(page)).toBeHidden();
+  } finally { await resetWidth(page); }
 });
 
 test('the inspector’s motion animates only transform and opacity', async ({page}) => {
@@ -298,6 +307,9 @@ test('the inspector and the full-screen views are built from the pane kit', asyn
   await expect(inspector(page).locator('.pane-header')).toHaveCSS('height', '48px');
   for (const name of ['Review', 'Words', 'History']) {
     await tab(page, name).click(); await expect(inspector(page).locator('.inspector-body > *').first()).toBeVisible();
+    // Review is the passage's conversation: its one labelled section, External review, shows only when there is one
+    // (coherence review A5).
+    if (name === 'Review') continue;
     await expect(inspector(page).locator('.inspector-body .pane-section-label').first()).toBeVisible();
     await expect(inspector(page).locator('.inspector-body .pane-section-label').first()).toHaveCSS('text-transform', 'uppercase');
   }

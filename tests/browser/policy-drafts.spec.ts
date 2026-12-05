@@ -1,10 +1,10 @@
-import {glossaryTerms, menuCommand} from './navigation_helpers';
+import {glossaryTerms, menuCommand, openGuidelines} from './navigation_helpers';
 import {chooseProject} from './navigation_helpers';
 import {test, expect, type Page} from '@playwright/test';
 const headers = {'X-Kanava-Client': 'policy-draft-fixture', 'X-Operation-Id': 'unused'};
 async function open(page: Page, project?: any) {
   const p = project ?? await (await page.request.post('/__test/alignment/project', {headers})).json();
-  await page.goto('/');await chooseProject(page, new RegExp(p.project.title));await menuCommand(page, 'Guidelines');
+  await page.goto('/');await chooseProject(page, new RegExp(p.project.title));await openGuidelines(page);
   await expect(page.getByRole('textbox', {name: 'Style and voice', exact: true})).toBeVisible();return p;
 }
 async function draftSaved(page: Page) {await expect(page.locator('.policy-save-status')).toHaveText('Changes saved · apply them to use them in translation.');}
@@ -46,7 +46,7 @@ test('explicit conflict choices combine independent fields and remain a draft un
 test('a lost draft acknowledgement replays its exact checkpoint after reload', async ({page}) => {
   await open(page);let draftId = '';await page.route('**/api/policy-drafts/*', async route => {if (route.request().method() !== 'PUT') return route.continue();draftId = route.request().url().split('/').at(-1)!;await route.fetch();await route.abort('failed');});
   await page.getByRole('textbox', {name: 'Style and voice', exact: true}).fill('Retain this exact draft.');await expect(page.locator('.policy-save-status')).toContainText('Draft save failed');await page.unroute('**/api/policy-drafts/*');
-  await page.reload();await menuCommand(page, 'Guidelines');await page.getByRole('button', {name: 'Retry draft save', exact: true}).click();await draftSaved(page);
+  await page.reload();await openGuidelines(page);await page.getByRole('button', {name: 'Retry draft save', exact: true}).click();await draftSaved(page);
   const saved = await (await page.request.get(`/api/policy-drafts/${draftId}`)).json();expect(saved.sequence).toBe(1);expect(saved.policy.guidelines.style).toBe('Retain this exact draft.');
 });
 
@@ -82,7 +82,7 @@ test('a window that takes up a closed window\'s drafts can retain its conflictin
   expect((await second.request.put(`/api/policy-drafts/${id}`, {headers: {'X-Kanava-Client': client!, 'X-Operation-Id': crypto.randomUUID()}, data: {client_id: client, project_id: p.project.project_id, translation_edition_id: eid,
     expected_sequence: draft.sequence, policy: {...draft.policy, guidelines: {...draft.policy.guidelines, style: 'Newer first-window draft.'}}}})).ok()).toBeTruthy();
   await second.getByRole('textbox', {name: 'Style and voice', exact: true}).fill('Conflicting second-window draft.');await expect(second.locator('.policy-save-status')).toContainText('Changed elsewhere');
-  await second.getByRole('button', {name: 'Keep as a separate draft', exact: true}).click();await draftSaved(second);await second.reload();await menuCommand(second, 'Guidelines');
+  await second.getByRole('button', {name: 'Keep as a separate draft', exact: true}).click();await draftSaved(second);await second.reload();await openGuidelines(second);
   await expect(second.getByRole('textbox', {name: 'Style and voice', exact: true})).toHaveText('Conflicting second-window draft.');
   const drafts = (await (await second.request.get(`/api/editions/${eid}/policy-drafts`)).json()).items;
   const bodies = await Promise.all(drafts.map(async (d: any) => (await (await second.request.get(`/api/policy-drafts/${d.id}`)).json()).policy.guidelines.style));expect(bodies).toContain('Newer first-window draft.');expect(bodies).toContain('Conflicting second-window draft.');
@@ -93,7 +93,7 @@ test('legacy browser drafts and their uncertain save identities migrate without 
   const policyId = 'legacy-' + crypto.randomUUID(), saveId = crypto.randomUUID();const payload = {name: 'Legacy collection', scope: 'project', scope_id: p.project.project_id, expected_revision: 0, entries: [], guidelines: {translation: '', terminology: '', context: '', style: 'Exact legacy style.'}, active: true};
   expect((await page.request.put(`/api/policies/${policyId}`, {headers: {...headers, 'X-Operation-Id': saveId}, data: payload})).ok()).toBeTruthy();
   await page.evaluate(({library, p, eid, policyId, saveId, payload}) => {const client = sessionStorage.getItem('kanava-client');const key = `kanava-policy-draft:${library}:${client}:${policyId}`;localStorage.setItem(key, JSON.stringify({...payload, expected_revision: undefined, policy_id: policyId, revision: 0}));localStorage.setItem(key + ':operation', JSON.stringify({identity: saveId, payload: JSON.stringify(payload)}));const choice = `kanava-policy-choice:${library}:${client}:${p.project.project_id}:${eid}`;localStorage.setItem(choice, policyId);localStorage.removeItem(choice + ':draft');}, {library, p, eid, policyId, saveId, payload});
-  await page.reload();await menuCommand(page, 'Guidelines');await expect(page.getByRole('textbox', {name: 'Style and voice', exact: true})).toHaveText('Exact legacy style.');await apply(page, 1);
+  await page.reload();await openGuidelines(page);await expect(page.getByRole('textbox', {name: 'Style and voice', exact: true})).toHaveText('Exact legacy style.');await apply(page, 1);
   expect((await (await page.request.get(`/api/policies/${policyId}/history`)).json()).items).toHaveLength(1);
 });
 
@@ -104,5 +104,5 @@ test('a delayed revision acknowledgement cannot replace a newer recovered draft 
   await page.getByRole('button', {name: 'Apply changes', exact: true}).click();await sent;
   await page.getByRole('button', {name: 'Recover unsaved changes', exact: true}).click();const modal = page.getByRole('dialog', {name: 'Recover unsaved changes', exact: true});await modal.getByRole('button', {name: /^Same collection race ·/}).click();await modal.getByRole('button', {name: 'Copy draft into this window', exact: true}).click();await expect(modal).toHaveCount(0);
   await style.fill('Newly recovered unfinished text.');await draftSaved(page);
-  release();await expect(page.getByText('Changes applied.', {exact: true})).toBeVisible();await draftSaved(page);await expect(style).toHaveText('Newly recovered unfinished text.');await page.reload();await menuCommand(page, 'Guidelines');await expect(style).toHaveText('Newly recovered unfinished text.');
+  release();await expect(page.getByText('Changes applied.', {exact: true})).toBeVisible();await draftSaved(page);await expect(style).toHaveText('Newly recovered unfinished text.');await page.reload();await openGuidelines(page);await expect(style).toHaveText('Newly recovered unfinished text.');
 });

@@ -1,5 +1,5 @@
 import {test, expect, type Page} from '@playwright/test';
-import {chooseProject, goToPassage, menuCommand, openSettings, showRail, openProjectSettings} from './navigation_helpers';
+import {chooseProject, goToPassage, menuCommand, openSettings, showRail, openProjectSettings, readingCommand} from './navigation_helpers';
 import {selectView} from './view_helpers';
 
 // Stage 5 (#9): one bar, visible status, the outline rail, the Library as a desk, the quiet Reader,
@@ -133,7 +133,7 @@ test('a left outline rail shows headings, a state map and position, and the navi
   await expect(rail.getByRole('navigation', {name: 'Headings', exact: true}).getByRole('button')).toHaveText(['A Bank of Clouds in the Sky']);
   await expect(rail.locator('.rail-position')).toHaveText('1 / 22');
   const map = rail.getByRole('slider', {name: 'Position in the text', exact: true});
-  await expect(map).toHaveAttribute('aria-valuemax', '22'); await expect(rail.locator('.rail-findings')).toHaveText(/^◆\s*1 finding$/);
+  await expect(map).toHaveAttribute('aria-valuemax', '22'); await expect(rail.locator('.rail-findings')).toHaveText(/^◆\s*1 passage with findings$/);
   // Arrow keys on the map settle into one jump, which Back returns from.
   await map.focus(); for (let i = 0; i < 14; i++) await map.press('ArrowDown');
   await expect(map).toHaveAttribute('aria-valuetext', 'Passage 15 of 22');
@@ -157,7 +157,7 @@ test('the Library opens with a Continue card, and every text shows both titles, 
   await bar(page).locator('.bar-title').click(); const library = page.getByRole('region', {name: 'Library', exact: true});
   const card = library.locator('.continue-card');
   await expect(card).toContainText(p.project.title); await expect(card).toContainText('A Bank of Clouds in the Sky');
-  await expect(card.locator('.continue-place')).toContainText(/^Passage 1\d of 22 · Readable \(en\) · /);
+  await expect(card.locator('.continue-place')).toContainText(/^Passage 1\d of 22 · Readable · en · /);
   const search = library.getByRole('searchbox', {name: 'Search projects', exact: true}); await search.fill(p.project.title);
   await expect(library.locator('.library-continue')).toBeHidden();
   const entry = library.locator(`.library-text[data-project="${p.project.project_id}"]`);
@@ -193,7 +193,7 @@ test('the Reader shows text only, with review state on demand, stanzas grouped, 
   expect(gaps.inner).toBeGreaterThanOrEqual(12); expect(gaps.inner).toBeLessThanOrEqual(16);
   expect(gaps.line).toBeGreaterThan(gaps.inner); expect(gaps.line).toBeLessThan(gaps.apart); expect(Math.round(gaps.apart)).toBe(40);
   // Review state shown: every passage's line joins the flow; the bar says the text is a draft.
-  await menuCommand(page, 'Show review state');
+  await readingCommand(page, 'Show review state');
   const shown = unit(19).locator('.reading-unit-footer'); await expect(shown).toHaveCSS('position', 'static'); await expect(shown).toHaveCSS('opacity', '1');
   await expect(bar(page).locator('.bar-draft')).toHaveText(/Draft/i);
 });

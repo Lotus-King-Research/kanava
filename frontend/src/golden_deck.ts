@@ -1,4 +1,4 @@
-import {api, button, el, field, report} from './client';
+import {api, ApiError, button, el, field, report} from './client';
 import {motion} from './motion';
 
 /** The Deck: choosing readings one variant at a time, made for a phone. The phrase around the variant sits on top
@@ -62,6 +62,20 @@ function trail(text: string, need: number, most: number, keep: number) {
 }
 
 const parts = (text: string) => text.match(/[^་]+་?|་/gu) ?? [];
+const bare = (part: string) => part.replace('་', '');
+
+/** Which syllables of each reading differ from the others. Readings of one length compare syllable by syllable; readings
+ * of different lengths share what they open and close with, and everything between is marked, added syllables too. */
+function marks(split: string[][]): boolean[][] {
+  if (split.every(item => item.length === split[0].length))
+    return split.map(item => item.map((part, index) => !split.every(other => bare(other[index]) === bare(part))));
+  const shortest = Math.min(...split.map(item => item.length));
+  let head = 0, tail = 0;
+  while (head < shortest && split.every(item => bare(item[head]) === bare(split[0][head]))) head++;
+  const at = (item: string[], back: number) => bare(item[item.length - 1 - back]);
+  while (tail < shortest - head && split.every(item => at(item, tail) === at(split[0], tail))) tail++;
+  return split.map(item => item.map((_, index) => index >= head && index < item.length - tail));
+}
 const shortName = (name: string) => name.split(',')[0].trim();
 
 export function goldenDeck<P extends DeckPreparation>(host: DeckHost<P>) {
@@ -79,22 +93,45 @@ export function goldenDeck<P extends DeckPreparation>(host: DeckHost<P>) {
   const toast = el('div', 'golden-deck-toast'); toast.setAttribute('role', 'status'); toast.hidden = true;
   root.append(status, stage, bar, toast);
 
-  let view: VariantView | null = null, pick = 0, reason = '', other = '', whole = false, busy = false, ended = false;
-  let undoTimer = 0, last: {variantId: number; pick: number; reason: string; other: string} | null = null;
+  // Saving is a write in flight; loading is the next card on its way. Only a write holds Undo back.
+  let view: VariantView | null = null, pick = 0, reason = '', other = '', whole = false, saving = false, loading = false, ended = false;
+  let undoTimer = 0, loads = 0;
+  /** What Undo withdraws, and the edition's version just after it was recorded: anything since makes Undo a conflict. */
+  let last: {variantId: number; version: number; pick: number; reason: string; other: string} | null = null;
+  const busy = () => saving || loading;
 
   async function load(query: string, step: -1 | 1 = 1, keep?: {pick: number; reason: string; other: string}) {
-    busy = true; sync();
+    const ticket = ++loads;
+    loading = true; sync();
     const leaving = view ? stage.animate([{opacity: 1, transform: 'none'}, {opacity: 0, transform: `translateX(${-step * .75}rem)`}],
       {...motion('fast'), easing: 'cubic-bezier(.4, 0, 1, 1)', fill: 'forwards'}) : null;
     try {
       const [next] = await Promise.all([api<VariantView>(host.route + '/variant' + query), leaving?.finished.catch(() => undefined)]);
-      if (ended) return;
+      // A later load (Undo's, say) has taken over: this card is no longer wanted.
+      if (ended || ticket !== loads) {leaving?.cancel(); return;}
       view = next;
       pick = keep?.pick ?? next.variant?.reading ?? 0; reason = keep?.reason ?? ''; other = keep?.other ?? ''; whole = false;
       render();
       leaving?.cancel();
       if (leaving) stage.animate([{opacity: 0, transform: `translateX(${step * .75}rem)`}, {opacity: 1, transform: 'none'}], motion('slow'));
-    } catch (error) {leaving?.cancel(); throw error;} finally {busy = false; if (!ended) sync();}
+    } catch (error) {leaving?.cancel(); if (ticket === loads) throw error;} finally {
+      if (ticket === loads) loading = false;
+      if (!ended) sync();
+    }
+  }
+
+  const conflict = (error: unknown) => error instanceof ApiError && error.code === 'REVISION_CONFLICT';
+  /** The edition changed under this card (another editor, another window): the host takes the current preparation and
+   * the card comes back as it now is. A choice still open keeps what was picked; a variant decided meanwhile shows that. */
+  async function refresh(variantId: number) {
+    const before = view?.variant, keep = {pick, reason, other};
+    host.changed(await api<P>(host.route));
+    if (ended) return;
+    await load('?variant_id=' + variantId);
+    if (ended || !view?.variant || !before) return;
+    if (!view.variant.decision && !before.decision) {
+      ({pick, reason, other} = keep); render();
+    }
   }
 
   /** The reason a departure is offered by default, only when it is so: this reading has more witnesses than any other. */
@@ -110,9 +147,11 @@ export function goldenDeck<P extends DeckPreparation>(host: DeckHost<P>) {
   function sync() {
     const site = view?.variant;
     primary.textContent = departing() ? 'Use this reading' : 'Keep this reading';
-    primary.disabled = busy || !site || blocked();
-    skip.disabled = busy || !site;
+    primary.disabled = busy() || !site || blocked();
+    skip.disabled = busy() || !site;
     bar.hidden = !site;
+    const undoButton = toast.querySelector<HTMLButtonElement>('.golden-deck-undo');
+    if (undoButton) undoButton.disabled = saving;
   }
 
   function render() {
@@ -145,9 +184,8 @@ export function goldenDeck<P extends DeckPreparation>(host: DeckHost<P>) {
     meta.append(el('span', '', site.readings.length + ' readings · ' + witnesses.length + ' witnesses'),
       button('Witnesses', () => sources(site), 'quiet golden-deck-link'));
     const split = site.readings.map(reading => parts(plain(reading.text).trim()));
-    const even = split.every(item => item.length === split[0].length);
-    const varies = (index: number) => !even || !split.every(item => item[index].replace('་', '') === split[0][index].replace('་', ''));
-    const partial = even && split[0].some((_, index) => !varies(index));
+    const differs = marks(split);
+    const partial = differs.some(row => row.some(on => !on));
     const longest = Math.max(...split.map(item => item.length));
     const widest = Math.max(...site.readings.map(reading => plain(reading.text).trim().length));
     // Two readings side by side, three in a row while each is short, four as a grid; longer ones a row each.
@@ -167,7 +205,7 @@ export function goldenDeck<P extends DeckPreparation>(host: DeckHost<P>) {
       if (split[index].length) {
         word.lang = 'bo';
         for (const [part, text] of split[index].entries())
-          word.append(partial && varies(part) ? el('span', 'golden-deck-differs', text) : document.createTextNode(text));
+          word.append(partial && differs[index][part] ? el('span', 'golden-deck-differs', text) : document.createTextNode(text));
       } else word.append(el('span', 'golden-deck-omitted', 'Omitted'));
       const check = el('span', 'golden-deck-check'); check.setAttribute('aria-hidden', 'true');
       const dots = el('span', 'golden-deck-dots');
@@ -207,7 +245,7 @@ export function goldenDeck<P extends DeckPreparation>(host: DeckHost<P>) {
   }
 
   function choose(index: number) {
-    if (!view?.variant || busy) return;
+    if (!view?.variant || busy()) return;
     pick = index;
     reason = index === view.variant.reading ? '' : suggestion(view.variant, index);
     other = '';
@@ -218,48 +256,66 @@ export function goldenDeck<P extends DeckPreparation>(host: DeckHost<P>) {
   }
 
   async function record() {
-    const site = view?.variant;
-    if (!site || busy || blocked()) return;
+    const current = view, site = current?.variant;
+    if (!current || !site || busy() || blocked()) return;
     const previous = site.decision, chosen = pick, why = departing() && pick !== 0 ? reasonText() : '';
-    busy = true; sync();
+    saving = true; sync();
+    let next: P;
     try {
-      const next = await api<P>(host.route + '/reading', 'PUT', {
-        expected_version: host.preparation().entity_version, variant_id: site.variant_id, reading: chosen, reason: why,
+      // The version this card was read at: a decision anyone made since is a conflict, never silently overwritten.
+      next = await api<P>(host.route + '/reading', 'PUT', {
+        expected_version: current.entity_version, variant_id: site.variant_id, reading: chosen, reason: why,
       });
-      if (ended) return;
-      host.changed(next);
-      navigator.vibrate?.(8);
-      // Undo withdraws only what was recorded here; it never restores someone else's decision under this name.
-      last = previous ? null : {variantId: site.variant_id, pick: chosen, reason, other};
-      const text = plain(site.readings[chosen].text).trim();
-      notify((chosen === site.reading ? 'Kept ' : 'Recorded ') + (text || 'the omission'), !!last);
-    } finally {busy = false; if (!ended) sync();}
+    } catch (error) {
+      if (!conflict(error) || ended) throw error;
+      notify('The edition changed meanwhile. Here is this variant as it is now.', false);
+      await refresh(site.variant_id);
+      return;
+    } finally {saving = false; if (!ended) sync();}
+    if (ended) return;
+    host.changed(next);
+    navigator.vibrate?.(8);
+    // Undo withdraws only what was recorded here; it never restores someone else's decision under this name.
+    last = previous ? null : {variantId: site.variant_id, version: next.entity_version, pick: chosen, reason, other};
+    const text = plain(site.readings[chosen].text).trim();
+    notify((chosen === site.reading ? 'Kept ' : 'Recorded ') + (text || 'the omission'), !!last);
     await load('?after=' + site.variant_id);
   }
 
   async function advance() {
     const site = view?.variant;
-    if (!site || busy) return;
+    if (!site || busy()) return;
     await load('?after=' + site.variant_id);
     if (view?.variant?.variant_id === site.variant_id) notify('This is the only open variant.', false);
   }
 
+  /** Undo works while the next card is still loading; the target stays until the withdrawal has gone through. */
   async function undo() {
-    if (!last || busy) return;
     const target = last;
-    last = null; hideToast();
-    busy = true; sync();
+    if (!target || saving) return;
+    saving = true; sync();
+    let next: P;
     try {
-      host.changed(await api<P>(host.route + '/reading/clear', 'POST', {
-        expected_version: host.preparation().entity_version, variant_id: target.variantId,
-      }));
-    } finally {busy = false;}
-    if (!ended) await load('?variant_id=' + target.variantId, -1, target);
+      next = await api<P>(host.route + '/reading/clear', 'POST', {expected_version: target.version, variant_id: target.variantId});
+    } catch (error) {
+      if (ended) return;
+      if (conflict(error)) {
+        last = null;
+        notify('The edition changed since, so this can no longer be undone here.', false);
+      } else {
+        notify('Undo did not go through. ' + (error instanceof Error ? error.message : ''), true);
+      }
+      return;
+    } finally {saving = false; if (!ended) sync();}
+    last = null; hideToast();
+    if (ended) return;
+    host.changed(next);
+    await load('?variant_id=' + target.variantId, -1, target);
   }
 
   function notify(message: string, undoable: boolean) {
     clearTimeout(undoTimer);
-    toast.replaceChildren(el('span', '', message));
+    toast.replaceChildren(el('span', '', message.trim()));
     if (undoable) toast.append(button('Undo', () => undo(), 'quiet golden-deck-undo'));
     toast.hidden = false;
     undoTimer = window.setTimeout(hideToast, undoable ? 6000 : 3000);
@@ -270,7 +326,14 @@ export function goldenDeck<P extends DeckPreparation>(host: DeckHost<P>) {
     const sheet = el('div', 'golden-deck-sheet'), panel = el('div', 'golden-deck-sheet-panel');
     panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-modal', 'true');
     panel.setAttribute('aria-label', 'Witnesses for variant ' + site.variant_id);
-    const close = () => {sheet.remove(); root.querySelector<HTMLElement>('.golden-deck-meta .golden-deck-link')?.focus();};
+    // A modal sheet: what is behind it leaves the tab order until it closes.
+    const behind = [status, stage, bar, toast];
+    for (const node of behind) node.inert = true;
+    const close = () => {
+      sheet.remove();
+      for (const node of behind) node.inert = false;
+      root.querySelector<HTMLElement>('.golden-deck-meta .golden-deck-link')?.focus();
+    };
     const head = el('div', 'golden-deck-sheet-head');
     head.append(el('span', 'golden-deck-sheet-title', 'Witnesses · variant ' + site.variant_id), button('Done', close, 'quiet golden-deck-link'));
     panel.append(head);
@@ -299,19 +362,33 @@ export function goldenDeck<P extends DeckPreparation>(host: DeckHost<P>) {
     }
     sheet.append(panel);
     sheet.addEventListener('click', event => {if (event.target === sheet) close();});
-    sheet.addEventListener('keydown', event => {if (event.key === 'Escape') {event.stopPropagation(); close();}});
+    sheet.addEventListener('keydown', event => {
+      if (event.key === 'Escape') {event.stopPropagation(); close(); return;}
+      if (event.key !== 'Tab') return;
+      // Tab goes round the sheet's own controls.
+      const stops = [...panel.querySelectorAll<HTMLElement>('button, a[href]')], first = stops[0], end = stops[stops.length - 1];
+      const at = document.activeElement;
+      if (event.shiftKey ? at === first || !panel.contains(at) : at === end) {
+        event.preventDefault(); (event.shiftKey ? end : first).focus();
+      }
+    });
     root.append(sheet);
     panel.querySelector<HTMLElement>('button')?.focus();
   }
 
-  // On a keyboard, 1–9 choose a reading.
-  root.addEventListener('keydown', event => {
-    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || !view?.variant ||
-        (event.target instanceof HTMLElement && event.target.closest('textarea, input, .golden-deck-sheet'))) return;
+  // On a keyboard, 1–9 choose a reading: anywhere in the Golden Edition's place, so also straight after opening Choose,
+  // while focus is still on its switch. Never while typing, or with a sheet or dialog open.
+  const digits = (event: KeyboardEvent) => {
+    const target = event.target, place = root.parentElement?.closest('[role="region"]');
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.isComposing || !view?.variant ||
+        !root.isConnected || root.querySelector('.golden-deck-sheet') || document.querySelector('dialog[open]')) return;
+    if (!(target instanceof HTMLElement) || (target !== document.body && !root.contains(target) && !place?.contains(target)) ||
+        target.isContentEditable || target.closest('textarea, input, select, [role="dialog"]')) return;
     const digit = Number(event.key);
     if (digit >= 1 && digit <= view.variant.readings.length) {event.preventDefault(); choose(digit - 1);}
-  });
+  };
+  document.addEventListener('keydown', digits);
 
   void load('').catch(report);
-  return {root, dispose() {ended = true; hideToast(); root.remove();}};
+  return {root, dispose() {ended = true; hideToast(); document.removeEventListener('keydown', digits); root.remove();}};
 }

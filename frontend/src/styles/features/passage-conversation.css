@@ -4,7 +4,7 @@
    the words a change added. */
 @layer features {
   .conversation { display: flex; flex-direction: column; min-width: 0; }
-  .conv-overview { margin: 0; padding-bottom: var(--space-4); border-bottom: 1px solid var(--hairline); color: var(--ink); font: var(--note-size) / var(--leading-prose) var(--font-prose); text-wrap: pretty; }
+  .conv-overview { margin: 0; padding-bottom: var(--space-4); border-bottom: 1px solid var(--hairline); color: var(--ink); font: var(--text-md) / var(--leading-ui) var(--font-ui); }
 
   /* Writing: a new thread at the top of the list, and a reply in each open thread, each one quiet line until you write. */
   .conv-start { padding-block: var(--space-4) var(--space-2); }
@@ -52,7 +52,7 @@
   .conv-ai { color: var(--muted); font-size: var(--text-xs); font-variant-caps: all-small-caps; letter-spacing: var(--tracking-label); }
   .conv-what { font: italic var(--text-md) / var(--leading-ui) var(--font-prose); }
   .conv-time { margin-inline-start: auto; padding-inline-start: var(--space-3); color: var(--muted); font-size: var(--text-xs); white-space: nowrap; }
-  .conv-body { margin: 0; color: var(--ink); font: var(--note-size) / var(--leading-prose) var(--font-prose); overflow-wrap: anywhere; white-space: pre-wrap; text-wrap: pretty; }
+  .conv-body { margin: 0; color: var(--ink); font: var(--note-size) / var(--leading-prose) var(--font-prose); overflow-wrap: anywhere; white-space: pre-wrap; }
   .conv-body + .conv-body { margin-top: var(--space-2); }
   .conv-body .conv-body { margin: 0; }
   .conv-quote { color: var(--muted); font-style: italic; }

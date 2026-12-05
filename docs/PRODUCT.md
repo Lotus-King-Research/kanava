@@ -10,8 +10,8 @@ Keys are written as on a Mac; elsewhere ⌘ is Ctrl and ⌥ is Alt.
 | --- | --- | --- |
 | Bar | Title (opens the Library), edition, **Translate · Read · Publish**, processing, save state, Search, menu | Always live. A mode clicked over a place closes the place and shows the text in that mode. The edition menu redraws the places that show an edition (Glossary, Guidelines, Notes, Project search). |
 | Mode | Translate, Read, Publish | One frame per window width for Translate and Read, so a mode switch changes only the text. Publish keeps its own setup column. |
-| Place | Library, Glossary, Guidelines, References, Notes, Processing, Project search, Edit source, Settings, Golden Edition | One at a time, one child deep. The same header everywhere; a child's header names its parent (Settings › Glossary). Close, Esc and Back go up one level. |
-| Dialog | Create, confirm, compare, recover | New project, Add edition and Add language, reference and witness forms, note details, histories. |
+| Place | Library, Glossary, Guidelines, References, Notes, Processing, Project search, Edit source, Settings, Golden Edition | One at a time, one child deep. The same header everywhere, lined up with the place's content: its title starts where the content starts and its last action ends where the content ends; a child's header names its parent (Settings › Glossary). Close, Esc and Back go up one level. |
+| Dialog | Create, confirm, compare, recover | New project, Add edition and Add language, reference and witness forms, note details, histories. Actions are in the footer, the main one last. |
 | Transient | Menus, popovers, the selection bubble, tooltips, toasts | Light dismiss; Esc closes; focus returns. |
 
 The URL always says what is on screen: the place, its section, the child, the project it shows when that is not the open one, and the passage. A reload or a copied link opens the same view.
@@ -20,7 +20,7 @@ The URL always says what is on screen: the place, its section, the child, the pr
 
 One bar, 52 px at the default appearance (one chrome height plus a 4 px step):
 
-- **Left:** the text's Tibetan title over its English title (the Readable edition's translation of the first heading), which opens the Library; the edition menu; progress as "n / N Ready", counting passages a person marked Ready on their current accepted version. In Read mode a text that is not all Ready is marked **Draft**.
+- **Left:** the text's Tibetan title over its English title (the Readable edition's translation of the first heading), which opens the Library; the edition menu; progress as "n / N Ready", counting passages a person marked Ready on their current accepted version. In Read mode a text that is not all Ready is marked **Draft**, and the **Reading** control beside the edition menu chooses the reading layout and Show review state.
 - **Centre:** **Translate · Read · Publish**, the current one marked. Modes appear only when a text is open.
 - **Right:** the processing chip, the save state, Search (⌘K) and the menu.
 
@@ -37,7 +37,6 @@ The menu is the index of everything, and its shape never changes: what needs an 
 - Library · New project…
 - **Project:** Glossary · Guidelines · References · Notes · Processing · Project search · Edit source · Project settings
 - Settings · Keyboard shortcuts
-- **Reading** (in Read): the five reading layouts · Show review state
 - Focus mode
 - **Theme:** Dark · Daylight · Match the system
 - Sign out (hosted)
@@ -56,12 +55,12 @@ Project settings is one step from anywhere: the menu (which also serves the proj
 
 The text is continuous: each passage is a row with its Tibetan beside its translation (stacked when the text area is narrower than 60 rem). The pair block has a fixed measure, so opening, closing or switching the inspector never re-breaks a line.
 
-- **Gutter.** The passage number, level with the top of its Tibetan, and a state glyph told apart by shape: ○ Awaiting translation, ◐ Draft, ● Translated · awaiting review, ✓ Ready, and a dotted ring for a draft whose alignment needs review (never shown when word matching is off). Below them, ◆ with a count for AI findings, a note mark with a count, and a tag for any style other than Paragraph (H1–H5, Cit, Col). The Reader uses the same names.
+- **Gutter.** The passage number, level with the top of its Tibetan, and a state glyph told apart by shape: ○ Awaiting translation, ◐ Draft, ● Translated · awaiting review, ✓ Ready, and a dotted ring for a draft whose alignment needs review (never shown when word matching is off). Below them, ◆ with a count for findings (the translator's questions, the latest review's findings, validation diagnostics and the glossary checks kept with the revision: what Mark Ready asks you to acknowledge), a note mark with a count, and a tag for any style other than Paragraph (H1–H5, Cit, Col). The Reader uses the same names.
 - **Tools** float above the passage's first line only while it is hovered, focused or active: Review, History, Alignment, Word boundaries, Mark Ready and Passage style (¶, eight styles, stored against the source version). ⌘⌥P moves to them.
 - **Active passage.** A band with a gold mark in the gutter. The translation is each passage's only tab stop.
 - **Word boundaries** are edited on the Tibetan line itself: Space splits a word at the caret, Backspace or Delete joins words at a boundary or across a selection, ⌘Z undoes, and **Done**, Esc or moving to another passage saves. Input that would change the source is refused. The correction is a new word snapshot; the word links are then proposed again for an explicit decision. Another edition of the same passage can compare its word grouping with the preferred one and adopt it explicitly.
 - **Selection.** Selecting Tibetan or English highlights its aligned counterpart with an underline. A selection in a translation offers formatting in a bubble (⌘B, ⌘I, ⌘K for a link).
-- **Find** (⌘F, or / at passage level) opens a bar under the bar: the words; where to look (All, Tibetan, Translation, Notes); and filters with counts (Awaiting translation, Drafts, Alignment needs attention, AI findings, Glossary / guideline updates, Not Ready, Ready). An empty result says why and offers the way back, or **Search the whole project**.
+- **Find** (⌘F, or / at passage level) opens a bar under the bar: the words; where to look (All, Tibetan, Translation, Notes); and filters with counts (Awaiting translation, Drafts, Alignment needs attention, Findings, Glossary / guideline updates, Not Ready, Ready). The words are marked where they occur, in both scripts, without changing the text; the field says "1 of 5 matches", and Enter and ⇧Enter step from one to the next. An empty result says why and offers the way back, or **Search the whole project**.
 - **Contents** is the rail at the left: the headings, a miniature map of every passage coloured by state with gold ticks for findings, the position, the counts of findings and Ready passages, and Previous and Next unresolved. It is a column where the window has room, otherwise a strip that opens over the text; its toggle collapses it, and the choice is kept.
 - **Undo and redo** (⌘Z, ⌘⇧Z) follow edits across passages.
 
@@ -72,11 +71,11 @@ The right-hand pane shows only the selected passage.
 - **Header:** "Passage 13", its translation on one line, ‹ › for the previous and next passage, a pin, and Close.
 - **Tabs:** **Review · Words · History**, with counts.
   - **Review** is the passage's conversation. A sentence or two says where the passage stands (who drafted it, how many review rounds, the latest verdict, any final wording the editor suggests). A new thread starts at the top and asks the translator only on **Ask the translator**. Open threads follow, newest first, each saying whose turn it is: the reviewer's findings, anchored on their words, with a suggested replacement shown as the change it would make (**Use this wording** / **Keep the current one**, ⌘⌥Y / ⌘⌥N); the translator's uncertainties; validation and glossary checks; research and external-review suggestions; the editor's final-pass questions and wordings; and notes with their replies. Resolved threads and earlier review rounds fold to one line each. What arrived since you last looked is marked once.
-  - **Words** answers a selection at once: **Selection** (the text, its aligned counterpart and matching glossary terms, with Add to glossary), **Dictionaries** (the selection's Tibetan looked up in the selected Padma dictionaries; an English selection is looked up by the Tibetan it is aligned with; Tibetan or Wylie queries too), **Translation memory**, **Terms in this passage**, then **Ask AI** (research commands such as Lookup word, Find examples and Explain grammar, translation memory, source corpus and [Tibetan concordance](CONCORDANCE.md)), **Alignment** and **Phonetics**.
+  - **Words** answers a selection at once: **Selection** (the text, its aligned counterpart and matching glossary terms, with Add to glossary), **Dictionaries** (the selection's Tibetan looked up in the selected Padma dictionaries; an English selection is looked up by the Tibetan it is aligned with; Tibetan or Wylie queries too; when the chosen dictionaries are not installed, **Install selected dictionaries** with its download size, followed on the status line), **Translation memory** (each other passage once; the same passage in another edition of the text last, labelled Other edition; a long match cut to the matched words and a little either side), **Terms in this passage**, then **Ask AI** (research commands such as Lookup word, Find examples and Explain grammar, translation memory, source corpus and [Tibetan concordance](CONCORDANCE.md)), **Alignment** and **Phonetics**.
   - **History:** every saved version, autosaves included, with AI or human attribution, then the accepted revisions, each restorable as a new draft.
 - **Foot:** where the passage stands (*Waiting for you*, *Ready for your review*, *Not reviewed yet*, *The translator is revising*, *The reviewer is checking the revision*, *Ready*) and what is open by whose turn it is; **Mark Ready** (⌘⌥↵), which acknowledges open findings and is enabled once a revision is accepted; **Ask the translator to revise** (**Allow another round** after the Auto-fix limit); and Pause, Resume or Try again for a correction under way.
 
-Where it sits depends on the window, at the default appearance: below 900 px it is a sheet under the bar; otherwise it docks beside the text wherever the text keeps two thirds of its measure and its pairs stay side by side, and floats over the text where it does not. Pinning keeps it docked. Its width is the `inspector-width` appearance setting (350 px, 280–640), changed by dragging its edge or with ← and → on the edge. Floating, it never covers the passage's tools.
+Where it sits depends on the window, at the default appearance: below 900 px it is a sheet under the bar; otherwise it docks beside the text wherever the text keeps two thirds of its measure and its pairs stay side by side. Where it does not, the text makes room once, without animation, as long as at least 24 rem of text remains: it re-breaks to a narrower measure, the passage being worked on keeps its place on screen, and closing the inspector gives the width back. Only where even that does not fit does it float over the text. Pinning keeps it docked. Its width is the `inspector-width` appearance setting (350 px, 280–640), changed by dragging its edge or with ← and → on the edge. Floating, it never covers the passage's tools.
 
 ## Read
 
@@ -90,7 +89,7 @@ Publish chooses the source edition, the translation edition, one of the five lay
 
 The **Library** is the home place, in two layouts:
 
-- **List:** a **Continue** card for the text you opened last, at the edition, view and passage you left, then every text with both titles, author, each edition's progress, last edit and processing.
+- **List:** **Waiting for you** first: each text and edition with passages that are not Ready and have findings (what a passage's foot calls *Waiting for you*), the most recently active first, up to eight, with how many; choosing one opens the first such passage at its Review. Agents read the same list at `GET /api/library/waiting`. Then a **Continue** card for the text you opened last, at the edition, view and passage you left, then every text with both titles, author, each edition's progress, last edit and processing.
 - **Table:** per project, text present, accepted translations, Ready, open notes and processing issues; each row has Open and Project settings, and expands for edition counts, token usage and project details. Agents read the same overview at `GET /api/library/desk?ids=…&overview=true` (at most 40 projects).
 
 Both layouts offer **Mark project Ready** in the project row once its current translation editions are cleared for human sign-off. **Review blockers** shows what still needs attention.
@@ -107,7 +106,7 @@ The **Glossary** is one editor for one collection, the one its menu shows:
 
 Export collection gives the table as CSV (unfinished rows included) or the whole saved collection as JSON, which Import collection reads back; imports accept CSV, TSV and JSON with field mapping and duplicate and conflict reports. An import never changes which glossary translation uses. Opening the table never applies a draft.
 
-**Guidelines** keeps its own collection menu with the same names (Import collection, Recover unsaved changes, Duplicate collection, Export collection, Revision history, Used by, Shared collections for this project); New collection starts a draft that Apply changes creates. Glossary and Guidelines share the draft a window last worked on, so a draft and its undo continue from one to the other.
+**Guidelines** is set in the Glossary's frame: its collection first (the menu and New collection), then Undo change and Redo change, the four guideline fields and the main actions at their end (Discard changes apart, Retry draft save and Keep as a separate draft, Compare with saved version, Apply changes last), then **Advanced** with the Glossary's groups in the Glossary's order: Collection management, History and recovery, Collection settings and Shared collections for this project. Advanced opens by itself for a collection not applied yet, whose name and scope are set before its first revision fixes the scope. Where its draft stands is the place's save line. It keeps its own collection menu with the same names (Import collection, Recover unsaved changes, Duplicate collection, Export collection, Revision history, Used by, Shared collections for this project); New collection starts a draft that Apply changes creates. Glossary and Guidelines share the draft a window last worked on, so a draft and its undo continue from one to the other.
 
 Policy edits autosave as drafts in the library and in the browser; **Apply changes** makes a revision, which queues the reviews it affects ([TRANSLATION-WORKFLOW.md](TRANSLATION-WORKFLOW.md#policy-changes)). Conflicting edits from two windows show the original, local and saved values; independent edits combine and conflicts need a choice.
 
@@ -115,10 +114,10 @@ Policy edits autosave as drafts in the library and in the browser; **Apply chang
 
 - **Notes** of every kind live in one store and one list: the conversation in a passage's Review tab, and the Notes place with search, filters (including by kind: `GET /api/projects/{id}/threads?type=research`), scope and paging. A note is an Editorial comment, a Research reference or a Pedurma apparatus; its states are Open, Resolved and Closed. Every note offers Edit note, Edit note details, Note history, Reattach to the selected text, and Apply … reading for each variant.
 - **References** holds the project's bibliography and witnesses.
-- **Processing** lists the runs, one line each with progress, how it ended and Pause, Resume or Cancel, steps on demand, and, for imported editions, the Imported English section.
+- **Processing** lists the runs, one line each: what ran, on which editions (or the one passage a review, fix, alignment or note reply was about), its progress, how it ended, how long it took, and Pause, Resume or Cancel; steps on demand; for imported editions, the Imported English section. **Translate untranslated passages** appears only when an edition has passages without an accepted translation.
 - **Project search** (⌘⇧F) searches every edition and the notes, with the same scope chips as Find.
-- **Edit source** is the source editor for the project's source edition: a durable draft with split and join, a preview, autosave and recovery. Settings opened while editing comes over it as its child. **Finish and translate** creates a new source version and new translation editions ([TRANSLATION-WORKFLOW.md](TRANSLATION-WORKFLOW.md#source-corrections-keep-unchanged-english)); Abandon source draft discards it.
-- **Golden Edition** prepares a critical source from witnesses before translation.
+- **Edit source** is the source editor for the project's source edition: a durable draft with split and join, a preview, autosave and recovery. Where the draft stands is the place's save line in its header; its action bar sets Abandon source draft apart and ends with Finish source edit. Settings opened while editing comes over it as its child. **Finish and translate** creates a new source version and new translation editions ([TRANSLATION-WORKFLOW.md](TRANSLATION-WORKFLOW.md#source-corrections-keep-unchanged-english)); Abandon source draft discards it.
+- **Golden Edition** prepares a critical source from witnesses before translation: the witnesses first, then the base witness chosen from them. Started from an open text, it names that text in its header and Close returns to it.
 
 ## Keyboard
 
@@ -126,7 +125,7 @@ Every command is registered once (`frontend/src/main.ts`, through `frontend/src/
 
 | Keys | Command |
 | --- | --- |
-| ⌘K | Search: every command that applies now, with its keys (with a selection in a translation, ⌘K is Link) |
+| ⌘K | Search: every command that applies now, with its keys (with a selection in a translation, ⌘K is Link). The pipeline switches appear only when typed, never run on a bare Enter, and offer Undo |
 | ⌘P | Go to a passage (number or words), a note, a glossary term or a project |
 | ⌘[ · ⌘] | Back · forward across jumps |
 | F6 · ⇧F6, or ⌘⌥. · ⌘⌥⇧. | Next · previous region: the bar, the text, the inspector |
@@ -162,6 +161,15 @@ Appearance settings come from one registry (`kanava/appearance.py`), shared by t
 
 The interface derives every value from one token layer, `frontend/src/styles/tokens.css`, fed by the registry: whole-pixel text steps, a 4 px spacing grid, three control heights and one chrome height, surfaces mixed from the three palette colours, one motion curve (zero with reduced motion), and two breakpoints, compact below 900 px and wide from 1600 px (`breakpoints.ts`). Stylelint, run by `npm run build`, rejects values outside the tokens.
 
+Pages are put together from one kit (`frontend/src/page_kit.ts`, `actionBar`, `apart`, `emptyState` and `announceSave` in `client.ts`), so every place reads the same way (`tests/browser/coherence.spec.ts` measures it):
+
+- **Frame.** A place's header lines up with its content, which takes one of three widths: the form measure, Settings' sections beside their list, or the whole width for a table or a workspace.
+- **Four heading roles.** A title, the one title of a place or a dialog, in the display face; a section; a subsection, which every disclosure shares; and a group label, small and uppercase. Features place headings and never restyle them.
+- **Actions.** A place's own action is in its header (New project, New reference). A section's actions are an action bar at its end, aligned right, the main action last and the others quiet before it; one that discards stands apart at the left. A dialog's are its footer.
+- **Empty states** say what will appear and offer the one action that starts it; a section with nothing to show and nothing to do is not shown.
+- **Save line.** A place that saves on its own terms says where its work stands in its header: Edit source's draft, Guidelines' draft, Models' Unsaved changes. Places that save as you type leave that to the bar.
+- **Faces.** The serif sets the work's text (translations, quoted passages, note bodies) and the one title of a place or dialog; everything else the interface says is set in its own face.
+
 ## Saving and recovery
 
 Every edit saves itself and waits for the library's acknowledgement. A failed save of a translation, note, word boundaries or form is kept in this browser and offered back; the bar says **Not saved** until a save succeeds. A passage changed in another window shows both versions to compare. Each window holds its own recovery identity (a Web Lock), so two open windows never overwrite each other's unsaved work; a new window can take over the identity, and the recovery, of one that has closed. Undo stays the safety net.
@@ -175,6 +183,13 @@ Every edit saves itself and waits for the library's acknowledgement. A failed sa
 | The note kinds | Editorial comment, Research reference, Pedurma apparatus (Publish: the plurals) |
 | The passage's tools | Review, History, Alignment, Word boundaries, Mark Ready, Passage style |
 | The rail | Contents |
+| Word alignment | alignment for the result, link for one pair (5 links, Next link), Word matching for the switch; never mapping or relationship |
+| A unit of the text | passage (Passage 7, unpadded outside the gutter); never segment |
+| What Ready asks to acknowledge | findings (the translator's questions, review findings, validation and glossary checks); Publish's list is problems for a final publication |
+| Glossary and guideline collections | glossary, guidelines, collection; never policy |
+| A Review item that waits | a point (One point is yours to settle) |
+| Who made a revision | Translator · AI, You, Agent, Imported English, Accepted suggestion |
+| Processing mode | Passage by passage, Batch, Whole text |
 | Whole-project search | Project search |
 | Human readiness | Ready (the table's column too); agents report Ready for review |
 | Starting a project | New project; Create project |

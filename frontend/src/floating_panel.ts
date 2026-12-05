@@ -1,5 +1,9 @@
 import {el} from './client';
 import {motion} from './motion';
+// Whether the last input was the pointer: a menu opened by a click starts at its first item without the keyboard's ring.
+let pointerLast = false;
+addEventListener('pointerdown', () => {pointerLast = true;}, true);
+addEventListener('keydown', () => {pointerLast = false;}, true);
 /** A light-dismiss surface in the top layer, never clipped by the single-row toolbar. */
 export class FloatingPanel {
   readonly body = el('div','floating-panel'); open = false;
@@ -31,7 +35,7 @@ export class FloatingPanel {
     this.body.style.opacity=open?'1':'0';this.body.style.transform=open?'none':'translateY(-4px)';
     this.motion=this.body.animate({opacity:[Number(opacity),open?1:0],transform:[transform,open?'translateY(0)':'translateY(-4px)']},motion());
     // A menu of actions starts at its first; a menu of choices at the one chosen.
-    if(open&&focus)(this.body.querySelector<HTMLElement>('[role=menuitem]:not(:disabled)')??this.body.querySelector<HTMLElement>('[role=menuitemradio][aria-checked=true]')??this.body.querySelector<HTMLElement>('input, select, button')??this.body).focus({preventScroll:true});
+    if(open&&focus)(this.body.querySelector<HTMLElement>('[role=menuitem]:not(:disabled)')??this.body.querySelector<HTMLElement>('[role=menuitemradio][aria-checked=true]')??this.body.querySelector<HTMLElement>('input, select, button')??this.body).focus({preventScroll:true,focusVisible:!pointerLast} as FocusOptions);
     try{await this.motion.finished;}catch{return;}
     if(ticket!==this.epoch)return;
     if(!open){if(this.body.matches(':popover-open'))this.body.hidePopover();}

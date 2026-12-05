@@ -1,6 +1,7 @@
 /* External decisions use the existing passage surfaces and the same retained records. */
 @layer features {
   .external-reviews { min-width: 0; }
+  .external-reviews[data-empty] { display: none; }
   .review-findings > .external-reviews { margin-top: var(--space-4); padding-inline: 0; }
   .thread-pane > .external-reviews { margin-top: var(--space-4); padding-inline: 0; border-top: 1px solid var(--hairline); }
   .external-review-card { min-width: 0; padding-block: var(--space-4); border-top: 1px solid var(--hairline); }

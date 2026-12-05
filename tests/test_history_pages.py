@@ -1,4 +1,6 @@
 """Bounded processing/revision history preserves every retained identity."""
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -92,3 +94,26 @@ def test_failed_attempts_remain_visible_when_the_step_changes_state(fixture, sta
             {'attempt_id': 'new', 'status': 'failed', 'error_code': 'EXECUTION_TIMEOUT',
              'error': {'code': 'EXECUTION_TIMEOUT'}, **evidence}]
         assert client.get(f'/api/artifacts/{stderr}').text == 'original CLI output'
+
+
+def test_a_run_line_names_its_editions_and_the_passage_it_was_about(fixture):
+    """Processing says which run was which (coherence review W5): the editions by name, and for a run about one
+    passage (a review by its pair revision, a fix by its passage), that passage."""
+    app, p, history = fixture
+    s, pid, edition = app.state.services, p['project']['project_id'], p['editions'][0]
+    eid = edition['translation_edition_id']
+    with s.workspace.repo.transaction() as db:
+        pipeline, payload = db.execute("SELECT id,payload FROM jobs WHERE project_id=? AND kind='pipeline'", (pid,)).fetchone()
+        head = db.execute('SELECT segment_id,record_id FROM heads WHERE edition_id=? ORDER BY segment_id DESC LIMIT 1', (eid,)).fetchone()
+        db.execute('INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?,?,?)', ('fixture-review', pid, None, 'review',
+            json.dumps({'edition_ids': [eid], 'pair_revision_id': head['record_id']}), 'completed', None, None, now(), now()))
+        db.execute('INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?,?,?)', ('fixture-fix', pid, None, 'passage_fix',
+            json.dumps({'edition_ids': [eid], 'segment_id': 3}), 'completed', None, None, now(), now()))
+    whole = history.job(pipeline, include_steps=False)
+    worked = json.loads(payload)['edition_ids']
+    named = {e['translation_edition_id']: e['name'] for e in p['editions']}
+    assert whole['editions'] == [named[edition_id] for edition_id in worked]
+    assert len(whole['editions']) == len(worked) > 1 and 'segment_id' not in whole
+    review = history.job('fixture-review', include_steps=False)
+    assert review['editions'] == [edition['name']] and review['segment_id'] == head['segment_id']
+    assert history.job('fixture-fix', include_steps=False)['segment_id'] == 3

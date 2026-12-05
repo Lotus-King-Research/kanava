@@ -3,6 +3,7 @@ import {iconButton} from './navigation_icons';
 import {timestamp} from './dates';
 import {describe, type EditionProgress, type TextStatus} from './processing_status';
 import {pipelineStages} from './project_pipeline';
+import {count} from './labels';
 import {ProjectReady} from './project_ready';
 import type {Project, ProjectDetail} from './types';
 
@@ -213,9 +214,10 @@ export class ProjectsView {
     container.dataset.content = content;
     container.replaceChildren(el('h3', '', 'Editions & review'));
     for (const e of summary.editions) {
-      container.append(el('h4', '', `${e.name} · ${e.target_language}`), el('p', '', e.total === null ? 'No segmented passages' :
+      container.append(el('h4', '', `${e.name} · ${e.target_language}`), el('p', '', e.total === null ? 'Not divided into passages yet' :
         `${pair(e.total - e.counts.untranslated, e.total)} with text · ${n(e.accepted)} accepted · ${n(e.ready)} Ready`),
-      el('p', 'muted', `${n(e.counts.draft)} drafts · ${n(e.counts.alignment)} need alignment · ${n(e.counts.ai_findings)} passages with AI findings · ${n(e.counts.policy_updates)} with policy updates`));
+      el('p', 'muted', [count(e.counts.draft, 'draft'), count(e.counts.alignment, 'passage needs alignment', 'passages need alignment'),
+        count(e.counts.ai_findings, 'passage with findings', 'passages with findings'), count(e.counts.policy_updates, 'passage with glossary or guideline updates', 'passages with glossary or guideline updates')].join(' · ')));
     }
     const o = summary.overview;
     container.append(el('p', '', `${n(o.open_threads)} open notes · ` + Object.entries(o.assignments).map(([who, count]) => `${n(count)} ${who === 'unassigned' ? who : 'for ' + who}`).join(' · ')));
@@ -252,12 +254,12 @@ export class ProjectsView {
       if (project.author) settings.append(el('p', '', `Author: ${project.author}`));
       if (project.description) settings.append(el('p', '', project.description));
       const mode = project.processing?.mode ?? 'segment';
-      settings.append(el('p', '', `Processing: ${mode === 'batch' ? 'Batch · ' + project.processing!.batch_size + ' passages' : mode === 'whole' ? 'Whole text' : 'Segment by segment'}`));
+      settings.append(el('p', '', `Processing: ${mode === 'batch' ? 'Batch · ' + project.processing!.batch_size + ' passages' : mode === 'whole' ? 'Whole text' : 'Passage by passage'}`));
       settings.append(el('p', '', pipelineStages.map(([key, title]) => `${title}: ${detail.pipeline[key] ? 'on' : 'off'}`).join(' · ')));
       if (project.auto_fix?.enabled) settings.append(el('p', '', `Auto-fix: up to ${project.auto_fix.rounds} rounds`));
       contexts.forEach((context, index) => {
         settings.append(el('h4', '', `Glossary & guidelines · ${policyEditions[index].name}`),
-          el('p', 'muted', context.effective.collections.map(p => `${p.name} · revision ${p.revision}`).join(' · ') || 'No selected policy collections'));
+          el('p', 'muted', context.effective.collections.map(p => `${p.name} · revision ${p.revision}`).join(' · ') || 'No glossary or guideline collections selected'));
       });
       const actions = el('div', 'projects-actions');
       if (!project.archived) actions.append(button('Open project', () => this.host.open(id), 'primary'));

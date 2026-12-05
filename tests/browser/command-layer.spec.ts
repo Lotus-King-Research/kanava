@@ -132,7 +132,9 @@ test('a failed pipeline change does not discard the next queued change', async (
 });
 
 test('⌘P cannot run a pipeline command while projects are still loading', async ({page}) => {
-  await rhythm(page);
+  const {p} = await rhythm(page);
+  const pipeline = async () => (await (await page.request.get(`/api/projects/${p.project.project_id}/status`, {headers})).json()).pipeline;
+  const before = await pipeline();
   let release!: () => void, started!: () => void, completed!: () => void;
   const held = new Promise<void>(resolve => {release = resolve;});
   const requested = new Promise<void>(resolve => {started = resolve;});
@@ -141,10 +143,12 @@ test('⌘P cannot run a pipeline command while projects are still loading', asyn
   try {
     await page.keyboard.press('ControlOrMeta+p'); await requested;
     const dialog = page.getByRole('dialog', {name: 'Search', exact: true});
-    await page.keyboard.press('Enter');
-    await expect(dialog.getByRole('option')).toHaveCount(0);
+    // Go to opens on the passages near where you are (coherence review Q9) and lists no switch: Enter goes to a passage.
+    await expect(dialog.getByRole('group').first()).toHaveAccessibleName('Passages');
+    await expect(dialog.locator('.pipeline-row')).toHaveCount(0);
+    await page.keyboard.press('Enter'); await expect(dialog).toBeHidden();
     release();
-    await expect(dialog.getByRole('group').first()).toHaveAccessibleName('Projects');
+    expect(await pipeline()).toEqual(before);
   } finally {release(); await done; await page.unroute('**/api/library?*');}
 });
 
@@ -180,8 +184,9 @@ test('⌘P opens the same Search with places first: a passage by number or by it
   expect(created.ok()).toBeTruthy();
   const go = page.getByRole('dialog', {name: 'Search', exact: true});
   await page.keyboard.press('ControlOrMeta+p'); await expect(go).toBeVisible();
-  // Before anything is typed, projects come before commands.
-  await expect(go.getByRole('group').first()).toHaveAccessibleName('Projects');
+  // Before anything is typed, the passages near where you are come first (coherence review Q9), then projects.
+  await expect(go.getByRole('group').first()).toHaveAccessibleName('Passages');
+  await expect(go.getByRole('group', {name: 'Projects', exact: true})).toBeVisible();
   await page.keyboard.type('12'); await expect(go.getByRole('option').first()).toContainText('Passage 12');
   await page.keyboard.press('Enter'); await expect(go).toBeHidden();
   await expect(row(page, 12)).toBeFocused(); await expect(row(page, 12)).toHaveClass(/active/);
@@ -406,7 +411,7 @@ test('⌘F finds in the text with scopes and counts; empty filters confirm the g
   await expect(field).toBeFocused();
   const filter = (name: string) => find.getByRole('radiogroup', {name: 'Show', exact: true}).getByRole('radio', {name: new RegExp(`^${name}, \\d+$`)});
   await expect(filter('All passages')).toHaveAttribute('aria-label', 'All passages, 22');
-  await expect(filter('AI findings')).toHaveAttribute('aria-label', 'AI findings, 1');
+  await expect(filter('Findings')).toHaveAttribute('aria-label', 'Findings, 1');
   await expect(filter('Awaiting translation')).toHaveAttribute('aria-label', 'Awaiting translation, 1');
   await page.keyboard.type('present');
   await expect(filter('All passages')).toHaveAttribute('aria-label', 'All passages, 8');

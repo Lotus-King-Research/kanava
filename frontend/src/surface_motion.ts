@@ -41,7 +41,9 @@ export class PairDisclosure {
 export class InspectorMotion {
   readonly shell = el('div', 'inspector-shell');
   open = false; private epoch = 0; private ink?: Animation;
-  constructor(readonly panel: HTMLElement, private before: () => void, private text: () => HTMLElement | null) {
+  /** `changed` lets the frame follow the inspector (PaneLayout.open): where it cannot dock beside the full text block, the
+   * block makes room for it while it is open rather than being covered (coherence review Q8). */
+  constructor(readonly panel: HTMLElement, private before: () => void, private text: () => HTMLElement | null, private changed?: (open: boolean) => void) {
     this.shell.hidden = true; this.shell.append(panel);
   }
   async set(open: boolean) {
@@ -53,6 +55,7 @@ export class InspectorMotion {
     this.ink?.cancel(); this.open = open;
     this.shell.hidden = false; this.panel.hidden = false; this.panel.inert = !open;
     this.shell.dataset.open = String(open); this.shell.toggleAttribute('data-leaving', !open);
+    this.changed?.(open);
     this.panel.style.opacity = open ? '1' : '0';
     const to = block?.getBoundingClientRect().left ?? 0;
     if (block && Math.abs(from - to) > .5) block.animate({transform: [`translateX(${from - to}px)`, 'none']}, motion('slow'));

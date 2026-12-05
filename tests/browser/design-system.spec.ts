@@ -44,9 +44,12 @@ function typeAudit(){
   return {problems:[...new Set(problems)],ui:[...found].sort((a,b)=>a-b),scale:ui};
 }
 
-/** Every interface padding, margin and gap is a multiple of the 4 px base. Passage text keeps the Layout registry's rhythm. */
+/** Every interface padding, margin and gap is a multiple of the 4 px base. Passage text keeps the Layout registry's rhythm.
+ * A place header's end padding adds the width of a classic scrollbar, so the header lines up with the scrolling content
+ * under it (places.css); the rest of that padding is on the grid. */
 function spacingAudit(){
   const problems=new Set<string>();
+  const scrollbar=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--scrollbar'))||0;
   const props=['padding-top','padding-right','padding-bottom','padding-left','margin-top','margin-right','margin-bottom','margin-left','row-gap','column-gap'];
   for(const node of document.querySelectorAll<HTMLElement>('body *')){
     if(node.closest('svg,.visually-hidden,.appearance-preview,.source-text,.target-text,.phonetics,[hidden]')||node.matches('.segment-row,.reading-unit'))continue;
@@ -55,7 +58,8 @@ function spacingAudit(){
     for(const prop of props){
       const value=map.get(prop);
       if(!(value instanceof CSSUnitValue)||value.unit!=='px'||value.value===0)continue;
-      if(Math.abs(value.value)%4)problems.add(`${prop} ${value.value}px: ${node.className||node.tagName}`);
+      const grid=prop==='padding-right'&&node.matches('.place-header')?value.value-scrollbar:value.value;
+      if(Math.abs(grid)%4)problems.add(`${prop} ${value.value}px: ${node.className||node.tagName}`);
     }
   }
   return [...problems];
@@ -168,7 +172,7 @@ test('focus rings sit on a field’s own border and one step outside buttons',as
 
 test('the pane kit gives the inspector and full-screen views one header, sections and disclosure',async({page})=>{
   await open(page);await tab(page,'history',async()=>{await page.locator('.pair-row[data-segment="1"]').hover();await page.locator('.pair-row[data-segment="1"] .version-action').click();});
-  const inspector=page.locator('#passage-inspector');await expect(inspector.locator('.pane-header .pane-title')).toHaveText('Passage 01');await expect(inspector.locator('.pane-header .pane-context')).not.toBeEmpty();
+  const inspector=page.locator('#passage-inspector');await expect(inspector.locator('.pane-header .pane-title')).toHaveText('Passage 1');await expect(inspector.locator('.pane-header .pane-context')).not.toBeEmpty();
   await expect(inspector.locator('.pane-footer')).toContainText('Mark Ready');await expect(inspector.locator('.pane-body')).toBeVisible();
   const versions=page.locator('.version-inspector');await expect(versions.locator('.pane-section-label').first()).toHaveText('Saved versions');await expect(versions.locator('.pane-section.version-entry').first()).toBeVisible();
   const time=versions.locator('.version-entry time').first();await expect(time).toHaveText(/^\d{1,2}:\d{2}( [AP]M)?$/);await expect(time).toHaveAttribute('title',/\d{4}/);await expect(time).toHaveAttribute('datetime',/T.*Z$/);

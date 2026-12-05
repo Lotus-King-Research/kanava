@@ -1,5 +1,5 @@
 import {readFile} from 'node:fs/promises';
-import {answersRead, answersTaken, countAnswers, glossaryAdvanced, glossaryTerms, menuCommand} from './navigation_helpers';
+import {answersRead, answersTaken, countAnswers, glossaryAdvanced, glossaryTerms, menuCommand, openGuidelines} from './navigation_helpers';
 import {chooseProject} from './navigation_helpers';
 import {test, expect, type Page} from '@playwright/test';
 const headers = {'X-Kanava-Client': 'policy-management-fixture'};
@@ -8,7 +8,7 @@ async function open(page: Page) {
   await page.goto('/');await chooseProject(page, new RegExp(project.project.title));
   await expect(page.getByRole('textbox', {name: 'Translation passage 1', exact: true})).toBeVisible();
   const eid = await page.getByLabel('Translation edition', {exact: true}).inputValue();
-  await menuCommand(page, 'Guidelines');
+  await openGuidelines(page);
   await expect(page.getByRole('textbox', {name: 'Style and voice', exact: true})).toBeVisible();
   return {project, eid};
 }
@@ -35,7 +35,7 @@ test('policy editing recovers across panel switches and reload, with terms, refe
   await page.reload();await menuCommand(page, 'Glossary');await glossaryTerms(page);
   await page.locator('.glossary-entry summary').click();await expect(page.getByLabel('Aliases', {exact: true})).toHaveValue('bod');
   await expect(page.getByLabel('Referenced passage', {exact: true})).toHaveText('An exact supplied quotation.');
-  await menuCommand(page, 'Guidelines');await expect(style).toHaveText('Use plain, precise English.');await save(page, 2);
+  await openGuidelines(page);await expect(style).toHaveText('Use plain, precise English.');await save(page, 2);
   const policyId = await page.getByLabel('Collection', {exact: true}).inputValue();
   const applied = (await (await page.request.get(`/api/policies/${policyId}/revisions/2`)).json()).policy;
   expect(applied.guidelines.style).toBe('Use plain, precise English.');expect(applied.entries.map((e: any) => e.aliases)).toEqual([['bod']]);
@@ -49,7 +49,7 @@ test('Export collection from Guidelines keeps the unfinished rows saved in the c
   const {project} = await open(page);const policyId = 'table-' + crypto.randomUUID();
   expect((await page.request.put(`/api/policies/${policyId}`, {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()}, data: {name: 'Table words', scope: 'project', scope_id: project.project.project_id, expected_revision: 0, entries: [{entry_id: 'word', headword: 'ཆོས་', preferred: 'Dharma', language: 'en'}], guidelines: {}, active: true}})).ok()).toBeTruthy();
   expect((await page.request.patch(`/api/policies/${policyId}/table`, {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()}, data: {operation_id: crypto.randomUUID(), client_id: 'fixture', language: 'en', patches: [{entry_id: 'unfinished', before: null, after: ['', '', 'Retained partial row', '', '', '', '', ''], after_id: null}]}})).ok()).toBeTruthy();
-  await page.reload();await menuCommand(page, 'Guidelines');await page.getByLabel('Collection', {exact: true}).selectOption(policyId);
+  await page.reload();await openGuidelines(page);await page.getByLabel('Collection', {exact: true}).selectOption(policyId);
   await expect(page.getByLabel('Collection name', {exact: true})).toHaveValue('Table words');
   await page.getByRole('button', {name: 'Export collection', exact: true}).click();
   const download = page.waitForEvent('download');await page.getByRole('dialog', {name: 'Export collection', exact: true}).getByRole('button', {name: 'Download CSV', exact: true}).click();
@@ -60,7 +60,7 @@ test('Export collection from Guidelines keeps the unfinished rows saved in the c
 test('a recovered draft of a collection not created yet keeps its terms, and their undo, in Guidelines', async ({page}) => {
   const {project, eid} = await open(page);const policyId = 'unsaved-' + crypto.randomUUID();
   expect((await page.request.put('/api/policy-drafts/' + crypto.randomUUID(), {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()}, data: {client_id: 'earlier-window', project_id: project.project.project_id, translation_edition_id: eid, expected_sequence: 0, policy: {policy_id: policyId, name: 'Not created yet', scope: 'project', scope_id: project.project.project_id, revision: 0, entries: [{entry_id: 'term', headword: 'བོད་', preferred: 'Tibetan', language: 'en'}], guidelines: {}, active: true}}})).ok()).toBeTruthy();
-  await page.reload();await menuCommand(page, 'Guidelines');
+  await page.reload();await openGuidelines(page);
   await page.getByRole('button', {name: 'Recover unsaved changes', exact: true}).click();
   const modal = page.getByRole('dialog', {name: 'Recover unsaved changes', exact: true});await modal.getByRole('button', {name: /^Not created yet · library draft/}).click();
   await modal.getByRole('button', {name: 'Copy draft into this window', exact: true}).click();await expect(modal).toHaveCount(0);
@@ -134,7 +134,7 @@ test('a stale policy save retains the local draft for comparison and recovery', 
   await style.fill('My uncommitted policy.');
   await page.request.put(`/api/policies/${policyId}`, {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()}, data: {name: p.name, scope: p.scope, scope_id: p.scope_id, expected_revision: 1, entries: p.entries, guidelines: {...p.guidelines, style: 'Another window policy.'}, active: true}});
   await page.getByRole('button', {name: 'Apply changes', exact: true}).click();await expect(page.getByText('This item changed since it was opened.', {exact: true})).toBeVisible();await expect(style).toHaveText('My uncommitted policy.');
-  await page.reload();await menuCommand(page, 'Guidelines');await expect(style).toHaveText('My uncommitted policy.');
+  await page.reload();await openGuidelines(page);await expect(style).toHaveText('My uncommitted policy.');
   await page.getByRole('button', {name: 'Discard changes', exact: true}).click();await expect(style).toHaveText('Another window policy.');
 });
 
@@ -143,7 +143,7 @@ test('a lost policy-save acknowledgement replays the same operation after reload
   await open(page);await page.getByRole('textbox', {name: 'Style and voice', exact: true}).fill('Recover the committed policy.');
   let policyId = '';await page.route('**/api/policy-drafts/*/apply', async route => {const response = await route.fetch();policyId = (await response.json()).policy.policy_id;await route.abort('failed');});
   await page.getByRole('button', {name: 'Apply changes', exact: true}).click();await expect(page.getByText('Failed to fetch', {exact: true})).toBeVisible();await page.unroute('**/api/policy-drafts/*/apply');
-  await page.reload();await menuCommand(page, 'Guidelines');await expect(page.getByRole('textbox', {name: 'Style and voice', exact: true})).toHaveText('Recover the committed policy.');await save(page, 1);
+  await page.reload();await openGuidelines(page);await expect(page.getByRole('textbox', {name: 'Style and voice', exact: true})).toHaveText('Recover the committed policy.');await save(page, 1);
   expect((await (await page.request.get(`/api/policies/${policyId}/history`)).json()).items).toHaveLength(1);
 });
 
@@ -151,10 +151,10 @@ test('policy recovery remains independent in two browser windows', async ({page,
   const {project} = await open(page);await page.getByRole('textbox', {name: 'Style and voice', exact: true}).fill('Saved starting policy.');await save(page, 1);
   const policyId = await page.getByLabel('Collection', {exact: true}).inputValue();const second = await context.newPage();
   try {
-    await second.goto('/');await chooseProject(second, new RegExp(project.project.title));await menuCommand(second, 'Guidelines');await second.getByLabel('Collection', {exact: true}).selectOption(policyId);
+    await second.goto('/');await chooseProject(second, new RegExp(project.project.title));await openGuidelines(second);await second.getByLabel('Collection', {exact: true}).selectOption(policyId);
     await second.getByRole('textbox', {name: 'Style and voice', exact: true}).fill('Second window unsaved policy.');
     await page.getByRole('textbox', {name: 'Style and voice', exact: true}).fill('First window accepted policy.');await save(page, 2);
-    await second.reload();await menuCommand(second, 'Guidelines');await expect(second.getByRole('textbox', {name: 'Style and voice', exact: true})).toHaveText('Second window unsaved policy.');
+    await second.reload();await openGuidelines(second);await expect(second.getByRole('textbox', {name: 'Style and voice', exact: true})).toHaveText('Second window unsaved policy.');
     await second.getByRole('button', {name: 'Apply changes', exact: true}).click();await expect(second.getByText('This item changed since it was opened.', {exact: true})).toBeVisible();
   } finally {await second.close();}
 });
@@ -231,7 +231,7 @@ test('Shared collections opened again while an earlier read is pending show what
 test('Export collection from Guidelines without a draft exports the collection table as saved now', async ({page}) => {
   const {project} = await open(page);const policyId = 'table-' + crypto.randomUUID();
   expect((await page.request.put(`/api/policies/${policyId}`, {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()}, data: {name: 'Table words', scope: 'project', scope_id: project.project.project_id, expected_revision: 0, entries: [{entry_id: 'word', headword: 'ཆོས་', preferred: 'Dharma', language: 'en'}], guidelines: {}, active: true}})).ok()).toBeTruthy();
-  await page.reload();await menuCommand(page, 'Guidelines');await page.getByLabel('Collection', {exact: true}).selectOption(policyId);
+  await page.reload();await openGuidelines(page);await page.getByLabel('Collection', {exact: true}).selectOption(policyId);
   await expect(page.getByLabel('Collection name', {exact: true})).toHaveValue('Table words');await expect(page.locator('.policy-save-status')).toHaveText('Saved revision 1');
   // Another window completes a row in the table and starts another.
   expect((await page.request.patch(`/api/policies/${policyId}/table`, {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()}, data: {operation_id: crypto.randomUUID(), client_id: 'fixture', language: 'en', patches: [
@@ -276,7 +276,7 @@ test('Export collection from Guidelines with a draft exports the draft\'s terms 
   await glossaryTerms(page);await page.locator('.glossary-entry summary').click();
   await page.getByLabel('Preferred translation', {exact: true}).fill('Dharma teaching');
   await expect(page.locator('.policy-save-status')).toHaveText('Changes saved · apply them to use them in translation.');
-  await menuCommand(page, 'Guidelines');await expect(page.getByLabel('Collection name', {exact: true})).toHaveValue('Drafted words');
+  await openGuidelines(page);await expect(page.getByLabel('Collection name', {exact: true})).toHaveValue('Drafted words');
   await expect(page.locator('.policy-save-status')).toHaveText('Changes saved · apply them to use them in translation.');
   await page.getByRole('button', {name: 'Export collection', exact: true}).click();
   const download = page.waitForEvent('download');await page.getByRole('dialog', {name: 'Export collection', exact: true}).getByRole('button', {name: 'Download CSV', exact: true}).click();
@@ -294,7 +294,7 @@ test('Export collection from Guidelines exports the draft it was asked for while
   await glossaryTerms(page);await page.locator('.glossary-entry summary').click();
   await page.getByLabel('Preferred translation', {exact: true}).fill('Dharma teaching');
   await expect(page.locator('.policy-save-status')).toHaveText('Changes saved · apply them to use them in translation.');
-  await menuCommand(page, 'Guidelines');await expect(page.getByLabel('Collection name', {exact: true})).toHaveValue('Drafted words');
+  await openGuidelines(page);await expect(page.getByLabel('Collection name', {exact: true})).toHaveValue('Drafted words');
   // Switching to the other collection first saves the draft's latest change; that save is held while Export is opened.
   let release!: () => void, arrived!: () => void, holding = false;const held = new Promise<void>(r => release = r), sent = new Promise<void>(r => arrived = r);
   await page.route('**/api/policy-drafts/*', async route => {
