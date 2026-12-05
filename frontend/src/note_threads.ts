@@ -1,4 +1,4 @@
-import {api,button,dialog,el,input,operation,report,select} from './client';
+import {api,button,dialog,el,emptyState,input,operation,report,select} from './client';
 import {motion} from './motion';
 import {timestamp} from './dates';
 import {iconButton} from './navigation_icons';
@@ -232,7 +232,7 @@ export class ThreadPane {
       if(!before){let previous:HTMLElement|null=null;for(const note of entries){const node=this.cards.get(note.annotation_id)!.root;
         if(previous?previous.nextElementSibling!==node:this.list.firstElementChild!==node){if(previous)previous.after(node);else this.list.prepend(node);}previous=node;
       }}
-      this.list.querySelector('.thread-empty')?.remove();if(!page.total&&!this.cards.size)this.list.append(el('p','thread-empty muted',this.host.segmentId===null?'No notes match this view.':'No notes on this passage yet.'));
+      this.list.querySelector('.thread-empty')?.remove();if(!page.total&&!this.cards.size){const empty=emptyState(this.host.segmentId===null?'No notes match this view.':'No notes on this passage yet.',button('Write a note',()=>this.composer.focus()));empty.classList.add('thread-empty');this.list.append(empty);}
       this.summary.textContent=`${page.total} ${page.total===1?'note':'notes'}`;
       this.paging.replaceChildren();this.next=page.next_before;if(page.next_before!==null)this.paging.append(button('More notes',()=>this.load(page.next_before!,false),'quiet'));
       document.dispatchEvent(new Event('kanava:note-counts-refresh'));

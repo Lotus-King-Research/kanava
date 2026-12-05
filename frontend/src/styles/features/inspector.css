@@ -36,7 +36,7 @@
   .inspector-footer { position: static; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: var(--space-1); padding-block: var(--space-3) var(--space-4); }
   .inspector-standing { margin: 0; font: var(--weight-strong) var(--text-md) / var(--leading-tight) var(--font-ui); }
   .inspector-standing[data-working=true] { color: var(--accent-text); }
-  .inspector-sentence { margin: 0; color: var(--muted); font: var(--note-size) / var(--leading-ui) var(--font-prose); }
+  .inspector-sentence { margin: 0; color: var(--muted); font: var(--text-md) / var(--leading-ui) var(--font-ui); }
   .inspector-foot-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); margin-top: var(--space-2); }
   .inspector-footer .shortcut { flex: none; margin-inline-start: auto; color: var(--muted); font: inherit; font-size: var(--text-xs); white-space: nowrap; }
 

@@ -1,5 +1,5 @@
 import {recoveryStorage} from './account';
-import {api, ApiError, button, clientId, dialog, el, field, input, operation, report, select} from './client';
+import {api, ApiError, button, clientId, dialog, el, emptyState, field, input, operation, report, select} from './client';
 import {motion} from './motion';
 import {iconButton} from './navigation_icons';
 import {PairDisclosure} from './surface_motion';
@@ -77,7 +77,8 @@ export class GlossaryPane {
     // The recovery link and Advanced keep their place; the collection's own sections are drawn again above Advanced.
     const keep:(Element|null)[]=[this.content.querySelector('[data-recovery]'),this.advancedBox];
     for(const child of [...this.content.children])if(!keep.includes(child))child.remove();
-    const create=iconButton('plus','New collection',()=>this.create());
+    // Named, as Guidelines names it: a bare + said nothing about what it adds.
+    const create=button('New collection',()=>this.create(),'quiet');
     const manage=this.section('Collection',[create]);
     const menu=select([],this.collection);menu.setAttribute('aria-label','Glossary collection');
     for(const [kind,label] of [['glossary','Glossary collections'],['padma','Padma reference collections']] as const){
@@ -106,7 +107,9 @@ export class GlossaryPane {
     })();
     manage.append(menu);
     const current=this.current;
-    manage.append(this.stateLine());
+    // With no collection shown, the state line becomes the empty state, with the one action that starts it.
+    if(current)manage.append(this.stateLine());
+    else manage.append(emptyState(this.data.collections.length?'Choose a collection above, or create a new one.':'No glossary collection yet. Create one to start adding terms.',button('Create a collection',()=>this.create())));
     if(current?.kind==='glossary'&&current.editable){
       const table=iconButton('table','Edit collection',()=>this.openTable(current.id));table.classList.add('glossary-edit-collection');table.setAttribute('aria-pressed','false');
       table.append(el('span','','Edit collection'));const open=el('div','glossary-table-launch');open.append(table,el('small','muted','All eight columns · autosaved'));manage.append(open);

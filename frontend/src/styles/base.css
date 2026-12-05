@@ -22,12 +22,13 @@
   code { font-size: var(--text-sm); }
   legend { padding: 0 var(--space-1); }
 
-  h1, h2, h3, h4, h5 { margin: 0 0 var(--space-3); line-height: var(--leading-tight); letter-spacing: 0; }
-  h1, h2 { font-family: var(--font-display); font-weight: var(--heading-weight); letter-spacing: var(--heading-tracking); }
-  h1 { font-size: var(--display-lg); }
-  h2 { font-size: var(--display-sm); }
-  h3 { font-size: var(--text-md); font-weight: var(--weight-strong); }
-  h4, h5 { font-size: var(--text-sm); font-weight: var(--weight-strong); }
+  /* Four heading roles, and only four, across every place (coherence review A2, Q12):
+     a title, the one title of a place or a dialog, in the display face; a section of a place; a subsection, which
+     disclosures share; and a group label (components.css, uppercase). Features place headings; they never restyle them. */
+  h1, h2, h3, h4, h5, h6 { margin: 0 0 var(--space-3); line-height: var(--leading-tight); letter-spacing: 0; }
+  h1, h2 { font-family: var(--font-display); font-size: var(--display-sm); font-weight: var(--heading-weight); letter-spacing: var(--heading-tracking); }
+  h3 { font-size: var(--text-lg); font-weight: var(--weight-strong); }
+  h4, h5, h6, legend { font-size: var(--text-md); font-weight: var(--weight-strong); }
 
   /* One ring, one box: fields draw the ring over their own border instead of around it. */
   :focus-visible { outline: var(--focus-ring) solid var(--accent-text); outline-offset: var(--focus-offset); }

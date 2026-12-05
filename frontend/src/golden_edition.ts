@@ -1,4 +1,4 @@
-import {api, button, dialog, el, field, input, report, select} from './client';
+import {actionBar, api, button, dialog, el, field, input, report, select} from './client';
 import {PassageConversation} from './passage_conversation';
 import {iconButton} from './navigation_icons';
 import {FloatingPanel} from './floating_panel';
@@ -310,7 +310,7 @@ function sourceFields(root: HTMLElement, previous: WitnessInput[] = []) {
     rows.append(row);
   }
   previous.forEach(add);
-  root.append(rows, button('Add witness', () => add(), 'quiet'));
+  root.append(rows, actionBar(button('Add witness', () => add(), 'quiet')));
   return () => Promise.all(editors.map(read => read()));
 }
 
@@ -887,7 +887,8 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
       field('Editorial strategy', strategy), field('Automation', mode), field('Base witness ID', base));
     form.append(fields);
     const witnesses = sourceFields(form);
-    const submit = el('div', 'golden-actions');
+    // The start's main action, at the end of the form and to the right, as every place's (client.ts actionBar).
+    const submit = actionBar(); submit.classList.add('golden-actions');
     submit.append(button('Prepare Golden Edition', async () => {
       const result = await api<Preparation>(paths, 'POST', {
         title: title.value, author: author.value, work_id: work.value, strategy: strategy.value,

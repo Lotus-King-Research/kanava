@@ -4,7 +4,7 @@
    the words a change added. */
 @layer features {
   .conversation { display: flex; flex-direction: column; min-width: 0; }
-  .conv-overview { margin: 0; padding-bottom: var(--space-4); border-bottom: 1px solid var(--hairline); color: var(--ink); font: var(--note-size) / var(--leading-prose) var(--font-prose); }
+  .conv-overview { margin: 0; padding-bottom: var(--space-4); border-bottom: 1px solid var(--hairline); color: var(--ink); font: var(--text-md) / var(--leading-ui) var(--font-ui); }
 
   /* Writing: a new thread at the top of the list, and a reply in each open thread, each one quiet line until you write. */
   .conv-start { padding-block: var(--space-4) var(--space-2); }

@@ -1,5 +1,5 @@
 import {accountDatabase} from './account';
-import {api, ApiError, button, clientId, dialog, el, field, input, notify, operation, report} from './client';
+import {actionBar, api, ApiError, apart, button, clientId, dialog, el, field, input, notify, operation, report} from './client';
 import {capture, insertPlainText, readText, restoreSelection, type TextSelection} from './text';
 import {TextViewport, type ViewUnit} from './viewport';
 import type {Edition, Row, Segment} from './types';
@@ -32,6 +32,8 @@ export class SourceEditor {
   private pendingBefore=new Map<number,{content:Content;selection:TextSelection|null;kind:string}>();private stored:Journal|null=null;
   constructor(private scroll:HTMLElement,public draft:SourceDraftState,private edition:Edition,private libraryId:string,private close:()=>Promise<void>,private saved:()=>void) {this.content=this.fromDraft(draft);}
   get id(){return this.draft.source_draft_id;}
+  /** Where the draft stands (saving, saved, not saved, changed elsewhere): the place shows it in its header's save line. */
+  get statusNode(){return this.status;}
   get pending(){return this.dirty||this.composing.size>0;}
   private get path(){return '/source-drafts/'+this.id;}
   /** Each window keeps its own copy, so two windows editing one draft never overwrite each other's recovery. */
@@ -42,7 +44,9 @@ export class SourceEditor {
   async mount(passage?:number){
     this.scroll.replaceChildren(this.toolbar,this.host);this.scroll.classList.remove('reader-view');this.scroll.classList.add('source-edit-workspace');this.host.classList.add('text-scroll');
     this.name.value=this.content.name;this.reason.value=this.content.reason;this.name.oninput=()=>this.metadata();this.reason.oninput=()=>this.metadata();this.status.role='status';this.status.textContent='Source draft · autosaved';this.recovery.hidden=true;this.retry.hidden=true;
-    const commands=el('div','source-edit-commands');commands.append(button('Undo source edit',()=>this.undo(),'quiet'),button('Redo source edit',()=>this.undo(true),'quiet'),button('Preview passages',()=>this.preview(),'quiet'),button('Finish source edit',()=>this.preview(),'primary'),button('Abandon source draft',()=>this.abandon(),'quiet'),this.status,this.recovery,this.retry);
+    // One action bar: Abandon apart at the left, the editing commands, then Finish last. Where the draft stands is the
+    // place's save line (statusNode), not one more item in this row.
+    const commands=actionBar(apart(button('Abandon source draft',()=>this.abandon(),'quiet')),button('Undo source edit',()=>this.undo(),'quiet'),button('Redo source edit',()=>this.undo(true),'quiet'),button('Preview passages',()=>this.preview(),'quiet'),this.recovery,this.retry,button('Finish source edit',()=>this.preview(),'primary'));commands.classList.add('source-edit-commands');
     this.toolbar.append(el('p','muted','Edit the Tibetan beside the original text.'),field('Source edition name',this.name),field('Editorial reason',this.reason),commands);
     this.viewport=new TextViewport(this.host,{...this.edition,name:this.content.name},this.libraryId,async()=>{},async()=>{}, {
       dataPath:this.path,label:'Source draft · base source comparison',mount:(row,unit)=>this.row(row,unit),update:row=>row,

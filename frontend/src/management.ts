@@ -1,4 +1,4 @@
-import {api, button, clientId, dialog, dialogActions, el, field, input, notify, operation, report, select} from './client';
+import {actionBar, api, button, clientId, dialog, dialogActions, el, field, input, notify, operation, report, select} from './client';
 import {hostedAccount} from './account';
 import {autosave, formSave, type Autosave} from './autosave';
 import {mountConcordanceSources} from './concordance_sources';
@@ -224,19 +224,19 @@ export class ProjectSettings {
         {valid: () => !!name.value.trim(), invalid: 'a source edition needs a name.', within: this.root, edited: renaming.keep}));
       if (recovered) saver.changed(true);
       item.append(heading, field(source.is_original ? 'Original source' : 'Source edition', name));
-      const actions = el('div', 'settings-actions');
+      // The source's actions in one bar: comparing and choosing first, quiet, then editing it, the main action, last.
+      const actions = actionBar(button('Compare with ancestor', () => compareSource(project.project_id, source.active_text_version_id), 'quiet')); actions.classList.add('settings-actions');
       if (!project.archived) {
         const pending = drafts.find(d => d.state === 'editing' && [d.parent_source_edition_id, d.working_source_edition_id].includes(source.source_edition_id));
-        actions.append(button(pending ? 'Resume source draft' : 'Edit source', async () => {
-          const draft = pending ?? await api<SourceDraftState>(`/source-editions/${source.source_edition_id}/drafts/open`, 'POST', {operation_id: operation(), base_text_version_id: source.active_text_version_id});
-          await this.host.editSource(project.project_id, draft, !pending);
-        }, 'primary'));
         // Only versions an unarchived edition translates can be shown; an archived edition is restored under Editions first (#146).
         const editions = detail.editions.filter(e => e.source_edition_id === source.source_edition_id && !e.archived), versions = [...new Set(editions.map(e => e.text_version_id))];
         for (const [index, version] of versions.entries()) actions.append(button(version === source.active_text_version_id ? 'Use this source edition' : `Open earlier source · ${index + 1}`,
           () => this.selectSource(source.source_edition_id, version), 'quiet'));
+        actions.append(button(pending ? 'Resume source draft' : 'Edit source', async () => {
+          const draft = pending ?? await api<SourceDraftState>(`/source-editions/${source.source_edition_id}/drafts/open`, 'POST', {operation_id: operation(), base_text_version_id: source.active_text_version_id});
+          await this.host.editSource(project.project_id, draft, !pending);
+        }, 'primary'));
       }
-      actions.append(button('Compare with ancestor', () => compareSource(project.project_id, source.active_text_version_id), 'quiet'));
       item.append(actions, this.lineage(source.active_text_version_id));
       container.append(item);
     }

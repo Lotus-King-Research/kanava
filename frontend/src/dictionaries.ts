@@ -1,4 +1,4 @@
-import {api, button, details, clientId, el, field, input, notify, operation, report, select} from './client';
+import {actionBar, api, button, details, clientId, el, field, input, notify, operation, report, select} from './client';
 import {when} from './dates';
 import type {DictionaryEntry, DictionaryOverview} from './types';
 import {mountDictionaryAccess} from './dictionary_access';
@@ -66,9 +66,14 @@ export class DictionaryPane {
       const versionChoices = new Map(Array.from(resourceBody.querySelectorAll<HTMLSelectElement>('select[data-resource-label]')).map(node => [node.dataset.resourceLabel, node.value]));
       resourceBody.replaceChildren(); sourceRows.clear(); updateSummary();
       resourceBody.append(el('p', 'muted', `${overview.sources.length} dictionary sources`), details([`Catalog ${overview.catalog.commit}`]));
-      const bulk = el('div', 'panel-actions');
-      bulk.append(button('Select all', () => { selected = new Set(overview.sources.map(s => s.label)); for (const checkbox of sourceRows.values()) checkbox.checked = true; updateSummary(); savePreferences(); }, 'quiet'),
-        button('Select none', () => { selected.clear(); for (const checkbox of sourceRows.values()) checkbox.checked = false; updateSummary(); savePreferences(); }, 'quiet'));
+      // The list's actions, above the 21 rows they act on (no scrolling to the end to install): choosing, then installing.
+      const bulk = actionBar(button('Select all', () => { selected = new Set(overview.sources.map(s => s.label)); for (const checkbox of sourceRows.values()) checkbox.checked = true; updateSummary(); savePreferences(); }, 'quiet'),
+        button('Select none', () => { selected.clear(); for (const checkbox of sourceRows.values()) checkbox.checked = false; updateSummary(); savePreferences(); }, 'quiet'),
+        button('Check catalog updates', async () => { await api('/dictionaries/refresh', 'POST'); await poll(true); }, 'quiet'),
+        button('Install selected dictionaries', async () => {
+          if (!selected.size) throw new Error('Select at least one dictionary source.');
+          await api('/dictionaries/install', 'POST', {catalog_id: overview.catalog.catalog_id, labels: [...selected]}); await poll(true);
+        }, 'primary'));
       resourceBody.append(bulk);
       const obsolete = [...selected].filter(label => !overview.sources.some(source => source.label === label));
       if (obsolete.length) resourceBody.append(el('p', 'finding', 'Saved sources no longer in this catalog: '+obsolete.join(', ')+'. Choose an earlier catalog or update the selection.'));
@@ -104,10 +109,6 @@ export class DictionaryPane {
         }
         row.append(details); resourceBody.append(row);
       }
-      resourceBody.append(button('Install selected dictionaries', async () => {
-        if (!selected.size) throw new Error('Select at least one dictionary source.');
-        await api('/dictionaries/install', 'POST', {catalog_id: overview.catalog.catalog_id, labels: [...selected]}); await poll(true);
-      }, 'primary'), button('Check catalog updates', async () => { await api('/dictionaries/refresh', 'POST'); await poll(true); }, 'quiet'));
     };
     const renderTasks = () => {
       const activeTasks = overview.tasks.filter(t => ['queued','running','failed'].includes(t.state)).length; taskSummary.textContent = `Resource activity · ${activeTasks ? activeTasks+' active or needing attention' : 'up to date'}`; taskDetails.open = activeTasks > 0;

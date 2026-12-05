@@ -1,4 +1,4 @@
-import {api, button, el, report} from './client';
+import {actionBar, api, button, el, report} from './client';
 import {timestamp} from './dates';
 import {importedEditions, importedPanel} from './imported_acceptance';
 import {reason} from './processing_status';
@@ -162,9 +162,10 @@ export async function processingHistory(root: HTMLElement, projectId: string, so
       if (page.next_before !== null) footer.append(more);
     } finally { loading = false; more.disabled = false; }
   }
-  if (translatable.length) root.append(button('Translate untranslated passages', async () => {
+  // The place's main action, at the end of what it acts on and to the right (client.ts actionBar).
+  if (translatable.length) root.append(actionBar(button('Translate untranslated passages', async () => {
     await api(`/projects/${projectId}/process`, 'POST', {source_edition_id: sourceId, edition_ids: translatable});
     if (root.isConnected) await refresh();
-  }, 'primary'));
+  }, 'primary')));
   await load();
 }

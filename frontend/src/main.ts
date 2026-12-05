@@ -57,7 +57,7 @@ import {Publications} from './publications';
 import {layouts, TextViewport, type Item, type ReadingPosition, type ViewUnit} from './viewport';
 import {SourceEditor, type SourceDraftState} from './source_editor';
 import {sourceHeader, sourceObject} from './source_content';
-import {api, ApiError, button, clientId, dialog, dialogActions, el, field, identity, input, notify, operation, report, select, retryRead} from './client';
+import {actionBar, api, ApiError, button, clientId, dialog, dialogActions, el, field, identity, input, notify, operation, report, select, retryRead, type PlaceSave} from './client';
 import {motion} from './motion';
 import {stamped} from './dates';
 import {DraftSession, pendingDrafts, forgetPending, undoPassage} from './drafts';
@@ -105,20 +105,37 @@ const libraryLayout = (): LibraryLayout => {try {return recoveryStorage.getItem(
 const rememberLibraryLayout = (layout: LibraryLayout) => {try {recoveryStorage.setItem('kanava-library-layout', layout);} catch { /* The list stays the default. */ }};
 /** The three ways to start a project, in the New project dialog. */
 type NewWay = 'text' | 'golden' | 'import';
-/** One header for every place: its title, after the place it was opened from, whose it is, its own actions, and Close. */
+/** One header for every place: its title, after the place it was opened from, whose it is, where its own work stands,
+ * its own actions, and Close. It lines up with the place's content (places.css). */
 function placeHeader(title: string, context: string, close?: () => unknown, parent?: {title: string; back: () => unknown}) {
-  const header = el('header', 'pane-header fullscreen-header'), titles = el('div', 'pane-heading'), actions = el('div', 'pane-actions'), heading = el('h2', 'pane-title');
+  const header = el('header', 'pane-header fullscreen-header place-header'), titles = el('div', 'pane-heading'), actions = el('div', 'pane-actions'), heading = el('h2', 'pane-title');
   if (parent) {
     const up = button(parent.title, () => {void parent.back();}, 'quiet place-parent'); up.setAttribute('aria-label', `Back to ${parent.title}`);
     heading.append(up, el('span', 'place-crumb', '›'), el('span', 'place-current', title)); header.dataset.child = 'true';
   } else heading.textContent = title;
-  titles.append(heading); if (context) {const line = el('p', 'pane-context', context); if (/[ༀ-࿿]/u.test(context)) line.lang = 'bo'; titles.append(line);}
+  // The context line is interface text: its Tibetan runs take the Tibetan face (tibetan.ts), its Latin stays in the interface's.
+  titles.append(heading); if (context) titles.append(el('p', 'pane-context', context));
+  const save = el('p', 'place-save'); save.setAttribute('role', 'status'); save.hidden = true; actions.append(save);
   if (close) actions.append(iconButton('close', `Close ${title}`, () => {void close();}));
-  header.append(titles, actions); return {header, actions, titles};
+  header.append(titles, actions); return {header, actions, titles, save};
+}
+/** The width a classic scrollbar takes from a scrolling body, 0 where scrollbars overlay the content: a place header keeps
+ * the same gutter, so it lines up with the content under it (places.css). Measured once. */
+function measureScrollbar() {
+  // A body as the places draw it: its scrollbar colour makes the browser draw a classic scrollbar where it would otherwise overlay.
+  const probe = el('div', 'pane-body'); probe.style.cssText = 'position:absolute;inset-block-start:-1000px;inline-size:100px;block-size:100px;visibility:hidden';
+  document.body.append(probe); const width = probe.offsetWidth - probe.clientWidth; probe.remove();
+  document.documentElement.style.setProperty('--scrollbar', `${width}px`);
+}
+/** Says where a place's own work stands, in its header's save line; nothing when there is nothing to say. */
+function placeSave(save: HTMLElement | undefined, text: string, state: PlaceSave['state'] = 'saved') {
+  if (!save) return; save.textContent = text; save.dataset.state = state; save.hidden = !text;
 }
 /** A place on screen: what it is, its parts, what it shows, and what closing it returns to. */
 interface PlaceView {
   name: View; root: HTMLElement; body: HTMLElement; actions: HTMLElement; project?: string; preparation?: string; section?: string;
+  /** The header's save line (placeSave). */
+  save?: HTMLElement;
   dispose?: () => void; inspector: boolean; focus: HTMLElement | null; anchor: {id: number; top: number; scroll: number} | null;
   /** The place this one was opened from, kept as it was under it: closing returns there. */
   parent?: PlaceView;
@@ -223,7 +240,7 @@ class Workbench {
 
   async start() {
     wordLinks.required = () => this.project?.pipeline.word_matching !== false;
-    installTooltips(); watchTibetan(); this.registerCommands(); this.rail.bind((control, id) => this.commands.bind(control, id));
+    installTooltips(); watchTibetan(); measureScrollbar(); this.registerCommands(); this.rail.bind((control, id) => this.commands.bind(control, id));
     // Installed as its own window, Kanava explains a stopped server instead of showing the browser's error (public/sw.js).
     if ('serviceWorker' in navigator) void navigator.serviceWorker.register('/sw.js').catch(() => {});
     document.addEventListener('kanava:notes-changed',()=>void this.refreshNoteCounts(true).catch(report));
@@ -853,7 +870,7 @@ class Workbench {
     }, 'primary');
     save.disabled = true; key.oninput = () => {save.disabled = !key.value.trim();};
     key.onkeydown = event => {if (event.key === 'Enter' && !save.disabled) save.click();};
-    container.append(state, field('Gemini API key', key), save);
+    container.append(state, field('Gemini API key', key), actionBar(save));
     return () => {key.value = '';};
   }
   private async flush(includeAppearance = false) { await flushThreadInput(); await this.glossaryTable?.flush(); await flushPhonetics(); await flushWorkspace(); await flushPolicies(); await this.sourceEditor?.flush(); await this.viewport?.flush(); await Promise.all([...this.sessions.values()].map(s => s.flush()).concat(includeAppearance ? [this.appearance.save()] : [])); if ([...this.sessions.values()].some(s => s.conflicted)) throw new Error('Passage changed elsewhere. Draft stored in this browser.'); }
@@ -880,6 +897,8 @@ class Workbench {
       for (const choice of choices.querySelectorAll<HTMLElement>('[data-layout]')) choice.setAttribute('aria-pressed', String(choice.dataset.layout === next));
       this.libraryBrowser?.dispose(); this.libraryBrowser = null; this.projectsView?.dispose(); this.projectsView = null;
       const content = el('div', next === 'table' ? 'library-table' : 'library-list'); body.replaceChildren(content); body.dataset.layout = next;
+      // The table takes the whole width, the list the form measure; the header follows (places.css).
+      const frame = body.closest<HTMLElement>('.fullscreen-view, .library-home'); if (frame) frame.dataset.width = next === 'table' ? 'full' : 'form';
       if (next === 'table') {const view = new ProjectsView(content, {open: id => this.openFromLibrary(id), settings: id => this.openSettings('general', id).then(() => {})}); this.projectsView = view; await view.mount(); return;}
       const browser = new LibraryBrowser(content, this.project?.project.project_id ?? null, this.libraryHost((id, reopen) => this.project ? this.openFromLibrary(id, reopen) : this.goToText(id))); this.libraryBrowser = browser;
       await browser.mount(); if (own === ticket && body.isConnected && !body.closest('[inert]')) browser.focus();
@@ -2013,8 +2032,8 @@ class Workbench {
     };
     const show = async (next: SettingsSection) => {
       const own = ++ticket, moved = current !== null && current !== next; leave?.(); leave = undefined; current = next; this.settingsSection = next; view.section = next;
-      // Another section opens at its top, not at the depth the last one was read to.
-      if (moved) body.scrollTop = 0;
+      // Another section opens at its top, not at the depth the last one was read to, and with its own save line.
+      if (moved) {body.scrollTop = 0; placeSave(view.save, '');}
       for (const link of nav.querySelectorAll<HTMLElement>('[data-section]')) {if (link.dataset.section === next) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current');}
       const title = settingsSections.find(([key]) => key === next)![1], panel = el('section', 'settings-panel'), parts = projectParts[next];
       // A project section's own parts are its regions (General, Processing…); other sections are one region each.
@@ -2100,6 +2119,8 @@ class Workbench {
       for (const choice of choices.querySelectorAll<HTMLElement>('[data-kind]')) choice.setAttribute('aria-pressed', String(choice.dataset.kind === next));
       content.replaceChildren(); content.setAttribute('aria-label', next === 'witness' ? 'Witnesses' : 'Bibliography');
       await tools.mountResources(content, next);
+      // Adding to the list is the place's own action, in its header beside the list it adds to.
+      if (own === ticket) {view.actions.querySelector('.references-new')?.remove(); const create = content.querySelector<HTMLElement>('.references-new'); if (create) choices.after(create);}
       if (own === ticket && view.root.isConnected && this.fullscreen === view && !this.restoring && view.root.dataset.mounted) this.remember();
     };
     for (const [value, label] of [['bibliography', 'Bibliography'], ['witness', 'Witnesses']] as const) {const choice = button(label, () => show(value), 'segment'); choice.dataset.kind = value; choices.append(choice);}
@@ -2142,6 +2163,8 @@ class Workbench {
     // The source is edited in Translate's typography, whichever mode is under it, and follows Settings while it is open.
     const typography = () => this.appearance.scope(view.root, 'editor'); typography(); document.addEventListener('kanava:after-appearance', typography);
     view.dispose = () => {document.removeEventListener('kanava:after-appearance', typography); void editor.flush().catch(report).finally(() => editor.dispose()); if (this.sourceEditor === editor) {this.sourceEditor = null; this.rememberView();}};
+    // Where the draft stands is the place's save line, in its header.
+    if (view.save) {const status = editor.statusNode; status.classList.add('place-save'); view.save.replaceWith(status); view.save = status;}
     await editor.mount(options.passage);
   }
   /** A mode from anywhere: places over the text close first, then the text shows in that mode. */
@@ -2215,12 +2238,16 @@ class Workbench {
     const title = placeTitles[name];
     const context = name === 'library' || name === 'settings' || name === 'golden' ? '' : this.project?.project.title ?? '';
     const close = () => this.closePlace();
-    const {header, actions, titles} = placeHeader(title, context, close, parent ? {title: placeTitles[parent.name], back: close} : undefined);
+    const {header, actions, titles, save} = placeHeader(title, context, close, parent ? {title: placeTitles[parent.name], back: close} : undefined);
     const root = el('section', 'fullscreen-view'), body = el('div', 'pane-body fullscreen-body');
     root.dataset.view = name; root.setAttribute('role', 'region'); root.setAttribute('aria-label', title); root.tabIndex = -1;
+    // A workspace (Edit source, a Golden Edition) takes the whole width; the Library's table sets its own (libraryPlace).
+    root.dataset.width = name === 'source' || name === 'golden' ? 'full' : 'form';
     if (name === 'glossary') {const info = iconButton('info', 'About Glossary', () => {body.querySelector('.glossary-pane')?.dispatchEvent(new Event('glossary:help'));}); info.classList.add('glossary-info'); info.setAttribute('aria-pressed', 'false'); info.setAttribute('aria-expanded', 'false'); actions.prepend(info);}
     root.append(header, body);
-    const view: PlaceView = {name, root, body, actions, project, preparation: options.golden?.preparationId, inspector, focus, anchor, parent, pushed, depth: previous?.depth ?? 0, selection};
+    const view: PlaceView = {name, root, body, actions, save, project, preparation: options.golden?.preparationId, inspector, focus, anchor, parent, pushed, depth: previous?.depth ?? 0, selection};
+    // What the place's content says about its own unsaved or unapplied work shows in the header (client.ts announceSave).
+    root.addEventListener('kanava:place-save', event => {const {text, state} = (event as CustomEvent<PlaceSave>).detail; placeSave(view.save, text, state);});
     this.fullscreen = view;
     this.top.inert = this.scroll.inert = true; this.top.setAttribute('aria-hidden', 'true'); this.scroll.setAttribute('aria-hidden', 'true'); void this.syncPublish();
     if (this.inspectorMotion.open) void this.inspectorMotion.set(false);
@@ -2763,7 +2790,10 @@ class Workbench {
         end: impact.occurrences[0]?.end ?? Array.from(impact.source_text).length, matched_text: impact.occurrences[0]?.term ?? impact.source_text, preview: '', preview_start: 0});
       // A policy's effect on a passage shows as findings, in Review.
       await this.openInspector('review');
-    }, host);await pane.mount();return pane;
+    }, host);
+    // Guidelines shows where its draft stands in the place's save line, as Edit source does.
+    if (!host && this.fullscreen?.name === 'guidelines' && this.fullscreen.save) {const slot = this.fullscreen.save;pane.placeStatus(slot);this.fullscreen.save = undefined;}
+    await pane.mount();return pane;
   }
 }
 // The window's identity names its journals, so it is settled before anything reads one.
