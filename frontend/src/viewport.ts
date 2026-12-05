@@ -152,12 +152,18 @@ export class TextViewport {
       const sourceWidth = Math.max(80, usable * v('source-width') / 100); const targetWidth = Math.max(80, Math.min(v('target-width'), usable - sourceWidth - v('gutter')));
       const block = (length: number, prefix: string, w: number, leading = v(prefix + '-leading')) => Math.max(1, Math.ceil(length * v(prefix + '-size') * ratio * .48 / w)) * v(prefix + '-size') * ratio * leading;
       if (!this.editor.dataPath) {
-        // The same rhythm as the pair-row styles (tokens.css), without the tool line rows no longer have.
+        // Match the pair-row spacing and first-line compensation.
         const stacked = stackedPairs(this.canvas.clientWidth), heading = item.formatting.startsWith('h');
-        const source = block(item.source_length, 'bo', stacked ? usable : sourceWidth, v(heading ? 'heading-bo-leading' : 'bo-leading')), target = block(item.target_length || 24, 'target', stacked ? usable : targetWidth, v(heading ? 'heading-leading' : 'target-leading')) + 4;
+        const targetInset = stacked ? 0 : Math.round(4 * v('density'));
+        const sourceLeading = v(heading ? 'heading-bo-leading' : 'bo-leading');
+        const targetLeading = v(heading ? 'heading-leading' : 'target-leading');
+        const source = block(item.source_length, 'bo', stacked ? usable : sourceWidth, sourceLeading);
+        const target = block(item.target_length || 24, 'target', stacked ? usable : targetWidth, targetLeading) + targetInset;
+        const lineDifference = ratio * (v('bo-size') * sourceLeading - v('target-size') * targetLeading) - targetInset;
+        const content = stacked ? source + target + v('pair-spacing') : Math.max(source + Math.max(0, -lineDifference), target + Math.max(0, lineDifference));
         const loose = quarter(Math.max(v('segment-spacing') * v('paragraph-rhythm') * 2, v('pair-spacing') * 2));
         const before = {first: 0, lead: 0, line: stacked ? loose : quarter(v('segment-spacing') * v('verse-rhythm')), paragraph: stacked ? loose : quarter(v('segment-spacing') * v('paragraph-rhythm') * 2), break: quarter(v('segment-spacing') * 4), heading: quarter(v('heading-before'))}[this.joins[i] ?? 'paragraph'];
-        return (stacked ? source + target + v('pair-spacing') : Math.max(source, target)) + before + (heading ? quarter(v('heading-after')) : 0);
+        return content + before + (heading ? quarter(v('heading-after')) : 0);
       }
       return Math.max(block(item.source_length, 'bo', sourceWidth) + v('bo-spacing') + v('phonetic-size') * v('phonetic-leading'), block(item.target_length || 24, 'target', targetWidth) + v('control-height')) + 2 * v('row-padding') + v('segment-spacing'); }
     // The Reader: the same rhythm as its styles (tokens.css), and the state line only where it is in the flow.

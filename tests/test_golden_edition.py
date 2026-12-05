@@ -134,7 +134,6 @@ def test_same_native_notes_and_witnesses_follow_the_frozen_source(tmp_path):
             "expected_version": view["entity_version"],
             "variant_id": variant["variant_id"],
             "reading": 1,
-            "reason": "Adopt the additional name attested in Beijing.",
         },
     )
     for action in ("accept", "accept", "run"):
@@ -176,6 +175,7 @@ def test_same_native_notes_and_witnesses_follow_the_frozen_source(tmp_path):
     assert adopted["discussion"]["notes"][0]["annotation_id"] == note["annotation_id"]
     assert evidence["discussion_edition_id"] == edition
     assert adopted["decision"]["reading"] == 1
+    assert adopted["decision"]["reason"] == ""
     assert source.source_text[adopted["passage_start"] : adopted["passage_end"]] == "དྷརྨ་ཀཱིརྟི། "
     services.policies.save(
         "pilot-policy",

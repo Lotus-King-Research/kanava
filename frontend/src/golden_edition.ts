@@ -828,11 +828,11 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
           await draw();
         } finally {syncRecord();}
       }, 'primary');
-      const syncRecord = () => {record.disabled = reading !== 0 && (current.strategy === 'faithful' || !reasonDraft.trim());};
+      const syncRecord = () => {record.disabled = reading !== 0 && current.strategy === 'faithful';};
       record.setAttribute('aria-keyshortcuts', 'Meta+Enter Control+Enter');
       if (reading !== 0 && current.strategy !== 'faithful') {
         footer.append(field('Editorial reason', reason));
-        reason.addEventListener('input', () => {reasonDraft = reason.value; syncRecord();});
+        reason.addEventListener('input', () => {reasonDraft = reason.value;});
         // ⌘↵ records from the reason, as it posts from the note composer.
         reason.addEventListener('keydown', event => {
           if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || event.isComposing || event.repeat || record.disabled) return;

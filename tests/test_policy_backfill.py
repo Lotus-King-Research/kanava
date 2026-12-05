@@ -250,7 +250,8 @@ def test_deselecting_reuses_retained_reviews_and_reselecting_reactivates_the_sup
     assert (superseded, reactivated) == (4, 4)
 
 
-def test_policy_reviews_follow_auto_review(app, monkeypatch):
+@pytest.mark.parametrize('edit_while_off', [False, True])
+def test_policy_reviews_follow_auto_review(app, monkeypatch, edit_while_off):
     client, services = app
     pipeline = services.pipeline
     project_created = create(client, 6)
@@ -261,32 +262,33 @@ def test_policy_reviews_follow_auto_review(app, monkeypatch):
 
     change(client, pid, style='First instructions.')
     first = policy_ref(services, eid)
-    assert reviewed(services, pid) == {(record[1], first), (record[2], first)}
-    # Switching Auto-review off stops the check and pauses what it queued, like other automatic reviews.
-    toggle(client, pid, 'auto_review', False)
-    assert [job['state'] for job in checking(services, pid)] == ['cancelled']
-    assert reviewed(services, pid, 'paused') == {(record[1], first), (record[2], first)}
-    # While it is off, a policy change queues nothing.
+    finish(pipeline.backfills)
     change(client, pid, style='Second instructions.', revision=1)
     second = policy_ref(services, eid)
-    assert len(checking(services, pid)) == 1 and len(policy_reviews(services, pid)) == 2
+    assert reviewed(services, pid, 'queued') == {(record[s], second if s <= 2 else first) for s in record}
 
-    # Switching it on again takes up every passage once under the current instructions.
+    toggle(client, pid, 'auto_review', False)
+    assert [job['state'] for job in checking(services, pid)] == ['completed', 'cancelled']
+    assert reviewed(services, pid, 'paused') == {(record[s], second if s <= 2 else first) for s in record}
+    if edit_while_off:
+        change(client, pid, style='Third instructions.', revision=2)
+        assert len(checking(services, pid)) == 2
+        assert len(policy_reviews(services, pid)) == 8
+    current = policy_ref(services, eid)
+
+    pipeline.cli.calls.clear()
     toggle(client, pid, 'auto_review', True)
+    assert not pipeline.run_next()  # The switch-on check has only reached the first two passages.
     finish(pipeline.backfills)
-    with services.workspace.repo.connection() as db:
-        current = Counter((row['pair'], row['policy']) for row in db.execute("""SELECT
-            json_extract(j.payload,'$.pair_revision_id') AS pair,
-            coalesce(json_extract(j.payload,'$.policy_snapshot_ref'),v.policy_ref) AS policy
-            FROM jobs j JOIN revisions v ON v.id=json_extract(j.payload,'$.pair_revision_id')
-            WHERE j.project_id=? AND j.kind='review' AND j.state IN ('queued','running','paused')""", (pid,)))
-    assert {key for key in current if key[1] == second} == {(record[s], second) for s in range(1, 7)}
-    assert max(current.values()) == 1
-    # The two reviews queued before the switch resumed with their own instructions, as before.
-    assert reviewed(services, pid, 'queued') == {(record[1], first), (record[2], first)}
+    assert reviewed(services, pid, 'queued') == {(revision, current) for revision in record.values()}
+    assert len([j for j in jobs(services, pid, 'review') if j['state'] == 'queued']) == len(record)
+    settle(pipeline)
+    assert Counter((prompt['context']['pair']['pair_revision_id'], prompt['context']['policy']['policy_snapshot_ref'])
+                   for operation, prompt in pipeline.cli.calls if operation == 'review') == {
+                       (revision, current): 1 for revision in record.values()}
 
 
-def test_queued_policy_reviews_wait_for_the_check_and_a_revision_accepted_meanwhile_is_reviewed_once(app, monkeypatch):
+def test_failed_policy_check_holds_reviews_until_retry_and_translation_continues(app, monkeypatch):
     client, services = app
     pipeline = services.pipeline
     project_created = create(client, 6)
@@ -294,11 +296,59 @@ def test_queued_policy_reviews_wait_for_the_check_and_a_revision_accepted_meanwh
     settle(pipeline)
     monkeypatch.setattr(type(pipeline.backfills), 'CHUNK_HEADS', 2)
 
-    change(client, pid, style='Plain English.')
+    change(client, pid, style='First instructions.')
+    finish(pipeline.backfills)
+    change(client, pid, style='Second instructions.', revision=1)
+    backfill = checking(services, pid)[-1]
+
+    def broken(*args):
+        raise RuntimeError('The next policy chunk failed.')
+
+    with monkeypatch.context() as failure:
+        failure.setattr(pipeline, 'policy_review', broken)
+        assert pipeline.backfills.run_next()
+    failed = client.get(f"/api/jobs/{backfill['id']}").json()['job']
+    assert failed['state'] == 'failed' and json.loads(failed['payload'])['after'] == [eid, 2]
+    assert not pipeline.run_next()
+
+    # Translation in another edition of the same project can still proceed.
+    source = project_created['source_edition']
+    created = client.post(f'/api/projects/{pid}/editions', headers={'X-Operation-Id': str(uuid4())}, json={
+        'name': 'Second edition', 'language': 'en', 'purpose': 'readable', 'source_edition_id': source['source_edition_id'],
+        'text_version_id': source['active_text_version_id']})
+    assert created.status_code == 200, created.text
+    new_edition = created.json()['edition']['translation_edition_id']
+    settle(pipeline)
+    assert len(heads(services, new_edition)) == 6
+
+    response = client.post(f"/api/jobs/{backfill['id']}/control", json={'action': 'retry', 'expected_state': 'failed'})
+    assert response.status_code == 200 and response.json()['state'] == 'queued', response.text
+    finish(pipeline.backfills)
+    current = policy_ref(services, eid)
+    assert reviewed(services, pid, 'queued') == {(revision, current) for revision in heads(services, eid).values()}
+    settle(pipeline)
+    assert reviewed(services, pid, 'completed') == {(revision, current) for revision in heads(services, eid).values()}
+
+
+@pytest.mark.parametrize('carried_glossary', [False, True])
+def test_queued_policy_reviews_wait_for_the_check_and_a_revision_accepted_meanwhile_is_reviewed_once(
+        app, monkeypatch, carried_glossary):
+    client, services = app
+    pipeline = services.pipeline
+    pid, eid = project(client, TERMS * 3)
+    settle(pipeline)
+    monkeypatch.setattr(type(pipeline.backfills), 'CHUNK_HEADS', 2)
+
+    if carried_glossary:
+        change(client, pid, terms=['བོད'])
+        first = policy_ref(services, eid)
+        change(client, pid, terms=['བོད', 'ཆོས'], revision=1)
+    else:
+        change(client, pid, style='Plain English.')
     current = policy_ref(services, eid)
     assert len(policy_reviews(services, pid, 'queued')) == 2
     # Other clients see the pending check as queued translation work.
-    backfill, = checking(services, pid)
+    backfill = checking(services, pid)[-1]
     report = client.get(f'/api/projects/{pid}/translation-workflow').json()
     assert report['state'] == 'processing'
     assert {'code': 'JOB_QUEUED', 'message': 'Translation work is queued.', 'job_id': backfill['id']} in report['blockers']
@@ -317,7 +367,8 @@ def test_queued_policy_reviews_wait_for_the_check_and_a_revision_accepted_meanwh
     assert not any(blocker.get('job_id') == backfill['id'] for blocker in blockers)
     record = heads(services, eid)
     assert record[5] == accepted['pair_revision_id']
-    assert reviewed(services, pid, 'queued') == {(record[s], current) for s in (1, 2, 3, 4, 6)}
+    assert reviewed(services, pid, 'queued') == {
+        (record[s], first if carried_glossary and s % 2 else current) for s in (1, 2, 3, 4, 6)}
     waiting = [job for job in jobs(services, pid, 'review')
                if job['payload']['pair_revision_id'] == accepted['pair_revision_id']]
     assert [job['state'] for job in waiting] == ['queued'] and not waiting[0]['id'].startswith('policy_review_')

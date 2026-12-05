@@ -2,6 +2,10 @@
   .projects-view { display: flex; flex-direction: column; gap: var(--space-4); }
   /* Open and Project settings sit on each row, not only in its details. */
   .projects-row-actions { white-space: nowrap; text-align: end; }
+  .projects-row-actions > .project-ready:not([hidden]) { display: inline-block; margin-inline-end: var(--space-2); vertical-align: middle; }
+  .project-ready > button { white-space: normal; }
+  .project-ready-blockers { max-inline-size: 15rem; white-space: normal; text-align: start; }
+  .project-ready-blockers ul { padding-inline-start: var(--space-4); }
   .projects-actions-head { color: transparent; }
   .projects-toolbar, .projects-paging { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); }
   .projects-status { margin: 0; }

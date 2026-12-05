@@ -1725,8 +1725,9 @@ class Workbench {
     this.readyButton.textContent = state?.ready ? 'Reopen review' : 'Mark Ready';
     this.readyButton.classList.toggle('primary', !state?.ready); this.readyButton.classList.toggle('quiet', !!state?.ready);
     this.syncFoot(state, summary, state ? findings + openSuggestions(state) : 0, notes?.open ?? 0);
-    this.readyButton.disabled = !state?.head || this.readyFlights.has(`${eid}:${id}`);
-    this.readyButton.title = state && !state.head ? 'Accept an aligned translation revision before marking Ready.' : '';
+    // Word matching off: a first draft is accepted and marked Ready in one step.
+    this.readyButton.disabled = !(state?.head || (state && this.acceptsOnReady(state))) || this.readyFlights.has(`${eid}:${id}`);
+    this.readyButton.title = state && !state.head && !this.acceptsOnReady(state) ? 'Accept an aligned translation revision before marking Ready.' : '';
     this.pin.hidden = !this.layout.crowded; this.pin.setAttribute('aria-pressed', String(this.layout.pinned));
     this.previous.disabled = !id || !this.viewport?.neighbour(id, -1); this.next.disabled = !id || !this.viewport?.neighbour(id, 1);
     this.edge.setAttribute('aria-valuenow', String(Math.round(this.layout.width)));
@@ -1739,8 +1740,8 @@ class Workbench {
     const running = active && ['queued', 'running'].includes(fix!.state ?? '');
     let head = '', sentence = '';
     if (!state) {head = ''; sentence = '';}
-    else if (!state.head) {head = 'Not translated yet'; sentence = 'Accept an aligned translation revision before marking Ready.';}
-    else if (state.ready) {head = 'Ready'; sentence = state.needs_policy_review ? 'The glossary or guidelines changed after you marked it Ready.' : 'You marked it Ready. Reopen the review to work on it again.';}
+    else if (!state.head) {head = 'Not translated yet'; sentence = this.acceptsOnReady(state) ? 'Mark Ready accepts this draft as its first revision.' : 'Accept an aligned translation revision before marking Ready.';}
+    else if (state.ready) {head = 'Ready'; sentence = state.needs_policy_review ? 'The glossary or guidelines changed after approval.' : 'Reopen the review to work on this passage.';}
     else if (active) {
       head = fix!.state === 'paused' ? 'Revision paused' : fix!.state === 'blocked' ? 'Revision blocked' : fix!.state === 'failed' ? 'Revision failed'
         : fix!.stage === 'fix_review' ? 'The reviewer is checking the revision' : 'The translator is revising';
@@ -2433,7 +2434,7 @@ class Workbench {
     this.readyFlights.add(key); this.syncInspector();
     const control = this.scroll.querySelector<HTMLElement>(`[data-segment="${id}"] .ready-action`);
     control?.setAttribute('aria-busy', 'true');
-    try {await this.markReadyOnce(id, acknowledge);} finally {this.readyFlights.delete(key); control?.removeAttribute('aria-busy'); this.syncInspector();}
+    try {await this.markReadyOnce(id, eid, acknowledge);} finally {this.readyFlights.delete(key); control?.removeAttribute('aria-busy'); this.syncInspector();}
     // The bar's progress and the rail's map follow a Ready decision at once, and so does a passage filter (C5).
     void this.pollProcessing().catch(() => {}); this.scheduleRailRefresh();
     if (this.passageFilter !== 'all' && this.edition?.translation_edition_id === eid) await this.viewport?.refresh();
@@ -2449,14 +2450,17 @@ class Workbench {
       void this.viewport.refresh()?.catch(() => {});
     }, 2500);
   }
-  private async markReadyOnce(id: number, acknowledge = false, accepted = false): Promise<void> {
-    const eid = this.edition?.translation_edition_id; if (!eid) return;
+  /** Word matching off: Mark Ready on an edited passage first accepts the edit, which needs no word links. */
+  private acceptsOnReady(state: SegmentState) {return !state.ready && !!state.draft && this.project?.pipeline.word_matching === false;}
+  /** Ready stays bound to the edition and passage it started on: a switch while it works ends it there. */
+  private async markReadyOnce(id: number, eid: string, acknowledge = false, accepted = false): Promise<void> {
+    if (this.edition?.translation_edition_id !== eid) return;
     await this.flush(); if (this.edition?.translation_edition_id !== eid) return;
     await this.activate(id); if (this.edition?.translation_edition_id !== eid || this.active !== id) return;
     const state = this.activeState!;
-    // Word matching off: Ready first accepts the edited text, which needs no word links.
-    const unlinked = !accepted && !state.ready && !!state.draft && this.project?.pipeline.word_matching === false;
-    const accept = async (): Promise<void> => { await this.acceptDraft(id, eid); return this.markReadyOnce(id, acknowledge, true); };
+    const unlinked = !accepted && this.acceptsOnReady(state);
+    // The acknowledgement covered the findings the editor saw on the earlier revision; the accepted one asks again if it has its own.
+    const accept = async (): Promise<void> => { await this.acceptDraft(id, eid); return this.markReadyOnce(id, eid, false, true); };
     if (!state.head) { if (unlinked) return accept(); throw new Error('Accept an aligned translation revision before marking Ready.'); }
     const mark = async (acknowledge: boolean) => { if (this.edition?.translation_edition_id !== eid || this.active !== id) throw new Error('Return to the captured edition and passage before acknowledging Ready.'); await api(`/editions/${eid}/segments/${id}/ready`, 'POST', {revision: state.head!.revision, acknowledge_findings: acknowledge, ready: !state.ready}); if (this.edition?.translation_edition_id !== eid) return; notify(state.ready ? 'Ready marking removed.' : 'Passage marked Ready.'); await this.activate(id); if (this.edition?.translation_edition_id !== eid) return; const article = this.scroll.querySelector<HTMLElement>(`[data-segment="${id}"]`); if (article) article.dataset.ready = String(!state.ready); const ready = article?.querySelector('.ready-action'); readyState(ready ?? null, !state.ready); this.sessions.get(id)?.status.set({stage: state.ready ? stageOf(false, !!state.draft, !!state.head) : 'ready'}); };
     try { await mark(acknowledge); } catch (error) { if (unlinked && (error as {code?: string}).code === 'ALIGNMENT_INCOMPLETE') return accept(); if ((error as {code?: string}).code !== 'REVIEW_ACKNOWLEDGEMENT_REQUIRED') throw error; const modal = dialog('Review remaining findings'); modal.append(...(state.head?.translation_issues??[]).map(f=>el('p','finding',f.note)),...(state.validation_findings??[]).map(f=>el('p','finding',f.message)),...state.terminology_findings.map(f => el('p', 'finding', f.message)), ...state.reviews.flatMap(r => r.findings.map(f => el('p', 'finding', f.note))), Object.assign(button('Mark Ready and acknowledge findings', async () => { await mark(true); modal.close(); }, 'primary'), {autofocus: true})); }

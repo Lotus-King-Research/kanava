@@ -67,7 +67,7 @@ test('the Deck chooses readings one variant at a time: keep, depart with a reaso
   await tiles.nth(1).click();
   await expect(phrase).toContainText(addition);
   await expect(tiles.nth(1)).toHaveAttribute('aria-checked', 'true');
-  await expect(use).toBeDisabled();
+  await expect(use).toBeEnabled();
   await deck.getByRole('button', {name: 'Other…'}).click();
   await deck.getByLabel('Editorial reason').fill('The lineage names him here.');
   await use.click();
