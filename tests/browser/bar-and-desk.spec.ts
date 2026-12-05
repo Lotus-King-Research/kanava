@@ -150,7 +150,7 @@ test('a left outline rail shows headings, a state map and position, and the navi
   await page.keyboard.press('Escape'); await expect(toggle).toHaveAttribute('aria-expanded', 'false'); await expect(toggle).toBeFocused();
 });
 
-test('the Library opens with a Continue card, and every text shows both titles, progress per edition, last edit and status', async ({page}) => {
+test('the Library opens with Continue, and every project shows both titles, summed progress with each edition under +, last activity and status', async ({page}) => {
   const p = await rhythm(page);
   const saved = page.waitForResponse(r => r.url().includes('/editing-position') && r.request().method() === 'PUT');
   await goToPassage(page, 12); await saved;
@@ -160,14 +160,18 @@ test('the Library opens with a Continue card, and every text shows both titles, 
   await expect(card.locator('.continue-place')).toContainText(/^Passage 1\d of 22 · Readable · en · /);
   const search = library.getByRole('searchbox', {name: 'Search projects', exact: true}); await search.fill(p.project.title);
   await expect(library.locator('.library-continue')).toBeHidden();
-  const entry = library.locator(`.library-text[data-project="${p.project.project_id}"]`);
+  const row = library.locator(`tr.ledger-row[data-project="${p.project.project_id}"]`), entry = row.locator('.library-text');
   await expect(entry.locator('.library-english')).toHaveText('A Bank of Clouds in the Sky');
-  await expect(entry.locator('.library-edition')).toHaveCount(2); await expect(entry.locator('.library-edition').first()).toContainText('Readable · en');
-  await expect(entry.locator('.library-edition').first()).toContainText('0 / 22 Ready'); await expect(entry.locator('.library-edited')).toContainText('Edited');
-  await expect(entry.locator('.library-status')).toHaveText(/Processing off|Idle/);
-  // Entries line up with the search row.
-  const row = (await library.locator('.library-find').boundingBox())!, box = (await entry.locator('..').boundingBox())!;
-  expect(Math.abs(row.x - box.x)).toBeLessThan(1); expect(Math.abs(row.x + row.width - box.x - box.width)).toBeLessThan(1);
+  // One line sums the current editions; + shows each edition in the same columns.
+  await expect(row.locator('.col-text')).toContainText(' / 44'); await expect(row.locator('.col-ready .ledger-ready')).toHaveText('0');
+  await row.getByRole('button', {name: `Editions of ${p.project.title}`, exact: true}).click();
+  const editions = library.locator('tr.ledger-edition:visible'); await expect(editions).toHaveCount(2);
+  await expect(editions.first()).toContainText('Readable translation · en'); await expect(editions.first().locator('.col-text')).toContainText(' / 22');
+  await expect(editions.first().locator('.col-ready .ledger-ready')).toHaveText('0');
+  await expect(row.locator('.col-last')).not.toHaveText('—'); await expect(row.locator('.library-status')).toHaveText(/Processing off|Idle/);
+  // The ledger lines up with the row of tools.
+  const tools = (await library.locator('.library-find').boundingBox())!, table = (await library.locator('.library-ledger').boundingBox())!;
+  expect(Math.abs(tools.x - table.x)).toBeLessThan(1); expect(Math.abs(tools.x + tools.width - table.x - table.width)).toBeLessThan(1);
   // Creating is the Library's one action, and its dialog's button says what it creates.
   await library.getByRole('button', {name: 'New project', exact: true}).click();
   await expect(page.getByRole('dialog', {name: 'New project', exact: true}).getByRole('button', {name: 'Create project', exact: true})).toBeVisible();

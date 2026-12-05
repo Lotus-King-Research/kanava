@@ -63,6 +63,8 @@ test('edition copies and archive restoration preserve independent drafts and hum
   await duplicate.getByLabel('New edition name', {exact: true}).fill('Independent editorial copy');
   await duplicate.getByRole('button', {name: 'Create independent edition', exact: true}).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
+  // The bar is rebuilt once the copy is saved, and a rebuild closes an open menu: wait for it before using the menu again.
+  await expect(page.getByLabel('Translation edition', {exact: true}).locator('option', {hasText: 'Independent editorial copy'})).toHaveCount(1);
   const detail = await (await page.request.get(`/api/projects/${p.project.project_id}`)).json();
   const copy = detail.editions.find((e: {name: string}) => e.name === 'Independent editorial copy');
   const state = await (await page.request.get(`/api/editions/${copy.translation_edition_id}/segments/1`)).json();

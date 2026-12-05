@@ -9,7 +9,6 @@ import {ThreadPane} from './note_threads';
 import {TranslationVersionsPane} from './translation_versions';
 import {flushThreadInput,threadComposing} from './thread_composer';
 import {ProjectSettings, type ProjectSection} from './management';
-import {ProjectsView} from './projects_view';
 import {processingControls} from './processing_controls';
 import {pipelineControls, pipelineDefaults, pipelineStages, type PipelineStage, wordMatchingHint} from './project_pipeline';
 import {matchPlace, ProjectSearch, type ProjectMatch, type ProjectQuery} from './project_search';
@@ -102,9 +101,6 @@ const settingsSections = settingsGroups.flatMap(group => group.sections);
 const isSettingsSection = (value: string | undefined): value is SettingsSection => !!value && settingsSections.some(([key]) => key === value);
 /** Project settings' sections each show one or more of the project settings' own parts. */
 const projectParts: Partial<Record<SettingsSection, ProjectSection[]>> = {general: ['project', 'archive'], access: ['access'], processing: ['processing'], sources: ['sources'], editions: ['editions']};
-type LibraryLayout = 'list' | 'table';
-const libraryLayout = (): LibraryLayout => {try {return recoveryStorage.getItem('kanava-library-layout') === 'table' ? 'table' : 'list';} catch {return 'list';}};
-const rememberLibraryLayout = (layout: LibraryLayout) => {try {recoveryStorage.setItem('kanava-library-layout', layout);} catch { /* The list stays the default. */ }};
 /** The three ways to start a project, in the New project dialog. */
 type NewWay = 'text' | 'golden' | 'import';
 /** One header for every place: its title, after the place it was opened from, whose it is, where its own work stands,
@@ -150,7 +146,7 @@ interface PlaceView {
   /** A Golden Edition's opened from an open text: that text, its edition and passage, where Close returns (coherence review W10). */
   returnTo?: {title: string; link: ProjectLink};
 }
-interface PlaceOptions {project?: string; section?: string; layout?: LibraryLayout; golden?: GoldenPreparationOptions; child?: boolean; history?: boolean; draft?: SourceDraftState; passage?: number; references?: 'bibliography' | 'witness'}
+interface PlaceOptions {project?: string; section?: string; golden?: GoldenPreparationOptions; child?: boolean; history?: boolean; draft?: SourceDraftState; passage?: number; references?: 'bibliography' | 'witness'}
 const modKey = mac ? '⌘' : 'Ctrl+';
 /** A choice this window keeps across a reload, where session storage is available. */
 const remembered = (key: string) => { try { return sessionStorage.getItem(key) === 'on'; } catch { return false; } };
@@ -198,9 +194,7 @@ class Workbench {
   private readonly reviseButton = button('Ask the translator to revise', () => this.requestFix(), 'inspector-link'); private readonly fixControl = button('Pause', () => this.controlFix(), 'inspector-link'); private readonly pin = iconButton('pin', 'Keep the inspector beside the text', () => this.togglePin());
   private readonly previous = iconButton('up', 'Previous passage', () => this.stepPassage(-1)); private readonly next = iconButton('down', 'Next passage', () => this.stepPassage(1));
   private fullscreen: PlaceView | null = null;
-  private projectsView: ProjectsView | null = null;
   /** Shows the Library in a layout, wherever it is shown now: the home page or its view over a text. */
-  private libraryRender: ((layout: LibraryLayout) => Promise<void>) | null = null;
   private settingsSection: SettingsSection | null = null; private settingsShow: ((section: SettingsSection) => Promise<void>) | null = null; private projectSettings: ProjectSettings | null = null;
   private leaving: PlaceView | null = null;
   private wordsTimer = 0; private readonly edge = el('div', 'inspector-resize');
@@ -928,11 +922,10 @@ class Workbench {
   private async flush(includeAppearance = false) { await flushThreadInput(); await this.glossaryTable?.flush(); await flushPhonetics(); await flushWorkspace(); await flushPolicies(); await this.sourceEditor?.flush(); await this.viewport?.flush(); await Promise.all([...this.sessions.values()].map(s => s.flush()).concat(includeAppearance ? [this.appearance.save()] : [])); if ([...this.sessions.values()].some(s => s.conflicted)) throw new Error('Passage changed elsewhere. Draft stored in this browser.'); }
   private async reloadLibrary() {this.projects=await api<Project[]>('/projects');}
   /** The Library: its view over the open project, or the home page when none is open. */
-  private async openLibrary(layout?: LibraryLayout) {
-    if (this.project) {await this.openFullscreen('library', {layout}); return;}
+  private async openLibrary() {
+    if (this.project) {await this.openFullscreen('library'); return;}
     if (this.fullscreen) await this.closeFullscreen();
-    if (layout && layout !== libraryLayout()) await this.libraryRender?.(layout);
-    else if (this.libraryBrowser) this.libraryBrowser.focus();
+    if (this.libraryBrowser) this.libraryBrowser.focus();
     else this.scroll.querySelector<HTMLElement>('.library-home')?.focus({preventScroll: true});
   }
   /** Opens a project chosen in the Library; choosing the project already open closes the Library, as Close does. */
@@ -940,26 +933,19 @@ class Workbench {
     if (reopen || id !== this.project?.project.project_id) await this.goToText(id);
     if (this.fullscreen?.name === 'library') await this.closePlace();
   }
-  /** The Library's two layouts share one place: a list to open a project, and a table to compare them. */
-  private async libraryPlace(body: HTMLElement, actions: HTMLElement, layout = libraryLayout()) {
-    const choices = el('div', 'segmented'); choices.setAttribute('role', 'group'); choices.setAttribute('aria-label', 'Library layout');
-    let ticket = 0;
-    const render = async (next: LibraryLayout) => {
-      const own = ++ticket; rememberLibraryLayout(next);
-      for (const choice of choices.querySelectorAll<HTMLElement>('[data-layout]')) choice.setAttribute('aria-pressed', String(choice.dataset.layout === next));
-      this.libraryBrowser?.dispose(); this.libraryBrowser = null; this.projectsView?.dispose(); this.projectsView = null;
-      const content = el('div', next === 'table' ? 'library-table' : 'library-list'); body.replaceChildren(content); body.dataset.layout = next;
-      // The table takes the whole width, the list the form measure; the header follows (places.css).
-      const frame = body.closest<HTMLElement>('.fullscreen-view, .library-home'); if (frame) frame.dataset.width = next === 'table' ? 'full' : 'form';
-      if (next === 'table') {const view = new ProjectsView(content, {open: id => this.openFromLibrary(id), settings: id => this.openSettings('general', id).then(() => {})}); this.projectsView = view; await view.mount(); return;}
-      const browser = new LibraryBrowser(content, this.project?.project.project_id ?? null, this.libraryHost((id, reopen) => this.project ? this.openFromLibrary(id, reopen) : this.goToText(id))); this.libraryBrowser = browser;
-      await browser.mount(); if (own === ticket && body.isConnected && !body.closest('[inert]')) browser.focus();
-    };
-    for (const [value, label] of [['list', 'List'], ['table', 'Table']] as [LibraryLayout, string][]) {const choice = button(label, () => render(value), 'segment'); choice.dataset.layout = value; choices.append(choice);}
-    // New project is the Library's own action, in both layouts: a Tibetan text, a Golden Edition or completed work.
+  /** The Library: one ledger of every project, at home and over an open text (one view, 5 Dec 2026). */
+  private async libraryPlace(body: HTMLElement, actions: HTMLElement) {
+    // The List/Table choice is gone; forget the layout an earlier version remembered.
+    try {recoveryStorage.removeItem('kanava-library-layout');} catch { /* Nothing to forget. */ }
+    this.libraryBrowser?.dispose();
+    const content = el('div', 'library-ledger-place'); body.replaceChildren(content); body.dataset.layout = 'ledger';
+    // The ledger takes the Library's own measure, wide enough for its columns; the header follows (places.css).
+    const frame = body.closest<HTMLElement>('.fullscreen-view, .library-home'); if (frame) frame.dataset.width = 'ledger';
+    // New project is the Library's own action: a Tibetan text, a Golden Edition or completed work.
     const create = this.commands.bind(button('New project', () => this.newProject('text'), 'primary library-new-project'), 'new');
-    actions.prepend(choices, create); this.libraryRender = render;
-    await render(layout);
+    actions.prepend(create);
+    const browser = new LibraryBrowser(content, this.project?.project.project_id ?? null, this.libraryHost((id, reopen) => this.project ? this.openFromLibrary(id, reopen) : this.goToText(id))); this.libraryBrowser = browser;
+    await browser.mount(); if (body.isConnected && !body.closest('[inert]') && this.libraryBrowser === browser) browser.focus();
   }
   private syncToolbar() {
     const eid=this.edition?.translation_edition_id;
@@ -2266,7 +2252,6 @@ class Workbench {
       (!options.golden || (options.golden.preparationId && this.fullscreen.preparation === options.golden.preparationId));
     if (already()) {
       if (options.section) await this.placeSection(options.section);
-      if (options.layout) await this.libraryRender?.(options.layout);
       this.fullscreen!.root.focus({preventScroll: true}); if (!this.restoring && !this.jumping) this.remember(); return true;
     }
     // A view still fading out goes at once; the new view takes over what it was to restore.
@@ -2328,7 +2313,7 @@ class Workbench {
   /** What a place shows; drawn again when the edition it shows changes. */
   private async mountPlace(view: PlaceView, options: PlaceOptions = {}) {
     const {name, body, actions} = view;
-    if (name === 'library') {view.dispose = () => {this.libraryBrowser?.dispose(); this.libraryBrowser = null; this.projectsView?.dispose(); this.projectsView = null;}; await this.libraryPlace(body, actions, options.layout);}
+    if (name === 'library') {view.dispose = () => {this.libraryBrowser?.dispose(); this.libraryBrowser = null;}; await this.libraryPlace(body, actions);}
     else if (name === 'settings') await this.settingsPlace(body, view, isSettingsSection(options.section) ? options.section : undefined);
     else if (name === 'notes') await this.notesPlace(body, view);
     else if (name === 'processing') await this.processingPanel(body);

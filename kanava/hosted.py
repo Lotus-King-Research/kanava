@@ -255,9 +255,9 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
         return await shared.inventory(account, services)
 
     @app.get('/api/library')
-    async def browse_library(request: Request, query: str = '', offset: int = 0, limit: int = 40):
+    async def browse_library(request: Request, query: str = '', offset: int = 0, limit: int = 40, order: str = 'activity', show: str = 'active'):
         account, services = await own_library(request)
-        return await shared.browse(account, services, query, offset, limit)
+        return await shared.browse(account, services, query, offset, limit, order, show)
 
     @app.get('/api/library/desk')
     async def library_desk(request: Request, ids: str = '', overview: bool = False):

@@ -48,11 +48,6 @@ test.describe('Stage 1 · one page kit', () => {
       await place(page, name);
       const measured = await page.evaluate(frame);
       expect.soft(measured.title, `${name}: title ${measured.title} against content ${measured.content}`).toBe(measured.content);
-      if (name === 'Library') {
-        await page.getByRole('button', {name: 'Table', exact: true}).click(); await page.waitForTimeout(400);
-        const table = await page.evaluate(frame); expect.soft(table.title, `Library table`).toBe(table.content);
-        await page.getByRole('button', {name: 'List', exact: true}).click();
-      }
       await page.keyboard.press('Escape'); await page.waitForTimeout(200);
     }
   });
@@ -280,7 +275,9 @@ test.describe('Stage 4 · completeness', () => {
     expect(ours.map((text: {edition_name: string; count: number; segment_id: number}) => [text.edition_name, text.count, text.segment_id]).sort())
       .toEqual([['Readable translation', 1, 9], ['Word translation', 1, 9]]);
     await page.goto('/');
+    // The Library's strip says how much waits; its list names each text and edition.
     const band = page.getByRole('region', {name: 'Waiting for you', exact: true});
+    await band.getByRole('button', {name: /^Waiting for you: \d+ passages? in \d+ projects?/}).click();
     const text = band.getByRole('button', {name: `${p.project.title}, Readable: 1 passage waits for you`, exact: true});
     await expect(text).toBeVisible(); await text.click();
     await expect(page.locator('#app')).toHaveAttribute('data-project', p.project.project_id);
