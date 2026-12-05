@@ -6,7 +6,7 @@ const row=(page:Page,id:number)=>page.locator(`.pair-row[data-segment="${id}"]`)
 // A passage's notes are threads in its Review tab, the passage conversation.
 const pane=(page:Page)=>page.locator('#passage-inspector .conversation');
 const title=(page:Page)=>page.locator('#passage-inspector .inspector-header .pane-title');
-async function pair(page:Page,id=1){await row(page,id).hover();await row(page,id).getByRole('button',{name:'Review',exact:true}).click();await expect(title(page)).toHaveText(`Passage ${String(id).padStart(2,'0')}`);await expect(pane(page)).toBeVisible();}
+async function pair(page:Page,id=1){await row(page,id).hover();await row(page,id).getByRole('button',{name:'Review',exact:true}).click();await expect(title(page)).toHaveText(`Passage ${id}`);await expect(pane(page)).toBeVisible();}
 const start=(page:Page)=>pane(page).getByRole('textbox',{name:'New note',exact:true});
 const thread=(page:Page,text:string)=>pane(page).locator('.conv-thread').filter({hasText:text});
 async function post(page:Page,body:string){await start(page).fill(body);await pane(page).locator('.conv-start').getByRole('button',{name:'Add note',exact:true}).click();await expect(thread(page,body)).toBeVisible();}
@@ -22,8 +22,8 @@ test('pair annotations and project Notes are two views of the same threads',asyn
   await reply(card,'A nested reply.');await expect(card.locator('.conv-message')).toHaveCount(3);await expect(card.locator('.conv-message').nth(2)).toContainText('to You');
   // The project's notes are a dialog; choosing a thread's passage opens that passage's conversation.
   await pane(page).getByRole('button',{name:'All project notes',exact:true}).click();const notes=projectNotes(page);await expect(notes.locator('.thread-context')).toHaveText('Project notes');await expect(notes.locator('.thread-card')).toContainText('Clarify the first passage.');
-  await postNote(notes,'Project-wide convention.');await notes.locator('.thread-card').filter({hasText:'Clarify the first passage.'}).getByRole('button',{name:'Passage 01',exact:true}).click();
-  await expect(page.getByRole('region', {name: 'Notes', exact: true})).toHaveCount(0);await expect(page.getByRole('tab',{name:/^Review/})).toHaveAttribute('aria-selected','true');await expect(title(page)).toHaveText('Passage 01');await expect(thread(page,'Clarify the first passage.')).toBeVisible();
+  await postNote(notes,'Project-wide convention.');await notes.locator('.thread-card').filter({hasText:'Clarify the first passage.'}).getByRole('button',{name:'Passage 1',exact:true}).click();
+  await expect(page.getByRole('region', {name: 'Notes', exact: true})).toHaveCount(0);await expect(page.getByRole('tab',{name:/^Review/})).toHaveAttribute('aria-selected','true');await expect(title(page)).toHaveText('Passage 1');await expect(thread(page,'Clarify the first passage.')).toBeVisible();
   await pair(page,2);await expect(pane(page).locator('.conv-thread[data-status]')).toHaveCount(0);await pair(page,1);await expect(pane(page).locator('.conv-thread[data-status]')).toHaveCount(1);
   await expect(row(page,1).getByRole('button',{name:'Review',exact:true})).toHaveAttribute('data-open','true');
 });
@@ -79,7 +79,7 @@ test('a delayed pair-note response cannot reopen a closed pane or change another
   await page.route('**/api/projects/*/threads?*',async route=>{if(!first)return route.continue();first=false;const response=await route.fetch();arrived();await held;await route.fulfill({response});});
   await row(page,1).hover();await row(page,1).getByRole('button',{name:'Review',exact:true}).click();await sent;await row(page,1).hover();await row(page,1).getByRole('button',{name:'Review',exact:true}).click();release();
   await expect(page.locator('.inspector')).toBeHidden();await expect(row(page,1).getByRole('button',{name:'Review',exact:true})).toHaveAttribute('aria-expanded','false');
-  await pair(page,2);await expect(title(page)).toHaveText('Passage 02');
+  await pair(page,2);await expect(title(page)).toHaveText('Passage 2');
 });
 
 test('filtered notes search includes comments without turning them into duplicate top-level posts',async({page})=>{

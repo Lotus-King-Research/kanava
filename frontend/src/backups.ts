@@ -1,5 +1,5 @@
 import {hostedAccount} from './account';
-import {api, button, clientId, el, field, input, notify, operation, report} from './client';
+import {actionBar, api, button, clientId, el, field, input, notify, operation, report} from './client';
 import {autosave, formSave} from './autosave';
 import {exactly, stamped, timestamp} from './dates';
 
@@ -27,7 +27,7 @@ export class BackupPane {
     const fields = [enabled, directory, interval]; for (const control of fields) control.disabled = true;
     const toggle = field('Automatic backups', enabled); toggle.classList.add('backup-toggle');
     container.append(toggle, field('Backup directory', directory, 'Choose a location outside the library.'), field('Interval (minutes)', interval), this.status);
-    container.append(button('Back up now', async () => { await flush(); await api('/backups', 'POST'); notify('Backup queued.'); await this.refresh(); }, 'primary'));
+    container.append(actionBar(button('Back up now', async () => { await flush(); await api('/backups', 'POST'); notify('Backup queued.'); await this.refresh(); }, 'primary')));
     const restore = el('details', 'backup-restore'); restore.append(el('summary', '', 'Restore a portable archive'));
     const file = input(); file.type = 'file'; file.accept = '.kanava,.zip';
     const destination = input(this.data.restore_directory);
@@ -42,7 +42,7 @@ export class BackupPane {
         result.textContent = 'Restore queued. Current library stays open.'; await this.refresh();
       } finally { start.disabled = false; }
     }, 'primary');
-    restore.append(el('p', 'muted', 'Processing starts paused in the restored library.'), field('Archive file', file), field('New library directory', destination), start, result);
+    restore.append(el('p', 'muted', 'Processing starts paused in the restored library.'), field('Archive file', file), field('New library directory', destination), result, actionBar(start));
     container.append(restore, el('h3', '', 'Backup and restore history'), this.activity);
     this.renderStatus(); this.poll();
     const recovered = await preferences.restore();

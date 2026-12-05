@@ -209,7 +209,7 @@ test('the foot names what is open by whose turn it is, and Ready acknowledges it
   const asked = await note(page, pid, eid, 'Ask about the verb.', 'translator'); await note(page, pid, eid, 'A note to come back to.');
   await show(page);
   await expect(foot(page).locator('.inspector-standing')).toHaveText('The translator is writing a reply');
-  await expect(foot(page).locator('.inspector-sentence')).toHaveText('One thread is yours to settle, one waits for the translator, and one is open. Ready acknowledges them.');
+  await expect(foot(page).locator('.inspector-sentence')).toHaveText('One point is yours to settle, one waits for the translator, and one is open. Ready acknowledges them.');
   await expect(page.getByRole('tab', {name: /^Review/})).toHaveText('Review3');
   await foot(page).getByRole('button', {name: 'Mark Ready', exact: true}).click();
   await expect(row(page)).toHaveAttribute('data-ready', 'true'); await expect(foot(page).locator('.inspector-standing')).toHaveText('Ready');

@@ -62,20 +62,32 @@ READY_MARKS = """
     WHERE rd.edition_id=? AND rd.ready=1"""
 
 
-def finding_count(issues, review):
-    """AI findings on a revision: its translation issues and the latest AI review's findings.
-    A review that did not pass without naming a finding still counts as one."""
+# What Ready asks a person to acknowledge on a revision, counted where the passage is marked (coherence review V5):
+# its validation diagnostics, and the glossary and guideline checks retained when it was reviewed. A check against a
+# glossary that changed since is the passage's policy update, which the policy_updates flag carries.
+VALIDATION_FINDINGS = """(SELECT COALESCE(json_array_length(json_extract(va.content,'$.diagnostics')),0)
+    FROM records vr JOIN artifacts va ON va.hash=vr.artifact_ref WHERE vr.id={validation})"""
+TERM_FINDINGS = """(SELECT COALESCE(json_array_length(json_extract(pa.content,'$.findings')),0)
+    FROM records pr JOIN artifacts pa ON pa.hash=pr.artifact_ref WHERE pr.id='policy_check_'||{revision})"""
+
+
+def finding_count(issues, review, checks=0):
+    """Findings on a revision: its translation issues, the latest AI review's findings, and `checks`, its validation
+    diagnostics and retained glossary checks. A review that did not pass without naming a finding still counts as one."""
     if not review:
-        return issues
-    return issues + len(review['findings']) + int(review['outcome'] != 'pass' and not review['findings'])
+        return issues + checks
+    return issues + checks + len(review['findings']) + int(review['outcome'] != 'pass' and not review['findings'])
 
 
 def ai_findings(db, head):
-    """The AI finding count for one head revision, as the passage filter counts it."""
+    """The finding count for one head revision, as the passage filter, the gutter and Contents count it: everything
+    Ready asks to acknowledge as a finding."""
     if not head:
         return 0
     review = db.execute(AI_REVIEW.format(revision='?'), (head['pair_revision_id'],)).fetchone()
-    return finding_count(len(head.get('translation_issues') or []), json.loads(review[0]) if review else None)
+    validation = db.execute('SELECT ' + VALIDATION_FINDINGS.format(validation='?'), (head.get('validation_record_id'),)).fetchone()[0] or 0
+    terms = db.execute('SELECT ' + TERM_FINDINGS.format(revision='?'), (head['pair_revision_id'],)).fetchone()[0] or 0
+    return finding_count(len(head.get('translation_issues') or []), json.loads(review[0]) if review else None, validation + terms)
 
 
 def human_ready(row, edition_id):
@@ -145,6 +157,8 @@ class Passages:
                   COALESCE(json_extract(d.data,'$.text'),v.target_text,'') AS target_text,
                   h.record_id AS head_id,h.revision,hr.artifact_ref AS head_ref,v.policy_ref AS head_policy,
                   COALESCE(json_array_length(json_extract(ha.content,'$.translation_issues')),0) AS translation_findings,
+                  COALESCE(""" + VALIDATION_FINDINGS.format(validation="json_extract(ha.content,'$.validation_record_id')") + """,0)
+                    + COALESCE(""" + TERM_FINDINGS.format(revision='h.record_id') + """,0) AS check_findings,
                   json_extract(d.data,'$.policy_snapshot_ref') AS draft_policy,
                   """ + DIRTY + """ AS dirty,
                   CASE WHEN d.record_id IS NOT NULL THEN json_extract(d.data,'$.alignment_valid') ELSE h.record_id IS NOT NULL END AS aligned,
@@ -184,20 +198,61 @@ class Passages:
                 review = json.loads(row['ai_review']) if row['ai_review'] else None
                 flags = dict(untranslated=not bool(target.strip()), draft=bool(row['dirty']),
                     alignment=bool(target.strip()) and not bool(row['aligned']),
-                    ai_findings=bool(finding_count(row['translation_findings'], review)),
+                    ai_findings=bool(finding_count(row['translation_findings'], review, row['check_findings'] or 0)),
                     policy_updates=policy_changed, not_ready=not ready, ready=ready)
                 for key, value in flags.items():
                     counts[key] += int(value)
                 if not include_items or status != 'all' and not flags[status]:
                     continue
                 content = json.loads(row['source_content']) if row['source_content'] else None
+                # Where Find's words occur in the passage, for its marks and its "n of N" (coherence review W2): the
+                # Tibetan's occurrences first, then the translation's, as the editor marks them.
+                matches = ((source.count(query) if scope in {'all', 'source'} else 0)
+                           + (target.count(query) if scope in {'all', 'target'} else 0)) if query else 0
                 items.append({'segment_id': row['segment_id'], 'source_length': len(source), 'target_length': len(target),
+                    **({'matches': matches} if query else {}),
                     'type': row['type'], 'formatting': row['formatting'], 'list_item_id': row['list_item_id'],
                     'heading': (target or source)[:180] if row['formatting'].startswith('h') else '',
                     **({'source_content': content} if content else {}),
                     'statuses': [key for key, value in flags.items() if value]})
             return {'text_version_id': edition.text_version_id, 'total': len(rows), 'items': items, 'counts': counts,
                     'query': query, 'scope': scope, 'status': status}
+
+    def waiting(self, edition_id, db):
+        """Waiting for you on one edition (coherence review W4): its passages with findings and no Ready mark on the
+        version shown, which is what a passage's inspector foot calls Waiting for you (a passage marked Ready stays Ready
+        there after a glossary or guideline change: that is its policy update, not a finding). Findings live on accepted
+        revisions, so only those are read: an untranslated text costs nothing, and no glossary is compared."""
+        rows = db.execute("""
+            SELECT h.segment_id,h.record_id AS head_id,h.revision,hr.artifact_ref AS head_ref,
+              COALESCE(json_array_length(json_extract(ha.content,'$.translation_issues')),0) AS translation_findings,
+              COALESCE(""" + VALIDATION_FINDINGS.format(validation="json_extract(ha.content,'$.validation_record_id')") + """,0)
+                + COALESCE(""" + TERM_FINDINGS.format(revision='h.record_id') + """,0) AS check_findings,
+              """ + DIRTY + """ AS dirty,
+              rd.revision AS ready_revision,rd.ready,rd.policy_ref AS ready_policy,
+              re.kind AS ready_kind,re.entity_id AS ready_edition,ra.content AS ready_event,
+              (""" + AI_REVIEW.format(revision='h.record_id') + """) AS ai_review
+            FROM heads h
+            LEFT JOIN revisions v ON v.id=h.record_id
+            LEFT JOIN records hr ON hr.id=h.record_id
+            LEFT JOIN artifacts ha ON ha.hash=hr.artifact_ref
+            LEFT JOIN drafts d ON d.edition_id=h.edition_id AND d.segment_id=h.segment_id
+            LEFT JOIN records mr ON mr.id=h.record_id||'_marks'
+            LEFT JOIN artifacts ma ON ma.hash=mr.artifact_ref
+            LEFT JOIN ready rd ON rd.edition_id=h.edition_id AND rd.segment_id=h.segment_id
+            LEFT JOIN events re ON re.event_id=rd.event_id
+            LEFT JOIN artifacts ra ON ra.hash=re.artifact_ref
+            WHERE h.edition_id=? ORDER BY h.segment_id""", (edition_id,))
+        count, first = 0, None
+        for row in rows:
+            review = json.loads(row['ai_review']) if row['ai_review'] else None
+            if not finding_count(row['translation_findings'], review, row['check_findings'] or 0):
+                continue
+            if human_ready(row, edition_id) and not row['dirty']:
+                continue
+            count += 1
+            first = row['segment_id'] if first is None else first
+        return {'count': count, 'first': first}
 
     def _outdated(self, db, edition):
         """Whether the policy a decision was retained under differs, for one passage's source, from the

@@ -59,10 +59,10 @@ export function segmentationStatus(source?: SourceStatus): string {
   switch (summary.state) {
     case 'running': return 'Dividing into passages…';
     case 'queued': return summary.worker_running ? 'Waiting to divide into passages.' : 'Processing is off.';
-    case 'paused': return 'Segmentation paused.';
+    case 'paused': return 'Dividing into passages · paused.';
     case 'blocked':
-    case 'failed': return `Segmentation ${describe(summary).text.toLowerCase()}.`;
-    case 'idle': return 'Awaiting segmentation.';
+    case 'failed': return `Dividing into passages · ${describe(summary).text.toLowerCase()}.`;
+    case 'idle': return 'Waiting to divide into passages.';
   }
 }
 

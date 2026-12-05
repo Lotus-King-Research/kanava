@@ -1,4 +1,4 @@
-import {api, button, el, field, input, report} from './client';
+import {actionBar, api, button, el, field, input, report} from './client';
 
 interface CorpusSource {
   repository: string;
@@ -43,8 +43,10 @@ export function mountConcordanceSources(container: HTMLElement, projectId?: stri
   connect.disabled = true;
   url.addEventListener('input', () => {connect.disabled = !url.value.trim();});
   url.addEventListener('keydown', event => {if (event.key === 'Enter' && !connect.disabled) connect.click();});
-  panel.append(el('summary', '', 'Tibetan concordance corpora'), list, button('Refresh status', refresh, 'quiet'));
-  if (!disabled) panel.append(field('GitHub repository URL', url), connect);
+  // The corpus list, then connecting another: its field, then one action bar with Refresh and Connect, last.
+  panel.append(el('summary', '', 'Tibetan concordance corpora'), list);
+  if (!disabled) panel.append(field('GitHub repository URL', url));
+  panel.append(actionBar(button('Refresh status', refresh, 'quiet'), disabled ? null : connect));
   panel.addEventListener('toggle', () => {if (panel.open) void refresh().catch(report);});
   container.append(panel);
 }

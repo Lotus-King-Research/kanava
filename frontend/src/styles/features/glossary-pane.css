@@ -2,7 +2,7 @@
    disclosure come from the pane kit; this file adds only what is glossary-specific. */
 @layer features {
   .glossary-pane { font-family: var(--font-ui); }
-  .glossary-tools { display: flex; flex-shrink: 0; align-items: center; gap: var(--space-1); }
+  .glossary-tools, .pane-section-tools { display: flex; flex-shrink: 0; align-items: center; gap: var(--space-1); }
   .glossary-section > select { width: 100%; }
   .glossary-collection-state { margin: var(--space-2) 0 var(--space-3); font-size: var(--text-sm); }
   .glossary-table-launch { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding-top: var(--space-2); }
@@ -37,15 +37,14 @@
 
   .glossary-recovery-link { display: block; margin-bottom: var(--space-3); padding: var(--space-2) 0; color: var(--accent-text); font-size: var(--text-sm); line-height: var(--leading-prose); text-align: left; text-decoration: underline; text-underline-offset: .25em; white-space: normal; }
   .glossary-reference-note { padding: 0; font-size: var(--text-sm); line-height: var(--leading-prose); text-align: left; white-space: normal; }
-  .glossary-advanced .glossary-section { margin: 0; padding: var(--space-3) 0; border: 0; }
-  .glossary-advanced .glossary-section-heading { margin: 0; }
-  .glossary-settings, .glossary-advanced .shared-collections { padding-top: var(--space-3); border-top: 1px solid var(--hairline); }
-  .glossary-settings > summary, .glossary-advanced .shared-collections > summary { font-size: var(--text-sm); }
+  :is(.glossary-advanced, .collection-advanced) :is(.glossary-section, .pane-section) { margin: 0; padding: var(--space-3) 0; border: 0; }
+  :is(.glossary-advanced .glossary-section-heading, .collection-advanced .pane-section-header) { margin: 0; }
+  .glossary-settings, :is(.glossary-advanced, .collection-advanced) .shared-collections { padding-top: var(--space-3); border-top: 1px solid var(--hairline); }
   .glossary-settings-editor .panel-actions { gap: var(--space-2); }
   .glossary-collection-state .glossary-use { min-height: 0; padding: 0; color: var(--accent-text); font-size: inherit; text-decoration: underline; text-underline-offset: .25em; }
 
   .glossary-help { line-height: var(--leading-prose); }
-  .glossary-help h3 { margin: 0 0 var(--space-3); font-size: var(--text-lg); }
-  .glossary-help h4 { margin: var(--space-6) 0 var(--space-1); font-size: var(--text-md); }
+  .glossary-help h3 { margin: 0 0 var(--space-3); }
+  .glossary-help h4 { margin: var(--space-6) 0 var(--space-1); }
   .glossary-help p { margin: 0; }
 }

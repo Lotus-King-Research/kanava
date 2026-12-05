@@ -1,4 +1,4 @@
-import {chooseProject, goToPassage, menuCommand, showRail, openSettings} from './navigation_helpers';
+import {chooseProject, goToPassage, menuCommand, showRail, openSettings, readingCommand} from './navigation_helpers';
 import {test, expect} from '@playwright/test';
 import {selectView} from './view_helpers';
 
@@ -13,8 +13,8 @@ test('reader keeps logical grouping, all layouts, saved position, and exact edit
   const first = page.locator('.reading-unit[data-segment="1"]');
   expect(await first.locator('[data-reader-part]').evaluateAll(nodes => nodes.map(node => (node as HTMLElement).dataset.readerPart))).toEqual(['target', 'source']);
   await expect(page.getByRole('button', {name: 'Next passages'})).toHaveCount(0);
-  // The reading layout is one of Read's options, in the menu under Reading.
-  await menuCommand(page, 'Translation + phonetics + Tibetan');
+  // The reading layout is one of Read's options, in the bar's Reading control.
+  await readingCommand(page, 'Translation + phonetics + Tibetan');
   await expect(first.locator('[data-reader-part]')).toHaveCount(3);
   await goToPassage(page, 24);
   const chosen = page.locator('.reading-unit[data-segment="24"]'); await expect(chosen.locator('.source-text')).toBeVisible();
@@ -22,7 +22,7 @@ test('reader keeps logical grouping, all layouts, saved position, and exact edit
     const state = await (await page.request.get(`/api/editions/${edition}/reading-position`)).json(); return state.position?.segment_id;
   }).toBe(24);
   await page.reload(); await expect(chosen.locator('.source-text')).toBeVisible();
-  await page.getByRole('button', {name: 'Application menu', exact: true}).click();
+  await page.getByRole('button', {name: 'Reading layout', exact: true}).click();
   await expect(page.getByRole('menuitemradio', {name: 'Translation + phonetics + Tibetan', exact: true})).toHaveAttribute('aria-checked', 'true'); await page.keyboard.press('Escape');
   await expect(chosen.locator('.source-text')).toBeVisible();
   await chosen.getByRole('button', {name: 'Edit passage', exact: true}).click();
@@ -100,14 +100,14 @@ test('a reader opened before segmentation shows arriving passages automatically'
   const response = await page.request.post('/api/projects', {headers: {'X-Kanava-Client': 'reader-fixture', 'X-Operation-Id': 'waiting-reader-fixture'}, data: {title: 'Waiting reader fixture', text: 'བོད།', auto_process: false}});
   expect(response.ok(), await response.text()).toBeTruthy(); const fixture = await response.json();
   await page.goto('/'); await chooseProject(page, /Waiting reader fixture/);
-  await expect(page.locator('.segmentation-status')).toHaveText('Segmentation paused.');
+  await expect(page.locator('.segmentation-status')).toHaveText('Dividing into passages · paused.');
   await expect(page.locator('.source-preview')).toHaveText('བོད།');
   await expect(page.locator('.outline-rail .rail-nav')).toBeHidden();
   await expect(page.locator('.outline-rail')).not.toContainText('1 / 0');
   await page.getByRole('button', {name: 'Read', exact: true}).click();
-  await expect(page.locator('.segmentation-status')).toHaveText('Segmentation paused.');
+  await expect(page.locator('.segmentation-status')).toHaveText('Dividing into passages · paused.');
   await page.request.post(`/__test/jobs/block/${fixture.project.project_id}`, {headers: {'X-Kanava-Client': 'reader-fixture'}});
-  await expect(page.locator('.segmentation-status')).toHaveText('Segmentation blocked · rate limited.');
+  await expect(page.locator('.segmentation-status')).toHaveText('Dividing into passages · blocked · rate limited.');
   const edition = fixture.editions.find((item: {purpose: string}) => item.purpose === 'readable');
   const archive = await page.request.patch(`/api/editions/${edition.translation_edition_id}`, {
     headers: {'X-Kanava-Client': 'reader-fixture'},

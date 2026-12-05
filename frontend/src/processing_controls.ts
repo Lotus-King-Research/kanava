@@ -3,7 +3,7 @@ import type {ProcessingSettings} from './types';
 
 export function processingControls(settings?: ProcessingSettings) {
   const mode = select([
-    {value: 'segment', label: 'Segment by segment'},
+    {value: 'segment', label: 'Passage by passage'},
     {value: 'batch', label: 'Batch'},
     {value: 'whole', label: 'Whole text'},
   ], settings?.mode ?? 'segment');

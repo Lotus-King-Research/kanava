@@ -8,7 +8,9 @@ import type {Edition, Mark, Row, SourceContent} from './types';
 
 export type Layout = 'target' | 'target_phonetics' | 'target_phonetics_source' | 'source' | 'target_source';
 type Side = 'target' | 'source' | 'phonetic';
-export type Item = {segment_id: number; source_length: number; target_length: number; type: 'verse' | 'prose'; formatting: string; heading: string; source_content?: SourceContent; list_item_id?: string | null; statuses?: string[]; fixed_boundaries?: boolean};
+export type Item = {segment_id: number; source_length: number; target_length: number; type: 'verse' | 'prose'; formatting: string; heading: string; source_content?: SourceContent; list_item_id?: string | null; statuses?: string[];
+  /** With Find's words, how often they occur in the passage (its Tibetan, then its translation). */
+  matches?: number; fixed_boundaries?: boolean};
 type Join = 'first' | 'lead' | 'line' | 'paragraph' | 'break' | 'heading';
 // A list's items share an id prefix ("l7-2" is item 2 of list 7); ids without that
 // convention all count as one list.
@@ -364,9 +366,13 @@ export class TextViewport {
     for (const [id, node] of this.mounted) { const box = node.getBoundingClientRect(); if (box.top <= y && box.bottom > y) return id; }
     return null;
   }
-  /** Changes the text area's own layout (focus mode's margins) and keeps the reading position through it. */
-  relayout(change: () => void) {
-    this.retained = this.capturePosition(undefined, true) ?? this.position; change(); this.reflow();
+  /** Changes the text area's own layout (focus mode's margins, the inspector making room) and keeps the reading position
+   * through it. A passage named to hold, while it is in view, keeps its place on screen instead: the passage being worked
+   * on when the text re-breaks for the inspector (coherence review Q8). */
+  relayout(change: () => void, hold: number | null = null) {
+    const row = hold === null ? undefined : this.mounted.get(hold), box = row?.getBoundingClientRect();
+    const shown = !!box && box.bottom > this.visibleTop() && box.top < this.scroll.getBoundingClientRect().bottom;
+    this.retained = (shown ? this.capturePosition(hold!) : null) ?? this.capturePosition(undefined, true) ?? this.position; change(); this.reflow();
   }
   async reveal(id: number, side: Side = 'target', atEnd = false) {
     if (!this.mounted.has(id) || !this.cache.has(id)) await this.jump(id);

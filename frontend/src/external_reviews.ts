@@ -246,6 +246,9 @@ export class ExternalReviewPane {
     const header = el('div', 'pane-section-header'); header.append(el('h3', 'pane-section-label', 'External review'));
     this.update.hidden = true;
     this.root.append(header, this.status, this.update, this.list, this.paging);
+    // A passage with no external review shows no section for it (coherence review A5); it keeps polling, so a review
+    // that arrives appears in place.
+    this.root.dataset.empty = 'true';
     this.status.setAttribute('role', 'status'); this.timer = window.setTimeout(() => void this.poll(), 0);
   }
   private async poll() {
@@ -288,6 +291,7 @@ export class ExternalReviewPane {
           previous = node;
         }
         this.status.textContent = page.total ? `${offset + 1}–${offset + page.items.length} of ${page.total} review records · one page loaded` : 'No external review recorded for this passage.';
+        if (page.total) delete this.root.dataset.empty; else this.root.dataset.empty = 'true';
         // The navigation controls are stable while a reader has keyboard focus there.
         if (explicit || !this.paging.contains(document.activeElement)) {
           const focused = this.paging.contains(document.activeElement);

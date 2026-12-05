@@ -120,7 +120,7 @@ test('source selection waits for a pending pipeline change and project autosave'
     await settings.getByLabel('Title', {exact: true}).first().fill(`${p.project.title} edited`);
     const selected = page.waitForResponse(response => response.url().endsWith(`/projects/${project}`) && response.request().method() === 'PATCH');
     await settingsSection(settings, 'Sources');
-    await settings.getByRole('button', {name: 'Use this source edition', exact: true}).click();
+    await settings.getByRole('button', {name: 'Show this source', exact: true}).click();
     release(); await done;
     expect((await selected).ok()).toBeTruthy();
     await expect.poll(async () => (await (await page.request.get(`/api/projects/${project}`)).json()).project.title).toBe(`${p.project.title} edited`);
@@ -144,7 +144,7 @@ test('edits made while source selection is in flight use the updated version', a
   try {
     await page.goto('/'); await chooseProject(page, new RegExp(p.project.title));
     const settings = await openProjectSettings(page, 'Sources');
-    await settings.getByRole('button', {name: 'Use this source edition', exact: true}).click(); await requested;
+    await settings.getByRole('button', {name: 'Show this source', exact: true}).click(); await requested;
     const saved = page.waitForResponse(response => response.url().endsWith('/management') && response.request().method() === 'PATCH');
     await settingsSection(settings, 'General');
     await settings.getByLabel('Title', {exact: true}).first().fill(`${p.project.title} after selection`);

@@ -4,7 +4,8 @@ import {when} from './dates';
 import {glossaryFields, type GridRow} from './glossary_data';
 import {backgroundSummaries, backgroundJournal, type BackgroundSummary} from './policy_background';
 import {exportCollection, guidelinePresets, policyRecoveryHistory, policyImpact, type PolicyImpact} from './policy_extras';
-import {api, ApiError, button, clientId, dialog, el, field, input, notify, operation, report, select} from './client';
+import {actionBar, api, ApiError, apart, button, clientId, dialog, el, field, input, notify, operation, report, select} from './client';
+import {disclosure, fillSection, paneSection} from './page_kit';
 import {importPolicies} from './policy_imports';
 import {policyConflictLabel, policyValue} from './policy_display';
 import {applyPolicyProseChoice, changePolicyFields, changePolicy, indexPolicyEntries, emptyPolicyHistory, movePolicyHistory, recordPolicy, type PolicyPath, type PolicyFocus, type PolicyAction} from './policy_history';
@@ -125,6 +126,14 @@ export class PolicyPane {
   private termView = {search: '', lifecycle: 'all', order: 'stored', page: 0, open: new Set<string>()};
   private readonly content = el('div', 'policy-editor');
   private readonly status = el('p', 'muted policy-save-status');
+  /** Guidelines' place shows where its draft stands in its header's save line (placeStatus). */
+  private statusPlaced = false;
+  /** Guidelines' Advanced: its groups, filled for the collection shown, its control, and whether it was left open. */
+  private groups: {management: HTMLElement; history: HTMLElement; settings: HTMLElement} | null = null;
+  private advanced: {panel: {open: boolean; set(open: boolean): Promise<void>}; toggle: HTMLButtonElement} | null = null;
+  private advancedOpen = false;
+  /** The collection not applied yet whose settings Advanced was opened for, once: closing it again is respected. */
+  private settingsShown = '';
   private get contextKey() {return policyChoiceKey(this.library, this.projectId, this.edition.translation_edition_id);}
   /** Guidelines and the Glossary's editor share the collection and draft this window last worked on, so a draft and its
    * undo continue from one to the other. The Glossary's editor follows its own menu: it reads the shared draft only for
@@ -147,6 +156,10 @@ export class PolicyPane {
     if (this.root.isConnected) {const ids = new Set(retained.items.map(d => d.id));for (const j of journals) if (j.policy.scope === 'global' || j.project_id === this.projectId && (j.policy.scope === 'project' || j.policy.scope_id === this.edition.translation_edition_id)) ids.add(j.draft_id);if (ids.size) this.root.prepend(button(`${ids.size}${retained.next_before ? '+' : ''} unfinished drafts · Review and recover`, () => this.recoveries(), 'quiet glossary-recovery-link'));}
   }
   async openRecovery() {await this.recoveries();}
+  /** Where the draft stands goes to the place's save line: the status takes the slot's place in the header. */
+  placeStatus(slot: HTMLElement) {this.status.classList.add('place-save');slot.replaceWith(this.status);this.statusPlaced = true;}
+  /** Advanced, open: where an undo returns focus to one of the collection's settings, or a test or a link asks for it. */
+  async openAdvanced() {if (!this.advanced || this.advanced.panel.open) return;this.advancedOpen = true;this.advanced.toggle.setAttribute('aria-expanded', 'true');await this.advanced.panel.set(true);}
   async openHistory(id?:string) {const value=id?this.relevant().find(p=>p.policy_id===id):this.current;if(value?.revision)await this.history(await completePolicy(value));}
   /** Whether this editor holds unapplied changes to the collection. Only Apply changes applies them. */
   pendingFor(policyId: string) {return !!this.draft && this.current?.policy_id === policyId;}
@@ -155,14 +168,29 @@ export class PolicyPane {
     this.root.replaceChildren();
     if (this.host) this.choice = this.host.collection;
     else {
-      this.root.append(sharedCollections(this.projectId, this.edition, async () => {await this.draft?.flush();}, context => {this.context = context;if (this.root.isConnected) this.render();}, {policies: this.policies, context: this.context}));
       const options = [{label: 'New collection', value: ''}, ...this.relevant().map(p => ({label: `${p.name} · ${scopes[p.scope] ?? p.scope} · revision ${p.revision}${p.active ? '' : ' · retired'}`, value: p.policy_id}))];
       if (this.choice && !options.some(p => p.value === this.choice)) options.push({label: 'Unsaved collection', value: this.choice});
       const menu = select(options, this.choice);menu.onchange = () => {const selected = menu.value;void (async () => {await this.draft?.flush();this.choice = selected;recoveryStorage.removeItem(this.contextKey + ':draft');await this.edit();})().catch(report);};
-      this.root.append(button('Import collection', () => {if (this.draft) throw new Error('Apply or discard the draft before importing.');importPolicies(this.projectId, this.edition, this.relevant(), async policy => {if (!this.draft) this.current = policy;await this.acceptSaved(policy, null);});}, 'quiet'), button('Recover unsaved changes', () => this.recoveries(), 'quiet'), field('Collection', menu));
+      // Guidelines in the Glossary's frame (coherence review A4): the collection first, then its guidelines, then Advanced
+      // with the Glossary's groups in the Glossary's order.
+      const create = button('New collection', () => {if (!menu.value) return;menu.value = '';menu.dispatchEvent(new Event('change'));}, 'quiet');
+      const collection = paneSection('Collection', [create], 'policy-collection');collection.append(field('Collection', menu));
+      this.root.append(collection);
     }
-    this.root.append(this.status, this.content);
-    const conflicts = el('div', 'policy-conflicts');for (const conflict of this.context.effective.conflicts) conflicts.append(el('p', 'finding', `${conflict.headword} — ${conflict.message}`));this.root.append(conflicts);
+    if (!this.statusPlaced) this.root.append(this.status);
+    this.root.append(this.content);
+    const conflicts = el('div', 'policy-conflicts');for (const conflict of this.context.effective.conflicts) conflicts.append(el('p', 'finding', `${conflict.headword} — ${conflict.message}`));
+    if (this.host) this.root.append(conflicts);
+    else {
+      const groups = {management: paneSection('Collection management'), history: paneSection('History and recovery'), settings: paneSection('Collection settings')};
+      const body = el('div', 'collection-advanced-content');
+      body.append(groups.management, groups.history, groups.settings, sharedCollections(this.projectId, this.edition, async () => {await this.draft?.flush();}, context => {this.context = context;if (this.root.isConnected) this.render();}, {policies: this.policies, context: this.context}), conflicts);
+      // Advanced stays as it was left when the pane is drawn again.
+      const advanced = disclosure('Advanced', body, 'collection-advanced');
+      advanced.toggle.addEventListener('click', () => {this.advancedOpen = !this.advancedOpen;});
+      if (this.advancedOpen) {advanced.toggle.setAttribute('aria-expanded', 'true');void advanced.panel.set(true);}
+      this.root.append(advanced.box);this.groups = groups;this.advanced = advanced;
+    }
     void this.edit().catch(report);
   }
   private async edit(copy?: Policy, recovered?: PolicyDraftSession) {
@@ -218,15 +246,26 @@ export class PolicyPane {
         if (destination !== this.mode && this.navigate) await this.navigate(destination, value.policy_id);else {this.mode = destination;await this.edit(undefined, this.draft!);}
       } finally {this.historyBusy = false;this.updateHistoryStatus?.();}
     };
-    this.content.onkeydown = event => {if (!(event.metaKey || event.ctrlKey) || event.altKey || event.isComposing || policyComposing()) return;const key = event.key.toLowerCase();if (key === 'z' || key === 'y' && !event.metaKey) {event.preventDefault();event.stopPropagation();void travel(key === 'y' || event.shiftKey ? 'redo' : 'undo').catch(report);}};
-    this.content.onbeforeinput = event => {if (event.inputType === 'historyUndo' || event.inputType === 'historyRedo') {event.preventDefault();event.stopPropagation();if (!event.isComposing && !policyComposing()) void travel(event.inputType === 'historyUndo' ? 'undo' : 'redo').catch(report);}};
-    status();this.content.replaceChildren();const historyBar = el('div', 'panel-actions policy-undo');historyBar.append(undo, redo, historyStatus);this.content.append(historyBar);
-    const name = input(value.name);text(name, ['name'], 'Collection name');this.content.append(field('Collection name', name));
+    // Undo and redo cover every field of the collection: in Guidelines its settings are under Advanced, outside the content.
+    const keys = this.host ? this.content : this.root;
+    keys.onkeydown = event => {if (!(event.metaKey || event.ctrlKey) || event.altKey || event.isComposing || policyComposing()) return;const key = event.key.toLowerCase();if (key === 'z' || key === 'y' && !event.metaKey) {event.preventDefault();event.stopPropagation();void travel(key === 'y' || event.shiftKey ? 'redo' : 'undo').catch(report);}};
+    keys.onbeforeinput = event => {if (event.inputType === 'historyUndo' || event.inputType === 'historyRedo') {event.preventDefault();event.stopPropagation();if (!event.isComposing && !policyComposing()) void travel(event.inputType === 'historyUndo' ? 'undo' : 'redo').catch(report);}};
+    status();this.content.replaceChildren();const historyBar = el('div', 'panel-actions policy-undo');historyBar.append(undo, redo, historyStatus);
+    // The collection's settings: in the Glossary's Collection settings they lead its column; in Guidelines they go to Advanced.
+    const settings: Node[] = [];
+    const name = input(value.name);text(name, ['name'], 'Collection name');settings.push(field('Collection name', name));
     const scope = select([{value: 'global', label: 'Shared glossary · reusable in projects'}, {value: 'project', label: 'This project'}, {value: 'edition', label: 'This translation edition'}], value.scope);scope.disabled = value.revision > 0;scope.dataset.policyField = JSON.stringify(['scope']);
-    scope.onchange = () => {const scopeId = scope.value === 'global' ? null : scope.value === 'project' ? this.projectId : this.edition.translation_edition_id;recordPolicy(history, {label: 'Applies to', at: Date.now(), patches: [{path: ['scope'], before: value.scope, after: scope.value}, {path: ['scope_id'], before: value.scope_id, after: scopeId}], beforeFocus: {path: ['scope']}, afterFocus: {path: ['scope']}});value.scope = scope.value;value.scope_id = scopeId;remember();};this.content.append(field('Applies to', scope));
-    const active = input();active.type = 'checkbox';active.checked = value.active;active.dataset.policyField = JSON.stringify(['active']);active.onchange = () => change(['active'], active.checked, 'Collection active', {beforeFocus: {path: ['active']}, afterFocus: {path: ['active']}});this.content.append(field('Collection active', active));
-    if (old) this.content.append(el('p', 'muted', this.context.effective.collections.some(p => p.policy_id === old.policy_id) ? 'Applied to this edition. Edition overrides take precedence over project and shared terms.' : 'This collection is not applied to this edition.'));
-    if (value.revision && this.navigateImpact) this.content.append(button('Affected passages', () => policyImpact(value, this.navigateImpact!), 'quiet'));
+    scope.onchange = () => {const scopeId = scope.value === 'global' ? null : scope.value === 'project' ? this.projectId : this.edition.translation_edition_id;recordPolicy(history, {label: 'Applies to', at: Date.now(), patches: [{path: ['scope'], before: value.scope, after: scope.value}, {path: ['scope_id'], before: value.scope_id, after: scopeId}], beforeFocus: {path: ['scope']}, afterFocus: {path: ['scope']}});value.scope = scope.value;value.scope_id = scopeId;remember();};settings.push(field('Applies to', scope));
+    const active = input();active.type = 'checkbox';active.checked = value.active;active.dataset.policyField = JSON.stringify(['active']);active.onchange = () => change(['active'], active.checked, 'Collection active', {beforeFocus: {path: ['active']}, afterFocus: {path: ['active']}});settings.push(field('Collection active', active));
+    if (old) settings.push(el('p', 'muted', this.context.effective.collections.some(p => p.policy_id === old.policy_id) ? 'Applied to this edition. Edition overrides take precedence over project and shared terms.' : 'This collection is not applied to this edition.'));
+    if (value.revision && this.navigateImpact) settings.push(button('Affected passages', () => policyImpact(value, this.navigateImpact!), 'quiet'));
+    if (this.host) this.content.append(historyBar, ...settings);
+    else {
+      // Undo and redo stay at hand above the guidelines; the settings are under Advanced, open for a collection not
+      // applied yet, whose name and scope are chosen before its first revision fixes the scope.
+      this.content.append(historyBar);this.groups!.settings.inert = false;fillSection(this.groups!.settings, ...settings);
+      if (!value.revision && this.settingsShown !== value.policy_id) {this.settingsShown = value.policy_id;void this.openAdvanced().catch(report);}
+    }
     const focus = history.focus;
     if (this.mode === 'guidelines') {
       this.content.append(button('Guideline presets', () => guidelinePresets(value.guidelines, async preset => {
@@ -244,27 +283,43 @@ export class PolicyPane {
     // Glossary shows saved collections only, so a draft of one not created yet (a recovered one) keeps its terms in view here.
     if (this.mode !== 'guidelines' || !this.host && !value.revision && (value.entries.length > 0 || focus?.path[0] === 'entries')) {
       const terms = el('details', 'glossary-term-fields');terms.append(el('summary', '', 'All term fields'));terms.open = this.termsOpen || focus?.path[0] === 'entries';
-      terms.ontoggle = () => {if (terms.isConnected) this.termsOpen = terms.open;};this.content.append(terms);this.terms(value, change, text, focus, terms);
+      terms.ontoggle = () => {if (terms.isConnected) this.termsOpen = terms.open;};(this.host ? this.content : this.groups!.settings).append(terms);this.terms(value, change, text, focus, terms);
     }
-    const actions = el('div', 'panel-actions');
-    actions.append(button('Apply changes', async () => {
-      if (!this.draft) remember();const editing = this.draft!;this.content.inert = true;
-      try {const saved = await editing.apply();await this.acceptSaved(saved, editing);notify('Changes applied.');} finally {this.content.inert = false;}
-    }, 'primary'), button('Discard changes', async () => {
+    const lock = (on: boolean) => {this.content.inert = on;if (this.groups) this.groups.settings.inert = on;};
+    const apply = button('Apply changes', async () => {
+      if (!this.draft) remember();const editing = this.draft!;lock(true);
+      try {const saved = await editing.apply();await this.acceptSaved(saved, editing);notify('Changes applied.');} finally {lock(false);}
+    }, 'primary'), discard = button('Discard changes', async () => {
       const editing = this.draft;await editing?.discard();if (this.current !== value || !this.root.isConnected) return;this.draft = null;this.policies = await api<Policy[]>('/policies?summary=true');if (this.paired) recoveryStorage.setItem(this.contextKey + ':draft', '');this.choice = old?.policy_id ?? '';await this.edit();
-    }, 'quiet'), button('Compare with saved version', () => this.compare(), 'quiet'), button('Retry draft save', async () => {await this.draft?.flush();}, 'quiet'), button('Keep as a separate draft', async () => {const current = this.draft;if (!current) return;const separate = new PolicyDraftSession(this.library, this.projectId, this.edition.translation_edition_id, current.policy);separate.journal.history = structuredClone(current.journal.history ?? emptyPolicyHistory());separate.changed();await separate.flush();current.suspend();await this.edit(undefined, separate);}, 'quiet'));
-    // In the Glossary these are its own collection actions, once, for the collection its menu shows.
-    if (!this.host) {
-      actions.append(button('Duplicate collection', () => {const duplicate = structuredClone(value);duplicate.policy_id = operation();duplicate.revision = 0;duplicate.name += ' copy';this.choice = duplicate.policy_id;void this.edit(duplicate).catch(report);}, 'quiet'));
-      actions.append(button('Export collection', () => {
-        // The draft this editor holds for the collection when the export is asked for, whichever object holds it: a switch
-        // of collection, or an apply, finishing while the dialog is open does not change what it exports.
-        const draft = this.draft?.policy.policy_id === value.policy_id ? this.draft.policy : null;
-        exportCollection(value.name, async () => value, value.revision ? () => this.tableRows(value, draft) : undefined);
-      }, 'quiet'));
-      if (old) actions.append(button('Revision history', () => this.history(old), 'quiet'), button('Used by', () => collectionUsage(old.policy_id), 'quiet'));
+    }, 'quiet'), compare = button('Compare with saved version', () => this.compare(), 'quiet'), retry = button('Retry draft save', async () => {await this.draft?.flush();}, 'quiet'), separate = button('Keep as a separate draft', async () => {const current = this.draft;if (!current) return;const separate = new PolicyDraftSession(this.library, this.projectId, this.edition.translation_edition_id, current.policy);separate.journal.history = structuredClone(current.journal.history ?? emptyPolicyHistory());separate.changed();await separate.flush();current.suspend();await this.edit(undefined, separate);}, 'quiet');
+    if (this.host) {
+      const actions = el('div', 'panel-actions');actions.append(apply, discard, compare, retry, separate);this.content.append(actions);
+    } else {
+      // Guidelines' own collection actions, in Advanced as the Glossary has them: managing the collection, then its
+      // history and recovery. Its main actions end the guidelines, with the draft's own recovery, as the Glossary's do:
+      // Discard apart, Retry and Keep as a separate draft, Compare, then Apply, last.
+      const management = el('div', 'panel-actions');
+      management.append(button('Import collection', () => {if (this.draft) throw new Error('Apply or discard the draft before importing.');importPolicies(this.projectId, this.edition, this.relevant(), async policy => {if (!this.draft) this.current = policy;await this.acceptSaved(policy, null);});}, 'quiet'),
+        button('Duplicate collection', () => {const duplicate = structuredClone(value);duplicate.policy_id = operation();duplicate.revision = 0;duplicate.name += ' copy';this.choice = duplicate.policy_id;void this.edit(duplicate).catch(report);}, 'quiet'),
+        button('Export collection', () => {
+          // The draft this editor holds for the collection when the export is asked for, whichever object holds it: a switch
+          // of collection, or an apply, finishing while the dialog is open does not change what it exports.
+          const draft = this.draft?.policy.policy_id === value.policy_id ? this.draft.policy : null;
+          exportCollection(value.name, async () => value, value.revision ? () => this.tableRows(value, draft) : undefined);
+        }, 'quiet'));
+      if (old) management.append(button('Used by', () => collectionUsage(old.policy_id), 'quiet'));
+      const recovery = el('div', 'panel-actions');
+      if (old) recovery.append(button('Revision history', () => this.history(old), 'quiet'));
+      recovery.append(button('Recover unsaved changes', () => this.recoveries(), 'quiet'));
+      fillSection(this.groups!.management, management);fillSection(this.groups!.history, recovery);
+      this.content.append(actionBar(apart(discard), retry, separate, compare, apply));
     }
-    this.content.append(actions);if (copy) remember();if (focus) {restorePolicyFocus(this.content, focus);delete history.focus;}
+    if (copy) remember();
+    if (focus) {
+      // An undo that returns to one of the collection's settings opens Advanced, where they are, first.
+      if (!this.host && focus.path[0] !== 'guidelines') await this.openAdvanced();
+      restorePolicyFocus(this.host ? this.content : this.root, focus);delete history.focus;
+    }
   }
   private async acceptSaved(policy: Policy, expectedDraft?: PolicyDraftSession | null) {
     this.policies = [...this.policies.filter(p => p.policy_id !== policy.policy_id), policy];

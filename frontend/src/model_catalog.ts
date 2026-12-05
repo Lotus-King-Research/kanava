@@ -1,4 +1,4 @@
-import {api, button, el, field, input, notify, select} from './client';
+import {actionBar, announceSave, apart, api, button, el, field, input, notify, select} from './client';
 import {exactly} from './dates';
 
 interface Choice {provider: string; model: string; reasoning: string}
@@ -80,6 +80,8 @@ export async function modelsPanel(panel: HTMLElement) {
     const duplicate = new Set(Object.values(draft.slots)).size !== Object.keys(draft.slots).length;
     save.disabled = !dirty || duplicate || !!missing.length || !!incompatible.length;
     reset.disabled = !dirty;
+    // Models save on purpose, so the place says when there is something to save.
+    announceSave(form, dirty ? 'Unsaved changes' : '', dirty ? 'unsaved' : 'saved');
     refresh.disabled = dirty;
     message.textContent = [...saved.warnings, duplicate ? 'Choose a different model or effort for each slot.' : '',
       ...missing.map(s => 'Choose an available model for ' + title(s) + '.'),
@@ -123,15 +125,16 @@ export async function modelsPanel(panel: HTMLElement) {
     }
     status();
   }
-  const actions = el('div', 'settings-actions');
-  actions.append(save, reset, refresh);
+  // One action bar at the foot of the form, kept in view: Discard apart, Refresh, then Save, last (coherence review A3).
+  reset.classList.add('quiet'); refresh.classList.add('quiet');
+  const actions = actionBar(apart(reset), refresh, save); actions.classList.add('settings-actions', 'model-actions');
   addForm.append(el('summary', '', 'Add a model manually'),
                  el('p', 'muted', 'GPT supports Sol only. Gemini supports Hydrogen, Carbon and Neon. Claude excludes Fable.'),
                  field('Provider', provider), field('Model name', model),
                  field('Reasoning effort', effort), add);
   form.append(el('p', 'settings-lead', 'Choose three models for the library. Each role uses its assigned slot when the next attempt starts, including queued work and retries.'),
-              actions, message, el('h4', '', 'Model slots'), slots, count, custom, addForm,
-              el('h4', '', 'Role assignments'), roles);
+              el('h4', '', 'Model slots'), slots, count, custom, addForm,
+              el('h4', '', 'Role assignments'), roles, message, actions);
   panel.append(form);
   draw();
 }

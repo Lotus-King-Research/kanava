@@ -49,6 +49,12 @@ export async function menuCommand(page:Page,name:string) {
   await menu.getByRole('menuitem',{name,exact:true}).or(menu.getByRole('menuitemradio',{name,exact:true})).or(menu.getByRole('menuitemcheckbox',{name,exact:true})).click();
   await expect(menu).toBeHidden();
 }
+/** One of Read's options, from the Reading control in the bar: a reading layout or Show review state (coherence
+ * review W8, out of the menu). */
+export async function readingCommand(page:Page,name:string) {
+  await page.getByRole('button',{name:'Reading layout',exact:true}).click();
+  await page.getByRole('menuitemradio',{name,exact:true}).or(page.getByRole('menuitemcheckbox',{name,exact:true})).click();
+}
 /** New project, started one of its three ways: from the Library's New project when it is on screen, otherwise from the menu.
  * Returns the dialog. */
 export async function newProject(page:Page,way:'Tibetan text'|'Golden Edition'|'Completed work'='Tibetan text') {
@@ -109,6 +115,18 @@ export async function glossaryTerms(page:Page,timeout=5000) {
   await collectionSettings(page,timeout);
   const terms=page.locator('.glossary-term-fields');await expect(terms).toBeVisible({timeout});
   if(await terms.getAttribute('open')===null)await terms.locator(':scope > summary').click();
+}
+/** Guidelines with its Advanced open: the collection's management, history and recovery, and settings (coherence
+ * review A4, Guidelines in the Glossary's frame). Returns the Guidelines place. */
+export async function openGuidelines(page:Page) {
+  await menuCommand(page,'Guidelines');
+  const place=page.getByRole('region',{name:'Guidelines',exact:true});
+  // The collection is drawn first: one not applied yet opens Advanced by itself, which a click here would close.
+  await expect(place.getByRole('textbox',{name:'Style and voice',exact:true})).toBeVisible();
+  const advanced=place.getByRole('button',{name:'Advanced',exact:true});
+  if(await advanced.getAttribute('aria-expanded')!=='true')await advanced.click();
+  await expect(advanced).toHaveAttribute('aria-expanded','true');
+  return place;
 }
 
 /** Counts, per path, the JSON answers the page has read, so a test can wait until an answer released late has been taken
