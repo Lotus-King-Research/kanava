@@ -118,32 +118,46 @@ test('lines of a stanza or list sit close and follow Verse rhythm; breaks open a
   }
 });
 
-test('side-by-side passages keep the same gap after one or two lines in either column', async ({page}) => {
-  await open(page); await jump(page, 8);
-  await expect(row(page, 8)).toHaveCSS('display', 'grid');
-  const spacing = (side: 'source' | 'target') => page.evaluate(side => {
-    const texts = [8, 9, 10].map(id => document.querySelector(`.pair-row[data-segment="${id}"] .${side}-text`)!);
-    const [first, wrapped, next] = texts.map(text => text.getBoundingClientRect());
-    return {
-      lines: [first, wrapped].map((box, i) => Math.round(box.height / parseFloat(getComputedStyle(texts[i]).lineHeight))),
-      gapDifference: Math.abs((wrapped.top - first.bottom) - (next.top - wrapped.bottom)),
+for (const format of ['body', 'h4'] as const) {
+  const passages = format === 'h4' ? 'headings' : 'body passages';
+  test(`side-by-side ${passages} keep the same gap after one or two lines in either column`, async ({page}) => {
+    await open(page); await jump(page, 8);
+    await expect(row(page, 8)).toHaveCSS('display', 'grid');
+    if (format === 'h4') {
+      for (const id of [8, 9, 10]) {
+        const pair = row(page, id);
+        await pair.locator('.target-text').click();
+        await pair.getByRole('button', {name: 'Passage style', exact: true}).click();
+        await page.getByRole('menuitemradio', {name: 'Heading 4', exact: true}).click();
+        await expect(pair).toHaveAttribute('data-format', 'h4');
+      }
+    }
+
+    const spacing = (side: 'source' | 'target') => page.evaluate(side => {
+      const texts = [8, 9, 10].map(id => document.querySelector(`.pair-row[data-segment="${id}"] .${side}-text`)!);
+      const [first, wrapped, next] = texts.map(text => text.getBoundingClientRect());
+      return {
+        lines: [first, wrapped].map((box, i) => Math.round(box.height / parseFloat(getComputedStyle(texts[i]).lineHeight))),
+        gapDifference: Math.abs((wrapped.top - first.bottom) - (next.top - wrapped.bottom)),
+      };
+    }, side);
+    const checkSpacing = async (side: 'source' | 'target') => {
+      expect((await spacing(side)).lines).toEqual([1, 2]);
+      expect((await spacing(side === 'source' ? 'target' : 'source')).lines).toEqual([1, 1]);
+      // The viewport rounds measured passage heights to whole pixels.
+      await expect.poll(async () => (await spacing(side)).gapDifference).toBeLessThan(1.5);
     };
-  }, side);
-  const checkSpacing = async (side: 'source' | 'target') => {
-    expect((await spacing(side)).lines).toEqual([1, 2]);
-    // The viewport rounds measured passage heights to whole pixels.
-    await expect.poll(async () => (await spacing(side)).gapDifference).toBeLessThan(1.5);
-  };
 
-  const target = row(page, 9).locator('.target-text');
-  await target.evaluate(node => { node.style.maxWidth = '170px'; });
-  await checkSpacing('target');
+    const target = row(page, 9).locator('.target-text');
+    await target.evaluate((node, width) => { node.style.maxWidth = width; }, format === 'h4' ? '190px' : '170px');
+    await checkSpacing('target');
 
-  await target.evaluate(node => { node.style.removeProperty('max-width'); });
-  await page.evaluate(() => document.documentElement.style.setProperty('--target-size', '30px'));
-  await row(page, 9).locator('.source-text').evaluate(node => { node.style.maxWidth = '90px'; });
-  await checkSpacing('source');
-});
+    await target.evaluate(node => { node.style.removeProperty('max-width'); });
+    await page.evaluate(size => document.documentElement.style.setProperty('--target-size', size), format === 'h4' ? '26px' : '30px');
+    await row(page, 9).locator('.source-text').evaluate((node, width) => { node.style.maxWidth = width; }, format === 'h4' ? '100px' : '90px');
+    await checkSpacing('source');
+  });
+}
 
 test('the counterpart of a selection is underlined, not filled, so the two never look alike', async ({page}) => {
   await open(page);
