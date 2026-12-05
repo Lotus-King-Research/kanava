@@ -36,7 +36,8 @@ function lead(text: string, need: number, most: number, keep: number) {
   for (;;) {
     const shad = text.lastIndexOf('།', cut - 1);
     part = text.slice(shad + 1);
-    if (shad < 0 || count(part) >= need) break;
+    // A shad at the very start is as far back as there is: stop there, or the search finds it forever.
+    if (shad <= 0 || count(part) >= need) break;
     cut = shad;
   }
   part = part.replace(/^[\s།]+/u, '');
