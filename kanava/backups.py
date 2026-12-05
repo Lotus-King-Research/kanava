@@ -75,14 +75,16 @@ def folder_lock(path, operation, *, dir_fd=None):
 
 @contextmanager
 def staging_folder(directory):
-    """A run's staging folder, marked and locked until removed, so a sweep can tell it from a killed run's."""
+    """A run's staging folder, locked until removed, so a sweep can tell it from a killed run's."""
     with ExitStack() as stack:
         # Folders appear only under the directory's shared lock, so no sweep sees one its run has not locked.
         with folder_lock(directory, fcntl.LOCK_SH):
             folder = tempfile.TemporaryDirectory(prefix=STAGING, dir=directory)
-            stack.enter_context(folder_lock(folder.name, fcntl.LOCK_EX | fcntl.LOCK_NB))
+            held = stack.enter_context(folder_lock(folder.name, fcntl.LOCK_EX | fcntl.LOCK_NB))
             path = Path(stack.enter_context(folder))  # removed before its lock is released
-            (path / STAGING_MARK).touch(exist_ok=False)
+            # Marked only once locked, so a folder whose lock failed is never swept from under its run (#261).
+            if held is not None:
+                (path / STAGING_MARK).touch(exist_ok=False)
         yield path
 
 

@@ -4,6 +4,7 @@ import sqlite3
 import threading
 import time
 import zipfile
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -12,7 +13,16 @@ from fastapi.testclient import TestClient
 
 from kanava import incremental_backups
 from kanava.api import Services, create_app
-from kanava.backups import STAGING_MARK, Backups, audit_database, hash_file, publish_directory
+from kanava.backups import (
+    STAGING,
+    STAGING_MARK,
+    Backups,
+    audit_database,
+    folder_lock,
+    hash_file,
+    publish_directory,
+    remove_stale_staging,
+)
 from kanava.contracts import BackupTask, DraftSave
 from kanava.domain import Workspace
 from kanava.editing import Editor
@@ -394,6 +404,41 @@ def test_where_folders_cannot_be_locked_backups_run_and_nothing_is_swept(library
     completed(b, b.enqueue("unlockable"))
     assert unproven.is_dir()
     assert [p.name for p in directory.glob(".kanava-backup-*")] == [unproven.name]
+
+
+def test_a_run_whose_folder_lock_fails_leaves_its_copy_unmarked_so_no_sweep_takes_it(library, monkeypatch):
+    b, _, _ = library
+
+    @contextmanager
+    def failed():
+        yield None
+
+    def flaky(path, operation, *, dir_fd=None):
+        # Only the run's own folder lock fails, transiently; the directory's and the sweep's still work (#261).
+        if dir_fd is None and Path(path).name.startswith(STAGING):
+            return failed()
+        return folder_lock(path, operation, dir_fd=dir_fd)
+
+    monkeypatch.setattr("kanava.backups.folder_lock", flaky)
+    task = b.enqueue("unlocked")
+    staged, release = threading.Event(), threading.Event()
+
+    def pause():
+        if not staged.is_set():
+            staged.set()
+            assert release.wait(30)
+
+    b.check_stop = pause
+    runner = threading.Thread(target=b.run_next)
+    runner.start()
+    try:
+        assert staged.wait(30)
+        [live] = Path(task["directory"]).glob(".kanava-backup-*")
+        assert remove_stale_staging(live.parent) == [] and live.is_dir()
+    finally:
+        release.set()
+        runner.join(30)
+    assert next(t for t in b.list() if t["task_id"] == task["task_id"])["state"] == "completed"
 
 
 def test_the_sweep_never_removes_a_library_or_a_folder_no_run_staged(tmp_path_factory, caplog):
