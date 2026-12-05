@@ -11,6 +11,7 @@ test('100-project corpus reads 20,000 passages continuously with a bounded DOM a
   await page.goto('/'); await page.getByRole('searchbox', {name: 'Search projects', exact: true}).fill('Long reading');
   await chooseProject(page, /Long reading acceptance fixture/);
   await page.getByRole('button', {name: 'Read', exact: true}).click();
+  await expect(page.locator('.text-scroll.reader-view[data-mounted="true"]')).toBeVisible({timeout: 15000});
   await goToPassage(page, 1);
   await expect(page.locator('.reading-unit[data-segment="1"] .source-text')).toBeVisible();
   await goToPassage(page, 19500);
