@@ -190,7 +190,6 @@
     background: radial-gradient(circle closest-side, var(--accent-text) 50%, transparent 58%);
   }
   .golden-reading-text { min-inline-size: 0; }
-  .golden-reading-text[lang=bo] { font-family: var(--font-tibetan); font-size: var(--bo-size); line-height: var(--leading-bo); }
   .golden-reading-omitted { color: var(--muted); font-style: italic; }
   .golden-reading-sources { display: grid; gap: var(--space-1); margin: 0; padding: 0; color: var(--ink); font-size: var(--text-sm); list-style: none; }
   .golden-source-hidden { color: var(--muted); }
@@ -217,7 +216,8 @@
     color: var(--muted);
   }
   .golden-source-exact { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); }
-  .golden-source-wording { color: var(--ink); font-family: var(--font-tibetan); font-size: var(--text-bo-sm); line-height: var(--leading-bo); }
+  /* The exact form is smaller than the reading but set in the same Tibetan face, weight and tracking as the text. */
+  .golden-source-wording { color: var(--ink); font-family: var(--bo-family), serif; font-size: var(--text-bo-sm); font-weight: var(--bo-weight); line-height: var(--leading-bo); letter-spacing: var(--bo-tracking); }
   .golden-recorded, .golden-recorded-reason { margin: 0; font-size: var(--text-sm); }
   .golden-recorded { color: var(--muted); }
   .golden-decision .golden-recorded { margin-block-end: var(--space-1); }
@@ -230,12 +230,6 @@
   /* The source's own line breaks and spaces stay; a paragraph's last lines are balanced so none ends on a lone syllable. */
   .golden-text { white-space: pre-wrap; overflow-wrap: anywhere; text-wrap: pretty; }
   .golden-nobreak { white-space: nowrap; }
-  /* Set as a pecha or a book is set: lines run flush to both edges, the extra space shared between the letters
-     rather than poured into the few spaces after shads. A block's last line, and a line the source ends itself, stay
-     as they are. Browsers that cannot share it that way keep the ragged edge. */
-  @supports (text-justify: inter-character) {
-    .golden-document-body .golden-text { text-align: justify; text-justify: inter-character; }
-  }
   .golden-mark { cursor: pointer; }
   /* A highlight is drawn, not filled: Tibetan's font box is far taller than its line, so a plain background would
      cover the lines above and below. The mark's layers sit on the letters' own band: its fill, an outline when

@@ -225,7 +225,8 @@ function readingCards(variant: Variant, witnesses: Witness[], hidden: ReadonlySe
     const text = picker || recorded ? reading.text : attestations[0].text;
     const card = el('div', 'golden-reading');
     card.dataset.reading = String(index); card.dataset.chosen = String(chosen);
-    const quote = el('span', text ? 'golden-reading-text' : 'golden-reading-text golden-reading-omitted', text || 'Omitted');
+    // A reading is set exactly as the text is (the reader's Tibetan face, size, weight, leading and tracking).
+    const quote = el('span', text ? 'golden-reading-text tibetan' : 'golden-reading-text golden-reading-omitted', text || 'Omitted');
     if (text) quote.lang = 'bo';
     const sources = el('ul', 'golden-reading-sources');
     sources.id = 'golden-sources-' + crypto.randomUUID();
