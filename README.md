@@ -64,4 +64,6 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
+PR CI runs Python and browser shards alongside both scale tests. Each test job has a six-minute execution budget. New tests enter the shards through normal discovery. Use the job timings to rebalance the suite as a shard approaches the budget.
+
 Browser tests run an isolated temporary library containing explicitly labeled fixtures. They do not add fixture translations to the user's library. Generated JSON schemas are under `schemas/`; regenerate them and initial CSS with `uv run python scripts/export_contracts.py`.
