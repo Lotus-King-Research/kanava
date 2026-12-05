@@ -92,6 +92,8 @@ The **Library** is the home place, in two layouts:
 - **List:** **Waiting for you** first: each text and edition with passages that are not Ready and have findings (what a passage's foot calls *Waiting for you*), the most recently active first, up to eight, with how many; choosing one opens the first such passage at its Review. Agents read the same list at `GET /api/library/waiting`. Then a **Continue** card for the text you opened last, at the edition, view and passage you left, then every text with both titles, author, each edition's progress, last edit and processing.
 - **Table:** per project, text present, accepted translations, Ready, open notes and processing issues; each row has Open and Project settings, and expands for edition counts, token usage and project details. Agents read the same overview at `GET /api/library/desk?ids=…&overview=true` (at most 40 projects).
 
+Both layouts offer **Mark project Ready** in the project row once its current translation editions are cleared for human sign-off. **Review blockers** shows what still needs attention.
+
 **New project** is one dialog with three ways in (with Include Word translation and [Word matching](TRANSLATION-WORKFLOW.md#word-matching) among its options): **Tibetan text** (paste or a Lotsawa House link), **Golden Edition** (continues to the Golden Edition place, which lists preparations to resume) and **Completed work** (a completed-work package; [COMPLETED-WORK.md](COMPLETED-WORK.md)). The palette offers each.
 
 ## Glossary and Guidelines

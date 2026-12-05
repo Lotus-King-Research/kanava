@@ -183,17 +183,19 @@ def attention_counts(totals, editions=1):
     return [f'{totals[key]} {one if totals[key] == 1 else many}{across}' for key, one, many in ATTENTION if totals.get(key)]
 
 
-def _overview(services, db, project, summary):
+def _current_source(db, project, editions):
+    source = db.execute("SELECT data FROM entities WHERE id=? AND kind='source_edition'",
+                        (project['selected_source_edition_id'],)).fetchone()
+    source = json.loads(source[0]) if source else {}
+    return source, [e for e in editions if e['source_edition_id'] == project['selected_source_edition_id']
+                    and e['text_version_id'] == source.get('active_text_version_id')]
+
+
+def _overview(services, db, project, summary, source, current):
     """Current-source coverage and project review debt in the same read snapshot as the desk."""
     from .passages import FILTERS
 
     project_id = summary['project_id']
-    source = db.execute("SELECT data FROM entities WHERE id=? AND kind='source_edition'",
-                        (project['selected_source_edition_id'],)).fetchone()
-    source = json.loads(source[0]) if source else {}
-    version = source.get('active_text_version_id')
-    current = [e for e in summary['editions'] if e['source_edition_id'] == project['selected_source_edition_id']
-               and e['text_version_id'] == version]
     totals = dict.fromkeys(('total', 'with_text', 'accepted', *FILTERS), 0)
     for edition in current:
         counts = Passages(services).index(edition['translation_edition_id'], db=db, include_items=False)['counts']
@@ -253,7 +255,10 @@ def desk(services, project_ids, overview=False):
             if row:
                 project = json.loads(row['data'])
                 summary = _summary(services, db, project_id, project)
-                result[project_id] = _overview(services, db, project, summary) if overview else summary
+                source, current = _current_source(db, project, summary['editions'])
+                if current and not project.get('archived') and not source.get('archived') and all(e['total'] for e in current):
+                    summary['project_ready'] = {key: sum(e[key] for e in current) for key in ('total', 'accepted', 'ready')}
+                result[project_id] = _overview(services, db, project, summary, source, current) if overview else summary
         return {'projects': result, **({'as_of': as_of} if overview else {})}
 
 

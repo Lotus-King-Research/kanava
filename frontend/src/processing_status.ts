@@ -1,5 +1,6 @@
 import {api, button, el, notify} from './client';
 import {pipelineSummary, type PipelineState} from './project_pipeline';
+import type {ProjectReadyProgress} from './project_ready';
 
 /** The bar's processing status (H1): what the AI is doing for this text, at a glance, and a way on
  * when it needs you. The summary comes from /projects/{id}/status (kanava/desk.py). */
@@ -15,7 +16,7 @@ export interface ProcessingSummary {
 export interface EditionProgress {translation_edition_id: string; name: string; target_language: string; purpose: string; total: number | null; accepted: number; ready: number; title: string | null; last_edited_at: string | null}
 /** A text at a glance: the bar's poll and each Library entry. */
 export interface SourceStatus {total: number | null; processing: ProcessingSummary | null}
-export interface TextStatus {project_id: string; title: string; author: string; english_title: string | null; last_edited_at: string | null; editions: EditionProgress[]; pipeline: PipelineState; processing: ProcessingSummary; source_status?: SourceStatus}
+export interface TextStatus {project_id: string; title: string; author: string; english_title: string | null; last_edited_at: string | null; editions: EditionProgress[]; pipeline: PipelineState; processing: ProcessingSummary; source_status?: SourceStatus; project_ready?: ProjectReadyProgress}
 
 /** What each stage of a translation run is doing, in the translator's words. */
 const stages: Record<string, string> = {

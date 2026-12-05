@@ -3,6 +3,7 @@ import {timestamp} from './dates';
 import {describe, type EditionProgress, type TextStatus} from './processing_status';
 import type {Project} from './types';
 import {iconButton} from './navigation_icons';
+import {ProjectReady} from './project_ready';
 interface Page {entries:Project[];total:number;next_offset:number|null}
 /** One edition of a text with passages that are yours to settle (GET /api/library/waiting). */
 interface Waiting {project_id:string;title:string;title_en:string|null;translation_edition_id:string;edition_name:string;target_language:string;count:number;segment_id:number}
@@ -30,6 +31,9 @@ const tibetan=(text:string)=>/[ༀ-࿿]/u.test(text);
 export class LibraryBrowser {
   private search=input('','Search projects by title, author or text…');private list=el('nav','library-texts');private continued=el('section','library-continue');private waiting=el('section','library-waiting');
   private count=el('p','library-count muted');private footer=el('div','library-paging');private ticket=0;private timer=0;private selecting=false;
+  private readonly approvals = new WeakMap<HTMLElement, ProjectReady>();
+  private refreshTimer = 0;
+  private refreshing = false;
   constructor(private root:HTMLElement,private current:string|null,private host:LibraryHost) {}
   async mount() {
     this.search.type='search';this.search.setAttribute('aria-label','Search projects');this.search.autocomplete='off';
@@ -42,6 +46,10 @@ export class LibraryBrowser {
     this.search.onkeydown=event=>{if(event.isComposing)return;if(event.key==='ArrowDown'){event.preventDefault();this.list.querySelector<HTMLButtonElement>('.project-link')?.focus();}else if(event.key==='Enter'){event.preventDefault();clearTimeout(this.timer);const query=this.search.value;void this.load().then(()=>{if(this.search.value===query&&!this.list.inert&&this.root.isConnected)this.list.querySelector<HTMLButtonElement>('.project-link')?.click();}).catch(report);}};
     this.list.onkeydown=event=>{const choices=[...this.list.querySelectorAll<HTMLButtonElement>('.project-link')];const at=choices.indexOf(document.activeElement as HTMLButtonElement);if(event.key==='ArrowDown'||event.key==='ArrowUp'){event.preventDefault();const next=at+(event.key==='ArrowDown'?1:-1);if(next<0)this.search.focus();else choices[Math.min(next,choices.length-1)]?.focus();}else if(event.key==='Home'||event.key==='End'){event.preventDefault();choices[event.key==='Home'?0:choices.length-1]?.focus();}};
     await this.load();
+    if (this.root.isConnected) this.refreshTimer = window.setInterval(() => {
+      if (!this.root.isConnected) {this.dispose(); return;}
+      if (!document.hidden && !this.list.inert && !this.root.closest('[inert]')) void this.refreshSummaries();
+    }, 15000);
   }
   focus() {this.search.focus({preventScroll:true});}
   /** Waiting for you: each text and edition with passages whose findings are yours and that are not Ready, the most
@@ -84,7 +92,9 @@ export class LibraryBrowser {
         choice.append(names,state);
         // Each project's settings are one step away, beside it.
         const row=el('div','library-row'),settings=iconButton('settings','Project settings',()=>{void this.host.settings(project.project_id);});settings.classList.add('library-settings');settings.setAttribute('aria-describedby',title.id);
-        row.append(choice,settings);this.list.append(row);entries.set(project.project_id,choice);
+        const approval = new ProjectReady(project.project_id, () => this.summarise(new Map([[project.project_id, choice]]), this.ticket, false));
+        this.approvals.set(choice, approval);
+        row.append(choice, approval.root, settings);this.list.append(row);entries.set(project.project_id,choice);
       }
       if(!result.total)this.list.append(el('p','library-empty muted',query?'No projects match this search. Try a title, author, or a phrase from the source or translation.':'No projects yet. Select New project to start one.'));
       if(result.next_offset!==null)this.footer.append(button('More projects',()=>this.load(result.next_offset!),'quiet'));
@@ -94,12 +104,30 @@ export class LibraryBrowser {
       this.list.replaceChildren();this.count.textContent=error instanceof Error?error.message:'Library could not load.';this.footer.replaceChildren(button('Retry library',()=>this.load(),'quiet'));
     } finally {if(ticket===this.ticket){this.root.removeAttribute('aria-busy');this.list.inert=false;this.footer.inert=false;}}
   }
+  private async refreshSummaries() {
+    if (this.refreshing) return;
+    this.refreshing = true;
+    const ticket = this.ticket;
+    const entries = [...this.list.querySelectorAll<HTMLElement>('.project-link[data-project]')];
+    try {
+      for (let offset = 0; offset < entries.length && ticket === this.ticket; offset += 40) {
+        await this.summarise(new Map(entries.slice(offset, offset + 40).map(entry => [entry.dataset.project!, entry])), ticket, false);
+      }
+    } catch { /* The next refresh can read the desk again. */ }
+    finally { this.refreshing = false; }
+  }
   /** Each entry's English title, progress per edition, last edit and processing, and the Continue card on the first page. */
   private async summarise(entries:Map<string,HTMLElement>,ticket:number,first:boolean) {
+    if(ticket!==this.ticket||!this.root.isConnected)return;
     if(!entries.size){if(first)this.continued.hidden=true;return;}
     const {projects}=await api<{projects:Record<string,TextStatus>}>('/library/desk?'+new URLSearchParams({ids:[...entries.keys()].join(',')}));
     if(ticket!==this.ticket||!this.root.isConnected)return;
-    for(const [id,entry] of entries){const summary=projects[id];if(summary)this.describe(entry,summary);}
+    for (const [id, entry] of entries) {
+      const summary = projects[id];
+      if (!summary || !entry.isConnected) continue;
+      this.describe(entry, summary);
+      this.approvals.get(entry)?.update(summary.project_ready);
+    }
     if(!first)return;
     // The text last opened here, or else the one last edited.
     const recent=this.host.recent().find(id=>id in projects)??this.host.recent()[0]??Object.values(projects).filter(item=>item.last_edited_at).sort((a,b)=>b.last_edited_at!.localeCompare(a.last_edited_at!))[0]?.project_id;
@@ -137,5 +165,5 @@ export class LibraryBrowser {
     card.append(where);card.setAttribute('aria-label',`Continue ${place.title}${parts.length?' · '+parts.join(' · '):''}`);
     this.continued.replaceChildren(el('p','eyebrow','Continue'),card);this.continued.hidden=!!this.search.value;
   }
-  dispose() {this.ticket++;clearTimeout(this.timer);}
+  dispose() {this.ticket++;clearTimeout(this.timer);clearInterval(this.refreshTimer);}
 }

@@ -14,7 +14,7 @@ from .errors import KanavaError, fail
 # generic settings, backups, and raw artifacts) stay in the caller's library.
 _ROUTES = {
     'projects': {
-        'GET': ('', 'translation-workflow', 'pipeline', 'status', 'place', 'workspace',
+        'GET': ('', 'translation-workflow', 'ready', 'pipeline', 'status', 'place', 'workspace',
                 'source-drafts', 'sources/{version_id}/comparison', 'search', 'annotations',
                 'editorial/notes', 'editorial/notes/{annotation_id}', 'editorial/resources/{kind}',
                 'threads', 'threads/{note_id}/comments', 'jobs', 'jobs-page', 'token-usage',
@@ -22,7 +22,7 @@ _ROUTES = {
                 'review-runs'),
         'PUT': ('workspace', 'annotations/{annotation_id}', 'bibliography/{reference_id}', 'witnesses/{witness_id}', 'glossary'),
         'PATCH': ('', 'management', 'pipeline', 'threads/{note_id}'),
-        'POST': ('editions', 'languages', 'threads', 'threads/{note_id}/retry', 'process', 'processing/resume',
+        'POST': ('editions', 'languages', 'ready', 'threads', 'threads/{note_id}/retry', 'process', 'processing/resume',
                  'publication-preview', 'publication-documents', 'publication-tasks', 'publications', 'glossary/collections'),
     },
     'editions': {

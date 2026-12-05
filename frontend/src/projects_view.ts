@@ -4,6 +4,7 @@ import {timestamp} from './dates';
 import {describe, type EditionProgress, type TextStatus} from './processing_status';
 import {pipelineStages} from './project_pipeline';
 import {count} from './labels';
+import {ProjectReady} from './project_ready';
 import type {Project, ProjectDetail} from './types';
 
 type Counts = Record<'untranslated' | 'draft' | 'alignment' | 'ai_findings' | 'policy_updates' | 'not_ready' | 'ready', number>;
@@ -21,7 +22,7 @@ interface Usage {totals: UsageTotals; by_operation: Record<string, UsageTotals>}
 interface Host {open(id: string): Promise<void>; settings(id: string): Promise<void>}
 interface Row {
   node: HTMLTableRowElement; detail: HTMLTableRowElement; summary: Summary; toggle: HTMLButtonElement;
-  ticket: number; loading: boolean; detailKey: string;
+  ticket: number; loading: boolean; detailKey: string; approval: ProjectReady;
 }
 const format = new Intl.NumberFormat();
 const n = (value: number) => format.format(value);
@@ -133,10 +134,11 @@ export class ProjectsView {
     for (let column = 1; column < 7; column++) node.append(el('td'));
     // Open and Project settings are on the row itself, a step from the table.
     const actions = el('td', 'projects-row-actions'), id = summary.project_id;
+    const approval = new ProjectReady(id, () => this.refresh());
     const open = iconButton('navigate', 'Open project', () => this.host.open(id)), settings = iconButton('settings', 'Project settings', () => this.host.settings(id));
     open.classList.add('projects-open'); toggle.id = `projects-title-${id}`; for (const control of [open, settings]) control.setAttribute('aria-describedby', toggle.id);
-    actions.append(open, settings); node.append(actions);
-    const row = {node, detail, toggle, summary, ticket: 0, loading: false, detailKey: ''};
+    actions.append(approval.root, open, settings); node.append(actions);
+    const row = {node, detail, toggle, summary, ticket: 0, loading: false, detailKey: '', approval};
     return row;
   }
 
@@ -193,6 +195,7 @@ export class ProjectsView {
     ordered.forEach((node, index) => {
       const row = this.rows.get(node.dataset.project!)!, visible = index >= this.page * 40 && index < (this.page + 1) * 40;
       node.hidden = !visible; row.detail.hidden = !visible || row.toggle.getAttribute('aria-expanded') !== 'true';
+      if (visible) row.approval.update(row.summary.project_ready);
       if (!row.detail.hidden) void this.loadDetails(row, true, background);
     });
     if (!ordered.length) {const empty = el('tr', 'projects-empty'), cell = el('td', 'muted', rows.length ? 'Every project is archived. Select Show archived to see them.' : 'No projects yet. Select New project to start one.'); cell.colSpan = 8; empty.append(cell); this.body.replaceChildren(empty);}

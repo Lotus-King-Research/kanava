@@ -19,7 +19,8 @@ export function autosave(fields: readonly HTMLElement[], save: () => Promise<voi
   let timer = 0, dirty = false, flight: Promise<void> | null = null;
   const run = async (): Promise<void> => {
     clearTimeout(timer); timer = 0;
-    if (flight) { await flight; return dirty ? run() : undefined; }
+    // A change made during a save that fails still gets a save of its own: that one may be answered (#285).
+    if (flight) { await flight.catch(() => {}); return dirty ? run() : undefined; }
     if (!dirty) return;
     if (options.valid && !options.valid()) { saveState.check(); return; }
     dirty = false;
@@ -74,8 +75,10 @@ export function formSave<V extends Record<string, unknown>, R, B = unknown>(name
   /** The request saving these values, with that version. */
   request: (values: V) => B;
   send: (request: B, operation: string) => Promise<R>;
-  /** Shows a saved answer. An answer sent again may be older than one already shown. */
+  /** Shows a saved answer. An answer sent again may be older than one already shown, which must not replace it. */
   saved: (result: R) => void;
+  /** The values as the library keeps them, when it changes what it is sent (it trims names, say). */
+  stored?: (values: V) => V;
   labels: Record<keyof V, string>;
   /** Whether the form's values can be saved; values that cannot are neither kept nor sent. */
   valid?: () => boolean;
@@ -104,8 +107,10 @@ export function formSave<V extends Record<string, unknown>, R, B = unknown>(name
     const take = () => {const shared = read(name); if (!shared) return null; recoveryStorage.setItem(key, JSON.stringify(shared)); recoveryStorage.removeItem(name); return shared;};
     return typeof navigator.locks?.request === 'function' ? navigator.locks.request(`kanava-form-recovery:${name}`, take) : take();
   };
-  /** A request sent again on reopening that is not answered in time stays unknown, so it never holds the form up. */
+  /** A request sent again that is not answered in time stays unknown, so it never holds the form up: on reopening, nor in
+   * a later save, which would otherwise keep every save after it waiting. */
   const answered = <T>(request: Promise<T>) => Promise.race([request, new Promise<never>((_, reject) => setTimeout(() => reject(new Error('The library did not answer in time.')), 8000))]);
+  const kept = (values: V) => form.stored ? form.stored(values) : values;
   return {keep,
     async restore() {
       let copy: Left | null = null;
@@ -139,7 +144,7 @@ export function formSave<V extends Record<string, unknown>, R, B = unknown>(name
         if (!(field in copy.values) || same(mine, shown[field])) continue;
         // Changed only elsewhere: this window never changed it, so the saved value stays, unremarked.
         if (!unchanged && replaced.every(value => same(mine, value[field]))) continue;
-        if (unchanged || replaced.some(value => same(shown[field], value[field]))) {values[field] = mine; restored.push(form.labels[field]);}
+        if (unchanged || replaced.some(value => same(shown[field], value[field]) || same(shown[field], kept(value)[field]))) {values[field] = mine; restored.push(form.labels[field]);}
         else elsewhere.push(form.labels[field]);
       }
       if (restored.length) notify(`Recovered unsaved changes: ${restored.join(', ')}.`);
@@ -160,7 +165,7 @@ export function formSave<V extends Record<string, unknown>, R, B = unknown>(name
         }
         const sent = attempt, known = form.version(); keep();
         try {
-          const result = await form.send(sent.request, sent.operation);
+          const result = await (replay ? answered(form.send(sent.request, sent.operation)) : form.send(sent.request, sent.operation));
           attempt = undefined; form.saved(result);
           // An answer sent again can be older than what the form already holds, which then stays what the library has.
           if (!replay || form.version() > known) base = sent.values;
