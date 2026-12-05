@@ -35,8 +35,10 @@ const sections = [['translation', 'Translation instructions'], ['terminology', '
 export function sharedCollections(projectId: string, edition: Edition, flush: () => Promise<void>, applied: (context: Context) => Promise<void> | void, loaded?: {policies: Policy[]; context: Context}) {
   const shared = el('details', 'control-group shared-collections'), summary = el('summary', '', 'Shared collections for this project');shared.append(summary);
   // Whether the controls hold a selection not yet applied. One changed back, or saved, is not: the section reads again.
-  // `reads` orders the section's reads; applying a selection makes every read started before it out of date.
-  let unapplied = () => false, reads = 0;
+  // `reads` orders the section's reads. A read that lands while a selection is being applied waits for the outcome: once
+  // that selection is saved, every read started before it holds the earlier one (`superseded`); an apply that fails leaves
+  // them valid, so a selection another window saved still comes in.
+  let unapplied = () => false, reads = 0, superseded = 0, applying: Promise<unknown> = Promise.resolve();
   const fill = (policies: Policy[], context: Context) => {
     const mode = select([{value: 'all', label: 'All shared glossary collections'}, {value: 'selected', label: 'Selected glossary collections only'}], context.selection === null ? 'all' : 'selected');
     const choices = el('div'); const selected = new Set(context.selection ?? policies.filter(p => p.scope === 'global').map(p => p.policy_id));
@@ -51,8 +53,10 @@ export function sharedCollections(projectId: string, edition: Edition, flush: ()
     }
     const updateChoices = () => {choices.hidden = mode.value === 'all';};mode.onchange = updateChoices;updateChoices();
     shared.append(field('Shared collection selection', mode), choices, button('Apply shared collections', async () => {
-      await flush();shared.inert = true;reads++;try {
-        const result = await api<{selection: string[] | null; selection_version: number}>(`/projects/${projectId}/shared-policies`, 'PUT', {expected_version: context.selection_version, collection_ids: mode.value === 'all' ? null : [...selected]});
+      await flush();shared.inert = true;const started = reads;try {
+        const saving = api<{selection: string[] | null; selection_version: number}>(`/projects/${projectId}/shared-policies`, 'PUT', {expected_version: context.selection_version, collection_ids: mode.value === 'all' ? null : [...selected]});
+        applying = saving.then(() => {superseded = Math.max(superseded, started);}, () => {});
+        const result = await saving;
         Object.assign(context, result);notify('Shared collections updated. Affected passages are flagged for review.');
         await applied(await api<Context>(`/editions/${edition.translation_edition_id}/policy-context?summary=true`));
       } finally {shared.inert = false;}
@@ -67,7 +71,10 @@ export function sharedCollections(projectId: string, edition: Edition, flush: ()
       if (!shared.open || unapplied()) return;
       const read = ++reads;
       void Promise.all([api<Policy[]>('/policies?summary=true'), api<Context>(`/editions/${edition.translation_edition_id}/policy-context?summary=true`)])
-        .then(([policies, context]) => {if (read === reads && shared.isConnected && !unapplied()) {shared.replaceChildren(summary);fill(policies, context);}})
+        .then(async ([policies, context]) => {
+          await applying;
+          if (read === reads && read > superseded && shared.isConnected && !unapplied()) {shared.replaceChildren(summary);fill(policies, context);}
+        })
         .catch(error => {if (read === reads) report(error);});
     });
   }

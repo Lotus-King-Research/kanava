@@ -160,6 +160,19 @@ test('policy recovery remains independent in two browser windows', async ({page,
 });
 
 // Review follow-up for #242 (#244).
+/** Resolves once the page has taken in a held answer just released, so what follows sees what that answer did. */
+async function delivered(page: Page, finished: Promise<unknown>) {await finished;await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 200)));}
+/** A GET the library answers at once whose answer reaches the page only when released (#268). */
+async function holdAnswer(page: Page, path: string) {
+  let release!: () => void, arrived!: () => void, done!: () => void, holding = true, request: unknown = null;
+  const held = new Promise<void>(r => release = r), sent = new Promise<void>(r => arrived = r), finished = new Promise<void>(r => done = r);
+  page.on('requestfinished', answered => {if (answered === request) done();});
+  await page.route(url => url.pathname === path, async route => {
+    if (route.request().method() !== 'GET' || !holding) return route.fallback();
+    holding = false;request = route.request();const response = await route.fetch();arrived();await held;await route.fulfill({response});
+  });
+  return {sent, release, finished};
+}
 async function sharedSection(page: Page) {
   await menuCommand(page, 'Glossary');await glossaryAdvanced(page);
   const shared = page.locator('.shared-collections');return {shared, summary: shared.locator(':scope > summary'), mode: shared.getByLabel('Shared collection selection', {exact: true})};
@@ -198,19 +211,16 @@ test('Shared collections applied before a failed read hold the saved selection, 
 
 test('Shared collections opened again while an earlier read is pending show what the Library holds now', async ({page}) => {
   await open(page);const {shared, summary, mode} = await sharedSection(page);
-  let release!: () => void, arrived!: () => void, holding = true;const held = new Promise<void>(r => release = r), sent = new Promise<void>(r => arrived = r);
-  await page.route(url => url.pathname === '/api/policies', async route => {
-    if (route.request().method() !== 'GET' || !holding) return route.continue();holding = false;const response = await route.fetch();arrived();await held;await route.fulfill({response});
-  });
+  const library = await holdAnswer(page, '/api/policies');
   try {
-    await summary.click();await sent;await summary.click();
+    await summary.click();await library.sent;await summary.click();
     const later = await libraryCollection(page, 'later');
     // Opened again, the section reads anew and the new collection is a choice. The controls stay untouched, so only the
-    // order of the reads keeps the earlier one, released now, from filling the section (#264, #266).
+    // order of the reads keeps the earlier one, released now, from filling the section (#264, #266, #268).
     await summary.click();await expect(shared.getByLabel(later, {exact: true})).toHaveCount(1);
-    release();await page.waitForTimeout(500);await expect(shared.getByLabel(later, {exact: true})).toHaveCount(1);
+    library.release();await delivered(page, library.finished);await expect(shared.getByLabel(later, {exact: true})).toHaveCount(1);
     await mode.selectOption('selected');await expect(shared.getByLabel(later, {exact: true})).toBeVisible();
-  } finally {release();}
+  } finally {library.release();}
 });
 
 test('Export collection from Guidelines without a draft exports the collection table as saved now', async ({page}) => {
@@ -233,25 +243,23 @@ test('Shared collections never take back a read that started before their select
   const {eid} = await open(page);const first = await libraryCollection(page, 'shared');
   const {shared, summary, mode} = await sharedSection(page);
   await summary.click();await expect(mode).toHaveValue('all');await summary.click();
-  // Opened again, the section reads the Library; that read is held while the selection shown is changed and applied.
-  let release!: () => void, arrived!: () => void, holding = true;const held = new Promise<void>(r => release = r), sent = new Promise<void>(r => arrived = r);
-  await page.route(url => url.pathname === '/api/policies', async route => {
-    if (route.request().method() !== 'GET' || !holding) return route.continue();holding = false;const response = await route.fetch();arrived();await held;await route.fulfill({response});
+  // The read that follows applying fails, so the section stays as it is.
+  let failing = false;
+  await page.route(url => url.pathname === `/api/editions/${eid}/policy-context`, route => {
+    if (!failing) return route.fallback();failing = false;
+    return route.fulfill({status: 503, contentType: 'application/json', body: JSON.stringify({code: 'UNAVAILABLE', message: 'The policy context could not be read.'})});
   });
+  // Opened again, the section reads the Library and the selection, both answered before anything is applied and held
+  // while the selection shown is changed and applied (#268).
+  const library = await holdAnswer(page, '/api/policies'), selection = await holdAnswer(page, `/api/editions/${eid}/policy-context`);
   try {
-    await summary.click();await sent;
-    // The read that follows applying fails, so the section stays as it is.
-    let failing = true;
-    await page.route(url => url.pathname === `/api/editions/${eid}/policy-context`, route => {
-      if (!failing) return route.continue();failing = false;
-      return route.fulfill({status: 503, contentType: 'application/json', body: JSON.stringify({code: 'UNAVAILABLE', message: 'The policy context could not be read.'})});
-    });
+    await summary.click();await library.sent;await selection.sent;failing = true;
     await mode.selectOption('selected');await shared.getByLabel(first, {exact: true}).uncheck();
     await shared.getByRole('button', {name: 'Apply shared collections', exact: true}).click();
     await expect(page.getByText('The policy context could not be read.', {exact: true})).toBeVisible();
-    release();await page.waitForTimeout(500);
+    library.release();selection.release();await delivered(page, Promise.all([library.finished, selection.finished]));
     await expect(mode).toHaveValue('selected');await expect(shared.getByLabel(first, {exact: true})).not.toBeChecked();
-  } finally {release();}
+  } finally {library.release();selection.release();}
 });
 
 test('Export collection from Guidelines with a draft exports the draft\'s terms and the table\'s unfinished rows', async ({page}) => {
@@ -296,4 +304,26 @@ test('Export collection from Guidelines exports the draft it was asked for while
     const csv = await readFile((await (await download).path())!, 'utf8');
     expect(csv).toContain('"ཆོས་","Dharma teaching"');expect(csv).not.toContain('"ཆོས་","Dharma"');
   } finally {release();}
+});
+
+// Review follow-up for #267 (#268).
+test('Shared collections refreshed while an apply of their unchanged controls is refused show the selection saved elsewhere', async ({page}) => {
+  const {project, eid} = await open(page);await libraryCollection(page, 'shared');
+  const {shared, summary, mode} = await sharedSection(page);
+  await summary.click();await expect(mode).toHaveValue('all');await summary.click();
+  // Another window saves an explicit selection: none of the Library's collections.
+  const version = (await (await page.request.get(`/api/editions/${eid}/policy-context`)).json()).selection_version;
+  expect((await page.request.put(`/api/projects/${project.project.project_id}/shared-policies`, {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()}, data: {expected_version: version, collection_ids: []}})).ok()).toBeTruthy();
+  // Opened again, the section reads it, held while Apply sends the controls shown, which the library refuses as out of date.
+  const library = await holdAnswer(page, '/api/policies'), selection = await holdAnswer(page, `/api/editions/${eid}/policy-context`);
+  try {
+    await summary.click();await library.sent;await selection.sent;
+    await shared.getByRole('button', {name: 'Apply shared collections', exact: true}).click();
+    await expect(page.getByText('Settings changed in another window.', {exact: true})).toBeVisible();
+    library.release();selection.release();await delivered(page, Promise.all([library.finished, selection.finished]));
+    await expect(mode).toHaveValue('selected');
+  } finally {library.release();selection.release();}
+  // With the selection now current, applying succeeds.
+  await shared.getByRole('button', {name: 'Apply shared collections', exact: true}).click();
+  await expect(page.getByText('Shared collections updated. Affected passages are flagged for review.', {exact: true})).toBeVisible();
 });

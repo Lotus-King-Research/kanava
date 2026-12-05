@@ -26,6 +26,8 @@ export class GlossaryPane {
   // Reads of the collections and changes of the project's glossary made here, in order; dataSequence is the one `data` holds
   // and drawn the one the pane last showed.
   private overviewSequence=0; private dataSequence=0; private drawn=0; private redraw=false;
+  // Whether `data` came from a read, rather than a change of the project's glossary patched onto an earlier one.
+  private dataRead=true;
   private content=el('div','glossary-content'); private help=el('section','glossary-help');
   private results=el('div','glossary-results'); private resultStatus=el('p','muted glossary-search-status');
   // One editor: the menu chooses the collection, and every action and setting below acts on it. Advanced is built once,
@@ -161,7 +163,7 @@ export class GlossaryPane {
   /** The project's glossary changed here: a read of the collections started before is out of date, and the chosen
    * collection is the one in use until they are read again. */
   private selected(result:{selected_id:string;selection_version:number}){
-    this.dataSequence=++this.overviewSequence;Object.assign(this.data,result);
+    this.dataSequence=++this.overviewSequence;this.dataRead=false;Object.assign(this.data,result);
     for(const c of this.data.collections)if(c.kind==='glossary'&&c.scope!=='edition')c.in_use=c.active&&c.id===result.selected_id;
   }
   /** Reads the collections again. They are kept unless newer ones already are, from a read started later or a change of
@@ -170,12 +172,13 @@ export class GlossaryPane {
   private async overview(){
     const sequence=++this.overviewSequence,data=await api<Overview>(`${this.endpoint}?edition_id=${this.edition.translation_edition_id}`);
     if(sequence<=this.dataSequence||!this.root.isConnected)return false;
-    this.data=data;this.dataSequence=sequence;return true;
+    this.data=data;this.dataSequence=sequence;this.dataRead=true;return true;
   }
-  /** The collections read again until they list `id`: a change of the project's glossary made meanwhile drops a read, and
-   * the collections kept then may predate `id`; one more read, started after that change, lists it. */
-  private async listing(id:string){
-    if(!await this.overview()&&!this.data.collections.some(c=>c.id===id))await this.overview();
+  /** The collections read again, and once more when a change of the project's glossary made meanwhile dropped that read:
+   * the collections kept are then only patched for that change, and may predate what the caller made (a new collection,
+   * an import, words added to one). A read started after the change brings it in. */
+  private async latest(){
+    if(!await this.overview()&&!this.dataRead)await this.overview();
   }
   /** Shows a collection. Collection settings follow it, drawn again for it when they are open. */
   private use(id:string){
@@ -358,7 +361,7 @@ export class GlossaryPane {
   private async history(){const id=this.collection,pane=await this.ensureSettings();await pane.openHistory(id);}
   private async recover(){await this.openSettings();const pane=await this.ensureSettings();await pane.openRecovery();}
   private async refresh(id?:string){
-    await (id?this.listing(id):this.overview());if(!this.root.isConnected)return;
+    await (id?this.latest():this.overview());if(!this.root.isConnected)return;
     const target=id??(this.data.collections.some(c=>c.id===this.collection)?this.collection:this.data.selected_id??'');
     // Read again on its own (the window shown again), the pane is drawn only when there is something newer to show.
     if(!id&&target===this.collection&&this.drawn===this.dataSequence)return;
@@ -371,7 +374,7 @@ export class GlossaryPane {
   }
   /** An import shows the collection it made or added to, without choosing it for the project; Collection settings read it again. */
   private async imported(policy:Policy){
-    await this.listing(policy.policy_id);if(!this.root.isConnected)return;
+    await this.latest();if(!this.root.isConnected)return;
     this.dropSettings();this.use(this.data.collections.some(c=>c.id===policy.policy_id)?policy.policy_id:this.collection);
   }
   /** Export collection: the table as CSV, unfinished rows included, or the saved collection, complete, as JSON. */
