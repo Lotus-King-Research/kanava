@@ -75,7 +75,8 @@ export function sharedCollections(projectId: string, edition: Edition, flush: ()
           await applying;
           if (read === reads && read > superseded && shared.isConnected && !unapplied()) {shared.replaceChildren(summary);fill(policies, context);}
         })
-        .catch(error => {if (read === reads) report(error);});
+        // A read that a saved selection superseded, or a section no longer shown, has nothing to say about a failure.
+        .catch(async error => {await applying;if (read === reads && read > superseded && shared.isConnected) report(error);});
     });
   }
   return shared;
