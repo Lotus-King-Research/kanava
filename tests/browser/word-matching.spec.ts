@@ -15,6 +15,9 @@ test('Word matching is chosen at project setup and switched in Settings', async 
   await automatic.check(); await expect(words).toBeChecked();
   await automatic.uncheck(); await expect(words).toBeChecked();
   await words.uncheck();
+  // Nor switches it back on.
+  await automatic.check(); await expect(words).not.toBeChecked();
+  await automatic.uncheck(); await expect(words).not.toBeChecked();
   await form.getByRole('textbox', {name: 'Title', exact: true}).fill('Word matching setup');
   await form.getByRole('textbox', {name: 'Tibetan source', exact: true}).fill('བོད་ཡིག།');
   const creation = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/api/projects'));
@@ -87,6 +90,37 @@ test('With word matching off, imported English is accepted without AI and an edi
   expect(state.head.revision).toBe(2);
   expect(state.head.target_text).toMatch(/ Edited\.$/);
   expect(state.head.alignment).toEqual([]);
+  expect(state.ready).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test('With word matching off, Mark Ready in the inspector accepts a first draft and marks it Ready', async ({page}) => {
+  const created = await page.request.post('/api/projects', {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()},
+    data: {title: 'Word matching first draft', text: 'བོད་ཡིག།', auto_process: false, word_matching: false}});
+  expect(created.ok(), await created.text()).toBeTruthy();
+  const fixture = await created.json(); expect(fixture.project.word_matching).toBe(false);
+  // Segmented without translating: passage 1 has no accepted revision.
+  await page.request.post(`/__test/reader/segment/${fixture.project.project_id}/${fixture.source_edition.active_text_version_id}`, {headers});
+  const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
+  await page.goto('/'); await chooseProject(page, 'Word matching first draft'); await goToPassage(page, 1);
+  const passage = page.getByRole('textbox', {name: 'Translation passage 1', exact: true});
+  await passage.fill('Tibetan writing.');
+  const row = page.locator('.pair-row[data-segment="1"]');
+  await expect(row.locator('.save-status')).toHaveAttribute('data-activity', 'saved');
+  await row.hover(); await row.getByRole('button', {name: 'Review', exact: true}).click();
+  const inspector = page.locator('#passage-inspector'), ready = inspector.locator('.inspector-ready');
+  await expect(inspector.locator('.inspector-sentence')).toHaveText('Mark Ready accepts this draft as its first revision.');
+  const commit = page.waitForResponse(r => r.request().method() === 'POST' && /\/segments\/1\/commit$/.test(r.url()));
+  await expect(ready).toBeEnabled(); await ready.click();
+  const eid = /\/editions\/([^/]+)\/segments\/1\/commit$/.exec((await commit).url())![1];
+  const acknowledge = page.getByRole('button', {name: 'Mark Ready and acknowledge findings', exact: true});
+  const marked = page.getByText('Passage marked Ready.', {exact: true});
+  await expect(marked.or(acknowledge)).toBeVisible();
+  if (await acknowledge.isVisible()) await acknowledge.click();
+  await expect(marked).toBeVisible();
+  const state = await (await page.request.get(`/api/editions/${eid}/segments/1`)).json();
+  expect(state.head.revision).toBe(1);
+  expect(state.head.target_text).toBe('Tibetan writing.');
   expect(state.ready).toBe(true);
   expect(errors).toEqual([]);
 });
