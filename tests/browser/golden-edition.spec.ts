@@ -269,7 +269,7 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
   await insertion.click();
   await alternative.click();
   await expect(reader).toContainText(addition);
-  await inspector.getByLabel('Editorial reason').fill('Use the additional name attested here.');
+  await expect(inspector.getByLabel('Editorial reason')).toHaveValue('');
   const saved = page.waitForResponse(response => response.url().endsWith(path + '/reading') && response.ok());
   await record.click();
   expect((await (await saved).json()).decision_count).toBe(1);

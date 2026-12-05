@@ -53,9 +53,15 @@ test('the Deck chooses readings one variant at a time: keep, depart with a reaso
   await tiles.nth(1).click();
   await expect(phrase).toContainText(addition);
   await expect(tiles.nth(1)).toHaveAttribute('aria-checked', 'true');
-  await expect(use).toBeDisabled();
+  await expect(use).toBeEnabled();
   await deck.getByRole('button', {name: 'Other…'}).click();
-  await deck.getByLabel('Editorial reason').fill('The lineage names him here.');
+  const reason = deck.getByLabel('Editorial reason');
+  await reason.fill('x'.repeat(2001));
+  const rejected = page.waitForResponse(response => response.url().endsWith(path + '/reading') && response.status() === 422);
+  await use.click();
+  await rejected;
+  await expect(use).toBeEnabled();
+  await reason.fill('The lineage names him here.');
   await use.click();
   await expect(toast).toContainText('Recorded');
   await expect(position).toHaveText('Variant 2 of 3 · Page 1 of 2');
