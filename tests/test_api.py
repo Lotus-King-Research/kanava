@@ -1,3 +1,5 @@
+import sys
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -31,7 +33,10 @@ def test_execution_settings_upgrade_and_leave_model_selection_to_catalog(tmp_pat
 
     app = create_app(tmp_path, enable_workers=False)
     repo = app.state.services.workspace.repo
-    legacy = {**ExecutionProfile(enabled=False, retry_limit=0).model_dump(), 'model': legacy_model, 'reasoning': 'xhigh'}
+    legacy = {
+        **ExecutionProfile(enabled=False, retry_limit=0, executable=sys.executable).model_dump(),
+        'model': legacy_model, 'reasoning': 'xhigh',
+    }
     with repo.transaction() as db:
         repo.save_setting(db, 'global', 'execution', legacy, 0)
     with TestClient(app, base_url="http://127.0.0.1:8743") as client:

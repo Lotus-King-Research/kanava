@@ -54,10 +54,10 @@ jobs:
       - run: npm run build
         env:
           UV_NO_SYNC: '1'
+      # Python publication tests also use Chromium to render PDFs.
+      - run: npx playwright install --with-deps chromium --only-shell
       - if: matrix.suite == 'python'
         run: uv run --no-sync pytest -ra
-      - if: matrix.suite != 'python'
-        run: npx playwright install --with-deps chromium --only-shell
       # Each shard starts a fresh test library with one Playwright worker.
       - if: matrix.suite == 'browser'
         run: npm run test:e2e -- --shard="$KANAVA_SHARD" --grep-invert @reader-scale
