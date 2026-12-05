@@ -16,6 +16,27 @@ if os.environ.get("KANAVA_TEST_SCHEMA"):
     storage.SCHEMA_VERSION = int(os.environ["KANAVA_TEST_SCHEMA"])
 
 
+def pytest_addoption(parser):
+    parser.addoption("--ci-shard", metavar="INDEX/TOTAL", help="Run one file-based test shard.")
+
+
+def pytest_collection_modifyitems(config, items):
+    shard = config.getoption("--ci-shard")
+    if shard is None:
+        return
+    message = "--ci-shard requires INDEX/TOTAL with 1 <= INDEX <= TOTAL"
+    try:
+        index, total = map(int, shard.split("/"))
+    except ValueError:
+        raise pytest.UsageError(message) from None
+    if not 1 <= index <= total:
+        raise pytest.UsageError(message)
+
+    files = sorted({item.path for item in items})
+    selected = set(files[index - 1::total])
+    config.hook.pytest_deselected(items=[item for item in items if item.path not in selected])
+    items[:] = [item for item in items if item.path in selected]
+
 
 @pytest.fixture(autouse=True)
 def isolated_agent_connections(tmp_path, monkeypatch):
