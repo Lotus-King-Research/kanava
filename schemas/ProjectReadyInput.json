@@ -1,0 +1,15 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "snapshot_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Snapshot Ref",
+      "type": "string"
+    }
+  },
+  "required": [
+    "snapshot_ref"
+  ],
+  "title": "ProjectReadyInput",
+  "type": "object"
+}

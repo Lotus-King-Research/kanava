@@ -1,0 +1,142 @@
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+from kanava.api import create_app
+from kanava.contracts import ReviewResponse
+from tests.test_pipeline import FixtureCli
+
+EDITOR = {'X-Kanava-Client': 'test-editor'}
+
+
+@pytest.fixture
+def library(tmp_path):
+    app = create_app(tmp_path, allowed_hosts=['testserver'], enable_workers=False)
+    services = app.state.services
+    fixture = FixtureCli(services)
+    fixture.transform_result = lambda op, result: ReviewResponse(outcome='pass', findings=[]) if op == 'review' else result
+    services.pipeline.cli = fixture
+    with TestClient(app, headers=EDITOR) as client:
+        yield client, services, fixture
+
+
+def project(library, **options):
+    client, services, _ = library
+    response = client.post('/api/projects', headers={'X-Operation-Id': 'import'}, json={
+        'title': 'Project sign-off', 'text': 'བོད་ ཡིག།\n\nབོད་ ཡིག།',
+        'include_word_translation': True, **options,
+    })
+    assert response.status_code == 200, response.text
+    assert services.pipeline.run_next()
+    return response.json()
+
+
+def approval(client, path, snapshot, operation='approve', **headers):
+    return client.post(path, headers={'X-Operation-Id': operation, **headers}, json={'snapshot_ref': snapshot})
+
+
+def test_project_approval_is_attributed_once_and_updates_publication_and_library(library):
+    client, services, _ = library
+    result = project(library, word_matching=False)
+    pid = result['project']['project_id']
+    eid = result['editions'][0]['translation_edition_id']
+    source = result['source_edition']['source_edition_id']
+    root = f'/api/projects/{pid}'
+    path = root + '/ready'
+    passage = f'/api/editions/{eid}/segments/1'
+    individual = client.post(passage + '/ready', headers={'X-Operation-Id': 'individual'},
+                             json={'revision': 1})
+    assert individual.status_code == 200, individual.text
+    preview = client.get(path).json()
+    assert (preview['state'], preview['ready'], preview['total']) == ('eligible', 1, 4)
+    snapshot = preview['snapshot_ref']
+    agent = approval(client, path, snapshot, **{'X-Kanava-Client': 'agent-cli'})
+    assert agent.status_code == 403 and agent.json()['code'] == 'HUMAN_REVIEW_REQUIRED'
+
+    publish = {'source_edition_id': source, 'translation_edition_id': eid, 'mode': 'final'}
+    before = client.post(root + '/publication-documents', headers={'X-Operation-Id': 'before'}, json=publish)
+    assert before.status_code == 409 and before.json()['code'] == 'PUBLICATION_NOT_READY'
+    accepted = approval(client, path, snapshot)
+    assert accepted.status_code == 200, accepted.text
+    receipt = accepted.json()
+    assert (receipt['state'], receipt['ready'], receipt['total']) == ('ready', 4, 4)
+    assert approval(client, path, snapshot).json() == receipt
+    assert client.get(path).json()['state'] == 'ready'
+
+    with TestClient(client.app) as other:
+        desk = other.get('/api/library/desk', params={'ids': pid, 'overview': 'true'}).json()['projects'][pid]
+        assert desk['project_ready'] == {'total': 4, 'accepted': 4, 'ready': 4}
+        assert desk['overview']['ready'] == 4
+        assert other.get(passage).json()['ready']
+    document = client.post(root + '/publication-documents', headers={'X-Operation-Id': 'final'}, json=publish)
+    assert document.status_code == 200, document.text
+    assert all(unit['ready'] for unit in document.json()['units'])
+
+    with services.workspace.repo.connection() as db:
+        event = db.execute("SELECT artifact_ref FROM events WHERE entity_id=? AND kind='project.ready'", (pid,)).fetchall()
+        assert len(event) == 1
+        attestation = services.workspace.repo.document(db, event[0][0])
+        assert attestation['actor'] == 'local-user' and attestation['snapshot_ref'] == snapshot
+        assert [len(edition['passages']) for edition in attestation['editions']] == [2, 2]
+        rows = db.execute("SELECT rd.event_id,a.content FROM ready rd JOIN events ev USING(event_id) "
+                          "JOIN artifacts a ON a.hash=ev.artifact_ref").fetchall()
+        assert len(rows) == 4
+        assert sum(json.loads(row['content']).get('project_approval_event_id') == receipt['approval_event_id']
+                   for row in rows) == 3
+        assert any(row['event_id'] == individual.json()['event_id'] for row in rows)
+        assert db.execute("SELECT count(*) FROM records JOIN artifacts ON artifact_ref=hash "
+                          "WHERE kind='review' AND json_extract(content,'$.reviewer_kind')='human'").fetchone()[0] == 1
+
+    draft = client.put(passage + '/draft', json={'client_id': 'editor', 'operation_id': 'later-draft',
+                      'expected_sequence': 0, 'expected_parent_revision': 1, 'text': 'A revised translation.'})
+    assert draft.status_code == 200, draft.text
+    assert client.get(path).json()['ready'] == 3
+    after_edit = client.post(root + '/publication-documents', headers={'X-Operation-Id': 'after-edit'}, json=publish)
+    assert after_edit.status_code == 409 and after_edit.json()['code'] == 'PUBLICATION_NOT_READY'
+
+
+def test_pending_work_and_changed_approval_snapshot_leave_no_partial_marks(library):
+    client, services, _ = library
+    result = project(library)
+    pid = result['project']['project_id']
+    eid = result['editions'][0]['translation_edition_id']
+    path = f'/api/projects/{pid}/ready'
+    old = client.get(path).json()['snapshot_ref']
+    assert old
+    individual = client.post(f'/api/editions/{eid}/segments/1/ready',
+                             headers={'X-Operation-Id': 'individual'}, json={'revision': 1})
+    assert individual.status_code == 200, individual.text
+    stale = approval(client, path, old)
+    assert stale.status_code == 409 and stale.json()['code'] == 'REVISION_CONFLICT'
+    current = client.get(path).json()['snapshot_ref']
+    thread = client.post(f'/api/projects/{pid}/threads', json={'operation_id': 'new-question', 'note_id': 'question',
+        'edition_id': eid, 'segment_id': 2, 'body': 'Check the source reading.', 'assigned_to': 'reviewer'})
+    assert thread.status_code == 200, thread.text
+    state = client.get(path).json()
+    assert any(item['code'] == 'EDITORIAL_THREADS_OPEN' and item['segment_ids'] == [2] for item in state['blockers'])
+    blocked = approval(client, path, current)
+    assert blocked.status_code == 409 and blocked.json()['code'] == 'PROJECT_NOT_READY'
+    with services.workspace.repo.connection() as db:
+        assert db.execute("SELECT count(*) FROM ready").fetchone()[0] == 1
+        assert db.execute("SELECT count(*) FROM events WHERE kind='project.ready'").fetchone()[0] == 0
+
+
+def test_ready_for_review_can_still_require_a_human_finding_decision(library):
+    client, _, fixture = library
+    fixture.transform_result = None
+    fixture.review_outcome = 'uncertain'
+    pid = project(library)['project']['project_id']
+    root = f'/api/projects/{pid}'
+    assert client.get(root + '/translation-workflow').json()['ready_for_review']
+    blocked = client.get(root + '/ready').json()
+    assert blocked['state'] == 'blocked' and blocked['snapshot_ref'] is None
+    assert any(item['code'] == 'AI_FINDINGS_OPEN' for item in blocked['blockers'])
+
+
+def test_enabled_final_edit_blocks_approval_before_it_has_started(library):
+    client, _, _ = library
+    pid = project(library, final_edit=True)['project']['project_id']
+    readiness = client.get(f'/api/projects/{pid}/ready').json()
+    assert readiness['state'] == 'blocked'
+    assert any(item['code'] == 'FINAL_EDIT_PENDING' for item in readiness['blockers'])
