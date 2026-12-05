@@ -364,11 +364,13 @@ test('a read of the collections overtaken by one already shown does not draw the
   });
   try{
     await shared.getByRole('button',{name:'Apply shared collections',exact:true}).click();await reading.sent;
-    // Shown again, the window reads the collections again: that newer read is drawn.
-    const drawn=page.waitForResponse(response=>new URL(response.url()).pathname===`/api/projects/${project}/glossary`&&response.request().method()==='GET');
-    await page.evaluate(()=>{(document.activeElement as HTMLElement|null)?.blur();document.dispatchEvent(new Event('visibilitychange'));});await drawn;
-    const tibetan=pane(page).getByLabel('Tibetan',{exact:true});await tibetan.click();await tibetan.pressSequentially('བོད');
-    reading.release();await page.waitForTimeout(500);
+    // Shown again, the window reads the collections again: that newer read is drawn, replacing the quick entry.
+    const tibetan=pane(page).getByLabel('Tibetan',{exact:true}),before=await tibetan.elementHandle();
+    await page.evaluate(()=>{(document.activeElement as HTMLElement|null)?.blur();document.dispatchEvent(new Event('visibilitychange'));});
+    await page.waitForFunction(node=>!node?.isConnected,before);
+    await tibetan.click();await tibetan.pressSequentially('བོད');
+    const finished=page.waitForEvent('requestfinished',{predicate:request=>new URL(request.url()).pathname===`/api/projects/${project}/glossary`&&request.method()==='GET',timeout:0});
+    reading.release();await finished;await page.evaluate(()=>new Promise(resolve=>setTimeout(resolve,200)));
     await expect(tibetan).toBeFocused();await expect(tibetan).toHaveValue('བོད');
   }finally{reading.release();}
 });
@@ -423,4 +425,37 @@ test('an import still shows its collection when a change of use drops its read b
   }finally{using.release();importRead.release();useRead.release();}
   // Other tests leave Library collections of the same name, so the one shown is told apart from the earlier choice.
   await expect(menu.locator('option:checked')).toHaveText('Imported words');await expect(menu).not.toHaveValue(second);
+});
+
+// Review follow-up for #267 (#268).
+test('words imported into a collection are counted when a change of use drops the import\'s read and its own read fails',async({page})=>{
+  const {id,second,project,menu,state}=await twoCollections(page);const place=page.locator('.fullscreen-view[data-view=glossary]');
+  await menu.selectOption(second);await expect(state).toHaveText('In use for this project · 0 words');
+  expect((await page.request.put(`/api/projects/${project}/glossary`,{headers:{...headers,'X-Operation-Id':crypto.randomUUID()},data:{expected_version:2,collection_id:id}})).ok()).toBeTruthy();
+  await page.evaluate(()=>{(document.activeElement as HTMLElement|null)?.blur();document.dispatchEvent(new Event('visibilitychange'));});
+  await expect(state).toContainText('Not in use for this project · 0 words');
+  // Use for this project is held. The import's read of the collections is held too; the read the change of use starts fails.
+  const using=hold(),importRead=hold();let reads=0,holdUse=true;
+  await page.route(url=>url.pathname===`/api/projects/${project}/glossary`,async route=>{
+    const method=route.request().method();
+    if(method==='PUT'&&holdUse){holdUse=false;const response=await route.fetch();using.arrived();await using.until;return route.fulfill({response});}
+    if(method!=='GET')return route.continue();
+    if(++reads===1){const response=await route.fetch();importRead.arrived();await importRead.until;return route.fulfill({response});}
+    if(reads===2)return route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({code:'UNAVAILABLE',message:'The collections could not be read.'})});
+    return route.continue();
+  });
+  const importing=page.getByRole('dialog',{name:'Import glossary or guidelines',exact:true});
+  try{
+    await pane(page).getByRole('button',{name:'Use for this project',exact:true}).click();await using.sent;
+    await glossaryAdvanced(page);await place.getByRole('button',{name:'Import collection',exact:true}).click();
+    await importing.getByLabel('Paste glossary data',{exact:true}).fill('Tibetan,English\nབོད་,Tibetan');await importing.getByRole('button',{name:'Inspect input',exact:true}).click();
+    await importing.getByLabel('Import destination',{exact:true}).selectOption(second);
+    await importing.getByLabel('Map Tibetan term',{exact:true}).selectOption('Tibetan');await importing.getByLabel('Map Preferred translation',{exact:true}).selectOption('English');
+    await importing.getByRole('button',{name:'Preview import',exact:true}).click();
+    await importing.getByRole('button',{name:'Accept import',exact:true}).click();await importRead.sent;
+    // The change of use lands, dropping the import's read; its own read fails before the import's arrives.
+    using.release();await expect(page.getByText('The collections could not be read.',{exact:true})).toBeVisible();importRead.release();
+    await expect(importing).toHaveCount(0);
+  }finally{using.release();importRead.release();}
+  await expect(menu).toHaveValue(second);await expect(state).toHaveText('In use for this project · 1 word');
 });
