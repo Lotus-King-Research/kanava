@@ -44,6 +44,11 @@
     --variant-dense: color-mix(in srgb, #ba841f 46%, var(--ground));
     --phonetic-ink: color-mix(in srgb, var(--ink) calc(var(--phonetic-emphasis) * 100%), var(--ground));
     --selection: color-mix(in srgb, var(--accent) calc(var(--selection-intensity) * 100%), var(--ground));
+    /* The Library's progress bars: Ready in the accent, accepted and with-text in two lighter shares of it. */
+    --meter-accepted: color-mix(in srgb, var(--accent-text) 55%, var(--ground));
+    --meter-text: color-mix(in srgb, var(--accent-text) 25%, var(--ground));
+    /* A row that belongs to the row above it, such as an edition under its project in the Library. */
+    --sub-row: color-mix(in srgb, var(--raised) 55%, var(--ground));
     --scrim: rgb(0 0 0 / calc(var(--shadow-intensity) + .2));
 
     /* Type: four interface steps and two display steps in whole pixels, scaled by the

@@ -7,11 +7,9 @@ export async function textReady(page:Page,timeout=15000) {
 export async function chooseProject(page:Page,name:string|RegExp,timeout=5000) {
   const search=page.getByRole('searchbox',{name:'Search projects',exact:true});
   // The bar's title opens the Library; on the Library screen its search is already there. Whichever shows first decides.
-  const title=page.locator('.bar-title'),list=page.getByRole('group',{name:'Library layout',exact:true}).getByRole('button',{name:'List',exact:true});
-  await expect(search.or(title).or(list).first()).toBeVisible();
-  if(!await search.isVisible()&&!await list.isVisible())await title.click();
-  // The Library opens in the layout used last; projects are chosen from its list.
-  await expect(search.or(list).first()).toBeVisible();if(!await search.isVisible())await list.click();
+  const title=page.locator('.bar-title');
+  await expect(search.or(title).first()).toBeVisible();
+  if(!await search.isVisible())await title.click();
   await expect(search).toBeVisible();
   const query=typeof name==='string'?name:name.source.replace(/\\(.)/g,'$1').replace(/^\^|\$$/g,'');
   await search.fill(query);

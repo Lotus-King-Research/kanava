@@ -84,9 +84,9 @@ test('views, panes and popovers use one type scale and the 4 px grid',async({pag
   for(const name of ['Glossary','Guidelines']){await view(page,name.toLowerCase(),()=>menuCommand(page,name));await audit(page,name,seen);await page.keyboard.press('Escape');await settle(page);}
   for(const [name,place] of [['Notes','notes'],['Processing','processing'],['References','references'],['Edit source','source'],['Project settings','settings']] as const){await view(page,place,()=>menuCommand(page,name));await audit(page,name,seen);await page.keyboard.press('Escape');await settle(page);}
   await view(page,'search',async()=>{await page.keyboard.press('ControlOrMeta+Shift+f');await page.getByRole('searchbox',{name:'Search the whole project',exact:true}).fill('Tibetan');await expect(page.locator('.project-search-result').first()).toBeVisible();});await audit(page,'Search the whole project',seen);await page.keyboard.press('Escape');await settle(page);
-  await view(page,'library',()=>page.locator('.bar-title').click());await audit(page,'library list',seen);
-  await page.getByRole('button',{name:'Table',exact:true}).click();await expect(page.locator('.projects-view')).not.toHaveAttribute('aria-busy','true');await settle(page);await audit(page,'library table',seen);
-  await page.getByRole('button',{name:'List',exact:true}).click();await page.keyboard.press('Escape');await settle(page);
+  await view(page,'library',()=>page.locator('.bar-title').click());await audit(page,'library',seen);
+  await page.locator('.ledger-row .ledger-chevron').first().click();await expect(page.locator('.projects-details').first()).toBeVisible();await settle(page);await audit(page,'library details',seen);
+  await page.keyboard.press('Escape');await settle(page);
   for(const name of ['Appearance','Workspace','AI review','Dictionaries','Backups','Keyboard shortcuts']){await view(page,'settings',()=>openSettings(page,name).then(()=>{}));await audit(page,name,seen);}
   await page.keyboard.press('Escape');await settle(page);
   await page.getByRole('button',{name:'Application menu',exact:true}).click();await expect(page.getByRole('menu',{name:'Application menu',exact:true})).toBeVisible();await settle(page);await audit(page,'menu',seen);await page.keyboard.press('Escape');

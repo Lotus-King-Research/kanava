@@ -24,10 +24,10 @@
   .app-bar .edition-menu { flex: 0 1 auto; min-width: 0; max-inline-size: 16em; border-color: var(--hairline); background: transparent; color: var(--muted); font-size: var(--text-sm); text-overflow: ellipsis; }
   .app-bar .edition-menu:hover { color: var(--ink); background: var(--control); }
   .bar-progress { display: flex; flex: none; align-items: center; gap: var(--space-2); color: var(--muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .bar-meter, .processing-progress, .library-meter { inline-size: var(--space-16); block-size: var(--space-1); margin: 0; border: 0; border-radius: var(--radius-control); background: var(--hairline); overflow: hidden; appearance: none; }
-  .bar-meter::-webkit-progress-bar, .processing-progress::-webkit-progress-bar, .library-meter::-webkit-progress-bar { background: var(--hairline); }
-  .bar-meter::-webkit-progress-value, .processing-progress::-webkit-progress-value, .library-meter::-webkit-progress-value { background: var(--ink); }
-  .bar-meter::-moz-progress-bar, .processing-progress::-moz-progress-bar, .library-meter::-moz-progress-bar { background: var(--ink); }
+  .bar-meter, .processing-progress { inline-size: var(--space-16); block-size: var(--space-1); margin: 0; border: 0; border-radius: var(--radius-control); background: var(--hairline); overflow: hidden; appearance: none; }
+  .bar-meter::-webkit-progress-bar, .processing-progress::-webkit-progress-bar { background: var(--hairline); }
+  .bar-meter::-webkit-progress-value, .processing-progress::-webkit-progress-value { background: var(--ink); }
+  .bar-meter::-moz-progress-bar, .processing-progress::-moz-progress-bar { background: var(--ink); }
   .bar-draft { padding-inline: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-control); font-size: var(--text-xs); font-weight: var(--label-weight); letter-spacing: var(--tracking-label); text-transform: uppercase; }
 
   .bar-modes { display: flex; align-items: center; justify-content: center; gap: var(--space-1); }
@@ -167,52 +167,42 @@
   .text-scroll > .reader-recovery:empty { display: none; }
   .text-scroll > .reader-recovery:not(:empty) { display: block; margin-bottom: var(--space-4); padding: var(--space-2) var(--space-4); border: 1px solid var(--border); color: var(--accent-text); }
 
-  /* The Library, a desk (H3): where you left off, then every text with its titles, progress per edition,
-     last edit and processing. Everything scrolls together under a sticky search. */
-  .library-browser { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-  .library-find { position: sticky; top: 0; z-index: var(--layer-raised); display: flex; flex-wrap: wrap; gap: var(--space-2); padding-block: var(--space-2); background: var(--ground); }
-  .library-find > input { flex: 1 1 15rem; min-width: 0; min-height: var(--control-lg); padding: 0 var(--space-3); }
-  /* Each project in the list, with its settings one step away beside it. */
-  .library-row { display: flex; align-items: flex-start; gap: var(--space-1); }
-  .library-row > .project-link { flex: 1; min-width: 0; }
-  .library-row > .project-ready { margin-top: var(--space-3); min-width: 0; }
-  .library-row > .library-settings { flex: none; margin-top: var(--space-3); color: var(--muted); }
-  .library-row > .library-settings:hover { color: var(--ink); }
-  .library-count { flex: none; margin: var(--space-2) 0; font-size: var(--text-sm); }
-  .library-texts { display: flex; flex-direction: column; transition: opacity var(--motion-fast) var(--motion-curve); }
-  .library-browser[aria-busy=true] .library-texts { opacity: .5; }
-  .library-text.project-link { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 21rem); align-items: start; gap: var(--space-2) var(--space-6); width: 100%; min-height: 0; margin: 0; padding: var(--space-4) var(--space-3); border: 1px solid transparent; border-bottom-color: var(--hairline); border-radius: var(--radius-control); background: transparent; color: var(--ink); text-align: start; white-space: normal; }
-  .library-text.project-link:hover { background: var(--control); }
-  .library-text.project-link.selected { background: var(--marker) left center / var(--indicator) calc(100% - var(--radius-control) * 2) no-repeat, var(--control); }
-  .library-names { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
-  /* Waiting for you (library_browser.ts): above Continue, one row for each text and edition with passages that are yours. */
-  .library-waiting { display: flex; flex-direction: column; gap: var(--space-2); margin-bottom: var(--space-6); }
-  .library-waiting-list { display: flex; flex-direction: column; gap: var(--space-2); }
-  .library-waiting-text { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1); min-height: var(--control-lg); padding: var(--space-2) var(--space-3); border: 1px solid var(--hairline); border-radius: var(--radius-container); background: var(--marker) left center / var(--indicator) calc(100% - var(--radius-container) * 2) no-repeat, var(--raised); text-align: start; white-space: normal; }
-  .library-waiting-text:hover { background-color: var(--control-hover); }
+  /* The Library (one view, 5 Dec 2026): a slim Continue strip, one row of tools, a status line, then the ledger
+     (projects.css). Everything scrolls together under the sticky tools. The ledger folds its columns by this width. */
+  .library-browser { container: ledger / inline-size; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .library-strip { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-6); padding: var(--space-1) var(--space-3); border: 1px solid var(--hairline); border-radius: var(--radius-container); background: var(--raised); }
+  .library-continue { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+  .library-strip-label { flex: none; color: var(--muted); font-size: var(--text-xs); font-weight: var(--label-weight); letter-spacing: .08em; text-transform: uppercase; }
+  .continue-card { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-3); min-width: 0; min-height: var(--control-md); padding: var(--space-1) var(--space-2); border: 0; border-radius: var(--radius-control); background: none; color: var(--ink); text-align: start; white-space: normal; }
+  .continue-card:hover { background: var(--control-hover); }
+  .continue-card .project-title { font-size: var(--text-md); line-height: var(--leading-ui); }
+  .continue-card .project-title[lang=bo] { font-size: var(--text-bo-sm); line-height: var(--leading-bo); }
+  .continue-place { color: var(--muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+  /* Waiting for you, in the strip: its totals open a list of each text and edition with passages that are yours. */
+  .library-waiting { position: relative; display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+  .library-waiting-toggle { display: inline-flex; align-items: baseline; gap: var(--space-2); min-height: var(--control-md); padding: var(--space-1) var(--space-2); }
+  .library-waiting-toggle[aria-expanded=true] { background: var(--control-hover); }
+  .library-waiting-total { color: var(--accent-text); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+  .library-waiting-list { position: absolute; inset-block-start: calc(100% + var(--space-2)); inset-inline-start: 0; z-index: var(--layer-pane); display: flex; flex-direction: column; gap: var(--space-1); inline-size: min(36rem, 90vw); max-block-size: 60vh; overflow-y: auto; padding: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-container); background: var(--overlay); box-shadow: var(--shadow-popover); }
+  .library-waiting-text { display: flex; flex-direction: column; align-items: flex-start; gap: 0; min-height: 0; padding: var(--space-2) var(--space-3); border: 0; border-radius: var(--radius-control); background: none; color: var(--ink); text-align: start; white-space: normal; }
+  .library-waiting-text:hover { background: var(--control-hover); }
+  .library-waiting-text .project-title[lang=bo] { font-size: var(--text-bo-sm); line-height: var(--leading-bo); }
   .library-waiting-detail { color: var(--muted); font-size: var(--text-sm); }
-  :is(.library-text, .continue-card) .project-title { font-size: var(--display-sm); line-height: var(--leading-ui); }
+  .library-waiting-foot { display: flex; justify-content: flex-end; padding-top: var(--space-1); border-top: 1px solid var(--hairline); }
+  .library-find { position: sticky; top: 0; z-index: var(--layer-raised); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding-block: var(--space-2); background: var(--ground); }
+  .library-find > input { flex: 1 1 15rem; min-width: 0; min-height: var(--control-lg); padding: 0 var(--space-3); }
+  .library-show-count { margin-inline-start: var(--space-1); color: var(--muted); font-variant-numeric: tabular-nums; }
+  .library-order { min-height: var(--control-md); }
+  .library-line { flex: none; margin: 0 0 var(--space-2); font-size: var(--text-sm); }
+  .library-error:not(:empty) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); margin-bottom: var(--space-2); color: var(--accent-text); }
+  .library-error p { margin: 0; }
+  .library-texts { transition: opacity var(--motion-fast) var(--motion-curve); }
+  .library-browser[aria-busy=true] .library-texts { opacity: .5; }
   .library-english { font-size: var(--text-md); line-height: var(--leading-tight); }
-  .library-author { font-size: var(--text-sm); }
+  .library-author { font-size: var(--text-sm); color: var(--muted); }
   .library-author[lang=bo] { font-size: var(--text-bo-sm); line-height: var(--leading-bo); }
   .library-description { max-width: 100%; overflow-x: clip; opacity: .8; text-overflow: ellipsis; white-space: nowrap; }
-  .library-state { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; color: var(--muted); font-size: var(--text-sm); }
-  .library-state:empty { display: none; }
-  .library-editions { display: flex; flex-direction: column; gap: var(--space-1); }
-  .library-edition { display: grid; grid-template-columns: minmax(0, 1fr) var(--space-12) auto; align-items: center; gap: var(--space-2); }
-  .library-edition-name { overflow-x: clip; text-overflow: ellipsis; white-space: nowrap; }
-  .library-edition > .muted { grid-column: 2 / -1; }
-  .library-meter { inline-size: 100%; }
-  .library-ready { font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .library-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); }
   .library-status { display: inline-flex; align-items: center; gap: var(--space-2); }
-  .library-continue { flex: none; margin-bottom: var(--space-4); }
-  .library-continue > .eyebrow { margin: 0 0 var(--space-2); }
-  /* The card, the search field and every entry start their text on one line, a border and a step in from the list's edge. */
-  .continue-card { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1); width: 100%; min-height: 0; padding: var(--space-4) var(--space-3); border-color: var(--border); border-radius: var(--radius-container); background: var(--marker) left center / var(--indicator) calc(100% - var(--radius-container) * 2) no-repeat, var(--control); color: var(--ink); text-align: start; white-space: normal; }
-  .continue-card:hover { background: var(--marker) left center / var(--indicator) calc(100% - var(--radius-container) * 2) no-repeat, var(--control-hover); }
-  .continue-place { color: var(--muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
-  .library-empty { padding: var(--space-6) var(--space-3); line-height: var(--leading-prose); }
   .library-paging { display: flex; flex: none; justify-content: center; padding-top: var(--space-2); }
 
   /* The bar gives up width in steps: the Search field's words and the progress meter, then title width, then the English title and the progress. */
@@ -239,7 +229,6 @@
     .bar-mode[aria-current=page]::after { inset-block-end: calc((var(--space-1) + 2 * 1px) * -1); }
     .chip-text { display: none; }
     .workbench-body > .workspace > .text-scroll { padding-top: var(--space-4); }
-    .library-text.project-link { grid-template-columns: minmax(0, 1fr); }
     .library-home { padding-inline: var(--space-2); }
   }
 }

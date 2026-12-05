@@ -420,3 +420,27 @@ def test_waiting_agrees_with_what_the_index_marks_as_findings_and_not_ready(tmp_
         expected = [item['segment_id'] for item in items if 'ai_findings' in item['statuses'] and 'ready' not in item['statuses']]
         with services.workspace.repo.connection() as db:
             assert passages.waiting(eid, db) == {'count': len(expected), 'first': expected[0] if expected else None}
+
+
+def test_the_library_shows_and_counts_what_waits_for_you_as_the_strip_does(tmp_path):
+    # The Library's Waiting for you (one view, 5 Dec 2026): the strip's totals, the Show choice and each row's column
+    # all count what a passage's inspector calls Waiting for you.
+    from kanava.contracts import ProjectCreate
+    from kanava.library import browse
+    services = Services(tmp_path / 'library')
+    project = rhythm(services)
+    pid = project['project']['project_id']
+    other = services.projects.create(ProjectCreate(title='Nothing waits', text='བོད།'), 'nothing-waits')['project']['project_id']
+    listed = desk.waiting(services)
+    assert (listed['passages'], listed['projects']) == (2, 1)
+    page = browse(services, show='waiting')
+    assert [entry['project_id'] for entry in page['entries']] == [pid]
+    assert page['counts']['waiting'] == 1 and page['total'] == 1
+    assert 'waiting' not in browse(services)['counts']
+    overview = desk.desk(services, [pid, other], overview=True)['projects']
+    assert overview[pid]['overview']['waiting'] == 2
+    assert sorted((e['waiting']['count'], e['waiting']['first']) for e in overview[pid]['editions']) == [(1, 9), (1, 9)]
+    assert overview[other]['overview']['waiting'] == 0
+    services.editor.ready(sorted(e['translation_edition_id'] for e in project['editions'])[0], 9,
+                          ReadyInput(revision=1, acknowledge_findings=True), 'library-waiting-ready')
+    assert desk.desk(services, [pid], overview=True)['projects'][pid]['overview']['waiting'] == 1

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from functools import partial
 from itertools import groupby
 
 from starlette.routing import compile_path
@@ -289,12 +290,12 @@ class SharedProjects:
                 result.setdefault(entry['project_id'], {**entry, 'shared_by': allowed[entry['project_id']]})
         return list(result.values())
 
-    async def browse(self, account, own, query, offset, limit):
+    async def browse(self, account, own, query, offset, limit, order='activity', show='active'):
         shared = [(app.state.services, allowed) async for app, allowed in self.libraries(account, own)]
         if not shared:
-            return await asyncio.to_thread(library.browse, own, query, offset, limit)
+            return await asyncio.to_thread(partial(library.browse, own, query, offset, limit, order=order, show=show))
         # Owned and shared matches are paged together in one thread, each library read in one snapshot (library.page).
-        return await asyncio.to_thread(library.page, [(own, None), *shared], query, offset, limit)
+        return await asyncio.to_thread(partial(library.page, [(own, None), *shared], query, offset, limit, order=order, show=show))
 
     async def desk(self, account, own, ids, overview):
         result = await asyncio.to_thread(desk.desk, own, ids, overview)
