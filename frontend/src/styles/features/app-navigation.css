@@ -108,7 +108,7 @@
   .run-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
   .run-kind { font-weight: var(--weight-strong); }
   .run-card:is([data-state=blocked], [data-state=failed]) .run-state { color: var(--accent-text); }
-  .run-progress, .run-when { font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+  .run-edition, .run-progress, .run-passage, .run-duration, .run-when { font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
   .run-actions { display: flex; gap: var(--space-1); margin-inline-start: auto; }
   .run-actions:empty { display: none; }
   .run-actions > button { min-height: var(--control-sm); padding-inline: var(--space-2); font-size: var(--text-sm); }
@@ -184,6 +184,12 @@
   .library-text.project-link:hover { background: var(--control); }
   .library-text.project-link.selected { background: var(--marker) left center / var(--indicator) calc(100% - var(--radius-control) * 2) no-repeat, var(--control); }
   .library-names { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
+  /* Waiting for you (library_browser.ts): above Continue, one row for each text and edition with passages that are yours. */
+  .library-waiting { display: flex; flex-direction: column; gap: var(--space-2); margin-bottom: var(--space-6); }
+  .library-waiting-list { display: flex; flex-direction: column; gap: var(--space-2); }
+  .library-waiting-text { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1); min-height: var(--control-lg); padding: var(--space-2) var(--space-3); border: 1px solid var(--hairline); border-radius: var(--radius-container); background: var(--marker) left center / var(--indicator) calc(100% - var(--radius-container) * 2) no-repeat, var(--raised); text-align: start; white-space: normal; }
+  .library-waiting-text:hover { background-color: var(--control-hover); }
+  .library-waiting-detail { color: var(--muted); font-size: var(--text-sm); }
   :is(.library-text, .continue-card) .project-title { font-size: var(--display-sm); line-height: var(--leading-ui); }
   .library-english { font-size: var(--text-md); line-height: var(--leading-tight); }
   .library-author { font-size: var(--text-sm); }

@@ -147,6 +147,8 @@ interface PlaceView {
   depth: number;
   /** A child's: the selection in its parent when it opened, given back when it closes. */
   selection?: Range | null;
+  /** A Golden Edition's opened from an open text: that text, its edition and passage, where Close returns (coherence review W10). */
+  returnTo?: {title: string; link: ProjectLink};
 }
 interface PlaceOptions {project?: string; section?: string; layout?: LibraryLayout; golden?: GoldenPreparationOptions; child?: boolean; history?: boolean; draft?: SourceDraftState; passage?: number; references?: 'bibliography' | 'witness'}
 const modKey = mac ? '⌘' : 'Ctrl+';
@@ -186,7 +188,7 @@ class Workbench {
   private readonly scroll = el('section', 'text-scroll'); private readonly inspector = el('aside', 'inspector');
   private readonly inspectorMotion = new InspectorMotion(this.inspector, () => this.viewport?.preserveLayout(), () => this.scroll.querySelector<HTMLElement>('.reading-canvas'),
     // The frame follows the inspector: where it cannot dock beside the full block, the text makes room, keeping its place.
-    open => {const apply = () => {this.layout.open = open; this.layout.update();}; if (this.viewport) this.viewport.relayout(apply); else apply();});
+    open => {const apply = () => {this.layout.open = open; this.layout.update();}; if (this.viewport) this.viewport.relayout(apply, this.active); else apply();});
   private readonly layout = new PaneLayout(this.body, this.scroll, () => `kanava-pane-pinned:${this.appearance.libraryId}`, () => `kanava-rail-collapsed:${this.appearance.libraryId}`);
   private versionsPane:TranslationVersionsPane|null=null; private answers: ReturnType<typeof selectionAnswers> | null = null;
   // The inspector: a header naming the passage, four tabs, and Ready in its footer.
@@ -1000,7 +1002,12 @@ class Workbench {
   /** Texts opened most recently first, for the Library's Continue card. */
   private recent(): string[] {try {const value = JSON.parse(recoveryStorage.getItem(this.recentKey) ?? '[]'); return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];} catch {return [];}}
   private rememberText(id: string) {try {recoveryStorage.setItem(this.recentKey, JSON.stringify([id, ...this.recent().filter(item => item !== id)].slice(0, 8)));} catch { /* The Library falls back to the text edited last. */ }}
-  private libraryHost(open: (id: string, reopen?: boolean) => Promise<void>) {return {open, focusOpened: () => this.appbar.querySelector<HTMLElement>('.bar-title')?.focus({preventScroll: true}), create: () => this.newProject('text'), settings: (id: string) => this.openSettings('general', id), recent: () => this.recent()};}
+  private libraryHost(open: (id: string, reopen?: boolean) => Promise<void>) {return {open, focusOpened: () => this.appbar.querySelector<HTMLElement>('.bar-title')?.focus({preventScroll: true}), create: () => this.newProject('text'), settings: (id: string) => this.openSettings('general', id), recent: () => this.recent(),
+    openPassage: (project: string, edition: string, segment: number) => this.jump(async () => {
+      await this.closeFullscreen(false); await this.openBookmark({project, edition, view: 'editor', passage: segment});
+      // Where the findings that wait for you are: the passage's Review.
+      if (this.project?.project.project_id === project && this.edition?.translation_edition_id === edition && this.active === segment) await this.showFindings(segment, edition);
+    })};}
   private goldenHost() {
     return {libraryId: this.appearance.libraryId, openProject: async (id: string) => {
       await this.closeFullscreen(false); await this.reloadLibrary(); await this.openProject(id);
@@ -1961,7 +1968,7 @@ class Workbench {
   }
   private answersKey = '';
   private words(state: SegmentState) {
-    const selection = this.wordsSelection(state), answers = selectionAnswers({editionId: this.edition!.translation_edition_id, segmentId: this.active!, state, selection,
+    const selection = this.wordsSelection(state), answers = selectionAnswers({editionId: this.edition!.translation_edition_id, textVersionId: this.edition!.text_version_id, segmentId: this.active!, state, selection,
       addTerm: (tibetan, english) => this.addTerm(tibetan, english), catalogue: () => this.openSettings('dictionaries').then(() => {}), open: entry => this.openOrigin(entry)});
     this.answersKey = selection ? `${selection.side}:${selection.start}:${selection.end}:${selection.text}` : ''; return answers;
   }
@@ -2267,6 +2274,8 @@ class Workbench {
     await this.closeGlossaryTable(false);
     if (already()) {this.fullscreen!.root.focus({preventScroll: true}); return true;}
     const switchingToGolden = name === 'golden' && !!this.project;
+    const returnTo = switchingToGolden && this.project && this.edition ? {title: this.project.project.title, link: {project: this.project.project.project_id,
+      edition: this.edition.translation_edition_id, view: this.publishing ? 'publish' as const : this.view, passage: this.active}} : undefined;
     const parent = child ? (this.fullscreen!.parent ?? this.fullscreen!) : undefined;
     // A child replaces another child; the place under both stays as it was.
     if (child && this.fullscreen!.parent) await this.disposePlace(this.fullscreen!);
@@ -2289,14 +2298,14 @@ class Workbench {
     const title = placeTitles[name];
     const context = name === 'library' || name === 'settings' || name === 'golden' ? '' : this.project?.project.title ?? '';
     const close = () => this.closePlace();
-    const {header, actions, titles, save} = placeHeader(title, context, close, parent ? {title: placeTitles[parent.name], back: close} : undefined);
+    const {header, actions, titles, save} = placeHeader(title, context, close, parent ? {title: placeTitles[parent.name], back: close} : returnTo ? {title: returnTo.title, back: close} : undefined);
     const root = el('section', 'fullscreen-view'), body = el('div', 'pane-body fullscreen-body');
     root.dataset.view = name; root.setAttribute('role', 'region'); root.setAttribute('aria-label', title); root.tabIndex = -1;
     // A workspace (Edit source, a Golden Edition) takes the whole width; the Library's table sets its own (libraryPlace).
     root.dataset.width = name === 'source' || name === 'golden' ? 'full' : 'form';
     if (name === 'glossary') {const info = iconButton('info', 'About Glossary', () => {body.querySelector('.glossary-pane')?.dispatchEvent(new Event('glossary:help'));}); info.classList.add('glossary-info'); info.setAttribute('aria-pressed', 'false'); info.setAttribute('aria-expanded', 'false'); actions.prepend(info);}
     root.append(header, body);
-    const view: PlaceView = {name, root, body, actions, save, project, preparation: options.golden?.preparationId, inspector, focus, anchor, parent, pushed, depth: previous?.depth ?? 0, selection};
+    const view: PlaceView = {name, root, body, actions, save, project, preparation: options.golden?.preparationId, inspector, focus, anchor, parent, pushed, depth: previous?.depth ?? 0, selection, returnTo};
     // What the place's content says about its own unsaved or unapplied work shows in the header (client.ts announceSave).
     root.addEventListener('kanava:place-save', event => {const {text, state} = (event as CustomEvent<PlaceSave>).detail; placeSave(view.save, text, state);});
     this.fullscreen = view;
@@ -2353,7 +2362,12 @@ class Workbench {
     const ours = !!state && (view.parent ? state.child === view.name : state.place === view.name && !state.child);
     const back = !fromHistory && view.pushed && ours && this.depth > 0 && this.depth === view.depth;
     if (back) {this.skipPop++; history.back();}
-    if (!view.parent) {this.closingPlace = true; try {await this.closeFullscreen();} finally {this.closingPlace = false;} if (!fromHistory && !back && !this.restoring) this.remember(); return;}
+    if (!view.parent) {
+      this.closingPlace = true; try {await this.closeFullscreen();} finally {this.closingPlace = false;}
+      // A Golden Edition started from a text closes back to that text, at its passage.
+      if (view.returnTo && !this.fullscreen && !this.project) await this.openBookmark(view.returnTo.link).catch(report);
+      if (!fromHistory && !back && !this.restoring) this.remember(); return;
+    }
     await flushPolicies(); if (this.fullscreen !== view) return;
     const parent = view.parent; await this.disposePlace(view);
     parent.root.hidden = false; parent.root.inert = false; this.fullscreen = parent; this.syncToolbar();
@@ -2754,7 +2768,8 @@ class Workbench {
       this.status = status; this.renderStatus();
       void this.refreshNoteCounts().catch(() => {});
       if (changed) document.querySelector('dialog[open] .processing-workbench')?.dispatchEvent(new CustomEvent('kanava:processing-updated'));
-      if (this.viewport && this.edition?.translation_edition_id === eid && eid && textVersionId) {
+      // A text still loading is left to finish: reloading it here would drop the passage a link is opening.
+      if (this.viewport && this.scroll.dataset.mounted === 'true' && this.edition?.translation_edition_id === eid && eid && textVersionId) {
         const reader = this.viewport;
         if (!reader.total) {
           // A new viewport reports zero until its first index loads.

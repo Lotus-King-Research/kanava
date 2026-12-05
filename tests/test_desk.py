@@ -380,3 +380,17 @@ def test_attention_phrases_agree_with_their_numbers():
     assert desk.attention_counts({'alignment': 3, 'draft': 0}) == ['3 passages need alignment']
     # The totals add up every current edition; with two, the phrase says so (coherence review V4).
     assert desk.attention_counts({'ai_findings': 27}, 2) == ['27 passages with findings across 2 editions']
+
+
+def test_waiting_lists_the_passages_that_are_yours_to_settle_until_they_are_ready(tmp_path):
+    # Coherence review W4: the Library's "Waiting for you" is what each passage's inspector calls Waiting for you:
+    # findings that are yours, and not Ready. Passage 9 of the rhythm fixture has a translator's question in each edition.
+    services = Services(tmp_path / 'library')
+    project = rhythm(services)
+    pid = project['project']['project_id']
+    def mine():
+        return sorted((item['translation_edition_id'], item['count'], item['segment_id']) for item in desk.waiting(services)['texts'] if item['project_id'] == pid)
+    editions = sorted(e['translation_edition_id'] for e in project['editions'])
+    assert mine() == [(eid, 1, 9) for eid in editions]
+    services.editor.ready(editions[0], 9, ReadyInput(revision=1, acknowledge_findings=True), 'waiting-ready')
+    assert mine() == [(editions[1], 1, 9)]

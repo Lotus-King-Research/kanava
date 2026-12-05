@@ -132,6 +132,8 @@ export class PolicyPane {
   private groups: {management: HTMLElement; history: HTMLElement; settings: HTMLElement} | null = null;
   private advanced: {panel: {open: boolean; set(open: boolean): Promise<void>}; toggle: HTMLButtonElement} | null = null;
   private advancedOpen = false;
+  /** The collection not applied yet whose settings Advanced was opened for, once: closing it again is respected. */
+  private settingsShown = '';
   private get contextKey() {return policyChoiceKey(this.library, this.projectId, this.edition.translation_edition_id);}
   /** Guidelines and the Glossary's editor share the collection and draft this window last worked on, so a draft and its
    * undo continue from one to the other. The Glossary's editor follows its own menu: it reads the shared draft only for
@@ -258,7 +260,12 @@ export class PolicyPane {
     if (old) settings.push(el('p', 'muted', this.context.effective.collections.some(p => p.policy_id === old.policy_id) ? 'Applied to this edition. Edition overrides take precedence over project and shared terms.' : 'This collection is not applied to this edition.'));
     if (value.revision && this.navigateImpact) settings.push(button('Affected passages', () => policyImpact(value, this.navigateImpact!), 'quiet'));
     if (this.host) this.content.append(historyBar, ...settings);
-    else {this.groups!.settings.inert = false;fillSection(this.groups!.settings, ...settings);}
+    else {
+      // Undo and redo stay at hand above the guidelines; the settings are under Advanced, open for a collection not
+      // applied yet, whose name and scope are chosen before its first revision fixes the scope.
+      this.content.append(historyBar);this.groups!.settings.inert = false;fillSection(this.groups!.settings, ...settings);
+      if (!value.revision && this.settingsShown !== value.policy_id) {this.settingsShown = value.policy_id;void this.openAdvanced().catch(report);}
+    }
     const focus = history.focus;
     if (this.mode === 'guidelines') {
       this.content.append(button('Guideline presets', () => guidelinePresets(value.guidelines, async preset => {
@@ -289,7 +296,8 @@ export class PolicyPane {
       const actions = el('div', 'panel-actions');actions.append(apply, discard, compare, retry, separate);this.content.append(actions);
     } else {
       // Guidelines' own collection actions, in Advanced as the Glossary has them: managing the collection, then its
-      // history and recovery. Its main actions end the guidelines: Discard apart, Compare, then Apply, last.
+      // history and recovery. Its main actions end the guidelines, with the draft's own recovery, as the Glossary's do:
+      // Discard apart, Retry and Keep as a separate draft, Compare, then Apply, last.
       const management = el('div', 'panel-actions');
       management.append(button('Import collection', () => {if (this.draft) throw new Error('Apply or discard the draft before importing.');importPolicies(this.projectId, this.edition, this.relevant(), async policy => {if (!this.draft) this.current = policy;await this.acceptSaved(policy, null);});}, 'quiet'),
         button('Duplicate collection', () => {const duplicate = structuredClone(value);duplicate.policy_id = operation();duplicate.revision = 0;duplicate.name += ' copy';this.choice = duplicate.policy_id;void this.edit(duplicate).catch(report);}, 'quiet'),
@@ -302,9 +310,9 @@ export class PolicyPane {
       if (old) management.append(button('Used by', () => collectionUsage(old.policy_id), 'quiet'));
       const recovery = el('div', 'panel-actions');
       if (old) recovery.append(button('Revision history', () => this.history(old), 'quiet'));
-      recovery.append(button('Recover unsaved changes', () => this.recoveries(), 'quiet'), retry, separate);
-      fillSection(this.groups!.management, management);fillSection(this.groups!.history, historyBar, recovery);
-      this.content.append(actionBar(apart(discard), compare, apply));
+      recovery.append(button('Recover unsaved changes', () => this.recoveries(), 'quiet'));
+      fillSection(this.groups!.management, management);fillSection(this.groups!.history, recovery);
+      this.content.append(actionBar(apart(discard), retry, separate, compare, apply));
     }
     if (copy) remember();
     if (focus) {

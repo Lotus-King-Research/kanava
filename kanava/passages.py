@@ -181,6 +181,7 @@ class Passages:
             """, (edition_id, edition_id, edition.text_version_id)).fetchall()
             counts = dict.fromkeys(FILTERS, 0)
             items = []
+            waiting, first_waiting = 0, None
             for row in rows:
                 source, target = row['source_text'], row['target_text']
                 if query:
@@ -202,6 +203,12 @@ class Passages:
                     policy_updates=policy_changed, not_ready=not ready, ready=ready)
                 for key, value in flags.items():
                     counts[key] += int(value)
+                # Waiting for you (coherence review W4): not Ready, with findings that are yours to settle, which is what
+                # the inspector's foot calls Waiting for you. The first is where the Library's band opens the text.
+                if flags['ai_findings'] and not ready:
+                    waiting += 1
+                    if first_waiting is None:
+                        first_waiting = row['segment_id']
                 if not include_items or status != 'all' and not flags[status]:
                     continue
                 content = json.loads(row['source_content']) if row['source_content'] else None
@@ -216,6 +223,7 @@ class Passages:
                     **({'source_content': content} if content else {}),
                     'statuses': [key for key, value in flags.items() if value]})
             return {'text_version_id': edition.text_version_id, 'total': len(rows), 'items': items, 'counts': counts,
+                    'waiting': {'count': waiting, 'first': first_waiting},
                     'query': query, 'scope': scope, 'status': status}
 
     def _outdated(self, db, edition):

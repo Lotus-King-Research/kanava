@@ -360,9 +360,13 @@ export class TextViewport {
     for (const [id, node] of this.mounted) { const box = node.getBoundingClientRect(); if (box.top <= y && box.bottom > y) return id; }
     return null;
   }
-  /** Changes the text area's own layout (focus mode's margins) and keeps the reading position through it. */
-  relayout(change: () => void) {
-    this.retained = this.capturePosition(undefined, true) ?? this.position; change(); this.reflow();
+  /** Changes the text area's own layout (focus mode's margins, the inspector making room) and keeps the reading position
+   * through it. A passage named to hold, while it is in view, keeps its place on screen instead: the passage being worked
+   * on when the text re-breaks for the inspector (coherence review Q8). */
+  relayout(change: () => void, hold: number | null = null) {
+    const row = hold === null ? undefined : this.mounted.get(hold), box = row?.getBoundingClientRect();
+    const shown = !!box && box.bottom > this.visibleTop() && box.top < this.scroll.getBoundingClientRect().bottom;
+    this.retained = (shown ? this.capturePosition(hold!) : null) ?? this.capturePosition(undefined, true) ?? this.position; change(); this.reflow();
   }
   async reveal(id: number, side: Side = 'target', atEnd = false) {
     if (!this.mounted.has(id) || !this.cache.has(id)) await this.jump(id);

@@ -257,6 +257,50 @@ def desk(services, project_ids, overview=False):
         return {'projects': result, **({'as_of': as_of} if overview else {})}
 
 
+def waiting(services, limit=8, read=16):
+    """Waiting for you, across the library (coherence review W4): each current edition of a text that is not archived
+    with passages that are not Ready and have findings, as a passage's inspector foot calls Waiting for you: how many,
+    and the first, where the Library's band opens the text. Editions are read most recently active first, until `limit`
+    with passages waiting are found or `read` have been read, so the band costs no more than a page of the Library's
+    table; `complete` says whether every current edition was read."""
+    r = services.workspace.repo
+    passages = Passages(services)
+    with r.connection() as db:
+        db.execute('BEGIN')
+        projects = {row['id']: json.loads(row['data']) for row in db.execute("SELECT id,data FROM entities WHERE kind='project'")}
+        sources = {row['id']: json.loads(row['data']).get('active_text_version_id')
+                   for row in db.execute("SELECT id,data FROM entities WHERE kind='source_edition'")}
+        current = []
+        for row in db.execute("""SELECT e.id,e.project_id,e.data,
+                (SELECT ev.created_at FROM events ev WHERE ev.entity_id=e.id ORDER BY ev.sequence DESC LIMIT 1) AS last
+                FROM entities e WHERE e.kind='translation_edition'"""):
+            edition, project = json.loads(row['data']), projects.get(row['project_id'])
+            if not project or project.get('archived') or edition.get('archived'):
+                continue
+            # The editions of the source in use, at its current version, as the Library counts them.
+            source = project.get('selected_source_edition_id')
+            if edition.get('source_edition_id') != source or edition.get('text_version_id') != sources.get(source):
+                continue
+            current.append((row['last'] or project.get('updated_at') or '', row['id'], edition, row['project_id'], project))
+        current.sort(key=lambda item: item[0], reverse=True)
+        texts, done, complete = [], 0, True
+        for updated, edition_id, edition, project_id, project in current:
+            version = edition['text_version_id']
+            if not db.execute('SELECT 1 FROM manifests WHERE text_version_id=?', (version,)).fetchone():
+                continue
+            if len(texts) >= limit or done >= read:
+                complete = False
+                break
+            done += 1
+            found = passages.index(edition_id, db=db, include_items=False)['waiting']
+            if found['count']:
+                texts.append({'project_id': project_id, 'title': project.get('title') or '', 'title_en': _title(db, edition_id, version),
+                              'translation_edition_id': edition_id, 'edition_name': edition.get('name'),
+                              'target_language': edition.get('target_language'), 'count': found['count'],
+                              'segment_id': found['first'], 'updated_at': updated})
+        return {'texts': texts, 'complete': complete}
+
+
 def resume(services, project_id):
     """Starts every blocked or failed job of a project again, as the Retry of the bar's status does."""
     r = services.workspace.repo

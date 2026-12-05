@@ -30,7 +30,7 @@
 
   /* A child place names the place it came from: the parent, a chevron, then its own title. */
   .fullscreen-header[data-child] .pane-title { display: flex; align-items: center; gap: var(--space-1); }
-  .place-parent { min-height: var(--control-sm); margin-inline-start: calc(var(--space-2) * -1); padding: 0 var(--space-2); color: var(--muted); font: inherit; }
+  .place-parent { min-height: var(--control-sm); max-inline-size: 18rem; margin-inline-start: calc(var(--space-2) * -1); padding: 0 var(--space-2); overflow-x: clip; color: var(--muted); font: inherit; text-overflow: ellipsis; white-space: nowrap; }
   .place-parent:hover { color: var(--ink); }
   .place-crumb { color: var(--muted); }
   .place-current { min-width: 0; overflow-x: clip; text-overflow: ellipsis; }

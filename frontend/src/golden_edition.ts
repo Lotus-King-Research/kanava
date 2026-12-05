@@ -275,9 +275,24 @@ function discussionPane(root: HTMLElement, host: Host, projectId: string, editio
   return pane;
 }
 
-function sourceFields(root: HTMLElement, previous: WitnessInput[] = []) {
+/** The base witness, chosen from the witnesses as they are entered rather than typed as an ID (coherence review W10);
+ * left unchosen, the first witness is the base. */
+function baseChoice(initial: string | null) {
+  const choice = select([{value: '', label: 'The first witness'}], ''); let wanted = initial ?? '';
+  choice.addEventListener('change', () => {wanted = choice.value;});
+  const update = (witnesses: {id: string; name: string}[]) => {
+    const options = [{value: '', label: 'The first witness'}, ...witnesses.filter(witness => witness.id).map(witness => ({value: witness.id, label: witness.name && witness.name !== witness.id ? `${witness.name} · ${witness.id}` : witness.id}))];
+    choice.replaceChildren(...options.map(option => {const node = el('option', '', option.label); node.value = option.value; return node;}));
+    choice.value = options.some(option => option.value === wanted) ? wanted : '';
+  };
+  return {choice, update};
+}
+
+function sourceFields(root: HTMLElement, previous: WitnessInput[] = [], onWitnesses?: (witnesses: {id: string; name: string}[]) => void) {
   const rows = el('div', 'golden-input-list');
-  const editors: (() => Promise<WitnessInput>)[] = [];
+  const editors: (() => Promise<WitnessInput>)[] = [], identities: (() => {id: string; name: string})[] = [];
+  const changed = () => onWitnesses?.(identities.map(identity => identity()));
+  rows.addEventListener('input', changed);
   function add(witness?: WitnessInput) {
     const row = el('fieldset', 'golden-witness-fields');
     const name = input(witness?.name ?? '');
@@ -301,16 +316,17 @@ function sourceFields(root: HTMLElement, previous: WitnessInput[] = []) {
         include: treatment.value !== 'evidence', extract: treatment.value === 'extract',
         begins_at: from.value, ends_at: through.value, ...(content === undefined || treatment.value === 'extract' ? {} : {text: content})};
     };
-    editors.push(read);
+    const identity = () => ({id: key.value.trim() || name.value.trim(), name: name.value.trim()});
+    editors.push(read); identities.push(identity);
     row.append(el('legend', '', 'Witness'), field('Edition', name), field('Print witness ID', key), field('Locator', locator),
       field('Unicode URL', source), field('Facsimile URL', facsimile), field('Use', treatment),
       field('Tibetan Unicode', text, witness?.text_ref ? 'Saved Unicode is retained when this field is blank.' : undefined),
       field('First exact reading', from), field('Last exact reading', through),
-      button('Remove witness', () => {editors.splice(editors.indexOf(read), 1); row.remove();}, 'quiet'));
+      button('Remove witness', () => {editors.splice(editors.indexOf(read), 1); identities.splice(identities.indexOf(identity), 1); row.remove(); changed();}, 'quiet'));
     rows.append(row);
   }
-  previous.forEach(add);
-  root.append(rows, actionBar(button('Add witness', () => add(), 'quiet')));
+  previous.forEach(add); changed();
+  root.append(rows, actionBar(button('Add witness', () => {add(); changed();}, 'quiet')));
   return () => Promise.all(editors.map(read => read()));
 }
 
@@ -464,11 +480,11 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
     }
     if (!current.project_id && !active) list.append(button('Edit witness list', () => {
       const editor = dialog('Witnesses', true), box = el('div', 'golden-workspace');
-      const read = sourceFields(box, current.inputs);
-      const base = input(current.base_witness_id ?? '');
-      box.append(field('Base witness ID', base), button('Save witnesses', async () => {
+      const base = baseChoice(current.base_witness_id);
+      const read = sourceFields(box, current.inputs, base.update);
+      box.append(field('Base witness', base.choice), button('Save witnesses', async () => {
         draft = await api<Preparation>(route() + '/sources', 'PUT', {
-          expected_version: current.entity_version, witnesses: await read(), base_witness_id: base.value.trim() || null,
+          expected_version: current.entity_version, witnesses: await read(), base_witness_id: base.choice.value || null,
         });
         editor.close(); await draw();
       }, 'primary'));
@@ -881,19 +897,21 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
     const title = input(options.title ?? ''), author = input(options.author ?? ''), work = input('', 'WA…');
     const strategy = select(strategies, 'exceptions');
     const mode = select([{value: 'auto', label: 'Fully automated'}, {value: 'manual', label: 'Step by step'}], 'auto');
-    const base = input('');
     const fields = el('div', 'model-fields');
     fields.append(field('Title', title), field('Author', author), field('BDRC work ID', work),
-      field('Editorial strategy', strategy), field('Automation', mode), field('Base witness ID', base));
+      field('Editorial strategy', strategy), field('Automation', mode));
     form.append(fields);
-    const witnesses = sourceFields(form);
+    // The first step in order: the witnesses, then the base chosen from them.
+    const base = baseChoice(null);
+    const witnesses = sourceFields(form, [], base.update);
+    const chosen = el('div', 'model-fields'); chosen.append(field('Base witness', base.choice, 'The witness the others are compared with.')); form.append(chosen);
     // The start's main action, at the end of the form and to the right, as every place's (client.ts actionBar).
     const submit = actionBar(); submit.classList.add('golden-actions');
     submit.append(button('Prepare Golden Edition', async () => {
       const result = await api<Preparation>(paths, 'POST', {
         title: title.value, author: author.value, work_id: work.value, strategy: strategy.value,
         automatic: mode.value === 'auto' ? stages.map(([key]) => key) : [], witnesses: await witnesses(),
-        base_witness_id: base.value.trim() || null,
+        base_witness_id: base.choice.value || null,
       });
       draft = result;
       await draw();

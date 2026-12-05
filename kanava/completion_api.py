@@ -255,6 +255,11 @@ def register_completion_routes(app, services):
     def library_desk(ids: str = '', overview: bool = False):
         return desk.desk(services, ids.split(','), overview)
 
+    @app.get('/api/library/waiting')
+    def library_waiting():
+        # Waiting for you across every text (coherence review W4); the Library's band and agents read the same list.
+        return desk.waiting(services)
+
     @app.get('/api/projects/{project_id}/place')
     def project_place(project_id: str):
         return desk.place(services, project_id)

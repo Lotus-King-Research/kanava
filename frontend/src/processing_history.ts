@@ -1,6 +1,7 @@
 import {actionBar, api, button, el, report} from './client';
 import {timestamp} from './dates';
 import {importedEditions, importedPanel} from './imported_acceptance';
+import {passageLabel} from './labels';
 import {reason} from './processing_status';
 import type {Job, ProcessingAttempt, RunDetail} from './types';
 interface JobPage {items: Job[]; total: number; next_before: number | null}
@@ -131,8 +132,14 @@ export async function processingHistory(root: HTMLElement, projectId: string, so
           const job = detail.job, run = detail.run, error = run?.error ?? null; card.dataset.state = job.state;
           const stage = run && job.state !== 'completed' ? label(run.current_stage, stages) : run?.current_stage === 'awaiting_human_review' ? stages.awaiting_human_review : '';
           const state = `${label(job.state, states)}${error ? ` · ${reason(error.code)}` : stage ? ` · ${stage}` : ''}`;
-          line.replaceChildren(el('span', 'run-kind', label(job.kind, kinds)), el('span', 'run-state', state));
+          // What ran, on which edition, how it ended, how many passages, how long, and when (coherence review W5).
+          line.replaceChildren(el('span', 'run-kind', label(job.kind, kinds)));
+          if (detail.editions?.length) line.append(el('span', 'run-edition muted', detail.editions.join(' · ')));
+          line.append(el('span', 'run-state', state));
           if (run && (job.kind === 'pipeline' || job.kind === 'alignment' && run.total_segments > 1) && run.total_segments) line.append(el('span', 'run-progress muted', `${run.completed_segments} / ${run.total_segments}${run.failed_segments ? ` · ${run.failed_segments} failed` : ''}`));
+          else if (detail.segment_id !== undefined) line.append(el('span', 'run-passage muted', passageLabel(detail.segment_id)));
+          const minutes = (Date.parse(job.updated_at) - Date.parse(job.created_at)) / 60000;
+          if (['completed', 'cancelled', 'failed'].includes(job.state) && Number.isFinite(minutes)) line.append(el('span', 'run-duration muted', minutes < 1 ? 'under a minute' : minutes < 90 ? `${Math.round(minutes)} min` : `${Math.round(minutes / 60)} h`));
           line.append(timestamp(job.updated_at, 'run-when muted'));
           const actions = el('span', 'run-actions');
           for (const action of (['running', 'queued'].includes(job.state) ? ['pause', 'cancel'] : ['paused', 'failed', 'blocked'].includes(job.state) ? ['resume', 'cancel'] : job.state === 'cancelled' ? ['resume'] : [])) {
@@ -163,7 +170,10 @@ export async function processingHistory(root: HTMLElement, projectId: string, so
     } finally { loading = false; more.disabled = false; }
   }
   // The place's main action, at the end of what it acts on and to the right (client.ts actionBar).
-  if (translatable.length) root.append(actionBar(button('Translate untranslated passages', async () => {
+  // Only when there is something to translate: every passage of a translatable edition without an accepted translation.
+  const status = translatable.length ? await api<{editions?: {translation_edition_id: string; total: number | null; accepted: number}[]}>(`/projects/${projectId}/status`).catch(() => null) : null;
+  const waiting = !status?.editions || status.editions.some(e => translatable.includes(e.translation_edition_id) && e.total !== null && e.accepted < e.total);
+  if (translatable.length && waiting) root.append(actionBar(button('Translate untranslated passages', async () => {
     await api(`/projects/${projectId}/process`, 'POST', {source_edition_id: sourceId, edition_ids: translatable});
     if (root.isConnected) await refresh();
   }, 'primary')));

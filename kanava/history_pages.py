@@ -1,6 +1,8 @@
 """Bounded history readers; accepted records remain immutable and reachable."""
 from __future__ import annotations
 
+import json
+
 from .errors import fail
 from .imported_acceptance import imported_revision
 from .processing_alerts import latest_alert
@@ -85,10 +87,34 @@ class HistoryPages:
                                          **diagnostics})
                     if attempts:
                         step['attempts'] = list(reversed(attempts))
-            return {'job': dict(job), 'run': run, 'steps': steps,
+            return {'job': dict(job), 'run': run, 'steps': steps, **self._scope(db, job),
                     'alert': latest_alert(self.r, db, job_id),
                     'next_before': rows[limit - 1]['rowid'] if len(rows) > limit else None,
                     'worker_error': self.s.pipeline.worker_error}
+
+    def _scope(self, db, job):
+        """What a run worked on, from its payload: the editions by name and, for a run about one passage (a review,
+        a fix, an alignment, a note reply), that passage, so each Processing line says which run was which
+        (coherence review W5)."""
+        try:
+            payload = json.loads(job['payload'] or '{}')
+        except (TypeError, ValueError):
+            return {'editions': []}
+        ids = payload.get('edition_ids') or [payload.get(key) for key in ('translation_edition_id', 'edition_id')]
+        names = []
+        for edition_id in dict.fromkeys(value for value in ids if isinstance(value, str)):
+            row = db.execute("SELECT json_extract(data,'$.name') FROM entities WHERE id=? AND kind='translation_edition'", (edition_id,)).fetchone()
+            if row and row[0]:
+                names.append(row[0])
+        segment = payload.get('segment_id')
+        if segment is None and isinstance(payload.get('pair_revision_id'), str):
+            row = db.execute('SELECT segment_id FROM revisions WHERE id=?', (payload['pair_revision_id'],)).fetchone()
+            segment = row[0] if row else None
+        for key in ('alignment_request_id', 'thread_id'):
+            if segment is None and isinstance(payload.get(key), str):
+                row = db.execute("SELECT json_extract(data,'$.segment_id') FROM entities WHERE id=?", (payload[key],)).fetchone()
+                segment = row[0] if row else None
+        return {'editions': names, **({'segment_id': segment} if isinstance(segment, int) else {})}
 
     def revisions(self, edition_id, segment_id, before=0, limit=30):
         self.bounds(before, limit)

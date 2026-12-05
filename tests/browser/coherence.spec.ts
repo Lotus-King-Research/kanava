@@ -96,7 +96,11 @@ test.describe('Stage 1 · one page kit', () => {
     await rhythm(page);
     const shape = async (name: string) => {
       const region = await place(page, name);
-      const advanced = region.getByRole('button', {name: 'Advanced', exact: true}); await advanced.click(); await expect(advanced).toHaveAttribute('aria-expanded', 'true');
+      // A collection not applied yet opens Guidelines' Advanced by itself, once it is drawn.
+      if (name === 'Guidelines') await expect(region.getByRole('textbox', {name: 'Style and voice', exact: true})).toBeVisible();
+      const advanced = region.getByRole('button', {name: 'Advanced', exact: true});
+      if (await advanced.getAttribute('aria-expanded') !== 'true') await advanced.click();
+      await expect(advanced).toHaveAttribute('aria-expanded', 'true');
       await page.waitForTimeout(400);
       const result = await region.evaluate(node => ({
         first: node.querySelector('.pane-section-label')?.textContent,
@@ -211,9 +215,11 @@ test.describe('Stage 3 · the working loop', () => {
     expect(await covered()).toBe(0);
     // The passage worked on stays in view, and closing gives the text its room back.
     await expect(page.locator('article[aria-label="Passage 9"] [role=textbox]')).toBeInViewport();
-    const narrow = await page.locator('article[aria-label="Passage 9"] [role=textbox]').evaluate(node => node.getBoundingClientRect().width);
+    // The text block, not one column of it: at 1024 px the open text stacks a passage's two sides and the closed text
+    // sets them side by side.
+    const canvas = page.locator('.reading-canvas'), narrow = await canvas.evaluate(node => node.getBoundingClientRect().width);
     await page.getByRole('button', {name: 'Close inspector', exact: true}).click(); await page.waitForTimeout(700);
-    expect(await page.locator('article[aria-label="Passage 9"] [role=textbox]').evaluate(node => node.getBoundingClientRect().width)).toBeGreaterThan(narrow);
+    expect(await canvas.evaluate(node => node.getBoundingClientRect().width)).toBeGreaterThan(narrow);
   });
 
   test('W2: Find marks every occurrence in both scripts and steps through them', async ({page}) => {
@@ -262,6 +268,99 @@ test.describe('Stage 3 · the working loop', () => {
     const menu = page.getByRole('menu', {name: 'Application menu', exact: true}); await expect(menu).toBeVisible();
     await expect(menu.getByRole('menuitemradio', {name: 'Translation + Tibetan', exact: true})).toHaveCount(0);
     expect(await menu.evaluate(node => node.scrollHeight <= node.clientHeight + 1 && node.getBoundingClientRect().bottom <= innerHeight)).toBe(true);
+  });
+});
+
+test.describe('Stage 4 · completeness', () => {
+  test('W4: the Library opens with what waits for you, and one click opens that passage’s Review', async ({page}) => {
+    const p = await (await page.request.post('/__test/rhythm/project', {headers})).json();
+    // The band and agents read one list; this text's count is its passages whose foot says Waiting for you.
+    const waiting = await (await page.request.get('/api/library/waiting', {headers})).json();
+    const ours = waiting.texts.filter((text: {project_id: string}) => text.project_id === p.project.project_id);
+    expect(ours.map((text: {edition_name: string; count: number; segment_id: number}) => [text.edition_name, text.count, text.segment_id]).sort())
+      .toEqual([['Readable translation', 1, 9], ['Word translation', 1, 9]]);
+    await page.goto('/');
+    const band = page.getByRole('region', {name: 'Waiting for you', exact: true});
+    const text = band.getByRole('button', {name: `${p.project.title}, Readable: 1 passage waits for you`, exact: true});
+    await expect(text).toBeVisible(); await text.click();
+    await expect(page.locator('#app')).toHaveAttribute('data-project', p.project.project_id);
+    await expect(page.locator('.pair-row.active[data-segment="9"]')).toBeVisible();
+    await expect(page.locator('.inspector-header .pane-title')).toHaveText('Passage 9');
+    await expect(page.locator('#inspector-standing')).toHaveText('Waiting for you');
+  });
+
+  test('W5: a Processing line says which editions, how it ended and how long it took', async ({page}) => {
+    await rhythm(page);
+    // The fixture's run is queued; told as finished twelve minutes after it started, its line says how long it took.
+    await page.route('**/api/jobs/*/summary', async route => {
+      const response = await route.fetch(), detail = await response.json();
+      detail.job = {...detail.job, state: 'completed', created_at: new Date(Date.parse(detail.job.updated_at) - 12 * 60000).toISOString()};
+      await route.fulfill({response, json: detail});
+    });
+    const region = await place(page, 'Processing'), line = region.locator('.run-line').first();
+    await expect(line.locator('.run-edition')).toHaveText('Word translation · Readable translation');
+    await expect(line.locator('.run-duration')).toHaveText('12 min');
+    // One passage is untranslated, so the place's main action has work to do.
+    await expect(region.getByRole('button', {name: 'Translate untranslated passages', exact: true})).toBeVisible();
+  });
+
+  test('W6: Words offers to install the chosen dictionaries that are missing, with their size', async ({page}) => {
+    const overview = await (await page.request.get('/api/dictionaries', {headers})).json();
+    const missing = overview.sources.find((source: {state: string}) => source.state !== 'installed');
+    test.skip(!missing, 'Every catalogue source is installed on this server.');
+    const size = (value: number) => value >= 1048576 ? `${(value / 1048576).toFixed(1)} MiB` : `${Math.round(value / 1024)} KiB`;
+    await page.route('**/api/dictionaries/lookup?*', route => route.fulfill({json: {query: 'chos', normalized_query: 'ཆོས་', mode: 'exact',
+      catalog_id: overview.catalog.catalog_id, state: 'resources_missing', entries: [], source_counts: {}, matched: 0, next_offset: null,
+      unavailable: [{source_label: missing.label, state: 'missing', message: 'This dictionary has not been installed.'}]}}));
+    await rhythm(page);
+    await page.getByRole('textbox', {name: 'Translation passage 2', exact: true}).click(); await page.keyboard.press('ControlOrMeta+Alt+r');
+    const query = page.getByLabel('Dictionary query', {exact: true}); await query.fill('chos'); await query.press('Enter');
+    await expect(page.locator('.dictionary-status')).toHaveText('The selected dictionaries are not installed.');
+    await expect(page.locator('.words-dictionary').getByRole('button', {name: `Install selected dictionaries (${size(missing.download_bytes)})`, exact: true})).toBeVisible();
+  });
+
+  test('W7: translation memory shows other passages first, labels another edition’s same passage, and cuts long matches', async ({page}) => {
+    const p = await rhythm(page);
+    const eid = await page.getByLabel('Translation edition', {exact: true}).inputValue();
+    type Edition = {translation_edition_id: string; name: string; text_version_id: string; source_edition_id: string};
+    const current = p.editions.find((e: Edition) => e.translation_edition_id === eid) as Edition, other = p.editions.find((e: Edition) => e.translation_edition_id !== eid) as Edition;
+    const colophon = 'ཀ་ཁ་ག་ང་'.repeat(30) + 'ཡེ་ཤེས་' + 'ཅ་ཆ་ཇ་ཉ་'.repeat(30);
+    const entry = (edition: Edition, segment: number, source: string, target: string) => ({record_id: crypto.randomUUID(), record_ref: 'fixture',
+      project_id: p.project.project_id, project_title: p.project.title, source_edition_id: current.source_edition_id, text_version_id: current.text_version_id,
+      segment_id: segment, translation_edition_id: edition.translation_edition_id, edition_name: edition.name, target_language: 'en', source_text: source,
+      target_text: target, kind: 'pair_revision', origin: 'ai', revision: 1, draft_sequence: null, current: true, ready: false, was_ready: false, match: 'literal', score: 0.95});
+    await page.route('**/api/memory?*', route => route.fulfill({json: {matched: 4, next_offset: null, entries: [
+      entry(other, 9, 'ཡེ་ཤེས་ཡོད་དོ། །', 'Primordial wisdom is present.'), entry(current, 9, 'ཡེ་ཤེས་ཡོད་དོ། །', 'This passage.'),
+      entry(current, 20, colophon, 'A long colophon.'), entry(current, 20, colophon, 'An earlier version of the colophon.')]}}));
+    await page.getByRole('textbox', {name: 'Translation passage 9', exact: true}).click();
+    await page.locator('article[aria-label="Passage 9"] .source-text').evaluate(node => {
+      const text = document.createTreeWalker(node, NodeFilter.SHOW_TEXT).nextNode()!, range = document.createRange();
+      range.setStart(text, 0); range.setEnd(text, 7); const selection = getSelection()!; selection.removeAllRanges(); selection.addRange(range);
+      document.dispatchEvent(new Event('selectionchange'));
+    });
+    await page.keyboard.press('ControlOrMeta+Alt+r');
+    const cards = page.locator('.words-memory-entry'); await expect(cards).toHaveCount(2);
+    await expect(cards.nth(0).locator('.words-memory-origin')).toHaveText(`${p.project.title} · ${current.name} · Passage 20`);
+    const shown = await cards.nth(0).locator('.words-memory-source').textContent();
+    expect(shown!.startsWith('…') && shown!.endsWith('…') && shown!.includes('ཡེ་ཤེས་') && shown!.length < colophon.length / 2).toBe(true);
+    await expect(cards.nth(1).locator('.words-memory-origin')).toHaveText(`Other edition · ${other.name} · Passage 9`);
+  });
+
+  test('W10: a Golden Edition started from a text closes back to it, and its base is chosen from the witnesses', async ({page}) => {
+    const p = await rhythm(page);
+    await page.locator('article[aria-label="Passage 9"]').getByRole('button', {name: /finding to review/}).click();
+    const modal = await newProject(page, 'Golden Edition');
+    await modal.getByRole('button', {name: 'Continue to Golden Edition', exact: true}).click();
+    const golden = page.getByRole('region', {name: 'Golden Edition', exact: true}); await expect(golden).toBeVisible();
+    await expect(golden.getByRole('button', {name: `Back to ${p.project.title}`, exact: true})).toBeVisible();
+    const base = golden.getByLabel('Base witness', {exact: true});
+    await expect(base.locator('option')).toHaveText(['The first witness']);
+    await golden.getByRole('button', {name: 'Add witness', exact: true}).click();
+    await golden.getByLabel('Edition', {exact: true}).fill('Derge');
+    await expect(base.locator('option')).toHaveText(['The first witness', 'Derge']);
+    await golden.getByRole('button', {name: 'Close Golden Edition', exact: true}).click();
+    await expect(page.locator('#app')).toHaveAttribute('data-project', p.project.project_id);
+    await expect(page.locator('.pair-row.active[data-segment="9"]')).toBeVisible();
   });
 });
 

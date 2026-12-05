@@ -20,7 +20,7 @@ The URL always says what is on screen: the place, its section, the child, the pr
 
 One bar, 52 px at the default appearance (one chrome height plus a 4 px step):
 
-- **Left:** the text's Tibetan title over its English title (the Readable edition's translation of the first heading), which opens the Library; the edition menu; progress as "n / N Ready", counting passages a person marked Ready on their current accepted version. In Read mode a text that is not all Ready is marked **Draft**.
+- **Left:** the text's Tibetan title over its English title (the Readable edition's translation of the first heading), which opens the Library; the edition menu; progress as "n / N Ready", counting passages a person marked Ready on their current accepted version. In Read mode a text that is not all Ready is marked **Draft**, and the **Reading** control beside the edition menu chooses the reading layout and Show review state.
 - **Centre:** **Translate · Read · Publish**, the current one marked. Modes appear only when a text is open.
 - **Right:** the processing chip, the save state, Search (⌘K) and the menu.
 
@@ -37,7 +37,6 @@ The menu is the index of everything, and its shape never changes: what needs an 
 - Library · New project…
 - **Project:** Glossary · Guidelines · References · Notes · Processing · Project search · Edit source · Project settings
 - Settings · Keyboard shortcuts
-- **Reading** (in Read): the five reading layouts · Show review state
 - Focus mode
 - **Theme:** Dark · Daylight · Match the system
 - Sign out (hosted)
@@ -61,7 +60,7 @@ The text is continuous: each passage is a row with its Tibetan beside its transl
 - **Active passage.** A band with a gold mark in the gutter. The translation is each passage's only tab stop.
 - **Word boundaries** are edited on the Tibetan line itself: Space splits a word at the caret, Backspace or Delete joins words at a boundary or across a selection, ⌘Z undoes, and **Done**, Esc or moving to another passage saves. Input that would change the source is refused. The correction is a new word snapshot; the word links are then proposed again for an explicit decision. Another edition of the same passage can compare its word grouping with the preferred one and adopt it explicitly.
 - **Selection.** Selecting Tibetan or English highlights its aligned counterpart with an underline. A selection in a translation offers formatting in a bubble (⌘B, ⌘I, ⌘K for a link).
-- **Find** (⌘F, or / at passage level) opens a bar under the bar: the words; where to look (All, Tibetan, Translation, Notes); and filters with counts (Awaiting translation, Drafts, Alignment needs attention, Findings, Glossary / guideline updates, Not Ready, Ready). An empty result says why and offers the way back, or **Search the whole project**.
+- **Find** (⌘F, or / at passage level) opens a bar under the bar: the words; where to look (All, Tibetan, Translation, Notes); and filters with counts (Awaiting translation, Drafts, Alignment needs attention, Findings, Glossary / guideline updates, Not Ready, Ready). The words are marked where they occur, in both scripts, without changing the text; the field says "1 of 5 matches", and Enter and ⇧Enter step from one to the next. An empty result says why and offers the way back, or **Search the whole project**.
 - **Contents** is the rail at the left: the headings, a miniature map of every passage coloured by state with gold ticks for findings, the position, the counts of findings and Ready passages, and Previous and Next unresolved. It is a column where the window has room, otherwise a strip that opens over the text; its toggle collapses it, and the choice is kept.
 - **Undo and redo** (⌘Z, ⌘⇧Z) follow edits across passages.
 
@@ -72,11 +71,11 @@ The right-hand pane shows only the selected passage.
 - **Header:** "Passage 13", its translation on one line, ‹ › for the previous and next passage, a pin, and Close.
 - **Tabs:** **Review · Words · History**, with counts.
   - **Review** is the passage's conversation. A sentence or two says where the passage stands (who drafted it, how many review rounds, the latest verdict, any final wording the editor suggests). A new thread starts at the top and asks the translator only on **Ask the translator**. Open threads follow, newest first, each saying whose turn it is: the reviewer's findings, anchored on their words, with a suggested replacement shown as the change it would make (**Use this wording** / **Keep the current one**, ⌘⌥Y / ⌘⌥N); the translator's uncertainties; validation and glossary checks; research and external-review suggestions; the editor's final-pass questions and wordings; and notes with their replies. Resolved threads and earlier review rounds fold to one line each. What arrived since you last looked is marked once.
-  - **Words** answers a selection at once: **Selection** (the text, its aligned counterpart and matching glossary terms, with Add to glossary), **Dictionaries** (the selection's Tibetan looked up in the selected Padma dictionaries; an English selection is looked up by the Tibetan it is aligned with; Tibetan or Wylie queries too), **Translation memory**, **Terms in this passage**, then **Ask AI** (research commands such as Lookup word, Find examples and Explain grammar, translation memory, source corpus and [Tibetan concordance](CONCORDANCE.md)), **Alignment** and **Phonetics**.
+  - **Words** answers a selection at once: **Selection** (the text, its aligned counterpart and matching glossary terms, with Add to glossary), **Dictionaries** (the selection's Tibetan looked up in the selected Padma dictionaries; an English selection is looked up by the Tibetan it is aligned with; Tibetan or Wylie queries too; when the chosen dictionaries are not installed, **Install selected dictionaries** with its download size, followed on the status line), **Translation memory** (each other passage once; the same passage in another edition of the text last, labelled Other edition; a long match cut to the matched words and a little either side), **Terms in this passage**, then **Ask AI** (research commands such as Lookup word, Find examples and Explain grammar, translation memory, source corpus and [Tibetan concordance](CONCORDANCE.md)), **Alignment** and **Phonetics**.
   - **History:** every saved version, autosaves included, with AI or human attribution, then the accepted revisions, each restorable as a new draft.
 - **Foot:** where the passage stands (*Waiting for you*, *Ready for your review*, *Not reviewed yet*, *The translator is revising*, *The reviewer is checking the revision*, *Ready*) and what is open by whose turn it is; **Mark Ready** (⌘⌥↵), which acknowledges open findings and is enabled once a revision is accepted; **Ask the translator to revise** (**Allow another round** after the Auto-fix limit); and Pause, Resume or Try again for a correction under way.
 
-Where it sits depends on the window, at the default appearance: below 900 px it is a sheet under the bar; otherwise it docks beside the text wherever the text keeps two thirds of its measure and its pairs stay side by side, and floats over the text where it does not. Pinning keeps it docked. Its width is the `inspector-width` appearance setting (350 px, 280–640), changed by dragging its edge or with ← and → on the edge. Floating, it never covers the passage's tools.
+Where it sits depends on the window, at the default appearance: below 900 px it is a sheet under the bar; otherwise it docks beside the text wherever the text keeps two thirds of its measure and its pairs stay side by side. Where it does not, the text makes room once, without animation, as long as at least 24 rem of text remains: it re-breaks to a narrower measure, the passage being worked on keeps its place on screen, and closing the inspector gives the width back. Only where even that does not fit does it float over the text. Pinning keeps it docked. Its width is the `inspector-width` appearance setting (350 px, 280–640), changed by dragging its edge or with ← and → on the edge. Floating, it never covers the passage's tools.
 
 ## Read
 
@@ -90,7 +89,7 @@ Publish chooses the source edition, the translation edition, one of the five lay
 
 The **Library** is the home place, in two layouts:
 
-- **List:** a **Continue** card for the text you opened last, at the edition, view and passage you left, then every text with both titles, author, each edition's progress, last edit and processing.
+- **List:** **Waiting for you** first: each text and edition with passages that are not Ready and have findings (what a passage's foot calls *Waiting for you*), the most recently active first, up to eight, with how many; choosing one opens the first such passage at its Review. Agents read the same list at `GET /api/library/waiting`. Then a **Continue** card for the text you opened last, at the edition, view and passage you left, then every text with both titles, author, each edition's progress, last edit and processing.
 - **Table:** per project, text present, accepted translations, Ready, open notes and processing issues; each row has Open and Project settings, and expands for edition counts, token usage and project details. Agents read the same overview at `GET /api/library/desk?ids=…&overview=true` (at most 40 projects).
 
 **New project** is one dialog with three ways in (with Include Word translation and [Word matching](TRANSLATION-WORKFLOW.md#word-matching) among its options): **Tibetan text** (paste or a Lotsawa House link), **Golden Edition** (continues to the Golden Edition place, which lists preparations to resume) and **Completed work** (a completed-work package; [COMPLETED-WORK.md](COMPLETED-WORK.md)). The palette offers each.
@@ -105,7 +104,7 @@ The **Glossary** is one editor for one collection, the one its menu shows:
 
 Export collection gives the table as CSV (unfinished rows included) or the whole saved collection as JSON, which Import collection reads back; imports accept CSV, TSV and JSON with field mapping and duplicate and conflict reports. An import never changes which glossary translation uses. Opening the table never applies a draft.
 
-**Guidelines** is set in the Glossary's frame: its collection first (the menu and New collection), then the four guideline fields with the main actions at their end (Discard changes apart, Compare with saved version, Apply changes last), then **Advanced** with the Glossary's groups in the Glossary's order: Collection management, History and recovery (with Undo change and Redo change), Collection settings and Shared collections for this project. Where its draft stands is the place's save line. It keeps its own collection menu with the same names (Import collection, Recover unsaved changes, Duplicate collection, Export collection, Revision history, Used by, Shared collections for this project); New collection starts a draft that Apply changes creates. Glossary and Guidelines share the draft a window last worked on, so a draft and its undo continue from one to the other.
+**Guidelines** is set in the Glossary's frame: its collection first (the menu and New collection), then Undo change and Redo change, the four guideline fields and the main actions at their end (Discard changes apart, Retry draft save and Keep as a separate draft, Compare with saved version, Apply changes last), then **Advanced** with the Glossary's groups in the Glossary's order: Collection management, History and recovery, Collection settings and Shared collections for this project. Advanced opens by itself for a collection not applied yet, whose name and scope are set before its first revision fixes the scope. Where its draft stands is the place's save line. It keeps its own collection menu with the same names (Import collection, Recover unsaved changes, Duplicate collection, Export collection, Revision history, Used by, Shared collections for this project); New collection starts a draft that Apply changes creates. Glossary and Guidelines share the draft a window last worked on, so a draft and its undo continue from one to the other.
 
 Policy edits autosave as drafts in the library and in the browser; **Apply changes** makes a revision, which queues the reviews it affects ([TRANSLATION-WORKFLOW.md](TRANSLATION-WORKFLOW.md#policy-changes)). Conflicting edits from two windows show the original, local and saved values; independent edits combine and conflicts need a choice.
 
@@ -113,10 +112,10 @@ Policy edits autosave as drafts in the library and in the browser; **Apply chang
 
 - **Notes** of every kind live in one store and one list: the conversation in a passage's Review tab, and the Notes place with search, filters (including by kind: `GET /api/projects/{id}/threads?type=research`), scope and paging. A note is an Editorial comment, a Research reference or a Pedurma apparatus; its states are Open, Resolved and Closed. Every note offers Edit note, Edit note details, Note history, Reattach to the selected text, and Apply … reading for each variant.
 - **References** holds the project's bibliography and witnesses.
-- **Processing** lists the runs, one line each with progress, how it ended and Pause, Resume or Cancel, steps on demand, and, for imported editions, the Imported English section.
+- **Processing** lists the runs, one line each: what ran, on which editions (or the one passage a review, fix, alignment or note reply was about), its progress, how it ended, how long it took, and Pause, Resume or Cancel; steps on demand; for imported editions, the Imported English section. **Translate untranslated passages** appears only when an edition has passages without an accepted translation.
 - **Project search** (⌘⇧F) searches every edition and the notes, with the same scope chips as Find.
 - **Edit source** is the source editor for the project's source edition: a durable draft with split and join, a preview, autosave and recovery. Where the draft stands is the place's save line in its header; its action bar sets Abandon source draft apart and ends with Finish source edit. Settings opened while editing comes over it as its child. **Finish and translate** creates a new source version and new translation editions ([TRANSLATION-WORKFLOW.md](TRANSLATION-WORKFLOW.md#source-corrections-keep-unchanged-english)); Abandon source draft discards it.
-- **Golden Edition** prepares a critical source from witnesses before translation.
+- **Golden Edition** prepares a critical source from witnesses before translation: the witnesses first, then the base witness chosen from them. Started from an open text, it names that text in its header and Close returns to it.
 
 ## Keyboard
 
@@ -124,7 +123,7 @@ Every command is registered once (`frontend/src/main.ts`, through `frontend/src/
 
 | Keys | Command |
 | --- | --- |
-| ⌘K | Search: every command that applies now, with its keys (with a selection in a translation, ⌘K is Link) |
+| ⌘K | Search: every command that applies now, with its keys (with a selection in a translation, ⌘K is Link). The pipeline switches appear only when typed, never run on a bare Enter, and offer Undo |
 | ⌘P | Go to a passage (number or words), a note, a glossary term or a project |
 | ⌘[ · ⌘] | Back · forward across jumps |
 | F6 · ⇧F6, or ⌘⌥. · ⌘⌥⇧. | Next · previous region: the bar, the text, the inspector |
