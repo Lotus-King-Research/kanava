@@ -134,8 +134,8 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
     await page.keyboard.press(forward);
     await expect(reader).not.toHaveText(firstText);
     await expect(folio).toHaveText('Page 2 of 2');
-    // Set as print sets Tibetan: flush to both edges, and a shad keeps the space before it so no line opens on a shad.
-    await expect(reader).toHaveCSS('text-align', 'justify');
+    // A shad keeps the space before it, so no line opens on a shad; the type's spacing is never stretched.
+    await expect(reader).toHaveCSS('text-align', 'start');
     await expect(reader.locator('.golden-nobreak')).toHaveText([' །']);
     await expect(selectedMark).toHaveAttribute('data-variant', String(later.variants[0].variant_id));
     await expect(readingHeading).toHaveText(heading(later.variants[0]));
@@ -171,6 +171,10 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
   await expect(inspector.getByRole('radio')).toHaveCount(2);
   await expect(inspector.getByRole('radio', {checked: true})).toHaveAttribute('data-reading', '0');
   await expect(inspector.getByText('In edition')).toHaveCount(0);
+  // A reading card sets its Tibetan exactly as the text is set.
+  const type = (node: Element) => ['fontFamily', 'fontSize', 'fontWeight', 'letterSpacing', 'lineHeight', 'textAlign']
+    .map(key => getComputedStyle(node)[key as 'fontFamily']);
+  expect(await inspector.locator('.golden-reading-text.tibetan').first().evaluate(type)).toEqual(await reader.evaluate(type));
   const otherCard = inspector.locator('.golden-reading[data-reading="1"]');
   await expect(otherCard.locator('.golden-source-name')).toHaveText(['A witness with a long additional passage and a long name']);
   // Where a witness has the reading unfolds only once the pointer has rested on the card for a moment.
@@ -265,7 +269,7 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
   await insertion.click();
   await alternative.click();
   await expect(reader).toContainText(addition);
-  await inspector.getByLabel('Editorial reason').fill('Use the additional name attested here.');
+  await expect(inspector.getByLabel('Editorial reason')).toHaveValue('');
   const saved = page.waitForResponse(response => response.url().endsWith(path + '/reading') && response.ok());
   await record.click();
   expect((await (await saved).json()).decision_count).toBe(1);

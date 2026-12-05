@@ -1,37 +1,9 @@
 import {test, expect, type BrowserContext, type Locator, type Page} from '@playwright/test';
 import {chooseProject, menuCommand, openProjectSettings, openSettings, settingsSection} from './navigation_helpers';
+import {headers, save, row, fixture, project, openText, restart, loseAnswer, caret, phoneticText, inspectorWidth, editLayer, restoreGlobal, projectTitle, globalWidth} from './recovery_helpers';
 
 /** The recovery and autosave findings of the 2026-11-21 QC (#120, #136): unsaved work survives duplicated windows,
  * other windows, a browser restart and a lost answer from the library. */
-const headers = {'X-Kanava-Client': 'recovery-qc'};
-type Fixture = {project: {project_id: string; title: string}; source_edition: {source_edition_id: string}};
-const save = (page: Page) => page.locator('.app-bar .bar-save');
-const row = (page: Page, id = 1) => page.locator(`.pair-row[data-segment="${id}"]`);
-const fixture = async (page: Page, kind: 'alignment' | 'source' = 'alignment'): Promise<Fixture> => (await page.request.post(`/__test/${kind}/project`, {headers})).json();
-async function project(page: Page, kind: 'alignment' | 'source' = 'alignment') {const p = await fixture(page, kind); await page.goto('/'); await chooseProject(page, new RegExp(p.project.title)); return p;}
-/** Opens the project's text from a link, so nothing it last had open (a table, a source draft) opens over it. */
-async function openText(page: Page, p: Fixture) {await page.goto(`/?project=${p.project.project_id}&view=editor`); await expect(page.locator('.text-scroll[data-mounted="true"]')).toBeVisible();}
-/** Closes every window and opens a new one, as a browser restart does: each window's session goes, its storage stays. */
-async function restart(context: BrowserContext) {for (const open of context.pages()) await open.close(); return context.newPage();}
-/** The library applies the first such request, but its answer never reaches the browser. Returns that answer's status. */
-async function loseAnswer(page: Page, url: string, method: string) {
-  let status = 0;
-  await page.route(url, async route => {if (status || route.request().method() !== method) return route.fallback(); status = (await route.fetch()).status(); await route.abort();});
-  return () => status;
-}
-async function caret(node: Locator, offset: number) {
-  await node.evaluate((node, offset) => {
-    const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT); let left = offset, text: Node | null;
-    while ((text = walker.nextNode())) {const length = text.textContent!.length; if (left <= length) {const range = document.createRange(); range.setStart(text, left); range.collapse(true); getSelection()!.removeAllRanges(); getSelection()!.addRange(range); return;} left -= length;}
-  }, offset);
-}
-async function phoneticText(page: Page) {
-  await page.getByRole('button', {name: 'Select passage 1', exact: true}).click();
-  await page.locator('.segment-row[data-segment="1"]').hover(); await page.locator('.segment-row[data-segment="1"]').getByRole('button', {name: 'Alignment', exact: true}).click();
-  await page.getByRole('button', {name: 'Edit phonetics', exact: true}).click();
-  const text = page.getByRole('textbox', {name: 'Phonetic text', exact: true}); await expect(text).toBeVisible(); return text;
-}
-
 test('QC a window opened from another keeps its own translation recovery through a browser restart', async ({page, context}) => {
   const p = await project(page), texts = ['Opening window recovery.', 'Opened window recovery.'];
   // Opened with an opener, the second window starts with a copy of the first window's session.
@@ -205,20 +177,6 @@ test('QC closing Project settings with a cleared title leaves no lasting Not sav
 });
 
 // Review follow-up for #216 (#221).
-async function inspectorWidth(page: Page, width: number) {
-  const settings = await openSettings(page, 'Workspace');
-  await settings.getByLabel('Inspector width', {exact: true}).evaluate((node, width) => {const range = node as HTMLInputElement; range.value = String(width); range.dispatchEvent(new Event('input', {bubbles: true}));}, width);
-}
-async function editLayer(page: Page, layer: string) {
-  const settings = await openSettings(page, 'Appearance'); await settings.getByLabel('Edit appearance for', {exact: true}).selectOption(layer);
-  await page.keyboard.press('Escape'); await expect(settings).toHaveCount(0);
-}
-/** Puts the Global appearance layer back as it was. */
-async function restoreGlobal(page: Page, original: {data: unknown}) {
-  const global = (await (await page.request.get('/api/appearance/context')).json()).layers.global;
-  expect((await page.request.put('/api/appearance/preferences', {headers, data: {project_id: null, layer: 'global', expected_version: global.version, data: original.data}})).ok()).toBeTruthy();
-}
-
 test('QC #221 another window saving the same settings keeps this window\'s unsaved ones', async ({page, context}) => {
   const p = await project(page), pid = p.project.project_id, other = await context.newPage(); await openText(other, p);
   const second = await openProjectSettings(other), first = await openProjectSettings(page);
@@ -315,9 +273,6 @@ test('QC #221 an inherited appearance change made while another saves is the one
 });
 
 // Review follow-up for #229 (#230).
-const projectTitle = async (page: Page, pid: string) => (await (await page.request.get(`/api/projects/${pid}`)).json()).project as {title: string; author: string; description: string; entity_version: number};
-const globalWidth = async (page: Page) => (await (await page.request.get('/api/appearance/context')).json()).layers.global.data.values['inspector-width'];
-
 test('QC #230 a rename the library never received, then reverted, is reverted again after reopening sends it', async ({page, context}) => {
   const p = await project(page), pid = p.project.project_id, before = await projectTitle(page, pid), settings = await openProjectSettings(page), title = settings.getByLabel('Title', {exact: true});
   // The library cannot be reached: the rename waits unanswered, and so does the edit back.
@@ -382,9 +337,15 @@ test('QC #230 a stalled request sent again on reopening leaves the other backup 
   await page.evaluate(([key, value]) => localStorage.setItem(key, value), [`kanava-settings:backups:${status.library}`, JSON.stringify({base: status.preferences, version: status.version, values,
     attempt: {values, version: status.version, request: {data: {schema_version: 1, ...values}, expected_version: status.version}, operation: crypto.randomUUID()}})]);
   await page.route('**/api/backups/preferences', () => {});
-  const settings = await openSettings(page, 'Backups');
-  await expect(settings.getByRole('button', {name: 'Back up now', exact: true})).toBeVisible({timeout: 3000});
+  const settings = await openSettings(page, 'Backups'), backUp = settings.getByRole('button', {name: 'Back up now', exact: true});
+  await expect(backUp).toBeEnabled({timeout: 3000});
   await expect(settings.getByText('Restore a portable archive', {exact: true})).toBeVisible();
+  await expect(settings.getByLabel('Interval (minutes)', {exact: true})).toBeDisabled();
+  // While the preferences wait, Back up now queues a backup (#247).
+  const queued = page.waitForResponse(response => response.url().endsWith('/api/backups') && response.request().method() === 'POST');
+  await backUp.click(); const task = await (await queued).json();
+  await expect(page.locator('#notifications')).toContainText('Backup queued.');
+  expect((await (await page.request.get('/api/backups')).json()).tasks.map((item: {task_id: string}) => item.task_id)).toContain(task.task_id);
   await expect(settings.getByLabel('Interval (minutes)', {exact: true})).toBeDisabled();
   // Unanswered in time, the request stays unknown and the preferences show what this window left.
   await expect(settings.getByLabel('Interval (minutes)', {exact: true})).toBeEnabled({timeout: 15000});
