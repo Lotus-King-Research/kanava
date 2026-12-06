@@ -13,9 +13,10 @@ async function only(page: Page, projectIds: string[]) {
     // A read the page has moved past (or a test that has ended) may drop its response; let it go.
     const response = await route.fetch({url: url.toString()}).catch(() => null); if (!response) return;
     if (!response.ok()) {await route.fulfill({response}).catch(() => {}); return;}
-    const body: {entries: {project_id: string; archived: boolean}[]} | null = await response.json().catch(() => null); if (!body) return;
-    const entries = body.entries.filter(entry => projectIds.includes(entry.project_id)), archived = entries.filter(entry => entry.archived).length;
-    await route.fulfill({response, json: {...body, entries, total: entries.length, next_offset: null, counts: {active: entries.length - archived, archived, all: entries.length}}}).catch(() => {});
+    const body: {entries: {project_id: string}[]} | null = await response.json().catch(() => null); if (!body) return;
+    const entries = body.entries.filter(entry => projectIds.includes(entry.project_id));
+    // The Show counts stay the backend's: they count the whole library, whatever the page shows.
+    await route.fulfill({response, json: {...body, entries, total: entries.length, next_offset: null}}).catch(() => {});
   });
 }
 /** The Library place, showing only these projects. */
@@ -104,6 +105,10 @@ test('Show chooses active, archived or all projects, and an archived project say
   }}); expect(archived.ok()).toBeTruthy();
   const view = await library(page, [p.project.project_id, shelved.project_id]), show = view.getByRole('group', {name: 'Show', exact: true});
   await expect(show.getByRole('button', {name: /^Active/})).toHaveAttribute('aria-pressed', 'true');
+  // The labels carry the backend's counts for the whole library.
+  const real = await (await page.request.get('/api/library')).json();
+  for (const [label, key] of [['Active', 'active'], ['Archived', 'archived'], ['All', 'all']] as const)
+    await expect(show.getByRole('button', {name: new RegExp('^' + label)}).locator('.library-show-count')).toHaveText(String(real.counts[key]));
   await expect(row(view, p.project.project_id)).toBeVisible(); await expect(row(view, shelved.project_id)).toHaveCount(0);
   const asked = page.waitForRequest(request => new URL(request.url()).pathname === '/api/library' && new URL(request.url()).searchParams.get('show') === 'archived');
   await show.getByRole('button', {name: /^Archived/}).click(); await asked; await loaded(view);
@@ -269,4 +274,22 @@ test('Waiting for you: the strip, the Show choice and each row\'s column open wh
   await line.getByRole('button', {name: `${r.project.title}: 2 passages wait for you`, exact: true}).click();
   await expect(page.locator('#app')).toHaveAttribute('data-project', r.project.project_id);
   await expect(page.locator('.pair-row.active[data-segment="9"]')).toBeVisible();
+});
+
+test('a refresh keeps editions open, and Mark project Ready keeps its place, its focus and its reach at any width', async ({page}) => {
+  const p = await open(page); await page.clock.install(); const view = await library(page, [p.project.project_id]);
+  const line = row(view, p.project.project_id), plus = line.getByRole('button', {name: `Editions of ${p.project.title}`, exact: true});
+  await plus.click(); await expect(plus).toHaveAttribute('aria-expanded', 'true');
+  await view.getByRole('button', {name: 'Refresh', exact: true}).click(); await loaded(view);
+  await expect(plus).toHaveAttribute('aria-expanded', 'true'); await expect(plus).toHaveText('−');
+  await expect(view.locator('tr.ledger-edition:visible')).toHaveCount(p.editions.length);
+  // Ready approval sits with the row's actions; a background refresh leaves it, and the focus on it, in place.
+  const ready = line.locator('.ledger-actions .project-ready'); await expect(ready).toBeVisible();
+  const control = ready.locator('button, summary').first(); await control.focus();
+  const refreshed = page.waitForResponse(response => response.url().includes('/library/desk?') && response.url().includes('overview=true'));
+  await page.clock.fastForward(15000); await refreshed; await loaded(view);
+  await expect(control).toBeFocused();
+  // Where processing and attention fold away, the approval stays on the row.
+  await page.setViewportSize({width: 600, height: 900});
+  await expect(line.locator('.col-status')).toBeHidden(); await expect(ready).toBeVisible();
 });
