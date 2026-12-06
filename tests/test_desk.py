@@ -47,6 +47,36 @@ def test_opening_index_uses_the_same_position_and_passages(library, view):
         assert first == s.reading.window(eid, ReadingWindow(segment_ids=ids), editable=view == 'editor')
 
 
+def test_reading_window_checks_current_policy_once_when_it_has_ready_marks(library, monkeypatch):
+    s, project = library
+    pid = project['project']['project_id']
+    eid = edition(desk.status(s, pid), 'readable')['translation_edition_id']
+    request = ReadingWindow(segment_ids=[1, 2])
+    effective = s.policies.effective
+    calls = []
+
+    def observe(*args, **kwargs):
+        calls.append(1)
+        return effective(*args, **kwargs)
+
+    monkeypatch.setattr(s.policies, 'effective', observe)
+    assert not any(unit.ready for unit in s.reading.window(eid, request)['units'])
+    assert not calls
+
+    for sid in request.segment_ids:
+        s.editor.ready(eid, sid, ReadyInput(revision=1, acknowledge_findings=True), f'window-ready-{sid}')
+    calls.clear()
+    assert all(unit.ready for unit in s.reading.window(eid, request)['units'])
+    assert calls == [1]
+
+    s.policies.save('policy_window', PolicyInput(name='Window policy', scope='project', scope_id=pid,
+                                                guidelines=Guidelines(style='Use short sentences.')), 'window-policy')
+    calls.clear()
+    units = s.reading.window(eid, request)['units']
+    assert all(not unit.ready and 'POLICY_OUTDATED' in {d.code for d in unit.diagnostics} for unit in units)
+    assert calls == [1]
+
+
 def test_status_reports_progress_per_edition_and_the_waiting_pipeline(library):
     s, project = library
     pid = project['project']['project_id']
