@@ -179,9 +179,9 @@ class Backfills:
                 self.advance(job_id, busy_ms=self.START_WAIT_MS)
 
     def run_next(self):
-        """The worker's turn: one chunk of the backfill that waited longest. False when none is waiting."""
+        """Take one chunk of the oldest waiting scan. False when none is waiting."""
         with self.r.connection() as db:
-            row = db.execute("""SELECT id FROM jobs WHERE state IN ('queued','running') AND kind='backfill'
+            row = db.execute("""SELECT id,kind FROM jobs WHERE state IN ('queued','running') AND kind IN ('backfill','review_inventory')
                 ORDER BY updated_at,id LIMIT 1""").fetchone()
         if row is None:
             return False
@@ -195,9 +195,9 @@ class Backfills:
             state = 'failed'
             with self.r.transaction() as db:
                 changed = db.execute("UPDATE jobs SET state=?,error=?,updated_at=? WHERE id=? AND state IN ('queued','running')",
-                    (state, json_bytes(Diagnostic(code=code, path='backfill', message=message)).decode(), now(), row['id']))
+                    (state, json_bytes(Diagnostic(code=code, path=row['kind'], message=message)).decode(), now(), row['id']))
                 if changed.rowcount:
-                    self.w.audit(db, row['id'], 'backfill.' + state, {'code': code, 'message': message})
+                    self.w.audit(db, row['id'], row['kind'] + '.' + state, {'code': code, 'message': message})
         return True
 
     def work(self):
@@ -211,11 +211,14 @@ class Backfills:
             self.p.stopping.wait(self.PAUSE if busy else .5)
 
     def advance(self, job_id, *, worker=False, busy_ms=30000):
-        """Check the next chunk of heads in its own transaction. True while heads remain."""
+        """Advance a bounded scan in its own transaction. True while work remains."""
         with self.r.transaction(busy_ms) as db:
-            row = db.execute("SELECT project_id,state,payload FROM jobs WHERE id=? AND kind='backfill'", (job_id,)).fetchone()
+            row = db.execute("SELECT id,kind,project_id,state,payload FROM jobs WHERE id=? AND kind IN ('backfill','review_inventory')",
+                             (job_id,)).fetchone()
             if row is None or row['state'] not in {'queued', 'running'}:
                 return False
+            if row['kind'] == 'review_inventory':
+                return self.s.external_reviews.advance_inventory(db, row, self.CHUNK_HEADS, self.CHUNK_SECONDS)
             payload = json.loads(row['payload'])
             stage = payload['stage']
             project, _ = self.r.entity(db, row['project_id'], Project, 'project')
@@ -247,7 +250,8 @@ class Backfills:
                 heads, take_up = self.p.review_backfill_heads, self.p.backfill_review
             began, cache, scanned = time.monotonic(), {}, 0
             rows = heads(db, project.project_id, payload['after'], self.CHUNK_HEADS, payload.get('edition_id'))
-            for scanned, head in enumerate(rows, 1):
+            for head in rows:
+                scanned += 1
                 if head['segment_id'] is not None:
                     payload['checked'] += 1
                     if stage != 'auto_fix' or head['reviewed']:

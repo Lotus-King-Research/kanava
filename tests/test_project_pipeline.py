@@ -4,9 +4,12 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from test_backups import completed, upload
 
 from kanava.api import create_app
+from kanava.cli import CODEX_SESSION_REJECTED
 from kanava.contracts import GlossaryEntry, PolicyInput
+from kanava.errors import fail
 from kanava.pipeline import Interrupted
 from tests.test_pipeline import FixtureCli
 
@@ -29,7 +32,7 @@ class EditorialCli(FixtureCli):
 
 @pytest.fixture
 def app(tmp_path):
-    api = create_app(tmp_path, allowed_hosts=['testserver'], enable_workers=False)
+    api = create_app(tmp_path / 'library', allowed_hosts=['testserver'], enable_workers=False)
     services = api.state.services
     services.pipeline.cli = EditorialCli(services)
     with TestClient(api, headers={'X-Kanava-Client': 'pipeline-fixture'}) as client:
@@ -59,6 +62,77 @@ def run_all(pipeline):
 
 def final_jobs(client, project):
     return [j for j in client.get(f'/api/projects/{project}/jobs').json() if j['kind'] == 'final_edit']
+
+
+def restored_app(pipeline, target):
+    backups = pipeline.s.backups
+    backup = completed(backups, backups.enqueue('processing-backup'))
+    completed(backups, backups.enqueue('processing-restore', upload_id=upload(backups, backup['archive_path']),
+                                       destination=str(target)))
+    api = create_app(target, allowed_hosts=['testserver'], enable_workers=False)
+    services = api.state.services
+    services.pipeline.cli = EditorialCli(services)
+    return TestClient(api, headers={'X-Kanava-Client': 'pipeline-fixture'}), services.pipeline
+
+
+def test_portable_restore_waits_for_resume_after_provider_recovery(app, tmp_path, monkeypatch):
+    client, pipeline = app
+    project = create(client)
+    job = project['job_id']
+
+    def expired(_):
+        fail('AUTHENTICATION_REQUIRED', CODEX_SESSION_REJECTED)
+
+    monkeypatch.setattr(pipeline.cli, 'preflight', expired)
+    monkeypatch.setattr(pipeline, '_codex_sign_in_at', lambda: None)
+    assert pipeline.run_next()
+    before = pipeline.detail(job)
+    assert before['job']['state'] == before['run']['state'] == 'blocked'
+
+    restored, worker = restored_app(pipeline, tmp_path / 'restored')
+    with restored:
+        monkeypatch.setattr(worker, '_codex_sign_in_at', lambda: '2099-01-01T00:00:00.000Z')
+        worker.recover_codex_sign_in()
+        state = restored.get(f'/api/jobs/{job}/summary').json()
+        assert state['job']['state'] == state['run']['state'] == 'paused'
+        assert state['run']['error'] == before['run']['error']
+        assert not worker.run_next()
+        assert not worker.cli.calls
+        assert restored.post(f'/api/jobs/{job}/control', json={'action': 'resume',
+                                                             'expected_state': 'paused'}).status_code == 200
+        run_all(worker)
+        after = worker.detail(job)
+        assert after['job']['state'] == 'completed'
+        segmentation = next(step for step in after['steps'] if step['operation'] == 'segmentation')
+        assert segmentation['request_id'] == before['steps'][0]['request_id']
+    assert pipeline.detail(job)['job']['state'] == 'blocked'
+
+
+def test_portable_restore_holds_the_enabled_unscheduled_final_edit(app, tmp_path):
+    client, pipeline = app
+    project = create(client)
+    pid = project['project']['project_id']
+    eid = project['editions'][0]['translation_edition_id']
+    run_all(pipeline)
+    assert all(client.get(f'/api/editions/{eid}/segments/{sid}').json()['reviews'][0]['outcome'] == 'pass'
+               for sid in (1, 2))
+    original = toggle(client, pid, 'final_edit', True)
+    assert not final_jobs(client, pid)
+
+    restored, worker = restored_app(pipeline, tmp_path / 'restored')
+    with restored:
+        assert restored.get(f'/api/projects/{pid}/pipeline').json()['final_edit']
+        assert not worker.run_next()
+        assert not worker.cli.calls
+        assert not final_jobs(restored, pid)
+        assert restored.post(f'/api/projects/{pid}/processing/resume').json() == {'resumed': 1}
+        run_all(worker)
+        job, = final_jobs(restored, pid)
+        assert job['state'] == 'completed'
+        assert worker.detail(job['id'])['run']['current_stage'] == 'final_edit_ready'
+        assert [operation for operation, _ in worker.cli.calls] == ['final_edit']
+        assert restored.get(f'/api/projects/{pid}').json()['project']['final_edit_cycle'] == original['project']['final_edit_cycle']
+        assert restored.post(f'/api/projects/{pid}/processing/resume').json() == {'resumed': 0}
 
 
 def test_translate_and_review_switches_use_the_same_durable_state(app):

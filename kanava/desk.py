@@ -313,10 +313,11 @@ def waiting(services, limit=8, read=16):
 
 
 def resume(services, project_id):
-    """Starts every blocked or failed job of a project again, as the Retry of the bar's status does."""
+    """Retry stopped jobs and release an enabled Final Edit cycle held by portable restore."""
     r = services.workspace.repo
     with r.connection() as db:
-        if not db.execute("SELECT 1 FROM entities WHERE id=? AND kind='project'", (project_id,)).fetchone():
+        project = db.execute("SELECT data FROM entities WHERE id=? AND kind='project'", (project_id,)).fetchone()
+        if not project:
             fail('NOT_FOUND', 'Project not found.', 404)
         ids = [row[0] for row in db.execute("SELECT id FROM jobs WHERE project_id=? AND state IN ('blocked','failed') ORDER BY rowid",
                                             (project_id,))]
@@ -328,4 +329,10 @@ def resume(services, project_id):
         except KanavaError:
             # A job that finished or started meanwhile needs nothing more.
             continue
+    if cycle := json.loads(project[0]).get('final_edit_cycle'):
+        with r.transaction() as db:
+            cycle_resumed = services.pipeline.final_edits.resume_restored_cycle(db, project_id, cycle)
+        if cycle_resumed:
+            resumed += 1
+            services.pipeline.wake.set()
     return {'resumed': resumed}

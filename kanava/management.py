@@ -84,6 +84,8 @@ class Management:
                 project.updated_at = now()
                 version = self.r.put_entity(db, project_id, 'project', project, version, project_id)
                 backfill = self.s.pipeline.automation_changed(db, project, stage, enabled)
+            if stage == 'final_edit' and enabled:
+                self.s.pipeline.final_edits.resume_restored_cycle(db, project_id, project.final_edit_cycle)
             result = {'pipeline': self.s.projects.pipeline_settings(db, project),
                       'project': {**project.model_dump(), 'entity_version': version}}
             self.r.finish_operation(db, request.operation_id, payload, result)
