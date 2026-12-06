@@ -11,6 +11,9 @@ const sources = {
   other: {locator: 'Beijing 2009, p. 45', source_url: 'https://purl.bdrc.io/resource/W1KG0002', facsimile_url: ''},
 };
 
+/** Matches the Deck's variant request with this one query parameter (globs don't match query strings reliably). */
+const variantQuery = (key: string, value: string) => (url: URL) => url.pathname.endsWith('/variant') && url.searchParams.get(key) === value;
+
 /** A preparation paused at choosing readings. By default it has three variants: an addition, a substitution and a late one. */
 async function preparation(request: APIRequestContext, texts = {
   base: title + opening + body,
@@ -185,7 +188,7 @@ test('the Deck saves against the card it shows: other editors, failed requests a
   // Undo works while the next card is still on its way, and the late card does not replace the one Undo brings back.
   let release = () => {};
   const held = new Promise<void>(resolve => {release = resolve;});
-  await page.route('**/variant?after=2', async route => {await held; await route.continue();}, {times: 1});
+  await page.route(variantQuery('after', '2'), async route => {await held; await route.continue();}, {times: 1});
   await keep.click();
   await expect(undo).toBeVisible();
   await undo.click();
@@ -216,6 +219,40 @@ test('the Deck saves against the card it shows: other editors, failed requests a
   await expect(toast).toContainText('can no longer be undone');
   expect(await decision(2)).toMatchObject({reading: 0});
   expect(await decision(3)).toMatchObject({reading: 1, reason: 'Another editor'});
+});
+
+test('a Skip that Undo overtakes leaves no toast behind', async ({page}) => {
+  const {draft} = await preparation(page.request);
+  await page.setViewportSize({width: 1280, height: 900});
+  await page.goto('/?project=' + draft.project_id);
+  const place = page.getByRole('region', {name: 'Golden Edition', exact: true});
+  await place.getByRole('button', {name: 'Choose', exact: true}).click();
+  const deck = place.getByRole('region', {name: 'Choose readings'});
+  const position = deck.locator('.golden-deck-position'), toast = deck.getByRole('status');
+  await expect(position).toHaveText('Variant 1 of 3 · Page 1 of 2');
+  await deck.getByRole('button', {name: 'Keep this reading'}).click();
+  await expect(position).toHaveText('Variant 2 of 3 · Page 1 of 2');
+  // Skip's card and Undo's card are both held; Skip's arrives first and is dropped, since Undo came later.
+  const gate = () => {let open = () => {}; const shut = new Promise<void>(resolve => {open = resolve;}); return {open, shut};};
+  const skipped = gate(), undone = gate();
+  await page.route(variantQuery('after', '2'), async route => {await skipped.shut; await route.continue();});
+  await page.route(variantQuery('variant_id', '1'), async route => {await undone.shut; await route.continue();});
+  await deck.getByRole('button', {name: 'Skip'}).click();
+  // Undo's withdrawal has gone through and its card is on its way before Skip's card arrives.
+  const asked = page.waitForRequest(request => variantQuery('variant_id', '1')(new URL(request.url())));
+  await toast.getByRole('button', {name: 'Undo'}).click();
+  await asked;
+  const late = page.waitForResponse(response => variantQuery('after', '2')(new URL(response.url())));
+  skipped.open();
+  // Skip's card has been read in full and its exit has played out, so Skip has finished before Undo's card arrives.
+  await (await late).finished();
+  await page.waitForFunction(() => document.getAnimations().every(animation => animation.playState !== 'running'));
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 50))));
+  // Checked once, not retried: a wrong toast would hide itself after a few seconds.
+  expect(await toast.isVisible()).toBe(false);
+  undone.open();
+  await expect(position).toHaveText('Variant 1 of 3 · Page 1 of 2');
+  expect(await toast.isVisible()).toBe(false);
 });
 
 test('a witness that opens with a shad shows its phrase, and added syllables are marked', async ({page}) => {
