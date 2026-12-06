@@ -1017,8 +1017,9 @@ class Backups:
                         value["updated_at"] = now()
                         restored.put_entity(db, record_id, kind, value, version, value.get("project_id"))
                 FinalEdits.hold_restored_cycles(restored, db)
-                _, version = restored.setting(db, "global", "backup")
-                prefs = BackupPreferences(directory=str(destination.with_name(destination.name + "-backups")))
+                archived, version = restored.setting(db, "global", "backup", {})
+                archived["directory"] = str(destination.with_name(destination.name + "-backups"))
+                prefs = BackupPreferences.model_validate(archived)
                 restored.save_setting(db, "global", "backup", prefs.model_dump(), version)
                 restored.event(
                     db,

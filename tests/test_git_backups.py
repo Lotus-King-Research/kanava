@@ -16,10 +16,7 @@ def git(path, *args):
 
 
 @pytest.fixture
-def git_library(tmp_path):
-    root = tmp_path / 'server'
-    account = Accounts(root).create('backup-test', 'fixture-long-password')
-    Services(root / 'accounts' / account / 'library')
+def git_checkout(tmp_path):
     checkout, remote = tmp_path / 'checkout', tmp_path / 'remote.git'
     checkout.mkdir()
     remote.mkdir()
@@ -28,7 +25,38 @@ def git_library(tmp_path):
     git(checkout, 'config', 'user.email', 'backup@example.invalid')
     git(remote, 'init', '--bare')
     git(checkout, 'remote', 'add', 'origin', str(remote))
+    return checkout, remote
+
+
+@pytest.fixture
+def git_library(tmp_path, git_checkout):
+    root = tmp_path / 'server'
+    account = Accounts(root).create('backup-test', 'fixture-long-password')
+    Services(root / 'accounts' / account / 'library')
+    checkout, remote = git_checkout
     return root, checkout, remote
+
+
+def test_first_checkpoint_restores_an_account_before_any_library_exists(git_checkout, tmp_path):
+    checkout, remote = git_checkout
+    root = tmp_path / 'server'
+    accounts = Accounts(root)
+    account = accounts.create('backup-test', 'fixture-long-password')
+
+    first = backup(root, checkout)
+    assert git(remote, 'rev-parse', 'main') == first['commit']
+    assert git(remote, 'ls-tree', '--name-only', 'main') == 'accounts.json'
+    clone, recovered = tmp_path / 'remote-copy', tmp_path / 'recovered'
+    git(tmp_path, 'clone', '-b', 'main', str(remote), str(clone))
+    restore_accounts(clone, recovered)
+    assert Accounts(recovered).list() == accounts.list()
+    assert not (recovered / 'accounts').exists()
+
+    Services(root / 'accounts' / account / 'library')
+    second = backup(root, checkout)
+    assert git(remote, 'rev-parse', 'main') == second['commit']
+    assert git(remote, 'rev-parse', 'main^') == first['commit']
+    assert f'accounts/{account}/library/manifest.json' in git(remote, 'ls-tree', '-r', '--name-only', 'main').splitlines()
 
 
 def test_concurrent_process_cannot_export_or_overwrite_active_status_and_lock_releases(git_library):

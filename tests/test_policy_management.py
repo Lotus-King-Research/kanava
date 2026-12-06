@@ -190,3 +190,37 @@ def test_management_http_contracts_and_shared_policy_restore(tmp_path):
                 == 200
             )
             assert client.get(f"/api/editions/{eid}/policy-context").json()["selection"] == selection
+
+
+def test_usage_includes_the_directly_selected_global_glossary(tmp_path):
+    app = create_app(
+        tmp_path, enable_workers=False, allowed_hosts=["testserver"], allowed_origins=["http://testserver"]
+    )
+    headers = {"X-Kanava-Client": "fixture"}
+    policy_path = "/api/policies/selected-glossary"
+    policy = {"name": "Selected glossary", "scope": "global", "selected_only": True, "expected_revision": 0,
+              "entries": [{"entry_id": "dharma", "headword": "ཆོས་", "preferred": "Dharma"}]}
+    with TestClient(app) as client:
+        source = {"text": "ཆོས།", "auto_process": False}
+        assert client.post("/api/projects", headers={**headers, "X-Operation-Id": "other"},
+                           json={**source, "title": "Other project"}).is_success
+        project = client.post("/api/projects", headers={**headers, "X-Operation-Id": "create"},
+                              json={**source, "title": "Glossary project"}).json()
+        pid = project["project"]["project_id"]
+        eid = project["editions"][0]["translation_edition_id"]
+        assert client.put(policy_path, headers={**headers, "X-Operation-Id": "save"}, json=policy).is_success
+        assert client.put(f"/api/projects/{pid}/shared-policies", headers={**headers, "X-Operation-Id": "exclude"},
+                          json={"collection_ids": [], "expected_version": 0}).is_success
+        assert client.get(f"{policy_path}/usage").json()["editions"] == []
+
+        assert client.put(f"/api/projects/{pid}/glossary", headers={**headers, "X-Operation-Id": "choose"},
+                          json={"collection_id": "selected-glossary", "expected_version": 0}).is_success
+        context = client.get(f"/api/editions/{eid}/policy-context").json()["effective"]
+        assert [entry["preferred"] for entry in context["entries"]] == ["Dharma"]
+        usage = client.get(f"{policy_path}/usage").json()
+        assert [edition["edition_id"] for edition in usage["editions"]] == [eid]
+
+        assert client.put(policy_path, headers={**headers, "X-Operation-Id": "retire"},
+                          json={**policy, "expected_revision": 1, "active": False}).is_success
+        retired_usage = client.get(f"{policy_path}/usage").json()
+        assert retired_usage == {**usage, "active": False}
