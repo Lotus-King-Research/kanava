@@ -61,10 +61,20 @@ test('edition copies and archive restoration preserve independent drafts and hum
   await page.getByRole('button', {name: 'Duplicate edition…', exact: true}).first().click();
   const duplicate = page.getByRole('dialog', {name: 'Duplicate translation edition'});
   await duplicate.getByLabel('New edition name', {exact: true}).fill('Independent editorial copy');
+  // Saving the copy reads the project again and rebuilds the bar. The read is held here so that the Application menu is
+  // opened before the rebuild lands: the rebuild must leave it open.
+  let reading!: () => void, release!: () => void;
+  const read = new Promise<void>(resolve => reading = resolve), held = new Promise<void>(resolve => release = resolve);
+  await page.route(`**/api/projects/${p.project.project_id}`, async route => {reading(); await held; await route.continue();}, {times: 1});
   await duplicate.getByRole('button', {name: 'Create independent edition', exact: true}).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  // The bar is rebuilt once the copy is saved, and a rebuild closes an open menu: wait for it before using the menu again.
+  await read;
+  const toggle = page.getByRole('button', {name: 'Application menu', exact: true}), menu = page.getByRole('menu', {name: 'Application menu', exact: true});
+  await toggle.click(); await expect(menu).toBeVisible();
+  release();
   await expect(page.getByLabel('Translation edition', {exact: true}).locator('option', {hasText: 'Independent editorial copy'})).toHaveCount(1);
+  await expect(menu).toBeVisible(); await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(menu.getByRole('menuitem', {name: 'Project settings', exact: true})).not.toHaveAttribute('aria-disabled', 'true');
   const detail = await (await page.request.get(`/api/projects/${p.project.project_id}`)).json();
   const copy = detail.editions.find((e: {name: string}) => e.name === 'Independent editorial copy');
   const state = await (await page.request.get(`/api/editions/${copy.translation_edition_id}/segments/1`)).json();
