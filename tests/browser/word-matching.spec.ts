@@ -149,6 +149,9 @@ test('With word matching off, Ready after accepting never undoes another window 
   await page.locator('#passage-inspector .inspector-ready').click();
   await expect(page.getByText('Passage marked Ready.', {exact: true})).toBeVisible();
   await expect(row).toHaveAttribute('data-ready', 'true');
+  // No stale Mark Ready is left to undo the other window's mark (#308).
+  await expect(row.locator('.ready-action')).toHaveAttribute('aria-label', 'Reopen review');
+  await expect(page.locator('#passage-inspector .inspector-ready')).toHaveText('Reopen review');
   const state = await (await page.request.get(`/api/editions/${eid}/segments/1`)).json();
   expect(state.head.revision).toBe(1);
   expect(state.ready).toBe(true);

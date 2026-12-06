@@ -153,3 +153,30 @@ def test_enabled_final_edit_blocks_approval_before_it_has_started(library):
     readiness = client.get(f'/api/projects/{pid}/ready').json()
     assert readiness['state'] == 'blocked'
     assert any(item['code'] == 'FINAL_EDIT_PENDING' for item in readiness['blockers'])
+
+
+def test_enabled_final_edit_keeps_the_agent_run_pending_or_blocked_until_it_finishes(library):
+    client, services, _ = library
+    pid = project(library, final_edit=True)['project']['project_id']
+    workflow = f'/api/projects/{pid}/translation-workflow'
+    pending = client.get(workflow).json()
+    assert not pending['ready_for_review'] and pending['state'] == 'processing'
+    assert [item['code'] for item in pending['blockers']] == ['FINAL_EDIT_PENDING']
+    # Final edit applies to the readable English edition; the word-by-word edition is ready on its own.
+    assert {e['purpose']: e['ready_for_review'] for e in pending['editions']} == {'readable': False, 'close': True}
+    pipeline = services.pipeline
+    with pipeline.r.transaction() as db:
+        pipeline.final_edits.enqueue_ready(db)
+        job_id, = [row[0] for row in db.execute("SELECT id FROM jobs WHERE project_id=? AND kind='final_edit'", (pid,))]
+        db.execute("UPDATE jobs SET state='blocked' WHERE id=?", (job_id,))
+    blocked = client.get(workflow).json()
+    assert not blocked['ready_for_review'] and blocked['state'] == 'blocked'
+    assert any(job['kind'] == 'final_edit' and job['state'] == 'blocked' for job in blocked['jobs'])
+    # This fixture has no final editor, so the run fails: a failed final edit is reported as blocked, never done.
+    with pipeline.r.transaction() as db:
+        db.execute("UPDATE jobs SET state='queued' WHERE id=?", (job_id,))
+    while pipeline.run_next():
+        pass
+    failed = client.get(workflow).json()
+    assert not failed['ready_for_review'] and failed['state'] == 'blocked'
+    assert [item['code'] for item in failed['blockers']] == ['JOB_FAILED']

@@ -26,7 +26,7 @@ import {SelectionBubble} from './selection_bubble';
 import {saveLabels, saveState, type SaveKind} from './save_state';
 import {describe, processingPanel, resumeProcessing, segmentationStatus, type TextStatus} from './processing_status';
 import {OutlineRail} from './outline_rail';
-import {openSuggestions, reviewFindings} from './reviews';
+import {currentReviews, openSuggestions, reviewFindings} from './reviews';
 import {PassageConversation, cap, counted, spell, type PassageSummary} from './passage_conversation';
 import {wordAdoption} from './word_adoption';
 import {boundaryRecovery, wordBoundaries} from './token_boundaries';
@@ -2643,7 +2643,7 @@ class Workbench {
       const findings = approval && error instanceof ApiError ? (error.diagnostics as {message: string}[]).map(f => f.message) : [
         ...(state.needs_policy_review ? ['Translated under an earlier glossary or guideline revision.'] : []),
         ...(state.head?.translation_issues ?? []).map(f => f.note), ...(state.validation_findings ?? []).map(f => f.message),
-        ...state.terminology_findings.map(f => f.message), ...state.reviews.flatMap(r => r.findings.map(f => f.note)),
+        ...state.terminology_findings.map(f => f.message), ...currentReviews(state).flatMap(r => r.findings.map(f => f.note)),
       ];
       modal.append(...findings.map(message => el('p', 'finding', message)), confirm);
       return;
