@@ -5,6 +5,8 @@ test('hosted startup retries transient reads and opens before uploading recovery
   let recoveryReads = 0, registryReads = 0, recoveryUploads = 0;
   let finishUpload!: () => void;
   const pendingUpload = new Promise<void>(resolve => {finishUpload = resolve;});
+  let startAppearance!: () => void;
+  const appearanceRequested = new Promise<void>(resolve => {startAppearance = resolve;});
   await page.route('http://127.0.0.1:8754/', async route => {
     const response = await route.fetch();
     const html = (await response.text()).replace('<head>', '<head><meta name="kanava-account" content="startup-test">');
@@ -13,6 +15,7 @@ test('hosted startup retries transient reads and opens before uploading recovery
   await page.route('**/api/account/recovery', async route => {
     if (route.request().method() === 'GET') {
       if (++recoveryReads === 1) return route.abort();
+      await appearanceRequested;
       return route.fulfill({json: {entries: []}});
     }
     recoveryUploads++;
@@ -20,6 +23,7 @@ test('hosted startup retries transient reads and opens before uploading recovery
     await route.fulfill({json: {saved: true}});
   });
   await page.route('**/api/appearance/registry', route => {
+    startAppearance();
     if (++registryReads === 1) return route.fulfill({status: 502, body: 'Bad gateway'});
     return route.continue();
   });

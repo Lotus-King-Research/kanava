@@ -165,8 +165,31 @@ class Services:
         self.golden = GoldenEditions(self)
 
 
-def compressed_static(directory):
-    return GZipMiddleware(StaticFiles(directory=directory), compresslevel=4, exclude_content_types=("font/woff2",))
+class RestoredFonts(StaticFiles):
+    """Use a bundled webfont only when it represents the library's exact retained face."""
+
+    def __init__(self, directory, bundled):
+        super().__init__(directory=directory)
+        self.bundled = StaticFiles(directory=bundled, check_dir=False)
+
+    def lookup_path(self, path):
+        found = super().lookup_path(path)
+        if found[1] is not None or path != "NotoSerifTibetan.woff2":
+            return found
+        retained, retained_stat = super().lookup_path("NotoSerifTibetan.ttf")
+        original, original_stat = self.bundled.lookup_path("NotoSerifTibetan.ttf")
+        if retained_stat and original_stat and retained_stat.st_size == original_stat.st_size:
+            try:
+                if Path(retained).read_bytes() == Path(original).read_bytes():
+                    return self.bundled.lookup_path(path)
+            except OSError:
+                pass  # The browser can still try the library's TrueType route.
+        return found
+
+
+def compressed_static(directory, *, bundled_fonts=None):
+    files = RestoredFonts(directory, bundled_fonts) if bundled_fonts else StaticFiles(directory=directory)
+    return GZipMiddleware(files, compresslevel=4, exclude_content_types=("font/woff2",))
 
 
 def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=None, enable_workers=True) -> FastAPI:
@@ -1085,9 +1108,10 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     dist = Path(__file__).resolve().parent.parent / "frontend" / "dist"
     if (dist / "assets").is_dir():
         app.mount("/assets", compressed_static(dist / "assets"), name="assets")
-    fonts = r.directory / "fonts" if (r.directory / "fonts" / "manifest.json").is_file() else dist / "fonts"
+    bundled_fonts = dist / "fonts"
+    fonts = r.directory / "fonts" if (r.directory / "fonts" / "manifest.json").is_file() else bundled_fonts
     if fonts.is_dir():
-        app.mount("/fonts", compressed_static(fonts), name="fonts")
+        app.mount("/fonts", compressed_static(fonts, bundled_fonts=bundled_fonts if fonts != bundled_fonts else None), name="fonts")
     # The installable window (stage 6): its icons, its manifest, the service worker that explains a stopped
     # server, and the script that opens the page in its last theme. They live beside index.html.
     if (dist / "icons").is_dir():
