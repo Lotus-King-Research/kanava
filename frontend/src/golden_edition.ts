@@ -6,7 +6,6 @@ import {compact} from './breakpoints';
 import {goldenDeck} from './golden_deck';
 import {motion} from './motion';
 import type {SourceNoteAnchor} from './thread_composer';
-import type {ThreadNote} from './note_threads';
 
 const stages = [
   ['discover', 'Find witnesses'], ['verify', 'Check Unicode'], ['extract', 'Extract and verify witnesses'],
@@ -269,7 +268,7 @@ function readingCards(variant: Variant, witnesses: Witness[], hidden: ReadonlySe
 }
 
 function discussionPane(root: HTMLElement, host: Host, projectId: string, editionId: string, target: Discussion,
-    notesChanged?: (notes: ThreadNote[]) => void) {
+    notesChanged?: (total: number) => void) {
   const pane = new PassageConversation({
     projectId, editionId, libraryId: host.libraryId, segmentId: target.segment_id,
     sourceAnchor: {start: target.start, end: target.end, text: target.text},
@@ -561,6 +560,8 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
     let variant: Variant | undefined, preview: number | null = null, reasonDraft = '';
     let stepping = false, turning = false, queuedTurn: -1 | 1 | null = null;
     let conversation: PassageConversation | null = null, conversationFor: number | null = null;
+    /** Thread counts an open conversation reported, by variant: newer than the text's until it closes. */
+    const threadTotals = new Map<number, number>();
     const exhausted = new Set<number>();
     const canChoose = () => !active && !current.result && ['choose', 'review', 'handoff'].includes(current.stage);
     const desk = el('div', 'golden-desk'), documentPane = el('section', 'golden-document');
@@ -688,8 +689,6 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
     /** The page turn: the text eases a little towards the way it is going and fades, the next page arrives from the
      * other side. The inspector stays where it is. A turn asked for during another runs when that one lands. */
     async function swapPage(request: Promise<TextWindow>, step: -1 | 1, target: 'first' | 'last' | number) {
-      // A refresh still on its way for the page being left must not bring the reader back to it.
-      ++generation; jumpTo = null;
       turning = true; syncVariantNavigation();
       const shift = (direction: number) => `translateX(${direction * .75}rem)`;
       const leaving = reader.animate([{opacity: 1, transform: 'none'}, {opacity: 0, transform: shift(-step)}],
@@ -697,7 +696,7 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
       try {
         const [window] = await Promise.all([request, leaving.finished.catch(() => undefined)]);
         if (ended) return;
-        readerTop = 0;
+        readerTop = 0; jumpTo = null;
         showPage(window, target);
         scroll.scrollTop = 0;
         if (target !== 'first') revealVariant();
@@ -760,6 +759,9 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
           if ((boundary - anchor) * step < 0) boundary = anchor;
         }
         exhausted.add(step);
+      } catch (error) {
+        // A failed step drops a turn asked for meanwhile, so it never runs from the page that is still showing.
+        queuedTurn = null; throw error;
       } finally {
         stepping = false;
         if (!ended) syncVariantNavigation();
@@ -784,10 +786,14 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
       renderBody(changed);
     }
     function renderThreadCount() {
-      const threads = variant?.discussion.notes?.filter(note => !note.parent_annotation_id).length ?? 0;
+      const threads = (variant && threadTotals.get(variant.variant_id)) ??
+        variant?.discussion.notes?.filter(note => !note.parent_annotation_id).length ?? 0;
       threadCount.textContent = threads ? String(threads) : '';
     }
-    function disposeConversation() {conversation?.dispose(); conversation = null; conversationFor = null;}
+    function disposeConversation() {
+      if (conversationFor !== null) threadTotals.delete(conversationFor);
+      conversation?.dispose(); conversation = null; conversationFor = null;
+    }
     function renderBody(changed = true) {
       for (const [index, control] of controls.entries()) {
         const on = index === Number(discussionTab);
@@ -804,11 +810,11 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
         footer.replaceChildren(); footer.hidden = true;
         if (conversation && conversationFor === variant.variant_id && body.contains(conversation.root)) return;
         disposeConversation(); body.replaceChildren(); body.scrollTop = 0;
-        const site = variant;
+        const id = variant.variant_id;
         // The tab's count follows the conversation as threads are started here, not only when the text reloads.
-        conversation = discussionPane(body, host, current.project_id, current.discussion_edition_id, variant.discussion, notes => {
-          site.discussion.notes = notes;
-          if (variant === site) renderThreadCount();
+        conversation = discussionPane(body, host, current.project_id, current.discussion_edition_id, variant.discussion, total => {
+          threadTotals.set(id, total);
+          if (variant?.variant_id === id) renderThreadCount();
         });
         conversationFor = variant.variant_id;
         return;
@@ -843,8 +849,10 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
       if (!within) return;
       const choice = readings.querySelector<HTMLElement>(`.golden-reading-choice[data-reading="${reading}"]`);
       choice?.focus({preventScroll: true});
-      // The page stays put; only the inspector scrolls, just enough to show the chosen card.
+      // The page stays put; only the inspector scrolls, just enough to show the chosen card, and its focused
+      // reading first when the card is taller than the inspector.
       choice?.closest('.golden-reading')?.scrollIntoView({block: 'nearest', inline: 'nearest'});
+      choice?.scrollIntoView({block: 'nearest', inline: 'nearest'});
     }
     function updateDecision(site: Variant) {
       footer.replaceChildren();
@@ -894,9 +902,10 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
         if (current.error || current.review_issues.length) activity.append(button('Review findings', async () => {
           tab = 'Workflow'; await draw();
         }, 'quiet'));
-        const reveal = jumpTo !== null, opening = page === null;
+        const reveal = jumpTo !== null, opening = page === null, asked = offset;
         const window = await api<TextWindow>(route() + '/text?' + (jumpTo === null ? 'offset=' + offset : 'variant_id=' + jumpTo));
-        if (ticket !== generation || disposed || ended) return;
+        // A page turned meanwhile wins: a refresh asked for the page that was left never brings the reader back to it.
+        if (ticket !== generation || offset !== asked || disposed || ended) return;
         jumpTo = null;
         const top = scroll.scrollTop;
         showPage(window, 'keep');

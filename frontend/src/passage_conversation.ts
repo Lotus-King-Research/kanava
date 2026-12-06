@@ -48,8 +48,8 @@ export interface ConversationHost {
 }
 export interface VariantConversationHost extends Pick<ConversationHost, 'projectId' | 'editionId' | 'libraryId' | 'segmentId' | 'prepare'> {
   sourceAnchor: SourceNoteAnchor;
-  /** The anchor's threads, each time they load: a count shown elsewhere follows them. */
-  notesChanged?: (notes: ThreadNote[]) => void;
+  /** How many threads the anchor has, each time they load (all of them, not only the pages shown). */
+  notesChanged?: (total: number) => void;
 }
 
 const NUMBERS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
@@ -436,7 +436,7 @@ export class PassageConversation {
       }
     });
     this.notes = entries; this.moreNotes = page.next_before !== null; this.notesKey = key; this.render();
-    if ('notesChanged' in this.host) this.host.notesChanged?.(entries);
+    if ('notesChanged' in this.host) this.host.notesChanged?.(page.total);
   }
   private async loadComments(note: ThreadNote) {
     const key = JSON.stringify([note.entity_version, note.reply_count, note.activity]);

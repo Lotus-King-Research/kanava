@@ -244,8 +244,10 @@ test('a Skip that Undo overtakes leaves no toast behind', async ({page}) => {
   await asked;
   const late = page.waitForResponse(response => variantQuery('after', '2')(new URL(response.url())));
   skipped.open();
-  await late;
-  await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 300)));
+  // Skip's card has been read in full and its exit has played out, so Skip has finished before Undo's card arrives.
+  await (await late).finished();
+  await page.waitForFunction(() => document.getAnimations().every(animation => animation.playState !== 'running'));
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 50))));
   // Checked once, not retried: a wrong toast would hide itself after a few seconds.
   expect(await toast.isVisible()).toBe(false);
   undone.open();

@@ -182,7 +182,8 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
   const details = otherCard.locator('.golden-source-more');
   await expect(details).toBeHidden();
   await otherCard.hover();
-  await page.waitForTimeout(850);
+  // Past half the one-second rest, with room for the check itself before the reveal.
+  await page.waitForTimeout(650);
   await expect(details).toBeHidden();
   await expect(details).toBeVisible();
   await alternative.click();
