@@ -190,7 +190,8 @@ def status(services, project_id: str, *, db=None, for_approval=False) -> dict:
                                           'passages': members})
 
         edition_ids = {e.translation_edition_id for e in editions}
-        job_kinds = _JOB_KINDS | {'final_edit'} if for_approval else _JOB_KINDS
+        # An enabled final edit is part of the work, for agents as for approval: pending or blocked, it is not done.
+        job_kinds = _JOB_KINDS | {'final_edit'}
         final_edit_editions = set()
         jobs = []
         for row in db.execute("""SELECT j.*,e.data AS run_data FROM jobs j
@@ -233,14 +234,19 @@ def status(services, project_id: str, *, db=None, for_approval=False) -> dict:
                 for item in results:
                     if item['translation_edition_id'] in payload['edition_ids']:
                         item['ready_for_review'] = False
-        if for_approval and project.final_edit_cycle:
+        if project.final_edit_cycle:
             for edition in editions:
                 if (edition.purpose == 'readable' and edition.target_language.lower().split('-')[0] == 'en'
                         and edition.translation_edition_id not in final_edit_editions):
                     block('FINAL_EDIT_PENDING', 'Wait for the enabled final edit to finish.',
                           edition_id=edition.translation_edition_id)
+                    for item in results:
+                        if item['translation_edition_id'] == edition.translation_edition_id:
+                            item['ready_for_review'] = False
         blocked = any(j['state'] in {'blocked', 'paused', 'failed'} for j in jobs)
-        processing = any(j['state'] in {'queued', 'running'} for j in jobs)
+        # Everything else done and the enabled final edit still to come: it starts on its own, so the run is processing.
+        final_edit_next = bool(blockers) and all(item['code'] == 'FINAL_EDIT_PENDING' for item in blockers)
+        processing = any(j['state'] in {'queued', 'running'} for j in jobs) or final_edit_next
         complete = bool(results and segments) and not blockers
         revision_required = any(item['code'] == 'AI_REVISION_REQUIRED' for item in blockers)
         state = ('ready_for_review' if complete else 'blocked' if blocked else 'processing' if processing

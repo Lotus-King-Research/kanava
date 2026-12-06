@@ -589,6 +589,10 @@ class Editor:
             review['policy_snapshot_ref'] = ref
             review['policy_outdated'] = self.p.fingerprint(retained, source) != self.p.fingerprint(current, source) if retained else None
             review['policy_collections'] = [{'name': c['name'], 'revision': c['revision']} for c in retained['collections']] if retained else []
+        # Only the latest review of each kind is current; an earlier one is history, readable but no longer owed.
+        latest = {review['reviewer_kind']: review['review_event_id'] for review in reviews}
+        for review in reviews:
+            review['superseded'] = latest[review['reviewer_kind']] != review['review_event_id']
         return reviews
 
     def ready(self, edition_id: str, segment_id: int, request: ReadyInput, operation_id: str):
@@ -661,12 +665,20 @@ class Editor:
             source = self.w.load_snapshot(db, snapshot_id, edition.text_version_id, segment_id, "source") if snapshot_id else self.w.latest_source_snapshot(db, edition.text_version_id, segment_id)
             policy = self.p.status(db, edition, segment.source_text, head["policy_snapshot_ref"]) if head else None
             ready, ready_outdated = self.ready_status_in(db, edition, segment, head)
+            # When the passage was marked Ready: what arrives later is not covered by that decision.
+            ready_at = db.execute("SELECT e.created_at FROM ready r JOIN events e ON e.event_id=r.event_id "
+                                  "WHERE r.edition_id=? AND r.segment_id=?", (edition_id, segment_id)).fetchone() if ready else None
             current_policy = self.p.effective(db, edition)
             proposals = []
             for p in db.execute("SELECT proposal_id,state FROM proposal_state WHERE edition_id=? AND segment_id=? ORDER BY rowid", (edition_id, segment_id)):
                 proposal = self.r.load(db, p[0], kind="proposal")
                 proposal["policy_outdated"] = self.p.fingerprint(self.r.document(db, proposal["policy_snapshot_ref"]), segment.source_text) != self.p.fingerprint(current_policy, segment.source_text)
                 proposals.append({**proposal, "state": p[1]})
+            if any(p["state"] == "accepted" for p in proposals):
+                takers = self._suggestion_takers(db, edition_id, segment_id, draft)
+                for p in proposals:
+                    if p["state"] == "accepted":
+                        p["decided_by"] = takers.get(p["proposal_id"])
             formatting, formatting_revision = self.r.setting(db, edition.text_version_id, f"formatting:{segment_id}", {"formatting": segment.initial_formatting})
             target_text = draft["text"] if draft else head["target_text"] if head else ""
             preferred = self.w.latest_source_snapshot(db, edition.text_version_id, segment_id)
@@ -679,6 +691,7 @@ class Editor:
                     "head": head, "draft": draft, "source_tokens": source.model_dump() if source else None,
                     "target_tokens": [t.model_dump() for t in target_tokens(target_text, edition.target_language, self.w.character(db))],
                     "policy": policy, "ready": ready and not ready_outdated, "needs_policy_review": ready_outdated,
+                    "ready_at": ready_at[0] if ready_at else None,
                     "fix": self.fix_status(db, edition, segment_id, head, draft, current_policy) if self.fix_status else None,
                     # Translation memory carried across a source checkpoint, and the earlier English offered instead.
                     "memory": self.memory_status(db, edition, segment, head, draft) if self.memory_status else None,
@@ -696,6 +709,34 @@ class Editor:
         row = db.execute("SELECT id FROM records WHERE id=?", (record_id,)).fetchone()
         return self.r.load(db, record_id, kind="target_marks")["marks"] if row else []
 
+    def _actor(self, document):
+        # Who acted, as the conversation names them: an agent, or the person using Kanava.
+        return "agent" if document.get("actor") == "agent" else "human"
+
+    def _revision_by(self, db, revision):
+        """Who made a revision: for a taken suggestion whoever took it, otherwise whoever committed it."""
+        ref = revision.get("change_record_ref")
+        if not ref:
+            return None
+        change = self.r.document(db, ref)
+        if revision.get("origin") == "accepted_suggestion" and change.get("lineage_ref"):
+            return self._actor(self.r.document(db, change["lineage_ref"]))
+        return self._actor(change)
+
+    def _suggestion_takers(self, db, edition_id, segment_id, draft):
+        """Who took each accepted suggestion of a passage, from the acceptances its draft and revisions retain."""
+        refs = [draft.get("provenance_ref")] if draft and draft.get("origin") == "accepted_suggestion" else []
+        for (record_id,) in db.execute("SELECT id FROM revisions WHERE edition_id=? AND segment_id=?", (edition_id, segment_id)):
+            revision = self.r.load(db, record_id, kind="pair_revision")
+            if revision.get("origin") == "accepted_suggestion" and revision.get("change_record_ref"):
+                refs.append(self.r.document(db, revision["change_record_ref"]).get("lineage_ref"))
+        takers = {}
+        for ref in filter(None, refs):
+            acceptance = self.r.document(db, ref)
+            if acceptance.get("kind") == "suggestion_acceptance":
+                takers.update(dict.fromkeys(acceptance.get("proposal_ids", []), self._actor(acceptance)))
+        return takers
+
     def history(self, edition_id: str, segment_id: int):
         with self.r.connection() as db:
             self.w.edition(db, edition_id)
@@ -704,6 +745,7 @@ class Editor:
             history = []
             for row in rows:
                 revision = {**self.r.load(db, row[0], kind="pair_revision"), "reviews": self._reviews(db, row[0])}
+                revision["by"] = self._revision_by(db, revision)
                 if imported := imported_revision(self.r, db, revision):
                     revision["imported"] = imported  # Who supplied the wording, for the conversation.
                 history.append(revision)

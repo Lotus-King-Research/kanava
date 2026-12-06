@@ -284,3 +284,29 @@ test('a refresh of another thread does not discard replies loaded concurrently',
     await expect(thread.getByRole('button', {name: 'Load more replies', exact: true})).toHaveCount(0);
   } finally {release();}
 });
+
+test('a later passing review settles superseded findings, and Ready covers only what was open when it was decided', async ({page}) => {
+  const {pid, eid} = await open(page);
+  expect((await page.request.post(`/__test/review/${eid}/1`, {headers})).ok()).toBeTruthy();
+  expect((await page.request.post(`/__test/review/${eid}/1?outcome=pass`, {headers})).ok()).toBeTruthy();
+  await show(page);
+  // #330: the earlier review's finding is history, not your turn. (Its suggestion stays decidable on its own.)
+  const earlier = conversation(page).locator('.conv-thread').filter({has: page.locator('.conv-state', {hasText: 'Superseded by a later review'})});
+  await expect(earlier).toHaveCount(1);
+  await expect(earlier).not.toHaveAttribute('data-state', 'open');
+  await expect(conversation(page).locator('.conv-thread[data-state=open]', {hasText: 'asks for a change'})).toHaveCount(0);
+  await foot(page).getByRole('button', {name: 'Mark Ready', exact: true}).click();
+  await expect(row(page)).toHaveAttribute('data-ready', 'true');
+  await row(page).getByRole('button', {name: 'Select passage 1', exact: true}).click();
+  const colophon = conversation(page).locator('.conv-colophon');
+  await expect(colophon).toContainText('You marked it Ready.');
+  const before = await colophon.textContent();
+  // #332: an agent's question asked after Ready stays open, and Ready's acknowledged count leaves it out.
+  const asked = await page.request.post(`/api/projects/${pid}/threads`, {headers: {'X-Kanava-Client': 'agent-cli'}, data: {operation_id: crypto.randomUUID(),
+    note_id: crypto.randomUUID(), edition_id: eid, segment_id: 1, body: 'An agent question after Ready.', assigned_to: 'reviewer'}});
+  expect(asked.ok(), await asked.text()).toBeTruthy();
+  const question = conversation(page).locator('.conv-thread', {hasText: 'An agent question after Ready.'});
+  await expect(question.locator('.conv-state')).toHaveText('Your turn', {timeout: 10000});
+  await expect(question).toHaveAttribute('data-state', 'open');
+  await expect(colophon).toHaveText(before!);
+});
