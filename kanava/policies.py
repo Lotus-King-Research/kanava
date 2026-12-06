@@ -233,7 +233,11 @@ class Policies:
     def effective(self, db, edition: TranslationEdition, override: dict | None = None) -> dict:
         shared, chosen, choosing = selection(self.r, db, edition.project_id)
         collections = []
-        available = self.r.entities(db, "policy")
+        # Scope is fixed when a collection is created. As in inputs(), only shared
+        # collections and collections owned by this project can govern the edition.
+        available = [json.loads(row[0]) for row in db.execute(
+            "SELECT data FROM entities WHERE project_id IS NULL AND kind='policy' UNION ALL "
+            "SELECT data FROM entities WHERE project_id=? AND kind='policy'", (edition.project_id,))]
         if override is not None:
             available = [p for p in available if p["policy_id"] != override["policy_id"]] + [dict(override)]
         for item in available:

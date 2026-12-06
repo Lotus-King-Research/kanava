@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from functools import cache, lru_cache
 from pathlib import Path
 
 from .backups import FONTS
@@ -69,7 +70,24 @@ class Publications:
             fonts.append(PublicationFont(filename=name, content_ref=self.r.artifact(db, content, media), media_type=media))
         return self.r.artifact(db, raw, 'application/json'), fonts
 
-    def target(self, db, edition, segment, policy, *, revisions=None):
+    def policy_checker(self, db, load_policy):
+        @cache
+        def current():
+            policy = load_policy()
+            return policy, digest(json_bytes(policy))
+
+        @lru_cache(maxsize=4)
+        def retained(ref):
+            return self.r.document(db, ref)
+
+        def changed(ref, source):
+            previous = retained(ref)
+            policy, current_ref = current()
+            return ref != current_ref and self.s.policies.fingerprint(previous, source) != self.s.policies.fingerprint(policy, source)
+
+        return changed
+
+    def target(self, db, edition, segment, policy_changed, *, revisions=None):
         if revisions is None:
             eid, sid = edition.translation_edition_id, segment.segment_id
             revisions = self.w.head(db, eid, sid), self.w.draft(db, eid, sid)
@@ -105,8 +123,7 @@ class Publications:
                              and value.get('actor') == 'local-user' and value.get('ready') is True
                              and value.get('pair_revision_ref') == pair_ref and value.get('segment_id') == segment.segment_id
                              and value.get('policy_snapshot_ref') == state['policy_ref'])
-                retained = self.r.document(db, state['policy_ref'])
-                if self.s.policies.fingerprint(retained, segment.source_text) != self.s.policies.fingerprint(policy, segment.source_text):
+                if policy_changed(state['policy_ref'], segment.source_text):
                     ready = False
                     diagnostics.append(Diagnostic(code='POLICY_OUTDATED', path=f'segments.{segment.segment_id}',
                                                   message='The translation was reviewed under a different applicable policy.'))
@@ -243,12 +260,13 @@ class Publications:
             validate_manifest(version, manifest)
             policy = self.s.policies.effective(db, edition) if edition else None
             policy_ref = self.r.artifact(db, policy) if policy else None
+            policy_changed = self.policy_checker(db, lambda: policy)
             units = []
             selected_segments = manifest.segments if _preview is None else manifest.segments[_preview[0]:_preview[0] + _preview[1]]
             if _preview is not None and not selected_segments:
                 fail("SCHEMA_INVALID", "The preview page is outside this source.")
             for segment in selected_segments:
-                target = self.target(db, edition, segment, policy) if edition else dict(target_text=None, target_marks=[], pair_revision_ref=None,
+                target = self.target(db, edition, segment, policy_changed) if edition else dict(target_text=None, target_marks=[], pair_revision_ref=None,
                          draft_ref=None, policy_snapshot_ref=None, ready_event_ref=None, ready=False, diagnostics=[])
                 phonetic_ref, phonetic_text, phonetic_diagnostics = self.phonetic(db, source, segment) if needs_phonetics else (None, None, [])
                 formatting, _ = self.r.setting(db, version_id, f'formatting:{segment.segment_id}', None)

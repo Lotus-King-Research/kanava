@@ -41,12 +41,12 @@ class Reading:
                 db.execute('BEGIN')
             edition = self.w.edition(db, edition_id)
             source, _ = self.r.entity(db, edition.source_edition_id, SourceEdition, 'source_edition')
-            policy = self.s.policies.effective(db, edition)
+            policy_changed = self.s.publications.policy_checker(db, lambda: self.s.policies.effective(db, edition))
             units, rows = [], []
             for segment_id in request.segment_ids:
                 segment = self.w.segment(db, edition.text_version_id, segment_id)
                 head, draft = self.w.head(db, edition_id, segment_id), self.w.draft(db, edition_id, segment_id)
-                target = self.s.publications.target(db, edition, segment, policy, revisions=(head, draft))
+                target = self.s.publications.target(db, edition, segment, policy_changed, revisions=(head, draft))
                 formatting, revision = self.r.setting(db, edition.text_version_id, f'formatting:{segment_id}', {'formatting': segment.initial_formatting})
                 if editable:
                     rows.append({'segment': segment, 'head': head, 'draft': draft, 'marks': target['target_marks'],
