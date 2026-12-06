@@ -290,11 +290,10 @@ test('a passage is reviewed from start to finish without the pointer: read, chec
   await expect(acknowledge.getByRole('button', {name: 'Mark Ready and acknowledge findings', exact: true})).toBeFocused();
   await page.keyboard.press('Enter');
   await expect.poll(async () => (await state(page, eid, 9)).ready).toBe(true);
-  await expect(acknowledge).toBeHidden(); await expect(row(page, 9)).toBeFocused();
-  // ] is the next passage that is not Ready; R there needs no acknowledgement.
-  await page.keyboard.press(']'); await expect(row(page, 10)).toBeFocused();
+  await expect(acknowledge).toBeHidden(); await expect(row(page, 10)).toBeFocused();
+  // R on the next passage needs no acknowledgement.
   await page.keyboard.press('r'); await expect.poll(async () => (await state(page, eid, 10)).ready).toBe(true);
-  await page.keyboard.press('j'); await expect(row(page, 11)).toBeFocused(); await expect(row(page, 11)).toHaveClass(/active/);
+  await expect(row(page, 11)).toBeFocused(); await expect(row(page, 11)).toHaveClass(/active/);
   await page.keyboard.press('k'); await expect(row(page, 10)).toBeFocused();
   // Enter drops into the text; Esc lifts back to the passage.
   await page.keyboard.press('Enter'); await expect(text(page, 10)).toBeFocused();

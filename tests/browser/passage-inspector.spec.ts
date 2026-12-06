@@ -65,12 +65,24 @@ test('the inspector shows only the selected passage: header, tabs with counts, a
   await expect(row(page, 9).getByRole('button', {name: 'History', exact: true})).toHaveAttribute('aria-pressed', 'false');
 });
 
-test('Ready in the footer acknowledges the findings its label names', async ({page}) => {
-  await open(page); await jump(page, 9); await row(page, 9).locator('.passage-mark[data-mark=finding]').click();
+test('Ready in the footer acknowledges findings and selects the next passage still to mark', async ({page}) => {
+  await open(page);
+  const eid = await page.getByLabel('Translation edition', {exact: true}).inputValue();
+  const intervening = await page.request.post(`/api/editions/${eid}/segments/10/ready`, {
+    headers: {...headers, 'X-Operation-Id': crypto.randomUUID()}, data: {revision: 1, ready: true},
+  });
+  expect(intervening.ok(), await intervening.text()).toBe(true);
+  await jump(page, 9); await row(page, 9).locator('.passage-mark[data-mark=finding]').click();
   await inspector(page).getByRole('button', {name: 'Mark Ready', exact: true}).click();
   await expect(page.getByRole('dialog', {name: 'Review remaining findings'})).toHaveCount(0);
-  await expect(row(page, 9)).toHaveAttribute('data-ready', 'true'); await expect(inspector(page).locator('.inspector-footer')).toContainText('Reopen review');
+  await expect(row(page, 9)).toHaveAttribute('data-ready', 'true');
+  await expect(row(page, 11)).toHaveClass(/active/); await expect(row(page, 11)).toBeInViewport();
+  await expect(title(page)).toHaveText('Passage 11');
+  await expect(inspector(page).locator('.inspector-context')).toHaveText('Enlightened activity is present.');
+  await jump(page, 9);
   await inspector(page).getByRole('button', {name: 'Reopen review', exact: true}).click(); await expect(row(page, 9)).toHaveAttribute('data-ready', 'false');
+  await expect(inspector(page).getByRole('button', {name: 'Mark Ready', exact: true})).toBeEnabled();
+  await expect(title(page)).toHaveText('Passage 9');
   // An untranslated passage has nothing to mark.
   await jump(page, 22); await row(page, 22).locator('.segment-number').click(); await tab(page, 'Review').click();
   await expect(inspector(page).locator('.inspector-ready')).toBeDisabled();

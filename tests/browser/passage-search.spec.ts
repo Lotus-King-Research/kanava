@@ -81,8 +81,20 @@ test('a Ready decision updates the current filter on its own', async ({page}) =>
   await page.locator('[data-segment="1"]').hover();await page.locator('[data-segment="1"]').getByRole('button',{name:'Mark Ready',exact:true}).click();
   await expect(page.getByText('Passage marked Ready.',{exact:true})).toBeVisible();
   await expect.poll(()=>rows(page)).toEqual([3]);
+  await expect(page.locator('.pair-row[data-segment="3"]')).toBeFocused();
   await page.getByRole('button',{name:'Read',exact:true}).click();
   await expect(page.locator('.reading-unit')).toHaveCount(1);await expect(page.locator('.reading-unit')).toHaveAttribute('data-segment','3');
+});
+
+test('a saved Ready decision updates the filter even if advancing fails', async ({page}) => {
+  const {eid} = await open(page);
+  await filter(page, 'not_ready'); await expect.poll(() => rows(page)).toEqual([1, 3]);
+  await page.route(`**/editions/${eid}/unresolved?**`, route => route.fulfill({status: 503, json: {message: 'Service temporarily unavailable.'}}));
+  const first = page.locator('.pair-row[data-segment="1"]');
+  await first.hover(); await first.getByRole('button', {name: 'Mark Ready', exact: true}).click();
+  await expect(page.getByText('Passage marked Ready.', {exact: true})).toBeVisible();
+  await expect(page.getByText('The next passage could not be opened.', {exact: true})).toBeVisible();
+  await expect.poll(() => rows(page)).toEqual([3]);
 });
 
 
