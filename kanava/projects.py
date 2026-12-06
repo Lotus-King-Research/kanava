@@ -232,7 +232,9 @@ class Projects:
             self.r.put_entity(db, project.project_id, "project", project, project_version, project.project_id)
             editions = []
             for previous_edition in self.r.entities(db, "translation_edition", parent.project_id):
-                if previous_edition["source_edition_id"] == source_id and not previous_edition["archived"]:
+                if (previous_edition["source_edition_id"] == source_id
+                        and previous_edition["text_version_id"] == parent.active_text_version_id
+                        and not previous_edition["archived"]):
                     edition = self._edition(db, parent.project_id, EditionCreate(name=previous_edition["name"],
                                     language=previous_edition["target_language"], purpose=previous_edition["purpose"],
                                     source_edition_id=child.source_edition_id, text_version_id=version.text_version_id,

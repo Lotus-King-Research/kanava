@@ -43,6 +43,7 @@ from .contracts import (
     ExecutionProfile,
     FormattingInput,
     GeminiKeyInput,
+    Identity,
     JobControl,
     MemoryCarryForward,
     MemoryReuse,
@@ -869,8 +870,8 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
         return services.phonetics.generate(source_id, segment_id).model_dump()
 
     @app.put("/api/source-editions/{source_id}/phonetics/{segment_id}")
-    def edit_phonetics(source_id: str, segment_id: int, body: PhoneticEdit):
-        return services.phonetics.edit(source_id, segment_id, body)
+    def edit_phonetics(source_id: str, segment_id: int, body: PhoneticEdit, text_version_id: Identity):
+        return services.phonetics.edit(source_id, segment_id, body, text_version_id=text_version_id)
 
     @app.get('/api/dictionaries')
     def dictionary_overview():

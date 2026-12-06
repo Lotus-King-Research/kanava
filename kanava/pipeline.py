@@ -1506,7 +1506,7 @@ class Pipeline:
                         if exc.code != 'EDITION_ARCHIVED' or not self._only_archived(run, missing):
                             raise
             for segment in accepted:
-                self.phonetics.generate(run.source_edition_id, segment.segment_id, guard=guard)
+                self.phonetics.generate(run.source_edition_id, segment.segment_id, text_version_id=run.text_version_id, guard=guard)
             return accepted, failure
         except KanavaError as exc:
             if halted.is_set():
