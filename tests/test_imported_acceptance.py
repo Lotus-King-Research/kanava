@@ -100,7 +100,10 @@ def test_imported_english_is_aligned_and_committed_unchanged_with_truthful_prove
     result = imported(client, 5)
     eid, pid = result['edition_id'], result['project_id']
     before = english(s, eid, 5)
-    export = client.get(f"/api/completed-packages/{result['package_id']}/export").json()
+    exported = client.get(f"/api/completed-packages/{result['package_id']}/export")
+    assert exported.status_code == 200, exported.text
+    export = exported.json()
+    assert export['files']
     status = client.get(f'/api/editions/{eid}/imported-acceptance').json()
     assert status['imported'] and status['pending'] == 5 and status['accepted'] == 0
     assert status['package']['source_revision'] == 'pinned-test-commit'
@@ -156,7 +159,9 @@ def test_imported_english_is_aligned_and_committed_unchanged_with_truthful_prove
     page = client.get(f'/api/editions/{eid}/segments/1/history-page').json()
     assert page['items'][0]['imported']['source_revision'] == 'pinned-test-commit'
     # The original package export is unchanged, file for file.
-    assert client.get(f"/api/completed-packages/{result['package_id']}/export").json() == export
+    again = client.get(f"/api/completed-packages/{result['package_id']}/export")
+    assert again.status_code == 200, again.text
+    assert again.json() == export
 
     workflow = workflow_status(s, pid)
     edition = workflow['editions'][0]
@@ -444,9 +449,9 @@ def test_a_draft_changed_during_a_run_is_never_sent_to_the_model(client):
     start(client, eid, batch_size=3, parallel=1)
     cli = EditingCli(s, eid, 5)
     drain(s, cli)
-    run_calls = cli.calls[:2]
-    assert [len(call['members']) for call in run_calls] == [3, 2]
-    assert all('Edited meanwhile.' not in json.dumps(call['prompt'], ensure_ascii=False) for call in run_calls)
+    # Every call of the run, repairs included: none carries the edited passage.
+    assert [len(call['members']) for call in cli.calls] == [3, 2]
+    assert all('Edited meanwhile.' not in json.dumps(call['prompt'], ensure_ascii=False) for call in cli.calls)
     status = client.get(f'/api/editions/{eid}/imported-acceptance').json()
     assert (status['accepted'], status['changed']) == (5, 1)
     with s.workspace.repo.connection() as db:
@@ -492,3 +497,21 @@ def test_a_mixed_translation_request_records_the_imported_english_it_kept(client
         events = [json.loads(s.workspace.repo.content(db, row[0])) for row in db.execute(
             "SELECT artifact_ref FROM events WHERE entity_id=? AND kind='pipeline.imported_english_kept'", (pid,))]
     assert [event['edition_ids'] for event in events] == [[eid]] and events[0]['job_id'] == response.json()['job_id']
+
+
+def test_the_evidence_script_counts_only_imported_notes(client):
+    """An editor's native note is not an imported note: the proof's count, actors and baseline ignore it."""
+    from scripts.prove_imported_acceptance import notes
+
+    result = imported(client, 3)
+    pid, eid = result['project_id'], result['edition_id']
+    before = notes(client, pid)
+    assert [(n[1], n[2]) for n in before] == [('completed-package-import', 'N-1')]
+    segment = client.get(f'/api/editions/{eid}/segments/3').json()['segment']
+    saved = client.put(f'/api/projects/{pid}/annotations/native-note', json={
+        'operation_id': identity(), 'expected_revision': 0,
+        'annotation': {'type': 'editorial', 'body': 'An editor note.', 'text_version_id': segment['text_version_id'],
+                       'segment_id': 3, 'start': 0, 'end': 1, 'anchor_text': segment['source_text'][:1]}})
+    assert saved.status_code == 200, saved.text
+    assert len(client.get(f'/api/projects/{pid}/annotations').json()) == 2
+    assert notes(client, pid) == before

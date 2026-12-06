@@ -2759,7 +2759,8 @@ class Workbench {
       const changed = !!this.statusSignature && signature !== this.statusSignature; this.statusSignature = signature;
       this.status = status; this.renderStatus();
       void this.refreshNoteCounts().catch(() => {});
-      if (changed) document.querySelector('dialog[open] .processing-workbench')?.dispatchEvent(new CustomEvent('kanava:processing-updated'));
+      // Processing is a place, not a dialog: an open Processing view reads its changed runs in place.
+      if (changed) document.querySelector('.processing-workbench')?.dispatchEvent(new CustomEvent('kanava:processing-updated'));
       // A text still loading is left to finish: reloading it here would drop the passage a link is opening.
       if (this.viewport && this.scroll.dataset.mounted === 'true' && this.edition?.translation_edition_id === eid && eid && textVersionId) {
         const reader = this.viewport;
