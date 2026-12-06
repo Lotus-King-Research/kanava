@@ -154,6 +154,8 @@ const remembered = (key: string) => { try { return sessionStorage.getItem(key) =
 /** Keys at passage level (navigation mode): Esc from the text lifts you there. */
 const passageKeys = 'J K ArrowDown ArrowUp Enter R F W N H / [ ]';
 /** What a rendered tab depends on in a passage's state. */
+/** The glossary terms Words shows; another window can change them without touching the passage (#335). */
+const termsKey = (state: SegmentState | null) => JSON.stringify(state?.terms ?? []);
 const stateKey = (state: SegmentState | null) => state ? [state.segment.segment_id, state.head?.revision ?? 0, state.draft?.sequence ?? 0, state.ready, state.source_tokens?.token_snapshot_id ?? ''].join(':') : '';
 
 class Workbench {
@@ -1679,7 +1681,7 @@ class Workbench {
     this.syncPairControls();this.syncToolbar();
     // A new passage, or a changed revision, draft or word grouping, renders the tab again; Review and Notes refresh themselves.
     if (render && this.inspectorMotion.open && (this.renderedPanel !== this.binding() || this.renderedState !== stateKey(state) && (this.tab === 'words' || this.tab === 'history'))) await this.renderPanel();
-    else this.syncInspector();
+    else {if (render && this.tab === 'words' && termsKey(state) !== this.renderedTerms) this.refreshWords(true); this.syncInspector();}
   }
   private formatRow(article: HTMLElement, format: string) {
     article.dataset.format = format;const name=passageStyles.find(([value])=>value===format)?.[1]??format;
@@ -2021,7 +2023,7 @@ class Workbench {
     const base = this.selectedSide === 'source' ? state.segment.source_text : state.draft?.text ?? state.head?.target_text ?? '';
     return this.selectionBase === base ? {text: selected.text, side: this.selectedSide, start: selected.start, end: selected.end} : {text: selected.text, side: this.selectedSide, start: -1, end: -1};
   }
-  private answersKey = '';
+  private answersKey = ''; private renderedTerms = '';
   private words(state: SegmentState) {
     const selection = this.wordsSelection(state), answers = selectionAnswers({editionId: this.edition!.translation_edition_id, textVersionId: this.edition!.text_version_id, segmentId: this.active!, state, selection,
       addTerm: (tibetan, english) => this.addTerm(tibetan, english), catalogue: () => this.openSettings('dictionaries').then(() => {}), open: entry => this.openOrigin(entry)});
@@ -2029,7 +2031,7 @@ class Workbench {
   }
   /** Words answers the selection first; the AI commands, the alignment editor and Phonetics follow. */
   private wordsTab() {
-    const state = this.activeState!, answers = this.words(state); this.answers = answers;
+    const state = this.activeState!, answers = this.words(state); this.answers = answers; this.renderedTerms = termsKey(state);
     const groups = state.draft ? state.draft.alignment ?? [] : state.head?.alignment ?? [];
     this.inspectorBody.append(answers.node, passageTerms(state.terms ?? [], answers.tibetan, answers.english),
       this.wordsSection('research', 'Ask AI', body => this.researchPanel(body)),
@@ -2064,11 +2066,12 @@ class Workbench {
   }
   private scheduleWords() {clearTimeout(this.wordsTimer); this.wordsTimer = window.setTimeout(() => this.refreshWords(), 120);}
   /** A new selection in the active passage replaces the answers, without rebuilding the rest of Words. */
-  private refreshWords() {
+  private refreshWords(termsChanged = false) {
     const state = this.activeState;
-    if (!this.inspectorMotion.open || this.tab !== 'words' || !this.answers?.node.isConnected || !state || state.segment.segment_id !== this.active || this.selectionSegment !== this.active) return;
+    if (!this.inspectorMotion.open || this.tab !== 'words' || !this.answers?.node.isConnected || !state || state.segment.segment_id !== this.active || !termsChanged && this.selectionSegment !== this.active) return;
     const selection = this.wordsSelection(state), key = selection ? `${selection.side}:${selection.start}:${selection.end}:${selection.text}` : '';
-    if (key === this.answersKey) return;
+    if (key === this.answersKey && !termsChanged) return;
+    this.renderedTerms = termsKey(state);
     const previous = this.answers, answers = this.words(state); this.answers = answers; previous.node.replaceWith(answers.node); previous.dispose();
     this.inspectorBody.querySelector('.words-terms')?.replaceWith(passageTerms(state.terms ?? [], answers.tibetan, answers.english));
   }

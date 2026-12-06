@@ -260,6 +260,22 @@ test('one inspector width, resized by dragging or from the keyboard, and remembe
   } finally { await resetWidth(page); }
 });
 
+test('Words shows another window’s glossary change when the passage is activated again, keeping alignment open (#335)', async ({page}) => {
+  const p = await open(page), policy = `inspector-remote-${crypto.randomUUID()}`, entry = crypto.randomUUID();
+  const save = (revision: number, preferred: string) => page.request.put(`/api/policies/${policy}`, {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()}, data: {name: 'Remote words', scope: 'project', scope_id: p.project.project_id, expected_revision: revision,
+    entries: [{entry_id: entry, headword: 'ཡེ་ཤེས་', preferred}], guidelines: {}, active: true}});
+  expect((await save(0, 'primordial wisdom')).ok()).toBeTruthy();
+  await page.reload(); await jump(page, 9); await tool(page, 9, 'Alignment');
+  await expect(page.locator('.words-terms .words-term')).toContainText('primordial wisdom');
+  const alignment = page.locator('.words-alignment');
+  await expect(alignment).toHaveAttribute('open', ''); await alignment.evaluate(node => { (node as HTMLElement & {kept?: boolean}).kept = true; });
+  expect((await save(1, 'pristine awareness')).ok()).toBeTruthy();
+  await row(page, 9).locator('.source-text').click();
+  await expect(page.locator('.words-terms .words-term')).toContainText('pristine awareness');
+  await expect(page.locator('.words-terms')).not.toContainText('primordial wisdom');
+  expect(await alignment.evaluate(node => (node as HTMLElement & {kept?: boolean}).kept === true && (node as HTMLDetailsElement).open)).toBe(true);
+});
+
 test('selecting text answers in Words at once: counterpart, glossary term and dictionary entry', async ({page}) => {
   const p = await open(page);
   // A project glossary term and a dictionary entry for ཡེ་ཤེས་ (passage 9).
