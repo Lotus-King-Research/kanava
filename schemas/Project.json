@@ -108,6 +108,20 @@
       "default": null,
       "title": "Final Edit Cycle"
     },
+    "signoff_cycle": {
+      "anyOf": [
+        {
+          "maxLength": 160,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Signoff Cycle"
+    },
     "processing": {
       "anyOf": [
         {

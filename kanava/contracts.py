@@ -358,6 +358,20 @@ class ProjectReadyInput(Model):
     snapshot_ref: Hash
 
 
+class SignoffDecision(Model):
+    input_ref: Hash
+    outcome: Literal["keep", "needs_work"]
+    reason: Annotated[str, Field(min_length=1, max_length=2000)]
+
+
+class SignoffDecisions(Model):
+    decisions: Annotated[list[SignoffDecision], Field(min_length=1, max_length=50)]
+
+
+class ProjectSignoffDecisions(SignoffDecisions):
+    operation_id: Identity
+
+
 class WordDraftSave(Model):
     operation_id: Identity
     client_id: Identity
@@ -585,7 +599,7 @@ class AutoFixSettings(Model):
     rounds: Annotated[int, Field(ge=1, le=5)] = 3
 
 
-PipelineStage = Literal["auto_translate", "auto_review", "auto_fix", "final_edit", "word_matching"]
+PipelineStage = Literal["auto_translate", "auto_review", "auto_fix", "final_edit", "prepare_signoff", "word_matching"]
 
 
 class ProjectPipelineUpdate(Model):
@@ -603,11 +617,12 @@ class PassageFixInput(Model):
 
 class ProjectCreate(Model):
     reference_dictionaries: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
-    fully_automatic: bool = Field(default=False, exclude=True, description="Enable all pipeline stages and preserve the Auto-fix round limit.")
+    fully_automatic: bool = Field(default=False, exclude=True, description="Enable translation through Final edit and preserve the Auto-fix round limit.")
     auto_fix: AutoFixSettings | None = Field(default=None, exclude_if=lambda value: value is None)
     auto_translate: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     auto_review: bool = Field(default=True, exclude_if=lambda value: value is True)
     final_edit: bool = Field(default=False, exclude_if=lambda value: value is False)
+    prepare_signoff: bool = Field(default=False, exclude_if=lambda value: value is False)
     processing: ProcessingSettings | None = Field(default=None, exclude_if=lambda value: value is None)
     title: str = ""
     text: str | None = None
@@ -712,6 +727,7 @@ class Project(ArtifactModel):
     auto_translate: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     auto_review: bool = Field(default=True, exclude_if=lambda value: value is True)
     final_edit_cycle: Identity | None = Field(default=None, exclude_if=lambda value: value is None)
+    signoff_cycle: Identity | None = Field(default=None, exclude_if=lambda value: value is None)
     processing: ProcessingSettings | None = Field(default=None, exclude_if=lambda value: value is None)
     # Older projects have no recorded setup choice and retain their existing edition options.
     include_word_translation: bool | None = Field(default=None, exclude_if=lambda value: value is None)

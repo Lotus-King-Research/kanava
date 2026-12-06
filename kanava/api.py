@@ -65,6 +65,7 @@ from .contracts import (
     ProjectCreate,
     ProjectPipelineUpdate,
     ProjectReadyInput,
+    ProjectSignoffDecisions,
     ProjectUpdate,
     ProposalDecision,
     PublicationDocument,
@@ -358,6 +359,10 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     def approve_project(project_id: str, body: ProjectReadyInput, x_operation_id: str = Header()):
         from .project_ready import approve
         return approve(services, project_id, body, x_operation_id)
+
+    @app.put("/api/projects/{project_id}/ready-decisions")
+    def record_signoff_decisions(project_id: str, body: ProjectSignoffDecisions):
+        return services.pipeline.signoff.record(project_id, body)
 
     @app.get("/api/projects/{project_id}/pipeline")
     def project_pipeline(project_id: str):

@@ -276,8 +276,12 @@ test('Waiting for you: the strip, the Show choice and each row\'s column open wh
   await expect(page.locator('.pair-row.active[data-segment="9"]')).toBeVisible();
 });
 
-test('a refresh keeps editions open, and Mark project Ready keeps its place, its focus and its reach at any width', async ({page}) => {
-  const p = await open(page); await page.clock.install(); const view = await library(page, [p.project.project_id]);
+test('a refresh keeps editions and project sign-off reachable at any width', async ({page}) => {
+  const p = await open(page);
+  const optedIn = await page.request.patch(`/api/projects/${p.project.project_id}/pipeline`, {headers,
+    data: {operation_id: crypto.randomUUID(), stage: 'prepare_signoff', enabled: true}});
+  expect(optedIn.ok()).toBeTruthy();
+  await page.clock.install(); const view = await library(page, [p.project.project_id]);
   const line = row(view, p.project.project_id), plus = line.getByRole('button', {name: `Editions of ${p.project.title}`, exact: true});
   await plus.click(); await expect(plus).toHaveAttribute('aria-expanded', 'true');
   await view.getByRole('button', {name: 'Refresh', exact: true}).click(); await loaded(view);
@@ -292,4 +296,53 @@ test('a refresh keeps editions open, and Mark project Ready keeps its place, its
   // Where processing and attention fold away, the approval stays on the row.
   await page.setViewportSize({width: 600, height: 900});
   await expect(line.locator('.col-status')).toBeHidden(); await expect(ready).toBeVisible();
+  await control.click();
+  const signoff = page.getByRole('dialog', {name: 'Project sign-off'});
+  await expect(signoff.getByText('Still to do', {exact: true})).toBeVisible();
+  await expect(signoff.getByRole('button', {name: 'Mark project Ready'})).toHaveCount(0);
+  await expect(signoff.getByRole('link', {name: 'Processing'})).toBeVisible();
+  await signoff.getByRole('button', {name: 'Close', exact: true}).click();
+  await expect(control).toBeFocused();
+});
+
+test('one project approval signs off retained agent findings from the Library', async ({page}) => {
+  const p = await (await page.request.post('/__test/search/uncertain', {headers})).json();
+  const id = p.project.project_id, project = '/api/projects/' + id;
+  const source = p.source_edition.source_edition_id;
+  for (const segment of [1, 2, 3, 4]) {
+    expect((await page.request.post('/api/source-editions/' + source + '/phonetics/' + segment + '/generate', {headers})).ok()).toBe(true);
+    for (const edition of p.editions) {
+      expect((await page.request.post('/__test/review/' + edition.translation_edition_id + '/' + segment + '?outcome=pass', {headers})).ok()).toBe(true);
+    }
+  }
+  const jobs = await (await page.request.get(project + '/jobs')).json();
+  for (const job of jobs.filter((job: {state: string}) => job.state === 'queued')) {
+    expect((await page.request.post('/api/jobs/' + job.id + '/control', {headers, data: {action: 'cancel'}})).ok()).toBe(true);
+  }
+  expect((await page.request.patch(project + '/pipeline', {headers,
+    data: {operation_id: crypto.randomUUID(), stage: 'prepare_signoff', enabled: true}})).ok()).toBe(true);
+  const pending = await (await page.request.get(project + '/ready')).json();
+  const reason = 'The current wording preserves the source reading in context.';
+  const decisions = pending.findings.map((item: {input_ref: string}) => ({input_ref: item.input_ref, outcome: 'keep', reason}));
+  expect(decisions).toHaveLength(2);
+  expect((await page.request.put(project + '/ready-decisions', {headers: {'X-Kanava-Client': 'agent-cli'},
+    data: {operation_id: crypto.randomUUID(), decisions}})).ok()).toBe(true);
+  const preview = await (await page.request.get(project + '/ready')).json();
+  expect(preview).toMatchObject({state: 'eligible', ready: 0, total: 8});
+
+  await page.goto('/'); await chooseProject(page, new RegExp(p.project.title));
+  const view = await library(page, [id]);
+  const line = row(view, id);
+  await line.getByRole('button', {name: 'Project sign-off', exact: true}).click();
+  const signoff = page.getByRole('dialog', {name: 'Project sign-off'});
+  await expect(signoff.getByText('Agent work is complete.', {exact: false})).toBeVisible();
+  await expect(signoff.getByText(reason, {exact: true}).first()).toBeHidden();
+  await signoff.getByText('Editorial decisions · 2', {exact: true}).click();
+  await expect(signoff.getByText(reason, {exact: true}).first()).toBeVisible();
+  await expect(signoff.getByRole('link', {name: 'Readable translation · Passage 1'})).toHaveAttribute('href', /passage=1/);
+  const submitted = page.waitForResponse(response => response.url().endsWith(project + '/ready') && response.request().method() === 'POST');
+  await signoff.getByRole('button', {name: 'Mark project Ready', exact: true}).click();
+  expect(await (await submitted).json()).toMatchObject({state: 'ready', ready: 8, total: 8});
+  await expect(signoff).toHaveCount(0);
+  await expect(line.locator('.project-ready-label')).toHaveText('Ready');
 });

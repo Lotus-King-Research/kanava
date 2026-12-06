@@ -54,6 +54,9 @@ def _parser():
     api_get.add_argument("path")
     api_get.add_argument("--output", type=Path, help="Save an /api/artifacts/SHA256 download after verifying its bytes.")
     api_get.add_argument("--base-url", default=argparse.SUPPRESS)
+    decisions = commands.add_parser("signoff-decisions", help="Record editorial decisions for the project's current sign-off findings.")
+    decisions.add_argument("project_id")
+    decisions.add_argument("--input", type=Path, required=True)
     gemini_key = commands.add_parser("review-key-set", help="Set the Gemini AI review key from a private file.")
     gemini_key.add_argument("--key-file", type=Path, required=True)
     schema = commands.add_parser("schema", help="List native request schemas, or retrieve one complete JSON Schema by name.")
@@ -107,6 +110,8 @@ def _parser():
                              help="Set up the project without word matching: no word links are made or required.")
         command.add_argument("--fully-automatic", action="store_true",
                              help="Enable Auto-translate, Auto-review, Auto-fix, and Final edit.")
+        command.add_argument("--prepare-signoff", action="store_true", default=None,
+                             help="Prepare the project for one human sign-off after processing.")
         command.add_argument("--auto-fix", nargs="?", const=3, type=int, choices=range(1, 6), metavar="ROUNDS",
                              help="Automatically correct AI findings; default 3 rounds when enabled.")
     start = commands.add_parser("start", help="Translate the selected source of an existing project.")
@@ -271,6 +276,8 @@ def _prepare(client, args):
     stages = {key: retained[key] for key in ("auto_translate", "auto_review") if key in retained}
     if retained.get("final_edit_cycle"):
         stages["final_edit"] = True
+    if args.prepare_signoff or retained.get("signoff_cycle"):
+        stages["prepare_signoff"] = True
     if args.fully_automatic:
         stages["fully_automatic"] = True
     project = {**source, "max_parallel_segments": _parallel(args, previous_job), **stages,
@@ -498,12 +505,15 @@ def _execute(client, args):
         return _start(client, args)
     if args.command == "status":
         return _status(client, args.project_id)
+    if args.command == "signoff-decisions":
+        return _request(client, "PUT", f"/api/projects/{_id(args.project_id)}/ready-decisions",
+                        json=json.loads(args.input.read_bytes()))
     if args.command == "pipeline":
         path = f"/api/projects/{_id(args.project_id)}/pipeline"
         if args.set is None:
             return _request(client, "GET", path)
         stage, value = args.set
-        if stage not in {"auto_translate", "auto_review", "auto_fix", "final_edit", "word_matching"} or value not in {"on", "off"} or not args.operation_id:
+        if stage not in {"auto_translate", "auto_review", "auto_fix", "final_edit", "prepare_signoff", "word_matching"} or value not in {"on", "off"} or not args.operation_id:
             raise AgentError("ARGUMENT_ERROR", "Use --set STAGE on|off and --operation-id for a pipeline update.")
         return _request(client, "PATCH", path,
                         json={"operation_id": args.operation_id, "stage": stage, "enabled": value == "on"})["pipeline"]

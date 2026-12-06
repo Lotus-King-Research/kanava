@@ -55,7 +55,7 @@
     },
     "fully_automatic": {
       "default": false,
-      "description": "Enable all pipeline stages and preserve the Auto-fix round limit.",
+      "description": "Enable translation through Final edit and preserve the Auto-fix round limit.",
       "title": "Fully Automatic",
       "type": "boolean"
     },
@@ -90,6 +90,11 @@
     "final_edit": {
       "default": false,
       "title": "Final Edit",
+      "type": "boolean"
+    },
+    "prepare_signoff": {
+      "default": false,
+      "title": "Prepare Signoff",
       "type": "boolean"
     },
     "processing": {

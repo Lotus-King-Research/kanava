@@ -21,7 +21,7 @@ _ROUTES = {
                 'threads', 'threads/{note_id}/comments', 'jobs', 'jobs-page', 'token-usage',
                 'glossary', 'glossary/search', 'publication-tasks', 'publications', 'publication-history',
                 'review-runs'),
-        'PUT': ('workspace', 'annotations/{annotation_id}', 'bibliography/{reference_id}', 'witnesses/{witness_id}', 'glossary'),
+        'PUT': ('workspace', 'annotations/{annotation_id}', 'bibliography/{reference_id}', 'witnesses/{witness_id}', 'glossary', 'ready-decisions'),
         'PATCH': ('', 'management', 'pipeline', 'threads/{note_id}'),
         'POST': ('editions', 'languages', 'ready', 'threads', 'threads/{note_id}/retry', 'process', 'processing/resume',
                  'publication-preview', 'publication-documents', 'publication-tasks', 'publications', 'glossary/collections'),

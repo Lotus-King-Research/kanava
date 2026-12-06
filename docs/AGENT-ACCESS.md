@@ -167,6 +167,10 @@ To act on a review finding:
 
 Each step takes its own operation ID for a safe retry. None of them chooses suggestions or grants Ready. `fix-passage` asks the AI translator for one correction instead.
 
+## Prepare a project for one human sign-off
+
+Enable preparation with `kanava agent pipeline PROJECT --set prepare_signoff on --operation-id ID`. Read `/api/projects/PROJECT/ready` with `api-get` to see the remaining work and the exact `input_ref` for each finding. Agent decisions use `kanava agent signoff-decisions PROJECT --input decisions.json` (schema `ProjectSignoffDecisions`). A `keep` decision requires a reason grounded in the current text and review evidence. Use `needs_work` for a finding with an unresolved question or correction. Edits and changed reviews invalidate the affected decisions. The human signs off the eligible project from the Library.
+
 ## Reference dictionary permissions
 
 **Organization glossary** means the governing terminology supplied in the effective policy. **Reference dictionaries** are the separately installed author dictionaries. Human lookup preferences remain independent of agent permissions.
