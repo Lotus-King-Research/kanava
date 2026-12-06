@@ -25,14 +25,16 @@ from .contracts import (
 from .errors import KanavaError, fail
 from .integrity import digest, json_bytes, validate_alignment, validate_manifest, validate_tokens
 from .phonetics import input_fingerprint
+from .publication_content import note_order_fields, note_segment, order_note_ids
 from .storage import identity, now
 
 
 class _UnsavedPreview(Exception):
-    def __init__(self, document, style, fonts, total, start, assets):
+    def __init__(self, document, style, fonts, total, start, assets, note_numbers):
         self.document, self.style, self.fonts = document, style, fonts
         self.total, self.start = total, start
         self.assets = assets
+        self.note_numbers = note_numbers
 
 
 class Publications:
@@ -181,25 +183,38 @@ class Publications:
         return self.r.reference(db, phonetic.phonetic_revision_id), phonetic.output_text, diagnostics
 
     def annotations(self, db, project_id, request, version_id, units):
-        by_segment = {unit.segment_id: unit for unit in units}
-        values = []
+        annotations, _ = self._annotations(db, project_id, request, version_id, units)
+        return annotations
+
+    def _annotations(self, db, project_id, request, version_id, units, *, source_segments=None):
         if not request.annotation_types:
-            return values
-        rows = db.execute("""SELECT data FROM entities WHERE kind='annotation' AND project_id=?
+            return [], {}
+        by_segment = {unit.segment_id: unit for unit in units}
+        source_ids = None if source_segments is None else {segment.segment_id for segment in source_segments}
+        ordering, visible = {}, {}
+        sql = """SELECT data FROM entities WHERE kind='annotation' AND project_id=?
             AND json_extract(data,'$.type') IN (SELECT value FROM json_each(?))
-            AND (json_extract(data,'$.segment_id') IS NULL
+            AND (json_extract(data,'$.text_version_id') IS NULL OR json_extract(data,'$.text_version_id')=?)
+            AND (json_extract(data,'$.translation_edition_id') IS NULL OR json_extract(data,'$.translation_edition_id')=?)"""
+        args = (project_id, json.dumps(request.annotation_types), version_id, request.translation_edition_id)
+        if source_ids is None:
+            sql += """ AND (json_extract(data,'$.segment_id') IS NULL
                 OR json_extract(data,'$.segment_id') IN (SELECT value FROM json_each(?))
-                OR EXISTS(SELECT 1 FROM json_each(data,'$.additional_segments') WHERE value IN (SELECT value FROM json_each(?))))""",
-            (project_id, json.dumps(request.annotation_types), json.dumps(list(by_segment)), json.dumps(list(by_segment))))
-        for row in rows:
+                OR EXISTS(SELECT 1 FROM json_each(data,'$.additional_segments') WHERE value IN (SELECT value FROM json_each(?))))"""
+            selected = json.dumps(list(by_segment))
+            args += (selected, selected)
+        else:
+            sql += ' ORDER BY rowid'
+        for row in db.execute(sql, args):
             annotation = json.loads(row['data'])
-            if (annotation['type'] not in request.annotation_types
-                    or annotation['text_version_id'] not in {None, version_id}
-                    or annotation['translation_edition_id'] not in {None, request.translation_edition_id}):
-                continue
-            unit = by_segment.get(annotation['segment_id'])
-            if unit is None:
-                unit = next((by_segment[sid] for sid in annotation.get('additional_segments', []) if sid in by_segment), None)
+            annotation_id = annotation['annotation_id']
+            if source_ids is not None:
+                # Number the whole edition while resolving only the notes displayed on this page.
+                segment_id = note_segment(annotation, source_ids)
+                if annotation['segment_id'] is not None and segment_id is None:
+                    continue
+                ordering[annotation_id] = note_order_fields(annotation, segment_id)
+            unit = by_segment.get(note_segment(annotation, by_segment))
             if annotation['segment_id'] is not None and unit is None:
                 continue
             status = 'project' if unit is None else 'attached'
@@ -216,10 +231,13 @@ class Publications:
                 if retained.get('project_id') != project_id or retained.get('reference_id') != reference_id:
                     fail('TARGET_MISMATCH', 'The included bibliography does not match its retained identity.')
                 bibliography.append(Reference.model_validate(retained['reference']))
-            values.append(PublicationAnnotation(bibliography=bibliography, annotation_id=annotation['annotation_id'],
-                          annotation_ref=self.entity_ref(db, annotation['annotation_id']), segment_id=unit.segment_id if unit else None,
-                          anchor_status=status, data={k: v for k, v in annotation.items() if k != 'entity_version'}))
-        return sorted(values, key=lambda a: (a.segment_id or 0, a.annotation_id))
+            visible[annotation_id] = PublicationAnnotation(bibliography=bibliography, annotation_id=annotation_id,
+                          annotation_ref=self.entity_ref(db, annotation_id), segment_id=unit.segment_id if unit else None,
+                          anchor_status=status, data={k: v for k, v in annotation.items() if k != 'entity_version'})
+        if source_ids is None:
+            return sorted(visible.values(), key=lambda note: (note.segment_id or 0, note.annotation_id)), {}
+        numbers = {note_id: number for number, note_id in enumerate(order_note_ids(ordering), 1)}
+        return [visible[note_id] for note_id in numbers if note_id in visible], numbers
 
     def assets(self, db, document):
         from .source_content import image_media
@@ -277,7 +295,7 @@ class Publications:
                              formatting_ref=self.r.reference(db, formatting_row[0]) if formatting_row else None, list_item_id=segment.list_item_id,
                              phonetic_revision_ref=phonetic_ref, phonetic_text=phonetic_text,
                              **{**target, 'diagnostics': target['diagnostics'] + phonetic_diagnostics}))
-            annotations = self.annotations(db, project_id, request, version_id, units)
+            annotations, note_numbers = self._annotations(db, project_id, request, version_id, units, source_segments=manifest.segments)
             diagnostics = [d for unit in units for d in unit.diagnostics]
             diagnostics += [Diagnostic(code='ANNOTATION_ANCHOR_UNRESOLVED', path=f'annotations.{a.annotation_id}',
                                        message='Included note no longer matches the text it was attached to.') for a in annotations if a.anchor_status == 'unresolved']
@@ -298,7 +316,8 @@ class Publications:
                         style_profile_ref=self.r.artifact(db, appearance), font_manifest_ref=font_manifest_ref, fonts=fonts,
                         units=units, annotations=annotations, diagnostics=diagnostics, created_at=now())
             if _preview is not None:
-                raise _UnsavedPreview(document, appearance, {font.filename: self.r.content(db, font.content_ref) for font in fonts}, len(manifest.segments), _preview[0], self.assets(db, document))
+                raise _UnsavedPreview(document, appearance, {font.filename: self.r.content(db, font.content_ref) for font in fonts},
+                                      len(manifest.segments), _preview[0], self.assets(db, document), note_numbers)
             self.r.record(db, document.document_id, 'publication_document', document)
             self.r.finish_operation(db, operation_id, payload, document.model_dump())
             return document
@@ -318,7 +337,7 @@ class Publications:
                 captured = {font.filename: font.content_ref for font in result.document.fonts}
                 workbench_fonts = all(captured.get(font['file']) == font['sha256'] for font in bundled)
             return {'html': render_html(result.document, result.style, result.fonts, result.assets,
-                                        workbench_fonts=workbench_fonts).decode('utf-8'),
+                                        workbench_fonts=workbench_fonts, numbers=result.note_numbers).decode('utf-8'),
                 'total_units': result.total, 'start': result.start, 'shown_units': len(result.document.units),
                 'next_start': result.start + len(result.document.units) if result.start + len(result.document.units) < result.total else None,
                 'diagnostics': [d.model_dump() for d in result.document.diagnostics],
@@ -344,6 +363,10 @@ class Publications:
             style = self.r.document(db, document.style_profile_ref)
             fonts = {font.filename: self.r.content(db, font.content_ref) for font in document.fonts}
             assets = self.assets(db, document)
+        # Older captures retained notes in opaque-ID order.
+        notes = {note.annotation_id: note for note in document.annotations}
+        ordering = {note_id: note_order_fields(note.data, note.segment_id) for note_id, note in notes.items()}
+        document = document.model_copy(update={'annotations': [notes[note_id] for note_id in order_note_ids(ordering)]})
         # No write transaction is held during rendering. Only a complete set is published below.
         rendered = {}
         import fontTools

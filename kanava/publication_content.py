@@ -10,14 +10,62 @@ def object_identity(content):
                        *([content.kind.capitalize() + " source object"] if content.kind != "text" else [])])
 
 
-def notes_by_segment(document):
+def note_segment(data, segments):
+    primary = data['segment_id']
+    if primary in segments:
+        return primary
+    return next((sid for sid in data.get('additional_segments', []) if sid in segments), None)
+
+
+def note_order_fields(data, segment_id):
+    return (segment_id, data['type'], data.get('parent_annotation_id'),
+            data.get('created_at') or data.get('updated_at', ''))
+
+
+def order_note_ids(notes):
+    def order(note_id):
+        segment_id, kind, parent_id, created_at = notes[note_id]
+        root_id = note_id
+        if kind == 'editorial':
+            while parent_id in notes:
+                root_id = parent_id
+                segment_id, _, parent_id, _ = notes[root_id]
+        return segment_id or 0, root_id, note_id != root_id, created_at
+
+    return sorted(notes, key=order)
+
+
+def note_numbers(document):
+    return {note.annotation_id: index for index, note in enumerate(document.annotations, 1)}
+
+
+def note_label(annotation, numbers):
+    label = annotation.data['type'].capitalize()
+    parent_id = annotation.data.get('parent_annotation_id')
+    if label == 'Editorial' and parent_id:
+        parent_number = numbers.get(parent_id)
+        return f'Editorial reply to note {parent_number}' if parent_number is not None else 'Editorial reply'
+    return label
+
+
+def notes_by_segment(document, numbers=None):
+    if numbers is None:
+        numbers = note_numbers(document)
     values = {}
-    for index, note in enumerate(document.annotations, 1):
+    for note in document.annotations:
         if note.anchor_status == "unresolved":
             continue
         for sid in {note.segment_id, *note.data.get("additional_segments", [])} - {None}:
-            values.setdefault(sid, []).append((index, note))
+            values.setdefault(sid, []).append((numbers[note.annotation_id], note))
     return values
+
+
+def component_language(document, role):
+    if role == 'source':
+        return 'bo'
+    if role == 'phonetic':
+        return 'bo-Latn'
+    return document.target_language or 'en'
 
 
 def components(document, unit):
