@@ -140,6 +140,10 @@ def status(services, project_id, text_version_id=None):
                     'total': total,
                     'processing': processing(services, db, project_id, text_version_id) if total is None else None,
                 }
+                # Phonetics and passage styles change no translation count, so an idle Reader needs its own signal (#345).
+                summary['text_revision'] = sum(db.execute(
+                    "SELECT coalesce(sum(version),0) FROM settings WHERE scope=? AND key>=? AND key<?",
+                    (text_version_id, prefix + ':', prefix + ';')).fetchone()[0] for prefix in ('formatting', 'phonetic'))
         return summary
 
 

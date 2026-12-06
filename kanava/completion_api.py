@@ -122,9 +122,11 @@ def register_completion_routes(app, services):
 
     @app.get('/api/projects/{project_id}/search')
     def project_search(project_id: str, query: str, scope: str = 'all', after_key: str = '',
-                       after_start: int = 0, generation: int | None = None, limit: int = 30):
+                       after_start: int = 0, generation: int | None = None, limit: int = 30,
+                       text_version_id: str | None = None, translation_edition_id: str | None = None):
         return services.project_search.search(project_id, query, scope=scope, after_key=after_key,
-            after_start=after_start, generation=generation, limit=limit)
+            after_start=after_start, generation=generation, limit=limit,
+            text_version_id=text_version_id, translation_edition_id=translation_edition_id)
 
     @app.get('/api/projects/{project_id}/editorial/notes/{annotation_id}')
     def get_note(project_id: str, annotation_id: str):

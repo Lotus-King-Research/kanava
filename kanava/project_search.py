@@ -17,6 +17,18 @@ CREATE VIRTUAL TABLE IF NOT EXISTS memory_document_search USING fts5(text,tokeni
 """
 
 
+NOTE_FIELDS_VERSION = '2'
+
+
+def note_fields(note):
+    """Every note field a reader can search for, as the passage Notes filter reads them."""
+    variants = [str(v) for variant in note.get('variants') or [] for v in variant.values() if v not in (None, '')]
+    reference = [str(v) for v in (note.get('reference') or {}).values() if v not in (None, '')]
+    return {'body': note.get('body', ''), 'raw_apparatus': note.get('raw_apparatus', ''), 'anchor_text': note.get('anchor_text', ''),
+            'lemma': note.get('lemma') or '', 'original_marker': note.get('original_marker') or '',
+            'tags': '\n'.join(note.get('tags') or []), 'variants': '\n'.join(variants), 'reference': '\n'.join(reference)}
+
+
 def install_search_schema(db):
     db.executescript(SCHEMA)
 
@@ -73,7 +85,9 @@ class ProjectSearch:
             saved = db.execute("SELECT value FROM metadata WHERE key='memory_project_cursor'").fetchone()
             after = int(saved[0]) if saved else 0
             through = db.execute('SELECT coalesce(max(rowid),0) FROM records').fetchone()[0]
-            if through == after:
+            fields = db.execute("SELECT value FROM metadata WHERE key='memory_project_note_fields'").fetchone()
+            reindex_notes = not fields or fields[0] != NOTE_FIELDS_VERSION
+            if through == after and not reindex_notes:
                 return
             changed, targets, sources, annotations = False, set(), {}, set()
             records = db.execute("SELECT id,kind,artifact_ref FROM records WHERE rowid>? AND rowid<=? "
@@ -95,6 +109,11 @@ class ProjectSearch:
                     targets.add((value['translation_edition_id'], value['segment_id']))
                 else:
                     annotations.add(value['annotation_id'])
+            # Notes indexed before every searchable field was included are indexed again once.
+            if reindex_notes:
+                annotations.update(row[0] for row in db.execute("SELECT id FROM entities WHERE kind='annotation'"))
+                db.execute("INSERT INTO metadata VALUES('memory_project_note_fields',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                           (NOTE_FIELDS_VERSION,))
             for version_id, owner in sources.items():
                 changed |= self._source(db, owner, version_id)
             for edition_id, segment_id in sorted(targets):
@@ -119,14 +138,15 @@ class ProjectSearch:
                 binding = {'annotation_id': annotation_id, 'annotation_revision': revision,
                     'text_version_id': note['text_version_id'], 'segment_id': note['segment_id'],
                     'translation_edition_id': note['translation_edition_id'], 'side': 'annotation', 'note_type': note['type']}
-                for field in ('body', 'raw_apparatus', 'anchor_text'):
+                for field, text in note_fields(note).items():
                     changed |= self._put(db, 'annotation:' + annotation_id + ':' + field, note['project_id'],
-                        'annotations', record_id, note.get(field, ''), {**binding, 'field': field})
+                        'annotations', record_id, text, {**binding, 'field': field})
             db.execute("INSERT INTO metadata VALUES('memory_project_cursor',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (str(through),))
             if changed:
                 db.execute("INSERT INTO metadata VALUES('memory_project_generation','1') ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1")
 
-    def search(self, project_id, query, *, scope='all', after_key='', after_start=0, generation=None, limit=30):
+    def search(self, project_id, query, *, scope='all', after_key='', after_start=0, generation=None, limit=30,
+               text_version_id=None, translation_edition_id=None):
         if not query or not query.strip() or len(query) > 1000 or '\x00' in query:
             fail('SCHEMA_INVALID', 'Search needs 1–1,000 literal Unicode characters without NUL.')
         if scope not in {'all', 'source', 'target', 'annotations'} or after_start < 0:
@@ -143,6 +163,13 @@ class ProjectSearch:
             if scope != 'all':
                 clauses.append('d.kind=?')
                 args.append(scope)
+            # Go to asks for one text's passages, so other texts' matches never fill its page.
+            if text_version_id:
+                clauses.append('d.version_id=?')
+                args.append(text_version_id)
+            if translation_edition_id:
+                clauses.append('d.edition_id=?')
+                args.append(translation_edition_id)
             if len(query) >= 3:
                 clauses.append('d.rowid IN (SELECT rowid FROM memory_document_search WHERE memory_document_search MATCH ?)')
                 args.append('"' + query.replace('"', '""') + '"')

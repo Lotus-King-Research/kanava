@@ -16,7 +16,17 @@ export interface ProcessingSummary {
 export interface EditionProgress {translation_edition_id: string; name: string; target_language: string; purpose: string; total: number | null; accepted: number; ready: number; title: string | null; last_edited_at: string | null}
 /** A text at a glance: the bar's poll and each Library entry. */
 export interface SourceStatus {total: number | null; processing: ProcessingSummary | null}
-export interface TextStatus {project_id: string; title: string; author: string; english_title: string | null; last_edited_at: string | null; editions: EditionProgress[]; pipeline: PipelineState; processing: ProcessingSummary; source_status?: SourceStatus; project_ready?: ProjectReadyProgress}
+export interface TextStatus {project_id: string; title: string; author: string; english_title: string | null; last_edited_at: string | null; editions: EditionProgress[]; pipeline: PipelineState; processing: ProcessingSummary; source_status?: SourceStatus; text_revision?: number; project_ready?: ProjectReadyProgress}
+
+/** What /execution/preflight checked: the translation provider, named, and whether that also covers reviews (#325). */
+export interface ConnectionCheck {cli_version: string; provider?: string | null; review_provider?: string | null}
+const providerNames: Record<string, string> = {codex: 'Codex', claude: 'Claude', gemini: 'Gemini'};
+export function connectionMessage(result: ConnectionCheck) {
+  const name = (provider?: string | null) => provider ? providerNames[provider] ?? provider : 'the AI';
+  const checked = `The translation AI is connected: ${name(result.provider)} (${result.cli_version}).`;
+  if (!result.review_provider || result.review_provider === result.provider) return checked + ' Reviews use the same connection.';
+  return `${checked} Reviews use ${name(result.review_provider)}, which this check does not cover.`;
+}
 
 /** What each stage of a translation run is doing, in the translator's words. */
 const stages: Record<string, string> = {

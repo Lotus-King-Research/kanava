@@ -1,0 +1,17 @@
+{
+  "additionalProperties": false,
+  "description": "Carry, or resume carrying, eligible English from the parent edition across a source checkpoint.",
+  "properties": {
+    "operation_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Operation Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "operation_id"
+  ],
+  "title": "MemoryCarryForward",
+  "type": "object"
+}

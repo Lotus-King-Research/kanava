@@ -210,6 +210,18 @@ test('⌘P opens the same Search with places first: a passage by number or by it
   await expect(page).toHaveTitle(/Typography and editing fixture/);
 });
 
+test('Go to still offers the passage when more than a page of notes match the same words (#329)', async ({page}) => {
+  const {p} = await rhythm(page);
+  for (let index = 0; index < 32; index++) {
+    const note = await page.request.put(`/api/projects/${p.project.project_id}/annotations/${crypto.randomUUID()}`, {headers, data: {operation_id: crypto.randomUUID(), expected_revision: 0, annotation: {type: 'research', body: `Celestial palaces note ${index}`}}});
+    expect(note.ok()).toBeTruthy();
+  }
+  const go = page.getByRole('dialog', {name: 'Search', exact: true});
+  await page.keyboard.press('ControlOrMeta+p'); await page.keyboard.type('Celestial palaces');
+  await expect(go.getByRole('group', {name: 'Passages'}).getByRole('option').first()).toContainText('Passage 13');
+  await expect(go.getByRole('group', {name: 'Notes'}).getByRole('option').first()).toContainText('Celestial palaces note');
+});
+
 test('⌘K Search finds passages, notes, glossary terms, projects and commands in one field, and goes on to the whole project', async ({page}) => {
   const {p} = await rhythm(page);
   const marker = 'Searchable ' + crypto.randomUUID().slice(0, 8);

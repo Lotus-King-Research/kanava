@@ -165,7 +165,10 @@ class Memory:
                 'current': bool(current), 'ready': ready if current else False, 'was_ready': was_ready, 'reviewed': reviewed,
                 'created_at': value.get('created_at', value.get('updated_at'))}
 
-    def search_in(self, db, query, *, approximate=False, language=None, edition_id=None, policy=None, limit=30, offset=0):
+    def search_in(self, db, query, *, approximate=False, language=None, edition_id=None, policy=None, limit=30, offset=0,
+                  per_passage=False):
+        """per_passage: each passage once, at its best-ranked version, so one passage's many revisions
+        never fill the page (#331)."""
         query = query.strip().casefold()
         if not query or len(query) > 1000 or '\x00' in query:
             fail('SCHEMA_INVALID', 'Search needs 1–1,000 characters without NUL.')
@@ -216,14 +219,19 @@ class Memory:
             # literal ranking is SQL-expressible. Sort/page lightweight rows in
             # SQLite instead of materializing all historical matches in Python.
             db.create_function('unicode_fold', 1, str.casefold, deterministic=True)
-            count = db.execute('SELECT count(*) FROM memory_index m JOIN entities e ON e.id=m.edition_id WHERE '
+            counted = "count(DISTINCT m.edition_id||':'||m.segment_id)" if per_passage else 'count(*)'
+            count = db.execute('SELECT ' + counted + ' FROM memory_index m JOIN entities e ON e.id=m.edition_id WHERE '
                 + ' AND '.join(clauses), args).fetchone()[0]
-            selected = db.execute("""SELECT record_id,
-                CASE WHEN unicode_fold(source_text)=? OR unicode_fold(target_text)=? THEN 1.0 ELSE 0.95 END score
-                FROM (""" + sql + """) ORDER BY score DESC,
-                (kind='pair_revision' AND reviewed) DESC,
+            order = """score DESC,(kind='pair_revision' AND reviewed) DESC,
                 coalesce(CASE WHEN kind='draft' THEN draft_id=record_id ELSE head_id=record_id END,0) DESC,
-                created_at DESC,record_id DESC LIMIT ? OFFSET ?""", [query, query, *args, limit, offset]).fetchall()
+                created_at DESC,record_id DESC"""
+            scored = """SELECT *,CASE WHEN unicode_fold(source_text)=? OR unicode_fold(target_text)=? THEN 1.0 ELSE 0.95 END score
+                FROM (""" + sql + ')'
+            if per_passage:
+                scored = ('SELECT * FROM (SELECT *,ROW_NUMBER() OVER (PARTITION BY edition_id,segment_id ORDER BY ' + order
+                          + ') passage_rank FROM (' + scored + ')) WHERE passage_rank=1')
+            selected = db.execute('SELECT record_id,score FROM (' + scored + ') ORDER BY ' + order + ' LIMIT ? OFFSET ?',
+                                  [query, query, *args, limit, offset]).fetchall()
             values = [{**self.describe(db, row['record_id']), 'score': row['score'],
                 'match': 'exact' if row['score'] == 1 else 'literal'} for row in selected]
             return {'entries': values, 'matched': count, 'candidate_limit_reached': False,
@@ -258,10 +266,17 @@ class Memory:
                 reviewed = row['kind'] == 'pair_revision' and bool(row['reviewed'])
                 count += 1
                 rank = (score, compatible is True, ready, reviewed, bool(current), row['created_at'], row['record_id'])
-                yield rank, row['record_id'], score
-        selected = heapq.nlargest(offset + limit, candidates(), key=lambda item: item[0])
+                yield rank, row['record_id'], score, (row['edition_id'], row['segment_id'])
+        ranked = candidates()
+        if per_passage:
+            best = {}
+            for item in ranked:
+                if item[3] not in best or item[0] > best[item[3]][0]:
+                    best[item[3]] = item
+            ranked, count = best.values(), len(best)
+        selected = heapq.nlargest(offset + limit, ranked, key=lambda item: item[0])
         values = []
-        for _, record_id, score in selected[offset:offset + limit]:
+        for _, record_id, score, _ in selected[offset:offset + limit]:
             value = self.describe(db, record_id, policy, comparisons)
             values.append({**value, 'score': score, 'match': 'exact' if score == 1 else 'literal' if score == .95 else 'approximate'})
         return {'entries': values, 'matched': count, 'candidate_limit_reached': False,

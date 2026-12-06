@@ -852,9 +852,19 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
 
     @app.get("/api/execution/preflight")
     def preflight():
+        # The check is of the translation provider; it names that provider and the reviewer's, so a passing
+        # check never reads as the reviewer being connected too (#325).
         with r.connection() as db:
-            profile = model_catalog.resolve(r, db, "translation")
-        return services.pipeline.cli.preflight(profile)
+            catalog, _ = model_catalog.load(r, db)
+            profile = model_catalog.resolve(r, db, "translation", catalog=catalog)
+            providers = {}
+            for role in ("translation", "review"):
+                try:
+                    providers[role] = catalog.select(role).provider
+                except KanavaError:
+                    providers[role] = None
+        result = services.pipeline.cli.preflight(profile)
+        return {**result, "role": "translation", "provider": providers["translation"], "review_provider": providers["review"]}
 
     @app.get("/api/source-editions/{source_id}/phonetics")
     def phonetic_rows(source_id: str, after: int = 0, limit: int = 50):
@@ -1027,8 +1037,10 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
         return services.backups.enqueue(x_operation_id, upload_id=body.upload_id, destination=body.destination)
 
     @app.get("/api/memory")
-    def memory(q: str, approximate: bool = False, language: str | None = None, edition_id: str | None = None, limit: int = 30, offset: int = 0):
-        return services.memory.search(q, approximate=approximate, language=language, edition_id=edition_id, limit=limit, offset=offset)
+    def memory(q: str, approximate: bool = False, language: str | None = None, edition_id: str | None = None, limit: int = 30, offset: int = 0,
+               per_passage: bool = False):
+        return services.memory.search(q, approximate=approximate, language=language, edition_id=edition_id, limit=limit, offset=offset,
+                                      per_passage=per_passage)
 
     @app.get("/api/concordance")
     def concordance_status():

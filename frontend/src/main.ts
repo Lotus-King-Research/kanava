@@ -24,7 +24,7 @@ import {QuickOpen, score, settled, type Entry, type Source} from './quick_open';
 import {FindBar, scopes, type Find} from './find_bar';
 import {SelectionBubble} from './selection_bubble';
 import {saveLabels, saveState, type SaveKind} from './save_state';
-import {describe, processingPanel, resumeProcessing, segmentationStatus, type TextStatus} from './processing_status';
+import {connectionMessage, describe, processingPanel, resumeProcessing, segmentationStatus, type ConnectionCheck, type TextStatus} from './processing_status';
 import {OutlineRail} from './outline_rail';
 import {currentReviews, openSuggestions, reviewFindings} from './reviews';
 import {PassageConversation, cap, counted, spell, type PassageSummary} from './passage_conversation';
@@ -154,6 +154,8 @@ const remembered = (key: string) => { try { return sessionStorage.getItem(key) =
 /** Keys at passage level (navigation mode): Esc from the text lifts you there. */
 const passageKeys = 'J K ArrowDown ArrowUp Enter R F W N H / [ ]';
 /** What a rendered tab depends on in a passage's state. */
+/** The glossary terms Words shows; another window can change them without touching the passage (#335). */
+const termsKey = (state: SegmentState | null) => JSON.stringify(state?.terms ?? []);
 const stateKey = (state: SegmentState | null) => state ? [state.segment.segment_id, state.head?.revision ?? 0, state.draft?.sequence ?? 0, state.ready, state.source_tokens?.token_snapshot_id ?? ''].join(':') : '';
 
 class Workbench {
@@ -489,10 +491,13 @@ class Workbench {
         return [{id: 'passage:' + id, title: `Passage ${id}`, section: 'Passages', detail: viewport.contains(id) ? undefined : 'Outside the current find: shows all passages', run: () => this.goToPassage(id)}];
       }
       if (!words(query) || !await settled(signal)) return [];
-      const page = await api<{entries: ProjectMatch[]}>(`/projects/${projectId}/search?` + new URLSearchParams({query, scope: 'all'}));
+      // Ask for this text's Tibetan and this edition's translation only, so notes and other editions never fill the page (#329).
+      const filters: Record<string, string>[] = [{scope: 'source', text_version_id: edition.text_version_id}, {scope: 'target', translation_edition_id: edition.translation_edition_id}];
+      const pages = await Promise.all(filters
+        .map(filter => api<{entries: ProjectMatch[]}>(`/projects/${projectId}/search?` + new URLSearchParams({query, ...filter}))));
       if (signal.aborted) return [];
       const found: Entry[] = [], seen = new Set<number>();
-      for (const match of page.entries) {
+      for (const match of pages.flatMap(page => page.entries).sort((a, b) => (a.segment_id ?? 0) - (b.segment_id ?? 0))) {
         const here = match.segment_id !== null && (match.kind === 'source' ? match.text_version_id === edition.text_version_id : match.kind === 'target' && match.translation_edition_id === edition.translation_edition_id);
         if (!here || seen.has(match.segment_id!)) continue; seen.add(match.segment_id!);
         found.push({id: 'passage:' + match.segment_id, title: `Passage ${match.segment_id}`, section: 'Passages', detail: (match.preview_start > 0 ? '…' : '') + match.preview.trimStart(), detailLang: match.kind === 'source' ? 'bo' : undefined, run: () => this.goToPassage(match.segment_id!)});
@@ -1305,7 +1310,7 @@ class Workbench {
     processingPanel(panel.body, this.status?.processing ?? null, {projectId: project.project.project_id, pipeline: project.pipeline,
       history: async () => {await panel.set(false); await this.commands.run('processing.history');},
       settings: async () => {await panel.set(false); await this.openSettings('processing');},
-      check: async () => {const result = await api<{cli_version: string; authentication: string}>('/execution/preflight'); notify(`The AI is connected (${result.cli_version}).`);},
+      check: async () => {notify(connectionMessage(await api<ConnectionCheck>('/execution/preflight')));},
       changed: () => this.pollProcessing()});
   }
   private setPipeline(project: ProjectDetail, stage: PipelineStage) {
@@ -1725,7 +1730,7 @@ class Workbench {
     this.syncPairControls();this.syncToolbar();
     // A new passage, or a changed revision, draft or word grouping, renders the tab again; Review and Notes refresh themselves.
     if (render && this.inspectorMotion.open && (this.renderedPanel !== this.binding() || this.renderedState !== stateKey(state) && (this.tab === 'words' || this.tab === 'history'))) await this.renderPanel(!prepared);
-    else this.syncInspector();
+    else {if (render && this.tab === 'words' && termsKey(state) !== this.renderedTerms) this.refreshWords(true); this.syncInspector();}
   }
   private formatRow(article: HTMLElement, format: string) {
     article.dataset.format = format;const name=passageStyles.find(([value])=>value===format)?.[1]??format;
@@ -2069,7 +2074,7 @@ class Workbench {
     const base = this.selectedSide === 'source' ? state.segment.source_text : state.draft?.text ?? state.head?.target_text ?? '';
     return this.selectionBase === base ? {text: selected.text, side: this.selectedSide, start: selected.start, end: selected.end} : {text: selected.text, side: this.selectedSide, start: -1, end: -1};
   }
-  private answersKey = '';
+  private answersKey = ''; private renderedTerms = '';
   private words(state: SegmentState) {
     const selection = this.wordsSelection(state), answers = selectionAnswers({editionId: this.edition!.translation_edition_id, textVersionId: this.edition!.text_version_id, segmentId: this.active!, state, selection,
       addTerm: (tibetan, english) => this.addTerm(tibetan, english), catalogue: () => this.openSettings('dictionaries').then(() => {}), open: entry => this.openOrigin(entry)});
@@ -2077,7 +2082,7 @@ class Workbench {
   }
   /** Words answers the selection first; the AI commands, the alignment editor and Phonetics follow. */
   private wordsTab() {
-    const state = this.activeState!, answers = this.words(state); this.answers = answers;
+    const state = this.activeState!, answers = this.words(state); this.answers = answers; this.renderedTerms = termsKey(state);
     const groups = state.draft ? state.draft.alignment ?? [] : state.head?.alignment ?? [];
     this.inspectorBody.append(answers.node, passageTerms(state.terms ?? [], answers.tibetan, answers.english),
       this.wordsSection('research', 'Ask AI', body => this.researchPanel(body)),
@@ -2112,11 +2117,12 @@ class Workbench {
   }
   private scheduleWords() {clearTimeout(this.wordsTimer); this.wordsTimer = window.setTimeout(() => this.refreshWords(), 120);}
   /** A new selection in the active passage replaces the answers, without rebuilding the rest of Words. */
-  private refreshWords() {
+  private refreshWords(termsChanged = false) {
     const state = this.activeState;
-    if (!this.inspectorMotion.open || this.tab !== 'words' || !this.answers?.node.isConnected || !state || state.segment.segment_id !== this.active || this.selectionSegment !== this.active) return;
+    if (!this.inspectorMotion.open || this.tab !== 'words' || !this.answers?.node.isConnected || !state || state.segment.segment_id !== this.active || !termsChanged && this.selectionSegment !== this.active) return;
     const selection = this.wordsSelection(state), key = selection ? `${selection.side}:${selection.start}:${selection.end}:${selection.text}` : '';
-    if (key === this.answersKey) return;
+    if (key === this.answersKey && !termsChanged) return;
+    this.renderedTerms = termsKey(state);
     const previous = this.answers, answers = this.words(state); this.answers = answers; previous.node.replaceWith(answers.node); previous.dispose();
     this.inspectorBody.querySelector('.words-terms')?.replaceWith(passageTerms(state.terms ?? [], answers.tibetan, answers.english));
   }
@@ -2710,20 +2716,22 @@ class Workbench {
     readyState(article?.querySelector('.ready-action') ?? null, ready);
     this.sessions.get(id)?.status.set({stage: stageOf(ready, !!state.draft, !!state.head)});
     notify(ready ? 'Passage marked Ready.' : 'Ready marking removed.');
-    let updated = false;
-    try {
-      if (ready && advance && this.active === id && this.edition?.translation_edition_id === eid) {
-        updated = await this.moveUnresolved(1, true, id).catch(() => {notify('The next passage could not be opened.', true); return false;}) ?? false;
-      }
-      if (this.active === id && this.edition?.translation_edition_id === eid) await this.activate(id);
-    } finally {
-      // Refresh progress after the navigation lookup so it can settle first.
-      void this.pollProcessing().catch(() => {}); this.scheduleRailRefresh();
-      if (!updated && this.passageFilter !== 'all' && this.edition?.translation_edition_id === eid) {
-        const active = this.active, focused = document.activeElement?.matches(`.pair-row[data-segment="${active}"]`);
-        await this.viewport?.refresh();
-        if (active && focused && this.active === active && this.edition?.translation_edition_id === eid) this.passageLevel(active, false);
-      }
+    // The Ready is saved. What follows only moves on and refreshes, so a failure there is a plain notice that never
+    // rejects the completed Ready, and the passage filter still drops the readied passage (#360, #362).
+    const settled = <T>(step: () => Promise<T>) => step().then(value => ({ok: true, value}), () => ({ok: false, value: undefined}));
+    let updated = false, failure = ''; const saved = ready ? 'Ready is saved' : 'Ready is removed';
+    if (ready && advance && this.active === id && this.edition?.translation_edition_id === eid) {
+      const moved = await settled(() => this.moveUnresolved(1, true, id));
+      if (moved.ok) updated = moved.value ?? false; else failure = 'Ready is saved. The next passage could not be opened.';
+    }
+    if (this.active === id && this.edition?.translation_edition_id === eid && !(await settled(() => this.activate(id))).ok) failure ||= `${saved}. The passage could not be refreshed.`;
+    // Refresh progress after the navigation lookup so it can settle first.
+    void this.pollProcessing().catch(() => {}); this.scheduleRailRefresh();
+    if (failure) notify(failure);
+    if (!updated && this.passageFilter !== 'all' && this.edition?.translation_edition_id === eid) {
+      const active = this.active, focused = document.activeElement?.matches(`.pair-row[data-segment="${active}"]`);
+      if (!(await settled(async () => this.viewport?.refresh())).ok) {notify(`${saved}. Refresh the filter to update the list.`); return;}
+      if (active && focused && this.active === active && this.edition?.translation_edition_id === eid) this.passageLevel(active, false);
     }
   }
   /** Word matching off: accept the passage's edited text as its revision, without word links. */
@@ -2931,7 +2939,7 @@ class Workbench {
         this.quick.refresh();
       }
       const processing = status.processing, active = processing.active;
-      const signature = JSON.stringify([processing.counts, active?.job_id, active?.state, active?.stage, active?.completed, status.editions.map(item => [item.accepted, item.ready, item.last_edited_at])]);
+      const signature = JSON.stringify([processing.counts, active?.job_id, active?.state, active?.stage, active?.completed, status.editions.map(item => [item.accepted, item.ready, item.last_edited_at]), status.text_revision ?? 0]);
       const changed = !!this.statusSignature && signature !== this.statusSignature; this.statusSignature = signature;
       if (this.readyViewComplete && this.readyViewComplete === this.viewport) {
         const previous = this.status?.editions.find(item => item.translation_edition_id === eid);

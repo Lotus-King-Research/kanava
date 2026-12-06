@@ -75,4 +75,22 @@ test('100-project corpus reads 20,000 passages continuously with a bounded DOM a
   }
   expect(navigationMs).toBeLessThan(navigationBudgetMs); expect(searchMs).toBeLessThan(300);
   await page.screenshot({path: 'test-results/reader-scale.png'});
+
+  // #323: Go to while the Reader is still coming up from Translate near 19,500 is where the Reader settles,
+  // even when the Reader's own window at 19,500 arrives after Go to's.
+  await page.getByRole('button', {name: 'Translate', exact: true}).click();
+  await expect(page.getByRole('textbox', {name: 'Translation passage 19500', exact: true})).toBeInViewport();
+  let letGo = () => {}; const held = new Promise<void>(resolve => { letGo = resolve; }); let windows = 0;
+  await page.route(`**/editions/${edition}/reading-window`, async route => { if (windows++ === 0) await held; await route.continue(); });
+  await read.click();
+  await expect.poll(() => windows).toBeGreaterThan(0);
+  await page.keyboard.press('ControlOrMeta+p');
+  const go = page.getByRole('combobox', {name: 'Search', exact: true}); await expect(go).toBeFocused();
+  await go.fill('1'); await expect(page.getByRole('option', {name: /^Passage 1\b/})).toBeVisible();
+  await go.press('Enter'); await expect(go).toHaveCount(0);
+  letGo();
+  const first = page.locator('.reading-unit[data-segment="1"]');
+  await expect(first).toBeInViewport({timeout: 10000}); await page.waitForTimeout(1000); await expect(first).toBeInViewport();
+  await first.hover(); await first.getByRole('button', {name: 'Edit passage', exact: true}).click();
+  await expect(page.getByRole('textbox', {name: 'Translation passage 1', exact: true})).toBeFocused();
 });

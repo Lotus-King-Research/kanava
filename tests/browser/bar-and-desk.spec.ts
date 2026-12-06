@@ -57,6 +57,15 @@ test('one 52 px bar names the text, its edition and progress, and always marks t
   await context.close();
 });
 
+test('Check the AI connection names the provider it checked and does not vouch for another reviewer (#325)', async ({page}) => {
+  await rhythm(page);
+  await page.route('**/api/execution/preflight', route => route.fulfill({json: {schema_version: 1, cli_version: 'codex-cli 0.170.0', role: 'translation', provider: 'codex', review_provider: 'gemini'}}));
+  await bar(page).getByRole('button', {name: /^Processing/}).click();
+  await page.getByRole('dialog', {name: 'Processing', exact: true}).getByRole('button', {name: 'Check the AI connection', exact: true}).click();
+  await expect(page.locator('.notice').last()).toHaveText('The translation AI is connected: Codex (codex-cli 0.170.0). Reviews use Gemini, which this check does not cover.');
+  await expect(page.locator('.notice', {hasText: 'The AI is connected'})).toHaveCount(0);
+});
+
 test('processing is visible at all times, and blocked work shows a chip with Retry', async ({page}) => {
   const p = await alignment(page);
   const chip = bar(page).getByRole('button', {name: /^Processing/});

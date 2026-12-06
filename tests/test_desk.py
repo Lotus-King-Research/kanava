@@ -521,3 +521,25 @@ def test_the_library_shows_and_counts_what_waits_for_you_as_the_strip_does(tmp_p
     services.editor.ready(sorted(e['translation_edition_id'] for e in project['editions'])[0], 9,
                           ReadyInput(revision=1, acknowledge_findings=True), 'library-waiting-ready')
     assert desk.desk(services, [pid], overview=True)['projects'][pid]['overview']['waiting'] == 1
+
+
+def test_status_text_revision_follows_phonetics_and_passage_styles(library):
+    """#345: an idle Reader's poll sees another window's phonetic and style edits, which change no count."""
+    from kanava.contracts import FormattingInput, PhoneticEdit
+    s, p = library
+    pid = p['project']['project_id']
+    source_id, version = p['source_edition']['source_edition_id'], p['source_edition']['active_text_version_id']
+
+    def revision():
+        return desk.status(s, pid, version)['text_revision']
+
+    start = revision()
+    s.editor.formatting(version, 1, FormattingInput(operation_id='style', expected_revision=0, old_formatting='body', new_formatting='h1', reason='Title'))
+    styled = revision()
+    assert styled > start
+    initial = s.phonetics.generate(source_id, 1)
+    generated = revision()
+    s.phonetics.edit(source_id, 1, PhoneticEdit(operation_id='phonetic', expected_revision=initial.revision, text='Bö yik.', reason='Name.'),
+                     text_version_id=version)
+    assert revision() > generated >= styled
+    assert 'text_revision' not in desk.status(s, pid)

@@ -15,7 +15,8 @@ export interface ProjectQuery {query: string; scope: string}
 /** Where a match is: its kind, then its edition, source or note field, then its passage. */
 export function matchPlace(match: ProjectMatch) {
   const kind = ({source: 'Tibetan', target: 'Translation', annotations: 'Note'} as Record<string, string>)[match.kind] ?? match.kind;
-  return `${kind} · ${match.edition_name ?? match.source_name ?? match.field ?? 'Project note'}${match.segment_id ? ' · passage ' + match.segment_id : ''}`;
+  const field = match.field && ({body: 'Note', raw_apparatus: 'Apparatus', anchor_text: 'Anchor', lemma: 'Lemma', original_marker: 'Marker', tags: 'Tags', variants: 'Variant readings', reference: 'Reference'} as Record<string, string>)[match.field];
+  return `${kind} · ${match.edition_name ?? match.source_name ?? field ?? match.field ?? 'Project note'}${match.segment_id ? ' · passage ' + match.segment_id : ''}`;
 }
 /** A match's excerpt with the matched words marked. */
 export function matchExcerpt(match: ProjectMatch, className: string) {

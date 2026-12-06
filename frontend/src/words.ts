@@ -143,7 +143,7 @@ export function selectionAnswers(context: WordsContext) {
   if (!tibetan) { found.append(el('p', 'muted', selection ? 'Align this translation to find its Tibetan in earlier work.' : 'Earlier translations of a selection appear here.')); }
   else void (async () => {
     found.append(el('p', 'muted', 'Searching…'));
-    const data = await api<{entries: MemoryEntry[]}>('/memory?' + new URLSearchParams({q: tibetan, limit: '20'})); if (!alive) return;
+    const data = await api<{entries: MemoryEntry[]}>('/memory?' + new URLSearchParams({q: tibetan, limit: '20', per_passage: 'true'})); if (!alive) return;
     // This passage's own versions are in History. Every other passage once, at its best-ranked version; the same passage
     // in another edition of this text after the rest and labelled, so the first suggestion is never the passage you are
     // on (coherence review W7).
