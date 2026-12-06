@@ -261,6 +261,84 @@ def test_html_marks_and_markdown_cannot_execute_source_or_note_markup(published)
     assert '<script>' not in markdown and '&lt;script&gt;' in markdown
 
 
+def test_publication_keeps_editorial_replies_with_their_question(published):
+    import io
+
+    import docx
+    from bs4 import BeautifulSoup
+
+    from kanava.contracts import PublicationRender
+    from kanava.note_contracts import ThreadPost
+
+    services, project, request = published
+    pid = project['project']['project_id']
+    for note_id, parent_id, body in [
+        ('note-z', None, 'Which term should we use?'),
+        ('note-y', None, 'Separate question'),
+        ('a-reply-c', 'note-z', 'First answer'),
+        ('a-reply-b', 'note-z', 'Second answer'),
+        ('a-reply-a', 'a-reply-c', 'Details on the first answer'),
+    ]:
+        services.note_threads.post(pid, ThreadPost(operation_id='post-' + note_id, note_id=note_id,
+            edition_id=request.translation_edition_id, segment_id=1 if parent_id is None else None,
+            parent_id=parent_id, body=body, assigned_to='reviewer'))
+
+    document = capture(published, annotation_types=['editorial'])
+    assert [a.annotation_id for a in document.annotations] == ['note-y', 'note-z', 'a-reply-c', 'a-reply-b', 'a-reply-a']
+    snapshot = services.publications.render(pid, PublicationRender(
+        document_id=document.document_id, formats=['html', 'text', 'markdown', 'docx']), 'render-thread')
+    outputs = {output.format: services.publications.output(snapshot.publication_id, output.format)[1]
+               for output in snapshot.outputs}
+    soup = BeautifulSoup(outputs['html'], 'html.parser')
+    word = docx.Document(io.BytesIO(outputs['docx']))
+    for text in [soup.select_one('.notes').get_text(), outputs['text'].decode(), outputs['markdown'].decode(),
+                 '\n'.join(p.text for p in word.paragraphs)]:
+        entries = ['Which term should we use?', 'Editorial reply to note 2\nFirst answer',
+                   'Editorial reply to note 2\nSecond answer', 'Editorial reply to note 3\nDetails on the first answer']
+        positions = [text.index(entry) for entry in entries]
+        assert positions == sorted(positions)
+
+
+def test_paged_preview_keeps_publication_note_numbers_and_links(published):
+    from bs4 import BeautifulSoup
+
+    from kanava.contracts import PublicationRender
+
+    services, project, request = published
+    pid = project['project']['project_id']
+    version_id = project['source_edition']['active_text_version_id']
+    for note_id, segment_id, additional_segments, body in [
+        ('project-note', None, [], 'About the edition'),
+        ('early-note', 1, [], 'First passage only'),
+        ('shared-note', 1, [2], 'Both passages'),
+        ('later-note', 2, [], 'Second passage only'),
+    ]:
+        services.annotations.save(pid, note_id, AnnotationSave(operation_id='save-' + note_id, expected_revision=0,
+            annotation=AnnotationInput(type='research', body=body, text_version_id=version_id if segment_id else None,
+                                       segment_id=segment_id, additional_segments=additional_segments)))
+    request = request.model_copy(update={'annotation_types': ['research']})
+    app = create_app(services.workspace.repo.directory, allowed_hosts={'testserver'}, enable_workers=False)
+    with TestClient(app, headers={'X-Kanava-Client': 'local'}) as client:
+        response = client.post(f'/api/projects/{pid}/publication-preview?start=1&limit=1', json=request.model_dump())
+        assert response.status_code == 200, response.text
+        preview = BeautifulSoup(response.json()['html'], 'html.parser')
+        document = capture(published, annotation_types=['research'])
+        snapshot = services.publications.render(pid, PublicationRender(document_id=document.document_id, formats=['html']), 'save-html')
+        response = client.get(f'/api/publications/{snapshot.publication_id}/preview')
+        assert response.status_code == 200, response.text
+        saved = BeautifulSoup(response.content, 'html.parser')
+
+    assert not preview.select_one('#unit-1')
+    assert [entry['id'] for entry in preview.select('.notes li')] == ['note-1', 'note-3', 'note-4']
+    for html in [preview, saved]:
+        calls = html.select('#unit-2 .note-calls a')
+        assert [(link.get_text(), link['href']) for link in calls] == [('3', '#note-3'), ('4', '#note-4')]
+        for link, body in zip(calls, ['Both passages', 'Second passage only'], strict=True):
+            entry = html.select_one(link['href'])
+            assert body in entry.get_text()
+            assert entry['value'] == link.get_text()
+
+
 def test_render_failure_publishes_no_partial_artifacts_or_snapshot(published, monkeypatch):
     from kanava import publication_render
     from kanava.contracts import PublicationRender
