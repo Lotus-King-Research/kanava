@@ -33,9 +33,14 @@ export class Appearance {
     for (const type of ['wheel', 'touchmove']) document.addEventListener(type, () => { this.scrollRevision++; }, {passive: true});
     document.addEventListener('keydown', event => { if (['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown'].includes(event.key)) this.scrollRevision++; });
   }
-  async setContext(projectId: string | null, view: View) {
-    const sequence = ++this.sequence; await this.save().catch(report);
-    const context = await retryRead<Context>('/appearance/context?' + new URLSearchParams({...(projectId ? {project_id: projectId} : {}), view}));
+  readContext(projectId: string | null, view: View) {
+    return retryRead<Context>('/appearance/context?' + new URLSearchParams({...(projectId ? {project_id: projectId} : {}), view}));
+  }
+  async setContext(projectId: string | null, view: View, prefetched?: Promise<Context>) {
+    const sequence = ++this.sequence;
+    const read = this.pending || this.saveFlight ? undefined : prefetched;
+    await this.save().catch(report);
+    const context = await (read ?? this.readContext(projectId, view));
     if (sequence !== this.sequence) return;
     this.install(context); this.recoverInherited(); this.apply(); if (this.panelNode?.isConnected) this.panel(this.panelNode);
   }

@@ -198,4 +198,8 @@ def test_cold_html_preview_uses_pinned_variable_fonts_without_static_conversion(
     assert 'font-weight:400 700' in preview['html']
     assert 'data:font/ttf;base64,' in preview['html']
     assert preview['shown_units'] == 4
+    workbench = s.publications.preview(pid, request, workbench_fonts=True)
+    assert 'url("/fonts/NotoSerifTibetan.ttf")' in workbench['html']
+    assert 'data:font/ttf;base64,' not in workbench['html']
+    assert workbench['preview_content_sha256'] == preview['preview_content_sha256']
     assert authority_counts(s) == before

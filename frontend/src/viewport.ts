@@ -28,7 +28,9 @@ export function join(before: Item | undefined, item: Item): Join {
 export type ViewUnit = {row?: Row; segment_id: number; source_text: string; source_content?: SourceContent; target_text: string | null; target_marks: Mark[]; phonetic_text: string | null; type: string; formatting: string; ready: boolean; draft_ref: string | null; diagnostics: {code: string; message: string}[]};
 type Note = {segment_id: number | null; anchor_status: string; data?: {additional_segments?: number[]}};
 export type ReadingPosition = {text_version_id: string; segment_id: number; side: Side; offset: number; inset: number; layout: Layout};
-type Index = {text_version_id: string; total: number; items: Item[]; counts?: Record<string, number>};
+type PositionState = {position: ReadingPosition | null; version: number};
+type ViewWindow = {text_version_id: string; units: ViewUnit[]; annotations: Note[]; rows?: Row[]};
+type Index = {text_version_id: string; total: number; items: Item[]; counts?: Record<string, number>; workspace_position?: PositionState; first_window?: ViewWindow | null};
 export const layouts: Record<Layout, string> = {target_source: 'Translation + Tibetan', target: 'Translation', target_phonetics: 'Translation + phonetics', target_phonetics_source: 'Translation + phonetics + Tibetan', source: 'Tibetan'};
 
 // Prefix sums retain measured heights without scanning 20,000 rows for every scroll event.
@@ -59,6 +61,7 @@ export class TextViewport {
   get pendingRefresh() { return this.deferred.size > 0; }
   private layout: Layout = 'target_source'; private alive = true; private frame = 0; private saving: Promise<void> | null = null; private saveTimer = 0; private version = 0; private dirty = false;
   private position: ReadingPosition | null = null; private retained: ReadingPosition | null = null; private arranging = false; private expectedScroll = 0; private ready = false; private width = 0;
+  private opening = true;
   private observer = new ResizeObserver(() => this.measure()); private surfaceObserver = new ResizeObserver(() => { if (this.width !== this.canvas.clientWidth) { this.width = this.canvas.clientWidth; this.reflow(); } });
   private onScroll = () => { if (!this.arranging || Math.abs(this.scroll.scrollTop - this.expectedScroll) > 1) { this.position = this.capturePosition(); this.changed(); } this.expectedScroll = this.scroll.scrollTop; this.schedule(); };
   private onSelection = () => this.schedule();
@@ -106,19 +109,29 @@ export class TextViewport {
 
   contains(id:number) { return this.indices.has(id); }
   async mount(query = '', scope = 'all', status = 'all') {
-    const [index, state] = await Promise.all([
-      api<Index>(`${this.endpoint('index')}?query=${encodeURIComponent(query)}&scope=${encodeURIComponent(scope)}&status=${encodeURIComponent(status)}`),
-      api<{position: ReadingPosition | null; version: number}>(this.endpoint('position')),
-    ]);
-    if (!this.alive) return; this.index = index; this.version = state.version;
     let pending: ReadingPosition | null = null;
     try { pending = JSON.parse(recoveryStorage.getItem(this.key) ?? 'null')?.position ?? null; } catch { /* Retain an unreadable recovery copy. */ }
-    const recovered = pending?.text_version_id === index.text_version_id && Number.isSafeInteger(pending.segment_id) && Number.isSafeInteger(pending.offset) && pending.offset >= 0 && Number.isFinite(pending.inset) && Math.abs(pending.inset) <= 2000 && ['source', 'target', 'phonetic'].includes(pending.side) && Object.hasOwn(layouts, pending.layout);
-    this.position = recovered ? pending : state.position;
+    const valid = pending && Number.isSafeInteger(pending.segment_id) && Number.isSafeInteger(pending.offset) && pending.offset >= 0 && Number.isFinite(pending.inset) && Math.abs(pending.inset) <= 2000 && ['source', 'target', 'phonetic'].includes(pending.side) && Object.hasOwn(layouts, pending.layout) ? pending : null;
+    const params = new URLSearchParams({query, scope, status});
+    const sourceEditor = !!this.editor?.dataPath;
+    if (!sourceEditor) {
+      params.set('view', this.editor ? 'editor' : 'reader');
+      if (valid?.text_version_id === this.edition.text_version_id) params.set('recovered_segment', String(valid.segment_id));
+    }
+    const [index, position] = await Promise.all([
+      api<Index>(`${this.endpoint('index')}?${params}`),
+      sourceEditor ? api<PositionState>(this.endpoint('position')) : undefined,
+    ]);
+    const state = position ?? index.workspace_position ?? await api<PositionState>(this.endpoint('position'));
+    if (!this.alive) return; this.index = index; this.version = state.version;
+    const recovered = valid?.text_version_id === index.text_version_id;
+    this.position = recovered ? valid : state.position;
     if (this.position?.text_version_id !== index.text_version_id) this.position = null;
     if (this.editor && this.position?.side === 'phonetic') this.position = {...this.position, side: 'source', offset: 0};
     this.layout = this.position?.layout && this.position.layout in layouts ? this.position.layout : 'target_source'; this.canvas.dataset.parts = String(this.parts);
     this.indices = new Map(index.items.map((item, i) => [item.segment_id, i]));
+    const first = index.first_window;
+    if (first?.text_version_id === index.text_version_id) for (const data of first.units) this.cacheUnit(data, first);
     if(this.bare)this.scroll.replaceChildren(this.notice,this.canvas);else if(this.controls){this.controls.replaceChildren(this.toolbar);this.scroll.replaceChildren(this.notice,this.canvas);}else this.scroll.replaceChildren(this.toolbar,this.canvas); this.scroll.classList.toggle('reader-view', !this.editor); this.scroll.classList.add(this.editor ? 'continuous-editor' : 'continuous-reader'); this.scroll.dataset.virtualized = 'true';
     const layout = select(Object.entries(layouts).map(([value, label]) => ({value, label})), this.layout);
     layout.onchange = () => this.setLayout(layout.value as Layout);
@@ -140,7 +153,8 @@ export class TextViewport {
     document.addEventListener('kanava:retain-selection', this.keepSelection); document.addEventListener('kanava:before-appearance', this.beforeAppearance); document.addEventListener('kanava:after-appearance', this.afterAppearance);
     document.fonts.addEventListener('loadingdone', this.fontsLoaded); this.surfaceObserver.observe(this.canvas);
     if (!this.position || !this.indices.has(this.position.segment_id)) this.position = this.start(index.items[0].segment_id);
-    this.place(this.position); this.renderWindow(); await this.ensure(this.position.segment_id); if (recovered) this.changed();
+    this.place(this.position); this.renderWindow(); await this.ensure(this.position.segment_id);
+    this.opening = false; this.schedule(); if (recovered) this.changed();
   }
   // An editor passage starts below the text area's top padding, so the tools above its first line stay in view.
   private start(id: number): ReadingPosition { return {text_version_id: this.index.text_version_id, segment_id: id, side: this.editor || this.layout === 'source' ? 'source' : 'target', offset: 0, inset: this.editor ? parseFloat(getComputedStyle(this.scroll).paddingTop) || 0 : 0, layout: this.layout}; }
@@ -203,9 +217,19 @@ export class TextViewport {
       if (!this.cache.has(id) && !this.loading.has(id) && !this.failed.has(id)) needed.push(id);
     }
     this.arrange();
-    if (needed.length) void this.load(needed.slice(0, 120));
+    const visibleFirst = Math.max(0, this.heights.at(Math.max(0, top)));
+    // Load the visible text before passages kept ahead of scrolling.
+    let load = needed;
+    if (this.opening && needed.length) {
+      const visibleLast = this.heights.at(Math.max(0, top + this.scroll.clientHeight));
+      load = needed.filter(id => {
+        const index = this.indices.get(id)!;
+        return id === this.position?.segment_id || index >= visibleFirst && index <= visibleLast;
+      });
+    }
+    if (load.length) void this.load(load.slice(0, 120));
     for (const id of this.cache.keys()) if (this.cache.size > 400 && !this.mounted.has(id)) { this.cache.delete(id); this.notes.delete(id); }
-    const visible = this.index.items[Math.max(0, this.heights.at(Math.max(0, top)))];
+    const visible = this.index.items[visibleFirst];
     this.status.textContent = `Passage ${visible?.segment_id ?? 1} of ${this.index.total}`;
     this.onRender?.();
   }
@@ -235,15 +259,19 @@ export class TextViewport {
   neighbour(id: number, direction: number) { return this.index.items[(this.indices.get(id) ?? -1) + direction]?.segment_id; }
   /** Whether a passage keeps its boundaries, as an original source object does: it can be neither split nor joined. */
   fixedBoundaries(id: number | undefined) { return id !== undefined && !!this.index.items[this.indices.get(id) ?? -1]?.fixed_boundaries; }
+  private cacheUnit(data: ViewUnit, response: ViewWindow) {
+    data.row = response.rows?.find(row => row.segment.segment_id === data.segment_id);
+    this.cache.set(data.segment_id, data);
+    this.notes.set(data.segment_id, response.annotations.filter(note => note.segment_id === data.segment_id || note.data?.additional_segments?.includes(data.segment_id)));
+  }
   private async fetch(ids: number[]) {
     ids.forEach(id => { this.loading.add(id); this.failed.delete(id); });
     try {
-      const response = await api<{text_version_id: string; units: ViewUnit[]; annotations: Note[]; rows?: Row[]}>(this.endpoint('window'), 'POST', {segment_ids: ids});
+      const response = await api<ViewWindow>(this.endpoint('window'), 'POST', {segment_ids: ids});
       if (!this.alive) return; if (response.text_version_id !== this.index.text_version_id) throw new Error('The source version changed. Reopen this reading view.');
       for (const data of response.units) {
         if (!this.mounted.has(data.segment_id)) continue;
-        data.row = response.rows?.find(row => row.segment.segment_id === data.segment_id);
-        this.cache.set(data.segment_id, data); this.notes.set(data.segment_id, response.annotations.filter(note => note.segment_id === data.segment_id || note.data?.additional_segments?.includes(data.segment_id)));
+        this.cacheUnit(data, response);
         const old = this.mounted.get(data.segment_id);
         if (old && !old.classList.contains('reading-placeholder')) {
           if (this.editor) { if (data.row) data.row = this.editor.update(data.row, data); }

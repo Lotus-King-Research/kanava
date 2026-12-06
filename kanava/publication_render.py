@@ -68,7 +68,7 @@ def static_font(content, weight):
     return result.getvalue()
 
 
-def stylesheet(style, fonts, document=None):
+def stylesheet(style, fonts, document=None, *, workbench_fonts=False):
     values = validate(style["values"], partial=False)
     css = []
     roles = [
@@ -85,9 +85,14 @@ def stylesheet(style, fonts, document=None):
         # and PDF. Retain the exact pinned font bytes instead of instantiating
         # every weight in Python on the latency-sensitive preview path.
         # Word still receives static, weight-aliased faces through docx_fonts.
-        encoded = base64.b64encode(fonts[name]).decode("ascii")
+        if workbench_fonts:
+            src = f'url("/fonts/{name}") format("truetype")'
+            if name == 'NotoSerifTibetan.ttf':
+                src = 'url("/fonts/NotoSerifTibetan.woff2") format("woff2"), ' + src
+        else:
+            src = f'url(data:font/ttf;base64,{base64.b64encode(fonts[name]).decode("ascii")}) format("truetype")'
         css.append(
-            f'@font-face{{font-family:"{family}";font-style:{italic};font-weight:{weight_range};src:url(data:font/ttf;base64,{encoded}) format("truetype");font-display:block}}'
+            f'@font-face{{font-family:"{family}";font-style:{italic};font-weight:{weight_range};src:{src};font-display:block}}'
         )
     bindings = []
     for parameter in REGISTRY:
@@ -203,18 +208,19 @@ def image_html(ref, alt, assets):
     return '<figure class="source-facsimile"><img src="data:' + media + ';base64,' + base64.b64encode(raw).decode('ascii') + '" alt="' + html.escape(alt, quote=True) + '"></figure>'
 
 
-def render_html(document: PublicationDocument, style, fonts, assets=None):
+def render_html(document: PublicationDocument, style, fonts, assets=None, *, workbench_fonts=False):
     escape = html.escape
+    font_sources = "&#39;self&#39;" if workbench_fonts else "data:"
     parts = [
         '<!doctype html><html lang="'
         + escape(document.target_language or "bo", quote=True)
         + '"><head><meta charset="utf-8">',
         '<meta name="viewport" content="width=device-width,initial-scale=1">',
-        '<meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; style-src &#39;unsafe-inline&#39;; font-src data:; img-src data:; base-uri &#39;none&#39;; form-action &#39;none&#39;">',
+        f'<meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; style-src &#39;unsafe-inline&#39;; font-src {font_sources}; img-src data:; base-uri &#39;none&#39;; form-action &#39;none&#39;">',
         "<title>"
         + escape(document.title)
         + "</title><style>"
-        + stylesheet(style, fonts, document)
+        + stylesheet(style, fonts, document, workbench_fonts=workbench_fonts)
         + "</style></head><body><article>",
         '<h1 class="title">' + escape(document.title) + "</h1>",
         '<p class="meta">'

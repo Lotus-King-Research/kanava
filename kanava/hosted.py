@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field, ValidationError
 from starlette.requests import Request as ASGIRequest
 
 from .accounts import Accounts
-from .api import create_app
+from .api import compressed_static, create_app
 from .codex_updates import codex_updates
 from .errors import KanavaError, fail
 from .integrity import digest, json_bytes
@@ -148,7 +148,13 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
             response = await next_call(request)
         except KanavaError as exc:
             response = JSONResponse(exc.payload(), status_code=exc.status)
-        response.headers['Cache-Control'] = 'no-store' if not request.url.path.startswith('/assets/') else 'public,max-age=3600'
+        if request.url.path.startswith('/assets/'):
+            response.headers['Cache-Control'] = 'public,max-age=3600'
+        elif request.url.path.startswith('/fonts/') and response.status_code in {200, 206, 304}:
+            # Revalidate against the selected library, whose retained fonts can differ.
+            response.headers['Cache-Control'] = 'private,no-cache'
+        else:
+            response.headers['Cache-Control'] = 'no-store'
         if revision := os.environ.get('KANAVA_REVISION'):
             response.headers['X-Kanava-Revision'] = revision
         response.headers['X-Content-Type-Options'] = 'nosniff'
@@ -359,16 +365,14 @@ def create_hosted_app(directory, origin: str, *, enable_workers=True, max_execut
             request = ASGIRequest(scope)
             # Login styling is public; translation files, fonts and every data endpoint are authenticated.
             if request.url.path.startswith('/assets/'):
-                from starlette.staticfiles import StaticFiles
                 asset_scope = {**scope, 'root_path': scope.get('root_path', '') + '/assets'}
-                return await StaticFiles(directory=DIST / 'assets')(asset_scope, receive, send)
+                return await compressed_static(DIST / 'assets')(asset_scope, receive, send)
             try:
                 account = authenticated(request)
             except KanavaError as exc:
                 if request.url.path.startswith('/fonts/'):
-                    from starlette.staticfiles import StaticFiles
                     font_scope = {**scope, 'root_path': scope.get('root_path', '') + '/fonts'}
-                    return await StaticFiles(directory=DIST / 'fonts')(font_scope, receive, send)
+                    return await compressed_static(DIST / 'fonts')(font_scope, receive, send)
                 response = (JSONResponse(exc.payload(), status_code=exc.status) if request.url.path.startswith('/api/')
                             else RedirectResponse('/login', status_code=303))
                 return await response(scope, receive, send)

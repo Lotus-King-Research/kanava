@@ -10,10 +10,12 @@ from typing import Literal
 from urllib.parse import unquote
 
 from fastapi import Depends, FastAPI, Header, Query, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
+from starlette.middleware.gzip import GZipMiddleware
 
 from . import __version__, appearance, model_catalog
 from .annotations import Annotations
@@ -161,6 +163,10 @@ class Services:
         self.external_reviews = ExternalReviews(self)
         from .golden import GoldenEditions
         self.golden = GoldenEditions(self)
+
+
+def compressed_static(directory):
+    return GZipMiddleware(StaticFiles(directory=directory), compresslevel=4, exclude_content_types=("font/woff2",))
 
 
 def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=None, enable_workers=True) -> FastAPI:
@@ -425,8 +431,12 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
             return {"rows": result, "total": total, "next_after": rows[-1][0] if len(rows) == limit else None}
 
     @app.get('/api/editions/{edition_id}/reading-index')
-    def reading_index(edition_id: str, query: str = '', scope: str = 'all', status: str = 'all'):
+    def reading_index(edition_id: str, query: str = '', scope: str = 'all', status: str = 'all',
+                      view: Literal['editor', 'reader'] | None = None, recovered_segment: int | None = None):
         # The index already contains JSON values, even for its largest documents.
+        if view:
+            index, position, first_window = services.reading.opening(edition_id, query, scope, status, view, recovered_segment)
+            return JSONResponse({**index, 'workspace_position': position, 'first_window': jsonable_encoder(first_window)})
         return JSONResponse(services.reading.index(edition_id, query, scope, status))
 
     @app.get('/api/editions/{edition_id}/unresolved')
@@ -1074,10 +1084,10 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
 
     dist = Path(__file__).resolve().parent.parent / "frontend" / "dist"
     if (dist / "assets").is_dir():
-        app.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
+        app.mount("/assets", compressed_static(dist / "assets"), name="assets")
     fonts = r.directory / "fonts" if (r.directory / "fonts" / "manifest.json").is_file() else dist / "fonts"
     if fonts.is_dir():
-        app.mount("/fonts", StaticFiles(directory=fonts), name="fonts")
+        app.mount("/fonts", compressed_static(fonts), name="fonts")
     # The installable window (stage 6): its icons, its manifest, the service worker that explains a stopped
     # server, and the script that opens the page in its last theme. They live beside index.html.
     if (dist / "icons").is_dir():

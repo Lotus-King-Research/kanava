@@ -12,6 +12,7 @@ from kanava.contracts import (
     Guidelines,
     PolicyInput,
     ReadingPositionSave,
+    ReadingWindow,
     ReadyInput,
 )
 from kanava.errors import KanavaError
@@ -27,6 +28,23 @@ def library(tmp_path):
 
 def edition(summary, purpose):
     return next(item for item in summary['editions'] if item['purpose'] == purpose)
+
+
+@pytest.mark.parametrize('view', ['editor', 'reader'])
+def test_opening_index_uses_the_same_position_and_passages(library, view):
+    s, project = library
+    pid = project['project']['project_id']
+    eid = edition(desk.status(s, pid), 'readable')['translation_edition_id']
+    source = project['source_edition']['active_text_version_id']
+    s.reading.save_position(eid, ReadingPositionSave(expected_version=0,
+        position={'text_version_id': source, 'segment_id': 3}), view)
+
+    for recovered, ids in ((None, [3, 4]), (2, [2, 3, 4])):
+        index, state, first = s.reading.opening(eid, '', 'all', 'all', view, recovered)
+        assert index == s.reading.index(eid)
+        assert state == s.reading.position(eid, view)
+        assert state['position']['segment_id'] == 3
+        assert first == s.reading.window(eid, ReadingWindow(segment_ids=ids), editable=view == 'editor')
 
 
 def test_status_reports_progress_per_edition_and_the_waiting_pipeline(library):
