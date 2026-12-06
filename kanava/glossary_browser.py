@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import nullcontext
 
 from .contracts import DictionaryResource, Identity, Model, Offset
 from .errors import KanavaError, fail
@@ -77,10 +78,10 @@ def overview(services, project_id, edition_id):
                 'legacy_selection': not bool(version)}
 
 
-def choose(services, project_id, request, operation_id):
+def choose(services, project_id, request, operation_id, *, db=None):
     r = services.workspace.repo
     payload = {'project_id': project_id, 'glossary_selection': request.model_dump()}
-    with r.transaction() as db:
+    with (r.transaction() if db is None else nullcontext(db)) as db:
         prior = r.operation(db, operation_id, payload)
         if prior is not None:
             return prior
