@@ -529,7 +529,10 @@ def test_status_text_revision_follows_phonetics_and_passage_styles(library):
     s, p = library
     pid = p['project']['project_id']
     source_id, version = p['source_edition']['source_edition_id'], p['source_edition']['active_text_version_id']
-    revision = lambda: desk.status(s, pid, version)['text_revision']
+
+    def revision():
+        return desk.status(s, pid, version)['text_revision']
+
     start = revision()
     s.editor.formatting(version, 1, FormattingInput(operation_id='style', expected_revision=0, old_formatting='body', new_formatting='h1', reason='Title'))
     styled = revision()
