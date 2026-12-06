@@ -16,7 +16,6 @@ jobs:
   test:
     name: ${{ matrix.name }}${{ matrix.shard && format(' ({0})', matrix.shard) || '' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
     strategy:
       fail-fast: false
       matrix:
@@ -60,17 +59,22 @@ jobs:
       # Python publication tests also use Chromium to render PDFs.
       - run: npx playwright install --with-deps chromium --only-shell
       - if: matrix.suite == 'python'
+        timeout-minutes: 6
         run: uv run --no-sync pytest -ra --ci-shard "$KANAVA_SHARD"
         env:
           KANAVA_SHARD: ${{ matrix.shard }}
       # Each shard starts a fresh test library with one Playwright worker.
       - if: matrix.suite == 'browser'
+        timeout-minutes: 6
         run: npm run test:e2e -- --shard="$KANAVA_SHARD" --grep-invert @reader-scale
         env:
           KANAVA_SHARD: ${{ matrix.shard }}
       - if: matrix.suite == 'reader-scale'
+        timeout-minutes: 6
         run: npm run test:e2e -- --grep @reader-scale
       - if: matrix.suite == 'policy-scale'
+        # Allow two minutes for the fixture server, five for the test and time for teardown.
+        timeout-minutes: 8
         run: npm run test:e2e -- --config=playwright.policy-scale.config.ts
 
   required:

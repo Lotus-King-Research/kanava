@@ -198,12 +198,15 @@ def status(services, project_id: str, *, db=None, for_approval=False) -> dict:
                 WHERE j.project_id=? ORDER BY j.created_at,j.id""", (project_id,)):
             payload = json.loads(row['payload'])
             if row['kind'] == 'backfill':
-                # A backfill checks editions in key order, a switch's every edition and a policy check its own: one its
-                # cursor has passed is done, even when the job failed later; until it finishes, more work can follow
-                # for the rest.
-                after = payload.get('after')
-                targets = [entry['edition_id'] for entry in payload['editions']] if 'editions' in payload else edition_ids
-                payload = {**payload, 'edition_ids': sorted(e for e in targets if e in edition_ids and (not after or e >= after[0]))}
+                # Completed checks show their scope. Pending checks affect the editions their cursor has yet to finish.
+                after = payload.get('after') if row['state'] != 'completed' else None
+                targets = edition_ids
+                if 'editions' in payload:
+                    targets = [entry['edition_id'] for entry in payload['editions']]
+                elif 'edition_id' in payload:
+                    targets = [payload['edition_id']]
+                payload = {**payload, 'edition_ids': sorted(e for e in targets if e in edition_ids
+                    and (not after or e > after[0] or (e == after[0] and after[1] is not None)))}
                 if not payload['edition_ids']:
                     continue
             elif (row['kind'] not in job_kinds or payload.get('source_edition_id') != source.source_edition_id

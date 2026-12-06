@@ -239,6 +239,31 @@ def test_rebuild_clears_a_marked_done_directory_from_an_older_run(library, monke
     assert not done.exists()
 
 
+def test_rebuild_reports_directory_scan_failure_before_continuing(library, monkeypatch):
+    directory, _ = library
+    partial = directory / f"{STAGE}.partial-interrupted"
+    partial.mkdir()
+    (partial / "source.json").write_text(json.dumps({
+        "library_id": "library_rebuild", "source_schema": storage.SCHEMA_VERSION, "schema": OTHER}))
+
+    def reject_scan(scan):
+        def guarded(path):
+            if path in (directory, str(directory)):
+                raise PermissionError("cannot scan the library")
+            return scan(path)
+        return guarded
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "scandir", reject_scan(os.scandir))
+        patch.setattr(os, "listdir", reject_scan(os.listdir))
+        with pytest.raises(PermissionError, match="cannot scan the library"):
+            rebuild(directory, schema=storage.SCHEMA_VERSION)
+        with pytest.raises(PermissionError, match="cannot scan the library"):
+            rebuild(directory, schema=OTHER, swap=True)
+    assert partial.is_dir() and Repository(directory).schema == storage.SCHEMA_VERSION
+    assert rebuild(directory, schema=storage.SCHEMA_VERSION)["unchanged"] and not partial.exists()
+
+
 def test_cleanup_interrupted_after_marker_removal_allows_the_next_swap(library, monkeypatch):
     directory, _ = library
     rmdir = Path.rmdir
