@@ -459,6 +459,12 @@ class PolicyInput(Model):
     active: bool = True
     selected_only: bool = Field(default=False, exclude_if=lambda v: not v)
 
+    @model_validator(mode="after")
+    def unique_entry_ids(self):
+        if len({entry.entry_id for entry in self.entries}) != len(self.entries):
+            raise ValueError("Glossary entry IDs must be unique within a collection.")
+        return self
+
 
 class GlossaryDraftEntry(GlossaryEntry):
     headword: str = ""

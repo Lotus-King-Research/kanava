@@ -148,6 +148,7 @@ Native translation backups continue to exclude passwords, sessions, credential s
 `kanava agent COMMAND --help` gives each command's arguments. The common setup options:
 
 - `translate --url URL --policy FILE --operation-id ID` imports a Lotsawa House page and starts processing. `prepare` takes `--url URL` or `--text FILE` and leaves processing paused until `control JOB resume`. `start PROJECT --policy FILE --operation-id ID` runs an existing project's selected source and active editions.
+- Replaying `translate` reports the existing job's current state. Use `control JOB resume` to resume a paused job. If another client changes the source's processing during `start` setup, the server returns a conflict. The installed policy revision's history links to the retained file.
 - `--word-translation` adds the Word translation; `--no-word-matching` creates the project with [word matching](TRANSLATION-WORKFLOW.md#word-matching) off; `--fully-automatic` switches every pipeline stage on; `--auto-fix [ROUNDS]` sets the correction limit (1–5, default 3).
 - `--parallel 1–16` (default 4) and `--batch-size 1–100` set concurrency and batching ([TRANSLATION-WORKFLOW.md](TRANSLATION-WORKFLOW.md#the-pipeline)).
 

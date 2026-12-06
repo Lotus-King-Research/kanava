@@ -30,6 +30,7 @@ from .contracts import (
     PairRevision,
     PipelineRun,
     ProcessingSettings,
+    ProcessInput,
     Project,
     Proposal,
     ReviewEvent,
@@ -353,10 +354,10 @@ class Pipeline:
             return bool(db.execute("SELECT 1 FROM jobs WHERE id=? AND json_extract(payload,'$.review_format_retries')>0 "
                                    "AND json_extract(payload,'$.review_retry_at') IS NOT NULL", (run.job_id,)).fetchone())
 
-    def control(self, job_id: str, action: str, expected_state: str | None = None):
+    def control(self, job_id: str, action: str, expected_state: str | None = None, *, db=None, superseded_by=None):
         if action not in {'pause', 'cancel', 'resume', 'retry'}:
             fail('SCHEMA_INVALID', 'Unknown processing action.')
-        with self.r.transaction() as db:
+        with (self.r.transaction() if db is None else nullcontext(db)) as db:
             row = db.execute('SELECT id,state,run_id,kind,payload,error FROM jobs WHERE id=?', (job_id,)).fetchone()
             if not row:
                 fail('NOT_FOUND', 'The processing run does not exist.', 404)
@@ -368,8 +369,12 @@ class Pipeline:
             if action in {'resume', 'retry'} and row['state'] == 'running':
                 fail('REVISION_CONFLICT', 'The run is still active; it cannot be started a second time.', 409)
             payload = json.loads(row['payload'])
+            if target == 'queued' and (replacement := payload.get('superseded_by')):
+                fail('REVISION_CONFLICT', f'Translation moved to job {replacement}. Resume that job.', 409)
             format_wait = payload.get('review_format_retries') and payload.get('review_retry_at') is not None
             db.execute("UPDATE jobs SET payload=json_remove(payload,'$.pipeline_paused') WHERE id=?", (job_id,))
+            if superseded_by is not None:
+                db.execute("UPDATE jobs SET payload=json_set(payload,'$.superseded_by',?) WHERE id=?", (superseded_by, job_id))
             if target == 'queued':
                 db.execute("UPDATE jobs SET payload=json_remove(payload,'$.review_retry_at') WHERE id=?", (job_id,))
             if target == 'queued' and row['kind'] in {'pipeline', 'review'}:
@@ -379,8 +384,38 @@ class Pipeline:
             stopped = row['state'] in {'failed', 'blocked', 'cancelled'} or (row['state'] == 'paused' and row['error'])
             if action == 'retry' or (action == 'resume' and (format_wait or stopped)):
                 self.w.audit(db, job_id, 'pipeline.retry_budget_reset', {})
-        self.wake.set()
+            self.r.after_commit(db, self.wake.set)
         return {'job_id': job_id, 'state': target}
+
+    def enqueue(self, project_id: str, request: ProcessInput, operation_id: str, *, db=None):
+        payload = {"project_id": project_id, "request": request.model_dump()}
+        with (self.r.transaction() if db is None else nullcontext(db)) as db:
+            previous = self.r.operation(db, operation_id, payload)
+            if previous is not None:
+                return previous
+            source, _ = self.r.entity(db, request.source_edition_id, SourceEdition, "source_edition")
+            if source.project_id != project_id or len(set(request.edition_ids)) != len(request.edition_ids):
+                fail("TARGET_MISMATCH", "Choose distinct editions from this project's source edition.")
+            for eid in request.edition_ids:
+                edition = self.w.edition(db, eid)
+                if (edition.project_id, edition.source_edition_id, edition.text_version_id) != (
+                        project_id, source.source_edition_id, source.active_text_version_id):
+                    fail("TARGET_MISMATCH", "Requested editions do not share this exact source edition/version.")
+            # Imported English is never retranslated; it is aligned and accepted as it stands.
+            kept = self.s.imported_acceptance.imported(db, request.edition_ids)
+            editions = [eid for eid in request.edition_ids if eid not in kept]
+            if not editions:
+                fail("IMPORTED_ENGLISH", "Imported English is never retranslated. Use Align imported English in Processing to accept it unchanged.", 409)
+            result = {"job_id": self.s.projects._enqueue(db, project_id, request.source_edition_id, editions,
+                automatic=False, max_parallel_segments=request.max_parallel_segments, processing=request.processing)}
+            if kept:
+                result["imported_editions_kept"] = kept
+                self.w.audit(db, project_id, "pipeline.imported_english_kept", {"edition_ids": kept, "job_id": result["job_id"]})
+            if request.processing is not None and request.processing.mode == "batch":
+                result["requested_batch_size"] = request.processing.batch_size
+            self.r.finish_operation(db, operation_id, payload, result)
+            self.r.after_commit(db, self.wake.set)
+            return result
 
     def _move_job(self, db, row, state):
         db.execute('UPDATE jobs SET state=?,error=NULL,updated_at=? WHERE id=?', (state, now(), row['id']))
