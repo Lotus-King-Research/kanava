@@ -24,10 +24,12 @@ def selection(r, db, project_id):
     return shared, choice.get("collection_id"), bool(version)
 
 
-def governs(policy, project_id, edition_id, shared, chosen):
-    """Whether an active collection applies to a project's edition: its own project or edition collection,
-    its chosen glossary, or a shared collection it uses."""
-    if not policy["active"]:
+def governs(policy, project_id, edition_id, shared, chosen, *, include_inactive=False):
+    """Whether the edition's scope or project selections make a collection applicable.
+
+    Usage includes retired collections to report saved choices.
+    """
+    if not policy["active"] and not include_inactive:
         return False
     if policy["scope"] == "project":
         return policy["scope_id"] == project_id
@@ -202,19 +204,16 @@ class Policies:
             items = []
             for edition in editions:
                 project_id = edition['project_id']
-                if policy['scope'] == 'project' and policy['scope_id'] != project_id:
-                    continue
-                if policy['scope'] == 'edition' and policy['scope_id'] != edition['translation_edition_id']:
-                    continue
+                edition_id = edition['translation_edition_id']
+                shared, chosen = None, None
                 if policy['scope'] == 'global':
                     if project_id not in selections:
-                        selections[project_id] = self.r.setting(db, project_id, 'shared_policies', None)[0]
-                    if selections[project_id] is not None and policy_id not in selections[project_id]:
-                        continue
-                    if policy.get('selected_only') and policy_id not in (selections[project_id] or []):
-                        continue
+                        selections[project_id] = selection(self.r, db, project_id)
+                    shared, chosen, _ = selections[project_id]
+                if not governs(policy, project_id, edition_id, shared, chosen, include_inactive=True):
+                    continue
                 items.append({"project_id": project_id, "project_title": projects[project_id]['title'],
-                    "edition_id": edition['translation_edition_id'], "edition_name": edition['name'],
+                    "edition_id": edition_id, "edition_name": edition['name'],
                     "language": edition['target_language'], "text_version_id": edition['text_version_id']})
             return {"policy_id": policy_id, "active": policy['active'], "editions": items}
 

@@ -1,8 +1,9 @@
 """Draft phonetics preserve exact source ownership and human acceptance boundaries."""
 import pytest
+from fastapi.testclient import TestClient
 from test_backups import completed, upload
 
-from kanava.api import Services
+from kanava.api import Services, create_app
 from kanava.backups import audit_database
 from kanava.completion_contracts import (
     PhoneticCandidateAccept,
@@ -29,6 +30,26 @@ def phonetic_work(tmp_path):
 def save_request(version_id, revision, text='Corrected KVP text.', expected=0, op='draft', client='one'):
     return PhoneticDraftSave(operation_id=op, client_id=client, text_version_id=version_id,
         expected_version=expected, base_revision=revision, text=text, reason='Explicit phonetic correction.')
+
+
+@pytest.mark.parametrize('blank_field', ['text', 'reason'])
+def test_direct_phonetic_correction_rejects_whitespace_without_changing_revision(phonetic_work, blank_field):
+    s, _, source_id, version_id, initial = phonetic_work
+    app = create_app(s.workspace.repo.directory, enable_workers=False, allowed_hosts=['testserver'])
+    path = f'/api/source-editions/{source_id}/phonetics/1'
+    body = {'operation_id': 'direct-correction', 'expected_revision': initial.revision,
+            'text': ' Corrected phonetics.\n', 'reason': ' Corrected after reading. '}
+    with TestClient(app, headers={'X-Kanava-Client': 'test'}) as client:
+        params = {'text_version_id': version_id}
+        response = client.put(path, params=params, json={**body, blank_field: ' \t\r\n\u00a0'})
+        assert response.status_code == 422
+        assert response.json()['code'] == 'SCHEMA_INVALID'
+        assert client.get(path).json()['revision'] == initial.model_dump()
+
+        accepted = client.put(path, params=params, json=body).raise_for_status().json()
+        assert accepted['parent_revision'] == initial.revision
+        assert accepted['output_text'] == body['text'] and accepted['change_reason'] == body['reason']
+        assert client.put(path, params=params, json=body).raise_for_status().json() == accepted
 
 
 def test_phonetic_draft_saves_empty_or_incomplete_text_without_accepting_it(phonetic_work):

@@ -14,7 +14,7 @@ from .backups import hash_file
 from .concordance_repository import add_github_options, sync_index
 from .errors import KanavaError, fail
 from .file_backups import export_library, restore_library, write_changed
-from .git_checkpoints import publish
+from .git_checkpoints import git, publish
 from .integrity import json_bytes
 
 GRANT_FIELDS = ('owner_id', 'owner_library', 'project_id', 'member_id', 'member_library')
@@ -69,7 +69,10 @@ def _backup(root: Path, checkout: Path):
         project_editors = [grant for grant in project_editors if (grant['owner_id'], grant['owner_library']) in exported]
         write_changed(checkout / 'accounts.json', json_bytes({'format': 'kanava-accounts-1', 'accounts': entries,
                      **({'project_editors': project_editors} if project_editors else {})}))
-        subprocess.run(['git', '-C', str(checkout), 'add', '--', 'accounts.json', 'accounts'], check=True)
+        paths = ['accounts.json']
+        if (checkout / 'accounts').exists() or git(checkout, 'ls-files', '--', 'accounts'):
+            paths.append('accounts')
+        subprocess.run(['git', '-C', str(checkout), 'add', '--', *paths], check=True)
         changed = subprocess.run(['git', '-C', str(checkout), 'diff', '--cached', '--quiet']).returncode
         if changed:
             subprocess.run(['git', '-C', str(checkout), 'commit', '-q', '-m', 'Checkpoint Kanava account work'], check=True)
