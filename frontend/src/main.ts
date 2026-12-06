@@ -1846,14 +1846,16 @@ class Workbench {
     const draft = this.tab === 'review' ? state?.ready_draft : null;
     let head = '', sentence = '';
     if (!state) {head = ''; sentence = '';}
-    else if (draft) {head = 'Draft saved'; sentence = draft.status === 'ready' ? 'Word links ready to accept.'
-      : draft.status === 'checking' ? 'Checking word links…' : state.source_tokens ? 'This draft needs word links.' : 'Waiting for Tibetan word grouping.';}
-    else if (!state.head) {head = 'Not translated yet'; sentence = this.acceptsOnReady(state) ? 'Mark Ready accepts this draft as its first revision.' : 'Accept an aligned translation revision before marking Ready.';}
+    else if (!state.head && !draft) {head = 'Not translated yet'; sentence = this.acceptsOnReady(state) ? 'Mark Ready accepts this draft as its first revision.' : 'Accept an aligned translation revision before marking Ready.';}
     else if (state.ready) {head = 'Ready'; sentence = state.needs_policy_review ? 'The glossary or guidelines changed after approval.' : 'Reopen the review to work on this passage.';}
     else if (active) {
       head = fix!.state === 'paused' ? 'Revision paused' : fix!.state === 'blocked' ? 'Revision blocked' : fix!.state === 'failed' ? 'Revision failed'
         : fix!.stage === 'fix_review' ? 'The reviewer is checking the revision' : 'The translator is revising';
       sentence = fix!.error || (fix!.state === 'paused' ? 'It continues when you resume it.' : running ? 'The review comes back here when the round is done.' : 'Try the round again, or settle the findings yourself.');
+    } else if (draft) {
+      head = 'Draft saved';
+      sentence = draft.status === 'ready' ? 'Word links ready to accept.'
+        : draft.status === 'checking' ? 'Checking word links…' : state.source_tokens ? 'This draft needs word links.' : 'Waiting for Tibetan word grouping.';
     } else {
       const reviewed = state.reviews.some(review => review.reviewer_kind === 'ai');
       const yours = summary ? summary.yours : items, translator = summary?.translator ?? 0, open = summary ? summary.open : notes, total = yours + translator + open;
@@ -1864,7 +1866,7 @@ class Workbench {
       sentence = phrases.length ? `${cap(joined)}. Ready acknowledges ${total === 1 ? 'it' : total === 2 ? 'both' : 'them'}.`
         : reviewed ? 'Nothing is open.' : 'Ready records that you reviewed it yourself.';
     }
-    this.footStanding.textContent = head; this.footStanding.dataset.working = String(running || draft?.status === 'checking'); this.footSentence.textContent = sentence;
+    this.footStanding.textContent = head; this.footStanding.dataset.working = String(running || !active && draft?.status === 'checking'); this.footSentence.textContent = sentence;
     this.footStanding.hidden = !head; this.footSentence.hidden = !sentence;
     this.reviseButton.hidden = !!draft || !state?.head || state.ready || active || !fix?.review_event_id;
     this.reviseButton.textContent = fix?.stage === 'fix_limit' ? 'Allow another round' : 'Ask the translator to revise';
