@@ -208,6 +208,35 @@ def test_a_passage_scan_never_crowds_out_the_ready_verdicts(tmp_path, monkeypatc
     assert (len(calls), len(verdicts)) == (1, 6)
 
 
+def test_a_cold_scan_compares_each_snapshot_once_however_many_interleave(tmp_path, monkeypatch):
+    """More retained snapshots than the shared cache holds, interleaved passage by passage: a cold poll still reads
+    and compares each snapshot's change once, not once per passage (#256)."""
+    from kanava import passages
+    s = Services(tmp_path / 'library')
+    project = rhythm(s)
+    pid = project['project']['project_id']
+    eid = edition(desk.status(s, pid), 'readable')['translation_edition_id']
+    with s.workspace.repo.connection() as db:
+        accepted = [sid for sid in range(1, 23) if s.workspace.head(db, eid, sid)]
+    terms = [GlossaryEntry(entry_id=f'term-{i}', headword=f'ཀཀ{i}', preferred=f'word {i}') for i in range(20)]
+    first, second = accepted[0::2][:2], accepted[1::2][:2]  # Ready under two snapshots, alternating by passage.
+    s.policies.save('policy_cold', PolicyInput(name='Cold', scope='project', scope_id=pid, expected_revision=0, entries=terms), 'cold-1')
+    for segment_id in first:
+        s.editor.ready(eid, segment_id, ReadyInput(revision=1, acknowledge_findings=True), f'cold-a-{segment_id}')
+    s.policies.save('policy_cold', PolicyInput(name='Cold', scope='project', scope_id=pid, expected_revision=1, entries=terms[:10]), 'cold-2')
+    for segment_id in second:
+        s.editor.ready(eid, segment_id, ReadyInput(revision=1, acknowledge_findings=True), f'cold-b-{segment_id}')
+    s.policies.save('policy_cold', PolicyInput(name='Cold', scope='project', scope_id=pid, expected_revision=2, entries=terms[:1]), 'cold-3')
+    passages.CURRENT_POLICY.clear()
+    monkeypatch.setattr(passages, 'DELTA_LIMIT', 1)
+    monkeypatch.setattr(passages, 'VERDICT_LIMIT', 0)
+    calls = []
+    original_delta = passages.policy_delta
+    monkeypatch.setattr(passages, 'policy_delta', lambda before, after: calls.append(1) or original_delta(before, after))
+    assert edition(desk.status(s, pid), 'readable')['ready'] == 4
+    assert len(calls) == 2
+
+
 def test_the_english_title_is_the_readable_editions_first_heading(tmp_path):
     s = Services(tmp_path / 'library')
     project = rhythm(s)

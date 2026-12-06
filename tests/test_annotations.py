@@ -160,10 +160,36 @@ def test_a_retried_clear_recorded_before_clears_were_named_returns_its_receipt(j
         moved = s.editorial.reattach(pid, 'annotation_both', AnnotationReattach(operation_id='reattached-before', expected_revision=1,
                                                                                 anchor=clear, reason='One line only.'))
         cleared = s.annotations.save(pid, 'annotation_both', AnnotationSave(operation_id='cleared-before', expected_revision=2, annotation=clear))
+    # Both were recorded before clears were named.
+    monkeypatch.setattr(annotations, 'NAMED_SINCE', dict.fromkeys(annotations.NAMED_SINCE, '9999-01-01T00:00:00.000Z'))
     assert not moved.get('additional_segments') and not cleared.get('additional_segments')
     assert s.editorial.reattach(pid, 'annotation_both', AnnotationReattach(operation_id='reattached-before', expected_revision=1,
                                                                            anchor=clear, reason='One line only.')) == moved
     assert s.annotations.save(pid, 'annotation_both', AnnotationSave(operation_id='cleared-before', expected_revision=2, annotation=clear)) == cleared
+
+
+def test_a_keep_recorded_today_never_answers_a_clear_that_reuses_its_id(joined):
+    """A save that omits its lists today has the same fingerprint an old clear had, but it was recorded after clears
+    were named, so a clear reusing its ID conflicts instead of taking its empty receipt (#256)."""
+    from kanava.contracts import Mark
+    s, pid, _ = joined
+    old = s.annotations.list(pid)[0]
+    one = AnnotationInput(type='research', body='Both lines.', text_version_id=old['text_version_id'], segment_id=1, additional_segments=[],
+                          reattachment_reason='One line only.')
+    s.annotations.save(pid, 'annotation_both', AnnotationSave(operation_id='one-line', expected_revision=1, annotation=one))
+    keep = AnnotationInput(type='research', body='Both lines.', text_version_id=old['text_version_id'], segment_id=1)
+    kept = s.annotations.save(pid, 'annotation_both', AnnotationSave(operation_id='kept-today', expected_revision=2, annotation=keep))
+    assert not kept.get('additional_segments') and not kept.get('body_marks')
+    # Since then the note gained another passage and marks.
+    s.annotations.save(pid, 'annotation_both', AnnotationSave(operation_id='both-again', expected_revision=3, annotation=keep.model_copy(
+        update={'additional_segments': [2], 'body_marks': [Mark(start=0, end=4, kind='italic')], 'reattachment_reason': 'Both lines again.'})))
+    for field in ('additional_segments', 'body_marks'):
+        with pytest.raises(KanavaError) as conflict:
+            s.annotations.save(pid, 'annotation_both', AnnotationSave(operation_id='kept-today', expected_revision=2,
+                                                                     annotation=keep.model_copy(update={field: []})))
+        assert conflict.value.code == 'IDEMPOTENCY_CONFLICT'
+    now = s.annotations.list(pid)[0]
+    assert now['additional_segments'] == [2] and now['body_marks']
 
 
 def test_an_explicit_marks_clear_is_a_different_operation_from_keeping_the_marks(joined):

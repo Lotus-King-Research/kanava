@@ -9,8 +9,10 @@ from kanava.storage import identity, now
 
 
 class AlignCli:
-    def __init__(self, s, broken=()):
-        self.s, self.broken, self.calls = s, set(broken), []
+    def __init__(self, s, broken=(), edition=None):
+        # ``broken`` passages fail validation; with ``edition`` only that edition's passages do, so a shared queue's
+        # other runs are never failed by passage number alone.
+        self.s, self.broken, self.edition, self.calls = s, set(broken), edition, []
 
     def preflight(self, _profile):
         return {'fixture': True}
@@ -26,7 +28,7 @@ class AlignCli:
         binding = context['binding']
         source = [t['token_id'] for t in context['source_tokens']['tokens'] if t['kind'] != 'whitespace']
         target = [t['token_id'] for t in context['target_tokens'] if t['kind'] != 'whitespace']
-        if binding['segment_id'] in self.broken:
+        if binding['segment_id'] in self.broken and self.edition in (None, binding['translation_edition_id']):
             target = target[:-1]  # One English word left unaligned: structurally invalid.
         return AlignmentResponse(request_id=request_id, translation_edition_id=binding['translation_edition_id'],
             text_version_id=binding['text_version_id'], segment_id=binding['segment_id'],

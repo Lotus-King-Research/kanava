@@ -288,6 +288,87 @@ def test_policy_reviews_follow_auto_review(app, monkeypatch, edit_while_off):
                        (revision, current): 1 for revision in record.values()}
 
 
+def test_reenabling_auto_review_retries_the_failed_review_for_the_reselected_policy(app):
+    client, services = app
+    pipeline = services.pipeline
+    pipeline.cli.review_outcome = 'pass'
+    pid, eid = project(client, TERMS[:1])
+    settle(pipeline)
+
+    share(client, pid, [], 0)
+    for collection in ('first', 'second'):
+        response = client.put(f'/api/policies/{collection}', headers={'X-Operation-Id': str(uuid4())}, json={
+            'name': collection, 'scope': 'global', 'guidelines': {'style': collection}})
+        assert response.status_code == 200, response.text
+    share(client, pid, ['first'], 1)
+    first = policy_ref(services, eid)
+    pipeline.cli.fail_operation, pipeline.cli.fail_code = 'review', 'EXECUTION_FAILED'
+    assert pipeline.run_next()
+    pipeline.cli.fail_operation = None
+    failed, = policy_reviews(services, pid, 'failed')
+    assert json.loads(failed['error'])['code'] == 'EXECUTION_FAILED'
+
+    share(client, pid, ['second'], 2)
+    obsolete, = policy_reviews(services, pid, 'queued')
+    toggle(client, pid, 'auto_review', False)
+    share(client, pid, ['first'], 3)
+    assert policy_ref(services, eid) == first
+    toggle(client, pid, 'auto_review', True)
+    replacement, = policy_reviews(services, pid, 'queued')
+    assert replacement['id'] == failed['id'] and replacement['error'] is None
+    cancelled, = policy_reviews(services, pid, 'cancelled')
+    assert cancelled['id'] == obsolete['id']
+    settle(pipeline)
+    assert client.get(f'/api/projects/{pid}/translation-workflow').json()['ready_for_review']
+
+
+def test_running_equivalent_policy_review_does_not_cover_new_editorial_notes(app):
+    client, services = app
+    pipeline = services.pipeline
+    pipeline.cli.review_outcome = 'pass'
+    created = create(client, 1)
+    pid, eid = created['project']['project_id'], created['editions'][0]['translation_edition_id']
+    settle(pipeline)
+    change(client, pid, style='Clear English.')
+    running_ref = policy_ref(services, eid)
+    waiting, = policy_reviews(services, pid, 'queued')
+    # A manually resumed request keeps running while Auto-review is switched.
+    response = client.post(f"/api/jobs/{waiting['id']}/control", json={'action': 'resume', 'expected_state': 'queued'})
+    assert response.status_code == 200, response.text
+
+    def update_during_review(operation):
+        assert operation == 'review'
+        running, = policy_reviews(services, pid, 'running')
+        assert running['id'] == waiting['id']
+        change(client, pid, style='Clear English.', terms=['ཆོས'], revision=1)
+        current_ref = policy_ref(services, eid)
+        assert current_ref != running_ref
+        with services.workspace.repo.connection() as db:
+            repo = services.workspace.repo
+            fingerprint = services.policies.fingerprint
+            assert fingerprint(repo.document(db, current_ref), TERMS[0]) == fingerprint(repo.document(db, running_ref), TERMS[0])
+        response = client.put(f'/api/projects/{pid}/annotations/disclosure', json={
+            'operation_id': str(uuid4()), 'expected_revision': 0, 'annotation': {
+                'type': 'editorial', 'body': 'New editorial evidence.', 'translation_edition_id': eid,
+                'text_version_id': created['source_edition']['active_text_version_id'], 'segment_id': 1}})
+        assert response.status_code == 200, response.text
+        toggle(client, pid, 'auto_review', False)
+        toggle(client, pid, 'auto_review', True)
+
+    pipeline.cli.calls.clear()
+    pipeline.cli.during_call = update_during_review
+    assert pipeline.run_next()
+    completed, = policy_reviews(services, pid, 'completed')
+    assert completed['id'] == waiting['id']
+    pipeline.cli.during_call = None
+    settle(pipeline)
+    reviews = [prompt['context'] for operation, prompt in pipeline.cli.calls if operation == 'review']
+    assert len(reviews) == 2 and reviews[0]['editorial_notes'] == []
+    assert [note['annotation_id'] for note in reviews[1]['editorial_notes']] == ['disclosure']
+    assert reviews[1]['policy']['policy_snapshot_ref'] == policy_ref(services, eid)
+    assert client.get(f'/api/projects/{pid}/translation-workflow').json()['ready_for_review']
+
+
 def test_failed_policy_check_holds_reviews_until_retry_and_translation_continues(app, monkeypatch):
     client, services = app
     pipeline = services.pipeline

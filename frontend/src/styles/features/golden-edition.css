@@ -154,7 +154,7 @@
   .golden-reading-list[role=radiogroup] .golden-reading:hover { border-color: var(--border); background: var(--raised); }
   .golden-reading[data-chosen=true],
   .golden-reading-list[role=radiogroup] .golden-reading[data-chosen=true]:hover { border-color: var(--accent-text); background: var(--selected); }
-  .golden-reading:has(.golden-reading-choice:focus-visible) { outline: var(--focus-ring) solid var(--accent-text); outline-offset: var(--focus-offset); }
+  .golden-reading:is(:focus-visible, :has(.golden-reading-choice:focus-visible)) { outline: var(--focus-ring) solid var(--accent-text); outline-offset: var(--focus-offset); }
   .golden-reading-choice {
     display: flex;
     align-items: center;

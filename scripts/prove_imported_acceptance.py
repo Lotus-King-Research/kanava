@@ -53,9 +53,11 @@ def passages(client, edition_id, total):
 
 
 def notes(client, project_id):
-    """Imported notes keep their importer attribution, identity, state and exact body."""
+    """Imported notes keep their importer attribution, identity, state and exact body. Native notes an editor adds
+    later are not imported notes, so they never count here."""
     return sorted([item['annotation_id'], item.get('actor'), item.get('imported_note_id'), item.get('state'),
-                   sha(item.get('body') or '')] for item in get(client, f'/projects/{project_id}/annotations'))
+                   sha(item.get('body') or '')] for item in get(client, f'/projects/{project_id}/annotations')
+                  if item.get('imported_note_id') is not None)
 
 
 def snapshot(base_url, edition_id, output):
@@ -135,7 +137,7 @@ def report(base_url, edition_id, before_path, output):
         'original_export_identical': sha(canonical(export.json())) == before['export_sha256'],
         'imported_notes': {'count': len(after_notes), 'actors': sorted({n[1] for n in after_notes}),
                            'identical_to_before': after_notes == before['notes'] if 'notes' in before else None,
-                           'note_ids_match_package': sorted(n[2] for n in after_notes if n[2] is not None)
+                           'note_ids_match_package': sorted(n[2] for n in after_notes)
                            == sorted(m['note_id'] for m in package.get('note_mappings', package.get('notes', [])))},
         'heads': {'origins': sorted({r['head']['origin'] for r in accepted}),
                   'native_ai_translation_ids': sum(1 for r in accepted if r['head']['request_id'] or r['head']['attempt_id']),

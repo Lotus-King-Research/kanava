@@ -137,6 +137,7 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
     // A shad keeps the space before it, so no line opens on a shad; the type's spacing is never stretched.
     await expect(reader).toHaveCSS('text-align', 'start');
     await expect(reader.locator('.golden-nobreak')).toHaveText([' །']);
+    await expect(reader.locator('.golden-nobreak')).toHaveCSS('white-space', 'nowrap');
     await expect(selectedMark).toHaveAttribute('data-variant', String(later.variants[0].variant_id));
     await expect(readingHeading).toHaveText(heading(later.variants[0]));
     await expect(previous).toBeEnabled();
@@ -181,7 +182,8 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
   const details = otherCard.locator('.golden-source-more');
   await expect(details).toBeHidden();
   await otherCard.hover();
-  await page.waitForTimeout(400);
+  // Past half the one-second rest, with room for the check itself before the reveal.
+  await page.waitForTimeout(650);
   await expect(details).toBeHidden();
   await expect(details).toBeVisible();
   await alternative.click();

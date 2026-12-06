@@ -75,6 +75,8 @@ Read and set them in Settings › Project › Processing, at `GET/PATCH /api/pro
 
 Switching Auto-review or Auto-fix on returns as soon as the switch is saved. Finding the passages it takes up runs afterwards as a `backfill` job (stage `auto_review` or `auto_fix`), a few passages per transaction, so saves never wait behind it. The job is listed with the project's jobs, holds the workflow report (for the editions it has not passed yet) and Final edit until it finishes, and continues after a restart. Switching off stops it; switching on again checks every passage again without queuing the same work twice.
 
+While the switch is on, restoring an edition adds its passages back to the check. If the check has finished, a new check covers the restored edition. Blocked and failed checks keep their diagnostics until Resume or Retry.
+
 ## AI review
 
 The `review` role can use a Codex, Claude or Gemini model. Gemini runs through the Gemini API with a per-library key (Settings › Library › AI review, or `kanava agent review-key-set --key-file FILE`), or through the managed Antigravity CLI where the host enables it ([OPERATIONS.md](OPERATIONS.md#ai-providers-on-the-host)).
