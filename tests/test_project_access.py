@@ -57,7 +57,7 @@ def test_shared_project_retains_one_working_copy_and_revokes_access(hosted):
     assert owner.get(access).json() == {'owner': 'first', 'editors': [{'id': second, 'username': 'second', 'enabled': 1}]}
     assert editor.put(access, headers=USER, json={'username': 'second'}).status_code == 404
     assert editor.get(path).json()['shared_by'] == 'first'
-    assert editor.get(path + '/ready').json()['state'] == 'blocked'
+    assert editor.get(path + '/ready').json()['state'] == 'manual'
     assert {item['project_id'] for item in editor.get('/api/projects').json()} == {project, own_project}
     assert {item['project_id'] for item in owner.get('/api/projects').json()} == {project, private}
     page = editor.get('/api/library?limit=1').json()
