@@ -15,7 +15,7 @@ test('Project settings holds the project, its processing, sources, editions and 
   await settingsSection(settings, 'Processing');
   const processing = settings.getByRole('region', {name: 'Processing', exact: true});
   await expect(processing.getByLabel('Processing mode', {exact: true})).toBeVisible();
-  await expect(processing.getByRole('switch')).toHaveText(['Auto-translate', 'Auto-review', 'Auto-fix', 'Final edit', 'Word matching']);
+  await expect(processing.getByRole('switch')).toHaveText(['Auto-translate', 'Auto-review', 'Auto-fix', 'Final edit', 'Prepare for sign-off', 'Word matching']);
   await expect(processing.getByText('Reference dictionaries for agents', {exact: true})).toBeVisible();
   await settingsSection(settings, 'Sources');
   await expect(settings.getByRole('region', {name: 'Sources', exact: true}).locator('.source-edition-entry')).toHaveCount(1);

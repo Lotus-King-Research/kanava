@@ -98,7 +98,7 @@ test('the foot follows the passage after a manual save, and its correction contr
 test('A new project can opt into a bounded automatically repeated correction', async ({page}) => {
   await page.goto('/');
   const form = await newProject(page);
-  const names = ['Auto-translate', 'Auto-review', 'Auto-fix', 'Final edit'];
+  const names = ['Auto-translate', 'Auto-review', 'Auto-fix', 'Final edit', 'Prepare for sign-off'];
   await expect(form.getByRole('switch')).toHaveText(names);
   const automatic = form.getByRole('checkbox', {name: 'Fully automatic', exact: true});
   const limit = form.getByLabel('Auto-fix rounds', {exact: true});
@@ -113,7 +113,7 @@ test('A new project can opt into a bounded automatically repeated correction', a
   const finalEdit = form.getByRole('switch', {name: 'Final edit', exact: true});
   await finalEdit.click();
   await expect(automatic).not.toBeChecked();
-  await expect(form.getByRole('switch', {checked: true})).toHaveText(names.slice(0, 3));
+  await expect(form.getByRole('switch', {checked: true})).toHaveText(names.filter(name => name !== 'Final edit'));
   await finalEdit.click();
   await expect(automatic).toBeChecked();
   await finalEdit.click();
@@ -125,12 +125,13 @@ test('A new project can opt into a bounded automatically repeated correction', a
   const {project} = await (await created).json();
   expect(project.auto_fix).toEqual({enabled: true, rounds: 5});
   expect(project.final_edit_cycle).toBeUndefined();
+  expect(project.signoff_cycle).toBeTruthy();
   // The bar's popover shows the pipeline and links to the project's Processing settings, which change it.
   const chip = page.getByRole('button', {name: 'Processing off', exact: true});
   await chip.click();
   const menu = page.getByRole('dialog', {name: 'Processing', exact: true});
   await expect(menu.getByRole('switch')).toHaveCount(0);
-  await expect(menu.locator('.processing-pipeline')).toHaveText('PipelineAuto-translate · Auto-review · Auto-fix');
+  await expect(menu.locator('.processing-pipeline')).toHaveText('PipelineAuto-translate · Auto-review · Auto-fix · Prepare for sign-off');
   await menu.getByRole('button', {name: 'Processing settings', exact: true}).click();
   const settings = page.getByRole('region', {name: 'Settings', exact: true});
   const processing = settings.getByRole('region', {name: 'Processing', exact: true});
@@ -146,7 +147,7 @@ test('A new project can opt into a bounded automatically repeated correction', a
   await expect(rounds).toBeHidden();
   await page.keyboard.press('Escape'); await expect(settings).toHaveCount(0);
   await chip.click();
-  await expect(menu.locator('.processing-pipeline')).toHaveText('PipelineAuto-translate · Auto-review');
+  await expect(menu.locator('.processing-pipeline')).toHaveText('PipelineAuto-translate · Auto-review · Prepare for sign-off');
   await page.keyboard.press('Escape');
   await page.getByRole('button', {name: 'Search', exact: true}).click();
   const palette = page.getByRole('combobox', {name: 'Search', exact: true});
@@ -158,7 +159,7 @@ test('A new project can opt into a bounded automatically repeated correction', a
   await expect(page.getByRole('option', {name: 'Auto-fix, on', exact: true})).toBeVisible();
   await page.reload();
   await chip.click();
-  await expect(menu.locator('.processing-pipeline')).toHaveText('PipelineAuto-translate · Auto-review · Auto-fix');
+  await expect(menu.locator('.processing-pipeline')).toHaveText('PipelineAuto-translate · Auto-review · Auto-fix · Prepare for sign-off');
   await page.keyboard.press('Escape');
   const stored = await (await page.request.get(`/api/projects/${project.project_id}`)).json();
   expect(stored.project.auto_fix).toEqual({enabled: true, rounds: 5});

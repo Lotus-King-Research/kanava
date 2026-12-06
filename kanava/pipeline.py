@@ -57,6 +57,7 @@ from .segmentation import (
     source_atom_spans,
     validate_window,
 )
+from .signoff import SignoffPreparation
 from .storage import identity, now
 from .translation import TRANSLATION_INSTRUCTIONS
 
@@ -108,7 +109,7 @@ NO_WORD_LINKS = ('Word matching is off for this project. Return an empty alignme
                  'effort on word links; this supersedes the alignment instructions above. Still translate the whole passage.')
 BLOCKING = {'NETWORK_UNAVAILABLE', 'AUTHENTICATION_REQUIRED', 'MODEL_UNAVAILABLE', 'RATE_LIMITED', 'BILLING_REQUIRED', 'CONTEXT_TOO_LARGE', 'CONTEXT_UNVERIFIED', 'EXECUTION_DISABLED', 'PROJECT_ARCHIVED', 'EDITION_ARCHIVED', 'SOURCE_POLICY_REQUIRED'}
 # Jobs that write translations or reviews stop once their project, source or edition is archived.
-ARCHIVE_STOPS = {'pipeline', 'review', 'alignment', 'passage_fix', 'final_edit'}
+ARCHIVE_STOPS = {'pipeline', 'review', 'alignment', 'passage_fix', 'final_edit', 'signoff'}
 CODEX_SIGN_IN_ERRORS = (CODEX_SESSION_EXPIRED, CODEX_SESSION_REJECTED, CODEX_SIGN_IN_REQUIRED)
 LEGACY_REVIEW_BLOCKERS = (
     'Gemini API review quota is exhausted.',
@@ -172,6 +173,7 @@ class Pipeline:
         self.phonetics = Phonetics(self.w)
         self.fixes = PassageFixes(self)
         self.final_edits = FinalEdits(self)
+        self.signoff = SignoffPreparation(self)
         self.backfills = Backfills(self)
         self.stopping = threading.Event()
         self.wake = threading.Event()
@@ -430,10 +432,11 @@ class Pipeline:
             return self.backfills.switched(db, project.project_id, stage, enabled)
         if stage == 'word_matching':
             return None  # Waiting automatic word-linking jobs finish without a model call (realignment.process).
-        if stage == 'final_edit':
+        if stage in {'final_edit', 'prepare_signoff'}:
             if not enabled:
-                for row in db.execute("""SELECT id,run_id FROM jobs WHERE project_id=? AND kind='final_edit'
-                    AND state IN ('queued','running','paused','blocked','failed')""", (project.project_id,)).fetchall():
+                kind = 'final_edit' if stage == 'final_edit' else 'signoff'
+                for row in db.execute("""SELECT id,run_id FROM jobs WHERE project_id=? AND kind=?
+                    AND state IN ('queued','running','paused','blocked','failed')""", (project.project_id, kind)).fetchall():
                     self._move_job(db, row, 'cancelled')
             return None
         kind = 'pipeline' if stage == 'auto_translate' else 'review'
@@ -548,7 +551,7 @@ class Pipeline:
             row = db.execute(next_job, {'now': now(), 'epoch': time.time(), 'repairs': repairs,
                                         'active_projects': json.dumps(active_projects)}).fetchone()
             if row is None and repairs is not True:
-                row = self.final_edits.next_job(db)
+                row = self.final_edits.next_job(db) or self.signoff.next_job(db)
             if not row:
                 return None
             return self._start_job(db, row)
@@ -612,6 +615,8 @@ class Pipeline:
                 self.process_review(run, profile, preflight, payload)
             elif row['kind'] == 'final_edit':
                 self.final_edits.process(run, profile, preflight, payload)
+            elif row['kind'] == 'signoff':
+                self.signoff.process(run, profile, preflight, payload)
             else:
                 self.process(run, profile, preflight)
         except Exception as exc:
@@ -649,6 +654,8 @@ class Pipeline:
                     self._update(run, state='completed', current_stage='fix_stopped', error=diagnostic)
                 elif kind == 'final_edit' and exc.code == 'FINAL_EDIT_SUPERSEDED':
                     self._update(run, state='cancelled', current_stage='final_edit_superseded', error=diagnostic)
+                elif kind == 'signoff' and exc.code == 'SIGNOFF_SUPERSEDED':
+                    self._update(run, state='cancelled', current_stage='signoff_superseded', error=diagnostic)
                 elif exc.code in REVIEW_FORMAT_ERRORS and self._review_format_pending(run):
                     self._update(run, state='queued', current_stage='review_retry_wait', error=None)
                 else:

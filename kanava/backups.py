@@ -998,6 +998,7 @@ class Backups:
             # New mutable projections, preserving every original immutable record.
             restored = Repository(stage)
             from .final_edit import FinalEdits
+            from .signoff import SignoffPreparation
 
             with restored.transaction() as db:
                 db.execute("UPDATE metadata SET value=? WHERE key='library_id'", (identity("library_"),))
@@ -1017,6 +1018,7 @@ class Backups:
                         value["updated_at"] = now()
                         restored.put_entity(db, record_id, kind, value, version, value.get("project_id"))
                 FinalEdits.hold_restored_cycles(restored, db)
+                SignoffPreparation.hold_restored_cycles(restored, db)
                 archived, version = restored.setting(db, "global", "backup", {})
                 archived["directory"] = str(destination.with_name(destination.name + "-backups"))
                 prefs = BackupPreferences.model_validate(archived)

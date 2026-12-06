@@ -6,6 +6,7 @@ export const pipelineStages = [
   ['auto_review', 'Auto-review'],
   ['auto_fix', 'Auto-fix'],
   ['final_edit', 'Final edit'],
+  ['prepare_signoff', 'Prepare for sign-off'],
 ] as const;
 
 export type PipelineStage = typeof pipelineStages[number][0];
@@ -16,7 +17,7 @@ export type PipelineState = Record<PipelineStage, boolean> & {word_matching?: bo
 export const wordMatchingHint = 'Links each English word to its Tibetan words. When off, passages are accepted, marked Ready and published without word links, and no AI time goes into making them.';
 
 export function pipelineDefaults(): PipelineState {
-  return {auto_translate: true, auto_review: true, auto_fix: false, final_edit: false};
+  return {auto_translate: true, auto_review: true, auto_fix: false, final_edit: false, prepare_signoff: false};
 }
 
 export function pipelineSwitch(enabled: boolean) {
