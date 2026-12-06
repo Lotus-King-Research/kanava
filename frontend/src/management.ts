@@ -39,6 +39,9 @@ interface Host {
  * editions, and archiving. The workbench's other surfaces show this state and link here. */
 /** A name as the library keeps it: Python's str.strip(), which also removes U+001C-U+001F and U+0085 but, unlike
  * JavaScript's trim(), keeps U+FEFF (#285). */
+/** The one roster read in flight, whichever Access section asked: a section replaced while its read is pending cancels
+ * it, so a late failure of a read nobody shows never says the library is offline. */
+let rosterRead: AbortController | null = null;
 const libraryName = (name: string) => name.replace(/^[\t\n\v\f\r\x1c-\x1f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[\t\n\v\f\r\x1c-\x1f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/g, '');
 
 export class ProjectSettings {
@@ -111,12 +114,13 @@ export class ProjectSettings {
     username.addEventListener('input', () => username.setCustomValidity([...username.value.trim()].length > 100 ? 'Use a username of up to 100 characters.' : ''));
     const add = el('button', 'primary', 'Add editor');
     add.type = 'submit';
-    let loading = 0, pending: AbortController | null = null;
+    let loading = 0;
+    rosterRead?.abort(); rosterRead = null;
     /** Shows the current roster. False when a newer refresh replaced this one, so its change or failure is not reported.
      * A newer refresh cancels the older request, so a late failure of the older one never says the library is offline. */
     const load = async () => {
       const request = ++loading, current = () => request === loading && section.isConnected;
-      pending?.abort(); const controller = pending = new AbortController();
+      rosterRead?.abort(); const controller = rosterRead = new AbortController();
       let roster: {owner: string; editors: {id: string; username: string; enabled: number}[]};
       try {
         roster = await api<typeof roster>(path, 'GET', undefined, undefined, controller.signal);

@@ -305,6 +305,10 @@ def test_a_library_page_reads_only_its_own_projects(hosted, monkeypatch):
         monkeypatch.setattr(search, 'sync', lambda sync=sync, key=key: syncs.append(key) or sync())
     past = editor.get('/api/library', params={'offset': 1000, 'limit': 40}).json()
     assert (past['entries'], past['total'], past['next_offset'], past['counts']) == ([], 7, None, {'active': 7, 'archived': 0, 'all': 7})
+    # The largest offset SQLite can hold is past every match too; it is never added to the page size in a query.
+    edge = editor.get('/api/library', params={'offset': 2**63 - 1, 'limit': 40})
+    assert edge.status_code == 200, edge.text
+    assert (edge.json()['entries'], edge.json()['next_offset']) == ([], None)
     assert reads == []
     page = editor.get('/api/library', params={'query': 'lotus', 'offset': 5, 'limit': 1}).json()
     assert (page['total'], page['next_offset'], len(page['entries'])) == (7, 6, 1)

@@ -84,15 +84,17 @@ test('source editing uses editor typography and preserves a Tibetan selection th
 
 test('an original source object offers neither a split nor a join',async({page})=>{
   // The library refuses to split or join an original object (#214); the editor reads which passages are objects from
-  // the draft's index (#222). Passage 1 is made one here.
+  // the draft's index (#222). Passage 2 is made one here, so a text passage precedes it.
   await page.route(url=>url.pathname.startsWith('/api/source-drafts/')&&url.pathname.endsWith('/index'),async route=>{
     const response=await route.fetch(),index=await response.json();
-    for(const item of index.items)if(item.segment_id===1)item.fixed_boundaries=true;
+    for(const item of index.items)if(item.segment_id===2)item.fixed_boundaries=true;
     await route.fulfill({response,json:index});
   });
   await fixture(page);await edit(page);
   const row=(id:number)=>page.locator(`[data-segment="${id}"]`);
-  await expect(row(1).getByRole('button',{name:'Split at caret',exact:true})).toBeDisabled();
+  await expect(row(2).getByRole('button',{name:'Split at caret',exact:true})).toBeDisabled();
+  await expect(row(2).getByRole('button',{name:'Join next passage',exact:true})).toBeDisabled();
+  // The text passage before the object may be split, but never joined to the object after it.
+  await expect(row(1).getByRole('button',{name:'Split at caret',exact:true})).toBeEnabled();
   await expect(row(1).getByRole('button',{name:'Join next passage',exact:true})).toBeDisabled();
-  await expect(row(2).getByRole('button',{name:'Split at caret',exact:true})).toBeEnabled();
 });

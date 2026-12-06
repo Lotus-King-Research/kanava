@@ -26,28 +26,34 @@ def attachment_fingerprint(payload, annotation):
     return payload
 
 
+# When each explicit clear entered the fingerprint: #224 named other passages, #252 named body marks (both merged
+# 4 December 2026; these times follow their deploys). An operation recorded since cannot have left its clear unnamed.
+NAMED_SINCE = {'additional_segments': '2026-12-04T13:00:00.000Z', 'body_marks': '2026-12-04T22:00:00.000Z'}
+
+
 def previous_operation(repo, db, operation_id, payload):
-    """The receipt of an operation already applied. One recorded before its explicit clears were named (before #224
-    and #228) has a fingerprint that cannot tell a clear from a keep, so its receipt decides: a retried clear gets it
-    when the list it clears is empty there, instead of IDEMPOTENCY_CONFLICT, and never the receipt of a keep."""
+    """The receipt of an operation already applied. One recorded before its explicit clears were named has a fingerprint
+    that cannot tell a clear from a keep, so its receipt decides: a retried clear gets it when the list it clears is
+    empty there, instead of IDEMPOTENCY_CONFLICT, and never the receipt of a keep. An operation recorded since is held
+    to its exact fingerprint, so a keep saved today never answers a clear that reuses its ID."""
     try:
         return repo.operation(db, operation_id, payload)
     except KanavaError as error:
         if error.code != 'IDEMPOTENCY_CONFLICT':
             raise
-        unnamed = {k: v for k, v in payload.items() if k != 'clear_body_marks'}
-        for earlier in (unnamed, {k: v for k, v in unnamed.items() if k != 'clear_additional_segments'}):
-            if earlier == payload:
-                continue
-            try:
-                receipt = repo.operation(db, operation_id, earlier)
-            except KanavaError as again:
-                if again.code != 'IDEMPOTENCY_CONFLICT':
-                    raise
-                continue
-            cleared = [field for field in CLEARABLE if payload.get(f'clear_{field}') and not earlier.get(f'clear_{field}')]
-            if isinstance(receipt, dict) and not any(receipt.get(field) for field in cleared):
-                return receipt
+        recorded = db.execute('SELECT created_at FROM operations WHERE idempotency_key=?', (operation_id,)).fetchone()[0]
+        unnamed = [field for field in CLEARABLE if payload.get(f'clear_{field}') and recorded < NAMED_SINCE[field]]
+        if not unnamed:
+            raise
+        earlier = {k: v for k, v in payload.items() if k not in {f'clear_{field}' for field in unnamed}}
+        try:
+            receipt = repo.operation(db, operation_id, earlier)
+        except KanavaError as again:
+            if again.code != 'IDEMPOTENCY_CONFLICT':
+                raise
+            raise error from None
+        if isinstance(receipt, dict) and not any(receipt.get(field) for field in unnamed):
+            return receipt
         raise error
 
 
