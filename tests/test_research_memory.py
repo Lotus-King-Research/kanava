@@ -279,3 +279,20 @@ def test_invalid_draft_alignment_does_not_authorize_research_target_edits(librar
         request=s.workspace.repo.load(db,prepared['request_id'],ModelRequest)
         context=s.workspace.repo.document(db,request.context_ref)
         assert context['allowed_target_spans']==[]
+
+
+def test_memory_per_passage_keeps_other_editions_beyond_many_revisions(library):
+    """#331: twenty newer versions of one passage never hide the same text in another edition."""
+    s, p, eid, _ = library
+    other = p['editions'][1]['translation_edition_id']
+    for sequence, text in enumerate(['Shared phrase in the other edition.', 'Since rewritten.']):
+        s.editor.save(other, 1, DraftSave(operation_id=identity(), client_id='test', text=text,
+                                          expected_sequence=sequence, expected_parent_revision=0))
+    for sequence in range(22):
+        save(s, eid, f'Shared phrase, version {sequence}.', sequence)
+    assert other not in {e['translation_edition_id'] for e in s.memory.search('Shared phrase', limit=20)['entries']}
+    for approximate in (False, True):
+        found = s.memory.search('Shared phrase', limit=20, per_passage=True, approximate=approximate)
+        assert [(e['translation_edition_id'], e['target_text']) for e in found['entries']] == [
+            (eid, 'Shared phrase, version 21.'), (other, 'Shared phrase in the other edition.')], approximate
+        assert found['matched'] == 2 and found['next_offset'] is None

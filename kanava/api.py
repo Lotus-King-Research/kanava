@@ -1022,8 +1022,10 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
         return services.backups.enqueue(x_operation_id, upload_id=body.upload_id, destination=body.destination)
 
     @app.get("/api/memory")
-    def memory(q: str, approximate: bool = False, language: str | None = None, edition_id: str | None = None, limit: int = 30, offset: int = 0):
-        return services.memory.search(q, approximate=approximate, language=language, edition_id=edition_id, limit=limit, offset=offset)
+    def memory(q: str, approximate: bool = False, language: str | None = None, edition_id: str | None = None, limit: int = 30, offset: int = 0,
+               per_passage: bool = False):
+        return services.memory.search(q, approximate=approximate, language=language, edition_id=edition_id, limit=limit, offset=offset,
+                                      per_passage=per_passage)
 
     @app.get("/api/concordance")
     def concordance_status():
