@@ -35,6 +35,8 @@ An operation ID binds to the canonical manifest and every file hash: repeating i
 
 After import, the existing guarded draft operations edit the English. **Export returns the original package**, never later edits; current drafts, notes, policies, appearance and history travel in native backups ([OPERATIONS.md](OPERATIONS.md#backups)), whose audit also revalidates the package's dependencies, baselines, mapping and note identities. A revised paired-text export does not exist.
 
+The CLI publishes the completed export atomically to a new file. If writing is interrupted before publication, retry at the same path.
+
 Supported structures are the paired-text and golden-object contracts of the four adapters. Nested markup, unmapped links, embedded HTML, footnote definitions and other unknown or lossy structures are rejected explicitly; source text is never replaced to make an import fit.
 
 ## Accept imported English without changing it

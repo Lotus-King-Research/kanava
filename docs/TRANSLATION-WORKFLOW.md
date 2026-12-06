@@ -35,7 +35,7 @@ Read eligibility at `GET /api/projects/{id}/ready`. An authorized human client s
 
 An AI review is current only for the exact accepted revision, under the edition's current glossary and guidelines and the editorial notes attached to the passage. Changing any of them makes the review stale. With Auto-fix on, a passage whose correction rounds ended at the limit, or ended with the text unchanged, no longer blocks Ready for review; its findings stay visible for the person who marks it Ready. Uncertain readings and provisional uses stay explicit too.
 
-CLI commands return a nonzero exit status for errors, an expired `wait`, `blocked` and `revision_required`.
+CLI commands return a nonzero exit status for errors, an expired `wait`, `blocked` and `revision_required`. A `wait` watches the source edition and text version from its first poll. If a later poll reports a different edition or version, it exits with `WORKFLOW_BINDING_CHANGED`.
 
 ## Starting a translation
 

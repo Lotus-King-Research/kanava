@@ -14,6 +14,7 @@ from kanava.contracts import (
     AnnotationSave,
     DraftCommit,
     DraftSave,
+    FormattingInput,
     GlossaryEntry,
     PolicyInput,
     ProjectCreate,
@@ -277,6 +278,43 @@ def test_policy_or_alignment_change_stales_decision_and_checker_without_changing
     with pytest.raises(KanavaError) as error:
         submit(review_work, context_data=pending)
     assert error.value.code == "REVIEW_STALE"
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_source_first_review_pins_current_formatting(review_work, monkeypatch, legacy):
+    services, project, _, _, _ = review_work
+    version_id = project["source_edition"]["active_text_version_id"]
+    with monkeypatch.context() as capture:
+        if legacy:
+            builder = services.external_reviews.contexts
+            build = builder.build_in
+            capture.setattr(builder, "build_in",
+                            lambda *args, **kwargs: build(*args, **{**kwargs, "legacy_formatting": True}))
+        record = submit(review_work)
+        verify(review_work)
+        pending = context(review_work)
+    unchanged = services.external_reviews.detail(record["record_id"])
+    assert unchanged["independently_verified"] and not unchanged["currentness"]["output_stale"]
+    before = next(item["content"] for item in pending["revealed"] if item["reference_id"] == "source_1")
+    if legacy:
+        assert "formatting_revision" not in before
+    else:
+        assert before["formatting"] == "body" and before["formatting_revision"] == 0
+
+    services.editor.formatting(version_id, 1, FormattingInput(operation_id=key(),
+        expected_revision=0, old_formatting="body", new_formatting="h2", reason="Section heading"))
+
+    current = services.external_reviews.detail(record["record_id"])
+    assert current["currentness"]["output_stale"] and not current["independently_verified"]
+    assert current["verifications"][-1]["stale"]
+    with pytest.raises(KanavaError) as error:
+        submit(review_work, context_data=pending)
+    assert error.value.code == "REVIEW_STALE"
+
+    fresh = pages(review_work, open_only(review_work), "source")
+    segment = next(item["content"] for item in fresh if item["reference_id"] == "source_1")
+    assert segment["initial_formatting"] == "body"
+    assert segment["formatting"] == "h2" and segment["formatting_revision"] == 1
 
 
 def test_ambiguity_missing_evidence_and_cross_segment_dispositions(review_work):
