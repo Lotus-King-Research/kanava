@@ -285,8 +285,14 @@ export class TextViewport {
   private readWindow(ids: number[]) {return api<ViewWindow>(this.endpoint('window'), 'POST', {segment_ids: ids});}
   /** Fetch a destination before revealing it, leaving the current canvas in place. */
   async prepare(id: number) {
+    if (this.cache.has(id)) return;
     await this.flights.get(id);
     if (!this.alive || this.cache.has(id)) return;
+    if (this.mounted.has(id)) {
+      await this.load([id]);
+      if (!this.alive || this.cache.has(id)) return;
+      throw new Error('The next passage could not be loaded.');
+    }
     const response = await this.readWindow([id]);
     if (!this.alive) return;
     const unit = response.units.find(item => item.segment_id === id);
@@ -411,11 +417,11 @@ export class TextViewport {
     if(this.alive&&this.position===requested)this.place(requested);
   }
   /** Focus mode: scrolls so a passage's top sits `inset` px below the top of the view, gliding unless motion is reduced. */
-  async hold(id: number, inset: number) {
+  async hold(id: number, inset: number, instant = false) {
     if (!this.mounted.has(id) || !this.cache.has(id)) await this.jump(id);
     const row = this.mounted.get(id); if (!row || !this.alive) return;
     const delta = row.getBoundingClientRect().top - (this.visibleTop() + inset);
-    if (Math.abs(delta) > 1) this.scroll.scrollTo({top: this.scroll.scrollTop + delta, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
+    if (Math.abs(delta) > 1) this.scroll.scrollTo({top: this.scroll.scrollTop + delta, behavior: instant || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
   }
   /** The mounted passage that spans a line `inset` px below the top of the view. */
   heldAt(inset: number) {

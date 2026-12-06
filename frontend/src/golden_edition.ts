@@ -929,11 +929,15 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
           try {
             // Hold the original canvas and inspector until the saved text's destination is known.
             const target = latest.decision_count < latest.variant_count ?
-              await findVariant(window, recorded.id, 1, true, currentSearch) : undefined;
+              await findVariant(window, recorded.id, 1, true, currentSearch).catch(error => {
+                queuedTurn = null;
+                if (currentSearch()) report(error);
+                return null;
+              }) : undefined;
             if (!currentSearch()) {if (stillCurrent()) await draw(); return;}
             const destination = target?.window ?? window;
             const top = destination.start === asked ? scroll.scrollTop : 0;
-            viewComplete = !target;
+            viewComplete = target === undefined;
             jumpTo = null;
             showPage(destination, target?.site.variant_id ?? recorded.id, false);
             scroll.scrollTop = top; revealVariant();

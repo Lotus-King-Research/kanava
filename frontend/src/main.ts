@@ -1717,7 +1717,7 @@ class Workbench {
     if (!this.edition) return; if (this.selectionSegment !== id || this.selectionEdition !== this.edition.translation_edition_id) this.selected = null; const moved = this.active !== id; this.active = id; this.scroll.querySelectorAll('.segment-row').forEach(row => row.classList.toggle('active', (row as HTMLElement).dataset.segment === String(id)));
     // A selection left in another passage is no longer what Words answers, so it does not stay marked there.
     if (moved) {const chosen = getSelection(), row = this.scroll.querySelector(`.segment-row[data-segment="${id}"]`); if (chosen?.rangeCount && chosen.anchorNode && row && !row.contains(chosen.anchorNode) && this.scroll.contains(chosen.anchorNode)) chosen.removeAllRanges();}
-    if (moved && this.focusMode && this.view === 'editor') void this.viewport?.hold(id, this.focusLine());
+    if (moved && this.focusMode && this.view === 'editor') void this.viewport?.hold(id, this.focusLine(), !!prepared);
     const eid = this.edition.translation_edition_id; const state = prepared ?? await api<SegmentState>(`/editions/${eid}/segments/${id}`); if (ticket!==this.activationIntent||this.active !== id || this.edition?.translation_edition_id !== eid) return;
     const local=this.sessions.get(id);if(local&&((state.draft?.sequence??0)<local.sequence||(state.head?.revision??0)<local.revision))return this.activate(id,render);
     this.activeState = state; this.inspected = state; this.syncToolbar(); this.scheduleRemember();

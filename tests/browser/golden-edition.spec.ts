@@ -318,12 +318,20 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
   await next.click();
   await place.locator(`.golden-mark[data-variant="${laterSite.variant_id}"]`).click();
   await expect(nextVariant).toBeDisabled();
+  const finished = inspector.getByText('All readings in this view are recorded.', {exact: true});
+  await page.route(url => url.pathname === path + '/text' && url.searchParams.get('variant_id') === String(insertSite.variant_id),
+    route => route.fulfill({status: 503, json: {code: 'UNAVAILABLE', message: 'Next variant unavailable.'}}), {times: 1});
+  await record.click();
+  await expect(page.getByText('Next variant unavailable.')).toBeVisible();
+  await expect(readingHeading).toHaveText(heading(laterSite));
+  await expect(inspector.getByText(/^Recorded by /)).toBeVisible();
+  await expect(finished).toBeHidden();
+
   await record.click();
   await expect(folio).toHaveText('Page 1 of 2');
   await expect(selectedMark).toHaveAttribute('data-variant', String(otherSite.variant_id));
   await expect(readingHeading).toHaveText(heading(otherSite));
 
-  const finished = inspector.getByText('All readings in this view are recorded.', {exact: true});
   await record.click();
   await expect(finished).toBeVisible();
   await expect(readingHeading).toHaveText(heading(otherSite));
