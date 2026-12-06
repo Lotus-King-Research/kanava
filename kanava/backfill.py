@@ -2,7 +2,7 @@
 
 Switching Auto-fix or Auto-review on, or changing a glossary, guidelines, shared collections or Reference
 dictionary permissions, commits at once with a durable `backfill` job. Checking every current passage of a
-project can take minutes, so it runs afterwards, at most CHUNK_HEADS heads (and about CHUNK_SECONDS) per
+project can take minutes, so it runs afterwards, at most CHUNK_HEADS heads or skipped editions (and about CHUNK_SECONDS) per
 transaction, and saves by editors and workers never wait long behind it. The job keeps its cursor, so it
 resumes after a restart, and each chunk applies the same per-passage rules as before, so redoing one
 never queues work twice.
@@ -26,7 +26,7 @@ def _carried(change, edition_id, cursor):
     """The passage up to which a pending check has applied `change` in its edition; None once it covered all of it."""
     if cursor is None or cursor[0] < edition_id:
         return change['after']
-    return max(change['after'], cursor[1]) if cursor[0] == edition_id else None
+    return max(change['after'], cursor[1]) if cursor[0] == edition_id and cursor[1] is not None else None
 
 
 def _pruned(changes):
@@ -41,16 +41,30 @@ def _pruned(changes):
     return kept[::-1]
 
 
-def next_heads(db, edition_ids, after, limit, *, columns='h.edition_id,h.segment_id,h.record_id', joins=''):
-    """The next `limit` heads of these editions after the cursor, in key order, read edition by edition along the heads
-    key: a chunk reads at most `limit` heads however many others the library holds or the chunk finds ineligible."""
+def switch_editions(db, project_id, after, edition_id, *, for_review=False):
+    """Stream editions in cursor order, including ones that only need to be skipped."""
+    bound = 'e.id=?' if edition_id else 'e.id>=?'
+    start = edition_id or (after[0] if after else '')
+    return db.execute(f"""SELECT e.id, coalesce(json_extract(e.data,'$.archived'),?)=0
+            AND (NOT ? OR NOT coalesce(json_extract(source.data,'$.archived'),0))
+            AND json_extract(source.data,'$.active_text_version_id')=json_extract(e.data,'$.text_version_id')
+            FROM entities e LEFT JOIN entities source ON source.id=json_extract(e.data,'$.source_edition_id')
+            WHERE e.kind='translation_edition' AND e.project_id=? AND {bound} ORDER BY e.id""",
+            (not for_review, for_review, project_id, start))
+
+
+def next_heads(db, editions, after, limit, *, columns='h.edition_id,h.segment_id,h.record_id', joins=''):
+    """Read at most `limit` heads or empty edition markers in key order. A null segment means the edition is done."""
     rows = []
-    for edition_id in sorted(edition_ids):
-        if after and edition_id < after[0]:
+    for edition_id, eligible in editions:
+        if after and (edition_id < after[0] or (edition_id == after[0] and after[1] is None)):
             continue
         start = after[1] if after and edition_id == after[0] else 0
-        rows += db.execute(f'SELECT {columns} FROM heads h {joins} WHERE h.edition_id=? AND h.segment_id>? '
-                           'ORDER BY h.segment_id LIMIT ?', (edition_id, start, limit - len(rows))).fetchall()
+        found = []
+        if eligible:
+            found = db.execute(f'SELECT {columns} FROM heads h {joins} WHERE h.edition_id=? AND h.segment_id>? '
+                               'ORDER BY h.segment_id LIMIT ?', (edition_id, start, limit - len(rows))).fetchall()
+        rows.extend(found or [{'edition_id': edition_id, 'segment_id': None}])
         if len(rows) >= limit:
             break
     return rows
@@ -70,7 +84,7 @@ def _policy_for(changes, segment_id, source_text):
 
 
 class Backfills:
-    CHUNK_HEADS = 50  # The most heads one transaction checks.
+    CHUNK_HEADS = 50  # An edition with no remaining head also spends one slot.
     CHUNK_SECONDS = 0.5  # A chunk also ends once it has held the write lock this long.
     # The worker waits between chunks for longer than SQLite's longest busy-handler sleep (100 ms),
     # so a writer that is waiting always gets the lock before the next chunk does.
@@ -124,15 +138,26 @@ class Backfills:
             {'edition_id': edition_id, 'changes': _pruned(changes[edition_id])} for edition_id in sorted(changes)]}, job_id)
 
     def restored(self, db, project_id, edition_id):
-        """In an edition's restore: a switch's check that passed it while it was archived starts again from the first
-        passage, which never queues work twice, so its passages are checked too."""
-        marks = ','.join('?' * len(UNFINISHED))
-        for row in db.execute(f"""SELECT payload FROM jobs WHERE project_id=? AND kind='backfill'
-                AND json_extract(payload,'$.stage') IN ('auto_fix','auto_review') AND state IN ({marks})""",
-                (project_id, *UNFINISHED)).fetchall():
+        """Include a restored edition in the current switch check, preserving any pending retry or resume."""
+        project, _ = self.r.entity(db, project_id, Project, 'project')
+        settings = self.s.projects.pipeline_settings(db, project)
+        for stage in ('auto_fix', 'auto_review'):
+            if not settings[stage]:
+                continue
+            row = db.execute("""SELECT id,state,payload FROM jobs WHERE project_id=? AND kind='backfill'
+                AND json_extract(payload,'$.stage')=? AND (json_extract(payload,'$.edition_id') IS NULL
+                    OR json_extract(payload,'$.edition_id')=?) ORDER BY rowid DESC LIMIT 1""",
+                (project_id, stage, edition_id)).fetchone()
+            if row is None:
+                continue
             payload = json.loads(row['payload'])
-            if payload['after'] and payload['after'][0] >= edition_id:
-                self.switched(db, project_id, payload['stage'], True)
+            if row['state'] == 'completed':
+                self._queue(db, project_id, {'stage': stage, 'edition_id': edition_id,
+                                             'after': None, 'checked': 0, 'started': 0})
+            elif row['state'] in UNFINISHED and payload['after'] and payload['after'][0] >= edition_id:
+                payload['after'] = [edition_id, 0]
+                db.execute('UPDATE jobs SET payload=?,updated_at=? WHERE id=?',
+                           (json_bytes(payload).decode(), now(), row['id']))
 
     def _stop(self, db, project_id, stage, reason):
         # Switching on again checks every passage again: what was switched off meanwhile was not taken up.
@@ -210,7 +235,7 @@ class Backfills:
             if stage == POLICY:
                 changes = {entry['edition_id']: entry['changes'] for entry in payload['editions']}
 
-                def heads(db, _project_id, after, limit):
+                def heads(db, _project_id, after, limit, _edition_id):
                     return self.p.policy_review_heads(db, sorted(changes), after, limit)
 
                 def take_up(db, _project, head, _cache):
@@ -220,21 +245,17 @@ class Backfills:
                 heads, take_up = self.p.fixes.backfill_heads, self.p.fixes.backfill
             else:
                 heads, take_up = self.p.review_backfill_heads, self.p.backfill_review
-            # The chunk's time includes finding its heads, which is bounded by CHUNK_HEADS however sparse the
-            # eligible ones are: heads the stage cannot take up only move the cursor.
-            began, cache, checked = time.monotonic(), {}, 0
-            rows = heads(db, project.project_id, payload['after'], self.CHUNK_HEADS)
-            for head in rows:
-                if stage == 'auto_fix' and not head['reviewed']:
-                    pass  # Auto-fix starts only from an AI review.
-                else:
-                    payload['started'] += take_up(db, project, head if stage == POLICY else head['record_id'], cache)
+            began, cache, scanned = time.monotonic(), {}, 0
+            rows = heads(db, project.project_id, payload['after'], self.CHUNK_HEADS, payload.get('edition_id'))
+            for scanned, head in enumerate(rows, 1):
+                if head['segment_id'] is not None:
+                    payload['checked'] += 1
+                    if stage != 'auto_fix' or head['reviewed']:
+                        payload['started'] += take_up(db, project, head if stage == POLICY else head['record_id'], cache)
                 payload['after'] = [head['edition_id'], head['segment_id']]
-                checked += 1
                 if time.monotonic() - began >= self.CHUNK_SECONDS:
                     break
-            payload['checked'] += checked
-            done = checked == len(rows) and len(rows) < self.CHUNK_HEADS
+            done = scanned == len(rows) and scanned < self.CHUNK_HEADS
             state = 'completed' if done else 'running' if worker else row['state']
             db.execute('UPDATE jobs SET state=?,payload=?,updated_at=? WHERE id=?',
                        (state, json_bytes(payload).decode(), now(), job_id))

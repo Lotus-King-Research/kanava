@@ -315,13 +315,12 @@ def _discard(stage: Path):
 
 def _clear_finished(library: Path, library_id: str, schema: int):
     """Clear this library's marked leftovers, including stages from older releases."""
-    for suffix in ("done", "partial"):
-        name = f"{STAGE}.{suffix}"
-        for leftover in itertools.chain((library / name,), library.glob(f"{name}-*")):
-            if _marker(leftover, library_id) is None:
-                continue
-            if suffix == "done" and (leftover / "kanava.sqlite3").exists():
-                continue
+    done, partial = f"{STAGE}.done", f"{STAGE}.partial"
+    for leftover in library.iterdir():
+        is_done = leftover.name == done or leftover.name.startswith(done + "-")
+        if not (is_done or leftover.name == partial or leftover.name.startswith(partial + "-")):
+            continue
+        if _marker(leftover, library_id) is not None and not (is_done and (leftover / "kanava.sqlite3").exists()):
             _remove_stage(leftover)
     stage = library / STAGE
     marker = _marker(stage, library_id)
