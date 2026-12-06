@@ -95,8 +95,20 @@ test('Mark Ready wraps to the first matching passage still to mark', async ({pag
   await search.fill('is present.'); await search.press('Enter');
   await expect(page.locator('.pair-row')).toHaveCount(3);
   await tool(page, 11, 'Review'); await expect(title(page)).toHaveText('Passage 11');
+  const eid = await page.getByLabel('Translation edition', {exact: true}).inputValue();
+  let release!: () => void, requested!: () => void;
+  const hold = new Promise<void>(resolve => {release = resolve;});
+  const loading = new Promise<void>(resolve => {requested = resolve;});
+  await page.route(`**/editions/${eid}/segments/7`, async route => {
+    requested(); await hold; await route.continue();
+  }, {times: 1});
   const ready = inspector(page).getByRole('button', {name: 'Mark Ready', exact: true});
   await ready.click();
+  await loading;
+  try {
+    await expect(row(page, 11)).toHaveClass(/active/);
+    await expect(title(page)).toHaveText('Passage 11');
+  } finally {release();}
   await expect(row(page, 11)).toHaveAttribute('data-ready', 'true');
   await expect(row(page, 7)).toBeFocused();
   await expect(row(page, 7)).toHaveClass(/active/);
@@ -111,6 +123,11 @@ test('Mark Ready wraps to the first matching passage still to mark', async ({pag
   await expect(row(page, 9)).toHaveAttribute('data-ready', 'true');
   await expect(inspector(page).getByRole('button', {name: 'Reopen review', exact: true})).toBeEnabled();
   await expect(title(page)).toHaveText('Passage 9');
+  const finished = inspector(page).getByText('All passages in this view are Ready.', {exact: true});
+  await expect(finished).toBeVisible();
+  await inspector(page).getByRole('button', {name: 'Reopen review', exact: true}).click();
+  await expect(row(page, 9)).toHaveAttribute('data-ready', 'false');
+  await expect(finished).toBeHidden();
 });
 
 test('the header follows the translation as it is typed, and the counts and Ready stay', async ({page}) => {

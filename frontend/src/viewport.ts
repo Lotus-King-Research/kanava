@@ -30,7 +30,7 @@ type Note = {segment_id: number | null; anchor_status: string; data?: {additiona
 export type ReadingPosition = {text_version_id: string; segment_id: number; side: Side; offset: number; inset: number; layout: Layout};
 type PositionState = {position: ReadingPosition | null; version: number};
 type ViewWindow = {text_version_id: string; units: ViewUnit[]; annotations: Note[]; rows?: Row[]};
-type Index = {text_version_id: string; total: number; items: Item[]; counts?: Record<string, number>; workspace_position?: PositionState; first_window?: ViewWindow | null};
+export type ReadingIndex = {text_version_id: string; total: number; items: Item[]; counts?: Record<string, number>; workspace_position?: PositionState; first_window?: ViewWindow | null};
 export const layouts: Record<Layout, string> = {target_source: 'Translation + Tibetan', target: 'Translation', target_phonetics: 'Translation + phonetics', target_phonetics_source: 'Translation + phonetics + Tibetan', source: 'Tibetan'};
 
 function positionKey(libraryId: string, mode: string, path: string) {return `kanava-${mode}:${libraryId}:${path}`;}
@@ -47,7 +47,7 @@ function readingIndexUrl(edition: Edition, view: 'editor' | 'reader', query: str
 export function readIndexForOpening(edition: Edition, libraryId: string, view: 'editor' | 'reader', query: string, scope: string, status: string) {
   const pending = recoveredPosition(positionKey(libraryId, view === 'editor' ? 'editing' : 'reading', edition.translation_edition_id));
   const url = readingIndexUrl(edition, view, query, scope, status, pending);
-  const read = api<Index>(url);
+  const read = api<ReadingIndex>(url);
   void read.catch(() => {});
   return {url, read};
 }
@@ -74,7 +74,7 @@ export interface EditorAdapter {
 export class TextViewport {
   private canvas = el('div', 'reading-canvas'); private toolbar = el('div', 'reading-toolbar'); private status = el('span', 'reader-position'); private notice = el('span', 'reader-recovery');
   private readonly segmentation = el('p', 'muted segmentation-status', 'Checking passage status…');
-  private index: Index = {text_version_id: '', total: 0, items: []}; private indices = new Map<number, number>(); private heights = new Heights([]); private joins: Join[] = [];
+  private index: ReadingIndex = {text_version_id: '', total: 0, items: []}; private indices = new Map<number, number>(); private heights = new Heights([]); private joins: Join[] = [];
   private mounted = new Map<number, HTMLElement>(); private cache = new Map<number, ViewUnit>(); private notes = new Map<number, Note[]>(); private loading = new Set<number>(); private failed = new Set<number>();
   private deferred = new Set<number>();
   get pendingRefresh() { return this.deferred.size > 0; }
@@ -133,7 +133,7 @@ export class TextViewport {
     const url = sourceEditor ? `${this.endpoint('index')}?${new URLSearchParams({query, scope, status})}`
       : readingIndexUrl(this.edition, this.editor ? 'editor' : 'reader', query, scope, status, pending);
     const [index, position] = await Promise.all([
-      opening?.url === url ? opening.read : api<Index>(url),
+      opening?.url === url ? opening.read : api<ReadingIndex>(url),
       sourceEditor ? api<PositionState>(this.endpoint('position')) : undefined,
     ]);
     const state = position ?? index.workspace_position ?? await api<PositionState>(this.endpoint('position'));
@@ -215,12 +215,12 @@ export class TextViewport {
   private schedule() { if (!this.frame && this.alive) this.frame = requestAnimationFrame(() => { this.frame = 0; this.renderWindow(); }); }
   private pinned(node: HTMLElement) { const selection = getSelection(); return !!this.editor?.retain(Number(node.dataset.segment)) || node.contains(document.activeElement) || !!this.savedSelection?.startContainer.isConnected && this.savedSelection.intersectsNode(node) || !!selection?.rangeCount && !selection.isCollapsed && selection.getRangeAt(0).intersectsNode(node); }
   private renderWindow() {
-    if (!this.alive || !this.ready) return;
+    if (!this.alive || !this.ready || !this.index.items.length) return;
     const top = this.scroll.scrollTop - this.contentTop() + this.visibleTop() - this.scroll.getBoundingClientRect().top; const first = Math.max(0, this.heights.at(Math.max(0, top - this.scroll.clientHeight)));
     const last = Math.min(this.index.items.length - 1, this.heights.at(top + this.scroll.clientHeight * 2)); const wanted = new Set<number>();
     for (let i = first; i <= last; i++) wanted.add(this.index.items[i].segment_id);
     if (this.position) wanted.add(this.position.segment_id);
-    for (const [id, node] of this.mounted) if (!wanted.has(id) && !this.pinned(node)) { this.observer.unobserve(node); node.remove(); this.mounted.delete(id); this.deferred.delete(id); this.editor?.release(id); if (this.editor) this.cache.delete(id); }
+    for (const [id, node] of this.mounted) if (!wanted.has(id) && !this.pinned(node)) this.unmount(id, node);
     const needed: number[] = [];
     for (const id of wanted) {
       if (!this.mounted.has(id)) {
@@ -246,6 +246,10 @@ export class TextViewport {
     const visible = this.index.items[visibleFirst];
     this.status.textContent = `Passage ${visible?.segment_id ?? 1} of ${this.index.total}`;
     this.onRender?.();
+  }
+  private unmount(id: number, node: HTMLElement) {
+    this.observer.unobserve(node); node.remove(); this.mounted.delete(id); this.deferred.delete(id); this.editor?.release(id);
+    if (this.editor) this.cache.delete(id);
   }
   private arrange() {
     this.canvas.style.height = Math.ceil(this.heights.sum(this.index.items.length)) + 'px';
@@ -278,10 +282,21 @@ export class TextViewport {
     this.cache.set(data.segment_id, data);
     this.notes.set(data.segment_id, response.annotations.filter(note => note.segment_id === data.segment_id || note.data?.additional_segments?.includes(data.segment_id)));
   }
+  private readWindow(ids: number[]) {return api<ViewWindow>(this.endpoint('window'), 'POST', {segment_ids: ids});}
+  /** Fetch a destination before revealing it, leaving the current canvas in place. */
+  async prepare(id: number) {
+    await this.flights.get(id);
+    if (!this.alive || this.cache.has(id)) return;
+    const response = await this.readWindow([id]);
+    if (!this.alive) return;
+    const unit = response.units.find(item => item.segment_id === id);
+    if (!unit || response.text_version_id !== this.index.text_version_id) throw new Error('The next passage could not be loaded.');
+    this.cacheUnit(unit, response);
+  }
   private async fetch(ids: number[]) {
     ids.forEach(id => { this.loading.add(id); this.failed.delete(id); });
     try {
-      const response = await api<ViewWindow>(this.endpoint('window'), 'POST', {segment_ids: ids});
+      const response = await this.readWindow(ids);
       if (!this.alive) return; if (response.text_version_id !== this.index.text_version_id) throw new Error('The source version changed. Reopen this reading view.');
       for (const data of response.units) {
         if (!this.mounted.has(data.segment_id)) continue;
@@ -416,7 +431,7 @@ export class TextViewport {
     const shown = !!box && box.bottom > this.visibleTop() && box.top < this.scroll.getBoundingClientRect().bottom;
     this.retained = (shown ? this.capturePosition(hold!) : null) ?? this.capturePosition(undefined, true) ?? this.position; change(); this.reflow();
   }
-  async reveal(id: number, side: Side = 'target', atEnd = false) {
+  async reveal(id: number, side: Side = 'target', atEnd = false, instant = false) {
     if (!this.mounted.has(id) || !this.cache.has(id)) await this.jump(id);
     const node = this.mounted.get(id)?.querySelector<HTMLElement>(`[data-reader-part="${side}"]`);
     if (!node) return;
@@ -425,7 +440,7 @@ export class TextViewport {
     const top = this.visibleTop() + 12, bottom = this.scroll.getBoundingClientRect().bottom - 24;
     const delta = rect.top < top ? rect.top - top : rect.bottom > bottom ? rect.bottom - bottom : 0;
     if (Math.abs(delta) > 1) this.scroll.scrollTo({top: this.scroll.scrollTop + delta,
-      behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
+      behavior: instant || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
   }
   preserveLayout() {
     // A motion anchor belongs to this layout change, not a later window resize.
@@ -434,6 +449,31 @@ export class TextViewport {
     this.retained = null; this.expectedScroll = this.scroll.scrollTop;
   }
   location() { return this.position; }
+  /** Apply changed filter results while keeping the rows and scroll anchor that still belong to the view. */
+  replaceIndex(index: ReadingIndex, next?: number) {
+    if (!this.alive || !this.ready || index.text_version_id !== this.index.text_version_id) return false;
+    const previous = this.index.items;
+    const anchor = this.capturePosition();
+    this.index = index;
+    if (previous.length === index.items.length && index.items.every((item, i) => item.segment_id === previous[i].segment_id)) return true;
+    const oldIndices = this.indices, oldHeights = this.heights.values, oldJoins = this.joins;
+    this.indices = new Map(index.items.map((item, i) => [item.segment_id, i]));
+    for (const [id, node] of this.mounted) if (!this.indices.has(id)) this.unmount(id, node);
+    if (!index.items.length) {
+      this.position = null; this.canvas.style.height = '';
+      this.canvas.replaceChildren(this.emptyState?.(index.total, index.counts ?? {}) ?? el('p', 'muted', 'No matching passages.'));
+      this.onRender?.(); return true;
+    }
+    if (!previous.length) this.canvas.replaceChildren();
+    this.rhythm(); const estimate = this.estimator();
+    this.heights = new Heights(index.items.map((item, i) => {
+      const old = oldIndices.get(item.segment_id);
+      return old !== undefined && oldJoins[old] === this.joins[i] ? oldHeights[old] : estimate(item, i);
+    }));
+    this.position = anchor && this.indices.has(anchor.segment_id) ? anchor :
+      this.start(next != null && this.contains(next) ? next : (index.items.find(item => item.segment_id >= (anchor?.segment_id ?? 0)) ?? index.items[0]).segment_id);
+    this.place(this.position); this.renderWindow(); this.changed(); return true;
+  }
   refresh() {
     if(this.refreshView)return this.refreshView();
     if (this.editor) return this.refreshMounted();

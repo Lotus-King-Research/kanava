@@ -313,7 +313,7 @@ class Passages:
         return {row['segment_id']: row for row in marked
                 if not outdated(row['ready_policy'], row['segment_id'], row['source_text'], ready=True)}
 
-    def unresolved(self, edition_id, after, direction, query='', scope='all', status='all', *, wrap=False):
+    def unresolved(self, edition_id, after, direction, query='', scope='all', status='all', *, wrap=False, include_index=False):
         if direction not in {-1, 1} or after < 0:
             fail('SCHEMA_INVALID', 'Choose the previous or next unresolved passage.')
         result = self.index(edition_id, query, scope, status)
@@ -322,4 +322,4 @@ class Passages:
         if wrap and not candidates:
             candidates = unresolved
         return {'text_version_id': result['text_version_id'], 'segment_id': (min(candidates) if direction == 1 else max(candidates)) if candidates else None,
-                'remaining': len(unresolved), 'direction': direction}
+                'remaining': len(unresolved), 'direction': direction, **({'index': result} if include_index else {})}

@@ -484,9 +484,9 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
 
     @app.get('/api/editions/{edition_id}/unresolved')
     def unresolved_passage(edition_id: str, after: int = 0, direction: int = 1, query: str = '',
-                           scope: str = 'all', status: str = 'all', wrap: bool = False):
+                           scope: str = 'all', status: str = 'all', wrap: bool = False, include_index: bool = False):
         from .passages import Passages
-        return Passages(services).unresolved(edition_id, after, direction, query, scope, status, wrap=wrap)
+        return Passages(services).unresolved(edition_id, after, direction, query, scope, status, wrap=wrap, include_index=include_index)
 
     @app.post('/api/editions/{edition_id}/reading-window')
     def reading_window(edition_id: str, body: ReadingWindow):
