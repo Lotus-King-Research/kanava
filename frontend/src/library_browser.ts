@@ -211,17 +211,23 @@ export class LibraryBrowser {
     chevron.classList.add('ledger-chevron'); chevron.setAttribute('aria-expanded', 'false'); chevron.setAttribute('aria-controls', cell.id);
     const settings = iconButton('settings', 'Project settings', () => {void this.host.settings(id);}); settings.classList.add('library-settings');
     for (const control of [chevron, settings]) control.setAttribute('aria-describedby', title.id);
-    parts[9].className = 'ledger-actions'; parts[9].append(chevron, settings);
+    // Mark project Ready is the row's action: it sits with the others, which never fold away, and no refresh rebuilds it.
+    const approval = new ProjectReady(id, () => this.summarise([row], this.ticket, false));
+    parts[9].className = 'ledger-actions'; parts[9].append(approval.root, chevron, settings);
     const row: Row = {project, node, editions: [], detail, details: new LibraryDetails(cell, id, {open: () => this.open(open, id), settings: () => this.host.settings(id)}),
-      plus, chevron, open, approval: new ProjectReady(id, () => this.summarise([row], this.ticket, false)), summary: null, signature: ''};
+      plus, chevron, open, approval, summary: null, signature: ''};
     if (this.openDetails.has(id)) this.details(row, true);
     return row;
   }
 
   /** Shows or hides a project's editions, one row each in the project's columns. */
   private editions(row: Row, shown: boolean) {
-    const id = row.project.project_id;
-    if (shown) this.openEditions.add(id); else this.openEditions.delete(id);
+    if (shown) this.openEditions.add(row.project.project_id); else this.openEditions.delete(row.project.project_id);
+    this.editionsShown(row);
+  }
+  /** The + control and the edition rows follow whether the project's editions are open, also when a row is made again. */
+  private editionsShown(row: Row) {
+    const shown = this.openEditions.has(row.project.project_id) && row.editions.length > 0;
     row.plus.setAttribute('aria-expanded', String(shown)); row.plus.textContent = shown ? '−' : '+';
     for (const edition of row.editions) edition.hidden = !shown;
   }
@@ -285,12 +291,12 @@ export class LibraryBrowser {
     const first = summary.editions.find(edition => edition.waiting?.count);
     parts[5].replaceChildren(this.waits(row, o.waiting ?? 0, first?.translation_edition_id, first?.waiting?.first));
     parts[6].replaceChildren(n(o.open_threads)); parts[6].classList.toggle('muted', !o.open_threads);
-    parts[7].replaceChildren(...this.attention(summary), row.approval.root);
+    parts[7].replaceChildren(...this.attention(summary));
     parts[8].replaceChildren(o.last_activity_at ? timestamp(o.last_activity_at) : '—');
     // Editions, one row each under +; a refresh keeps them shown or hidden as they were.
     for (const edition of row.editions) edition.remove();
     row.editions = summary.editions.map(edition => {
-      const line = el('tr', 'ledger-edition'), parts = cells(); line.append(...parts); line.hidden = !this.openEditions.has(row.project.project_id);
+      const line = el('tr', 'ledger-edition'), parts = cells(); line.append(...parts); line.hidden = true;
       const all = edition.total, withText = all === null ? 0 : all - edition.counts.untranslated;
       parts[1].className = 'ledger-edition-name'; parts[1].textContent = `${edition.name} · ${edition.target_language}`;
       parts[2].className = 'col-text num'; parts[2].append(pair(withText, all)); if (all) parts[2].append(meter(edition.ready, edition.accepted, withText, all));
@@ -303,7 +309,7 @@ export class LibraryBrowser {
       return line;
     });
     row.node.after(...row.editions);
-    row.plus.disabled = !row.editions.length;
+    row.plus.disabled = !row.editions.length; this.editionsShown(row);
     row.approval.update(summary.project_ready);
     const signature = JSON.stringify([summary.overview, summary.editions, summary.processing]);
     const changed = signature !== row.signature; row.summary = summary; row.signature = signature;

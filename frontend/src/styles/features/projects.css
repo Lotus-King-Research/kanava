@@ -42,7 +42,7 @@
   .library-ledger .ledger-edition-name { padding-inline-start: var(--space-4); color: var(--muted); }
   .library-ledger .ledger-details > td { padding: 0; background: var(--raised); }
   .library-empty > td { padding: var(--space-6) var(--space-3); line-height: var(--leading-prose); }
-  .project-ready:not([hidden]) { display: block; margin-block-start: var(--space-1); }
+  .ledger-actions > .project-ready:not([hidden]) { display: inline-block; margin-inline-end: var(--space-2); vertical-align: middle; }
   .project-ready > button { white-space: normal; }
   .project-ready-blockers { max-inline-size: 20rem; white-space: normal; text-align: start; }
   .project-ready-blockers ul { padding-inline-start: var(--space-4); }
