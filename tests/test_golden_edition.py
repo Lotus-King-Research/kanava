@@ -261,7 +261,11 @@ def test_pages_open_on_the_first_syllable_past_their_length():
     assert starts[0] == 0 and len(starts) > 3
     # No page opens on a shad or a space: those close the page before.
     assert all(not unicodedata.category(text[at]).startswith("P") and not text[at].isspace() for at in starts[1:])
-    assert all(b - a > PAGE_SCALARS for a, b in zip(starts, starts[1:], strict=False))
+    # Each page opens on the very first syllable past the previous page's length, not on any later one.
+    letter = lambda c: "\u0f40" <= c <= "\u0fbc"  # noqa: E731
+    syllables = [i for i, c in enumerate(text) if letter(c) and (i == 0 or not letter(text[i - 1]))]
+    assert starts[1:] == [min(s for s in syllables if s > a + PAGE_SCALARS) for a in starts[:-1]]
+    assert not [s for s in syllables if s > starts[-1] + PAGE_SCALARS]
     assert _page_starts("") == [0]
 
 
@@ -279,6 +283,8 @@ def test_text_pages_keep_their_numbers_and_contents(tmp_path):
         view = step(client, app.state.services, route, view, action)
     pages = [api(client, "GET", route + "/text")]
     while pages[-1]["next_offset"] is not None:
+        # Each page moves forward; a page that pointed at itself would loop here for ever.
+        assert pages[-1]["next_offset"] > pages[-1]["start"] and len(pages) < 40
         pages.append(api(client, "GET", route + "/text?offset=" + str(pages[-1]["next_offset"])))
     assert len(pages) > 2
     assert [(p["page"], p["pages"]) for p in pages] == [(n, len(pages)) for n in range(1, len(pages) + 1)]
@@ -286,9 +292,9 @@ def test_text_pages_keep_their_numbers_and_contents(tmp_path):
     assert "".join(p["text"] for p in pages) == "\n".join(lines)
     # An offset anywhere on a page, or a variant on it, opens that same page.
     middle = pages[1]
-    assert api(client, "GET", route + "/text?offset=" + str(middle["start"] + 9))["start"] == middle["start"]
+    assert api(client, "GET", route + "/text?offset=" + str(middle["start"] + 9)) == middle
     last = pages[-1]["variants"][-1]["variant_id"]
-    assert api(client, "GET", route + "/text?variant_id=" + str(last))["page"] == len(pages)
+    assert api(client, "GET", route + "/text?variant_id=" + str(last)) == pages[-1]
 
 
 def test_variant_view_walks_open_variants_and_clearing_reopens_one(tmp_path):
