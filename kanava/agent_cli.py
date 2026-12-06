@@ -52,6 +52,7 @@ def _parser():
     agent_connections.register(commands)
     api_get = commands.add_parser("api-get", help="GET one native /api/ path, with an optional query, using the selected connection.")
     api_get.add_argument("path")
+    api_get.add_argument("--output", type=Path, help="Save an /api/artifacts/SHA256 download after verifying its bytes.")
     api_get.add_argument("--base-url", default=argparse.SUPPRESS)
     gemini_key = commands.add_parser("review-key-set", help="Set the Gemini AI review key from a private file.")
     gemini_key.add_argument("--key-file", type=Path, required=True)
@@ -361,6 +362,7 @@ def _status(client, project_id, *, timeout=None):
 def _wait(client, args):
     deadline = time.monotonic() + args.timeout
     result = {"project_id": args.project_id}
+    binding = None
     while True:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -373,6 +375,13 @@ def _wait(client, args):
             if remaining > 30 or time.monotonic() < deadline:
                 raise
             break
+        current = {key: result[key] for key in ("source_edition_id", "text_version_id")}
+        if binding is None:
+            binding = current
+        elif current != binding:
+            raise AgentError("WORKFLOW_BINDING_CHANGED",
+                             "The selected source edition or text version changed during the wait.",
+                             expected=binding, actual=current)
         if result["ready_for_review"] or result["state"] in {"blocked", "revision_required"}:
             return result
         remaining = deadline - time.monotonic()
@@ -437,7 +446,17 @@ def _execute(client, args):
     if args.command in agent_review.COMMANDS:
         return agent_review.execute(client, args, _request, AgentError)
     if args.command == "api-get":
-        return _request(client, "GET", args.path)
+        if args.output is None:
+            return _request(client, "GET", args.path)
+        match = re.fullmatch(r"/api/artifacts/([0-9a-f]{64})", args.path.partition("?")[0])
+        if not match:
+            raise AgentError("ARGUMENT_ERROR", "Use --output with an /api/artifacts/SHA256 path.")
+        content = _request(client, "GET", args.path, raw=True).content
+        checksum = hashlib.sha256(content).hexdigest()
+        if checksum != match[1]:
+            raise AgentError("HASH_MISMATCH", "The downloaded artifact differs from the SHA-256 in its path.")
+        _write_output(args.output, content)
+        return {"output": str(args.output), "sha256": checksum}
     if args.command == "concordance":
         path = "/api/concordance/query" + ("?format=compact" if args.compact else "")
         result = _request(client, "POST", path, json=json.loads(args.input.read_text(encoding="utf-8")))
@@ -456,8 +475,10 @@ def _execute(client, args):
         action = args.command.removeprefix('completed-')
         if action == 'export':
             result = _request(client, 'GET', f'/api/completed-packages/{_id(args.package_id)}/export')
-            with args.output.open('x', encoding='utf-8') as output:
+            with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=args.output.parent) as output:
                 json.dump(result, output, ensure_ascii=False, sort_keys=True)
+                output.flush()
+                os.link(output.name, args.output)
             return {'output': str(args.output), 'content': 'original input package; native edits require backup'}
         body = json.loads(args.input.read_text(encoding='utf-8'))
         if action == 'import':

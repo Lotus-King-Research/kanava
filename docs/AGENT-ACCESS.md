@@ -136,7 +136,7 @@ Native translation backups continue to exclude passwords, sessions, credential s
 | Group | Commands |
 | --- | --- |
 | Connection | `connection-add`, `connection-list`, `connection-use`, `connection-status`, `connection-remove` |
-| Read | `api-get PATH`, `schema [NAME]`, `status PROJECT`, `wait PROJECT --timeout S`, `passage EDITION SEGMENT`, `alignments EDITION SEGMENT`, `usage [PROJECT]` |
+| Read | `api-get PATH`, `api-get /api/artifacts/SHA256 --output FILE`, `schema [NAME]`, `status PROJECT`, `wait PROJECT --timeout S`, `passage EDITION SEGMENT`, `alignments EDITION SEGMENT`, `usage [PROJECT]` |
 | Start and steer work | `translate`, `prepare`, `start`, `pipeline PROJECT [--set STAGE on/off]` (stages `auto_translate`, `auto_review`, `auto_fix`, `final_edit`, and the `word_matching` setting), `control JOB pause/resume/retry/cancel`, `phonetics-generate SOURCE_EDITION SEGMENT` |
 | Change work | `fix-passage`, `accept-proposals`, `accept-alignment`, `save-draft`, `commit`, `carry-forward`, `carry-forward-run`, `use-memory-suggestion` |
 | Completed and imported work | `completed-inspect`, `completed-validate`, `completed-import`, `completed-export`, `imported-status`, `imported-accept` ([COMPLETED-WORK.md](COMPLETED-WORK.md)) |
@@ -153,6 +153,8 @@ Native translation backups continue to exclude passwords, sessions, credential s
 - `--parallel 1–16` (default 4) and `--batch-size 1–100` set concurrency and batching ([TRANSLATION-WORKFLOW.md](TRANSLATION-WORKFLOW.md#the-pipeline)).
 
 Dictionary and corpus reads go through `api-get` with URL-encoded queries, for example `kanava agent api-get '/api/dictionaries/lookup?project_id=PROJECT_ID&q=chos&mode=exact&limit=20'`.
+
+Use `kanava agent api-get /api/artifacts/SHA256 --output FILE` to download an artifact with the selected connection. The CLI writes the file after its bytes match the SHA-256 in the path.
 
 ## Change work with guarded operations
 

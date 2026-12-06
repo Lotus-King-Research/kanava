@@ -2,7 +2,7 @@
 import pytest
 
 from kanava.api import Services
-from kanava.completion_contracts import BibliographySave, WitnessSave
+from kanava.completion_contracts import AnnotationReattach, BibliographySave, WitnessSave
 from kanava.contracts import (
     AnnotationInput,
     AnnotationSave,
@@ -14,6 +14,9 @@ from kanava.contracts import (
     Reference,
     ResearchInput,
     SegmentProposal,
+    SourceDraftAction,
+    SourceDraftOpen,
+    SourceDraftSave,
     Variant,
 )
 from kanava.integrity import digest, json_bytes
@@ -95,6 +98,44 @@ def test_shared_note_selection_keeps_secondary_replies_project_and_current_dispo
             'target_text': 'Current English.', 'revision': 0, 'draft_sequence': 1,
         })
     assert {n['annotation_id'] for n in expected} == set(notes)
+
+
+def test_reattached_thread_keeps_replies_with_historical_anchors(context_work):
+    services, project, _ = context_work
+    pid = project['project']['project_id']
+    original = project['source_edition']
+    root = note(context_work, 'root', body='These two lines form one unit.')
+    reply = note(context_work, 'reply', parent_annotation_id='root', body='Evidence on the second line.')
+    nested = note(context_work, 'nested', parent_annotation_id='reply', body='More evidence on that line.')
+    note(context_work, 'unrelated', body='A separate question on the old second line.')
+
+    draft = services.source_editing.open(original['source_edition_id'], SourceDraftOpen(
+        operation_id='join-open', base_text_version_id=original['active_text_version_id']))
+    draft = services.source_editing.save(draft['source_draft_id'], SourceDraftSave(operation_id='join-save',
+        client_id='fixture', expected_revision=draft['entity_version'], join_after=[1], reason='One syntactic unit'))
+    joined = services.source_editing.finish(draft['source_draft_id'], SourceDraftAction(
+        operation_id='join-finish', expected_revision=draft['entity_version']))
+    joined_version = joined['source_edition']['active_text_version_id']
+    joined_edition = joined['editions'][0]['translation_edition_id']
+    services.editorial.reattach(pid, root['annotation_id'], AnnotationReattach(
+        operation_id='reattach-to-join', expected_revision=1, reason='The two lines are now one passage.',
+        anchor=AnnotationInput(type='editorial', body=root['body'], text_version_id=joined_version,
+                               translation_edition_id=joined_edition, segment_id=1)))
+
+    context = build((services, project, joined_edition), segment_id=1, neighbor_radius=0)
+    notes = {item['content']['annotation_id']: item['content'] for item in entries(context, 'project_note')}
+    assert set(notes) == {'root', 'reply', 'nested'}
+    assert notes['root']['text_version_id'] == joined_version
+    for saved in (reply, nested):
+        retained = notes[saved['annotation_id']]
+        for field in ('parent_annotation_id', 'text_version_id', 'translation_edition_id', 'segment_id', 'anchor_ref', 'body'):
+            assert retained[field] == saved[field]
+        assert retained['thread_annotation_id'] == 'root' and retained['thread_ref'] == notes['root']['annotation_ref']
+        assert retained['anchor_status'] == 'unresolved' and retained['anchor_current'] is None
+        assert set(retained['anchor_stale_reasons']) == {'source_version_changed', 'translation_edition_changed'}
+        assert retained['relevant_attachments'] == [{'segment_id': 1, 'relation': 'primary', 'via_annotation_id': 'root'}]
+    assert context['retrieval']['attachment_passages_outside_window'] == []
+    assert not entries(build((services, project, joined_edition), segment_id=2, neighbor_radius=0), 'project_note')
 
 
 def test_context_pins_exact_drafts_full_glossary_neighbors_and_stale_anchor(context_work):

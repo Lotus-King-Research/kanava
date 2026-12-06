@@ -437,16 +437,31 @@ def test_completed_cli_is_only_an_http_adapter(client, package, tmp_path, monkey
     path = tmp_path / "package.json"
     path.write_text(json.dumps(package))
     for action in ["inspect", "validate", "import"]:
-        args = ["completed-" + action, "--input", str(path)]
+        args = ["--no-profile", "completed-" + action, "--input", str(path)]
         if action == "import":
             args += ["--operation-id", "cli-import"]
         assert agent_cli.main(args) == 0
         result = json.loads(capsys.readouterr().out)
     output = tmp_path / "export.json"
-    assert agent_cli.main(["completed-export", result["package_id"], "--output", str(output)]) == 0
+    package_id = result["package_id"]
+    command = ["--no-profile", "completed-export", package_id, "--output", str(output)]
+
+    def interrupt_write(_package, destination, **_kwargs):
+        destination.write('{"manifest":')
+        destination.flush()
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as interruption:
+        interruption.setattr(agent_cli.json, "dump", interrupt_write)
+        assert agent_cli.main(command) == 1
+        assert json.loads(capsys.readouterr().out)["error"]["code"] == "INTERRUPTED"
+    assert not output.exists()
+
+    assert agent_cli.main(command) == 0
     capsys.readouterr()
-    assert json.loads(output.read_text())["manifest"] == package["manifest"]
-    assert agent_cli.main(["completed-export", result["package_id"], "--output", str(output)]) == 1
+    exported = client.get(f"/api/completed-packages/{package_id}/export").raise_for_status().json()
+    assert json.loads(output.read_text(encoding="utf-8")) == exported
+    assert agent_cli.main(command) == 1
     assert json.loads(capsys.readouterr().out)["error"]["code"] == "FILE_ERROR"
 
 

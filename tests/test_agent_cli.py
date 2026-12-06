@@ -247,6 +247,7 @@ def test_terminal_states(monkeypatch, capsys, command, state, ready, code):
     def handler(request):
         assert request.url.path == "/api/projects/project1/translation-workflow"
         return httpx.Response(200, json={"project_id": "project1", "state": state,
+                                       "source_edition_id": "source1", "text_version_id": "text1",
                                        "ready_for_review": ready, "blockers": []})
     mock_api(monkeypatch, handler)
     assert agent_cli.main([command, "project1"]) == code
@@ -263,6 +264,7 @@ def test_wait_timeout_is_bounded_and_preserves_last_progress(monkeypatch, capsys
         assert clock[0] < timeout, "Do not issue another request after the deadline."
         calls.append(request)
         return httpx.Response(200, json={"project_id": "project1", "state": "processing",
+                                       "source_edition_id": "source1", "text_version_id": "text1",
                                        "ready_for_review": False, "editions": [{"translated": 3}]})
     mock_api(monkeypatch, handler)
     assert agent_cli.main(["wait", "project1", "--timeout", str(timeout)]) == 1
@@ -270,6 +272,49 @@ def test_wait_timeout_is_bounded_and_preserves_last_progress(monkeypatch, capsys
     assert result["timed_out"] and result["error"]["code"] == "WAIT_TIMEOUT"
     assert result["editions"] == [{"translated": 3}]
     assert clock[0] == timeout and len(calls) == expected_calls
+
+
+def test_wait_detects_source_selection_changed_by_another_client(native_cli, monkeypatch, capsys):
+    services, policy = native_cli
+    assert agent_cli.main(translate(policy)) == 0
+    project = json.loads(capsys.readouterr().out)
+    services.pipeline.cli = FixtureCli(services)
+    services.pipeline.cli.review_outcome = "pass"
+    assert services.pipeline.run_next()
+    project_path = f"/api/projects/{project['project_id']}"
+    status_path = project_path + "/translation-workflow"
+
+    with agent_cli.httpx.Client(base_url="http://127.0.0.1:8743") as other_client:
+        other_client.headers["X-Kanava-Client"] = "local-editor"
+        original = other_client.get(status_path).raise_for_status().json()
+        assert original["ready_for_review"]
+        response = other_client.post(f"/api/source-editions/{original['source_edition_id']}/derive", json={
+            "expected_version": 1, "operation_id": "derive-corrected-source",
+            "name": "Corrected source", "reason": "Corrected reading", "text": "ཡུལ།",
+        }).raise_for_status()
+        other_client.post(f"/api/jobs/{response.json()['job_id']}/control",
+                          json={"action": "resume"}).raise_for_status()
+        corrected = other_client.get(status_path).json()
+        assert corrected["state"] == "processing"
+        assert corrected["source_edition_id"] != original["source_edition_id"]
+
+        def switch_source(_seconds):
+            current = other_client.get(project_path).json()["project"]
+            response = other_client.patch(project_path, json={
+                **{field: current[field] for field in ("title", "author", "description", "archived")},
+                "expected_version": current["entity_version"],
+                "selected_source_edition_id": original["source_edition_id"],
+            })
+            assert response.is_success, response.text
+            assert other_client.get(status_path).json()["ready_for_review"]
+
+        monkeypatch.setattr(agent_cli.time, "sleep", switch_source)
+        assert agent_cli.main(["--no-profile", "wait", project["project_id"]]) == 1
+
+    error = json.loads(capsys.readouterr().out)["error"]
+    assert error["code"] == "WORKFLOW_BINDING_CHANGED"
+    for label, status in (("expected", corrected), ("actual", original)):
+        assert error[label] == {field: status[field] for field in ("source_edition_id", "text_version_id")}
 
 
 def test_control_and_custom_base_url_are_forwarded(monkeypatch, capsys):
@@ -676,6 +721,7 @@ def test_wait_request_exhausting_overall_budget_preserves_last_progress(monkeypa
         calls.append(request)
         if len(calls) == 1:
             return httpx.Response(200, json={'project_id': 'project1', 'state': 'processing',
+                'source_edition_id': 'source1', 'text_version_id': 'text1',
                 'ready_for_review': False, 'editions': [{'translated': 3}]})
         assert request.extensions['timeout']['read'] == 1
         clock[0] = 3
@@ -699,7 +745,8 @@ def test_wait_does_not_mask_transport_failure_as_budget_expiry(monkeypatch, caps
     def handler(request):
         calls.append(request)
         if len(calls) == 1:
-            return httpx.Response(200, json={'project_id': 'project1', 'state': 'processing', 'ready_for_review': False})
+            return httpx.Response(200, json={'project_id': 'project1', 'state': 'processing',
+                'source_edition_id': 'source1', 'text_version_id': 'text1', 'ready_for_review': False})
         clock[0] += elapsed
         raise failure('Genuine transport failure.', request=request)
 
