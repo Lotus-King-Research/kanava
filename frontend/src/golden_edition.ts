@@ -6,6 +6,7 @@ import {compact} from './breakpoints';
 import {goldenDeck} from './golden_deck';
 import {motion} from './motion';
 import type {SourceNoteAnchor} from './thread_composer';
+import type {ThreadNote} from './note_threads';
 
 const stages = [
   ['discover', 'Find witnesses'], ['verify', 'Check Unicode'], ['extract', 'Extract and verify witnesses'],
@@ -250,6 +251,8 @@ function readingCards(variant: Variant, witnesses: Witness[], hidden: ReadonlySe
       const line = el('div', 'golden-reading-line');
       line.append(quote); card.append(line, sources);
       if (chosen) card.setAttribute('aria-current', 'true');
+      // Its witnesses' locators and links unfold on focus as on hover, so the keyboard reaches them too.
+      if (attestations.length) {card.tabIndex = 0; card.setAttribute('aria-describedby', sources.id);}
     }
     list.append(card);
   }
@@ -265,11 +268,12 @@ function readingCards(variant: Variant, witnesses: Witness[], hidden: ReadonlySe
   return list;
 }
 
-function discussionPane(root: HTMLElement, host: Host, projectId: string, editionId: string, target: Discussion) {
+function discussionPane(root: HTMLElement, host: Host, projectId: string, editionId: string, target: Discussion,
+    notesChanged?: (notes: ThreadNote[]) => void) {
   const pane = new PassageConversation({
     projectId, editionId, libraryId: host.libraryId, segmentId: target.segment_id,
     sourceAnchor: {start: target.start, end: target.end, text: target.text},
-    prepare: async () => {},
+    prepare: async () => {}, notesChanged,
   });
   root.append(pane.root);
   void pane.mount().catch(report);
@@ -684,6 +688,8 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
     /** The page turn: the text eases a little towards the way it is going and fades, the next page arrives from the
      * other side. The inspector stays where it is. A turn asked for during another runs when that one lands. */
     async function swapPage(request: Promise<TextWindow>, step: -1 | 1, target: 'first' | 'last' | number) {
+      // A refresh still on its way for the page being left must not bring the reader back to it.
+      ++generation; jumpTo = null;
       turning = true; syncVariantNavigation();
       const shift = (direction: number) => `translateX(${direction * .75}rem)`;
       const leaving = reader.animate([{opacity: 1, transform: 'none'}, {opacity: 0, transform: shift(-step)}],
@@ -709,7 +715,9 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
       const target = step === 1 ? page?.next_offset : page?.previous_offset;
       if (target === null || target === undefined) return;
       const focused = document.activeElement === control;
-      await swapPage(api<TextWindow>(route() + '/text?offset=' + target), step, 'first');
+      // A turn that fails drops any turn asked for meanwhile, so it never runs after some later turn.
+      try {await swapPage(api<TextWindow>(route() + '/text?offset=' + target), step, 'first');}
+      catch (error) {queuedTurn = null; throw error;}
       if (ended) return;
       if (focused) (control.disabled ? control === next ? previous : next : control).focus({preventScroll: true});
       await queued();
@@ -771,10 +779,13 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
       renderText();
       panelTitle.textContent = variant ? 'Variant ' + variant.variant_id + ' of ' + current.variant_count : '';
       panelTitle.hidden = tabs.hidden = !variant;
-      const threads = variant?.discussion.notes?.filter(note => !note.parent_annotation_id).length ?? 0;
-      threadCount.textContent = threads ? String(threads) : '';
+      renderThreadCount();
       syncVariantNavigation();
       renderBody(changed);
+    }
+    function renderThreadCount() {
+      const threads = variant?.discussion.notes?.filter(note => !note.parent_annotation_id).length ?? 0;
+      threadCount.textContent = threads ? String(threads) : '';
     }
     function disposeConversation() {conversation?.dispose(); conversation = null; conversationFor = null;}
     function renderBody(changed = true) {
@@ -793,7 +804,12 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
         footer.replaceChildren(); footer.hidden = true;
         if (conversation && conversationFor === variant.variant_id && body.contains(conversation.root)) return;
         disposeConversation(); body.replaceChildren(); body.scrollTop = 0;
-        conversation = discussionPane(body, host, current.project_id, current.discussion_edition_id, variant.discussion);
+        const site = variant;
+        // The tab's count follows the conversation as threads are started here, not only when the text reloads.
+        conversation = discussionPane(body, host, current.project_id, current.discussion_edition_id, variant.discussion, notes => {
+          site.discussion.notes = notes;
+          if (variant === site) renderThreadCount();
+        });
         conversationFor = variant.variant_id;
         return;
       }
@@ -811,15 +827,24 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
       // Focus follows the choice within the cards (arrow keys); a click elsewhere on a card leaves focus where it was.
       const within = readings.contains(document.activeElement);
       if (reading !== (preview ?? variant.reading)) reasonDraft = reading === variant.reading ? variant.decision?.reason ?? '' : '';
+      const left = preview;
       preview = reading === variant.reading ? null : reading;
       renderText();
-      for (const card of readings.querySelectorAll<HTMLElement>('.golden-reading')) {
-        const on = card.dataset.reading === String(reading), choice = card.querySelector<HTMLElement>('.golden-reading-choice');
-        card.dataset.chosen = String(on);
-        if (choice) {choice.setAttribute('aria-checked', String(on)); choice.tabIndex = on ? 0 : -1;}
+      // A previewed reading whose witnesses are all hidden was shown only because it was chosen: leaving it drops its card.
+      if (left !== null && left !== preview && !visibleAttestations(variant.readings[left], hidden).length) renderBody(false);
+      else {
+        for (const card of readings.querySelectorAll<HTMLElement>('.golden-reading')) {
+          const on = card.dataset.reading === String(reading), choice = card.querySelector<HTMLElement>('.golden-reading-choice');
+          card.dataset.chosen = String(on);
+          if (choice) {choice.setAttribute('aria-checked', String(on)); choice.tabIndex = on ? 0 : -1;}
+        }
+        updateDecision(variant);
       }
-      updateDecision(variant);
-      if (within) readings.querySelector<HTMLElement>(`.golden-reading-choice[data-reading="${reading}"]`)?.focus({preventScroll: true});
+      if (!within) return;
+      const choice = readings.querySelector<HTMLElement>(`.golden-reading-choice[data-reading="${reading}"]`);
+      choice?.focus({preventScroll: true});
+      // The page stays put; only the inspector scrolls, just enough to show the chosen card.
+      choice?.closest('.golden-reading')?.scrollIntoView({block: 'nearest', inline: 'nearest'});
     }
     function updateDecision(site: Variant) {
       footer.replaceChildren();
