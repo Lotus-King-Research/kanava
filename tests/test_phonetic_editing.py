@@ -62,7 +62,8 @@ def test_acceptance_is_atomic_replay_safe_and_never_marks_translation_ready(phon
 def test_stale_draft_remains_editable_but_needs_explicit_recovery_comparison(phonetic_work):
     s, p, source_id, version_id, initial = phonetic_work
     s.phonetic_editing.save(source_id, 1, save_request(version_id, initial.revision))
-    current = s.phonetics.edit(source_id, 1, PhoneticEdit(expected_revision=initial.revision, text='Another saved correction.', reason='Other explicit edit.', operation_id='other'))
+    current = s.phonetics.edit(source_id, 1, PhoneticEdit(expected_revision=initial.revision,
+        text='Another saved correction.', reason='Other explicit edit.', operation_id='other'), text_version_id=version_id)
     newer = s.phonetic_editing.save(source_id, 1, save_request(version_id, initial.revision, text='Retained later typing.', expected=1, op='later'))
     with pytest.raises(KanavaError, match='Compare'):
         s.phonetic_editing.commit(source_id, 1, PhoneticDraftCommit(operation_id='stale-accept', client_id='one', text_version_id=version_id, expected_version=2))
@@ -78,7 +79,8 @@ def test_stale_draft_remains_editable_but_needs_explicit_recovery_comparison(pho
 
 def test_exceptions_require_unique_sources_and_engine_candidates_need_explicit_adoption(phonetic_work):
     s, p, source_id, version_id, initial = phonetic_work
-    current = s.phonetics.edit(source_id, 1, PhoneticEdit(expected_revision=initial.revision, text='Protected human rendering.', reason='Protected.', operation_id='human'))
+    current = s.phonetics.edit(source_id, 1, PhoneticEdit(expected_revision=initial.revision,
+        text='Protected human rendering.', reason='Protected.', operation_id='human'), text_version_id=version_id)
     save = PhoneticExceptionsSave(operation_id='exceptions', text_version_id=version_id, expected_version=0,
         entries=[PhoneticException(entry_id='name', source='བོད་', phonetic='special')])
     assert s.phonetic_editing.exceptions(source_id, version_id, save)['version'] == 1

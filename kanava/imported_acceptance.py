@@ -220,7 +220,7 @@ class ImportedAcceptance:
             if cancel.is_set():
                 raise Interrupted()
             try:
-                self.s.phonetics.generate(edition.source_edition_id, segment_id, guard=guard)
+                self.s.phonetics.generate(edition.source_edition_id, segment_id, text_version_id=edition.text_version_id, guard=guard)
             except KanavaError as exc:
                 if exc.code not in {'POLICY_CONFLICT', 'TOKEN_SNAPSHOT_INVALID'}:
                     raise

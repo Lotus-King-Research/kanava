@@ -1,9 +1,13 @@
+import json
+
 import pytest
 from conftest import response_for, retain_execution
+from fastapi.testclient import TestClient
 
-from kanava.api import Services
+from kanava.api import Services, create_app
 from kanava.contracts import (
     PolicyInput,
+    ProjectCreate,
     ReadyInput,
     SourceDraftAction,
     SourceDraftOpen,
@@ -119,6 +123,67 @@ def test_derived_branch_advances_without_rebinding_historical_translations(edits
         assert all(w.edition(db,e['translation_edition_id']).text_version_id == source['active_text_version_id'] for e in first['editions'])
         assert {e['parent_edition_id'] for e in second['editions']} == {e['translation_edition_id'] for e in first['editions']}
         assert w.repo.entity(db,original['source_edition']['source_edition_id'],SourceEdition,'source_edition')[0].is_original
+
+
+def test_derivation_after_finish_queues_only_the_current_target(tmp_path):
+    s = Services(tmp_path)
+    original = s.projects.create(ProjectCreate(text='བོད།', include_word_translation=False), 'import')
+    branch = s.projects.derive_source(original['source_edition']['source_edition_id'], 'བོད་ ཡིག།',
+        'Reading', 'First correction', 1, 'derive-branch')
+    source = branch['source_edition']
+    source_id, version_id = source['source_edition_id'], source['active_text_version_id']
+    editor = s.source_editing
+    draft = editor.open(source_id, SourceDraftOpen(operation_id='open', base_text_version_id=version_id))
+    advanced = finish(editor, save(editor, draft, reason='Second correction',
+        passages=[SourcePassageEdit(segment_id=1, text='བོད་ སྐད།')]))
+
+    derived = s.projects.derive_source(source_id, 'བོད་ སྐད་ཡིག།', 'New reading', 'Third correction', 2, 'derive-again')
+    assert len(derived['editions']) == 1
+    target, = derived['editions']
+    assert target['parent_edition_id'] == advanced['editions'][0]['translation_edition_id']
+    assert target['text_version_id'] == derived['source_edition']['active_text_version_id']
+    job = s.pipeline.detail(derived['job_id'])['job']
+    assert job['state'] == 'queued'
+    assert json.loads(job['payload'])['edition_ids'] == [target['translation_edition_id']]
+    with s.workspace.repo.connection() as db:
+        historical = s.workspace.edition(db, branch['editions'][0]['translation_edition_id'])
+        assert historical.text_version_id == version_id and not historical.archived
+
+
+def test_delayed_direct_phonetic_correction_is_bound_to_the_source_version(edits):
+    editor, draft, w, _ = edits
+    first = finish(editor, save(editor, draft, reason='First correction',
+        passages=[SourcePassageEdit(segment_id=1, text='བོད་ སྐད།')]))
+    source = first['source_edition']
+    source_id, old_version = source['source_edition_id'], source['active_text_version_id']
+    path = f'/api/source-editions/{source_id}/phonetics/1'
+    app = create_app(w.repo.directory, enable_workers=False)
+    with TestClient(app, base_url='http://127.0.0.1:8743', headers={'X-Kanava-Client': 'test'}) as client:
+        client.post(f'/api/sources/{old_version}/segments/1/tokenize').raise_for_status()
+        old = client.post(path + '/generate').raise_for_status().json()
+        correction = {'operation_id': 'delayed-correction', 'expected_revision': old['revision'],
+                      'text': 'Corrected phonetics.', 'reason': 'Reviewed pronunciation'}
+
+        draft = editor.open(source_id, SourceDraftOpen(operation_id='open-next', base_text_version_id=old_version))
+        advanced = finish(editor, save(editor, draft, reason='Second correction',
+            passages=[SourcePassageEdit(segment_id=1, text='བོད་ ཡིག།')]))
+        new_version = advanced['source_edition']['active_text_version_id']
+        client.post(f'/api/sources/{new_version}/segments/1/tokenize').raise_for_status()
+        new = client.post(path + '/generate').raise_for_status().json()
+        assert new['revision'] == old['revision'] == 1
+        assert new['text_version_id'] != old['text_version_id']
+
+        delayed = client.put(path, params={'text_version_id': old['text_version_id']}, json=correction)
+        assert delayed.status_code == 409, delayed.json()
+        assert delayed.json()['code'] == 'TARGET_MISMATCH'
+        assert client.put(path, json=correction).status_code == 422
+        assert client.get(path).json()['revision'] == new
+
+        current = {'text_version_id': new['text_version_id']}
+        fresh = {**correction, 'operation_id': 'current-correction'}
+        accepted = client.put(path, params=current, json=fresh).raise_for_status().json()
+        assert accepted['text_version_id'] == new_version and accepted['revision'] == 2
+        assert client.put(path, params=current, json=fresh).raise_for_status().json() == accepted
 
 
 def test_source_checkpoint_copies_edition_policy_but_not_ready_or_heads(edits, work):
