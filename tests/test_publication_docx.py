@@ -13,7 +13,7 @@ from test_publications import published as published
 
 from kanava import publication_docx, publication_render
 from kanava.backups import audit_database
-from kanava.contracts import AppearanceSave, DraftSave, Mark, PublicationRender
+from kanava.contracts import AppearanceSave, DraftSave, EditionCreate, Mark, PublicationRender
 
 NS = {'w': 'http://schemas.openxmlformats.org/wordprocessingml/2006/main',
       'r': 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'}
@@ -50,6 +50,28 @@ def test_word_is_editable_and_preserves_exact_components_and_order(published, la
         renderer = services.workspace.repo.document(db, snapshot.renderer_ref)
         assert {'docx_template', 'docx_adapter', 'shared_content'} <= renderer['implementation_refs'].keys()
     audit_database(services.workspace.repo.path)
+
+
+def test_french_publication_tags_translation_source_and_phonetics_in_html_and_word(published):
+    from bs4 import BeautifulSoup
+
+    services, project, request = published
+    pid = project['project']['project_id']
+    edition = services.projects.add_edition(pid, EditionCreate(name='Français', language='fr',
+        source_edition_id=request.source_edition_id, text_version_id=project['source_edition']['active_text_version_id']),
+        'french-edition')['edition']['translation_edition_id']
+    services.editor.save(edition, 1, DraftSave(client_id='writer', operation_id='french-draft',
+        expected_sequence=0, expected_parent_revision=0, text='Un texte tibétain.'))
+    document = capture(published, translation_edition_id=edition, layout='target_phonetics_source')
+    snapshot = services.publications.render(pid, PublicationRender(
+        document_id=document.document_id, formats=['html', 'docx']), 'export-french')
+    html = BeautifulSoup(services.publications.output(snapshot.publication_id, 'html')[1], 'html.parser')
+    word = docx.Document(io.BytesIO(services.publications.output(snapshot.publication_id, 'docx')[1]))
+    languages = {'target': 'fr', 'source': 'bo', 'phonetic': 'bo-Latn'}
+    for role, text in publication_render.components(document, document.units[0]):
+        assert html.select_one(f'#unit-1 .{role}')['lang'] == languages[role]
+        paragraph = next(p for p in word.paragraphs if p.text == text)
+        assert set(paragraph._p.xpath('.//w:lang/@w:val')) == {languages[role]}
 
 
 def test_word_embeds_static_fonts_with_correct_obfuscation_and_native_weight_aliases(published):

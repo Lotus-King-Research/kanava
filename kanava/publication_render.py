@@ -15,7 +15,15 @@ from fontTools.varLib.instancer import instantiateVariableFont
 
 from .appearance import REGISTRY, validate
 from .contracts import Mark, PublicationDocument
-from .publication_content import components, note_text, notes_by_segment, object_identity
+from .publication_content import (
+    component_language,
+    components,
+    note_label,
+    note_numbers,
+    note_text,
+    notes_by_segment,
+    object_identity,
+)
 from .source_content import image_media
 
 VERSION = "kanava-publication-2"
@@ -208,7 +216,7 @@ def image_html(ref, alt, assets):
     return '<figure class="source-facsimile"><img src="data:' + media + ';base64,' + base64.b64encode(raw).decode('ascii') + '" alt="' + html.escape(alt, quote=True) + '"></figure>'
 
 
-def render_html(document: PublicationDocument, style, fonts, assets=None, *, workbench_fonts=False):
+def render_html(document: PublicationDocument, style, fonts, assets=None, *, workbench_fonts=False, numbers=None):
     escape = html.escape
     font_sources = "&#39;self&#39;" if workbench_fonts else "data:"
     parts = [
@@ -234,8 +242,9 @@ def render_html(document: PublicationDocument, style, fonts, assets=None, *, wor
             + " unresolved checks."
             + "</p>"
         )
-    note_numbers = {a.annotation_id: i for i, a in enumerate(document.annotations, 1)}
-    attached = notes_by_segment(document)
+    if numbers is None:
+        numbers = note_numbers(document)
+    attached = notes_by_segment(document, numbers)
     for unit in document.units:
         if unit.source_content and unit.source_content.heading:
             parts.append('<h2 class="source-wrapper-heading">' + escape(unit.source_content.heading) + '</h2>')
@@ -246,7 +255,7 @@ def render_html(document: PublicationDocument, style, fonts, assets=None, *, wor
             parts.append('<p class="source-object-identity">' + escape(object_identity(unit.source_content)) + '</p>')
         for index, (role, text) in enumerate(components(document, unit)):
             tag = unit.formatting if unit.formatting.startswith("h") and index == 0 else "p"
-            language = "bo" if role == "source" else document.target_language or "en"
+            language = component_language(document, role)
             content = (
                 marked_html(text, unit.target_marks)
                 if role == "target" and unit.target_text
@@ -255,13 +264,12 @@ def render_html(document: PublicationDocument, style, fonts, assets=None, *, wor
             parts.append(f'<{tag} class="{role}" lang="{escape(language, quote=True)}">{content}</{tag}>')
             if role == 'source' and unit.source_content and unit.source_content.kind in {'image', 'graphic'}:
                 parts.extend(image_html(a.sha256, a.alt, assets) for a in unit.source_content.assets)
-        notes = [a for _, a in attached.get(unit.segment_id, [])]
+        notes = attached.get(unit.segment_id, [])
         if notes:
             parts.append(
                 '<p class="note-calls">Notes: '
                 + ", ".join(
-                    f'<a href="#note-{note_numbers[a.annotation_id]}">{note_numbers[a.annotation_id]}</a>'
-                    for a in notes
+                    f'<a href="#note-{number}">{number}</a>' for number, _ in notes
                 )
                 + "</p>"
             )
@@ -269,9 +277,10 @@ def render_html(document: PublicationDocument, style, fonts, assets=None, *, wor
     if document.annotations:
         parts.append('<section class="notes"><h2>Notes</h2><ol>')
         for annotation in document.annotations:
+            number = numbers[annotation.annotation_id]
             status = " · unresolved anchor" if annotation.anchor_status == "unresolved" else ""
             parts.append(
-                f'<li id="note-{note_numbers[annotation.annotation_id]}"><strong>{escape(annotation.data["type"].capitalize() + status)}</strong>\n'
+                f'<li id="note-{number}" value="{number}"><strong>{escape(note_label(annotation, numbers) + status)}</strong>\n'
                 + marked_html(note_text(annotation), [Mark.model_validate(m) for m in annotation.data.get("body_marks", [])])
                 + ''.join(image_html(a['bytes_ref'], a['path'], assets) for a in annotation.data.get('assets', []))
                 + "</li>"
@@ -303,13 +312,14 @@ def render_text(document, markdown=False):
     attached = notes_by_segment(document)
     for unit in document.units:
         group = []
+        unit_components = components(document, unit)
         if unit.source_content:
             if unit.source_content.heading:
                 group.append(('## ' if markdown else '') + escape(unit.source_content.heading))
             group.append(escape(object_identity(unit.source_content)))
-            if unit.source_content.kind in {'image', 'graphic'}:
+            if unit.source_content.kind in {'image', 'graphic'} and any(role == 'source' for role, _ in unit_components):
                 group.extend(escape(f"Image: {a.alt} ({a.path}; SHA-256 {a.sha256})") for a in unit.source_content.assets)
-        for index, (_, text) in enumerate(components(document, unit)):
+        for index, (_, text) in enumerate(unit_components):
             prefix = (
                 "#" * (int(unit.formatting[1]) + 1) + " "
                 if markdown and index == 0 and unit.formatting.startswith("h")
@@ -322,11 +332,12 @@ def render_text(document, markdown=False):
         parts.append(("  \n" if markdown else "\n").join(group))
     if document.annotations:
         parts.append("## Notes" if markdown else "Notes")
+        numbers = note_numbers(document)
         for index, annotation in enumerate(document.annotations, 1):
             status = " (unresolved anchor)" if annotation.anchor_status == "unresolved" else ""
             parts.append(
                 f"{index}. "
-                + escape(annotation.data["type"].capitalize() + status + "\n" + note_text(annotation))
+                + escape(note_label(annotation, numbers) + status + "\n" + note_text(annotation))
             )
     return ("\n\n".join(parts) + "\n").encode("utf-8")
 
