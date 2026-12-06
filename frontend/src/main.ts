@@ -2666,17 +2666,17 @@ class Workbench {
     notify(ready ? 'Passage marked Ready.' : 'Ready marking removed.');
     // The bar's progress and the rail's map follow a Ready decision at once, and so does a passage filter (C5).
     void this.pollProcessing().catch(() => {}); this.scheduleRailRefresh();
-    try {
-      if (this.active === id) await this.activate(id);
-      if (ready && advance && this.active === id && this.edition?.translation_edition_id === eid) {
-        await this.moveUnresolved(1, true, id).catch(() => notify('The next passage could not be opened.', true));
-      }
-    } finally {
-      if (this.passageFilter !== 'all' && this.edition?.translation_edition_id === eid) {
-        const active = this.active, focused = document.activeElement?.matches(`.pair-row[data-segment="${active}"]`);
-        await this.viewport?.refresh();
-        if (active && focused && this.active === active && this.edition?.translation_edition_id === eid) this.passageLevel(active, false);
-      }
+    // The Ready is saved. What follows only refreshes and moves on, so a failure there is a plain notice and never
+    // rejects the completed Ready, and the passage filter still drops the readied passage (#360, #362).
+    const settled = (step: () => Promise<unknown>) => step().then(() => true, () => false);
+    if (this.active === id && !await settled(() => this.activate(id))) notify('Ready is saved. The passage could not be refreshed.');
+    else if (ready && advance && this.active === id && this.edition?.translation_edition_id === eid && !await settled(() => this.moveUnresolved(1, true, id))) {
+      notify('Ready is saved. The next passage could not be opened.');
+    }
+    if (this.passageFilter !== 'all' && this.edition?.translation_edition_id === eid) {
+      const active = this.active, focused = document.activeElement?.matches(`.pair-row[data-segment="${active}"]`);
+      if (!await settled(async () => this.viewport?.refresh())) {notify('Ready is saved. Refresh the filter to update the list.'); return;}
+      if (active && focused && this.active === active && this.edition?.translation_edition_id === eid) this.passageLevel(active, false);
     }
   }
   /** Word matching off: accept the passage's edited text as its revision, without word links. */
