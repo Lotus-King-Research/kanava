@@ -10,6 +10,7 @@ import json
 import re
 
 from .errors import KanavaError, fail
+from .library import last_activity
 from .passages import Passages
 from .storage import now
 
@@ -197,9 +198,13 @@ def _overview(services, db, project, summary, source, current):
 
     project_id = summary['project_id']
     totals = dict.fromkeys(('total', 'with_text', 'accepted', *FILTERS), 0)
+    passages, waiting = Passages(services), 0
     for edition in current:
-        counts = Passages(services).index(edition['translation_edition_id'], db=db, include_items=False)['counts']
+        counts = passages.index(edition['translation_edition_id'], db=db, include_items=False)['counts']
         edition['counts'] = counts
+        # Waiting for you as the Library's strip and a passage's foot count it; an archived project waits for no one.
+        edition['waiting'] = {'count': 0, 'first': None} if project.get('archived') or edition['total'] is None else passages.waiting(edition['translation_edition_id'], db)
+        waiting += edition['waiting']['count']
         totals['total'] += edition['total'] or 0
         totals['with_text'] += (edition['total'] or 0) - counts['untranslated']
         totals['accepted'] += edition['accepted']
@@ -217,9 +222,8 @@ def _overview(services, db, project, summary, source, current):
         assignments[row['assigned_to']] = row['total']
     # A thread is a project obligation even when attached to an older source or archived edition.
     # Count roots once; additional passage attachments and replies do not create extra obligations.
-    latest = db.execute('SELECT max(updated_at) FROM entities WHERE project_id=?', (project_id,)).fetchone()[0]
-    last_job = db.execute('SELECT max(updated_at) FROM jobs WHERE project_id=?', (project_id,)).fetchone()[0]
-    activity = max(filter(None, (project.get('updated_at'), latest, last_job, summary['last_edited_at'])), default=None)
+    # The rule the Library orders by: record, entities, jobs and edition changes (library.ACTIVITY).
+    activity = last_activity(db, project_id)
     attention = []
     jobs = summary['processing']['counts']
     for state in ('blocked', 'failed', 'paused'):
@@ -233,7 +237,7 @@ def _overview(services, db, project, summary, source, current):
     priority = (0 if any(jobs[state] for state in ('blocked', 'failed', 'paused')) else
                 1 if jobs['running'] or jobs['queued'] else 2 if sum(assignments.values()) or attention else 3)
     summary['editions'] = current
-    summary['overview'] = {**totals, 'open_threads': sum(assignments.values()), 'assignments': assignments,
+    summary['overview'] = {**totals, 'waiting': waiting, 'open_threads': sum(assignments.values()), 'assignments': assignments,
                            'last_activity_at': activity, 'attention': attention, 'priority': priority,
                            'source_name': source.get('name'), 'archived': project.get('archived', False)}
     return summary
@@ -303,7 +307,9 @@ def waiting(services, limit=8, read=16):
                               'translation_edition_id': edition_id, 'edition_name': edition.get('name'),
                               'target_language': edition.get('target_language'), 'count': found['count'],
                               'segment_id': found['first'], 'updated_at': updated})
-        return {'texts': texts, 'complete': complete}
+        # How many passages and projects the list holds, for the strip that opens it.
+        return {'texts': texts, 'complete': complete, 'passages': sum(text['count'] for text in texts),
+                'projects': len({text['project_id'] for text in texts})}
 
 
 def resume(services, project_id):

@@ -303,7 +303,8 @@ def test_a_library_page_reads_only_its_own_projects(hosted, monkeypatch):
         search = app.state.libraries[key].state.services.project_search
         sync = search.sync
         monkeypatch.setattr(search, 'sync', lambda sync=sync, key=key: syncs.append(key) or sync())
-    assert editor.get('/api/library', params={'offset': 1000, 'limit': 40}).json() == {'entries': [], 'total': 7, 'next_offset': None}
+    past = editor.get('/api/library', params={'offset': 1000, 'limit': 40}).json()
+    assert (past['entries'], past['total'], past['next_offset'], past['counts']) == ([], 7, None, {'active': 7, 'archived': 0, 'all': 7})
     assert reads == []
     page = editor.get('/api/library', params={'query': 'lotus', 'offset': 5, 'limit': 1}).json()
     assert (page['total'], page['next_offset'], len(page['entries'])) == (7, 6, 1)

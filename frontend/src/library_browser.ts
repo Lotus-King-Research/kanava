@@ -1,169 +1,411 @@
 import {api, button, el, input, report, retryRead} from './client';
 import {timestamp} from './dates';
-import {describe, type EditionProgress, type TextStatus} from './processing_status';
-import type {Project} from './types';
-import {iconButton} from './navigation_icons';
+import {editionCounts, interacting, LibraryDetails, n, pair, selected, type Summary} from './library_details';
+import {iconButton, setIcon} from './navigation_icons';
+import {describe, type TextStatus} from './processing_status';
 import {ProjectReady} from './project_ready';
-interface Page {entries:Project[];total:number;next_offset:number|null}
-/** One edition of a text with passages that are yours to settle (GET /api/library/waiting). */
-interface Waiting {project_id:string;title:string;title_en:string|null;translation_edition_id:string;edition_name:string;target_language:string;count:number;segment_id:number}
-interface Place extends TextStatus {place:{translation_edition_id:string|null;view:'editor'|'reader';segment_id:number|null}}
+import type {Project} from './types';
+
+type Show = 'active' | 'waiting' | 'archived' | 'all';
+type Order = 'activity' | 'title' | 'notes';
+interface Page {entries: Project[]; total: number; next_offset: number | null; counts: Partial<Record<Show, number>>; open_notes: number; order: Order; show: Show}
+/** One text and edition with passages that are yours to settle (GET /api/library/waiting). */
+interface WaitingText {project_id: string; title: string; title_en: string | null; translation_edition_id: string; edition_name: string; target_language: string; count: number; segment_id: number}
+interface Waiting {texts: WaitingText[]; complete: boolean; passages: number; projects: number}
+interface Place extends TextStatus {place: {translation_edition_id: string | null; view: 'editor' | 'reader'; segment_id: number | null}}
 export interface LibraryHost {
   /** Opens a text where the translator left it. */
-  open(id:string,reopen?:boolean):Promise<void>;
+  open(id: string, reopen?: boolean): Promise<void>;
   /** Restores native focus after a successful import closes its nested dialogs. */
-  focusOpened?():void;
+  focusOpened?(): void;
   /** Starts a new project. */
-  create():unknown;
+  create(): unknown;
   /** Opens one project's settings. */
-  settings(id:string):unknown;
-  /** Opens a text at a passage in an edition: where the Waiting for you band sends the translator. */
-  openPassage?(project:string,edition:string,segment:number):Promise<void>;
-  /** Texts opened most recently first, for the Continue card. */
-  recent():string[];
+  settings(id: string): unknown;
+  /** Texts opened most recently first, for Continue. */
+  recent(): string[];
+  /** Opens a text at a passage in an edition, at its Review: where Waiting for you sends the translator. */
+  openPassage?(project: string, edition: string, segment: number): Promise<void>;
 }
-const short=(name:string)=>/^(readable|word) translation$/i.test(name)?name.split(' ')[0]:name;
-const tibetan=(text:string)=>/[ༀ-࿿]/u.test(text);
+interface Row {
+  project: Project; node: HTMLTableRowElement; editions: HTMLTableRowElement[]; detail: HTMLTableRowElement; details: LibraryDetails;
+  plus: HTMLButtonElement; chevron: HTMLButtonElement; open: HTMLButtonElement; approval: ProjectReady; summary: Summary | null; signature: string;
+}
+const SHOWS: [Show, string][] = [['active', 'Active'], ['waiting', 'Waiting for you'], ['archived', 'Archived'], ['all', 'All']];
+const ORDERS: [Order, string][] = [['activity', 'Last activity'], ['title', 'Title'], ['notes', 'Open notes']];
+/** Editions, project, text present, accepted, Ready, waiting, open notes, processing & attention, last activity, actions. */
+const COLUMNS = 10;
+const short = (name: string) => /^(readable|word) translation$/i.test(name) ? name.split(' ')[0] : name;
+const tibetan = (text: string) => /[ༀ-࿿]/u.test(text);
+const share = (value: number, total: number) => total ? `${Math.round(value / total * 1000) / 10}%` : '0%';
+/** Ready, accepted and with text in one bar, in that order; the numbers beside it say the same. */
+function meter(ready: number, accepted: number, withText: number, total: number) {
+  const bar = el('span', 'ledger-meter'); bar.setAttribute('aria-hidden', 'true');
+  bar.style.setProperty('--ready', share(ready, total)); bar.style.setProperty('--accepted', share(accepted, total)); bar.style.setProperty('--text', share(withText, total));
+  return bar;
+}
+const cells = () => Array.from({length: COLUMNS}, () => el('td'));
+const waits = (count: number) => `${n(count)} ${count === 1 ? 'passage waits' : 'passages wait'} for you`;
 
-/** The Library as a desk (H3): a Continue card for the text last worked on, then every text with both
- * titles, each edition's progress, when it was last edited, and what its processing is doing. Metadata
- * and text are searched locally; only a bounded result page is rendered, and its summaries arrive in one request. */
+/** The Library (one view, 5 Dec 2026): a ledger of every project, summed across its current editions, with each
+ * edition a + away and the project's details behind its chevron. The backend pages, orders, filters and counts
+ * (GET /api/library) and supplies every number (GET /api/library/desk?overview=true); this view only lays them out. */
 export class LibraryBrowser {
-  private search=input('','Search projects by title, author or text…');private list=el('nav','library-texts');private continued=el('section','library-continue');private waiting=el('section','library-waiting');
-  private count=el('p','library-count muted');private footer=el('div','library-paging');private ticket=0;private timer=0;private selecting=false;
-  private readonly approvals = new WeakMap<HTMLElement, ProjectReady>();
+  private search = input('', 'Search projects by title, author or text…');
+  private shows = el('div', 'segmented library-show');
+  private order = el('select', 'library-order');
+  private strip = el('div', 'library-strip');
+  private continued = el('section', 'library-continue');
+  private waiting = el('section', 'library-waiting');
+  private waitingList = el('div', 'library-waiting-list');
+  private waitingRead: Waiting | null = null;
+  private count = el('span', 'library-count');
+  private totals = el('span', 'library-totals');
+  private error = el('div', 'library-error');
+  private list = el('div', 'library-texts');
+  private table = el('table', 'library-ledger');
+  private body = el('tbody');
+  private heads = new Map<Order, HTMLTableCellElement>();
+  private footer = el('div', 'library-paging');
+  private rows = new Map<string, Row>();
+  private openEditions = new Set<string>();
+  private openDetails = new Set<string>();
+  private show: Show = 'active';
+  private sort: Order = 'activity';
+  private page: Page | null = null;
+  private asOf: string | null = null;
+  private ticket = 0;
+  private timer = 0;
   private refreshTimer = 0;
   private refreshing = false;
-  constructor(private root:HTMLElement,private current:string|null,private host:LibraryHost) {}
+  private selecting = false;
+  constructor(private root: HTMLElement, private current: string | null, private host: LibraryHost) {}
+
   async mount() {
-    this.search.type='search';this.search.setAttribute('aria-label','Search projects');this.search.autocomplete='off';
-    this.list.setAttribute('aria-label','Projects');this.count.setAttribute('role','status');this.continued.setAttribute('aria-label','Continue');this.continued.hidden=true;this.waiting.setAttribute('aria-label','Waiting for you');this.waiting.hidden=true;
-    const find=el('div','library-find');find.append(this.search);
-    this.root.classList.add('library-browser');this.root.replaceChildren(this.waiting,this.continued,find,this.count,this.list,this.footer);
-    // The day starts with what is yours to settle, across every text (coherence review Q10).
+    this.search.type = 'search'; this.search.setAttribute('aria-label', 'Search projects'); this.search.autocomplete = 'off';
+    this.count.setAttribute('role', 'status'); this.error.setAttribute('role', 'alert');
+    this.continued.setAttribute('aria-label', 'Continue'); this.waiting.setAttribute('aria-label', 'Waiting for you');
+    this.waitingList.id = 'library-waiting-list'; this.waitingList.hidden = true;
+    this.strip.append(this.continued, this.waiting); this.strip.hidden = true;
+    this.shows.setAttribute('role', 'group'); this.shows.setAttribute('aria-label', 'Show');
+    for (const [value] of SHOWS) {const choice = button('', () => this.choose(value), 'segment'); choice.dataset.show = value; this.shows.append(choice);}
+    this.order.setAttribute('aria-label', 'Order');
+    for (const [value, label] of ORDERS) {const option = el('option', '', `Order: ${label}`); option.value = value; this.order.append(option);}
+    this.order.onchange = () => this.ordered(this.order.value as Order);
+    const find = el('div', 'library-find'); find.append(this.search, this.shows, this.order, button('Refresh', () => {void this.loadWaiting().catch(() => {}); return this.load();}, 'quiet library-refresh'));
+    this.table.setAttribute('aria-label', 'Projects');
+    const head = el('tr');
+    const heading = (label: string, className: string, order?: Order, name?: string) => {
+      const th = el('th', className); th.scope = 'col'; if (name) th.setAttribute('aria-label', name);
+      if (order) {th.append(button(label, () => this.ordered(order), 'quiet ledger-sort')); this.heads.set(order, th);} else th.textContent = label;
+      head.append(th);
+    };
+    heading('', 'ledger-plus', undefined, 'Editions'); heading('Project', 'ledger-project', 'title'); heading('Text present', 'col-text num');
+    heading('Accepted', 'col-accepted num'); heading('Ready', 'col-ready num'); heading('Waiting', 'col-waiting num'); heading('Open notes', 'col-notes num', 'notes');
+    heading('Processing & attention', 'col-status'); heading('Last activity', 'col-last', 'activity'); heading('', 'ledger-actions', undefined, 'Actions');
+    const thead = el('thead'); thead.append(head); this.table.append(thead, this.body); this.list.append(this.table);
+    const caption = el('p', 'muted ledger-caption', 'Counts add up the current editions of each project\'s selected source; + shows each edition. Open notes count project review obligations across all source versions; replies are excluded. Ready counts passages a person marked Ready.');
+    this.root.classList.add('library-browser'); const line = el('p', 'library-line muted'); line.append(this.count, this.totals);
+    this.root.replaceChildren(this.strip, find, line, this.error, this.list, this.footer, caption);
+    this.sync();
+    this.search.oninput = () => {clearTimeout(this.timer); this.ticket++; this.list.inert = true; this.footer.replaceChildren(); this.footer.inert = true; this.root.setAttribute('aria-busy', 'true'); this.timer = window.setTimeout(() => void this.load().catch(report), 180);};
+    this.search.onkeydown = event => {
+      if (event.isComposing) return;
+      if (event.key === 'ArrowDown') {event.preventDefault(); this.body.querySelector<HTMLButtonElement>('.project-link')?.focus();}
+      else if (event.key === 'Enter') {event.preventDefault(); clearTimeout(this.timer); const query = this.search.value; void this.load().then(() => {if (this.search.value === query && !this.list.inert && this.root.isConnected) this.body.querySelector<HTMLButtonElement>('.project-link')?.click();}).catch(report);}
+    };
+    this.list.onkeydown = event => this.keys(event);
+    this.strip.onkeydown = event => {if (event.key === 'Escape' && !this.waitingList.hidden) {event.preventDefault(); event.stopPropagation(); this.waitingOpen(false, true);}};
     void this.loadWaiting().catch(report);
-    this.search.oninput=()=>{clearTimeout(this.timer);this.ticket++;this.list.inert=true;this.footer.replaceChildren();this.footer.inert=true;this.root.setAttribute('aria-busy','true');this.timer=window.setTimeout(()=>void this.load().catch(report),180);};
-    this.search.onkeydown=event=>{if(event.isComposing)return;if(event.key==='ArrowDown'){event.preventDefault();this.list.querySelector<HTMLButtonElement>('.project-link')?.focus();}else if(event.key==='Enter'){event.preventDefault();clearTimeout(this.timer);const query=this.search.value;void this.load().then(()=>{if(this.search.value===query&&!this.list.inert&&this.root.isConnected)this.list.querySelector<HTMLButtonElement>('.project-link')?.click();}).catch(report);}};
-    this.list.onkeydown=event=>{const choices=[...this.list.querySelectorAll<HTMLButtonElement>('.project-link')];const at=choices.indexOf(document.activeElement as HTMLButtonElement);if(event.key==='ArrowDown'||event.key==='ArrowUp'){event.preventDefault();const next=at+(event.key==='ArrowDown'?1:-1);if(next<0)this.search.focus();else choices[Math.min(next,choices.length-1)]?.focus();}else if(event.key==='Home'||event.key==='End'){event.preventDefault();choices[event.key==='Home'?0:choices.length-1]?.focus();}};
     await this.load();
     if (this.root.isConnected) this.refreshTimer = window.setInterval(() => {
       if (!this.root.isConnected) {this.dispose(); return;}
       if (!document.hidden && !this.list.inert && !this.root.closest('[inert]')) void this.refreshSummaries();
     }, 15000);
   }
-  focus() {this.search.focus({preventScroll:true});}
-  /** Waiting for you: each text and edition with passages whose findings are yours and that are not Ready, the most
-   * recently active first; choosing one opens its first such passage. */
-  private async loadWaiting() {
-    if(!this.host.openPassage)return;
-    const result=await retryRead<{texts:Waiting[];complete:boolean}>('/library/waiting');if(!this.root.isConnected)return;
-    const rows=el('div','library-waiting-list');
-    for(const item of result.texts.slice(0,8)){
-      const choice=button('',()=>this.host.openPassage!(item.project_id,item.translation_edition_id,item.segment_id),'library-waiting-text');
-      const title=el('span','library-waiting-title',item.title);if(tibetan(item.title))title.lang='bo';
-      const detail=el('span','library-waiting-detail',[item.title_en,`${short(item.edition_name)} · ${item.target_language}`,`${item.count} ${item.count===1?'passage waits':'passages wait'} for you`].filter(Boolean).join(' · '));
-      choice.append(title,detail);choice.setAttribute('aria-label',`${item.title}, ${short(item.edition_name)}: ${item.count} ${item.count===1?'passage waits':'passages wait'} for you`);rows.append(choice);
+  focus() {this.search.focus({preventScroll: true});}
+
+  /** The Show choices with the backend's counts, the order, and which column the order follows. */
+  private sync(counts?: Partial<Record<Show, number>>) {
+    for (const choice of this.shows.querySelectorAll<HTMLButtonElement>('[data-show]')) {
+      const value = choice.dataset.show as Show, label = SHOWS.find(([key]) => key === value)![1];
+      const total = counts?.[value] ?? (value === 'waiting' ? this.waitingRead?.projects : undefined);
+      choice.replaceChildren(label); if (total !== undefined) choice.append(el('span', 'library-show-count', n(total)));
+      choice.setAttribute('aria-pressed', String(value === this.show));
     }
-    const heading=el('p','eyebrow','Waiting for you');
-    this.waiting.replaceChildren(heading,rows);this.waiting.dataset.empty=String(!result.texts.length);this.waiting.hidden=!result.texts.length||!!this.search.value;
+    this.order.value = this.sort;
+    for (const [key, th] of this.heads) {if (key === this.sort) th.setAttribute('aria-sort', key === 'title' ? 'ascending' : 'descending'); else th.removeAttribute('aria-sort');}
   }
-  private async choose(control:HTMLButtonElement,id:string) {
-    if(this.selecting)return;this.selecting=true;control.setAttribute('aria-busy','true');
-    try{await this.host.open(id);}finally{this.selecting=false;control.removeAttribute('aria-busy');}
+  private choose(show: Show) {
+    this.waitingOpen(false);
+    if (show === this.show) return; this.show = show; this.sync(this.page?.counts); void this.load().catch(report);
   }
-  private async load(offset=0) {
-    const ticket=++this.ticket,query=this.search.value;this.root.setAttribute('aria-busy','true');this.list.inert=true;this.footer.inert=true;
+  private ordered(order: Order) {if (order === this.sort) return; this.sort = order; this.sync(this.page?.counts); void this.load().catch(report);}
+
+  private async open(control: HTMLButtonElement, id: string) {
+    if (this.selecting) return; this.selecting = true; control.setAttribute('aria-busy', 'true');
+    try {await this.host.open(id);} finally {this.selecting = false; control.removeAttribute('aria-busy');}
+  }
+
+  private async load(offset = 0) {
+    const ticket = ++this.ticket, query = this.search.value;
+    this.root.setAttribute('aria-busy', 'true'); this.list.inert = true; this.footer.inert = true;
     // A search shows only what it finds.
-    this.continued.hidden=!!query||!this.continued.childElementCount;this.waiting.hidden=!!query||this.waiting.dataset.empty!=='false';
+    this.stripShown();
     try {
-      const result=await retryRead<Page>('/library?'+new URLSearchParams({query,offset:String(offset),limit:'40'}));
-      if(ticket!==this.ticket||!this.root.isConnected)return;
-      if(!offset)this.list.replaceChildren();this.footer.replaceChildren();
-      this.count.textContent=`${result.total} ${result.total===1?'project':'projects'}${query?' found':''}`;
-      const entries=new Map<string,HTMLElement>();
-      for(const project of result.entries) {
-        const choice=button('',()=>this.choose(choice,project.project_id),'project-link library-text'+(project.project_id===this.current?' selected':''));
-        choice.dataset.project=project.project_id;choice.setAttribute('aria-label',project.title+(project.author?' · '+project.author:''));if(project.project_id===this.current)choice.setAttribute('aria-current','page');
-        const names=el('span','library-names'),title=el('span','project-title',project.title);title.id=`library-title-${project.project_id}`;if(tibetan(project.title))title.lang='bo';
-        names.append(title);if(project.author){const author=el('small','library-author muted',project.author);if(tibetan(project.author))author.lang='bo';names.append(author);}
-        if(project.description)names.append(el('small','library-description muted',project.description));
-        if(project.shared_by)names.append(el('small','library-author muted',`Shared by ${project.shared_by}`));
-        const state=el('span','library-state');state.id=`library-state-${project.project_id}`;choice.setAttribute('aria-describedby',state.id);
-        choice.append(names,state);
-        // Each project's settings are one step away, beside it.
-        const row=el('div','library-row'),settings=iconButton('settings','Project settings',()=>{void this.host.settings(project.project_id);});settings.classList.add('library-settings');settings.setAttribute('aria-describedby',title.id);
-        const approval = new ProjectReady(project.project_id, () => this.summarise(new Map([[project.project_id, choice]]), this.ticket, false));
-        this.approvals.set(choice, approval);
-        row.append(choice, approval.root, settings);this.list.append(row);entries.set(project.project_id,choice);
+      const page = await retryRead<Page>('/library?' + new URLSearchParams({query, offset: String(offset), limit: '40', order: this.sort, show: this.show}));
+      if (ticket !== this.ticket || !this.root.isConnected) return;
+      this.page = page; this.sync(page.counts);
+      if (!offset) {this.body.replaceChildren(); this.rows.clear();}
+      this.footer.replaceChildren();
+      const added: Row[] = [];
+      for (const project of page.entries) {
+        const row = this.row(project); this.rows.set(project.project_id, row); added.push(row);
+        this.body.append(row.node, row.detail);
       }
-      if(!result.total)this.list.append(el('p','library-empty muted',query?'No projects match this search. Try a title, author, or a phrase from the source or translation.':'No projects yet. Select New project to start one.'));
-      if(result.next_offset!==null)this.footer.append(button('More projects',()=>this.load(result.next_offset!),'quiet'));
-      void this.summarise(entries,ticket,!offset&&!query).catch(()=>{});
-    } catch(error) {
-      if(ticket!==this.ticket||!this.root.isConnected)return;
-      this.list.replaceChildren();this.count.textContent=error instanceof Error?error.message:'Library could not load.';this.footer.replaceChildren(button('Retry library',()=>this.load(),'quiet'));
-    } finally {if(ticket===this.ticket){this.root.removeAttribute('aria-busy');this.list.inert=false;this.footer.inert=false;}}
+      if (!page.total) {
+        const empty = el('tr', 'library-empty'), cell = el('td', 'muted', query ? 'No projects match this search. Try a title, author, or a phrase from the source or translation.'
+          : this.show === 'archived' ? 'No archived projects.' : this.show === 'waiting' ? 'Nothing waits for you.' : 'No projects yet. Select New project to start one.');
+        cell.colSpan = COLUMNS; empty.append(cell); this.body.append(empty);
+      }
+      if (page.next_offset !== null) this.footer.append(button('More projects', () => this.load(page.next_offset!), 'quiet'));
+      this.status(query);
+      void this.summarise(added, ticket, !offset && !query).catch(() => {});
+    } catch (error) {
+      if (ticket !== this.ticket || !this.root.isConnected) return;
+      this.body.replaceChildren(); this.rows.clear(); this.totals.replaceChildren(); this.count.textContent = error instanceof Error ? error.message : 'Library could not load.';
+      this.footer.replaceChildren(button('Retry library', () => this.load(), 'quiet'));
+    } finally {if (ticket === this.ticket) {this.root.removeAttribute('aria-busy'); this.list.inert = false; this.footer.inert = false;}}
   }
+
+  /** How many projects the choice shows, their open notes, and when the numbers were read. */
+  private status(query = this.search.value) {
+    const page = this.page; if (!page) return;
+    this.count.textContent = `${n(page.total)} ${page.total === 1 ? 'project' : 'projects'}${query ? ' found' : ''}`;
+    this.totals.replaceChildren(` · ${n(page.open_notes)} open ${page.open_notes === 1 ? 'note' : 'notes'}`);
+    if (this.asOf) this.totals.append(' · Updated ', timestamp(this.asOf));
+  }
+
+  private row(project: Project): Row {
+    const id = project.project_id, node = el('tr', 'ledger-row'), parts = cells(); node.dataset.project = id; node.append(...parts);
+    const open = button('', () => this.open(open, id), 'project-link library-text');
+    open.dataset.project = id; open.setAttribute('aria-label', project.title + (project.author ? ' · ' + project.author : ''));
+    if (id === this.current) {node.classList.add('selected'); open.setAttribute('aria-current', 'page');}
+    const title = el('span', 'project-title', project.title); title.id = `library-title-${id}`; if (tibetan(project.title)) title.lang = 'bo';
+    open.append(title);
+    if (project.author) {const author = el('small', 'library-author', project.author); if (tibetan(project.author)) author.lang = 'bo'; open.append(author);}
+    const project_cell = el('th', 'ledger-project'); project_cell.scope = 'row';
+    const names = el('div', 'ledger-names'); names.append(open);
+    const tags = el('div', 'ledger-tags');
+    if (project.archived) tags.append(el('span', 'ledger-archived', 'Archived'));
+    if (project.shared_by) tags.append(el('small', 'library-author muted', `Shared by ${project.shared_by}`));
+    if (project.description) tags.append(el('small', 'library-description muted', project.description));
+    if (tags.childElementCount) names.append(tags);
+    project_cell.append(names); parts[1].replaceWith(project_cell);
+    const plus = button('+', () => this.editions(row, !this.openEditions.has(id)), 'quiet ledger-plus-toggle');
+    plus.setAttribute('aria-expanded', 'false'); plus.setAttribute('aria-label', `Editions of ${project.title}`); plus.disabled = true;
+    parts[0].className = 'ledger-plus'; parts[0].append(plus);
+    for (const [index, name] of [[2, 'col-text num'], [3, 'col-accepted num'], [4, 'col-ready num'], [5, 'col-waiting num'], [6, 'col-notes num'], [7, 'col-status'], [8, 'col-last']] as [number, string][]) parts[index].className = name;
+    const detail = el('tr', 'ledger-details'), cell = el('td'); cell.colSpan = COLUMNS; cell.id = `project-detail-${id}`; detail.append(cell); detail.hidden = true;
+    const chevron = iconButton('down', `Details of ${project.title}`, () => this.details(row, detail.hidden));
+    chevron.classList.add('ledger-chevron'); chevron.setAttribute('aria-expanded', 'false'); chevron.setAttribute('aria-controls', cell.id);
+    const settings = iconButton('settings', 'Project settings', () => {void this.host.settings(id);}); settings.classList.add('library-settings');
+    for (const control of [chevron, settings]) control.setAttribute('aria-describedby', title.id);
+    parts[9].className = 'ledger-actions'; parts[9].append(chevron, settings);
+    const row: Row = {project, node, editions: [], detail, details: new LibraryDetails(cell, id, {open: () => this.open(open, id), settings: () => this.host.settings(id)}),
+      plus, chevron, open, approval: new ProjectReady(id, () => this.summarise([row], this.ticket, false)), summary: null, signature: ''};
+    if (this.openDetails.has(id)) this.details(row, true);
+    return row;
+  }
+
+  /** Shows or hides a project's editions, one row each in the project's columns. */
+  private editions(row: Row, shown: boolean) {
+    const id = row.project.project_id;
+    if (shown) this.openEditions.add(id); else this.openEditions.delete(id);
+    row.plus.setAttribute('aria-expanded', String(shown)); row.plus.textContent = shown ? '−' : '+';
+    for (const edition of row.editions) edition.hidden = !shown;
+  }
+
+  /** Shows or hides a project's details, read when they open. */
+  private details(row: Row, shown: boolean) {
+    const id = row.project.project_id;
+    if (shown) this.openDetails.add(id); else this.openDetails.delete(id);
+    row.detail.hidden = !shown; row.chevron.setAttribute('aria-expanded', String(shown)); setIcon(row.chevron, shown ? 'up' : 'down');
+    if (shown && row.summary) void row.details.load(row.summary);
+    else if (shown) row.details.cell.replaceChildren(el('p', 'muted', 'Loading project details…'));
+  }
+
   private async refreshSummaries() {
     if (this.refreshing) return;
     this.refreshing = true;
-    const ticket = this.ticket;
-    const entries = [...this.list.querySelectorAll<HTMLElement>('.project-link[data-project]')];
-    try {
-      for (let offset = 0; offset < entries.length && ticket === this.ticket; offset += 40) {
-        await this.summarise(new Map(entries.slice(offset, offset + 40).map(entry => [entry.dataset.project!, entry])), ticket, false);
-      }
-    } catch { /* The next refresh can read the desk again. */ }
-    finally { this.refreshing = false; }
+    try {await Promise.all([this.summarise([...this.rows.values()], this.ticket, false, true), this.loadWaiting()]);} catch { /* The next refresh reads the desk again. */ }
+    finally {this.refreshing = false;}
   }
-  /** Each entry's English title, progress per edition, last edit and processing, and the Continue card on the first page. */
-  private async summarise(entries:Map<string,HTMLElement>,ticket:number,first:boolean) {
-    if(ticket!==this.ticket||!this.root.isConnected)return;
-    if(!entries.size){if(first)this.continued.hidden=true;return;}
-    const {projects}=await api<{projects:Record<string,TextStatus>}>('/library/desk?'+new URLSearchParams({ids:[...entries.keys()].join(',')}));
-    if(ticket!==this.ticket||!this.root.isConnected)return;
-    for (const [id, entry] of entries) {
-      const summary = projects[id];
-      if (!summary || !entry.isConnected) continue;
-      this.describe(entry, summary);
-      this.approvals.get(entry)?.update(summary.project_ready);
+
+  /** Each row's numbers, 40 projects per read, and Continue on the first page. A background refresh changes numbers in place and never moves rows. */
+  private async summarise(rows: Row[], ticket: number, first: boolean, background = false) {
+    if (ticket !== this.ticket || !this.root.isConnected) return;
+    if (!rows.length) {if (first) {this.continued.replaceChildren(); this.stripShown();} return;}
+    const all: Record<string, Summary> = {};
+    try {
+      for (let offset = 0; offset < rows.length; offset += 40) {
+        const slice = rows.slice(offset, offset + 40);
+        const {projects, as_of} = await api<{projects: Record<string, Summary>; as_of: string}>('/library/desk?' + new URLSearchParams({ids: slice.map(row => row.project.project_id).join(','), overview: 'true'}));
+        if (ticket !== this.ticket || !this.root.isConnected) return;
+        Object.assign(all, projects); this.asOf = as_of;
+        for (const row of slice) {const summary = projects[row.project.project_id]; if (summary && row.node.isConnected) this.describe(row, summary, background);}
+        this.status();
+      }
+      this.error.replaceChildren();
+    } catch (error) {
+      // The rows stay as they were; the numbers can be read again.
+      if (ticket === this.ticket && this.root.isConnected) this.error.replaceChildren(el('p', '', `Could not refresh projects. ${error instanceof Error ? error.message : ''}`),
+        button('Retry', () => {this.error.replaceChildren(); void this.summarise([...this.rows.values()], this.ticket, false).catch(() => {});}, 'quiet'));
+      throw error;
     }
-    if(!first)return;
+    if (!first) return;
     // The text last opened here, or else the one last edited.
-    const recent=this.host.recent().find(id=>id in projects)??this.host.recent()[0]??Object.values(projects).filter(item=>item.last_edited_at).sort((a,b)=>b.last_edited_at!.localeCompare(a.last_edited_at!))[0]?.project_id;
-    if(!recent){this.continued.hidden=true;return;}
-    const place=await api<Place>(`/projects/${recent}/place`).catch(()=>null);
-    if(ticket!==this.ticket||!this.root.isConnected||!place)return;
+    const recent = this.host.recent().find(id => id in all) ?? this.host.recent()[0] ?? Object.values(all).filter(item => item.last_edited_at).sort((a, b) => b.last_edited_at!.localeCompare(a.last_edited_at!))[0]?.project_id;
+    if (!recent) {this.stripShown(); return;}
+    const place = await api<Place>(`/projects/${recent}/place`).catch(() => null);
+    if (ticket !== this.ticket || !this.root.isConnected || !place) return;
     this.renderContinue(place);
   }
-  private describe(entry:HTMLElement,summary:TextStatus) {
-    const names=entry.querySelector('.library-names')!,state=entry.querySelector<HTMLElement>('.library-state')!;
-    names.querySelector('.library-english')?.remove();
-    if(summary.english_title)names.querySelector('.project-title')!.after(el('span','library-english',summary.english_title));
-    const editions=el('span','library-editions');for(const edition of summary.editions)editions.append(this.progress(edition));
-    const meta=el('span','library-meta'),{text,tone}=describe(summary.processing),status=el('span','library-status',text);status.dataset.tone=tone;status.prepend(el('span','chip-dot'));
-    meta.append(status);if(summary.last_edited_at){const edited=el('span','library-edited','Edited ');edited.append(timestamp(summary.last_edited_at));meta.append(edited);}
-    state.replaceChildren(editions,meta);
+
+  /** Fills a row from its summary: the sums, the editions under +, processing and attention, and Ready approval. */
+  private describe(row: Row, summary: Summary, background = false) {
+    // A background refresh leaves a row alone while the reader's selection reaches into it.
+    if (background && [row.node, ...row.editions].some(selected)) return;
+    const o = summary.overview, parts = row.node.cells, total = o.total;
+    row.open.querySelector('.library-english')?.remove();
+    if (summary.english_title) row.open.querySelector('.project-title')!.after(el('span', 'library-english', summary.english_title));
+    parts[2].replaceChildren(pair(o.with_text, total)); if (total) parts[2].append(meter(o.ready, o.accepted, o.with_text, total));
+    parts[3].replaceChildren(total === null ? '—' : n(o.accepted));
+    parts[4].replaceChildren(...this.ready(o.ready, o.accepted, o.with_text, total));
+    const first = summary.editions.find(edition => edition.waiting?.count);
+    parts[5].replaceChildren(this.waits(row, o.waiting ?? 0, first?.translation_edition_id, first?.waiting?.first));
+    parts[6].replaceChildren(n(o.open_threads)); parts[6].classList.toggle('muted', !o.open_threads);
+    parts[7].replaceChildren(...this.attention(summary), row.approval.root);
+    parts[8].replaceChildren(o.last_activity_at ? timestamp(o.last_activity_at) : '—');
+    // Editions, one row each under +; a refresh keeps them shown or hidden as they were.
+    for (const edition of row.editions) edition.remove();
+    row.editions = summary.editions.map(edition => {
+      const line = el('tr', 'ledger-edition'), parts = cells(); line.append(...parts); line.hidden = !this.openEditions.has(row.project.project_id);
+      const all = edition.total, withText = all === null ? 0 : all - edition.counts.untranslated;
+      parts[1].className = 'ledger-edition-name'; parts[1].textContent = `${edition.name} · ${edition.target_language}`;
+      parts[2].className = 'col-text num'; parts[2].append(pair(withText, all)); if (all) parts[2].append(meter(edition.ready, edition.accepted, withText, all));
+      parts[3].className = 'col-accepted num'; parts[3].textContent = all === null ? '—' : n(edition.accepted);
+      parts[4].className = 'col-ready num'; parts[4].append(...this.ready(edition.ready, edition.accepted, withText, all));
+      parts[5].className = 'col-waiting num'; parts[5].append(this.waits(row, edition.waiting?.count ?? 0, edition.translation_edition_id, edition.waiting?.first));
+      parts[6].className = 'col-notes num';
+      parts[7].className = 'col-status muted'; parts[7].textContent = all === null ? 'Not divided into passages yet' : editionCounts(edition.counts);
+      parts[8].className = 'col-last'; if (edition.last_edited_at) parts[8].append(timestamp(edition.last_edited_at));
+      return line;
+    });
+    row.node.after(...row.editions);
+    row.plus.disabled = !row.editions.length;
+    row.approval.update(summary.project_ready);
+    const signature = JSON.stringify([summary.overview, summary.editions, summary.processing]);
+    const changed = signature !== row.signature; row.summary = summary; row.signature = signature;
+    if (!row.detail.hidden) {
+      if (!background) void row.details.load(summary, true);
+      else if ((changed || !row.details.loaded) && !interacting(row.details.cell)) void row.details.load(summary, true, true);
+      else row.details.summarised(summary);
+    }
   }
-  private progress(edition:EditionProgress) {
-    const line=el('span','library-edition'),total=edition.total??0;
-    line.append(el('span','library-edition-name',`${short(edition.name)} · ${edition.target_language}`));
-    if(total){const meter=el('progress','library-meter');meter.max=total;meter.value=edition.ready;meter.setAttribute('aria-hidden','true');line.append(meter,el('span','library-ready',`${edition.ready} / ${total} Ready`));}
-    else line.append(el('span','library-ready muted','No passages yet'));
-    return line;
+
+  /** Passages waiting for you: the number opens the first of them at its Review. */
+  private waits(row: Row, count: number, edition?: string, segment?: number | null): Node {
+    if (!count || !edition || !segment || !this.host.openPassage) return el('span', 'muted', n(count));
+    const link = button(n(count), () => this.host.openPassage!(row.project.project_id, edition, segment), 'quiet ledger-waits');
+    link.setAttribute('aria-label', `${row.project.title}: ${waits(count)}`); return link;
   }
+  /** The Ready count; where the Accepted and Text present columns fold away, the cell carries their share too. */
+  private ready(ready: number, accepted: number, withText: number, total: number | null) {
+    if (total === null) return [document.createTextNode('—')];
+    const fold = el('span', 'ledger-fold'); fold.append(el('span', '', ` / ${n(total)}`), meter(ready, accepted, withText, total), el('small', 'muted', `${n(accepted)} accepted`));
+    return [el('span', 'ledger-ready', n(ready)), fold];
+  }
+
+  /** What processing is doing, the first thing that needs attention, and the date where Last activity folds away. */
+  private attention(summary: Summary) {
+    const {text, tone} = describe(summary.processing), status = el('span', 'library-status', text); status.dataset.tone = tone; status.prepend(el('span', 'chip-dot'));
+    const nodes: Node[] = [status], attention = summary.overview.attention;
+    if (attention.length) {
+      const line = el('span', 'ledger-attention', attention[0]); line.title = attention.join(' · ');
+      if (attention.length > 1) line.append(el('span', 'ledger-more', ` +${attention.length - 1}`));
+      nodes.push(line);
+    }
+    if (summary.overview.last_activity_at) {const when = el('span', 'ledger-fold ledger-when'); when.append(timestamp(summary.overview.last_activity_at)); nodes.push(when);}
+    return nodes;
+  }
+
+  /** ↓ ↑ Home End move between projects; Enter opens one; → and ← open and close its details; + shows its editions. */
+  private keys(event: KeyboardEvent) {
+    const choices = [...this.body.querySelectorAll<HTMLButtonElement>('.project-link')];
+    const at = choices.indexOf(document.activeElement as HTMLButtonElement);
+    if (at < 0) return;
+    const row = this.rows.get(choices[at].dataset.project!);
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {event.preventDefault(); const next = at + (event.key === 'ArrowDown' ? 1 : -1); if (next < 0) this.search.focus(); else choices[Math.min(next, choices.length - 1)]?.focus();}
+    else if (event.key === 'Home' || event.key === 'End') {event.preventDefault(); choices[event.key === 'Home' ? 0 : choices.length - 1]?.focus();}
+    else if (row && (event.key === 'ArrowRight' || event.key === 'ArrowLeft')) {event.preventDefault(); this.details(row, event.key === 'ArrowRight');}
+    else if (row && (event.key === '+' || event.key === '=') && !row.plus.disabled) {event.preventDefault(); this.editions(row, !this.openEditions.has(row.project.project_id));}
+  }
+
   /** Where the translator left off: the passage, the edition, and when the text was last edited. */
-  private renderContinue(place:Place) {
-    const edition=place.editions.find(item=>item.translation_edition_id===place.place.translation_edition_id)??place.editions[0];
-    const card=button('',()=>this.choose(card,place.project_id),'continue-card');card.dataset.project=place.project_id;
-    const title=el('span','project-title',place.title);if(tibetan(place.title))title.lang='bo';card.append(title);
-    if(place.english_title)card.append(el('span','library-english',place.english_title));
-    const where=el('span','continue-place'),parts:string[]=[];
-    if(edition?.total&&place.place.segment_id)parts.push(`Passage ${place.place.segment_id} of ${edition.total}`);else if(edition?.total)parts.push(`${edition.total} passages`);
-    if(edition)parts.push(`${short(edition.name)} · ${edition.target_language}`);
-    where.append(parts.join(' · '));if(place.last_edited_at){where.append(parts.length?' · ':'');where.append(timestamp(place.last_edited_at));}
-    card.append(where);card.setAttribute('aria-label',`Continue ${place.title}${parts.length?' · '+parts.join(' · '):''}`);
-    this.continued.replaceChildren(el('p','eyebrow','Continue'),card);this.continued.hidden=!!this.search.value;
+  private renderContinue(place: Place) {
+    const edition = place.editions.find(item => item.translation_edition_id === place.place.translation_edition_id) ?? place.editions[0];
+    const card = button('', () => this.open(card, place.project_id), 'continue-card'); card.dataset.project = place.project_id;
+    const title = el('span', 'project-title', place.title); if (tibetan(place.title)) title.lang = 'bo'; card.append(title);
+    if (place.english_title) card.append(el('span', 'library-english', place.english_title));
+    const where = el('span', 'continue-place'), parts: string[] = [];
+    if (edition?.total && place.place.segment_id) parts.push(`Passage ${place.place.segment_id} of ${edition.total}`); else if (edition?.total) parts.push(`${edition.total} passages`);
+    if (edition) parts.push(`${short(edition.name)} · ${edition.target_language}`);
+    where.append(parts.join(' · ')); if (place.last_edited_at) {where.append(parts.length ? ' · ' : ''); where.append(timestamp(place.last_edited_at));}
+    card.append(where); card.setAttribute('aria-label', `Continue ${place.title}${parts.length ? ' · ' + parts.join(' · ') : ''}`);
+    this.continued.replaceChildren(el('span', 'library-strip-label', 'Continue'), card); this.stripShown();
   }
-  dispose() {this.ticket++;clearTimeout(this.timer);clearInterval(this.refreshTimer);}
+
+  /** The strip shows while there is somewhere to continue or something waits, and never over a search's results. */
+  private stripShown() {
+    this.strip.hidden = !!this.search.value || (!this.continued.childElementCount && !this.waiting.childElementCount);
+    if (this.strip.hidden) this.waitingOpen(false);
+  }
+
+  /** Waiting for you, in the strip: how many passages in how many projects are yours to settle, and a list of each
+   * text and edition, most recently active first, that opens its first such passage at its Review. */
+  private async loadWaiting() {
+    if (!this.host.openPassage) return;
+    const result = await retryRead<Waiting>('/library/waiting'); if (!this.root.isConnected) return;
+    this.waitingRead = result; this.sync(this.page?.counts);
+    const open = !this.waitingList.hidden;
+    if (!result.texts.length) {this.waiting.replaceChildren(el('span', 'library-strip-label', 'Waiting for you'), el('span', 'muted', 'Nothing waits'), this.waitingList);}
+    else {
+      const toggle = button('', () => this.waitingOpen(this.waitingList.hidden), 'quiet library-waiting-toggle');
+      toggle.setAttribute('aria-expanded', String(open)); toggle.setAttribute('aria-controls', this.waitingList.id);
+      const total = `${n(result.passages)} ${result.passages === 1 ? 'passage' : 'passages'} in ${n(result.projects)} ${result.projects === 1 ? 'project' : 'projects'}${result.complete ? '' : ' (most recent)'}`;
+      toggle.append(el('span', 'library-strip-label', 'Waiting for you'), el('span', 'library-waiting-total', total)); toggle.setAttribute('aria-label', `Waiting for you: ${total}`);
+      // The list opens below the strip, inside this region, so its texts belong to Waiting for you.
+      this.waiting.replaceChildren(toggle, this.waitingList);
+    }
+    const items = result.texts.map(item => {
+      const choice = button('', async () => {this.waitingOpen(false); await this.host.openPassage!(item.project_id, item.translation_edition_id, item.segment_id);}, 'library-waiting-text');
+      const title = el('span', 'project-title', item.title); if (tibetan(item.title)) title.lang = 'bo';
+      choice.append(title, el('span', 'library-waiting-detail', [item.title_en, `${short(item.edition_name)} · ${item.target_language}`, waits(item.count)].filter(Boolean).join(' · ')));
+      choice.setAttribute('aria-label', `${item.title}, ${short(item.edition_name)}: ${waits(item.count)}`);
+      return choice;
+    });
+    const only = button('Show only these projects', () => this.choose('waiting'), 'quiet');
+    this.waitingList.replaceChildren(...items, ...(items.length ? [el('div', 'library-waiting-foot')] : []));
+    this.waitingList.querySelector('.library-waiting-foot')?.append(only);
+    if (!items.length) this.waitingOpen(false);
+    this.stripShown();
+  }
+  private waitingOpen(shown: boolean, focus = false) {
+    const toggle = this.waiting.querySelector<HTMLButtonElement>('.library-waiting-toggle');
+    this.waitingList.hidden = !shown || !toggle; toggle?.setAttribute('aria-expanded', String(!this.waitingList.hidden));
+    if (focus) toggle?.focus();
+  }
+
+  dispose() {this.ticket++; clearTimeout(this.timer); clearInterval(this.refreshTimer);}
 }

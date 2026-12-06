@@ -3,9 +3,11 @@
 @layer features {
   /* One frame for every place (coherence review A1): the header and the content share one measure, so the title starts
      where the content starts and the header's last action ends where the content ends. A place's content is one of
-     three widths: the form measure, Settings' sections beside their list, or the whole width for a table or workspace. */
+     widths: the form measure, Settings' sections beside their list, the Library's ledger, or the whole width for a workspace. */
   .fullscreen-view, .library-home { --place-measure: var(--measure-dialog-wide); }
   .fullscreen-view[data-width=full], .library-home[data-width=full] { --place-measure: 100%; }
+  /* The Library's ledger: wide enough for its columns, short enough to read across a row. */
+  .fullscreen-view[data-width=ledger], .library-home[data-width=ledger] { --place-measure: min(100%, 100rem); }
   .fullscreen-view[data-view=settings] { --place-measure: calc(12rem + var(--space-8) + var(--measure-dialog)); }
   .fullscreen-body, .library-home > .place-body { padding: var(--space-6); }
   .fullscreen-view:not([data-view=settings], [data-view=source]) .fullscreen-body > *,

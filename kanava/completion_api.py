@@ -53,9 +53,9 @@ def register_completion_routes(app, services):
         return save(services, policy_id, body)
 
     @app.get("/api/library")
-    def library(query: str = "", offset: int = 0, limit: int = 40):
+    def library(query: str = "", offset: int = 0, limit: int = 40, order: str = "activity", show: str = "active"):
         from .library import browse
-        return browse(services, query, offset, limit)
+        return browse(services, query, offset, limit, order=order, show=show)
 
     @app.patch('/api/projects/{project_id}/management')
     def manage_project(project_id: str, body: ProjectManage):

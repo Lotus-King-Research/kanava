@@ -4,35 +4,43 @@ import {chooseProject, menuCommand} from './navigation_helpers';
 const headers = {'X-Kanava-Client': 'projects-test'};
 test.describe.configure({timeout: 60000});
 async function loaded(view: Locator) {
-  await expect(view.locator('.projects-view')).not.toHaveAttribute('aria-busy', 'true', {timeout: 30000});
+  await expect(view.locator('.library-browser')).not.toHaveAttribute('aria-busy', 'true', {timeout: 30000});
 }
-async function projectRow(view: Locator, id: string) {
-  await loaded(view);
-  const row = view.locator(`tr[data-project="${id}"]`);
-  const pages = Math.ceil(await view.locator('tr[data-project]').count() / 40);
-  for (let page = 0; page < pages && !await row.isVisible(); page++) await view.getByRole('button', {name: 'Next projects', exact: true}).click();
-  await expect(row).toBeVisible(); return row;
-}
-/** The Library place, in its table layout. */
-async function projectsTable(page: Page, projectIds: string[]) {
-  // Keep the table's inventory independent of projects left by other specs.
-  await page.route(url => url.pathname === '/api/projects', async route => {
-    const response = await route.fetch();
-    expect(response.ok(), await response.text()).toBeTruthy();
-    const projects: {project_id: string}[] = await response.json();
-    await route.fulfill({response, json: projects.filter(project => projectIds.includes(project.project_id))});
+/** Keeps the Library's pages to these projects, so projects other specs left behind stay out of the way. */
+async function only(page: Page, projectIds: string[]) {
+  await page.route(url => url.pathname === '/api/library', async route => {
+    const url = new URL(route.request().url()); url.searchParams.set('offset', '0'); url.searchParams.set('limit', '100');
+    // A read the page has moved past (or a test that has ended) may drop its response; let it go.
+    const response = await route.fetch({url: url.toString()}).catch(() => null); if (!response) return;
+    if (!response.ok()) {await route.fulfill({response}).catch(() => {}); return;}
+    const body: {entries: {project_id: string; archived: boolean}[]} | null = await response.json().catch(() => null); if (!body) return;
+    const entries = body.entries.filter(entry => projectIds.includes(entry.project_id)), archived = entries.filter(entry => entry.archived).length;
+    await route.fulfill({response, json: {...body, entries, total: entries.length, next_offset: null, counts: {active: entries.length - archived, archived, all: entries.length}}}).catch(() => {});
   });
+}
+/** The Library place, showing only these projects. */
+async function library(page: Page, projectIds: string[]) {
+  await only(page, projectIds);
   await menuCommand(page, 'Library'); const view = page.getByRole('region', {name: 'Library', exact: true}); await expect(view).toBeVisible();
-  await view.getByRole('group', {name: 'Library layout', exact: true}).getByRole('button', {name: 'Table', exact: true}).click();
   await loaded(view);
   return view;
+}
+const row = (view: Locator, id: string) => view.locator(`tr.ledger-row[data-project="${id}"]`);
+const details = (view: Locator, id: string) => view.locator('#project-detail-' + id);
+async function expand(view: Locator, id: string, title: string) {
+  await row(view, id).getByRole('button', {name: `Details of ${title}`, exact: true}).click();
+  return details(view, id);
 }
 async function open(page: Page) {
   const p = await (await page.request.post('/__test/alignment/project', {headers})).json();
   await page.goto('/'); await chooseProject(page, new RegExp(p.project.title)); return p;
 }
+async function create(page: Page, title: string) {
+  const created = await page.request.post('/api/projects', {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()}, data: {title, text: 'བོད།', auto_process: false}});
+  expect(created.ok()).toBeTruthy(); return (await created.json()).project as {project_id: string; title: string};
+}
 
-test('Projects is separate from settings and returns to the exact working draft', async ({page}) => {
+test('the Library sums a project, opens its details, and returns to the exact working draft', async ({page}) => {
   const p = await open(page), target = page.getByRole('textbox', {name: 'Translation passage 1', exact: true});
   await target.fill('A preserved working draft.');
   await expect(page.locator('.pair-row[data-segment="1"] .save-status')).toHaveAttribute('data-activity', 'saved');
@@ -46,14 +54,14 @@ test('Projects is separate from settings and returns to the exact working draft'
     operation_id: crypto.randomUUID(), note_id: crypto.randomUUID(), edition_id: p.editions[0].translation_edition_id,
     body: 'A reply.', assigned_to: 'reviewer', parent_id: note.annotation_id,
   }}); expect(reply.ok()).toBeTruthy();
-  const view = await projectsTable(page, [p.project.project_id]); await expect(view).toBeVisible();
-  const row = await projectRow(view, p.project.project_id);
-  await expect(row.locator('td').nth(0)).toHaveText('8 / 8');
-  await expect(row.locator('td').nth(1)).toHaveText('8');
-  await expect(row.locator('td').nth(2)).toHaveText('0');
-  await expect(row.locator('td').nth(3)).toHaveText('1');
-  const toggle = row.getByRole('button', {name: p.project.title, exact: true}); await toggle.click();
-  const detail = view.locator('#project-detail-' + p.project.project_id);
+  const view = await library(page, [p.project.project_id]), line = row(view, p.project.project_id);
+  await expect(line.locator('.col-text')).toHaveText('8 / 8');
+  await expect(line.locator('.col-accepted')).toHaveText('8');
+  await expect(line.locator('.col-ready .ledger-ready')).toHaveText('0');
+  await expect(line.locator('.col-notes')).toHaveText('1');
+  // The project open behind the Library is marked.
+  await expect(line.locator('.library-text')).toHaveAttribute('aria-current', 'page');
+  const detail = await expand(view, p.project.project_id, p.project.title);
   await expect(detail.getByRole('heading', {name: 'Project settings', exact: true})).toBeVisible();
   await expect(detail).toContainText('No usage recorded');
   await page.screenshot({path: 'test-results/projects-wide.png'});
@@ -71,33 +79,70 @@ test('Projects is separate from settings and returns to the exact working draft'
   await expect(settings).toBeVisible();
 });
 
-test('the Library shows its table at home and over an open project, and keeps the layout', async ({page}) => {
+test('the Library is one view at home and over an open project, and forgets the old layout choice', async ({page}) => {
   await page.goto('/');
-  const home = page.locator('.library-home'), layout = (root: Locator) => root.getByRole('group', {name: 'Library layout', exact: true});
-  await layout(home).getByRole('button', {name: 'Table', exact: true}).evaluate(node => {(node as HTMLButtonElement).click(); (node as HTMLButtonElement).click();});
+  await page.evaluate(() => localStorage.setItem('kanava-library-layout', 'table')); await page.reload();
+  const home = page.locator('.library-home');
   await expect(home.getByRole('table', {name: 'Projects', exact: true})).toBeVisible();
-  await expect(layout(home).getByRole('button', {name: 'Table', exact: true})).toHaveAttribute('aria-pressed', 'true');
-  await layout(home).getByRole('button', {name: 'List', exact: true}).click(); await expect(home.getByRole('searchbox', {name: 'Search projects', exact: true})).toBeVisible();
+  await expect(home.getByRole('group', {name: 'Show', exact: true})).toBeVisible();
+  await expect(page.getByRole('group', {name: 'Library layout', exact: true})).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('kanava-library-layout'))).toBeNull();
   const p = await open(page); await page.locator('.bar-title').click();
-  const view = page.getByRole('region', {name: 'Library', exact: true}); await expect(view).toBeVisible();
-  await layout(view).getByRole('button', {name: 'Table', exact: true}).click();
-  await expect(view.getByRole('table', {name: 'Projects', exact: true})).toBeVisible();
+  const view = page.getByRole('region', {name: 'Library', exact: true}); await expect(view.getByRole('table', {name: 'Projects', exact: true})).toBeVisible();
   await page.keyboard.press('Escape'); await expect(view).toHaveCount(0);
-  await page.locator('.bar-title').click(); await expect(view.getByRole('table', {name: 'Projects', exact: true})).toBeVisible();
-  await (await projectRow(view, p.project.project_id)).locator('.projects-name').click();
-  await view.locator('#project-detail-' + p.project.project_id).getByRole('button', {name: 'Open project', exact: true}).click();
+  await page.locator('.bar-title').click(); await loaded(view);
+  const detail = await expand(view, p.project.project_id, p.project.title);
+  await detail.getByRole('button', {name: 'Open project', exact: true}).click();
   await expect(view).toHaveCount(0); await expect(page.locator('#app')).toHaveAttribute('data-project', p.project.project_id);
 });
 
-test('refresh retains expanded rows, exposes failures, and narrow tables stay inside the work area', async ({page}) => {
-  const p = await open(page); const view = await projectsTable(page, [p.project.project_id]);
-  const toggle = (await projectRow(view, p.project.project_id)).locator('.projects-name'); await toggle.click();
-  const details = view.locator('#project-detail-' + p.project.project_id);
-  await expect(details.getByRole('heading', {name: 'Project settings', exact: true})).toBeVisible();
-  await view.getByRole('button', {name: 'Refresh', exact: true}).click();
-  await expect(view.locator('.projects-view')).not.toHaveAttribute('aria-busy', 'true');
-  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-  await expect(details.getByRole('heading', {name: 'Project settings', exact: true})).toBeVisible();
+test('Show chooses active, archived or all projects, and an archived project says so', async ({page}) => {
+  const p = await open(page), shelved = await create(page, 'Shelved fixture ' + crypto.randomUUID());
+  const current = await (await page.request.get(`/api/projects/${shelved.project_id}`)).json();
+  const archived = await page.request.patch(`/api/projects/${shelved.project_id}/management`, {headers, data: {
+    operation_id: crypto.randomUUID(), expected_version: current.project.entity_version, title: current.project.title, archived: true,
+  }}); expect(archived.ok()).toBeTruthy();
+  const view = await library(page, [p.project.project_id, shelved.project_id]), show = view.getByRole('group', {name: 'Show', exact: true});
+  await expect(show.getByRole('button', {name: /^Active/})).toHaveAttribute('aria-pressed', 'true');
+  await expect(row(view, p.project.project_id)).toBeVisible(); await expect(row(view, shelved.project_id)).toHaveCount(0);
+  const asked = page.waitForRequest(request => new URL(request.url()).pathname === '/api/library' && new URL(request.url()).searchParams.get('show') === 'archived');
+  await show.getByRole('button', {name: /^Archived/}).click(); await asked; await loaded(view);
+  await expect(row(view, shelved.project_id).locator('.ledger-archived')).toHaveText('Archived');
+  await expect(row(view, p.project.project_id)).toHaveCount(0);
+  await show.getByRole('button', {name: /^All/}).click(); await loaded(view);
+  await expect(view.locator('tr.ledger-row')).toHaveCount(2);
+});
+
+test('the order is the backend\'s: last activity first, or title, or open notes', async ({page}) => {
+  const p = await open(page), view = await library(page, [p.project.project_id]);
+  const order = view.getByRole('combobox', {name: 'Order', exact: true});
+  await expect(order).toHaveValue('activity'); await expect(view.locator('thead th[aria-sort]')).toHaveText('Last activity');
+  const ordered = (value: string) => page.waitForRequest(request => new URL(request.url()).pathname === '/api/library' && new URL(request.url()).searchParams.get('order') === value);
+  let asked = ordered('title'); await order.selectOption('title'); await asked;
+  await expect(view.locator('thead th[aria-sort]')).toHaveText('Project');
+  asked = ordered('notes'); await view.getByRole('button', {name: 'Open notes', exact: true}).click(); await asked;
+  await expect(order).toHaveValue('notes');
+});
+
+test('keys move to a project, open its details with → and show its editions with +', async ({page}) => {
+  const p = await open(page), view = await library(page, [p.project.project_id]);
+  await expect(view.getByRole('searchbox', {name: 'Search projects', exact: true})).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(row(view, p.project.project_id).locator('.library-text')).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await expect(details(view, p.project.project_id).getByRole('heading', {name: 'Project settings', exact: true})).toBeVisible();
+  await page.keyboard.press('+'); await expect(view.locator('tr.ledger-edition:visible')).toHaveCount(p.editions.length);
+  for (const edition of p.editions as {name: string}[]) await expect(view.locator('tr.ledger-edition:visible').filter({hasText: edition.name})).toHaveCount(1);
+  await page.keyboard.press('ArrowLeft'); await expect(details(view, p.project.project_id)).toBeHidden();
+});
+
+test('refresh keeps expanded rows, exposes failures, and narrow windows fold columns instead of scrolling', async ({page}) => {
+  const p = await open(page); const view = await library(page, [p.project.project_id]);
+  const detail = await expand(view, p.project.project_id, p.project.title), chevron = row(view, p.project.project_id).locator('.ledger-chevron');
+  await expect(detail.getByRole('heading', {name: 'Project settings', exact: true})).toBeVisible();
+  await view.getByRole('button', {name: 'Refresh', exact: true}).click(); await loaded(view);
+  await expect(chevron).toHaveAttribute('aria-expanded', 'true');
+  await expect(detail.getByRole('heading', {name: 'Project settings', exact: true})).toBeVisible();
   const current = await (await page.request.get(`/api/projects/${p.project.project_id}`)).json();
   const saved = await page.request.patch(`/api/projects/${p.project.project_id}/management`, {headers, data: {
     operation_id: crypto.randomUUID(), expected_version: current.project.entity_version,
@@ -109,60 +154,48 @@ test('refresh retains expanded rows, exposes failures, and narrow tables stay in
       tokens: {input_tokens: {reported_tokens: 100, unknown_items: 0}, output_tokens: {reported_tokens: 20, unknown_items: 0}}},
     by_operation: {},
   }}));
-  await details.locator('p').first().evaluate(node => getSelection()!.selectAllChildren(node));
   await view.getByRole('button', {name: 'Refresh', exact: true}).click();
-  await expect(details).toContainText('Processing: Batch · 11 passages');
-  await expect(details).toContainText('120 reported tokens');
+  await expect(detail).toContainText('Processing: Batch · 11 passages');
+  await expect(detail).toContainText('120 reported tokens');
   await page.route('**/api/library/desk?*overview=true*', route => route.fulfill({status: 503, json: {code: 'OFFLINE', message: 'Temporary outage'}}));
   await view.getByRole('button', {name: 'Refresh', exact: true}).click();
-  await expect(view.getByRole('alert')).toContainText('Could not refresh projects');
-  await expect(toggle).toBeVisible();
+  await expect(view.getByRole('alert').filter({hasText: 'Could not refresh projects'})).toBeVisible();
+  await expect(chevron).toBeVisible();
   await page.unroute('**/api/library/desk?*overview=true*');
   await view.getByRole('button', {name: 'Retry', exact: true}).click();
-  await expect(view.getByRole('alert')).toBeEmpty();
-  await page.setViewportSize({width: 740, height: 950});
-  const size = await page.evaluate(() => ({width: innerWidth, page: document.documentElement.scrollWidth}));
-  expect(size.page).toBeLessThanOrEqual(size.width);
+  await expect(view.locator('.library-error')).toBeEmpty();
+  for (const width of [900, 740]) {
+    await page.setViewportSize({width, height: 950});
+    const size = await page.evaluate(() => ({width: innerWidth, page: document.documentElement.scrollWidth}));
+    expect(size.page).toBeLessThanOrEqual(size.width);
+    await expect(row(view, p.project.project_id).locator('.col-accepted')).toBeHidden();
+    await expect(row(view, p.project.project_id).locator('.col-ready')).toContainText('8 accepted');
+  }
   await page.screenshot({path: 'test-results/projects-narrow.png'});
   await view.getByRole('button', {name: 'Close Library', exact: true}).click(); await expect(view).toHaveCount(0);
 });
 
-test('a pending expanded row finishes loading while paged out', async ({page}) => {
-  const p = await open(page);
-  const projectIds = [p.project.project_id];
-  for (let i = 0; i < 41; i++) {
-    const created = await page.request.post('/api/projects', {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()}, data: {
-      title: 'Pagination fixture ' + crypto.randomUUID(), text: 'བོད།', auto_process: false,
-    }}); expect(created.ok()).toBeTruthy();
-    projectIds.push((await created.json()).project.project_id);
-  }
-  const view = await projectsTable(page, projectIds);
-  await expect(view.getByRole('button', {name: 'Next projects', exact: true})).toBeVisible();
-  const row = view.locator('tr[data-project]:visible').first(), id = await row.getAttribute('data-project');
-  let entered!: () => void, release!: () => void, fulfilled!: () => void;
+test('a pending details read finishes after Refresh rebuilds the rows', async ({page}) => {
+  const p = await open(page), id = p.project.project_id, view = await library(page, [id]);
+  let entered!: () => void, release!: () => void;
   const sent = new Promise<void>(resolve => entered = resolve), held = new Promise<void>(resolve => release = resolve);
-  const finished = new Promise<void>(resolve => fulfilled = resolve);
-  await page.route('**/api/projects/' + id, async route => {const response = await route.fetch(); entered(); await held; await route.fulfill({response}); fulfilled();});
-  await row.locator('.projects-name').click(); await sent;
-  await view.getByRole('button', {name: 'Next projects', exact: true}).click();
-  release(); await finished;
-  const detail = view.locator('#project-detail-' + id);
-  await expect(detail).toBeHidden();
-  await expect(detail).toContainText('Project settings');
-  await view.getByRole('button', {name: 'Previous projects', exact: true}).click();
-  await expect(detail.getByRole('heading', {name: 'Project settings', exact: true})).toBeVisible();
+  let reads = 0;
+  await page.route('**/api/projects/' + id, async route => {const response = await route.fetch(); if (++reads === 1) {entered(); await held;} await route.fulfill({response});});
+  await row(view, id).getByRole('button', {name: `Details of ${p.project.title}`, exact: true}).click(); await sent;
+  await view.getByRole('button', {name: 'Refresh', exact: true}).click(); await loaded(view);
+  release();
+  await expect(details(view, id).getByRole('heading', {name: 'Project settings', exact: true})).toBeVisible();
+  await expect(details(view, id).getByRole('alert')).toHaveCount(0);
 });
 
 test('background refresh preserves a focused details retry until focus moves away', async ({page}) => {
-  const p = await open(page); await page.clock.install(); const view = await projectsTable(page, [p.project.project_id]);
-  const row = await projectRow(view, p.project.project_id);
+  const p = await open(page); await page.clock.install(); const view = await library(page, [p.project.project_id]);
   let reads = 0;
   await page.route('**/api/projects/' + p.project.project_id, route => {
     reads++;
     return reads === 1 ? route.fulfill({status: 503, json: {code: 'OFFLINE', message: 'Temporary outage'}}) : route.continue();
   });
-  await row.locator('.projects-name').click();
-  const detail = view.locator('#project-detail-' + p.project.project_id), retry = detail.getByRole('button', {name: 'Retry details', exact: true});
+  const detail = await expand(view, p.project.project_id, p.project.title), retry = detail.getByRole('button', {name: 'Retry details', exact: true});
   await retry.focus();
   const refreshed = page.waitForResponse(response => response.url().includes('/library/desk?') && response.url().includes('overview=true'));
   await page.clock.fastForward(15000); await refreshed; await loaded(view);
@@ -175,11 +208,10 @@ test('background refresh preserves a focused details retry until focus moves awa
 
 test('background refresh preserves a selection spanning two project details', async ({page}) => {
   const another = await page.request.post('/__test/alignment/project', {headers}); expect(another.ok()).toBeTruthy();
+  const other = await another.json();
   const p = await open(page);
-  const projectIds = [p.project.project_id, (await another.json()).project.project_id];
-  await page.clock.install(); const view = await projectsTable(page, projectIds);
-  const rows = view.locator('tr[data-project]:visible'), ids: string[] = [];
-  for (let index = 0; index < 2; index++) ids.push((await rows.nth(index).getAttribute('data-project'))!);
+  const projects = [p, other];
+  await page.clock.install(); const view = await library(page, projects.map(item => item.project.project_id));
   async function describe(id: string, description: string) {
     const current = await (await page.request.get('/api/projects/' + id)).json();
     const saved = await page.request.patch(`/api/projects/${id}/management`, {headers, data: {
@@ -187,10 +219,10 @@ test('background refresh preserves a selection spanning two project details', as
       title: current.project.title, author: current.project.author, description, archived: current.project.archived,
     }}); expect(saved.ok()).toBeTruthy();
   }
-  for (let index = 0; index < ids.length; index++) {
-    await describe(ids[index], `Selected project description ${index}`);
-    await view.locator(`tr[data-project="${ids[index]}"]`).locator('.projects-name').click();
-    await expect(view.locator('#project-detail-' + ids[index])).toContainText(`Selected project description ${index}`);
+  for (let index = 0; index < projects.length; index++) {
+    const {project} = projects[index];
+    await describe(project.project_id, `Selected project description ${index}`);
+    await expect(await expand(view, project.project_id, project.title)).toContainText(`Selected project description ${index}`);
   }
   await view.getByRole('button', {name: 'Refresh', exact: true}).focus();
   const selected = await page.evaluate(() => {
@@ -200,24 +232,41 @@ test('background refresh preserves a selection spanning two project details', as
     const range = document.createRange(); range.setStart(first, 0); range.setEnd(last, last.textContent!.length);
     const selection = getSelection()!; selection.removeAllRanges(); selection.addRange(range); return selection.toString();
   });
-  for (let index = 0; index < ids.length; index++) await describe(ids[index], `Updated project description ${index}`);
+  for (let index = 0; index < projects.length; index++) await describe(projects[index].project.project_id, `Updated project description ${index}`);
   const refreshed = page.waitForResponse(response => response.url().includes('/library/desk?') && response.url().includes('overview=true'));
   await page.clock.fastForward(15000); await refreshed; await loaded(view);
-  await expect(view.locator('.projects-detail [aria-busy="true"]')).toHaveCount(0);
+  await expect(view.locator('.ledger-details [aria-busy="true"]')).toHaveCount(0);
   expect(await page.evaluate(() => getSelection()!.toString())).toBe(selected);
-  for (let index = 0; index < ids.length; index++) await expect(view.locator('#project-detail-' + ids[index])).toContainText(`Selected project description ${index}`);
+  for (let index = 0; index < projects.length; index++) await expect(details(view, projects[index].project.project_id)).toContainText(`Selected project description ${index}`);
   await view.getByRole('button', {name: 'Refresh', exact: true}).click();
-  for (let index = 0; index < ids.length; index++) await expect(view.locator('#project-detail-' + ids[index])).toContainText(`Updated project description ${index}`);
+  for (let index = 0; index < projects.length; index++) await expect(details(view, projects[index].project.project_id)).toContainText(`Updated project description ${index}`);
 });
 
 test('refresh replaces the empty state when projects become available', async ({page}) => {
   const p = await open(page);
   const projectIds: string[] = [];
-  const view = await projectsTable(page, projectIds);
+  const view = await library(page, projectIds);
   await expect(view).toContainText('No projects yet.');
   projectIds.push(p.project.project_id);
   await view.getByRole('button', {name: 'Refresh', exact: true}).click();
   await loaded(view);
-  await expect(view.locator('tr[data-project]').first()).toBeVisible();
-  await expect(view.locator('.projects-empty')).toHaveCount(0);
+  await expect(view.locator('tr.ledger-row').first()).toBeVisible();
+  await expect(view.locator('.library-empty')).toHaveCount(0);
+});
+
+test('Waiting for you: the strip, the Show choice and each row\'s column open what waits', async ({page}) => {
+  const r = await (await page.request.post('/__test/rhythm/project', {headers})).json();
+  const quiet = await create(page, 'Nothing waits ' + crypto.randomUUID());
+  await only(page, [r.project.project_id, quiet.project_id]); await page.goto('/');
+  const view = page.getByRole('region', {name: 'Library', exact: true}); await loaded(view);
+  const line = row(view, r.project.project_id);
+  await expect(line.locator('.col-waiting')).toHaveText('2'); await expect(row(view, quiet.project_id).locator('.col-waiting')).toHaveText('0');
+  const band = view.getByRole('region', {name: 'Waiting for you', exact: true});
+  await expect(band.getByRole('button', {name: /^Waiting for you: \d+ passages? in \d+ projects?/})).toBeVisible();
+  const show = view.getByRole('group', {name: 'Show', exact: true});
+  await show.getByRole('button', {name: /^Waiting for you/}).click(); await loaded(view);
+  await expect(line).toBeVisible(); await expect(row(view, quiet.project_id)).toHaveCount(0);
+  await line.getByRole('button', {name: `${r.project.title}: 2 passages wait for you`, exact: true}).click();
+  await expect(page.locator('#app')).toHaveAttribute('data-project', r.project.project_id);
+  await expect(page.locator('.pair-row.active[data-segment="9"]')).toBeVisible();
 });
