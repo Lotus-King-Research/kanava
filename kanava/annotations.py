@@ -253,25 +253,30 @@ class Annotations:
         """Select current notes in the exact source/edition scope, in stable ID order.
 
         Whole-project notes and secondary attachments apply. Replies inherit their
-        thread's attachments; their own body and the current thread disposition are
-        retained separately. Only current entity revisions are selected; immutable
-        annotation references keep the original statement and anchor auditable.
+        thread's attachments even after reattachment. Their own body and anchor
+        remain available with the current thread disposition.
         """
         pair = pair if isinstance(pair, dict) else pair.model_dump()
         cache = {} if cache is None else cache
         scope = ('evidence-notes-v1', pair['project_id'], pair['text_version_id'], pair['translation_edition_id'])
         if scope not in cache:
-            rows = db.execute("""SELECT record_id,version FROM entities WHERE project_id=? AND kind='annotation'
+            rows = db.execute("""WITH RECURSIVE selected(id) AS (
+                SELECT id FROM entities WHERE project_id=:project_id AND kind='annotation'
                 AND json_extract(data,'$.type') IN ('editorial','research','pedurma')
-                AND (json_extract(data,'$.text_version_id') IS NULL OR json_extract(data,'$.text_version_id')=?)
-                AND (json_extract(data,'$.translation_edition_id') IS NULL OR json_extract(data,'$.translation_edition_id')=?)
-                ORDER BY id""", scope[1:])
+                AND (json_extract(data,'$.text_version_id') IS NULL OR json_extract(data,'$.text_version_id')=:text_version_id)
+                AND (json_extract(data,'$.translation_edition_id') IS NULL OR json_extract(data,'$.translation_edition_id')=:translation_edition_id)
+                UNION
+                SELECT e.id FROM entities e JOIN selected p ON json_extract(e.data,'$.parent_annotation_id')=p.id
+                WHERE e.project_id=:project_id AND e.kind='annotation'
+            ) SELECT e.record_id,e.version FROM selected JOIN entities e USING(id) ORDER BY e.id""", pair)
             cache[scope] = []
             for row in rows:
                 ref = self.r.reference(db, row['record_id'])
                 cache[scope].append({**self.r.document(db, ref), 'annotation_ref': ref,
                                      'entity_version': row['version']})
         by_id = {note['annotation_id']: note for note in cache[scope]}
+        source_scope = (None, pair['text_version_id'])
+        edition_scope = (None, pair['translation_edition_id'])
         values = []
         for note in cache[scope]:
             chain, seen = [note], {note['annotation_id']}
@@ -280,8 +285,10 @@ class Annotations:
                 chain.append(by_id[parent])
                 seen.add(parent)
                 parent = by_id[parent].get('parent_annotation_id')
-            attachments = [item for item in chain if item.get('segment_id') in {None, pair['segment_id']}
-                           or pair['segment_id'] in item.get('additional_segments', [])]
+            attachments = [item for item in chain if item.get('text_version_id') in source_scope
+                           and item.get('translation_edition_id') in edition_scope
+                           and (item.get('segment_id') in {None, pair['segment_id']}
+                                or pair['segment_id'] in item.get('additional_segments', []))]
             if not attachments:
                 continue
             attachment = attachments[0]
@@ -289,7 +296,11 @@ class Annotations:
             reasons = []
             current_anchor = None
             anchor_ref = note.get('anchor_ref')
-            if primary is not None:
+            if note.get('text_version_id') not in source_scope:
+                reasons.append('source_version_changed')
+            if note.get('translation_edition_id') not in edition_scope:
+                reasons.append('translation_edition_changed')
+            if primary is not None and not reasons:
                 if not anchor_ref:
                     reasons.append('anchor_reference_unavailable')
                 elif not db.execute('SELECT 1 FROM artifacts WHERE hash=?', (anchor_ref,)).fetchone():

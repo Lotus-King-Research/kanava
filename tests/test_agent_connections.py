@@ -11,6 +11,7 @@ import subprocess
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -361,6 +362,32 @@ def test_api_get_preserves_native_query_pagination(saved, remote, capsys):
     assert code == 0 and result["items"] == []
     assert remote.requests[-1].method == "GET"
     assert remote.requests[-1].url.raw_path.decode() == path
+
+
+def test_api_get_downloads_verified_artifact_with_saved_connection(saved, remote, capsys, tmp_path):
+    image = b"\x89PNG\r\n\x1a\n\xff\x00"
+    checksum = sha256(image).hexdigest()
+    path = f"/api/artifacts/{checksum}"
+    output = tmp_path / "source.png"
+    command = ["api-get", path, "--output", str(output)]
+    body = image[:-1]
+
+    def respond(request):
+        if request.url.path == path:
+            return httpx.Response(200, content=body, headers={"Content-Type": "image/png"})
+
+    remote.override = respond
+    code, result = invoke(capsys, *command)
+    assert code == 1 and result["error"]["code"] == "HASH_MISMATCH"
+    assert not output.exists()
+
+    body = image
+    code, result = invoke(capsys, *command)
+    assert code == 0 and result == {"output": str(output), "sha256": checksum}
+    assert output.read_bytes() == image
+    assert [r.url.path for r in remote.requests] == ["/auth/session", path, "/auth/session", path]
+    assert all(r.url.host == "one.example" and r.headers["Authorization"] == "Bearer " + TOKEN_A
+               for r in remote.requests)
 
 
 @pytest.mark.parametrize("base", ["http://one.example", "https://user:pass@one.example", ORIGIN_A + "/api",
