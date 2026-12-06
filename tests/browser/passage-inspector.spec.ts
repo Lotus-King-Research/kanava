@@ -88,6 +88,31 @@ test('Ready in the footer acknowledges findings and selects the next passage sti
   await expect(inspector(page).locator('.inspector-ready')).toBeDisabled();
 });
 
+test('Mark Ready wraps to the first matching passage still to mark', async ({page}) => {
+  await open(page);
+  await page.keyboard.press('ControlOrMeta+f');
+  const search = page.getByRole('searchbox', {name: 'Find in text', exact: true});
+  await search.fill('is present.'); await search.press('Enter');
+  await expect(page.locator('.pair-row')).toHaveCount(3);
+  await tool(page, 11, 'Review'); await expect(title(page)).toHaveText('Passage 11');
+  const ready = inspector(page).getByRole('button', {name: 'Mark Ready', exact: true});
+  await ready.click();
+  await expect(row(page, 11)).toHaveAttribute('data-ready', 'true');
+  await expect(row(page, 7)).toBeFocused();
+  await expect(row(page, 7)).toHaveClass(/active/);
+  await expect(row(page, 7)).toBeInViewport();
+  await expect(title(page)).toHaveText('Passage 7');
+  await expect(inspector(page).locator('.inspector-context')).toHaveText('Clarity is present.');
+
+  await ready.click();
+  await expect(row(page, 7)).toHaveAttribute('data-ready', 'true');
+  await expect(title(page)).toHaveText('Passage 9');
+  await ready.click();
+  await expect(row(page, 9)).toHaveAttribute('data-ready', 'true');
+  await expect(inspector(page).getByRole('button', {name: 'Reopen review', exact: true})).toBeEnabled();
+  await expect(title(page)).toHaveText('Passage 9');
+});
+
 test('the header follows the translation as it is typed, and the counts and Ready stay', async ({page}) => {
   await open(page); await tool(page, 4, 'History'); await expect(tab(page, 'History')).toHaveText('History1');
   const target = row(page, 4).getByRole('textbox'); await target.click();
