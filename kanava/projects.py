@@ -129,7 +129,7 @@ class Projects:
         return job_id
 
     def create(self, request: ProjectCreate, operation_id: str, imported: Imported | None = None, *,
-               db=None, golden_preparation_id: str | None = None) -> dict:
+               db=None, golden_preparation_id: str | None = None, finish_setup=None) -> dict:
         from .dictionary_access import KEY, require_user, validate
         payload = request if golden_preparation_id is None else {
             'request': request.model_dump(), 'golden_preparation_id': golden_preparation_id,
@@ -143,13 +143,14 @@ class Projects:
         # Exact retries return the original result before making another network request.
         with (self.r.connection() if db is None else nullcontext(db)) as read_db:
             previous = self.r.operation(read_db, operation_id, payload)
-            if previous is not None:
+            if previous is not None and finish_setup is None:
                 return previous
-        imported = imported or (fetch_lotsawa(request.url) if request.url is not None else pasted(request.text))
+        if previous is None and imported is None:
+            imported = fetch_lotsawa(request.url) if request.url is not None else pasted(request.text)
         with (self.r.transaction() if db is None else nullcontext(db)) as db:
             previous = self.r.operation(db, operation_id, payload)
             if previous is not None:
-                return previous
+                return finish_setup(db, previous) if finish_setup else previous
             version, import_record = self._source(db, imported, None, "Initial source import",
                                                   preserve_source_lines=request.preserve_source_lines)
             project_id, source_id = identity("project_"), identity("source_edition_")
@@ -177,7 +178,7 @@ class Projects:
                           db, project_id, source_id, [e.translation_edition_id for e in editions],
                           auto_process=request.auto_process, max_parallel_segments=request.max_parallel_segments)}
             self.r.finish_operation(db, operation_id, payload, result)
-            return result
+            return finish_setup(db, result) if finish_setup else result
 
     def add_edition(self, project_id: str, request: EditionCreate, operation_id: str):
         payload = {"project_id": project_id, "request": request.model_dump()}
