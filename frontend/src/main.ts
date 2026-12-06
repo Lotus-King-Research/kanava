@@ -364,7 +364,9 @@ class Workbench {
       {id: 'navigate', title: 'Contents', group: 'Go', aliases: ['Outline', 'Headings', 'Navigate passages', 'Minimap', 'Position'], when: () => text() && this.layout.rail !== 'none', run: () => this.openRail()},
       {id: 'finding.next', title: 'Next passage with findings', group: 'Go', aliases: ['Next finding', 'Findings'], when: text, run: () => this.moveFinding(1)},
       {id: 'finding.previous', title: 'Previous passage with findings', group: 'Go', aliases: ['Previous finding', 'Findings'], when: text, run: () => this.moveFinding(-1)},
-      {id: 'ready', title: 'Mark Ready or reopen review', group: 'Passage', chords: [{key: 'Enter', mod: true, alt: true}], keys: 'R', aliases: ['Ready'], when: passage, run: () => this.markReady(this.active!)},
+      // The Ready shortcut can record from a note without leaving its editor.
+      {id: 'ready', title: 'Mark Ready or reopen review', group: 'Passage', chords: [{key: 'Enter', mod: true, alt: true}], keys: 'R', aliases: ['Ready'], when: passage,
+        run: ({keyboard}) => this.markReady(this.active!, false, !keyboard || !document.activeElement?.matches('.thread-input'))},
       {id: 'tab.review', title: 'Review tab', group: 'Passage', keys: 'F', aliases: ['Findings', 'Suggestions'], when: passage, run: tab('review')},
       {id: 'tab.words', title: 'Words tab', group: 'Passage', keys: 'W', aliases: ['Dictionaries', 'Glossary terms', 'Counterpart', 'Translation memory'], when: passage, run: tab('words')},
       {id: 'tab.notes', title: 'New note', group: 'Passage', keys: 'N', aliases: ['Notes', 'Annotations', 'Passage notes', 'Start a new thread', 'Ask the translator'], when: passage, run: () => this.composeThread(this.active!, eid())},
@@ -2517,13 +2519,13 @@ class Workbench {
     container.append(proposals);
     container.append(navigation.root, banks, field('Kind of link', kind), field('Explanation', reason),tagField,link,relationships,save); renderGroups();
   }
-  private async markReady(id: number, acknowledge = false) {
+  private async markReady(id: number, acknowledge = false, advance = true) {
     const eid = this.edition?.translation_edition_id, key = `${eid}:${id}`;
     if (!eid || this.readyFlights.has(key)) return;
     this.readyFlights.add(key); this.syncInspector();
     const control = this.scroll.querySelector<HTMLElement>(`[data-segment="${id}"] .ready-action`);
     control?.setAttribute('aria-busy', 'true');
-    try {await this.markReadyOnce(id, eid, acknowledge);} finally {this.readyFlights.delete(key); control?.removeAttribute('aria-busy'); this.syncInspector();}
+    try {await this.markReadyOnce(id, eid, acknowledge, advance);} finally {this.readyFlights.delete(key); control?.removeAttribute('aria-busy'); this.syncInspector();}
   }
   /** A passage filter stays current on its own: after work elsewhere changes passages, it is read again once
    * things settle, keeping the place, but never while a passage is being edited. */
@@ -2539,18 +2541,18 @@ class Workbench {
   /** Word matching off: Mark Ready on an edited passage first accepts the edit, which needs no word links. */
   private acceptsOnReady(state: SegmentState) {return !state.ready && !!state.draft && this.project?.pipeline.word_matching === false;}
   /** Ready stays bound to the edition and passage it started on: a switch while it works ends it there. */
-  private async markReadyOnce(id: number, eid: string, acknowledge = false, accepted = false): Promise<void> {
+  private async markReadyOnce(id: number, eid: string, acknowledge: boolean, advance: boolean, accepted = false): Promise<void> {
     if (this.edition?.translation_edition_id !== eid) return;
     await this.flush(); if (this.edition?.translation_edition_id !== eid) return;
     await this.activate(id); if (this.edition?.translation_edition_id !== eid || this.active !== id) return;
     const state = this.activeState!;
     const unlinked = !accepted && this.acceptsOnReady(state);
     // The acknowledgement covered the findings the editor saw on the earlier revision; the accepted one asks again if it has its own.
-    const accept = async (): Promise<void> => { await this.acceptDraft(id, eid); return this.markReadyOnce(id, eid, false, true); };
+    const accept = async (): Promise<void> => { await this.acceptDraft(id, eid); return this.markReadyOnce(id, eid, false, advance, true); };
     if (!state.head) { if (unlinked) return accept(); throw new Error('Accept an aligned translation revision before marking Ready.'); }
     // After accepting, Ready is set, never toggled: another window may already have marked the new revision Ready.
     const target = accepted || !state.ready;
-    const complete = () => this.completeReady(id, eid, state, target);
+    const complete = () => this.completeReady(id, eid, state, target, advance);
     if (accepted && state.ready) return complete();
     const mark = async (acknowledge: boolean) => {
       if (this.edition?.translation_edition_id !== eid || this.active !== id) throw new Error('Return to the captured edition and passage before acknowledging Ready.');
@@ -2578,22 +2580,24 @@ class Workbench {
     }
     await complete();
   }
-  private async completeReady(id: number, eid: string, state: SegmentState, ready: boolean) {
+  private async completeReady(id: number, eid: string, state: SegmentState, ready: boolean, advance: boolean) {
     if (this.edition?.translation_edition_id !== eid) return;
     const article = this.scroll.querySelector<HTMLElement>(`[data-segment="${id}"]`);
     if (article) article.dataset.ready = String(ready);
     readyState(article?.querySelector('.ready-action') ?? null, ready);
     this.sessions.get(id)?.status.set({stage: stageOf(ready, !!state.draft, !!state.head)});
     notify(ready ? 'Passage marked Ready.' : 'Ready marking removed.');
-    if (this.active === id) await this.activate(id);
-    if (this.edition?.translation_edition_id !== eid) return;
     // The bar's progress and the rail's map follow a Ready decision at once, and so does a passage filter (C5).
     void this.pollProcessing().catch(() => {}); this.scheduleRailRefresh();
-    if (ready && this.active === id) await this.moveUnresolved(1, true, id);
-    if (this.passageFilter !== 'all' && this.edition?.translation_edition_id === eid) {
-      const active = this.active, focused = document.activeElement?.matches(`.pair-row[data-segment="${active}"]`);
-      await this.viewport?.refresh();
-      if (active && focused && this.active === active && this.edition?.translation_edition_id === eid) this.passageLevel(active, false);
+    try {
+      if (this.active === id) await this.activate(id);
+      if (ready && advance && this.active === id && this.edition?.translation_edition_id === eid) await this.moveUnresolved(1, true, id);
+    } finally {
+      if (this.passageFilter !== 'all' && this.edition?.translation_edition_id === eid) {
+        const active = this.active, focused = document.activeElement?.matches(`.pair-row[data-segment="${active}"]`);
+        await this.viewport?.refresh();
+        if (active && focused && this.active === active && this.edition?.translation_edition_id === eid) this.passageLevel(active, false);
+      }
     }
   }
   /** Word matching off: accept the passage's edited text as its revision, without word links. */

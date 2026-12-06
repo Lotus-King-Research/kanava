@@ -32,14 +32,18 @@ test('background polling keeps every thread and a long thread folds its middle u
   await expect(card.locator('.conv-message')).toHaveCount(37,{timeout:15000});await expect(threads(page)).toHaveCount(25);
 });
 
-test('composition is preserved when closing notes and Ready shortcuts cannot submit a note',async({page})=>{
+test('composition is preserved when closing notes and the Ready shortcut keeps the current note',async({page})=>{
   const {pid,eid}=await open(page);await showPair(page);const text=pane(page).getByRole('textbox',{name:'New note',exact:true});
+  const advances: string[] = [];
+  page.on('request', request => {if (request.url().includes(`/editions/${eid}/unresolved?`)) advances.push(request.url());});
   await text.fill('Still drafting.');await text.press('ControlOrMeta+Alt+Enter');
+  await expect(page.locator('.pair-row[data-segment="1"]')).toHaveAttribute('data-ready','true');
   expect((await(await page.request.get(`/api/projects/${pid}/threads?edition_id=${eid}`)).json()).total).toBe(0);
   await text.evaluate(node=>{node.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));(node as HTMLTextAreaElement).value='བོ';node.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true}));});
   await page.locator('.inspector-header').getByRole('button',{name:'Close inspector',exact:true}).click();await expect(text).toBeVisible();
   await text.evaluate(node=>{(node as HTMLTextAreaElement).value='བོད་';node.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}));});
   await expect(page.locator('.inspector')).toBeHidden();await showPair(page);await expect(text).toHaveValue('བོད་');
+  expect(advances).toEqual([]);
 });
 
 test('a lost original-post edit response is replayed once after reload',async({page})=>{
