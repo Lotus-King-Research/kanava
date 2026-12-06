@@ -206,8 +206,10 @@ def _overview(services, db, project, summary, source, current):
     for edition in current:
         counts = passages.index(edition['translation_edition_id'], db=db, include_items=False)['counts']
         edition['counts'] = counts
-        # Waiting for you as the Library's strip and a passage's foot count it; an archived project waits for no one.
-        edition['waiting'] = {'count': 0, 'first': None} if project.get('archived') or edition['total'] is None else passages.waiting(edition['translation_edition_id'], db)
+        if project.get('archived') or project.get('signoff_cycle') or edition['total'] is None:
+            edition['waiting'] = {'count': 0, 'first': None}
+        else:
+            edition['waiting'] = passages.waiting(edition['translation_edition_id'], db)
         waiting += edition['waiting']['count']
         totals['total'] += edition['total'] or 0
         totals['with_text'] += (edition['total'] or 0) - counts['untranslated']
@@ -288,7 +290,7 @@ def waiting(services, limit=8, read=16):
                 (SELECT ev.created_at FROM events ev WHERE ev.entity_id=e.id ORDER BY ev.sequence DESC LIMIT 1) AS last
                 FROM entities e WHERE e.kind='translation_edition'"""):
             edition, project = json.loads(row['data']), projects.get(row['project_id'])
-            if not project or project.get('archived') or edition.get('archived'):
+            if not project or project.get('archived') or project.get('signoff_cycle') or edition.get('archived'):
                 continue
             # The editions of the source in use, at its current version, as the Library counts them.
             source = project.get('selected_source_edition_id')
@@ -317,7 +319,7 @@ def waiting(services, limit=8, read=16):
 
 
 def resume(services, project_id):
-    """Retry stopped jobs and release an enabled Final Edit cycle held by portable restore."""
+    """Retry stopped jobs and release automated passes held by portable restore."""
     r = services.workspace.repo
     with r.connection() as db:
         project = db.execute("SELECT data FROM entities WHERE id=? AND kind='project'", (project_id,)).fetchone()
@@ -333,10 +335,12 @@ def resume(services, project_id):
         except KanavaError:
             # A job that finished or started meanwhile needs nothing more.
             continue
-    if cycle := json.loads(project[0]).get('final_edit_cycle'):
-        with r.transaction() as db:
-            cycle_resumed = services.pipeline.final_edits.resume_restored_cycle(db, project_id, cycle)
-        if cycle_resumed:
-            resumed += 1
-            services.pipeline.wake.set()
+    settings = json.loads(project[0])
+    for key, stage in (('final_edit_cycle', services.pipeline.final_edits), ('signoff_cycle', services.pipeline.signoff)):
+        if cycle := settings.get(key):
+            with r.transaction() as db:
+                cycle_resumed = stage.resume_restored_cycle(db, project_id, cycle)
+            if cycle_resumed:
+                resumed += 1
+                services.pipeline.wake.set()
     return {'resumed': resumed}
