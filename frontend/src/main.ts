@@ -1147,7 +1147,8 @@ class Workbench {
   private renderHeader() {
     // The bar is built again; a control that had focus keeps it, found by its command.
     const focused = this.appbar.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.command ?? null : null;
-    this.menu?.dispose(); this.chipPanel?.dispose(); this.chipPanel = null; this.chip = null; this.chipRetry = null; this.barProgress = null; this.barSubtitle = null; this.appbar.replaceChildren();
+    // An open Application menu stays open across a rebuild: it keeps its panel and trigger, and only what it enables follows.
+    const keptMenu = this.menu?.open ? this.menu : null; if (!keptMenu) this.menu?.dispose(); this.chipPanel?.dispose(); this.chipPanel = null; this.chip = null; this.chipRetry = null; this.barProgress = null; this.barSubtitle = null; this.appbar.replaceChildren();
     // The find bar keeps its place under the bar.
     for (const node of [...this.top.children]) if (node !== this.findBar?.node) node.remove();
     const project = this.project, edition = this.edition, bind = <T extends HTMLElement>(control: T, id: string) => this.commands.bind(control, id) as T;
@@ -1205,8 +1206,9 @@ class Workbench {
     const command = bind(el('button', 'bar-command'), 'palette'); command.type = 'button'; command.setAttribute('aria-haspopup', 'dialog');
     const glass = iconButton('search', '', () => {}).querySelector('svg')!; command.append(glass, el('span', 'bar-command-text', 'Search'), el('kbd', 'bar-command-keys', this.commands.shortcut('palette')));
     command.setAttribute('aria-label', 'Search'); command.addEventListener('click', () => this.palette()); delete command.dataset.shortcut;
-    const menu = bind(iconButton('menu', 'Application menu', () => this.toggleMenu()), 'menu'); this.menu = new FloatingPanel(menu, 'Application menu', true); this.menu.body.classList.add('app-menu');
-    this.buildMenu();
+    let menu: HTMLButtonElement;
+    if (keptMenu) {menu = keptMenu.trigger; this.syncChecks(); queueMicrotask(() => {if (this.menu === keptMenu && keptMenu.open) void keptMenu.set(true);});}
+    else {menu = bind(iconButton('menu', 'Application menu', () => this.toggleMenu()), 'menu'); this.menu = new FloatingPanel(menu, 'Application menu', true); this.menu.body.classList.add('app-menu'); this.buildMenu();}
     status.append(command, menu);
     this.appbar.append(place, modes, status);
     if (focused) this.appbar.querySelector<HTMLElement>(`[data-command="${focused}"]`)?.focus({preventScroll: true});
