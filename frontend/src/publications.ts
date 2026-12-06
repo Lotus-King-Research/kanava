@@ -89,8 +89,8 @@ export class Publications {
     clearInterval(this.poll); this.poll = window.setInterval(() => {if (this.shown) void this.loadTasks(this.taskCursor).catch(() => {});}, 1000);
     // Settings may have drawn the appearance controls since; they come back on the publication layer.
     if (this.typography.open) await this.appearance.publicationPanel(this.typographyBody).catch(report);
-    try { await this.refresh(); await this.loadTasks(this.taskCursor); } catch (error) { this.status.textContent = error instanceof Error ? error.message : 'History is unavailable.'; }
     if (this.live && !this.pending && this.shown) this.schedulePreview(0, this.start, true);
+    try { await this.refresh(); await this.loadTasks(this.taskCursor); } catch (error) { this.status.textContent = error instanceof Error ? error.message : 'History is unavailable.'; }
   }
   /** Another mode is on screen: what Publish holds stays, and an export it started keeps running. */
   hide() {
@@ -168,7 +168,7 @@ export class Publications {
     this.live = true; this.selected = null; this.markSelected(); this.liveStatus.textContent = 'Preparing preview…';
     try {
       await this.flush();
-      const result = await api<Preview>(`/projects/${this.projectId}/publication-preview?start=${start}&limit=${page}`, 'POST', request);
+      const result = await api<Preview>(`/projects/${this.projectId}/publication-preview?start=${start}&limit=${page}&workbench_fonts=true`, 'POST', request);
       if (ticket !== this.previewEpoch || this.pending || this.disposed || !this.live) return;
       // The same page keeps its place in the frame when the preview is drawn again.
       let place = 0; try { place = keep && !returning && start === this.start ? this.frame.contentWindow?.scrollY || this.frameScroll : 0; } catch { place = 0; }
