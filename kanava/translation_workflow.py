@@ -156,6 +156,13 @@ def status(services, project_id: str, *, db=None, for_approval=False) -> dict:
                 acknowledged_at = ready_mark['ready_at'] if ready_mark and json.loads(
                     ready_mark['ready_event']).get('acknowledge_findings') else ''
                 acknowledged = bool(retained and acknowledged_at > retained['created_at'])
+                open_thread = approval_checks and any(
+                    note['type'] in {'editorial', 'research'} and note['disposition']['thread_state'] == 'open'
+                    for note in editorial_notes)
+                open_wording = any(proposal['base_revision'] == head['revision'] and proposal['created_at'] >= acknowledged_at
+                    and proposal['base_draft_sequence'] == (draft['sequence'] if draft else 0)
+                    and proposal['base_text_sha256'] == digest(draft['text'] if draft else head['target_text'])
+                    for proposal in proposals.get(sid, ()))
                 finding = None
                 if not reviewed:
                     pending_segment('AI_REVIEW_MISSING_OR_STALE', 'Review the exact accepted revision under current instructions and attached editorial notes.', sid)
@@ -165,23 +172,19 @@ def status(services, project_id: str, *, db=None, for_approval=False) -> dict:
                               and fix['stage'] in {'fix_limit', 'fix_unchanged'})
                     if (approval_checks and not acknowledged) or (not approval_checks and not capped):
                         pending_segment('AI_REVISION_REQUIRED', 'Resolve the material defects identified by the current AI review, then review the revised translation.', sid)
-                elif project.signoff_cycle and not acknowledged and (
-                        latest['outcome'] != 'pass' or latest['findings'] or head['translation_issues'] or terminology):
+                elif (project.signoff_cycle and not acknowledged and valid and not dirty and not conflicts
+                      and not open_thread and not open_wording
+                      and (latest['outcome'] != 'pass' or latest['findings'] or head['translation_issues'] or terminology)):
                     finding = passage_finding(r, db, head, retained, current_policy_ref, terminology)
                     signoff_findings.append(finding)
                     if finding['state'] == 'pending':
                         pending_segment('SIGNOFF_PREPARATION_PENDING', 'The agent is preparing findings for project sign-off.', sid)
                     elif finding['state'] == 'needs_work':
                         pending_segment('SIGNOFF_NEEDS_WORK', 'These findings need further editorial work.', sid)
-                if approval_checks:
-                    if any(note['type'] in {'editorial', 'research'} and note['disposition']['thread_state'] == 'open'
-                           for note in editorial_notes):
-                        pending_segment('EDITORIAL_THREADS_OPEN', 'Resolve the open editorial or research threads.', sid)
-                    if any(proposal['base_revision'] == head['revision'] and proposal['created_at'] >= acknowledged_at
-                           and proposal['base_draft_sequence'] == (draft['sequence'] if draft else 0)
-                           and proposal['base_text_sha256'] == digest(draft['text'] if draft else head['target_text'])
-                           for proposal in proposals.get(sid, ())):
-                        pending_segment('WORDING_DECISIONS_OPEN', 'Decide on the outstanding wording suggestions.', sid)
+                if open_thread:
+                    pending_segment('EDITORIAL_THREADS_OPEN', 'Resolve the open editorial or research threads.', sid)
+                if open_wording:
+                    pending_segment('WORDING_DECISIONS_OPEN', 'Decide on the outstanding wording suggestions.', sid)
                 if for_approval:
                     members.append({'segment_id': sid, 'revision': head['revision'],
                         **({'signoff_decision': finding['decision']} if finding and finding['state'] == 'keep' else {}),

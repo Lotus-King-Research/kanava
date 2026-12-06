@@ -76,7 +76,7 @@ A revision accepted by hand or by an agent queues its own attributed review. Sav
 | Auto-review | on | Reviews accepted text automatically, including what was waiting when it was switched on. |
 | Auto-fix | off | Repeats correction and review for passages whose current review asks for changes or is uncertain, up to the round limit. |
 | Final edit | off | One whole-edition edit of each English Reader edition once everything else has settled. |
-| Prepare for sign-off | off | An editorial pass on flagged passages after the other stages and open decisions are settled. Offers one human approval in the Library. |
+| Prepare for sign-off | off | An editorial pass on flagged passages after the other enabled processing stages. Offers one human approval in the Library. |
 
 Read and set them in Settings › Project › Processing, at `GET/PATCH /api/projects/{id}/pipeline` (`{operation_id, stage, enabled}`), or with `kanava agent pipeline PROJECT [--set final_edit on --operation-id ID]`. The automation keys are `auto_translate`, `auto_review`, `auto_fix`, `final_edit` and `prepare_signoff`. The same endpoint also sets [word matching](#word-matching). **Fully automatic** in the project form enables all five stages. At CLI setup, use `--prepare-signoff` to opt in alongside the `--fully-automatic` translation preset.
 

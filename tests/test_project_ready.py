@@ -213,14 +213,25 @@ def test_signoff_decisions_can_be_resolved_by_an_agent_and_are_bound_to_approval
     assert client.get(path).json()['ready'] == 0
 
 
-def test_decisions_cannot_waive_a_review_requesting_changes(library):
+def test_other_passages_can_be_prepared_while_a_review_requests_changes(library):
     client, services, fixture = library
-    fixture.transform_result = lambda op, result: ReviewResponse(outcome='changes_requested', findings=[]) if op == 'review' else result
+
+    def review(op, result):
+        if op != 'review':
+            return result
+        segment = fixture.calls[-1][1]['context']['pair']['segment_id']
+        return ReviewResponse(outcome='changes_requested' if segment == 1 else 'uncertain', findings=[])
+
+    fixture.transform_result = review
     pid = project(library)['project']['project_id']
-    status = client.get(f'/api/projects/{pid}/ready').json()
+    path = f'/api/projects/{pid}/ready'
+    while services.pipeline.run_next():
+        pass
+    status = client.get(path).json()
+    assert status['state'] == 'blocked' and status['ready'] == 0
     assert {b['code'] for b in status['blockers']} == {'AI_REVISION_REQUIRED'}
-    assert status['findings'] == []
-    assert not services.pipeline.run_next()
+    assert {(f['state'], f['segment_id']) for f in status['findings']} == {('keep', 2)}
+    assert len(status['findings']) == 2
 
 
 def test_enabled_final_edit_blocks_approval_before_it_has_started(library):

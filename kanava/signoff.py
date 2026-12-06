@@ -61,6 +61,7 @@ class SignoffPreparation:
     def _upstream_pending(report, job_id=None):
         return any((job_id is None or blocker.get("job_id") != job_id) and blocker["code"] not in {
             "SIGNOFF_PREPARATION_PENDING", "SIGNOFF_NEEDS_WORK",
+            "AI_REVISION_REQUIRED", "EDITORIAL_THREADS_OPEN", "WORDING_DECISIONS_OPEN",
         } for blocker in report["blockers"])
 
     def next_job(self, db):
@@ -86,7 +87,7 @@ class SignoffPreparation:
                 db.execute("INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?,?,?)",
                            (job_id, project_id, identity("run_"), "signoff", json_bytes(payload).decode(),
                             "queued", None, None, now(), now()))
-                self.w.audit(db, project_id, "signoff.queued", {"job_id": job_id, "input_refs": inputs})
+                self.w.audit(db, project_id, "signoff.queued", {"job_id": job_id, "input_refs": inputs, "actor": "agent"})
             self.last_scan = sequence
         return db.execute("SELECT * FROM jobs WHERE state='queued' AND kind='signoff' ORDER BY created_at,id LIMIT 1").fetchone()
 
@@ -156,7 +157,9 @@ class SignoffPreparation:
             record = {"input_ref": decision.input_ref, "outcome": decision.outcome, "reason": reason,
                       "actor": actor, "execution_ref": execution_ref}
             self.r.save_setting(db, edition_id, key, record, version)
-            records.append({**record, "translation_edition_id": edition_id, "segment_id": segment_id})
+            records.append({**record, **{key: item[key] for key in (
+                "translation_edition_id", "segment_id", "pair_revision_ref", "review_event_id", "policy_snapshot_ref", "findings",
+            )}})
         self.w.audit(db, project_id, "signoff.decisions_recorded", {"actor": actor, "decisions": records})
         return {"decisions": records}
 
