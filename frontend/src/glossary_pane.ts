@@ -14,6 +14,8 @@ import type {DictionaryEntry, Edition, Policy} from './types';
 
 type Collection = {id:string; name:string; kind:'glossary'|'padma'; editable:boolean; active:boolean; count:number|null; incomplete?:number; scope?:string; scope_id?:string|null; revision?:number; in_use?:boolean; installed?:boolean; catalog_id?:string};
 type Overview = {collections:Collection[]; selected_id:string|null; selection_version:number; legacy_selection:boolean};
+/** A target language's name in the interface (English for en, French for fr), or its code when it has none. */
+const languageName=(code:string)=>{try{return new Intl.DisplayNames(['en'],{type:'language'}).of(code)??code;}catch{return code;}};
 type Match = {kind:'glossary'|'padma'; collection_id:string; collection_name:string; entry_id:string; row?:number; cells?:string[]; editable:boolean} & Partial<DictionaryEntry>;
 type Results = {entries:Match[]; total:number; next_offset:number|null; unavailable:{id:string; name:string; state:string}[]};
 type Quick = {cells:string[]; attempt?:{operation_id:string; client_id:string; language:string; patches:{entry_id:string; before:null; after:string[]; after_id:null}[]}};
@@ -226,6 +228,8 @@ export class GlossaryPane {
     if(!Array.isArray(quick.cells)||quick.cells.length!==8)quick={cells:Array(8).fill('')};
     const key=this.quickKey,collection=this.collection,section=this.section('Add a word'),form=el('form','glossary-quick-form'),note=el('p','muted glossary-quick-status');
     const controls:(HTMLInputElement|HTMLTextAreaElement)[]=[];let composing=false;
+    // The word is added in the edition's own target language, as the full table adds it.
+    const language=this.edition.target_language,target=languageName(language);
     const retain=()=>{try{recoveryStorage.setItem(key,JSON.stringify(quick));}catch{note.textContent='This word cannot be kept in browser recovery. Add it before leaving.';}};
     const add=iconButton('plus','Add word',()=>submit());add.classList.add('glossary-add-word');
     const state=()=>{add.disabled=this.quickBusy||this.changingCollection||composing||!quick.attempt&&(!quick.cells[0].trim()||!quick.cells[1].trim());};this.quickState=state;
@@ -236,19 +240,19 @@ export class GlossaryPane {
       note.textContent=message;state();
     });
     for(let i=0;i<8;i++){
-      const control=i<2?input(quick.cells[i],i===0?'བོད་ཡིག':'English rendering'):el('textarea');control.value=quick.cells[i];controls.push(control);
-      if(i===0)control.lang='bo';control.setAttribute('aria-label',glossaryColumns[i]);
+      const control=i<2?input(quick.cells[i],i===0?'བོད་ཡིག':`${target} rendering`):el('textarea');control.value=quick.cells[i];controls.push(control);
+      if(i===0)control.lang='bo';else if(i===1)control.lang=language;control.setAttribute('aria-label',i===1?target:glossaryColumns[i]);
       control.addEventListener('compositionstart',()=>{composing=true;beginPolicyComposition(control);state();});
       control.addEventListener('compositionend',()=>{composing=false;quick.cells[i]=control.value;retain();endPolicyComposition(control);state();});
       control.addEventListener('input',()=>{if(!composing){quick.cells[i]=control.value;retain();note.textContent=quick.attempt?'An earlier addition needs confirmation. Retry Add word.':quick.cells.some(v=>v)?'Press Enter or + to add this word.':'';state();}});
     }
-    const fields=el('div','glossary-quick-fields');fields.append(field('Tibetan',controls[0]),field('English',controls[1]),add);
+    const fields=el('div','glossary-quick-fields');fields.append(field('Tibetan',controls[0]),field(target,controls[1]),add);
     const extra=el('div','glossary-extra-fields');for(let i=2;i<8;i++)extra.append(field(glossaryColumns[i],controls[i]));
     const details=this.disclosure('More word details',extra);form.append(fields,details.box,note);section.append(form);this.add(section);
     const submit=async()=>{
       if(this.quickBusy||this.changingCollection||composing||!quick.attempt&&(!quick.cells[0].trim()||!quick.cells[1].trim()))return;
       this.quickBusy=true;state();note.textContent='Adding word…';
-      quick.attempt??={operation_id:operation(),client_id:clientId,language:'en',patches:[{entry_id:operation(),before:null,after:[...quick.cells],after_id:null}]};retain();
+      quick.attempt??={operation_id:operation(),client_id:clientId,language,patches:[{entry_id:operation(),before:null,after:[...quick.cells],after_id:null}]};retain();
       const attempted=quick.attempt;
       try{const result=await api<{rows:unknown[]}>(this.table(collection),'PATCH',attempted,attempted.operation_id);
         settleFormRecovery<Quick>(key,q=>q.attempt?.operation_id===attempted.operation_id,q=>{
@@ -356,6 +360,13 @@ export class GlossaryPane {
   }
   private dropSettings(){this.settingsPane=null;this.settingsFlight=null;this.settingsRoot.replaceChildren();}
   /** Collection settings, for undo from Guidelines: at the collection that undo changes, when the Glossary can show it. */
+  /** Finds a word across every collection and shows its card: browse and copy, and edit only where the collection allows. */
+  async find(query:string,entryId?:string){
+    if(!this.root.isConnected||!this.results)return;
+    this.query=query;this.across=true;this.render();await this.search();
+    const card=entryId?this.results.querySelector<HTMLElement>(`.glossary-word[data-entry="${CSS.escape(entryId)}"]`):null;
+    card?.scrollIntoView({block:'nearest'});(card?.querySelector<HTMLElement>('button')??this.content.querySelector<HTMLElement>('input[type=search]'))?.focus({preventScroll:true});
+  }
   async showSettings(policyId?:string){
     if(this.actions.shared)return;
     if(policyId&&policyId!==this.collection&&await this.show(policyId))return;
