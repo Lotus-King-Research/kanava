@@ -1,4 +1,4 @@
-import {api, button, el, operation, report} from './client';
+import {api, ApiError, button, clientId, el, operation, report} from './client';
 import {motion} from './motion';
 import {timestamp} from './dates';
 import {renderNoteBody} from './note_body';
@@ -28,6 +28,7 @@ interface Revision {pair_revision_id: string; revision: number; target_text: str
   imported?: {source_revision: string; source_pair_id: string; alignment_model: string | null}}
 interface Comments {thread: ThreadNote; entries: ThreadNote[]; next_after: number | null}
 interface Page {entries: ThreadNote[]; total: number; next_before: number | null}
+interface WordDraftPreview {edition_name: string; before: string; after: string; preview_ref: string}
 
 /** What the inspector's foot says about the open threads. */
 export interface PassageSummary {editionId: string; segmentId: number; yours: number; translator: number; open: number; writing: boolean}
@@ -324,6 +325,7 @@ export class PassageConversation {
   readonly root = el('section', 'conversation');
   readonly seenAt: string; readonly openedAt = new Date().toISOString();
   private overview = el('p', 'conv-overview'); private composer: ThreadComposer;
+  private wordDraftOffer = el('div');
   private openList = el('div', 'conv-threads'); private doneGroup = el('p', 'conv-group', 'Resolved');
   private doneList = el('div', 'conv-threads'); private empty = el('p', 'conv-empty'); private colophon = el('div', 'conv-colophon');
   private problem = el('p', 'conv-error'); private overflow = el('p', 'conv-aside', 'Older notes on this passage are in All project notes.'); private views = new Map<string, ThreadView>();
@@ -346,12 +348,13 @@ export class PassageConversation {
     this.composer.root.classList.add('conv-start');
     this.problem.hidden = true; this.problem.setAttribute('role', 'status'); this.doneGroup.hidden = true;
     this.overflow.hidden = true;
+    this.wordDraftOffer.hidden = true;
     this.root.append(this.composer.root, this.problem, this.empty, this.openList, this.doneGroup, this.doneList, this.overflow);
     if ('currentPassage' in host) {
       this.external = new ExternalReviewPane(host.editionId, host.segmentId, host.currentPassage);
       const tools = el('div', 'conv-tools'), references = button('References', () => host.references(), 'conv-link');
       tools.append(button('All project notes', () => host.allNotes(), 'conv-link'), references);
-      this.root.prepend(this.overview);
+      this.root.prepend(this.overview, this.wordDraftOffer);
       this.root.append(this.colophon, this.external.root, tools);
     } else this.overflow.replaceChildren(button('Load more notes', async () => {
       this.noteLimit += 100;
@@ -402,7 +405,8 @@ export class PassageConversation {
     const state = await api<SegmentState>(`/editions/${this.host.editionId}/segments/${this.host.segmentId}`);
     if (!this.alive || ticket !== this.stateTicket) return;
     const key = JSON.stringify([state.head?.revision, state.draft?.sequence, state.head?.translation_issues, state.validation_findings, state.reviews,
-      state.proposals, state.terminology_findings, state.fix, state.ready, state.needs_policy_review, state.memory]);
+      state.proposals, state.terminology_findings, state.fix, state.ready, state.needs_policy_review, state.memory,
+      state.ready_draft, state.word_draft_available]);
     if (key === this.stateKey) return;
     const history = await this.loadHistory(state);
     if (!this.alive || ticket !== this.stateTicket) return;
@@ -691,8 +695,9 @@ export class PassageConversation {
       }};
     const messages = [rootMessage, ...comments.map((comment): Message => {
       const by = noteWho(comment), result = comment.translator_result;
+      const offerWord = this.canPreviewNoteInWord(comment);
       const parent = comment.parent_annotation_id && comment.parent_annotation_id !== note.annotation_id ? comments.find(c => c.annotation_id === comment.parent_annotation_id) : undefined;
-      return {key: `note:${comment.annotation_id}:${comment.entity_version}`, who: by, time: comment.created_at ?? comment.updated_at, replyTo: comment,
+      return {key: `note:${comment.annotation_id}:${comment.entity_version}${offerWord ? ':word' : ''}`, who: by, time: comment.created_at ?? comment.updated_at, replyTo: comment,
         what: result ? (result.applied ? 'revised the working draft' : result.stale ? 'replied, without changing the draft' : 'replied') : undefined,
         meta: parent ? [`to ${names[noteWho(parent)]}`] : [],
         body: () => {
@@ -700,13 +705,72 @@ export class PassageConversation {
           if (result && (result.applied || result.proposed_after !== undefined && result.proposed_after !== result.captured_before)) {
             const change = el('div', 'conv-body conv-revision'); change.append(wordingChange(result.captured_before ?? result.before, result.proposed_after ?? result.after));
             nodes.push(change, el('p', 'conv-aside', result.applied ? 'Saved as a working draft, not yet accepted.' : 'Not applied: the passage changed first.'));
+            if (offerWord) nodes.push(this.wordDraftControl(comment.annotation_id));
           }
           return nodes;
         }};
     })];
     return {key: `note:${note.annotation_id}`, open: status === 'open', created: note.created_at ?? note.updated_at, order: 0, anchor, state, turn, note, messages,
       writing: writing ? 'The translator is writing…' : undefined,
-      signature: JSON.stringify([note, comments.map(c => [c.annotation_id, c.entity_version]), this.comments.get(note.annotation_id)?.nextAfter, ready, state])};
+      signature: JSON.stringify([note, messages.map(message => message.key), this.comments.get(note.annotation_id)?.nextAfter, ready, state])};
+  }
+  private canPreviewNoteInWord(note: ThreadNote): boolean {
+    const state = this.state, result = note.translator_result;
+    return !!(state?.word_draft_available && result?.applied &&
+      result.after === (state.draft?.text ?? state.head?.target_text) &&
+      (!note.translation_edition_id || note.translation_edition_id === this.host.editionId));
+  }
+  private wordDraftControl(noteId?: string) {
+    const details = el('details', 'conv-details conv-word-draft');
+    const summary = el('summary', '', 'Also apply to Word'), preview = el('div', 'conv-word-preview');
+    const status = el('p', 'conv-aside');
+    status.setAttribute('role', 'status');
+    details.append(summary, status, preview);
+    const path = `/editions/${this.host.editionId}/segments/${this.host.segmentId}/word-draft`;
+    let active = 0, saved = false;
+    details.addEventListener('toggle', async () => {
+      const ticket = ++active;
+      if (!details.open || saved) return;
+      preview.replaceChildren(); status.textContent = 'Preparing Word preview…';
+      try {
+        await this.host.prepare();
+        const proposed = await api<WordDraftPreview>(path + (noteId ? `?note_id=${encodeURIComponent(noteId)}` : ''));
+        if (ticket !== active || !details.isConnected || !details.open) return;
+        const op = operation(), change = el('div', 'conv-body');
+        change.append(wordingChange(proposed.before, proposed.after));
+        const save = button('Save Word draft', async () => {
+          save.disabled = true;
+          try {
+            await this.host.prepare();
+            if (!details.isConnected || !details.open || ticket !== active) return;
+            await api(path, 'POST', {operation_id: op, client_id: clientId, preview_ref: proposed.preview_ref, note_id: noteId ?? null});
+            saved = true;
+            summary.textContent = 'Word draft saved';
+            preview.replaceChildren(); status.textContent = '';
+            details.open = false; summary.focus();
+          } catch (error) {
+            if (error instanceof ApiError && error.status === 409) preview.replaceChildren();
+            status.textContent = error instanceof Error ? error.message : 'The Word draft could not be saved.';
+          } finally {save.disabled = false;}
+        }, 'quiet');
+        preview.replaceChildren(el('p', 'conv-aside', `${proposed.edition_name} · draft preview`), change, save);
+        status.textContent = '';
+      } catch (error) {
+        if (ticket === active) status.textContent = error instanceof Error ? error.message : 'The Word preview could not be loaded.';
+      }
+    });
+    return details;
+  }
+  private renderWordDraftOffer() {
+    const state = this.state;
+    // A direct text edit has no translator reply to host its Word preview.
+    const besideNote = [...this.comments.values()].some(page => page.entries.some(note => this.canPreviewNoteInWord(note)));
+    const key = this.notesKey && state?.word_draft_available && state.draft && state.head && !besideNote &&
+      state.draft.text !== state.head.target_text ? `${state.head.revision}:${state.draft.sequence}` : '';
+    if (this.wordDraftOffer.dataset.draft === key) return;
+    this.wordDraftOffer.dataset.draft = key;
+    this.wordDraftOffer.hidden = !key;
+    this.wordDraftOffer.replaceChildren(...(key ? [this.wordDraftControl()] : []));
   }
   /** What a carried wording kept, from where, and what Kanava checked before keeping it. */
   private carriedNodes(carried: CarriedRecord) {
@@ -847,6 +911,7 @@ export class PassageConversation {
     this.empty.hidden = !!threads.length || !!this.sourceAnchor;
     this.empty.textContent = this.state?.head ? 'Nothing has been raised on this passage.' : 'Nothing has been said about this passage yet.';
     this.overview.textContent = this.overviewText();
+    this.renderWordDraftOffer();
     this.colophon.hidden = !this.state?.ready; if (this.state?.ready) this.colophon.replaceChildren(...this.colophonNodes());
     const turns = (turn: Thread['turn']) => open.filter(thread => thread.turn === turn).length;
     if ('summarized' in this.host) this.host.summarized({editionId: this.host.editionId, segmentId: this.host.segmentId, yours: turns('you'), translator: turns('translator'), open: turns('open'),

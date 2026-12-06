@@ -31,7 +31,7 @@ _ROUTES = {
                 'policy-context', 'note-counts', 'segments/{segment_id}', 'segments/{segment_id}/history',
                 'segments/{segment_id}/history-page', 'segments/{segment_id}/versions',
                 'segments/{segment_id}/versions/{record_id}/comparison', 'segments/{segment_id}/alignment-proposals',
-                'segments/{segment_id}/external-reviews', 'segments/{segment_id}/source-evidence', 'carry-forward',
+                'segments/{segment_id}/external-reviews', 'segments/{segment_id}/source-evidence', 'segments/{segment_id}/word-draft', 'carry-forward',
                 'imported-acceptance'),
         'PUT': ('reading-position', 'editing-position', 'segments/{segment_id}/draft'),
         'PATCH': ('',),
@@ -39,7 +39,7 @@ _ROUTES = {
                  'segments/{segment_id}/ready', 'segments/{segment_id}/restore/{revision}',
                  'segments/{segment_id}/alignment-proposals', 'segments/{segment_id}/source-tokens',
                  'segments/{segment_id}/source-tokens/adopt', 'segments/{segment_id}/fix',
-                 'segments/{segment_id}/translation-issues/resolve', 'segments/{segment_id}/memory-suggestions',
+                 'segments/{segment_id}/translation-issues/resolve', 'segments/{segment_id}/memory-suggestions', 'segments/{segment_id}/word-draft',
                  'carry-forward'),
     },
     'source-editions': {

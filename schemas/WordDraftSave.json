@@ -1,0 +1,43 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "operation_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Operation Id",
+      "type": "string"
+    },
+    "client_id": {
+      "maxLength": 160,
+      "minLength": 1,
+      "title": "Client Id",
+      "type": "string"
+    },
+    "preview_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Preview Ref",
+      "type": "string"
+    },
+    "note_id": {
+      "anyOf": [
+        {
+          "maxLength": 160,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Note Id"
+    }
+  },
+  "required": [
+    "operation_id",
+    "client_id",
+    "preview_ref"
+  ],
+  "title": "WordDraftSave",
+  "type": "object"
+}

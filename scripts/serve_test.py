@@ -254,7 +254,7 @@ if __name__ == '__main__':
             return {'ran': app.state.services.resource_worker.run_next()}
 
         @app.post('/__test/alignment/complete/{request_id}')
-        def complete_alignment_fixture(request_id: str):
+        def complete_alignment_fixture(request_id: str, uncertain: bool = True):
             from kanava.contracts import AlignmentResponse
             services = app.state.services
             r = services.workspace.repo
@@ -266,7 +266,8 @@ if __name__ == '__main__':
                     text_version_id=item['text_version_id'], segment_id=item['segment_id'], source_token_snapshot_id=item['base']['source_snapshot_id'],
                     target_text_sha256=item['base']['text_sha256'], alignment=[{'source_token_ids':[t['token_id'] for t in context['source_tokens']['tokens'] if t['kind']!='whitespace'],
                     'target_token_ids':[t['token_id'] for t in context['target_tokens'] if t['kind']!='whitespace'], 'kind':'lexical',
-                    'reason':None, 'transliteration_tag':None, 'transliteration_profile_ref':None}], reason='Browser fixture mapping; not live AI.', uncertainty=['Human semantic review remains required.'])
+                    'reason':None, 'transliteration_tag':None, 'transliteration_profile_ref':None}], reason='Browser fixture mapping; not live AI.',
+                    uncertainty=['Human semantic review remains required.'] if uncertain else [])
                 response_ref = r.artifact(db, value)
                 execution = ExecutionRecord(attempt_id=identity('fixture_'), request_id=request_id, operation='alignment', transport='fixture',
                     execution_profile_ref=request.execution_profile_ref, prompt_ref=r.artifact(db,context), response_schema_ref=request.response_schema_ref,

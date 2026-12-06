@@ -336,14 +336,33 @@ class ReviewEvent(ArtifactModel):
     created_at: str
 
 
+class ReadyDraftAcceptance(Model):
+    sequence: Positive
+    alignment_request_id: Identity | None = None
+
+
 class ReadyInput(Model):
-    revision: Positive
+    revision: Offset
     acknowledge_findings: bool = False
     ready: bool = True
+    accept_draft: ReadyDraftAcceptance | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @model_validator(mode="after")
+    def requires_revision_or_draft(self):
+        if self.accept_draft and not self.ready or not self.accept_draft and not self.revision:
+            raise ValueError("Ready requires an accepted revision or an exact draft to approve.")
+        return self
 
 
 class ProjectReadyInput(Model):
     snapshot_ref: Hash
+
+
+class WordDraftSave(Model):
+    operation_id: Identity
+    client_id: Identity
+    preview_ref: Hash
+    note_id: Identity | None = None
 
 
 def validate_prose_marks(text: str, marks: list[Mark]) -> None:
