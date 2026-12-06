@@ -2607,7 +2607,9 @@ class Workbench {
     void this.pollProcessing().catch(() => {}); this.scheduleRailRefresh();
     try {
       if (this.active === id) await this.activate(id);
-      if (ready && advance && this.active === id && this.edition?.translation_edition_id === eid) await this.moveUnresolved(1, true, id);
+      if (ready && advance && this.active === id && this.edition?.translation_edition_id === eid) {
+        await this.moveUnresolved(1, true, id).catch(() => notify('The next passage could not be opened.', true));
+      }
     } finally {
       if (this.passageFilter !== 'all' && this.edition?.translation_edition_id === eid) {
         const active = this.active, focused = document.activeElement?.matches(`.pair-row[data-segment="${active}"]`);
