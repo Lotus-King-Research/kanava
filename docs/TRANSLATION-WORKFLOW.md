@@ -15,6 +15,10 @@ These are different facts and are never merged.
 
 Agents and their reports say *Ready for review*; *Ready* always means the human decision. Agent work, carried English and imported English never become Ready on their own.
 
+In Readable's passage Review panel, **Accept and mark Ready** accepts the exact working draft and its current word links. Kanava asks you to acknowledge any findings before recording the approval. **Also apply to Word** previews an exact matching replacement in the Word edition. **Save Word draft** applies the preview as a separate draft.
+
+The passage state supplies `ready_draft`. Send its alignment request ID and the shown draft sequence in `accept_draft` with the current accepted revision (0 for a first draft) to `POST /api/editions/{id}/segments/{n}/ready`. Read the optional Word preview at `GET …/word-draft` and confirm it with `POST …/word-draft` using its `preview_ref`. The two editions must still match the preview at save time.
+
 **Mark project Ready** signs off in one click on every active translation edition of the selected source version. It requires accepted coverage, current policy checks and attributed AI reviews, finished processing and cleared editorial decisions. **Review blockers** links to work that still needs attention, including findings left by Auto-fix. Each new passage Ready mark links to the same project approval event. A later edit or applicable policy change reopens the passages it affects.
 
 Read eligibility at `GET /api/projects/{id}/ready`. An authorized human client sends the returned `snapshot_ref` to `POST /api/projects/{id}/ready` with an `X-Operation-Id` header. The backend rechecks the exact snapshot and writes the approval and Ready marks together. Retrying the same operation returns its original receipt.

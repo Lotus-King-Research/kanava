@@ -85,6 +85,7 @@ from .contracts import (
     SourceEditionRename,
     SourceTokenAdoption,
     SourceTokenCorrection,
+    WordDraftSave,
 )
 from .dictionaries import MAX_DOWNLOAD, Dictionaries
 from .domain import Workspace
@@ -106,6 +107,7 @@ from .resource_worker import ResourceWorker
 from .source_editing import SourceEditing
 from .storage import AUDIT_ACCOUNT, AUDIT_ACTOR, AUDIT_CREDENTIAL, SHARED_PROJECT, Repository, identity, now
 from .translation import Translations
+from .word_drafts import WordDrafts
 
 
 class Services:
@@ -132,6 +134,9 @@ class Services:
         from .imported_acceptance import ImportedAcceptance
         self.imported_acceptance = ImportedAcceptance(self)
         self.editor.on_saved = self.realignment.on_saved
+        self.editor.realignment = self.realignment
+        self.word_drafts = WordDrafts(self)
+        self.editor.word_draft_target = self.word_drafts.target
         self.projects.on_tokenized = self.realignment.on_tokenized
         self.editor.ensure_words = lambda db, version_id, segment_id: self.projects.ensure_words(version_id, segment_id, db=db)
         self.editor.on_committed = self.pipeline.queue_review
@@ -537,6 +542,14 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     @app.post("/api/editions/{edition_id}/segments/{segment_id}/ready")
     def ready(edition_id: str, segment_id: int, body: ReadyInput, x_operation_id: str = Header()):
         return services.editor.ready(edition_id, segment_id, body, x_operation_id)
+
+    @app.get('/api/editions/{edition_id}/segments/{segment_id}/word-draft')
+    def preview_word_draft(edition_id: str, segment_id: int, note_id: str | None = None):
+        return services.word_drafts.preview(edition_id, segment_id, note_id)
+
+    @app.post('/api/editions/{edition_id}/segments/{segment_id}/word-draft')
+    def save_word_draft(edition_id: str, segment_id: int, body: WordDraftSave):
+        return services.word_drafts.save(edition_id, segment_id, body)
 
     @app.get("/api/editions/{edition_id}/segments/{segment_id}/history")
     def history(edition_id: str, segment_id: int):
