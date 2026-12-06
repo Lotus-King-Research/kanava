@@ -103,6 +103,7 @@ class Projects:
         return {"auto_translate": translate, "auto_review": project.get("auto_review", True),
                 "auto_fix": bool((project.get("auto_fix") or {}).get("enabled")),
                 "final_edit": bool(project.get("final_edit_cycle")),
+                "prepare_signoff": bool(project.get("signoff_cycle")),
                 "word_matching": project.get("word_matching", True) is not False}
 
     def _enqueue(self, db, project_id: str, source_edition_id: str, edition_ids: list[str], *,
@@ -165,6 +166,7 @@ class Projects:
                               processing=request.processing, auto_fix=request.auto_fix,
                               auto_translate=request.auto_translate, auto_review=request.auto_review,
                               final_edit_cycle=identity("cycle_") if request.final_edit else None,
+                              signoff_cycle=identity("cycle_") if request.prepare_signoff else None,
                               include_word_translation=request.include_word_translation,
                               word_matching=request.word_matching,
                               selected_source_edition_id=source_id, golden_preparation_id=golden_preparation_id,

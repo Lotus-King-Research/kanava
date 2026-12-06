@@ -1058,7 +1058,7 @@ class Workbench {
           url: mode.value === 'url' ? url.value : null, preserve_source_lines: mode.value === 'paste' && keepLines.checked,
           target_language: 'en', include_word_translation: includeWord.checked, ...(wordMatching.checked ? {} : {word_matching: false}),
           processing: processing.value(),
-          ...stages, auto_fix: {enabled: pipeline.auto_fix, rounds: Number(controls.rounds.value)},
+          ...stages, prepare_signoff: pipeline.prepare_signoff, auto_fix: {enabled: pipeline.auto_fix, rounds: Number(controls.rounds.value)},
           reference_dictionaries: dictionaries.value(),
         });
         modal.close(); await this.reloadLibrary(); await this.openProject(result.project.project_id);

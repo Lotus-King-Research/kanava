@@ -132,9 +132,9 @@ def test_fully_automatic_project_creation_and_retry(native_cli, capsys, command,
     assert first["job_state"] == job_state
     assert agent_cli.main(["--no-profile", "api-get", f"/api/projects/{first['project_id']}"]) == 0
     detail = json.loads(capsys.readouterr().out)
-    # Fully automatic turns every automation stage on and leaves word matching as it was.
+    # The translation preset keeps sign-off preparation and word matching independent.
     assert detail["pipeline"] == {"auto_translate": True, "auto_review": True, "auto_fix": True, "final_edit": True,
-                                  "word_matching": True}
+                                  "prepare_signoff": False, "word_matching": True}
     assert detail["project"]["auto_fix"] == {"enabled": True, "rounds": rounds}
     assert agent_cli.main(args) == 0
     assert json.loads(capsys.readouterr().out) == first
