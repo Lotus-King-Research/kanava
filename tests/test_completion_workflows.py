@@ -18,6 +18,7 @@ from kanava.completion_contracts import (
 )
 from kanava.contracts import AnnotationInput, AnnotationSave, DraftSave, Reference, Variant
 from kanava.errors import KanavaError
+from kanava.passages import Passages
 from scripts.serve_test import seed
 
 
@@ -318,3 +319,42 @@ def test_literal_sql_rank_matches_policy_aware_rank_and_backfills_legacy_index(p
     s.memory = Memory(s.workspace, s.policies, s.editor)
     restored = s.memory.search('Tibetan', edition_id=eid)
     assert [e['record_id'] for e in restored['entries']] == [e['record_id'] for e in fast['entries']]
+
+
+def test_project_search_finds_note_references_tags_and_variant_readings(project):
+    """#326: Whole project search reads the same note fields as the passage Notes filter."""
+    s, p, pid, eid = project
+    source = p['source_edition']
+    note = AnnotationInput(type='pedurma', body='Plain body', text_version_id=source['active_text_version_id'], segment_id=1,
+        start=0, end=4, anchor_text='བོད་', tags=['lineage-tag'], reference=Reference(title='Snowfield catalogue', locator='4b'),
+        variants=[Variant(witness='Peking', reading='ཟླ་བའི་')])
+    save_note(s, pid, 'searchable', note)
+    for query, field in (('Snowfield catalogue', 'reference'), ('lineage-tag', 'tags'), ('ཟླ་བའི་', 'variants')):
+        entries = s.project_search.search(pid, query, scope='annotations')['entries']
+        assert [(e['annotation_id'], e['field']) for e in entries] == [('searchable', field)], query
+        assert [i['segment_id'] for i in Passages(s).index(eid, query, 'annotations')['items']] == [1], query
+
+
+def test_project_search_notes_index_again_once_for_new_fields(project):
+    s, p, pid, eid = project
+    save_note(s, pid, 'older', AnnotationInput(type='research', body='Older body', tags=['retro-tag']))
+    s.project_search.sync()
+    with s.workspace.repo.transaction() as db:  # a library indexed before tags were searchable
+        db.execute("DELETE FROM memory_document_search WHERE rowid IN (SELECT rowid FROM memory_document_index WHERE doc_key LIKE 'annotation:older:tags')")
+        db.execute("DELETE FROM memory_document_index WHERE doc_key LIKE 'annotation:older:tags'")
+        db.execute("DELETE FROM metadata WHERE key='memory_project_note_fields'")
+    assert [e['field'] for e in s.project_search.search(pid, 'retro-tag', scope='annotations')['entries']] == ['tags']
+
+
+def test_project_search_limits_to_one_text_and_edition(project):
+    """#329: Go to asks for this text's passages, so other editions and notes never fill the page first."""
+    s, p, pid, eid = project
+    other = p['editions'][1]['translation_edition_id']
+    for index, edition in enumerate([eid, other]):
+        s.editor.save(edition, 1, DraftSave(client_id='test', operation_id='limit-' + str(index), expected_sequence=0,
+            expected_parent_revision=1, text='kept phrase'))
+    entries = s.project_search.search(pid, 'kept phrase', scope='target', translation_edition_id=eid)['entries']
+    assert [e['translation_edition_id'] for e in entries] == [eid]
+    version = p['source_edition']['active_text_version_id']
+    entries = s.project_search.search(pid, 'བོད་', scope='source', text_version_id=version)['entries']
+    assert entries and {e['text_version_id'] for e in entries} == {version}

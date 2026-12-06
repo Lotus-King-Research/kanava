@@ -483,10 +483,13 @@ class Workbench {
         return [{id: 'passage:' + id, title: `Passage ${id}`, section: 'Passages', detail: viewport.contains(id) ? undefined : 'Outside the current find: shows all passages', run: () => this.goToPassage(id)}];
       }
       if (!words(query) || !await settled(signal)) return [];
-      const page = await api<{entries: ProjectMatch[]}>(`/projects/${projectId}/search?` + new URLSearchParams({query, scope: 'all'}));
+      // Ask for this text's Tibetan and this edition's translation only, so notes and other editions never fill the page (#329).
+      const filters: Record<string, string>[] = [{scope: 'source', text_version_id: edition.text_version_id}, {scope: 'target', translation_edition_id: edition.translation_edition_id}];
+      const pages = await Promise.all(filters
+        .map(filter => api<{entries: ProjectMatch[]}>(`/projects/${projectId}/search?` + new URLSearchParams({query, ...filter}))));
       if (signal.aborted) return [];
       const found: Entry[] = [], seen = new Set<number>();
-      for (const match of page.entries) {
+      for (const match of pages.flatMap(page => page.entries).sort((a, b) => (a.segment_id ?? 0) - (b.segment_id ?? 0))) {
         const here = match.segment_id !== null && (match.kind === 'source' ? match.text_version_id === edition.text_version_id : match.kind === 'target' && match.translation_edition_id === edition.translation_edition_id);
         if (!here || seen.has(match.segment_id!)) continue; seen.add(match.segment_id!);
         found.push({id: 'passage:' + match.segment_id, title: `Passage ${match.segment_id}`, section: 'Passages', detail: (match.preview_start > 0 ? '…' : '') + match.preview.trimStart(), detailLang: match.kind === 'source' ? 'bo' : undefined, run: () => this.goToPassage(match.segment_id!)});
