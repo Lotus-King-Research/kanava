@@ -7,7 +7,8 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
   const title = 'ཆོས་ཀྱི་དབྱིངས།\n\n', opening = 'རིག་པའི་རང་བཞིན། གནས་ལུགས་འདི་ལས། ';
   const addition = 'དྷརྨ་ཀཱིརྟི་';
   const source = title + opening + body;
-  const other = title + addition.repeat(38) + opening.replace('རང་བཞིན', 'ངོ་བོ') + body.replace('གཏེར་དུ་བཞག', 'གཏེར་དུ་བཀོད');
+  const other = title + addition.repeat(38) + opening.replace('རང་བཞིན', 'ངོ་བོ') +
+    body.replace('ཟབ་མོ', 'ཟབ་ཆེན').replace('གཏེར་དུ་བཞག', 'གཏེར་དུ་བཀོད');
   const headers = () => ({'x-kanava-client': 'golden-workbench-test', 'x-operation-id': randomUUID()});
   const start = await page.request.post('/api/golden-editions', {headers: headers(), data: {
     title: 'Golden Edition browser fixture', automatic: [], base_witness_id: 'base',
@@ -37,10 +38,18 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
   const otherSite = window.variants.find((site: {start: number; end: number}) => site.start !== site.end);
   expect(otherSite.discussion.segment_id).toBe(insertSite.discussion.segment_id);
   const later = await (await page.request.get(path + '/text?offset=' + window.next_offset)).json();
-  const laterSite = later.variants.at(-1);
+  const [recordedLater, laterSite] = later.variants;
   // Pages are fixed: each knows its number and the edition's page count.
   expect([window.page, window.pages, window.previous_offset, later.page, later.previous_offset]).toEqual([1, 2, null, 2, window.start]);
-  expect(laterSite.variant_id).toBeGreaterThan(otherSite.variant_id);
+  expect(recordedLater.variant_id).toBeGreaterThan(otherSite.variant_id);
+  expect(laterSite.variant_id).toBeGreaterThan(recordedLater.variant_id);
+  for (const site of [otherSite, recordedLater]) {
+    const recorded = await page.request.put(path + '/reading', {headers: headers(), data: {
+      expected_version: preparation.entity_version, variant_id: site.variant_id, reading: 0, reason: '',
+    }});
+    expect(recorded.ok(), await recorded.text()).toBe(true);
+    preparation = await recorded.json();
+  }
   for (const [site, body] of [[insertSite, 'Note at the insertion.'], [otherSite, 'Note at the other variant.']]) {
     const note = await page.request.post('/api/projects/' + preparation.project_id + '/threads', {headers: headers(), data: {
       note_id: randomUUID(), operation_id: randomUUID(), edition_id: preparation.discussion_edition_id,
@@ -196,17 +205,22 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
   await page.keyboard.press('ArrowDown');
   await expect(reader).toContainText(addition);
   await expect(folio).toHaveText('Page 1 of 2');
-  expect((await (await page.request.get(path)).json()).decision_count).toBe(0);
+  expect((await (await page.request.get(path)).json()).decision_count).toBe(2);
   await nextVariant.click();
   await expect(reader).not.toContainText(addition);
   await expect(readingHeading).toHaveText(heading(otherSite));
   expect((await nextVariant.boundingBox())!.y).toBe(arrowTop);
   await expect(selectedMark).toHaveAttribute('data-variant', String(otherSite.variant_id));
   await nextVariant.click();
+  await expect(selectedMark).toHaveAttribute('data-variant', String(recordedLater.variant_id));
+  await expect(inspector.getByText(/^Recorded by /)).toBeVisible();
+  await nextVariant.click();
   await expect(selectedMark).toHaveAttribute('data-variant', String(laterSite.variant_id));
   await expect(selectedMark).toBeInViewport();
   expect((await nextVariant.boundingBox())!.y).toBe(arrowTop);
   await expect(nextVariant).toBeDisabled();
+  await previousVariant.click();
+  await expect(selectedMark).toHaveAttribute('data-variant', String(recordedLater.variant_id));
   await previousVariant.click();
   await expect(selectedMark).toHaveAttribute('data-variant', String(otherSite.variant_id));
   const discussion = inspector.getByRole('tab', {name: 'Discussion'});
@@ -274,11 +288,8 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
   await expect(inspector.getByLabel('Editorial reason')).toHaveValue('');
   const saved = page.waitForResponse(response => response.url().endsWith(path + '/reading') && response.ok());
   await record.click();
-  expect((await (await saved).json()).decision_count).toBe(1);
-  await expect(selectedMark).toHaveAttribute('data-variant', String(otherSite.variant_id));
-  await expect(readingHeading).toHaveText(heading(otherSite));
-  await record.click();
-  // The recorded insertion adds a page between these variants.
+  expect((await (await saved).json()).decision_count).toBe(3);
+  // Advance skips a recorded variant on this page and another on the destination page.
   await expect(folio).toHaveText('Page 3 of 3');
   await expect(selectedMark).toHaveAttribute('data-variant', String(laterSite.variant_id));
   await expect(readingHeading).toHaveText(heading(laterSite));
