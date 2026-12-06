@@ -16,7 +16,7 @@ export interface ProcessingSummary {
 export interface EditionProgress {translation_edition_id: string; name: string; target_language: string; purpose: string; total: number | null; accepted: number; ready: number; title: string | null; last_edited_at: string | null}
 /** A text at a glance: the bar's poll and each Library entry. */
 export interface SourceStatus {total: number | null; processing: ProcessingSummary | null}
-export interface TextStatus {project_id: string; title: string; author: string; english_title: string | null; last_edited_at: string | null; editions: EditionProgress[]; pipeline: PipelineState; processing: ProcessingSummary; source_status?: SourceStatus; project_ready?: ProjectReadyProgress}
+export interface TextStatus {project_id: string; title: string; author: string; english_title: string | null; last_edited_at: string | null; editions: EditionProgress[]; pipeline: PipelineState; processing: ProcessingSummary; source_status?: SourceStatus; text_revision?: number; project_ready?: ProjectReadyProgress}
 
 /** What each stage of a translation run is doing, in the translator's words. */
 const stages: Record<string, string> = {

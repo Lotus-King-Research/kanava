@@ -2884,7 +2884,7 @@ class Workbench {
         this.quick.refresh();
       }
       const processing = status.processing, active = processing.active;
-      const signature = JSON.stringify([processing.counts, active?.job_id, active?.state, active?.stage, active?.completed, status.editions.map(item => [item.accepted, item.ready, item.last_edited_at])]);
+      const signature = JSON.stringify([processing.counts, active?.job_id, active?.state, active?.stage, active?.completed, status.editions.map(item => [item.accepted, item.ready, item.last_edited_at]), status.text_revision ?? 0]);
       const changed = !!this.statusSignature && signature !== this.statusSignature; this.statusSignature = signature;
       this.status = status; this.renderStatus();
       void this.refreshNoteCounts().catch(() => {});
