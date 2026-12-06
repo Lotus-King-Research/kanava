@@ -65,6 +65,11 @@ def word(text: str) -> str:
     return _lkt_converter().get_api(text)
 
 
+def validate_correction(text: str, reason: str) -> None:
+    if not text.strip() or not reason.strip():
+        fail('SCHEMA_INVALID', 'An accepted phonetic correction needs nonblank text and an explanation.')
+
+
 class Phonetics:
     def __init__(self, workspace: Workspace):
         self.w, self.r = workspace, workspace.repo
@@ -225,6 +230,7 @@ class Phonetics:
             if not current or current.revision != request.expected_revision:
                 fail('REVISION_CONFLICT', 'The phonetic revision changed before this correction was saved.', 409)
             text = strict_text(request.text)
+            validate_correction(text, request.reason)
             snapshot = self.w.load_snapshot(db, current.source_token_snapshot_id, segment.text_version_id, segment_id, 'source')
             from .storage import editor_actor
             actor = editor_actor()

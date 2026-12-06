@@ -469,19 +469,36 @@ def test_the_sweep_never_removes_a_library_or_a_folder_no_run_staged(tmp_path_fa
 def test_http_backup_download_upload_restore_and_preferences(tmp_path):
     app = create_app(tmp_path / "library", enable_workers=False)
     s = app.state.services
+    target = tmp_path / "new-library"
     with TestClient(app, base_url="http://127.0.0.1:8743") as client:
         headers = {"X-Kanava-Client": "test", "X-Operation-Id": "http-backup"}
         status = client.get("/api/backups").json()
         assert status["last_success"] is None
+        archived = {
+            **status["preferences"],
+            "enabled": False,
+            "interval_minutes": 240,
+            "directory": str(tmp_path / "custom-backups"),
+        }
+        preferences = client.put(
+            "/api/backups/preferences",
+            headers={**headers, "X-Operation-Id": "preferences-before-backup"},
+            json={"data": archived, "expected_version": status["version"]},
+        ).raise_for_status().json()
         task = client.post("/api/backups", headers=headers).json()
         completed(s.backups, task)
         archive = client.get("/api/backups/" + task["task_id"] + "/download")
         assert archive.status_code == 200
+        client.put(
+            "/api/backups/preferences",
+            headers={**headers, "X-Operation-Id": "preferences-after-backup"},
+            json={"data": status["preferences"], "expected_version": preferences["version"]},
+        ).raise_for_status()
         uploaded = client.post("/api/backups/import", headers=headers, content=archive.content).json()
         restored = client.post(
             "/api/backups/restore",
             headers={**headers, "X-Operation-Id": "http-restore"},
-            json={"upload_id": uploaded["upload_id"], "destination": str(tmp_path / "new-library")},
+            json={"upload_id": uploaded["upload_id"], "destination": str(target)},
         ).json()
         completed(s.backups, restored)
         assert client.get("/api/backups").json()["tasks"][0]["state"] == "completed"
@@ -492,6 +509,11 @@ def test_http_backup_download_upload_restore_and_preferences(tmp_path):
             ).status_code
             == 422
         )
+    with TestClient(create_app(target, enable_workers=False), base_url="http://127.0.0.1:8743") as client:
+        assert client.get("/api/backups").raise_for_status().json()["preferences"] == {
+            **archived,
+            "directory": str(tmp_path / "new-library-backups"),
+        }
 
 
 def test_declared_missing_font_dependency_is_rejected_even_with_consistent_zip(library, tmp_path):
