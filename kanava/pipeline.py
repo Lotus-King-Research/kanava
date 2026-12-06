@@ -12,7 +12,7 @@ from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
 
 from . import model_catalog
-from .backfill import Backfills, next_heads
+from .backfill import Backfills, next_heads, switch_editions
 from .batch_processing import REVIEW_FORMAT_ERRORS, REVIEW_JOB_AVAILABLE, BatchProcessing, processing_groups
 from .cli import (
     CODEX_SESSION_EXPIRED,
@@ -629,16 +629,24 @@ class Pipeline:
     @staticmethod
     def _waiting_reviews(db, pair):
         return db.execute("""SELECT id,run_id,state,json_extract(payload,'$.reason') AS reason,
-                coalesce(json_extract(payload,'$.policy_snapshot_ref'),?) AS policy_ref
+                coalesce(json_extract(payload,'$.policy_snapshot_ref'),?) AS policy_ref,
+                json_extract(payload,'$.review_notes_sha256') AS notes_sha256,
+                EXISTS(SELECT 1 FROM jobs owner WHERE owner.id=json_extract(jobs.payload,'$.batch_owner_job_id')
+                    AND owner.state NOT IN ('completed','cancelled')) AS batch_bound
             FROM jobs WHERE project_id=? AND kind='review' AND state IN ('queued','running','paused')
                 AND json_extract(payload,'$.pair_revision_id')=?
             ORDER BY state='running' DESC, reason IS 'policy_change', rowid""",
             (pair.policy_snapshot_ref, pair.project_id, pair.pair_revision_id)).fetchall()
 
-    def _matching_review_job(self, db, pair, policy_ref, waiting):
+    def _matching_review_job(self, db, pair, policy_ref, notes, waiting):
         expected = None
         fingerprint = self.s.policies.fingerprint
+        notes_sha256 = digest(json_bytes(notes))
         for job in waiting:
+            # A waiting review reads the notes when it starts. An in-flight request already captured its notes.
+            if ((job['state'] == 'queued' and job['batch_bound'])
+                    or (job['state'] == 'running' and job['notes_sha256'] != notes_sha256)):
+                continue
             if job['policy_ref'] == policy_ref:
                 return job['id']
             if expected is None:
@@ -655,7 +663,8 @@ class Pipeline:
         job_id = 'review_job_' + digest(pair.pair_revision_id + (':' + digest(json_bytes(refresh)) if refresh else ''))[:32]
         if db.execute("SELECT 1 FROM jobs WHERE id=?", (job_id,)).fetchone():
             return False
-        if refresh and self._matching_review_job(db, pair, refresh['policy_snapshot_ref'], self._waiting_reviews(db, pair)):
+        if refresh and self._matching_review_job(db, pair, refresh['policy_snapshot_ref'], refresh['notes'],
+                                                 self._waiting_reviews(db, pair)):
             return False
         settings, _ = self.r.setting(db, 'global', 'execution', {})
         payload = {'source_edition_id': pair.source_edition_id, 'text_version_id': pair.text_version_id,
@@ -670,14 +679,9 @@ class Pipeline:
         return True
 
     @staticmethod
-    def review_backfill_heads(db, project_id, after, limit):
+    def review_backfill_heads(db, project_id, after, limit, edition_id):
         """The next heads of current, unarchived editions, in key order: what switching Auto-review on checks."""
-        editions = [row[0] for row in db.execute("""SELECT e.id FROM entities e
-                JOIN entities source ON source.id=json_extract(e.data,'$.source_edition_id')
-                WHERE e.kind='translation_edition' AND e.project_id=? AND NOT coalesce(json_extract(e.data,'$.archived'),0)
-                AND NOT coalesce(json_extract(source.data,'$.archived'),0)
-                AND json_extract(source.data,'$.active_text_version_id')=json_extract(e.data,'$.text_version_id')""", (project_id,))]
-        return next_heads(db, editions, after, limit)
+        return next_heads(db, switch_editions(db, project_id, after, edition_id, for_review=True), after, limit)
 
     def backfill_review(self, db, project, record_id, cache):
         """Queue a review for a current head with none under its edition's current instructions and notes."""
@@ -720,7 +724,8 @@ class Pipeline:
     @staticmethod
     def policy_review_heads(db, edition_ids, after, limit):
         """The next heads of these editions in key order, with their Tibetan source: what a policy change checks."""
-        return next_heads(db, edition_ids, after, limit, columns='h.edition_id,h.segment_id,h.record_id,s.source_text',
+        return next_heads(db, ((eid, True) for eid in edition_ids), after, limit,
+                          columns='h.edition_id,h.segment_id,h.record_id,s.source_text',
                           joins="JOIN entities e ON e.id=h.edition_id JOIN segments s ON s.text_version_id=json_extract(e.data,'$.text_version_id') "
                                 "AND s.segment_id=h.segment_id")
 
@@ -732,10 +737,20 @@ class Pipeline:
 
     def _policy_review(self, db, pair, policy_ref, waiting):
         edition_id = pair.translation_edition_id
-        existing_review = self._retain_review(db, pair, policy_ref, None)
-        job_id = 'policy_review_' + digest(pair.pair_revision_id + ':' + policy_ref)[:32]
+        notes = self.s.annotations.review_notes(db, pair)
+        existing_review = self._retain_review(db, pair, policy_ref, notes)
+        key = pair.pair_revision_id + ':' + policy_ref
+        job_id = 'policy_review_' + digest(key)[:32]
         # A review queued at acceptance can already cover a carried glossary change for this passage.
-        matching = None if existing_review else self._matching_review_job(db, pair, policy_ref, waiting)
+        matching = None if existing_review else self._matching_review_job(db, pair, policy_ref, notes, waiting)
+        retained = None
+        if not existing_review and not matching:
+            retained = db.execute('SELECT id,state,error,run_id FROM jobs WHERE id=?', (job_id,)).fetchone()
+            if retained and (retained['state'] in {'running', 'completed'} or
+                             any(job['id'] == job_id and job['batch_bound'] for job in waiting)):
+                # This policy's previous request has other notes. Give the refresh a distinct identity.
+                job_id = 'policy_review_' + digest(key + ':' + digest(json_bytes(notes)))[:32]
+                retained = db.execute('SELECT id,state,error,run_id FROM jobs WHERE id=?', (job_id,)).fetchone()
         replacement = None if existing_review else (matching or job_id)
         # A newer policy replaces queued policy work; running requests keep their original inputs.
         for pending in waiting:
@@ -751,6 +766,17 @@ class Pipeline:
             self.w.audit(db, pending['id'], 'review.superseded', {'replacement_job_id': replacement, 'retained_review_event_id': existing_review['review_event_id'] if existing_review else None, 'policy_snapshot_ref': policy_ref})
         if existing_review or matching:
             return False
+        if retained:
+            failed = retained['state'] == 'failed'
+            superseded = retained['state'] == 'cancelled' and json.loads(retained['error'] or '{}').get('code') == 'POLICY_SUPERSEDED'
+            if not (failed or superseded):
+                return False
+            self._move_job(db, retained, 'queued')
+            if failed:
+                db.execute("UPDATE jobs SET payload=json_remove(payload,'$.review_retry_at') WHERE id=?", (job_id,))
+                self.w.audit(db, job_id, 'pipeline.retry_budget_reset', {})
+            self.w.audit(db, job_id, 'policy_review.reactivated', {'policy_snapshot_ref': policy_ref})
+            return True
         draft = self.w.draft(db, edition_id, pair.segment_id)
         sequence = draft['sequence'] if draft and draft['text'] == pair.target_text and draft['source_token_snapshot_id'] == pair.source_token_snapshot_id and draft['base_revision'] == pair.revision else 0
         settings, _ = self.r.setting(db, 'global', 'execution', {})
@@ -758,17 +784,6 @@ class Pipeline:
             'edition_ids': [edition_id], 'pair_revision_id': pair.pair_revision_id, 'draft_sequence': sequence,
             'policy_snapshot_ref': policy_ref, 'reason': 'policy_change', 'automatic': True,
             'execution_profile_ref': self.r.artifact(db, ExecutionProfile.from_retained(settings))}
-        retained = db.execute('SELECT state,error,run_id FROM jobs WHERE id=?', (job_id,)).fetchone()
-        if retained:
-            if retained['state'] == 'cancelled' and json.loads(retained['error'] or '{}').get('code') == 'POLICY_SUPERSEDED':
-                db.execute("UPDATE jobs SET state='queued',error=NULL,updated_at=? WHERE id=?", (now(), job_id))
-                if db.execute('SELECT 1 FROM entities WHERE id=?', (retained['run_id'],)).fetchone():
-                    restored, version = self.r.entity(db, retained['run_id'], PipelineRun, 'pipeline_run')
-                    restored.state, restored.error, restored.updated_at = 'queued', None, now()
-                    self.r.put_entity(db, restored.pipeline_run_id, 'pipeline_run', restored, version, pair.project_id)
-                self.w.audit(db, job_id, 'policy_review.reactivated', {'policy_snapshot_ref': policy_ref})
-                return True
-            return False
         db.execute('INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?,?,?)',
             (job_id, pair.project_id, identity('run_'), 'review', json_bytes(payload).decode(), 'queued', None, None, now(), now()))
         self.w.audit(db, pair.pair_revision_id, 'policy_review.queued', {'job_id': job_id, 'policy_snapshot_ref': policy_ref, 'draft_sequence': sequence})
@@ -898,6 +913,8 @@ class Pipeline:
             self.guard(run.job_id)(db)
             pair = self.r.load(db, payload['pair_revision_id'], PairRevision, 'pair_revision')
             editorial_notes = self.s.annotations.review_notes(db, pair)
+            db.execute("UPDATE jobs SET payload=json_set(payload,'$.review_notes_sha256',?) WHERE id=?",
+                       (digest(json_bytes(editorial_notes)), run.job_id))
             policy_ref = payload.get('policy_snapshot_ref') or pair.policy_snapshot_ref
             existing = self._retain_review(db, pair, policy_ref, editorial_notes)
             pending = batch.pending_reviews(db)

@@ -3,6 +3,7 @@ import json
 import threading
 import time
 from collections import Counter
+from contextlib import contextmanager
 from uuid import uuid4
 
 import pytest
@@ -73,6 +74,12 @@ def head_checks(monkeypatch, cost=0.0):
 
 def version(client, project_id):
     return client.get(f'/api/projects/{project_id}').json()['project']['entity_version']
+
+
+def archive_project(client, project_id, archived):
+    response = client.patch(f'/api/projects/{project_id}/management', json={'operation_id': str(uuid4()),
+        'expected_version': version(client, project_id), 'title': 'Switch-on fixture', 'archived': archived})
+    assert response.status_code == 200, response.text
 
 
 def test_switching_auto_fix_on_for_a_large_project_never_holds_up_other_saves(app, monkeypatch):
@@ -310,7 +317,6 @@ def test_a_lock_held_too_long_leaves_the_backfill_to_try_again(app, monkeypatch)
 def test_an_archive_blocks_the_backfill_in_the_transaction_that_saw_it(app, monkeypatch):
     """Restoring and resuming the project right after a chunk found it archived leaves no backfill blocked behind it."""
     from kanava import desk
-    from kanava.completion_contracts import ProjectManage
     client, services = app
     pipeline = services.pipeline
     project = create(client, 6, auto_review=False)
@@ -319,25 +325,25 @@ def test_an_archive_blocks_the_backfill_in_the_transaction_that_saw_it(app, monk
     monkeypatch.setattr(type(pipeline.backfills), 'CHUNK_HEADS', 2)
     toggle(client, pid, 'auto_review', True)
 
-    def archive(archived):
-        services.management.update_project(pid, ProjectManage(operation_id=str(uuid4()), expected_version=version(client, pid),
-                                                              title='Switch-on fixture', archived=archived))
-
-    archive(True)
+    archive_project(client, pid, True)
     advance = pipeline.backfills.advance
+    observed = []
 
     def restored_meanwhile(job_id, **kwargs):
         try:
             return advance(job_id, **kwargs)
         finally:
-            archive(False)
-            desk.resume(services, pid)
+            observed.extend(jobs(services, pid, 'backfill'))
+            archive_project(client, pid, False)
+            assert desk.resume(services, pid) == {'resumed': 1}
 
     monkeypatch.setattr(pipeline.backfills, 'advance', restored_meanwhile)
     pipeline.backfills.run_next()
     monkeypatch.setattr(pipeline.backfills, 'advance', advance)
     while pipeline.backfills.run_next():
         pass
+    blocked, = observed
+    assert blocked['state'] == 'blocked' and json.loads(blocked['error'])['code'] == 'PROJECT_ARCHIVED'
     assert [job['state'] for job in jobs(services, pid, 'backfill')] == ['completed']
 
 
@@ -358,19 +364,55 @@ def test_a_chunk_reads_at_most_its_heads_however_few_the_stage_can_take_up(app, 
     assert backfill['state'] == 'completed' and (backfill['payload']['checked'], backfill['payload']['started']) == (14, 0)
 
 
-def with_second_edition(client, services, project):
-    """The project with another translated edition beside its first, the two in key order."""
+def add_edition(client, project):
     source = project['source_edition']
     response = client.post(f"/api/projects/{project['project']['project_id']}/editions", headers={'X-Operation-Id': str(uuid4())}, json={
         'name': 'Second edition', 'language': 'en', 'purpose': 'readable', 'source_edition_id': source['source_edition_id'],
         'text_version_id': source['active_text_version_id']})
     assert response.status_code == 200, response.text
+    return response.json()['edition']['translation_edition_id']
+
+
+@pytest.mark.parametrize('stage', ['auto_review', 'auto_fix'])
+def test_empty_editions_use_the_chunk_budget_and_the_cursor_moves_past_them(app, monkeypatch, stage):
+    client, services = app
+    project = create(client, 1, auto_review=False)
+    pid = project['project']['project_id']
+    edition_ids = [project['editions'][0]['translation_edition_id']] + [add_edition(client, project) for _ in range(8)]
+    backfills = services.pipeline.backfills
+    monkeypatch.setattr(type(backfills), 'CHUNK_HEADS', 3)
+    repo = services.workspace.repo
+    transaction = repo.transaction
+    scans = []
+
+    @contextmanager
+    def trace(*args, **kwargs):
+        scans.append([])
+        with transaction(*args, **kwargs) as db:
+            db.set_trace_callback(lambda sql: scans[-1].append(sql) if 'FROM heads h ' in sql else None)
+            yield db
+
+    monkeypatch.setattr(repo, 'transaction', trace)
+    toggle(client, pid, stage, True)
+    backfill, = jobs(services, pid, 'backfill')
+    assert backfill['state'] == 'queued' and backfill['payload']['checked'] == 0
+    while backfills.run_next():
+        pass
+    assert [len(chunk) for chunk in scans if chunk] == [3, 3, 3]
+    assert all(any(eid in sql for chunk in scans for sql in chunk) for eid in edition_ids)
+    backfill, = jobs(services, pid, 'backfill')
+    assert backfill['state'] == 'completed' and backfill['payload']['checked'] == 0
+
+
+def with_second_edition(client, services, project):
+    """The project with another translated edition beside its first, the two in key order."""
+    edition_id = add_edition(client, project)
     settle(services.pipeline)
-    return sorted([project['editions'][0]['translation_edition_id'], response.json()['edition']['translation_edition_id']])
+    return sorted([project['editions'][0]['translation_edition_id'], edition_id])
 
 
-def test_restoring_an_edition_the_cursor_passed_checks_it_again(app, monkeypatch):
-    from kanava.completion_contracts import EditionUpdate
+@pytest.mark.parametrize('state', ['running', 'completed', 'blocked', 'failed'])
+def test_restoring_an_edition_the_cursor_passed_checks_it_again(app, monkeypatch, state):
     client, services = app
     pipeline = services.pipeline
     project = create(client, 6, auto_review=False)
@@ -382,26 +424,55 @@ def test_restoring_an_edition_the_cursor_passed_checks_it_again(app, monkeypatch
     assert jobs(services, pid, 'backfill')[0]['payload']['after'] == [first, 2]
 
     def archived(edition_id, value):
-        with services.workspace.repo.connection() as db:
-            edition, current = services.workspace.repo.entity(db, edition_id, kind='translation_edition')
-        services.management.update_edition(edition_id, EditionUpdate(operation_id=str(uuid4()), expected_version=current,
-                                                                     name=edition['name'], archived=value))
+        edition = client.get(f'/api/editions/{edition_id}/summary').json()['edition']
+        response = client.patch(f'/api/editions/{edition_id}', json={'operation_id': str(uuid4()),
+            'expected_version': edition['entity_version'], 'name': edition['name'], 'archived': value})
+        assert response.status_code == 200, response.text
 
-    # The first edition is archived while the cursor passes on into the second, then restored before the check ends.
+    # The first edition is archived while the cursor passes on into the second.
     archived(first, True)
     assert pipeline.backfills.run_next()
-    assert jobs(services, pid, 'backfill')[0]['payload']['after'] == [second, 2]
+    assert jobs(services, pid, 'backfill')[0]['payload']['after'][0] == second
+    if state == 'completed':
+        while pipeline.backfills.run_next():
+            pass
+    elif state == 'blocked':
+        archive_project(client, pid, True)
+        assert pipeline.backfills.run_next()
+        archive_project(client, pid, False)
+    elif state == 'failed':
+        def broken(*args):
+            raise RuntimeError('A defect stopped the check.')
+
+        with monkeypatch.context() as failure:
+            failure.setattr(pipeline, 'backfill_review', broken)
+            assert pipeline.backfills.run_next()
+
+    backfill, = jobs(services, pid, 'backfill')
+    assert backfill['state'] == state
     archived(first, False)
+    if state == 'completed':
+        original, followup = jobs(services, pid, 'backfill')
+        assert original == backfill and followup['state'] == 'queued'
+        report = client.get(f'/api/projects/{pid}/translation-workflow').json()
+        assert next(job['edition_ids'] for job in report['jobs'] if job['job_id'] == followup['id']) == [first]
+    if state in {'blocked', 'failed'}:
+        restored, = jobs(services, pid, 'backfill')
+        assert restored['id'] == backfill['id'] and restored['state'] == state
+        assert restored['error'] == backfill['error'] and restored['error']
+        assert not pipeline.backfills.run_next()
+        response = client.post(f"/api/jobs/{restored['id']}/control", json={
+            'action': 'resume' if state == 'blocked' else 'retry', 'expected_state': state})
+        assert response.status_code == 200 and response.json()['state'] == 'queued', response.text
     while pipeline.backfills.run_next():
         pass
-    reviewed = {(job['payload']['edition_ids'][0], job['payload']['pair_revision_id']) for job in jobs(services, pid, 'review')}
-    assert len(reviewed) == 12 and {edition for edition, _ in reviewed} == {first, second}
+    assert Counter(job['payload']['edition_ids'][0] for job in jobs(services, pid, 'review')) == {first: 6, second: 6}
 
 
 def test_a_failed_backfill_holds_only_the_editions_it_has_not_checked(app, monkeypatch):
-    from kanava import translation_workflow
     client, services = app
     pipeline = services.pipeline
+    pipeline.cli.review_outcome = 'pass'
     project = create(client, 6, auto_review=False)
     pid = project['project']['project_id']
     settle(pipeline)
@@ -409,12 +480,27 @@ def test_a_failed_backfill_holds_only_the_editions_it_has_not_checked(app, monke
     monkeypatch.setattr(type(pipeline.backfills), 'CHUNK_HEADS', 7)
     toggle(client, pid, 'auto_review', True)
     assert jobs(services, pid, 'backfill')[0]['payload']['after'] == [second, 1]
+    settle(pipeline)
 
     def broken(job_id, **kwargs):
         raise RuntimeError('A defect stopped the check.')
 
-    monkeypatch.setattr(pipeline.backfills, 'advance', broken)
-    pipeline.backfills.run_next()
-    assert jobs(services, pid, 'backfill')[0]['state'] == 'failed'
-    job, = [job for job in translation_workflow.status(services, pid)['jobs'] if job['kind'] == 'backfill']
+    with monkeypatch.context() as failure:
+        failure.setattr(pipeline.backfills, 'advance', broken)
+        assert pipeline.backfills.run_next()
+    report = client.get(f'/api/projects/{pid}/translation-workflow').json()
+    job, = [job for job in report['jobs'] if job['kind'] == 'backfill']
+    assert job['state'] == 'failed'
     assert job['edition_ids'] == [second]
+    assert {item['translation_edition_id']: item['ready_for_review'] for item in report['editions']} == {
+        first: True, second: False}
+
+    response = client.post(f"/api/jobs/{job['job_id']}/control", json={'action': 'retry', 'expected_state': 'failed'})
+    assert response.status_code == 200, response.text
+    while pipeline.backfills.run_next():
+        pass
+    settle(pipeline)
+    report = client.get(f'/api/projects/{pid}/translation-workflow').json()
+    job, = [job for job in report['jobs'] if job['kind'] == 'backfill']
+    assert job['state'] == 'completed' and job['edition_ids'] == [first, second]
+    assert report['ready_for_review']
