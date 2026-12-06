@@ -78,10 +78,13 @@ test('a delayed unresolved response cannot navigate a different edition', async 
 
 test('a Ready decision updates the current filter on its own', async ({page}) => {
   await open(page);await filter(page,'not_ready');await expect.poll(()=>rows(page)).toEqual([1,3]);
+  const next = page.locator('.pair-row[data-segment="3"]');
+  await next.evaluate(node => {node.dataset.kept = 'true';});
   await page.locator('[data-segment="1"]').hover();await page.locator('[data-segment="1"]').getByRole('button',{name:'Mark Ready',exact:true}).click();
   await expect(page.getByText('Passage marked Ready.',{exact:true})).toBeVisible();
   await expect.poll(()=>rows(page)).toEqual([3]);
-  await expect(page.locator('.pair-row[data-segment="3"]')).toBeFocused();
+  await expect(next).toBeFocused();
+  await expect(next).toHaveAttribute('data-kept', 'true');
   await page.getByRole('button',{name:'Read',exact:true}).click();
   await expect(page.locator('.reading-unit')).toHaveCount(1);await expect(page.locator('.reading-unit')).toHaveAttribute('data-segment','3');
 });

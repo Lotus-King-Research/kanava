@@ -53,7 +53,7 @@ import {DictionaryPane} from './dictionaries';
 import {dictionaryChoices, type DictionaryAccess} from './dictionary_access';
 import {BackupPane} from './backups';
 import {Publications} from './publications';
-import {layouts, readIndexForOpening, TextViewport, type Item, type ReadingPosition, type ViewUnit} from './viewport';
+import {layouts, readIndexForOpening, TextViewport, type Item, type ReadingIndex, type ReadingPosition, type ViewUnit} from './viewport';
 import {SourceEditor, type SourceDraftState} from './source_editor';
 import {sourceHeader, sourceObject} from './source_content';
 import {actionBar, api, ApiError, button, clientId, dialog, dialogActions, el, field, identity, input, notify, notifyUndo, operation, report, select, retryRead, type PlaceSave} from './client';
@@ -173,6 +173,8 @@ class Workbench {
   private projectQuery: ProjectQuery = {query: '', scope: 'all'}; private projectSearch: ProjectSearch | null = null;
   private unresolvedFlight=false;
   private viewport: TextViewport | null = null;
+  private readyViewComplete: TextViewport | null = null;
+  private readyChanges = 0;
   private sourceEditor: SourceEditor | null = null;
   private recoveries: Awaited<ReturnType<typeof pendingDrafts>> = [];
   private projects: Project[] = []; private project: ProjectDetail | null = null; private edition: Edition | null = null;
@@ -263,6 +265,7 @@ class Workbench {
     // The foot says where the passage stands and what Ready acknowledges, and holds Ready and the correction round's controls.
     const footer = el('footer', 'pane-footer inspector-footer'), footRow = el('div', 'inspector-foot-actions'); this.commands.bind(this.readyButton, 'ready'); delete this.readyButton.dataset.shortcut;
     this.reviseButton.hidden = this.fixControl.hidden = true; this.footStanding.id = 'inspector-standing'; this.footSentence.id = 'inspector-sentence'; this.readyButton.setAttribute('aria-describedby', 'inspector-standing inspector-sentence');
+    this.footSentence.setAttribute('aria-live', 'polite');
     footRow.append(this.readyButton, this.reviseButton, this.fixControl, el('kbd', 'shortcut', this.commands.shortcut('ready'))); footer.append(this.footStanding, this.footSentence, footRow);
     this.resizeEdge(this.edge); this.pin.hidden = true; this.inspectorBody.id = 'inspector-tabpanel'; this.inspectorBody.setAttribute('role', 'tabpanel');
     this.inspector.append(this.edge, heading, strip, this.inspectorBody, footer);
@@ -301,6 +304,9 @@ class Workbench {
     this.scroll.addEventListener('scroll', () => {this.scheduleRemember(); if (this.bubble.shown) {cancelAnimationFrame(this.bubbleFrame); this.bubbleFrame = requestAnimationFrame(() => this.updateBubble());}}, {passive: true});
     document.addEventListener('focusin', event => {const target = event.target instanceof HTMLElement ? event.target : null, region = target ? this.regions().find(node => node.contains(target)) : null; if (region && target) this.regionFocus.set(region, target);});
     this.scroll.addEventListener('keydown', event => this.passageKey(event));
+    this.scroll.addEventListener('input', () => {
+      if (this.readyViewComplete) {this.readyViewComplete = null; this.syncInspector();}
+    });
     // The bubble belongs to a selection in a focused translation.
     this.scroll.addEventListener('focusout', event => {if (event.target instanceof HTMLElement && event.target.matches('.target-text')) this.bubble.hide();});
     this.hud.setAttribute('role', 'status'); document.body.append(this.hud);
@@ -744,6 +750,7 @@ class Workbench {
     if (this.active && this.view === 'editor') this.passageLevel(this.active); else this.enterRegion(this.scroll);
   }
   private async applyFind(next: Find) {
+    this.readyViewComplete = null;
     if (next.query !== this.searchQuery || next.scope !== this.searchScope) {this.findAt = 0; markCurrent(null);}
     this.searchQuery = next.query; this.searchScope = next.scope; this.passageFilter = next.filter; this.rememberView();
     this.active = null; this.activeState = null; if (this.inspectorMotion.open) await this.renderPanel(); await this.loadRows(); this.renderFind();
@@ -1455,11 +1462,13 @@ class Workbench {
   private async loadRows(query = this.searchQuery, opening?: ReturnType<typeof readIndexForOpening>) {
     clearAlignmentHighlight();
     if (!this.edition) return; await this.flush(); const sequence = ++this.loadSequence;
+    this.readyViewComplete = null;
     this.disposeBoundaries(); this.viewport?.dispose(); this.viewport = null; this.sessions.clear(); this.phonetics.clear(); delete this.scroll.dataset.mounted;
     this.scroll.replaceChildren(el('p', 'muted', 'Loading text…'));
     // The text block's width is settled before the viewport measures a row.
     this.layout.view = this.view === 'editor' ? 'pairs' : 'reader'; this.layout.update();
     this.recoveries = await pendingDrafts(); if (sequence !== this.loadSequence) return;
+    const viewportEdition = this.edition.translation_edition_id;
     const viewport = new TextViewport(this.scroll, this.edition, this.appearance.libraryId,
       async (id, pane) => { await this.activate(id, !pane); if (pane) await this.openInspector(pane === 'notes' ? 'review' : pane === 'history' ? 'history' : 'words'); },
       position => this.switchView('editor', position), this.view === 'editor' ? {
@@ -1474,9 +1483,19 @@ class Workbench {
           const phonetic = this.scroll.querySelector<HTMLElement>(`[data-phonetic-segment="${row.segment.segment_id}"]`);
           if (phonetic && !getSelection()?.containsNode(phonetic, true)) phonetic.textContent = unit.phonetic_text ?? ''; return session?.row ?? row; },
         retain: id => { const session = this.sessions.get(id); return !!session && (this.active === id || this.boundary?.id === id && this.boundary.wanted || session.dirty || session.composing || session.conflicted); },
-        release: id => { this.sessions.get(id)?.dispose(); this.sessions.delete(id); },
+        release: id => { if (this.boundary?.id === id) this.disposeBoundaries(); this.sessions.get(id)?.dispose(); this.sessions.delete(id); },
       } : undefined, async()=>{
         if(this.viewport!==viewport)return;const position=viewport.location();await this.flush();if(this.viewport!==viewport)return;
+        if (this.passageFilter !== 'all') {
+          const {query, scope, filter: status} = this.findState, readyChanges = this.readyChanges;
+          const index = await api<ReadingIndex>(`/editions/${viewportEdition}/reading-index?${new URLSearchParams({query, scope, status})}`);
+          if (this.viewport !== viewport || this.searchQuery !== query || this.searchScope !== scope || this.passageFilter !== status || this.readyChanges !== readyChanges) return;
+          if (this.pendingPassageEdits()) {this.scheduleFilterRefresh(); return;}
+          if (viewport.replaceIndex(index)) {
+            if (index.items.some(item => item.statuses?.includes('not_ready'))) this.readyViewComplete = null;
+            this.renderFind(); this.syncInspector(); await viewport.refreshMounted(); return;
+          }
+        }
         await this.loadRows();if(position&&this.viewport?.contains(position.segment_id))await this.viewport.jump(position.segment_id,position);
       });
     void this.refreshNoteCounts(true).catch(report);
@@ -1611,28 +1630,58 @@ class Workbench {
   }
   private async moveUnresolved(direction:number,level=false,afterReady?:number) {
     if(!this.edition||!this.viewport||this.unresolvedFlight||[...this.sessions.values()].some(s=>s.composing))return;
-    await this.jump(()=>this.nextUnresolved(direction,level,afterReady));
+    return this.jump(()=>this.nextUnresolved(direction,level,afterReady));
+  }
+  private pendingPassageEdits() {
+    return threadComposing() || [...this.sessions.values()].some(session => session.dirty || session.composing || session.conflicted);
   }
   private async nextUnresolved(direction:number,level:boolean,afterReady?:number) {
     if(!this.edition||!this.viewport)return;
+    const original = this.viewport, automatic = afterReady !== undefined;
     const eid=this.edition.translation_edition_id,query=this.searchQuery,scope=this.searchScope,status=this.passageFilter;
     const focused=document.activeElement?.closest<HTMLElement>('[data-segment]');
     const from=afterReady??(focused&&this.scroll.contains(focused)?Number(focused.dataset.segment):this.viewport.segmentId);
     const activation=this.activationIntent, view=this.view;
     const current=()=>this.edition?.translation_edition_id===eid&&this.view===view&&this.searchQuery===query&&this.searchScope===scope&&this.passageFilter===status&&
-      (afterReady===undefined||this.active===afterReady&&this.activationIntent===activation&&!this.fullscreen&&!this.publishing);
+      (!automatic||this.active===afterReady&&this.activationIntent===activation&&!this.fullscreen&&!this.publishing&&!this.pendingPassageEdits());
     this.unresolvedFlight=true;
     try {
-      await this.flush();
-      const wrap = afterReady === undefined ? '' : '&wrap=true';
-      const result=await api<{segment_id:number|null;remaining:number}>(`/editions/${eid}/unresolved?after=${from}&direction=${direction}&query=${encodeURIComponent(query)}&scope=${scope}&status=${status}${wrap}`);
+      // Mark Ready has already flushed the work. Yield to any fresh typing while it was saving.
+      if (!automatic) await this.flush();
+      if (!current()) return;
+      const wrap = automatic ? '&wrap=true' + (status !== 'all' ? '&include_index=true' : '') : '';
+      const result=await api<{segment_id:number|null;remaining:number;index?:ReadingIndex}>(`/editions/${eid}/unresolved?after=${from}&direction=${direction}&query=${encodeURIComponent(query)}&scope=${scope}&status=${status}${wrap}`);
       if(!current())return;
+      let prepared: SegmentState | undefined;
+      if (automatic) {
+        if (this.viewport !== original) return;
+        if (result.segment_id !== null) {
+          const next = result.segment_id;
+          [prepared] = await Promise.all([
+            api<SegmentState>(`/editions/${eid}/segments/${next}`),
+            (original.contains(next) || result.index) ? original.prepare(next) : undefined,
+          ]);
+        }
+        if (!current() || this.viewport !== original) return;
+        if (result.index && original.replaceIndex(result.index, result.segment_id ?? undefined)) this.renderFind();
+        else if (status !== 'all') return;
+        if (result.segment_id === null) {
+          if (!result.remaining) {this.readyViewComplete = original; this.syncInspector();}
+          return true;
+        }
+      }
       if(result.segment_id===null){if(afterReady===undefined)notify(result.remaining?`No ${direction>0?'later':'earlier'} unresolved passage in these results.`:'No unresolved passages in these results.');return;}
       if(!this.viewport?.contains(result.segment_id))await this.loadRows();
       const viewport=this.viewport;
       if(!current()||!viewport?.contains(result.segment_id))return;
-      await viewport.jump(result.segment_id);
+      if (!automatic) await viewport.jump(result.segment_id);
+      else if (!this.focusMode || view !== 'editor') await viewport.reveal(result.segment_id, view === 'reader' && viewport.readingLayout === 'source' ? 'source' : 'target', false, true);
       if(!current()||this.viewport!==viewport)return;
+      if (automatic) {
+        void this.activate(result.segment_id, true, prepared).catch(report);
+        if (this.view === 'editor') this.passageLevel(result.segment_id, false);
+        return true;
+      }
       await this.activate(result.segment_id);
       if(this.active!==result.segment_id||this.viewport!==viewport)return;
       if(this.view==='editor'&&level)this.passageLevel(result.segment_id);
@@ -1663,19 +1712,19 @@ class Workbench {
     const session=this.sessions.get(this.active);if(session&&(session.dirty||session.composing||session.conflicted||session.sequence!==(this.activeState.draft?.sequence??0)))return;
     const source=row.querySelector<HTMLElement>('[data-side="source"]'),target=row.querySelector<HTMLElement>('[data-side="target"]');if(source&&target)highlightAlignment(this.activeState,source,target,selected);
   }
-  private async activate(id: number, render = true):Promise<void> {
+  private async activate(id: number, render = true, prepared?: SegmentState):Promise<void> {
     const ticket=++this.activationIntent;
     if (!this.edition) return; if (this.selectionSegment !== id || this.selectionEdition !== this.edition.translation_edition_id) this.selected = null; const moved = this.active !== id; this.active = id; this.scroll.querySelectorAll('.segment-row').forEach(row => row.classList.toggle('active', (row as HTMLElement).dataset.segment === String(id)));
     // A selection left in another passage is no longer what Words answers, so it does not stay marked there.
     if (moved) {const chosen = getSelection(), row = this.scroll.querySelector(`.segment-row[data-segment="${id}"]`); if (chosen?.rangeCount && chosen.anchorNode && row && !row.contains(chosen.anchorNode) && this.scroll.contains(chosen.anchorNode)) chosen.removeAllRanges();}
-    if (moved && this.focusMode && this.view === 'editor') void this.viewport?.hold(id, this.focusLine());
-    const eid = this.edition.translation_edition_id; const state = await api<SegmentState>(`/editions/${eid}/segments/${id}`); if (ticket!==this.activationIntent||this.active !== id || this.edition?.translation_edition_id !== eid) return;
+    if (moved && this.focusMode && this.view === 'editor') void this.viewport?.hold(id, this.focusLine(), !!prepared);
+    const eid = this.edition.translation_edition_id; const state = prepared ?? await api<SegmentState>(`/editions/${eid}/segments/${id}`); if (ticket!==this.activationIntent||this.active !== id || this.edition?.translation_edition_id !== eid) return;
     const local=this.sessions.get(id);if(local&&((state.draft?.sequence??0)<local.sequence||(state.head?.revision??0)<local.revision))return this.activate(id,render);
     this.activeState = state; this.inspected = state; this.syncToolbar(); this.scheduleRemember();
     this.showAlignedSelection();
     this.syncPairControls();this.syncToolbar();
     // A new passage, or a changed revision, draft or word grouping, renders the tab again; Review and Notes refresh themselves.
-    if (render && this.inspectorMotion.open && (this.renderedPanel !== this.binding() || this.renderedState !== stateKey(state) && (this.tab === 'words' || this.tab === 'history'))) await this.renderPanel();
+    if (render && this.inspectorMotion.open && (this.renderedPanel !== this.binding() || this.renderedState !== stateKey(state) && (this.tab === 'words' || this.tab === 'history'))) await this.renderPanel(!prepared);
     else this.syncInspector();
   }
   private formatRow(article: HTMLElement, format: string) {
@@ -1795,7 +1844,7 @@ class Workbench {
     if (restoreFocus && focused) this.returnFocus?.focus({preventScroll: true});
     return moving;
   }
-  private async renderPanel() {
+  private async renderPanel(animate = true) {
     if (!this.inspectorMotion.open) return;
     this.conversation?.dispose(); this.conversation = null; this.summary = null; this.versionsPane?.dispose(); this.versionsPane = null; this.answers?.dispose(); this.answers = null;
     const replacement = el('div', 'inspector-body pane-body'); replacement.id = 'inspector-tabpanel'; replacement.setAttribute('role', 'tabpanel'); replacement.setAttribute('aria-labelledby', `inspector-tab-${this.tab}`);
@@ -1805,7 +1854,7 @@ class Workbench {
     const binding = this.binding();
     if (binding !== this.renderedPanel) {
       this.renderedPanel = binding;
-      requestAnimationFrame(() => {if (replacement.isConnected && replacement.childElementCount && this.inspectorMotion.open) replacement.animate({opacity: [.45, 1]}, motion('fast'));});
+      if (animate) requestAnimationFrame(() => {if (replacement.isConnected && replacement.childElementCount && this.inspectorMotion.open) replacement.animate({opacity: [.45, 1]}, motion('fast'));});
     }
     this.renderedState = stateKey(this.activeState); this.answersKey = ''; this.inspector.inert = false; this.inspector.dataset.tab = this.tab; this.syncInspector();
     if (!this.active || !this.edition || !this.activeState) {replacement.append(el('p', 'pane-empty', 'Select a passage to inspect it.')); return;}
@@ -1867,7 +1916,9 @@ class Workbench {
       sentence = phrases.length ? `${cap(joined)}. Ready acknowledges ${total === 1 ? 'it' : total === 2 ? 'both' : 'them'}.`
         : reviewed ? 'Nothing is open.' : 'Ready records that you reviewed it yourself.';
     }
-    this.footStanding.textContent = head; this.footStanding.dataset.working = String(running || !active && draft?.status === 'checking'); this.footSentence.textContent = sentence;
+    if (state && this.viewport && this.readyViewComplete === this.viewport) sentence = 'All passages in this view are Ready.';
+    this.footStanding.textContent = head; this.footStanding.dataset.working = String(running || !active && draft?.status === 'checking');
+    if (this.footSentence.textContent !== sentence) this.footSentence.textContent = sentence;
     this.footStanding.hidden = !head; this.footSentence.hidden = !sentence;
     this.reviseButton.hidden = !!draft || !state?.head || state.ready || active || !fix?.review_event_id;
     this.reviseButton.textContent = fix?.stage === 'fix_limit' ? 'Allow another round' : 'Ask the translator to revise';
@@ -2578,7 +2629,7 @@ class Workbench {
   private async markReady(id: number, acknowledge = false, advance = true, approval?: DraftApproval) {
     const eid = this.edition?.translation_edition_id, key = `${eid}:${id}`;
     if (!eid || this.readyFlights.has(key)) return;
-    this.readyFlights.add(key); this.syncInspector();
+    this.readyViewComplete = null; this.readyFlights.add(key); this.syncInspector();
     const control = this.scroll.querySelector<HTMLElement>(`[data-segment="${id}"] .ready-action`);
     control?.setAttribute('aria-busy', 'true');
     try {await this.markReadyOnce(id, eid, acknowledge, advance, false, approval);} finally {this.readyFlights.delete(key); control?.removeAttribute('aria-busy'); this.syncInspector();}
@@ -2653,20 +2704,22 @@ class Workbench {
   }
   private async completeReady(id: number, eid: string, state: SegmentState, ready: boolean, advance: boolean) {
     if (this.edition?.translation_edition_id !== eid) return;
+    this.readyChanges++;
     const article = this.scroll.querySelector<HTMLElement>(`[data-segment="${id}"]`);
     if (article) article.dataset.ready = String(ready);
     readyState(article?.querySelector('.ready-action') ?? null, ready);
     this.sessions.get(id)?.status.set({stage: stageOf(ready, !!state.draft, !!state.head)});
     notify(ready ? 'Passage marked Ready.' : 'Ready marking removed.');
-    // The bar's progress and the rail's map follow a Ready decision at once, and so does a passage filter (C5).
-    void this.pollProcessing().catch(() => {}); this.scheduleRailRefresh();
+    let updated = false;
     try {
-      if (this.active === id) await this.activate(id);
       if (ready && advance && this.active === id && this.edition?.translation_edition_id === eid) {
-        await this.moveUnresolved(1, true, id).catch(() => notify('The next passage could not be opened.', true));
+        updated = await this.moveUnresolved(1, true, id).catch(() => {notify('The next passage could not be opened.', true); return false;}) ?? false;
       }
+      if (this.active === id && this.edition?.translation_edition_id === eid) await this.activate(id);
     } finally {
-      if (this.passageFilter !== 'all' && this.edition?.translation_edition_id === eid) {
+      // Refresh progress after the navigation lookup so it can settle first.
+      void this.pollProcessing().catch(() => {}); this.scheduleRailRefresh();
+      if (!updated && this.passageFilter !== 'all' && this.edition?.translation_edition_id === eid) {
         const active = this.active, focused = document.activeElement?.matches(`.pair-row[data-segment="${active}"]`);
         await this.viewport?.refresh();
         if (active && focused && this.active === active && this.edition?.translation_edition_id === eid) this.passageLevel(active, false);
@@ -2880,6 +2933,13 @@ class Workbench {
       const processing = status.processing, active = processing.active;
       const signature = JSON.stringify([processing.counts, active?.job_id, active?.state, active?.stage, active?.completed, status.editions.map(item => [item.accepted, item.ready, item.last_edited_at])]);
       const changed = !!this.statusSignature && signature !== this.statusSignature; this.statusSignature = signature;
+      if (this.readyViewComplete && this.readyViewComplete === this.viewport) {
+        const previous = this.status?.editions.find(item => item.translation_edition_id === eid);
+        const latest = status.editions.find(item => item.translation_edition_id === eid);
+        if (previous && latest && (latest.ready < previous.ready || latest.total !== previous.total)) {
+          this.readyViewComplete = null; this.syncInspector();
+        }
+      }
       this.status = status; this.renderStatus();
       void this.refreshNoteCounts().catch(() => {});
       // Processing is a place, not a dialog: an open Processing view reads its changed runs in place.

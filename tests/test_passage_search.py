@@ -193,6 +193,8 @@ def test_unresolved_navigation_uses_source_order_filters_and_current_edition(pub
     assert passages.unresolved(other, 2, 1)['segment_id'] is None
     assert passages.unresolved(other, 2, 1, wrap=True)['segment_id'] == 1
     assert passages.unresolved(eid, 2, 1, status='ready', wrap=True)['segment_id'] is None
+    advance = passages.unresolved(eid, 0, 1, status='not_ready', include_index=True)
+    assert [item['segment_id'] for item in advance['index']['items']] == [advance['segment_id']] == [2]
     assert passages.unresolved(eid, 0, 1, query='Does not exist')['segment_id'] is None
     result = s.reading.index(eid)
     assert result['counts']['ready'] == result['counts']['not_ready'] == 1
