@@ -299,8 +299,9 @@ test('a later passing review settles superseded findings, and Ready covers only 
   await expect(row(page)).toHaveAttribute('data-ready', 'true');
   await row(page).getByRole('button', {name: 'Select passage 1', exact: true}).click();
   const colophon = conversation(page).locator('.conv-colophon');
-  await expect(colophon).toContainText('You marked it Ready.');
-  const before = await colophon.textContent();
+  // The colophon counts the threads Ready acknowledged; its other words follow the history as it loads.
+  await expect(colophon).toContainText(/open threads? acknowledged\./);
+  const acknowledged = /\S+ open threads? acknowledged\./.exec((await colophon.textContent())!)![0];
   // #332: an agent's question asked after Ready stays open, and Ready's acknowledged count leaves it out.
   const asked = await page.request.post(`/api/projects/${pid}/threads`, {headers: {'X-Kanava-Client': 'agent-cli'}, data: {operation_id: crypto.randomUUID(),
     note_id: crypto.randomUUID(), edition_id: eid, segment_id: 1, body: 'An agent question after Ready.', assigned_to: 'reviewer'}});
@@ -308,5 +309,5 @@ test('a later passing review settles superseded findings, and Ready covers only 
   const question = conversation(page).locator('.conv-thread', {hasText: 'An agent question after Ready.'});
   await expect(question.locator('.conv-state')).toHaveText('Your turn', {timeout: 10000});
   await expect(question).toHaveAttribute('data-state', 'open');
-  await expect(colophon).toHaveText(before!);
+  await expect(colophon).toContainText(acknowledged);
 });
