@@ -100,7 +100,8 @@ export function goldenDeck<P extends DeckPreparation>(host: DeckHost<P>) {
   let last: {variantId: number; version: number; pick: number; reason: string; other: string} | null = null;
   const busy = () => saving || loading;
 
-  async function load(query: string, step: -1 | 1 = 1, keep?: {pick: number; reason: string; other: string}) {
+  /** Shows the card the query names. Resolves false when a later load took over and this card was dropped. */
+  async function load(query: string, step: -1 | 1 = 1, keep?: {pick: number; reason: string; other: string}): Promise<boolean> {
     const ticket = ++loads;
     loading = true; sync();
     const leaving = view ? stage.animate([{opacity: 1, transform: 'none'}, {opacity: 0, transform: `translateX(${-step * .75}rem)`}],
@@ -108,13 +109,14 @@ export function goldenDeck<P extends DeckPreparation>(host: DeckHost<P>) {
     try {
       const [next] = await Promise.all([api<VariantView>(host.route + '/variant' + query), leaving?.finished.catch(() => undefined)]);
       // A later load (Undo's, say) has taken over: this card is no longer wanted.
-      if (ended || ticket !== loads) {leaving?.cancel(); return;}
+      if (ended || ticket !== loads) {leaving?.cancel(); return false;}
       view = next;
       pick = keep?.pick ?? next.variant?.reading ?? 0; reason = keep?.reason ?? ''; other = keep?.other ?? ''; whole = false;
       render();
       leaving?.cancel();
       if (leaving) stage.animate([{opacity: 0, transform: `translateX(${step * .75}rem)`}, {opacity: 1, transform: 'none'}], motion('slow'));
-    } catch (error) {leaving?.cancel(); if (ticket === loads) throw error;} finally {
+      return true;
+    } catch (error) {leaving?.cancel(); if (ticket === loads) throw error; return false;} finally {
       if (ticket === loads) loading = false;
       if (!ended) sync();
     }
@@ -127,8 +129,7 @@ export function goldenDeck<P extends DeckPreparation>(host: DeckHost<P>) {
     const before = view?.variant, keep = {pick, reason, other};
     host.changed(await api<P>(host.route));
     if (ended) return;
-    await load('?variant_id=' + variantId);
-    if (ended || !view?.variant || !before) return;
+    if (!await load('?variant_id=' + variantId) || ended || !view?.variant || !before) return;
     if (!view.variant.decision && !before.decision) {
       ({pick, reason, other} = keep); render();
     }
@@ -285,8 +286,9 @@ export function goldenDeck<P extends DeckPreparation>(host: DeckHost<P>) {
   async function advance() {
     const site = view?.variant;
     if (!site || busy()) return;
-    await load('?after=' + site.variant_id);
-    if (view?.variant?.variant_id === site.variant_id) notify('This is the only open variant.', false);
+    // A card dropped for a later one (Undo's) says nothing about how many variants are open.
+    if (await load('?after=' + site.variant_id) && view?.variant?.variant_id === site.variant_id)
+      notify('This is the only open variant.', false);
   }
 
   /** Undo works while the next card is still loading; the target stays until the withdrawal has gone through. */
