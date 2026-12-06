@@ -50,6 +50,44 @@ def test_duplicate_is_independent_unready_and_replay_safe(project):
     audit_database(s.workspace.repo.path)
 
 
+def test_duplicated_draft_can_be_aligned_and_committed_with_its_source_record(project):
+    s, _, _, eid = project
+    app = create_app(s.workspace.repo.directory, enable_workers=False)
+    path = f'/api/editions/{eid}'
+    with TestClient(app, base_url='http://127.0.0.1:8743', headers={'X-Kanava-Client': 'test'}) as client:
+        parent = client.get(path + '/segments/1').raise_for_status().json()['head']
+        summary = client.get(path + '/summary').raise_for_status().json()
+        result = client.post(path + '/duplicate', json={
+            'operation_id': 'copy-for-commit', 'client_id': 'test', 'name': 'Working copy',
+            'expected_version': summary['edition']['entity_version'], 'expected_content_hash': summary['content_hash'],
+        }).raise_for_status().json()
+        copied_id = result['edition']['translation_edition_id']
+        passage = f'/api/editions/{copied_id}/segments/1'
+        draft = client.get(passage).raise_for_status().json()['draft']
+        saved = client.put(passage + '/draft', json={
+            'operation_id': 'align-copy', 'client_id': 'test', 'expected_sequence': draft['sequence'],
+            'expected_parent_revision': 0, 'text': draft['text'], 'alignment': parent['alignment'],
+            'origin': draft['origin'], 'provenance_ref': draft['provenance_ref'],
+        }).raise_for_status().json()
+        assert saved['alignment_valid']
+        commit = {'operation_id': 'commit-copy', 'expected_sequence': saved['sequence'],
+                  'expected_parent_revision': 0, 'reason': 'Reviewed copied translation and its alignment'}
+        response = client.post(passage + '/commit', json=commit)
+        assert response.status_code == 200, response.json()
+        assert client.post(passage + '/commit', json=commit).raise_for_status().json() == response.json()
+        pair = response.json()['revision']
+        assert pair['origin'] == 'memory_reuse' and pair['alignment'] == parent['alignment']
+
+    with s.workspace.repo.connection() as db:
+        change = s.workspace.repo.document(db, pair['change_record_ref'])
+        assert change['lineage_ref'] == saved['provenance_ref']
+        provenance = s.workspace.repo.document(db, change['lineage_ref'])
+        assert provenance['kind'] == 'edition_duplication' and provenance['parent_edition_id'] == eid
+        assert provenance['input_provenance_ref'] == draft['provenance_ref']
+        assert provenance['source_record_id'] == parent['pair_revision_id']
+        assert provenance['source_record_ref'] == s.workspace.repo.reference(db, parent['pair_revision_id'])
+
+
 def test_duplicate_rejects_intervening_text_and_blank_copy_is_blank(project):
     s, p, pid, eid = project
     summary = s.management.edition_summary(eid)
