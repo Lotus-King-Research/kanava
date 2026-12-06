@@ -82,7 +82,7 @@ def test_phonetic_corrections_keep_the_request_actor_and_stay_protected(library,
     initial = s.phonetics.generate(source_id, 1)
     with acting(request_actor):
         edited = s.phonetics.edit(source_id, 1, PhoneticEdit(operation_id='direct', expected_revision=initial.revision,
-                                                             text='Bö yik.', reason='Correct the name.'))
+            text='Bö yik.', reason='Correct the name.'), text_version_id=version_id)
         s.phonetic_editing.save(source_id, 1, PhoneticDraftSave(operation_id='draft', client_id='one', text_version_id=version_id,
             expected_version=0, base_revision=edited['revision'], text='Böyik.', reason='Join the name.'))
         accepted = s.phonetic_editing.commit(source_id, 1, PhoneticDraftCommit(operation_id='accept', client_id='one',

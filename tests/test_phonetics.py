@@ -46,7 +46,8 @@ def test_multiword_exception_wins_and_human_correction_is_never_overwritten(work
     policies.save('p1', PolicyInput(name='Names', scope='project', scope_id=project_id, entries=[entry]), 'policy1')
     generated = phonetics.generate(source_id, 1)
     assert generated.output_text == 'Böyik.'
-    corrected = phonetics.edit(source_id, 1, PhoneticEdit(operation_id='edit1', expected_revision=generated.revision, text='Bö Yik.', reason='Editorial phonetic correction'))
+    corrected = phonetics.edit(source_id, 1, PhoneticEdit(operation_id='edit1', expected_revision=generated.revision,
+        text='Bö Yik.', reason='Editorial phonetic correction'), text_version_id=generated.text_version_id)
     entry.phonetic = 'Another rendering'
     policies.save('p1', PolicyInput(name='Names', scope='project', scope_id=project_id, expected_revision=1, entries=[entry]), 'policy2')
     candidate = phonetics.generate(source_id, 1)

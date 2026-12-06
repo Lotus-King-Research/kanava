@@ -310,17 +310,23 @@ class Editor:
                     request_id, attempt_id = proposal.request_id, proposal.attempt_id
         if draft.origin == "memory_reuse":
             origin = self.r.document(db, draft.provenance_ref)
-            if origin.get("kind") != "memory_reuse":
-                fail("ARTIFACT_MISSING", "Memory reuse requires the original translation revision.")
-            if origin.get("memory_record_id"):
-                retained = self.r.reference(db, origin["memory_record_id"])
-                if retained != origin.get("memory_record_ref"):
-                    fail("HASH_MISMATCH", "Memory origin differs from its retained translation.")
-                record = db.execute("SELECT kind FROM records WHERE id=?", (origin["memory_record_id"],)).fetchone()
-                if not record or record[0] not in {"draft", "pair_revision", "proposal"}:
-                    fail("ARTIFACT_MISSING", "Memory origin must be a retained translation.")
+            kind = origin.get("kind")
+            if kind == "edition_duplication":
+                record_id, record_ref = origin.get("source_record_id"), origin.get("source_record_ref")
+                record_kinds = {"draft", "pair_revision"}
+            elif kind == "memory_reuse":
+                record_id, record_ref = origin.get("memory_record_id"), origin.get("memory_record_ref")
+                record_kinds = {"draft", "pair_revision", "proposal"}
             else:
+                fail("ARTIFACT_MISSING", "Memory reuse requires the original translation revision.")
+            if kind == "memory_reuse" and not record_id:
                 self.r.load(db, origin.get("pair_revision_id", ""), PairRevision, "pair_revision")
+            else:
+                if self.r.reference(db, record_id) != record_ref:
+                    fail("HASH_MISMATCH", "Memory origin differs from its retained translation.")
+                record = db.execute("SELECT kind FROM records WHERE id=?", (record_id,)).fetchone()
+                if not record or record[0] not in record_kinds:
+                    fail("ARTIFACT_MISSING", "Memory origin must be a retained translation.")
         policy_ref = self.p.pin(db, edition)
         change = ChangeRecord(change_id=identity("change_"), idempotency_key=request.operation_id, actor="agent" if AUDIT_ACTOR.get() == "agent" else "local-user",
                               kind=draft.origin, before_ref=self.r.reference(db, head["pair_revision_id"]) if head else None,
