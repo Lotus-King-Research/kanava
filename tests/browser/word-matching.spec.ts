@@ -121,6 +121,35 @@ test('With word matching off, Mark Ready in the inspector accepts a first draft 
   const state = await (await page.request.get(`/api/editions/${eid}/segments/1`)).json();
   expect(state.head.revision).toBe(1);
   expect(state.head.target_text).toBe('Tibetan writing.');
+  expect(state.head.alignment).toEqual([]);
   expect(state.ready).toBe(true);
   expect(errors).toEqual([]);
+});
+
+test('With word matching off, Ready after accepting never undoes another window marking the new revision Ready', async ({page}) => {
+  const created = await page.request.post('/api/projects', {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()},
+    data: {title: 'Word matching Ready race', text: 'བོད་ཡིག།', auto_process: false, word_matching: false}});
+  expect(created.ok(), await created.text()).toBeTruthy();
+  const fixture = await created.json();
+  await page.request.post(`/__test/reader/segment/${fixture.project.project_id}/${fixture.source_edition.active_text_version_id}`, {headers});
+  await page.goto('/'); await chooseProject(page, 'Word matching Ready race'); await goToPassage(page, 1);
+  const passage = page.getByRole('textbox', {name: 'Translation passage 1', exact: true});
+  await passage.fill('Tibetan writing.');
+  const row = page.locator('.pair-row[data-segment="1"]');
+  await expect(row.locator('.save-status')).toHaveAttribute('data-activity', 'saved');
+  // Another window marks the accepted revision Ready while this window's commit is answering.
+  let eid = '';
+  await page.route(/\/segments\/1\/commit$/, async route => {
+    const response = await route.fetch(); eid = /\/editions\/([^/]+)\//.exec(route.request().url())![1];
+    const other = await page.request.post(`/api/editions/${eid}/segments/1/ready`, {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()}, data: {revision: 1, acknowledge_findings: true}});
+    expect(other.ok(), await other.text()).toBeTruthy();
+    await route.fulfill({response});
+  });
+  await row.hover(); await row.getByRole('button', {name: 'Review', exact: true}).click();
+  await page.locator('#passage-inspector .inspector-ready').click();
+  await expect(page.getByText('Passage marked Ready.', {exact: true})).toBeVisible();
+  await expect(row).toHaveAttribute('data-ready', 'true');
+  const state = await (await page.request.get(`/api/editions/${eid}/segments/1`)).json();
+  expect(state.head.revision).toBe(1);
+  expect(state.ready).toBe(true);
 });
