@@ -251,7 +251,8 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
   await expect(thread).toHaveCount(0);
   await witnesses.click();
   const filters = page.getByRole('dialog', {name: 'Visible witnesses'});
-  await filters.getByRole('checkbox', {name: /long additional passage/}).uncheck();
+  const otherWitness = filters.getByRole('checkbox', {name: /long additional passage/});
+  await otherWitness.uncheck();
   await expect(insertion).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(place).toBeVisible();
@@ -288,14 +289,44 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
   await expect(inspector.getByLabel('Editorial reason')).toHaveValue('');
   const saved = page.waitForResponse(response => response.url().endsWith(path + '/reading') && response.ok());
   await record.click();
-  expect((await (await saved).json()).decision_count).toBe(3);
+  const savedReading = await (await saved).json();
+  expect(savedReading.decision_count).toBe(3);
   // Advance skips a recorded variant on this page and another on the destination page.
   await expect(folio).toHaveText('Page 3 of 3');
   await expect(selectedMark).toHaveAttribute('data-variant', String(laterSite.variant_id));
   await expect(readingHeading).toHaveText(heading(laterSite));
+
+  // Two earlier readings still need decisions, and the witness filter hides the first.
+  let version = savedReading.entity_version;
+  for (const site of [insertSite, otherSite]) {
+    const cleared = await page.request.post(path + '/reading/clear', {headers: headers(), data: {
+      expected_version: version, variant_id: site.variant_id,
+    }});
+    expect(cleared.ok(), await cleared.text()).toBe(true);
+    version = (await cleared.json()).entity_version;
+  }
+  await page.reload();
+  await expect(folio).toHaveText('Page 1 of 2');
+  await witnesses.click(); await otherWitness.uncheck();
+  await page.keyboard.press('Escape');
+  await expect(insertion).toHaveCount(0);
+  await next.click();
+  await place.locator(`.golden-mark[data-variant="${laterSite.variant_id}"]`).click();
+  await expect(nextVariant).toBeDisabled();
+  await record.click();
+  await expect(folio).toHaveText('Page 1 of 2');
+  await expect(selectedMark).toHaveAttribute('data-variant', String(otherSite.variant_id));
+  await expect(readingHeading).toHaveText(heading(otherSite));
+
+  await witnesses.click(); await otherWitness.check();
+  await page.keyboard.press('Escape');
+  await record.click();
+  await expect(selectedMark).toHaveAttribute('data-variant', String(insertSite.variant_id));
+  await expect(readingHeading).toHaveText(heading(insertSite));
+  await alternative.click();
   await record.click();
   await expect(inspector.getByText(/^Recorded by /)).toBeVisible();
-  await expect(readingHeading).toHaveText(heading(laterSite));
+  await expect(readingHeading).toHaveText(heading(insertSite));
   await page.reload();
   await expect(reader).toContainText(addition);
   await returnToLibrary();
