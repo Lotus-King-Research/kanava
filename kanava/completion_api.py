@@ -27,6 +27,7 @@ from .completion_contracts import (
 )
 from .contracts import PublicationRequest
 from .glossary_tables import TableSave
+from .storage import SHARED_PROJECT
 
 
 def register_completion_routes(app, services):
@@ -130,8 +131,11 @@ def register_completion_routes(app, services):
         return editorial.note(project_id, annotation_id)
 
     @app.post('/api/projects/{project_id}/publication-preview')
-    def preview_publication(project_id: str, body: PublicationRequest, start: int = 0, limit: int = 30):
-        return services.publications.preview(project_id, body, start, limit)
+    def preview_publication(project_id: str, body: PublicationRequest, start: int = 0, limit: int = 30,
+                            workbench_fonts: bool = False):
+        # A shared project can retain different fonts from the viewing account's library.
+        return services.publications.preview(project_id, body, start, limit,
+                                             workbench_fonts=workbench_fonts and not SHARED_PROJECT.get())
 
     @app.post('/api/projects/{project_id}/publication-tasks')
     def enqueue_publication(project_id: str, body: PublicationTaskCreate):
