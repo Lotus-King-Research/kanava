@@ -53,7 +53,7 @@ import {DictionaryPane} from './dictionaries';
 import {dictionaryChoices, type DictionaryAccess} from './dictionary_access';
 import {BackupPane} from './backups';
 import {Publications} from './publications';
-import {layouts, TextViewport, type Item, type ReadingPosition, type ViewUnit} from './viewport';
+import {layouts, readIndexForOpening, TextViewport, type Item, type ReadingPosition, type ViewUnit} from './viewport';
 import {SourceEditor, type SourceDraftState} from './source_editor';
 import {sourceHeader, sourceObject} from './source_content';
 import {actionBar, api, ApiError, button, clientId, dialog, dialogActions, el, field, identity, input, notify, notifyUndo, operation, report, select, retryRead, type PlaceSave} from './client';
@@ -238,7 +238,8 @@ class Workbench {
   private viewFlight: Promise<void> = Promise.resolve();
   private loadSequence = 0; private returnFocus: HTMLElement | null = null;
 
-  async start() {
+  async start(link: ProjectLink | null, opening: ReturnType<typeof Workbench.readProject> | undefined,
+              initialAppearance: Promise<Awaited<ReturnType<typeof Appearance.readInitial>>>) {
     wordLinks.required = () => this.project?.pipeline.word_matching !== false;
     installTooltips(); watchTibetan(); measureScrollbar(); this.registerCommands(); this.rail.bind((control, id) => this.commands.bind(control, id));
     // Installed as its own window, Kanava explains a stopped server instead of showing the browser's error (public/sw.js).
@@ -326,11 +327,9 @@ class Workbench {
     });
     document.addEventListener('input',()=>requestAnimationFrame(()=>this.syncToolbar()));
     document.addEventListener('focusin',event=>{if(event.target instanceof HTMLElement&&event.target.closest('.thread-pane textarea,.version-inspector')){this.editingSelection=null;this.syncToolbar();}});
-    let link: ProjectLink | null = null;
-    try {link = readProjectLink();} catch (error) {report(error);}
     const entry = link?.project ?? recoveryStorage.getItem('kanava-project');
-    const opening = entry ? this.readProject(entry, link?.view) : undefined;
-    await this.appearance.load();
+    if (!link && entry) opening = Workbench.readProject(entry);
+    this.appearance.load(await initialAppearance);
     void Promise.all([document.fonts.load('24px \"Noto Serif Tibetan\"', 'བོད་'), document.fonts.load('19px Lora', 'Translation')]).then(fonts => { if (fonts.some(f => f.length === 0)) notify('A bundled font could not load. The current display is using a fallback.', true); }).catch(report);
     try {if (link) {this.restoring = true; const prior = (history.state as Visit | null)?.kanava; await this.openBookmark(link, prior?.project === link.project && prior.edition === link.edition && prior.view === link.view, opening);}} catch (error) {report(error);} finally {this.restoring = false;}
     if (!this.project && !this.fullscreen) {
@@ -540,7 +539,7 @@ class Workbench {
     });
   }
   private async goToText(id: string) {await this.jump(() => this.openProject(id));}
-  private async openBookmark(link: ProjectLink, recoverSurface = false, opening?: ReturnType<Workbench['readProject']>) {
+  private async openBookmark(link: ProjectLink, recoverSurface = false, opening?: ReturnType<typeof Workbench.readProject>) {
     if (this.project?.project.project_id !== link.project) {
       try {await this.openProject(link.project, link, recoverSurface, opening);}
       catch (error) {
@@ -1083,19 +1082,19 @@ class Workbench {
     modal.append(choices, lead, metadata, textPart, goldenPart, importPart, footer);
     choose(way, false);
   }
-  private readProject(id: string, view?: ProjectLink['view']) {
+  static readProject(id: string, view?: ProjectLink['view']) {
     const detail = retryRead<ProjectDetail>(`/projects/${id}`);
     const workspace = readWorkspace(id);
-    const appearance = view === 'editor' || view === 'reader' ? this.appearance.readContext(id, view) : undefined;
+    const appearance = view === 'editor' || view === 'reader' ? Appearance.readContext(id, view) : undefined;
     // A missing bookmark or Golden Edition can leave optional reads unused.
     void detail.catch(() => {}); void workspace.catch(() => {}); void appearance?.catch(() => {});
     return {detail, workspace, appearance};
   }
-  private async openProject(id: string, link?: ProjectLink, recoverSurface = false, opening?: ReturnType<Workbench['readProject']>) {
+  private async openProject(id: string, link?: ProjectLink, recoverSurface = false, opening?: ReturnType<typeof Workbench.readProject>) {
     const sequence = ++this.loadSequence;
     await this.flush();
     if (sequence !== this.loadSequence) return;
-    const reads = opening ?? this.readProject(id, link?.view);
+    const reads = opening ?? Workbench.readProject(id, link?.view);
     const project = await reads.detail;
     if (sequence !== this.loadSequence) return;
     if (link && (project.project.project_id !== id || project.project.archived)) throw new ApiError('NOT_FOUND', 'This linked project is unavailable in the current library.', 404);
@@ -1125,8 +1124,12 @@ class Workbench {
     this.searchQuery=typeof saved.searchQuery==='string'?saved.searchQuery:'';this.searchScope=scopes.some(([value])=>value===saved.searchScope)?saved.searchScope!:'all';this.passageFilter=passageFilters.some(([value])=>value===saved.passageFilter)?saved.passageFilter!:'all';
     // A Publish link opens the text in its own mode under Publish.
     this.view = link?.view === 'editor' || link?.view === 'reader' ? link.view : saved.view === 'reader' ? 'reader' : 'editor';
+    const edition = linkedEdition ?? (saved.projectSourceId === project.project.selected_source_edition_id && saved.projectSourceVersion === project.source_editions.find(s => s.source_edition_id === project.project.selected_source_edition_id)?.active_text_version_id ? project.editions.find(e => !e.archived && e.translation_edition_id === saved.editionId) : null) ?? project.editions.find(e => !e.archived && e.source_edition_id === project.project.selected_source_edition_id && e.text_version_id === project.source_editions.find(s => s.source_edition_id === project.project.selected_source_edition_id)?.active_text_version_id && e.purpose === 'readable') ?? project.editions.find(e => !e.archived) ?? null;
+    // The incoming project's text is independent of the outgoing project's journals and the incoming typography.
+    const text = edition && this.project?.project.project_id !== id
+      ? readIndexForOpening(edition, this.appearance.libraryId, this.view, this.searchQuery, this.searchScope, this.passageFilter) : undefined;
     await this.appearance.setContext(id, this.view, reads.appearance); if (sequence !== this.loadSequence) return;
-    this.project = project; this.edition = linkedEdition ?? (saved.projectSourceId === project.project.selected_source_edition_id && saved.projectSourceVersion === project.source_editions.find(s => s.source_edition_id === project.project.selected_source_edition_id)?.active_text_version_id ? project.editions.find(e => !e.archived && e.translation_edition_id === saved.editionId) : null) ?? project.editions.find(e => !e.archived && e.source_edition_id === project.project.selected_source_edition_id && e.text_version_id === project.source_editions.find(s => s.source_edition_id === project.project.selected_source_edition_id)?.active_text_version_id && e.purpose === 'readable') ?? project.editions.find(e => !e.archived) ?? null;
+    this.project = project; this.edition = edition;
     this.active = null; this.activeState = null; this.editingSelection=null; this.selected = null; this.status = null; this.statusSignature = ''; recoveryStorage.setItem('kanava-project', id); this.rememberText(id);
     if (this.edition) this.publication?.follow(project, this.edition); else this.closePublish();
     this.renderHeader();
@@ -1135,7 +1138,7 @@ class Workbench {
     if (!this.edition) { this.viewport?.dispose(); this.viewport = null; this.sessions.clear(); this.top.replaceChildren(button('Project settings', () => {void this.openSettings('editions');}, 'primary')); this.scroll.replaceChildren(el('p', 'muted', 'Every edition of this project is archived. Restore one in Project settings › Editions.')); return; }
     // Explicit edition/view links show the requested surface; the stored source draft remains recoverable.
     const explicitView = !!(link?.edition || link?.view) && !recoverSurface;
-    await this.loadRows();
+    await this.loadRows(this.searchQuery, text);
     // A source draft that was open when the project was last left opens again in Edit source, over the text.
     if (saved.sourceDraftId && !explicitView && !link?.place && this.project?.project.project_id === id) { const draft = await api<SourceDraftState>(`/source-drafts/${saved.sourceDraftId}`).catch(() => null); if (draft?.project_id === id && draft.state === 'editing') { await this.startSourceDraft(draft); return; } }
     if (link?.view === 'publish' && this.project?.project.project_id === id) {await this.publish(); return;}
@@ -1366,8 +1369,9 @@ class Workbench {
     const id = anchor?.segment_id ?? (activeVisible ? this.active! : Number(first?.dataset.segment ?? 1));
     const controls = this.scroll.querySelector<HTMLElement>('.reading-toolbar'); if (controls) controls.hidden = true;
     try {
+    const appearance = this.appearance.prepareContext(project, view);
     await this.flush();if (!current()) return;this.view = view;
-    await this.appearance.setContext(project, view);if (!current()) return;this.rememberView();this.renderHeader();await this.loadRows();if (!current()) return;
+    await this.appearance.setContext(project, view, appearance?.());if (!current()) return;this.rememberView();this.renderHeader();await this.loadRows();if (!current()) return;
     const viewport = this.viewport;
     if (view === 'reader') { if (!viewport?.location() || id > 1) await viewport?.jump(id); }
     else { await viewport?.jump(id, anchor ?? undefined);if (!current() || this.viewport !== viewport) return;await this.activate(id);if (!current() || this.viewport !== viewport) return;
@@ -1441,7 +1445,7 @@ class Workbench {
     this.rememberView(); await this.openProject(id);
     if (place && this.fullscreen === place) await this.closePlace();
   }
-  private async loadRows(query = this.searchQuery) {
+  private async loadRows(query = this.searchQuery, opening?: ReturnType<typeof readIndexForOpening>) {
     clearAlignmentHighlight();
     if (!this.edition) return; await this.flush(); const sequence = ++this.loadSequence;
     this.disposeBoundaries(); this.viewport?.dispose(); this.viewport = null; this.sessions.clear(); this.phonetics.clear(); delete this.scroll.dataset.mounted;
@@ -1472,7 +1476,7 @@ class Workbench {
     viewport.emptyState = (total, counts) => this.emptyState(total, counts); viewport.bare = true; viewport.onRender = () => {this.rail.update(); this.markHeld(); if (this.searchQuery) markFinds(this.scroll, this.searchQuery, this.searchScope);};
     // The Reader's estimate knows whether each passage's state line is in the flow before it measures one.
     if (this.view === 'reader') this.scroll.dataset.review = String(this.reviewShown); else delete this.scroll.dataset.review;
-    this.viewport = viewport; await viewport.mount(query,this.searchScope,this.passageFilter);
+    this.viewport = viewport; await viewport.mount(query,this.searchScope,this.passageFilter,opening);
     if (sequence !== this.loadSequence) {viewport.dispose(); return;}
     viewport.setSegmentationStatus(segmentationStatus(this.status?.source_status));
     this.scroll.dataset.mounted = 'true'; this.syncToolbar(); this.renderFind(); this.railControls(); await this.refreshRail();
@@ -2923,5 +2927,13 @@ class Workbench {
     await pane.mount();return pane;
   }
 }
-// The window's identity names its journals, so it is settled before anything reads one.
-void identity.then(startHosted).then(() => new Workbench().start()).catch(report);
+// Library reads can start while recovery restores the journals this window will use.
+void identity.then(async () => {
+  let link: ProjectLink | null = null;
+  try {link = readProjectLink();} catch (error) {report(error);}
+  const appearance = Appearance.readInitial();
+  void appearance.catch(() => {});
+  const opening = link ? Workbench.readProject(link.project, link.view) : undefined;
+  await startHosted();
+  await new Workbench().start(link, opening, appearance);
+}).catch(report);
