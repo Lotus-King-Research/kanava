@@ -671,9 +671,9 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
       if (line.top < top) scroll.scrollTop += line.top - top;
       else if (line.bottom > bottom) scroll.scrollTop += line.bottom - bottom;
     }
-    function nearest(window: TextWindow, from: number, step: -1 | 1) {
+    function nearest(window: TextWindow, from: number, step: -1 | 1, undecidedOnly = false) {
       const entries = step === 1 ? window.variants : [...window.variants].reverse();
-      return entries.find(site => (site.variant_id - from) * step > 0 && visible(site));
+      return entries.find(site => (site.variant_id - from) * step > 0 && (!undecidedOnly || site.decision === null) && visible(site));
     }
     function edge(window: TextWindow, step: -1 | 1) {
       return (step === 1 ? window.variants.at(-1) : window.variants[0])?.variant_id;
@@ -726,10 +726,11 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
       const step = queuedTurn; queuedTurn = null;
       if (step !== null && !ended) await turnPage(step, step === 1 ? next : previous);
     }
-    async function stepVariant(step: -1 | 1, control: HTMLButtonElement) {
+    async function stepVariant(step: -1 | 1, control: HTMLButtonElement, undecidedOnly = false) {
       if (stepping || turning || control.disabled || !page) return;
+      if (undecidedOnly && current.decision_count === current.variant_count) return;
       const from = variant?.variant_id ?? 0, focused = document.activeElement === control;
-      const nearby = nearest(page, from, step);
+      const nearby = nearest(page, from, step, undecidedOnly);
       if (nearby) {
         const changed = select(nearby);
         sheetOpen = true; panel.dataset.open = 'true'; renderVariant(changed); revealVariant();
@@ -747,7 +748,7 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
           const window = await api<TextWindow>(route() + '/text?variant_id=' + anchor);
           if (ended || version !== draft?.entity_version || (variant?.variant_id ?? 0) !== from ||
               JSON.stringify([...hidden]) !== hiddenBefore) return;
-          const target = nearest(window, boundary, step);
+          const target = nearest(window, boundary, step, undecidedOnly);
           if (target) {
             stepping = false;
             await swapPage(Promise.resolve(window), step, target.variant_id);
@@ -758,7 +759,7 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
           // A clipped window can omit its anchor. Always advance at least one site.
           if ((boundary - anchor) * step < 0) boundary = anchor;
         }
-        exhausted.add(step);
+        if (!undecidedOnly) exhausted.add(step);
       } catch (error) {
         // A failed step drops a turn asked for meanwhile, so it never runs from the page that is still showing.
         queuedTurn = null; throw error;
@@ -880,7 +881,7 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
           if (advance) jumpTo = site.variant_id;
           await draw();
           if (advance && stillHere()) {
-            await stepVariant(1, nextVariant);
+            await stepVariant(1, nextVariant, true);
             if (focused && !ended && document.activeElement === document.body)
               readings.querySelector<HTMLElement>('[aria-checked=true]')?.focus({preventScroll: true});
           }
