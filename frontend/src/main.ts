@@ -1580,24 +1580,31 @@ class Workbench {
     if (result.segment_id === null) {notify(result.remaining ? `No ${direction > 0 ? 'later' : 'earlier'} passage with findings.` : 'No passage has findings to review.'); return;}
     await this.goToPassage(result.segment_id, document.activeElement instanceof HTMLElement && document.activeElement.matches('.pair-row'));
   }
-  private async moveUnresolved(direction:number,level=false) {
+  private async moveUnresolved(direction:number,level=false,afterReady?:number) {
     if(!this.edition||!this.viewport||this.unresolvedFlight||[...this.sessions.values()].some(s=>s.composing))return;
-    await this.jump(()=>this.nextUnresolved(direction,level));
+    await this.jump(()=>this.nextUnresolved(direction,level,afterReady));
   }
-  private async nextUnresolved(direction:number,level:boolean) {
+  private async nextUnresolved(direction:number,level:boolean,afterReady?:number) {
     if(!this.edition||!this.viewport)return;
     const eid=this.edition.translation_edition_id,query=this.searchQuery,scope=this.searchScope,status=this.passageFilter;
     const focused=document.activeElement?.closest<HTMLElement>('[data-segment]');
-    const from=focused&&this.scroll.contains(focused)?Number(focused.dataset.segment):this.viewport.segmentId;
+    const from=afterReady??(focused&&this.scroll.contains(focused)?Number(focused.dataset.segment):this.viewport.segmentId);
+    const activation=this.activationIntent, view=this.view;
+    const current=()=>this.edition?.translation_edition_id===eid&&this.view===view&&this.searchQuery===query&&this.searchScope===scope&&this.passageFilter===status&&
+      (afterReady===undefined||this.active===afterReady&&this.activationIntent===activation&&!this.fullscreen&&!this.publishing);
     this.unresolvedFlight=true;
     try {
       await this.flush();
       const result=await api<{segment_id:number|null;remaining:number}>(`/editions/${eid}/unresolved?after=${from}&direction=${direction}&query=${encodeURIComponent(query)}&scope=${scope}&status=${status}`);
-      if(this.edition?.translation_edition_id!==eid||this.searchQuery!==query||this.searchScope!==scope||this.passageFilter!==status)return;
-      if(result.segment_id===null){notify(result.remaining?`No ${direction>0?'later':'earlier'} unresolved passage in these results.`:'No unresolved passages in these results.');return;}
+      if(!current())return;
+      if(result.segment_id===null){if(afterReady===undefined)notify(result.remaining?`No ${direction>0?'later':'earlier'} unresolved passage in these results.`:'No unresolved passages in these results.');return;}
       if(!this.viewport?.contains(result.segment_id))await this.loadRows();
-      if(this.edition?.translation_edition_id!==eid)return;
-      await this.viewport?.jump(result.segment_id);await this.activate(result.segment_id);
+      const viewport=this.viewport;
+      if(!current()||!viewport?.contains(result.segment_id))return;
+      await viewport.jump(result.segment_id);
+      if(!current()||this.viewport!==viewport)return;
+      await this.activate(result.segment_id);
+      if(this.active!==result.segment_id||this.viewport!==viewport)return;
       if(this.view==='editor'&&level)this.passageLevel(result.segment_id);
       else if(this.view==='editor'){const target=this.sessions.get(result.segment_id)?.node;if(target){target.focus({preventScroll:true});restoreSelection(target,{start:0,end:0,text:''});}}
     }finally{this.unresolvedFlight=false;}
@@ -2517,9 +2524,6 @@ class Workbench {
     const control = this.scroll.querySelector<HTMLElement>(`[data-segment="${id}"] .ready-action`);
     control?.setAttribute('aria-busy', 'true');
     try {await this.markReadyOnce(id, eid, acknowledge);} finally {this.readyFlights.delete(key); control?.removeAttribute('aria-busy'); this.syncInspector();}
-    // The bar's progress and the rail's map follow a Ready decision at once, and so does a passage filter (C5).
-    void this.pollProcessing().catch(() => {}); this.scheduleRailRefresh();
-    if (this.passageFilter !== 'all' && this.edition?.translation_edition_id === eid) await this.viewport?.refresh();
   }
   /** A passage filter stays current on its own: after work elsewhere changes passages, it is read again once
    * things settle, keeping the place, but never while a passage is being edited. */
@@ -2546,9 +2550,51 @@ class Workbench {
     if (!state.head) { if (unlinked) return accept(); throw new Error('Accept an aligned translation revision before marking Ready.'); }
     // After accepting, Ready is set, never toggled: another window may already have marked the new revision Ready.
     const target = accepted || !state.ready;
-    if (accepted && state.ready) { notify('Passage marked Ready.'); return; }
-    const mark = async (acknowledge: boolean) => { if (this.edition?.translation_edition_id !== eid || this.active !== id) throw new Error('Return to the captured edition and passage before acknowledging Ready.'); await api(`/editions/${eid}/segments/${id}/ready`, 'POST', {revision: state.head!.revision, acknowledge_findings: acknowledge, ready: target}); if (this.edition?.translation_edition_id !== eid) return; notify(target ? 'Passage marked Ready.' : 'Ready marking removed.'); await this.activate(id); if (this.edition?.translation_edition_id !== eid) return; const article = this.scroll.querySelector<HTMLElement>(`[data-segment="${id}"]`); if (article) article.dataset.ready = String(target); const ready = article?.querySelector('.ready-action'); readyState(ready ?? null, target); this.sessions.get(id)?.status.set({stage: target ? 'ready' : stageOf(false, !!state.draft, !!state.head)}); };
-    try { await mark(acknowledge); } catch (error) { if (unlinked && (error as {code?: string}).code === 'ALIGNMENT_INCOMPLETE') return accept(); if ((error as {code?: string}).code !== 'REVIEW_ACKNOWLEDGEMENT_REQUIRED') throw error; const modal = dialog('Review remaining findings'); modal.append(...(state.needs_policy_review ? [el('p', 'finding', 'Translated under an earlier glossary or guideline revision.')] : []), ...(state.head?.translation_issues??[]).map(f=>el('p','finding',f.note)),...(state.validation_findings??[]).map(f=>el('p','finding',f.message)),...state.terminology_findings.map(f => el('p', 'finding', f.message)), ...state.reviews.flatMap(r => r.findings.map(f => el('p', 'finding', f.note))), Object.assign(button('Mark Ready and acknowledge findings', async () => { await mark(true); modal.close(); }, 'primary'), {autofocus: true})); }
+    const complete = () => this.completeReady(id, eid, state, target);
+    if (accepted && state.ready) return complete();
+    const mark = async (acknowledge: boolean) => {
+      if (this.edition?.translation_edition_id !== eid || this.active !== id) throw new Error('Return to the captured edition and passage before acknowledging Ready.');
+      await api(`/editions/${eid}/segments/${id}/ready`, 'POST', {revision: state.head!.revision, acknowledge_findings: acknowledge, ready: target});
+    };
+    try {await mark(acknowledge);} catch (error) {
+      if (unlinked && (error as {code?: string}).code === 'ALIGNMENT_INCOMPLETE') return accept();
+      if ((error as {code?: string}).code !== 'REVIEW_ACKNOWLEDGEMENT_REQUIRED') throw error;
+      const modal = dialog('Review remaining findings');
+      const confirm = button('Mark Ready and acknowledge findings', async () => {
+        confirm.disabled = true;
+        try {
+          await mark(true);
+          // Finish after the dialog has restored focus to the passage that opened it.
+          if (modal.open) {
+            const closed = new Promise<void>(resolve => modal.addEventListener('close', () => resolve(), {once: true}));
+            modal.close(); await closed;
+          }
+          await complete();
+        } finally {confirm.disabled = false;}
+      }, 'primary');
+      confirm.autofocus = true;
+      modal.append(...(state.needs_policy_review ? [el('p', 'finding', 'Translated under an earlier glossary or guideline revision.')] : []), ...(state.head?.translation_issues??[]).map(f=>el('p','finding',f.note)),...(state.validation_findings??[]).map(f=>el('p','finding',f.message)),...state.terminology_findings.map(f => el('p', 'finding', f.message)), ...state.reviews.flatMap(r => r.findings.map(f => el('p', 'finding', f.note))), confirm);
+      return;
+    }
+    await complete();
+  }
+  private async completeReady(id: number, eid: string, state: SegmentState, ready: boolean) {
+    if (this.edition?.translation_edition_id !== eid) return;
+    const article = this.scroll.querySelector<HTMLElement>(`[data-segment="${id}"]`);
+    if (article) article.dataset.ready = String(ready);
+    readyState(article?.querySelector('.ready-action') ?? null, ready);
+    this.sessions.get(id)?.status.set({stage: stageOf(ready, !!state.draft, !!state.head)});
+    notify(ready ? 'Passage marked Ready.' : 'Ready marking removed.');
+    if (this.active === id) await this.activate(id);
+    if (this.edition?.translation_edition_id !== eid) return;
+    // The bar's progress and the rail's map follow a Ready decision at once, and so does a passage filter (C5).
+    void this.pollProcessing().catch(() => {}); this.scheduleRailRefresh();
+    if (ready && this.active === id) await this.moveUnresolved(1, true, id);
+    if (this.passageFilter !== 'all' && this.edition?.translation_edition_id === eid) {
+      const active = this.active, focused = document.activeElement?.matches(`.pair-row[data-segment="${active}"]`);
+      await this.viewport?.refresh();
+      if (active && focused && this.active === active && this.edition?.translation_edition_id === eid) this.passageLevel(active, false);
+    }
   }
   /** Word matching off: accept the passage's edited text as its revision, without word links. */
   private async acceptDraft(id: number, eid: string) {

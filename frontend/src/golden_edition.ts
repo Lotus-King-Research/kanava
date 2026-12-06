@@ -869,12 +869,21 @@ export function prepareGoldenEdition(root: HTMLElement, actions: HTMLElement, co
       const reason = el('textarea', 'golden-reason');
       reason.rows = 2; reason.value = reasonDraft;
       const record = button('Record reading', async () => {
+        const open = sheetOpen, focused = footer.contains(document.activeElement);
+        const stillHere = () => !ended && !stepping && !turning && variant?.variant_id === site.variant_id && sheetOpen === open;
         record.disabled = true;
         try {
           draft = await api<Preparation>(route() + '/reading', 'PUT', {
             expected_version: current.entity_version, variant_id: site.variant_id, reading, reason: reasonDraft,
           });
+          const advance = stillHere();
+          if (advance) jumpTo = site.variant_id;
           await draw();
+          if (advance && stillHere()) {
+            await stepVariant(1, nextVariant);
+            if (focused && !ended && document.activeElement === document.body)
+              readings.querySelector<HTMLElement>('[aria-checked=true]')?.focus({preventScroll: true});
+          }
         } finally {syncRecord();}
       }, 'primary');
       const syncRecord = () => {record.disabled = reading !== 0 && current.strategy === 'faithful';};

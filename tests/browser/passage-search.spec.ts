@@ -81,6 +81,7 @@ test('a Ready decision updates the current filter on its own', async ({page}) =>
   await page.locator('[data-segment="1"]').hover();await page.locator('[data-segment="1"]').getByRole('button',{name:'Mark Ready',exact:true}).click();
   await expect(page.getByText('Passage marked Ready.',{exact:true})).toBeVisible();
   await expect.poll(()=>rows(page)).toEqual([3]);
+  await expect(page.locator('.pair-row[data-segment="3"]')).toBeFocused();
   await page.getByRole('button',{name:'Read',exact:true}).click();
   await expect(page.locator('.reading-unit')).toHaveCount(1);await expect(page.locator('.reading-unit')).toHaveAttribute('data-segment','3');
 });

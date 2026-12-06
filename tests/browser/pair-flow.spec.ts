@@ -68,6 +68,7 @@ test('Ready is a keyboard-operable icon state and reopens review without losing 
   await ready.focus(); await ready.press('Space');
   await expect(ready).toHaveAttribute('aria-pressed', 'true'); await expect(ready).toHaveAccessibleName('Reopen review');
   await expect(ready.locator('svg')).toHaveCount(1);
+  await expect(row(page, 2)).toBeFocused();
   await ready.press('Space'); await expect(ready).toHaveAttribute('aria-pressed', 'false');
   await expect(ready).toHaveAccessibleName('Mark Ready'); await expect(ready.locator('svg')).toHaveCount(1);
   await pair.locator('.target-text').fill('Continue editing the continuous text.');

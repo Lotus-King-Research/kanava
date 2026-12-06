@@ -212,7 +212,10 @@ test('the foot names what is open by whose turn it is, and Ready acknowledges it
   await expect(foot(page).locator('.inspector-sentence')).toHaveText('One point is yours to settle, one waits for the translator, and one is open. Ready acknowledges them.');
   await expect(page.getByRole('tab', {name: /^Review/})).toHaveText('Review3');
   await foot(page).getByRole('button', {name: 'Mark Ready', exact: true}).click();
-  await expect(row(page)).toHaveAttribute('data-ready', 'true'); await expect(foot(page).locator('.inspector-standing')).toHaveText('Ready');
+  await expect(row(page)).toHaveAttribute('data-ready', 'true');
+  await expect(row(page, 2)).toHaveClass(/active/);
+  await row(page).getByRole('button', {name: 'Select passage 1', exact: true}).click();
+  await expect(foot(page).locator('.inspector-standing')).toHaveText('Ready');
   await expect(conversation(page).locator('.conv-colophon')).toContainText('You marked it Ready.');
   await expect(conversation(page).locator('.conv-thread[data-state=open] .conv-state').first()).toHaveText('Acknowledged at Ready');
   // Withdraw the queued translator work, so no later test's fixture run picks it up.

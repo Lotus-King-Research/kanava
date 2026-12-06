@@ -275,6 +275,16 @@ test('Golden Edition pages at the canvas edges, keeps its inspector across pages
   const saved = page.waitForResponse(response => response.url().endsWith(path + '/reading') && response.ok());
   await record.click();
   expect((await (await saved).json()).decision_count).toBe(1);
+  await expect(selectedMark).toHaveAttribute('data-variant', String(otherSite.variant_id));
+  await expect(readingHeading).toHaveText(heading(otherSite));
+  await record.click();
+  // The recorded insertion adds a page between these variants.
+  await expect(folio).toHaveText('Page 3 of 3');
+  await expect(selectedMark).toHaveAttribute('data-variant', String(laterSite.variant_id));
+  await expect(readingHeading).toHaveText(heading(laterSite));
+  await record.click();
+  await expect(inspector.getByText(/^Recorded by /)).toBeVisible();
+  await expect(readingHeading).toHaveText(heading(laterSite));
   await page.reload();
   await expect(reader).toContainText(addition);
   await returnToLibrary();
