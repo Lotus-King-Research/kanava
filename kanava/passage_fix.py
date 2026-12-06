@@ -9,7 +9,7 @@ from functools import partial
 
 from pydantic import ValidationError
 
-from .backfill import next_heads
+from .backfill import next_heads, switch_editions
 from .batch_processing import (
     MEMBER_VALIDATION_ERRORS,
     REVIEW_FORMAT_ERRORS,
@@ -255,14 +255,11 @@ class PassageFixes:
             self._queue(db, pair, review, draft['sequence'] if draft else 0, project.auto_fix.rounds, True)
 
     @staticmethod
-    def backfill_heads(db, project_id, after, limit):
+    def backfill_heads(db, project_id, after, limit, edition_id):
         """The next current heads with an AI review, in key order: what switching Auto-fix on can take up."""
         # Every current head is returned, `reviewed` saying whether an AI review exists to start from: a sparsely
         # reviewed project then costs a chunk its heads, never a scan for the next reviewed one.
-        editions = [row[0] for row in db.execute("""SELECT e.id FROM entities e
-                JOIN entities source ON source.id=json_extract(e.data,'$.source_edition_id')
-                WHERE e.kind='translation_edition' AND e.project_id=? AND json_extract(e.data,'$.archived')=0
-                AND json_extract(source.data,'$.active_text_version_id')=json_extract(e.data,'$.text_version_id')""", (project_id,))]
+        editions = switch_editions(db, project_id, after, edition_id)
         return next_heads(db, editions, after, limit, columns="h.edition_id,h.segment_id,h.record_id,"
                           "EXISTS(SELECT 1 FROM events WHERE entity_id=h.record_id AND kind='review.created') AS reviewed")
 
