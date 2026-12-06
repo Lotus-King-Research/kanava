@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import nullcontext
 
 import regex
 
@@ -48,17 +49,17 @@ class Policies:
         self.w, self.r = workspace, workspace.repo
         self.on_changed = None
 
-    def save(self, policy_id: str, request: PolicyInput, operation_id: str) -> dict:
+    def save(self, policy_id: str, request: PolicyInput, operation_id: str, *, db=None, source_ref=None) -> dict:
         payload = {"policy_id": policy_id, "request": request.model_dump()}
-        with self.r.transaction() as db:
+        with (self.r.transaction() if db is None else nullcontext(db)) as db:
             previous = self.r.operation(db, operation_id, payload)
             if previous is not None:
                 return previous
-            result = self._save(db, policy_id, request)
+            result = self._save(db, policy_id, request, source_ref=source_ref)
             self.r.finish_operation(db, operation_id, payload, result)
             return result
 
-    def _save(self, db, policy_id, request, *, notify=True):
+    def _save(self, db, policy_id, request, *, notify=True, source_ref=None):
         project_id = None
         if request.scope == "global":
             if request.scope_id is not None:
@@ -69,8 +70,6 @@ class Policies:
         else:
             edition = self.w.edition(db, request.scope_id)
             project_id = edition.project_id
-        if len({e.entry_id for e in request.entries}) != len(request.entries):
-            fail("SCHEMA_INVALID", "Glossary entry IDs must be unique within a collection.")
         old = None
         existing = db.execute("SELECT kind FROM entities WHERE id=?", (policy_id,)).fetchone()
         if existing:
@@ -85,6 +84,8 @@ class Policies:
         before = self.review_context(db, request.scope, request.scope_id) if self.on_changed and notify and (had_instructions or has_instructions) else {}
         record = {"schema_version": 1, "policy_id": policy_id, **request.model_dump(exclude={"expected_revision"}),
                   "revision": request.expected_revision + 1, "updated_at": now()}
+        if source_ref is not None:
+            record['source_ref'] = source_ref
         if old and old.get('selected_only') and 'selected_only' not in request.model_fields_set:
             record['selected_only'] = True
         revision = self.r.put_entity(db, policy_id, "policy", record, request.expected_revision, project_id)
@@ -118,6 +119,7 @@ class Policies:
             rows = db.execute("""SELECT json_extract(a.content,'$.version') AS revision,
                 json_extract(a.content,'$.record_id') AS record_id, e.created_at,
                 json_extract(p.content,'$.name') AS name,
+                json_extract(p.content,'$.source_ref') AS source_ref,
                 json_array_length(json_extract(p.content,'$.entries')) AS entry_count
                 FROM events e JOIN artifacts a ON a.hash=e.artifact_ref
                 JOIN records r ON r.id=json_extract(a.content,'$.record_id')
@@ -125,7 +127,8 @@ class Policies:
                 WHERE e.entity_id=? AND e.kind='policy.saved'
                 AND (?=0 OR json_extract(a.content,'$.version') < ?)
                 ORDER BY revision DESC LIMIT ?""", (policy_id, before, before, limit + 1)).fetchall()
-            items = [dict(row) for row in rows[:limit]]
+            items = [{key: value for key, value in dict(row).items() if key != 'source_ref' or value is not None}
+                     for row in rows[:limit]]
             return {"current_revision": current['revision'], "items": items,
                     "next_before": items[-1]['revision'] if len(rows) > limit else None}
 
@@ -139,15 +142,15 @@ class Policies:
             policy, record_id = self._revision(db, policy_id, revision)
             request = PolicyInput.model_validate({key: policy[key] for key in PolicyInput.model_fields if key in policy}
                                                 | {"expected_revision": expected_revision})
-            result = self._save(db, policy_id, request)
+            result = self._save(db, policy_id, request, source_ref=policy.get('source_ref'))
             self.r.event(db, policy_id, "policy.restored", {"restored_record_id": record_id,
                 "restored_revision": revision, "new_revision": result['policy']['revision'], "actor": "agent" if AUDIT_ACTOR.get() == "agent" else "local-user"})
             self.r.finish_operation(db, operation_id, payload, result)
             return result
 
-    def select_shared(self, project_id, collection_ids, expected_version, operation_id):
+    def select_shared(self, project_id, collection_ids, expected_version, operation_id, *, db=None):
         payload = {"project_id": project_id, "collection_ids": collection_ids, "expected_version": expected_version}
-        with self.r.transaction() as db:
+        with (self.r.transaction() if db is None else nullcontext(db)) as db:
             previous = self.r.operation(db, operation_id, payload)
             if previous is not None:
                 return previous

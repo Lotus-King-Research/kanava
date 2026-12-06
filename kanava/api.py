@@ -64,6 +64,7 @@ from .contracts import (
     Project,
     ProjectCreate,
     ProjectPipelineUpdate,
+    ProjectReadyInput,
     ProjectUpdate,
     ProposalDecision,
     PublicationDocument,
@@ -71,7 +72,6 @@ from .contracts import (
     PublicationRequest,
     ReadingPositionSave,
     ReadingWindow,
-    ProjectReadyInput,
     ReadyInput,
     ResearchInput,
     RestoreInput,
@@ -96,6 +96,7 @@ from .pipeline import Pipeline
 from .policies import Policies
 from .policy_drafts import PolicyDrafts
 from .policy_imports import PolicyImports
+from .project_policy import ProjectPolicy, ProjectPolicyImport, ProjectPolicyStart
 from .projects import Projects
 from .publications import Publications
 from .reading import Reading
@@ -111,6 +112,7 @@ class Services:
     def __init__(self, directory):
         self.workspace = Workspace(Repository(directory))
         self.projects = Projects(self.workspace)
+        self.project_policy = ProjectPolicy(self)
         self.source_editing = SourceEditing(self.projects)
         self.policies = Policies(self.workspace)
         self.policy_imports = PolicyImports(self)
@@ -307,6 +309,18 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     @app.post("/api/projects")
     def create_project(body: ProjectCreate, x_operation_id: str = Header()):
         return services.projects.create(body, x_operation_id)
+
+    @app.post("/api/projects/policy-setup")
+    def create_project_with_policy(body: ProjectPolicyImport, x_operation_id: str = Header()):
+        return services.project_policy.create(body, x_operation_id)
+
+    @app.get("/api/projects/{project_id}/start-context")
+    def project_start_context(project_id: str):
+        return services.project_policy.context(project_id)
+
+    @app.post("/api/projects/{project_id}/start")
+    def start_project_with_policy(project_id: str, body: ProjectPolicyStart, x_operation_id: str = Header()):
+        return services.project_policy.start(project_id, body, x_operation_id)
 
     @app.get("/api/projects/{project_id}")
     def project(project_id: str, request: Request):
@@ -815,33 +829,7 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
 
     @app.post("/api/projects/{project_id}/process")
     def process_project(project_id: str, body: ProcessInput, x_operation_id: str = Header()):
-        payload = {"project_id": project_id, "request": body.model_dump()}
-        with r.transaction() as db:
-            previous = r.operation(db, x_operation_id, payload)
-            if previous is not None:
-                return previous
-            source, _ = r.entity(db, body.source_edition_id, SourceEdition, "source_edition")
-            if source.project_id != project_id or len(set(body.edition_ids)) != len(body.edition_ids):
-                fail("TARGET_MISMATCH", "Choose distinct editions from this project's source edition.")
-            for eid in body.edition_ids:
-                edition = w.edition(db, eid)
-                if (edition.project_id, edition.source_edition_id, edition.text_version_id) != (project_id, source.source_edition_id, source.active_text_version_id):
-                    fail("TARGET_MISMATCH", "Requested editions do not share this exact source edition/version.")
-            # Imported English is never retranslated; it is aligned and accepted as it stands.
-            kept = services.imported_acceptance.imported(db, body.edition_ids)
-            editions = [eid for eid in body.edition_ids if eid not in kept]
-            if not editions:
-                fail("IMPORTED_ENGLISH", "Imported English is never retranslated. Use Align imported English in Processing to accept it unchanged.", 409)
-            result = {"job_id": services.projects._enqueue(db, project_id, body.source_edition_id, editions,
-                automatic=False, max_parallel_segments=body.max_parallel_segments, processing=body.processing)}
-            if kept:
-                result["imported_editions_kept"] = kept
-                w.audit(db, project_id, "pipeline.imported_english_kept", {"edition_ids": kept, "job_id": result["job_id"]})
-            if body.processing is not None and body.processing.mode == "batch":
-                result["requested_batch_size"] = body.processing.batch_size
-            r.finish_operation(db, x_operation_id, payload, result)
-        services.pipeline.wake.set()
-        return result
+        return services.pipeline.enqueue(project_id, body, x_operation_id)
 
     @app.get("/api/execution/preflight")
     def preflight():
