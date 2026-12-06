@@ -26,7 +26,7 @@ import {SelectionBubble} from './selection_bubble';
 import {saveLabels, saveState, type SaveKind} from './save_state';
 import {describe, processingPanel, resumeProcessing, segmentationStatus, type TextStatus} from './processing_status';
 import {OutlineRail} from './outline_rail';
-import {openSuggestions, reviewFindings} from './reviews';
+import {currentReviews, openSuggestions, reviewFindings} from './reviews';
 import {PassageConversation, cap, counted, spell, type PassageSummary} from './passage_conversation';
 import {wordAdoption} from './word_adoption';
 import {boundaryRecovery, wordBoundaries} from './token_boundaries';
@@ -2597,7 +2597,7 @@ class Workbench {
         } finally {confirm.disabled = false;}
       }, 'primary');
       confirm.autofocus = true;
-      modal.append(...(state.needs_policy_review ? [el('p', 'finding', 'Translated under an earlier glossary or guideline revision.')] : []), ...(state.head?.translation_issues??[]).map(f=>el('p','finding',f.note)),...(state.validation_findings??[]).map(f=>el('p','finding',f.message)),...state.terminology_findings.map(f => el('p', 'finding', f.message)), ...state.reviews.flatMap(r => r.findings.map(f => el('p', 'finding', f.note))), confirm);
+      modal.append(...(state.needs_policy_review ? [el('p', 'finding', 'Translated under an earlier glossary or guideline revision.')] : []), ...(state.head?.translation_issues??[]).map(f=>el('p','finding',f.note)),...(state.validation_findings??[]).map(f=>el('p','finding',f.message)),...state.terminology_findings.map(f => el('p', 'finding', f.message)), ...currentReviews(state).flatMap(r => r.findings.map(f => el('p', 'finding', f.note))), confirm);
       return;
     }
     await complete();

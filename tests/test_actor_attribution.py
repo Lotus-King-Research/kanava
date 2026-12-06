@@ -112,6 +112,10 @@ def test_proposal_alignment_commit_preserves_agent_lineage_and_human_behavior(tm
         assert response.status_code == 200, response.text
         corrected = response.json()['draft']
         assert corrected['origin'] == 'accepted_suggestion' and not corrected['alignment_valid']
+        # The conversation names whoever took the suggestion (#328).
+        taker = 'agent' if actor == 'agent' else 'human'
+        taken = client.get(f'/api/editions/{eid}/segments/1').json()['proposals']
+        assert next(p for p in taken if p['proposal_id'] == proposal['proposal_id'])['decided_by'] == taker
         with repo.connection() as db:
             provenance = repo.document(db, corrected['provenance_ref'])
             assert provenance['actor'] == actor and provenance['proposal_ids'] == [proposal['proposal_id']]
@@ -134,6 +138,11 @@ def test_proposal_alignment_commit_preserves_agent_lineage_and_human_behavior(tm
         assert response.status_code == 200, response.text
         committed = response.json()['revision']
         assert committed['revision'] == 2 and committed['origin'] == origin
+        history = client.get(f'/api/editions/{eid}/segments/1/history').json()
+        assert [(item['revision'], item['by']) for item in history] == [(2, taker), (1, 'human')]
+        if actor == 'agent':
+            taken = client.get(f'/api/editions/{eid}/segments/1').json()['proposals']
+            assert next(p for p in taken if p['proposal_id'] == proposal['proposal_id'])['decided_by'] == 'agent'
         with repo.connection() as db:
             change = repo.document(db, committed['change_record_ref'])
             lineage = repo.document(db, change['lineage_ref'])
@@ -369,3 +378,42 @@ def test_source_derivation_and_checkpoint_provenance_follow_request_actor(tmp_pa
             setting, _ = repo.setting(db, version_id, 'source_lineage')
             assert repo.document(db, setting['lineage_ref'])['actor'] == actor
         assert client.post(draft_path + '/finish', json=finish_body).json() == finished
+
+
+def test_a_later_review_supersedes_earlier_findings_and_ready_records_when_it_was_decided(tmp_path):
+    from kanava.contracts import ReviewEvent, ReviewFinding
+    from kanava.storage import now
+
+    app = create_app(tmp_path, enable_workers=False)
+    services, repo = app.state.services, app.state.services.workspace.repo
+    with TestClient(app, base_url='http://127.0.0.1:8743', headers={'X-Kanava-Client': 'browser-client'}) as client:
+        project = client.post('/api/projects', json={'text': 'བོད་ ཡིག།', 'word_matching': False},
+                              headers={'X-Operation-Id': 'supersede-import'}).json()
+        services.pipeline.cli = FixtureCli(services)
+        assert services.pipeline.run_next()
+        eid = project['editions'][0]['translation_edition_id']
+        passage = f'/api/editions/{eid}/segments/1'
+        state = client.get(passage).json()
+        base = state['reviews'][-1]
+        finding = ReviewFinding(code='word_choice', note='Check the wording.', source_token_ids=[], target_spans=[], suggestion=None)
+        # Two later AI reviews of the same revision: one asks for a change, the newest passes.
+        with repo.transaction() as db:
+            for n, (outcome, findings) in enumerate([('changes_requested', [finding]), ('pass', [])]):
+                services.editor.record_review(db, ReviewEvent.model_validate({**{k: base[k] for k in ReviewEvent.model_fields if k in base},
+                    'review_event_id': f'review_later_{n}', 'outcome': outcome, 'findings': findings, 'created_at': now()}))
+        # #330: only the latest AI review is owed an answer; the earlier ones stay readable as history.
+        reviews = client.get(passage).json()['reviews']
+        assert [(r['outcome'], r['superseded']) for r in reviews][-2:] == [('changes_requested', True), ('pass', False)]
+        assert all(r['superseded'] for r in reviews[:-1])
+        assert [r['superseded'] for r in client.get(passage + '/history').json()[0]['reviews']] == [r['superseded'] for r in reviews]
+        # #332: the state says when Ready was decided, so later threads are not covered by it.
+        assert client.get(passage).json()['ready_at'] is None
+        response = client.post(passage + '/ready', json={'revision': 1, 'ready': True, 'acknowledge_findings': True},
+                               headers={'X-Operation-Id': 'supersede-ready'})
+        assert response.status_code == 200, response.text
+        state = client.get(passage).json()
+        with repo.connection() as db:
+            decided, = [row[0] for row in db.execute("SELECT created_at FROM events WHERE entity_id=? AND kind='ready.changed'", (eid,))]
+        assert state['ready'] and state['ready_at'] == decided
+        # Ready's own human review replaces no AI review.
+        assert [(r['reviewer_kind'], r['superseded']) for r in state['reviews']][-2:] == [('ai', False), ('human', False)]
