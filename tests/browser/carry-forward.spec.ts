@@ -1,5 +1,5 @@
 import {test, expect, type Page} from '@playwright/test';
-import {chooseProject} from './navigation_helpers';
+import {chooseProject, menuCommand} from './navigation_helpers';
 
 // Translation memory across a source correction (#47): a localized correction keeps unchanged English with its
 // provenance and offers the earlier wording where the passage or its context changed. Fixture translations are
@@ -152,4 +152,44 @@ test('Finish names what every new edition kept and left for translation, never o
   await page.getByRole('button', {name: 'Finish source edit', exact: true}).click();
   await page.getByRole('button', {name: 'Finish and translate', exact: true}).click();
   await expect(page.locator('#notifications .notice').filter({hasText: 'Kept the English of 5 passages across 3 editions; 10 passages left for translation.'})).toBeVisible();
+});
+
+test('after Finish advances a derived source, Processing translates its current editions only (#343)', async ({page}) => {
+  test.setTimeout(90000);
+  const p = await (await page.request.post('/__test/carry/project', {headers})).json(), pid = p.project.project_id;
+  await page.goto('/'); await chooseProject(page, new RegExp(p.project.title));
+  await expect(row(page, 1)).toContainText('Tibetan script.');
+  const detail = async () => (await page.request.get(`/api/projects/${pid}`)).json();
+  type Ed = {translation_edition_id: string; source_edition_id: string; text_version_id: string};
+  // Settings lists the sources in the project's order, each with its own Edit source.
+  const correct = async (text: string, source = 0) => {
+    await sources(page); await page.getByRole('button', {name: 'Edit source', exact: true}).nth(source).click();
+    await page.getByRole('textbox', {name: 'Source draft passage 3', exact: true}).fill(text);
+    await page.getByLabel('Editorial reason', {exact: true}).fill('Correct the reading of line three.');
+    await expect(page.locator('.source-edit-status')).toHaveText('Source draft saved');
+    await page.getByRole('button', {name: 'Finish source edit', exact: true}).click();
+    await page.getByRole('button', {name: 'Finish and translate', exact: true}).click();
+    await expect(page.getByRole('region', {name: 'Edit source', exact: true})).toHaveCount(0);
+  };
+  // The first correction derives a source; the second advances that derived source to a new version.
+  await correct('སེམས་ ཉིད་ཀྱི།');
+  const first = await detail(), derived = first.source_editions.find((s: {is_original: boolean}) => !s.is_original);
+  const earlier: Ed[] = first.editions.filter((e: Ed) => e.source_edition_id === derived.source_edition_id);
+  expect(earlier).toHaveLength(2);
+  const kept = await Promise.all(earlier.map(async e => (await (await page.request.get(`/api/editions/${e.translation_edition_id}/segments/1`)).json()).head.target_text));
+  await correct('སེམས་ ཉིད་ཀྱིས།', first.source_editions.indexOf(derived));
+  const second = await detail(), advanced = second.source_editions.find((s: {source_edition_id: string}) => s.source_edition_id === derived.source_edition_id);
+  expect(advanced.active_text_version_id).not.toBe(derived.active_text_version_id);
+  const current = second.editions.filter((e: Ed) => e.source_edition_id === derived.source_edition_id && e.text_version_id === advanced.active_text_version_id).map((e: Ed) => e.translation_edition_id);
+  expect(current).toHaveLength(2);
+
+  await menuCommand(page, 'Processing');
+  const sent = page.waitForResponse(r => r.url().endsWith(`/api/projects/${pid}/process`) && r.request().method() === 'POST');
+  await page.getByRole('region', {name: 'Processing', exact: true}).getByRole('button', {name: 'Translate untranslated passages', exact: true}).click();
+  const response = await sent;
+  expect(response.ok(), await response.text()).toBeTruthy();
+  expect([...response.request().postDataJSON().edition_ids].sort()).toEqual([...current].sort());
+  // The earlier version's editions keep their translations as they were.
+  for (const [index, e] of earlier.entries())
+    expect((await (await page.request.get(`/api/editions/${e.translation_edition_id}/segments/1`)).json()).head.target_text).toBe(kept[index]);
 });
