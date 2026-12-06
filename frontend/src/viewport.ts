@@ -33,6 +33,25 @@ type ViewWindow = {text_version_id: string; units: ViewUnit[]; annotations: Note
 type Index = {text_version_id: string; total: number; items: Item[]; counts?: Record<string, number>; workspace_position?: PositionState; first_window?: ViewWindow | null};
 export const layouts: Record<Layout, string> = {target_source: 'Translation + Tibetan', target: 'Translation', target_phonetics: 'Translation + phonetics', target_phonetics_source: 'Translation + phonetics + Tibetan', source: 'Tibetan'};
 
+function positionKey(libraryId: string, mode: string, path: string) {return `kanava-${mode}:${libraryId}:${path}`;}
+function recoveredPosition(key: string): ReadingPosition | null {
+  let pending: ReadingPosition | null = null;
+  try {pending = JSON.parse(recoveryStorage.getItem(key) ?? 'null')?.position ?? null;} catch { /* Retain an unreadable recovery copy. */ }
+  return pending && Number.isSafeInteger(pending.segment_id) && Number.isSafeInteger(pending.offset) && pending.offset >= 0 && Number.isFinite(pending.inset) && Math.abs(pending.inset) <= 2000 && ['source', 'target', 'phonetic'].includes(pending.side) && Object.hasOwn(layouts, pending.layout) ? pending : null;
+}
+function readingIndexUrl(edition: Edition, view: 'editor' | 'reader', query: string, scope: string, status: string, pending: ReadingPosition | null) {
+  const params = new URLSearchParams({query, scope, status, view});
+  if (pending?.text_version_id === edition.text_version_id) params.set('recovered_segment', String(pending.segment_id));
+  return `/editions/${edition.translation_edition_id}/reading-index?${params}`;
+}
+export function readIndexForOpening(edition: Edition, libraryId: string, view: 'editor' | 'reader', query: string, scope: string, status: string) {
+  const pending = recoveredPosition(positionKey(libraryId, view === 'editor' ? 'editing' : 'reading', edition.translation_edition_id));
+  const url = readingIndexUrl(edition, view, query, scope, status, pending);
+  const read = api<Index>(url);
+  void read.catch(() => {});
+  return {url, read};
+}
+
 // Prefix sums retain measured heights without scanning 20,000 rows for every scroll event.
 class Heights {
   values: number[]; private tree: Float64Array;
@@ -104,28 +123,23 @@ export class TextViewport {
     if (this.segmentation.textContent !== text) this.segmentation.textContent = text;
   }
   private get mode() { return this.editor ? 'editing' : 'reading'; }
-  private get key() { return `kanava-${this.mode}:${this.libraryId}:${this.editor?.dataPath ?? this.edition.translation_edition_id}`; }
+  private get key() { return positionKey(this.libraryId, this.mode, this.editor?.dataPath ?? this.edition.translation_edition_id); }
   private endpoint(part: 'index' | 'window' | 'position') { return this.editor?.dataPath ? `${this.editor.dataPath}/${part}` : `/editions/${this.edition.translation_edition_id}/${part === 'index' ? 'reading' : this.mode}-${part}`; }
 
   contains(id:number) { return this.indices.has(id); }
-  async mount(query = '', scope = 'all', status = 'all') {
-    let pending: ReadingPosition | null = null;
-    try { pending = JSON.parse(recoveryStorage.getItem(this.key) ?? 'null')?.position ?? null; } catch { /* Retain an unreadable recovery copy. */ }
-    const valid = pending && Number.isSafeInteger(pending.segment_id) && Number.isSafeInteger(pending.offset) && pending.offset >= 0 && Number.isFinite(pending.inset) && Math.abs(pending.inset) <= 2000 && ['source', 'target', 'phonetic'].includes(pending.side) && Object.hasOwn(layouts, pending.layout) ? pending : null;
-    const params = new URLSearchParams({query, scope, status});
+  async mount(query = '', scope = 'all', status = 'all', opening?: ReturnType<typeof readIndexForOpening>) {
+    const pending = recoveredPosition(this.key);
     const sourceEditor = !!this.editor?.dataPath;
-    if (!sourceEditor) {
-      params.set('view', this.editor ? 'editor' : 'reader');
-      if (valid?.text_version_id === this.edition.text_version_id) params.set('recovered_segment', String(valid.segment_id));
-    }
+    const url = sourceEditor ? `${this.endpoint('index')}?${new URLSearchParams({query, scope, status})}`
+      : readingIndexUrl(this.edition, this.editor ? 'editor' : 'reader', query, scope, status, pending);
     const [index, position] = await Promise.all([
-      api<Index>(`${this.endpoint('index')}?${params}`),
+      opening?.url === url ? opening.read : api<Index>(url),
       sourceEditor ? api<PositionState>(this.endpoint('position')) : undefined,
     ]);
     const state = position ?? index.workspace_position ?? await api<PositionState>(this.endpoint('position'));
     if (!this.alive) return; this.index = index; this.version = state.version;
-    const recovered = valid?.text_version_id === index.text_version_id;
-    this.position = recovered ? valid : state.position;
+    const recovered = pending?.text_version_id === index.text_version_id;
+    this.position = recovered ? pending : state.position;
     if (this.position?.text_version_id !== index.text_version_id) this.position = null;
     if (this.editor && this.position?.side === 'phonetic') this.position = {...this.position, side: 'source', offset: 0};
     this.layout = this.position?.layout && this.position.layout in layouts ? this.position.layout : 'target_source'; this.canvas.dataset.parts = String(this.parts);
