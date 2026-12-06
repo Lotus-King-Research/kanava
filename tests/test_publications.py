@@ -582,7 +582,6 @@ def test_saved_publication_preview_and_deletion_without_html_output(published):
 
 
 def test_reader_publication_requires_final_and_resumes_a_github_branch(published, monkeypatch):
-    from base64 import b64encode
     from types import SimpleNamespace
 
     import httpx
@@ -621,9 +620,12 @@ def test_reader_publication_requires_final_and_resumes_a_github_branch(published
                 return httpx.Response(200, json={'tree': {'sha': 'main-tree'}})
             if path == '/git/commits/branch-sha':
                 return httpx.Response(200, json={'message': remote['message']})
-            assert path == '/contents/public/reader-config.json'
             assert request.url.params['ref'] == 'main-sha'
-            return httpx.Response(200, json={'content': b64encode(b'{"works":[{"id":"existing"}]}').decode()})
+            assert request.headers['Accept'] == 'application/vnd.github.raw+json'
+            if path == '/contents/public/reader-config.json':
+                return httpx.Response(200, content=b'{"works":[{"id":"existing"}]}')
+            assert path == '/contents/public/index.html'
+            return httpx.Response(200, content=b'<script id="reader-config" type="application/json">{}</script>')
         data = json.loads(request.content)
         if path == '/git/trees':
             assert not uploads and data['base_tree'] == 'main-tree'
@@ -659,9 +661,11 @@ def test_reader_publication_requires_final_and_resumes_a_github_branch(published
         history = app.get(f'/api/projects/{final.project_id}/publication-history')
         assert history.json()[0]['reader_publication'] == result.json()
         assert plain_token not in result.text + history.text
-    assert remote['attempts'] == 2 and len(uploads) == 3
+    assert remote['attempts'] == 2 and len(uploads) == 5
     original, published_work = json.loads(uploads['public/reader-config.json'])['works']
     assert original == {'id': 'existing'} and published_work['restricted']
+    assert uploads['public/reader-config.json'] in uploads['public/index.html']
+    assert '?work=existing' in uploads['public/sitemap.xml'] and published_work['id'] not in uploads['public/sitemap.xml']
     for role, name in [('source', 'source.md'), ('english', 'translation.md')]:
         path = published_work[role + 'Url'].split('/main/', 1)[1]
         assert path.endswith('/' + name) and 'schema: paired-text/2' in uploads[path]

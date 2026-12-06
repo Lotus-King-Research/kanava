@@ -17,6 +17,9 @@ from .source_content import image_media
 
 REPOSITORY = 'Lotus-King-Research/Reader'
 CATALOG = 'public/reader-config.json'
+INDEX = 'public/index.html'
+SITEMAP = 'public/sitemap.xml'
+ORIGIN = 'https://reader.padma.io'
 TEXT_LIMIT = 4 * 1024 * 1024
 
 
@@ -79,7 +82,11 @@ def files(document, publication_id, assets, restricted):
     return entry, target_path, output
 
 
-def catalogue(value, entry):
+def catalogue_files(config, index_html, entry):
+    try:
+        value = json.loads(config)
+    except ValueError:
+        fail('READER_CATALOGUE_INVALID', 'The Reader catalogue is unavailable or invalid.', 502)
     if not isinstance(value, dict) or not isinstance(value.get('works'), list):
         fail('READER_CATALOGUE_INVALID', 'The Reader catalogue is unavailable or invalid.', 502)
     for index, work in enumerate(value['works']):
@@ -90,11 +97,30 @@ def catalogue(value, entry):
             break
     else:
         value['works'].append(entry)
-    return json.dumps(value, ensure_ascii=False, indent=2) + '\n'
+    config = json.dumps(value, ensure_ascii=False, indent=2)
+    # Match Reader's build for a catalogue-only change. The embedded engines and font are already built.
+    serialized = config.replace('<', r'\u003c').replace('\u2028', r'\u2028').replace('\u2029', r'\u2029')
+    slot = r'(<script id="reader-config" type="application/json">)[\s\S]*?(</script>)'
+    index_html, replacements = re.subn(slot, lambda match: f'{match[1]}\n{serialized}\n{match[2]}', index_html)
+    if replacements != 1:
+        fail('READER_CATALOGUE_INVALID', 'The standalone Reader page is missing its catalogue slot.', 502)
+    urls = [ORIGIN + '/']
+    for work in value['works']:
+        if not isinstance(work, dict) or work.get('restricted') is True:
+            continue
+        work_id = work.get('id')
+        if isinstance(work_id, str) and re.fullmatch(r'[A-Za-z0-9._-]+', work_id):
+            urls.append(f'{ORIGIN}/?work={work_id}')
+    sitemap = ['<?xml version="1.0" encoding="UTF-8"?>',
+               '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+               *(f'  <url><loc>{url}</loc></url>' for url in urls), '</urlset>']
+    return {CATALOG: config + '\n', INDEX: index_html, SITEMAP: '\n'.join(sitemap) + '\n'}
 
 
-def github_request(client, method, path, *, accept=(), **options):
+def github_request(client, method, path, *, accept=(), raw=False, **options):
     try:
+        if raw:
+            options['headers'] = {'Accept': 'application/vnd.github.raw+json'}
         response = client.request(method, f'/repos/{REPOSITORY}{path}', **options)
         if response.status_code in accept:
             return None
@@ -102,7 +128,7 @@ def github_request(client, method, path, *, accept=(), **options):
             if response.status_code in {401, 403, 404}:
                 fail('READER_GITHUB_ACCESS', 'Use a GitHub credential with Contents and Pull requests write access to Reader.', 403)
             fail('READER_GITHUB_FAILED', f'GitHub declined the Reader operation (HTTP {response.status_code}).', 502)
-        return response.json()
+        return response.content.decode('utf-8') if raw else response.json()
     except (httpx.RequestError, ValueError):
         fail('READER_GITHUB_FAILED', 'GitHub could not complete the Reader operation. Retry this saved publication.', 502)
 
@@ -141,12 +167,10 @@ def publish(document, publication_id, assets, restricted, token):
             else:
                 parent = github_request(client, 'GET', '/git/ref/heads/main')['object']['sha']
                 tree_base = github_request(client, 'GET', f'/git/commits/{parent}')['tree']['sha']
-                config = github_request(client, 'GET', f'/contents/{CATALOG}', params={'ref': parent})
-                try:
-                    current = json.loads(base64.b64decode(config['content']))
-                except (KeyError, TypeError, ValueError):
-                    fail('READER_CATALOGUE_INVALID', 'The Reader catalogue is unavailable or invalid.', 502)
-                tree = [{'path': CATALOG, 'mode': '100644', 'type': 'blob', 'content': catalogue(current, entry)}]
+                config = github_request(client, 'GET', f'/contents/{CATALOG}', params={'ref': parent}, raw=True)
+                index = github_request(client, 'GET', f'/contents/{INDEX}', params={'ref': parent}, raw=True)
+                tree = [{'path': path, 'mode': '100644', 'type': 'blob', 'content': value}
+                        for path, value in catalogue_files(config, index, entry).items()]
                 for path, data in output.items():
                     if path.endswith('.md'):
                         blob = {'content': data.decode('utf-8')}
@@ -171,4 +195,4 @@ def publish(document, publication_id, assets, restricted, token):
             fail('READER_GITHUB_FAILED', 'GitHub did not create a Reader pull request. Retry this saved publication.', 502)
         pull = pulls[0]
     return {'pull_request_url': f'https://github.com/{REPOSITORY}/pull/{pull["number"]}',
-            'reader_url': 'https://reader.padma.io/?' + urlencode({'work': entry['id'], 'file': target_path})}
+            'reader_url': ORIGIN + '/?' + urlencode({'work': entry['id'], 'file': target_path})}
