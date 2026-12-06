@@ -36,7 +36,9 @@ test('a localized source correction keeps unchanged English with its provenance 
   await expect(page.getByRole('dialog')).toContainText('Unchanged passages keep their English');
   await page.getByRole('button', {name: 'Finish and translate', exact: true}).click();
   await expect(page.getByRole('region', {name: 'Edit source', exact: true})).toHaveCount(0);
-  await expect(page.locator('#notifications .notice').filter({hasText: 'Kept the English of 2 unchanged passages; translating 3 changed or neighbouring passages.'})).toBeVisible();
+  // Both new editions are counted. Three passages in each could not keep their English; only one of them changed, so
+  // none is called changed.
+  await expect(page.locator('#notifications .notice').filter({hasText: 'Kept the English of 4 passages across 2 editions; 6 passages left for translation.'})).toBeVisible();
 
   // The new edition already holds the unchanged lines; the corrected line and its neighbours wait for translation.
   const eid = await page.getByLabel('Translation edition', {exact: true}).inputValue();
@@ -131,4 +133,23 @@ test('a carried working draft whose word links travelled is only waiting to be a
   await page.getByLabel('Translation edition', {exact: true}).selectOption(child); await show(page, 1);
   await expect(conversation(page).locator('.conv-overview')).toContainText('Its word links were checked again; it is waiting to be accepted.');
   await expect(conversation(page).locator('.conv-overview')).not.toContainText('aligned');
+});
+
+test('Finish names what every new edition kept and left for translation, never one edition’s counts alone', async ({page}) => {
+  const p = await (await page.request.post('/__test/carry/project', {headers})).json();
+  await page.goto('/'); await chooseProject(page, new RegExp(p.project.title));
+  await expect(row(page, 1)).toContainText('Tibetan script.');
+  // A third edition's counts are added to the real answer for both editions: the notice sums them, it never picks one.
+  await page.route('**/source-drafts/**/finish', async route => {
+    const response = await route.fetch(); const body = await response.json();
+    body.carry_forward = [...body.carry_forward, {...body.carry_forward[0], translation_edition_id: 'third', carried: 1, translate: 4}];
+    await route.fulfill({response, json: body});
+  });
+  await sources(page); await page.getByRole('button', {name: 'Edit source', exact: true}).click();
+  await page.getByRole('textbox', {name: 'Source draft passage 3', exact: true}).fill('སེམས་ ཉིད་ཀྱི།');
+  await page.getByLabel('Editorial reason', {exact: true}).fill('Correct the reading of line three.');
+  await expect(page.locator('.source-edit-status')).toHaveText('Source draft saved');
+  await page.getByRole('button', {name: 'Finish source edit', exact: true}).click();
+  await page.getByRole('button', {name: 'Finish and translate', exact: true}).click();
+  await expect(page.locator('#notifications .notice').filter({hasText: 'Kept the English of 5 passages across 3 editions; 10 passages left for translation.'})).toBeVisible();
 });

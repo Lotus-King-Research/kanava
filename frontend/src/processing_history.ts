@@ -64,12 +64,14 @@ export async function processingHistory(root: HTMLElement, projectId: string, so
   for (const status of imported) root.append(importedPanel(status, refresh));
   const translatable = editionIds.filter(id => !imported.some(status => status.edition_id === id));
   // A run's progress also updates its Imported English section in place. Refreshes can overlap; only the
-  // newest may draw, so an answer read before the run finished never replaces a later one.
-  let importedTicket = 0;
+  // newest answer so far may draw, so one read before the run finished never replaces a later one. A newer
+  // refresh that fails draws nothing and does not discard an older answer still on its way.
+  let importedTicket = 0, importedDrawn = 0;
   if (imported.length) root.addEventListener('kanava:processing-updated', () => void (async () => {
     const ticket = ++importedTicket;
     const statuses = await importedEditions(imported.map(item => item.edition_id));
-    if (ticket !== importedTicket || !root.isConnected) return;
+    if (ticket < importedDrawn || !root.isConnected) return;
+    importedDrawn = ticket;
     for (const status of statuses) root.querySelector<HTMLElement>(`.imported-english[data-edition="${status.edition_id}"]`)?.replaceWith(importedPanel(status, refresh));
   })().catch(report));
   const rows = new Map<string, {updated: string; render: (detail: RunDetail) => void}>();
