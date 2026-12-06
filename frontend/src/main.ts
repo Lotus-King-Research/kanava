@@ -13,7 +13,7 @@ import {processingControls} from './processing_controls';
 import {pipelineControls, pipelineDefaults, pipelineStages, type PipelineStage, wordMatchingHint} from './project_pipeline';
 import {matchPlace, ProjectSearch, type ProjectMatch, type ProjectQuery} from './project_search';
 import {phoneticEditor, flushPhonetics, pendingPhonetics, phoneticComposing} from './phonetic_editing';
-import {loadWorkspace, updateWorkspace, flushWorkspace, workspacePending, workspacePanel} from './workspace_preferences';
+import {loadWorkspace, readWorkspace, updateWorkspace, flushWorkspace, workspacePending, workspacePanel} from './workspace_preferences';
 import {flushPolicies, pendingPolicies, policyComposing} from './policy_drafts';
 import {clearAlignmentHighlight, highlightAlignment} from './alignment_selection';
 import {alignmentProposals} from './alignment_proposals';
@@ -326,13 +326,17 @@ class Workbench {
     });
     document.addEventListener('input',()=>requestAnimationFrame(()=>this.syncToolbar()));
     document.addEventListener('focusin',event=>{if(event.target instanceof HTMLElement&&event.target.closest('.thread-pane textarea,.version-inspector')){this.editingSelection=null;this.syncToolbar();}});
+    let link: ProjectLink | null = null;
+    try {link = readProjectLink();} catch (error) {report(error);}
+    const entry = link?.project ?? recoveryStorage.getItem('kanava-project');
+    const opening = entry ? this.readProject(entry, link?.view) : undefined;
     await this.appearance.load();
     void Promise.all([document.fonts.load('24px \"Noto Serif Tibetan\"', 'བོད་'), document.fonts.load('19px Lora', 'Translation')]).then(fonts => { if (fonts.some(f => f.length === 0)) notify('A bundled font could not load. The current display is using a fallback.', true); }).catch(report);
-    try {const link = readProjectLink(); if (link) {this.restoring = true; const prior = (history.state as Visit | null)?.kanava; await this.openBookmark(link, prior?.project === link.project && prior.edition === link.edition && prior.view === link.view);}} catch (error) {report(error);} finally {this.restoring = false;}
+    try {if (link) {this.restoring = true; const prior = (history.state as Visit | null)?.kanava; await this.openBookmark(link, prior?.project === link.project && prior.edition === link.edition && prior.view === link.view, opening);}} catch (error) {report(error);} finally {this.restoring = false;}
     if (!this.project && !this.fullscreen) {
       const previous = recoveryStorage.getItem('kanava-project');
       if (previous) {
-        try {await this.openProject(previous, {project: previous}, true);}
+        try {await this.openProject(previous, {project: previous}, true, !link && previous === entry ? opening : undefined);}
         catch (error) {if (!(error instanceof ApiError && error.status === 404)) report(error);}
       }
     }
@@ -536,9 +540,9 @@ class Workbench {
     });
   }
   private async goToText(id: string) {await this.jump(() => this.openProject(id));}
-  private async openBookmark(link: ProjectLink, recoverSurface = false) {
+  private async openBookmark(link: ProjectLink, recoverSurface = false, opening?: ReturnType<Workbench['readProject']>) {
     if (this.project?.project.project_id !== link.project) {
-      try {await this.openProject(link.project, link, recoverSurface);}
+      try {await this.openProject(link.project, link, recoverSurface, opening);}
       catch (error) {
         if (error instanceof ApiError && error.status === 404) throw new Error('This linked project is unavailable in the current library.');
         throw error;
@@ -1079,11 +1083,20 @@ class Workbench {
     modal.append(choices, lead, metadata, textPart, goldenPart, importPart, footer);
     choose(way, false);
   }
-  private async openProject(id: string, link?: ProjectLink, recoverSurface = false) {
+  private readProject(id: string, view?: ProjectLink['view']) {
+    const detail = retryRead<ProjectDetail>(`/projects/${id}`);
+    const workspace = readWorkspace(id);
+    const appearance = view === 'editor' || view === 'reader' ? this.appearance.readContext(id, view) : undefined;
+    // A missing bookmark or Golden Edition can leave optional reads unused.
+    void detail.catch(() => {}); void workspace.catch(() => {}); void appearance?.catch(() => {});
+    return {detail, workspace, appearance};
+  }
+  private async openProject(id: string, link?: ProjectLink, recoverSurface = false, opening?: ReturnType<Workbench['readProject']>) {
     const sequence = ++this.loadSequence;
     await this.flush();
     if (sequence !== this.loadSequence) return;
-    const project = await retryRead<ProjectDetail>(`/projects/${id}`);
+    const reads = opening ?? this.readProject(id, link?.view);
+    const project = await reads.detail;
     if (sequence !== this.loadSequence) return;
     if (link && (project.project.project_id !== id || project.project.archived)) throw new ApiError('NOT_FOUND', 'This linked project is unavailable in the current library.', 404);
     const linkedEdition = link?.edition ? project.editions.find(e => e.translation_edition_id === link.edition && e.project_id === id && !e.archived) : null;
@@ -1106,12 +1119,13 @@ class Workbench {
     }
     let saved: {view?: 'editor' | 'reader'; editionId?: string; projectSourceId?: string; projectSourceVersion?: string; sourceDraftId?: string | null; searchQuery?:string; searchScope?:string; passageFilter?:string} = {};
     try { const parsed = JSON.parse(recoveryStorage.getItem(`kanava-workspace:${this.appearance.libraryId}:${id}`) ?? '{}'); if (parsed && typeof parsed === 'object') saved = parsed; } catch { /* Invalid navigation preferences do not block a project. */ }
-    const portable = await loadWorkspace(id, this.appearance.libraryId); if (sequence !== this.loadSequence) return;
+    const remoteWorkspace = await reads.workspace; if (sequence !== this.loadSequence) return;
+    const portable = await loadWorkspace(id, this.appearance.libraryId, remoteWorkspace); if (sequence !== this.loadSequence) return;
     if (portable.version > 0 || portable.preferences.editionId) saved = {...portable.preferences, editionId: portable.preferences.editionId ?? undefined, projectSourceId: portable.preferences.projectSourceId ?? undefined, projectSourceVersion: portable.preferences.projectSourceVersion ?? undefined};
     this.searchQuery=typeof saved.searchQuery==='string'?saved.searchQuery:'';this.searchScope=scopes.some(([value])=>value===saved.searchScope)?saved.searchScope!:'all';this.passageFilter=passageFilters.some(([value])=>value===saved.passageFilter)?saved.passageFilter!:'all';
     // A Publish link opens the text in its own mode under Publish.
     this.view = link?.view === 'editor' || link?.view === 'reader' ? link.view : saved.view === 'reader' ? 'reader' : 'editor';
-    await this.appearance.setContext(id, this.view); if (sequence !== this.loadSequence) return;
+    await this.appearance.setContext(id, this.view, reads.appearance); if (sequence !== this.loadSequence) return;
     this.project = project; this.edition = linkedEdition ?? (saved.projectSourceId === project.project.selected_source_edition_id && saved.projectSourceVersion === project.source_editions.find(s => s.source_edition_id === project.project.selected_source_edition_id)?.active_text_version_id ? project.editions.find(e => !e.archived && e.translation_edition_id === saved.editionId) : null) ?? project.editions.find(e => !e.archived && e.source_edition_id === project.project.selected_source_edition_id && e.text_version_id === project.source_editions.find(s => s.source_edition_id === project.project.selected_source_edition_id)?.active_text_version_id && e.purpose === 'readable') ?? project.editions.find(e => !e.archived) ?? null;
     this.active = null; this.activeState = null; this.editingSelection=null; this.selected = null; this.status = null; this.statusSignature = ''; recoveryStorage.setItem('kanava-project', id); this.rememberText(id);
     if (this.edition) this.publication?.follow(project, this.edition); else this.closePublish();

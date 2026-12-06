@@ -183,7 +183,9 @@ class Management:
 
     def preferences(self, project_id, request=None):
         from .completion_contracts import WorkspacePreferences
-        with self.r.transaction() as db:
+        with (self.r.transaction() if request is not None else self.r.connection()) as db:
+            if request is None:
+                db.execute('BEGIN')
             self.r.entity(db, project_id, Project, 'project')
             key = self.r.personal_key('workspace')
             data, version = self.r.setting(db, project_id, key, {})

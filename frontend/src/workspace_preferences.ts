@@ -36,8 +36,9 @@ async function mergeChoices(base: WorkspacePreferences, local: WorkspacePreferen
     modal.addEventListener('close', () => { if (!committed) reject(new Error('Workspace settings conflict between windows. Settings in this window remain active.')); });
   });
 }
-export async function loadWorkspace(projectId: string, libraryId: string): Promise<Saved> {
-  const remote = await retryRead<Saved>(`/projects/${projectId}/workspace`), key = `kanava-workspace-journal:${libraryId}:${projectId}`;
+export function readWorkspace(projectId: string) {return retryRead<Saved>(`/projects/${projectId}/workspace`);}
+export async function loadWorkspace(projectId: string, libraryId: string, remote: Saved): Promise<Saved> {
+  const key = `kanava-workspace-journal:${libraryId}:${projectId}`;
   let preferences = remote.preferences, dirty = false;
   const old = states.get(projectId);
   if (old?.dirty) { preferences = await mergeChoices(old.base, old.preferences, remote.preferences); dirty = !equal(preferences, remote.preferences); }

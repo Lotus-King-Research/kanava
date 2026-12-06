@@ -69,9 +69,11 @@ class Publications:
             fonts.append(PublicationFont(filename=name, content_ref=self.r.artifact(db, content, media), media_type=media))
         return self.r.artifact(db, raw, 'application/json'), fonts
 
-    def target(self, db, edition, segment, policy):
-        head = self.w.head(db, edition.translation_edition_id, segment.segment_id)
-        draft = self.w.draft(db, edition.translation_edition_id, segment.segment_id)
+    def target(self, db, edition, segment, policy, *, revisions=None):
+        if revisions is None:
+            eid, sid = edition.translation_edition_id, segment.segment_id
+            revisions = self.w.head(db, eid, sid), self.w.draft(db, eid, sid)
+        head, draft = revisions
         pair_ref, draft_ref, policy_ref, ready_ref = None, None, None, None
         text, marks, ready, diagnostics = None, [], False, []
         if head:
@@ -283,7 +285,7 @@ class Publications:
             self.r.finish_operation(db, operation_id, payload, document.model_dump())
             return document
 
-    def preview(self, project_id, request, start=0, limit=30):
+    def preview(self, project_id, request, start=0, limit=30, *, workbench_fonts=False):
         if start < 0 or not 1 <= limit <= 100:
             fail('SCHEMA_INVALID', 'Choose a valid bounded preview page.')
         from .publication_render import render_html
@@ -292,7 +294,13 @@ class Publications:
             # Even font/style artifacts and operation records are not committed.
             self.capture(project_id, request, identity('preview_'), _preview=(start, limit))
         except _UnsavedPreview as result:
-            return {'html': render_html(result.document, result.style, result.fonts, result.assets).decode('utf-8'),
+            if workbench_fonts and (self.r.directory / 'fonts').is_dir():
+                # The development server can serve bundled fonts while a restored library retains older ones.
+                bundled = json.loads((FONTS / 'manifest.json').read_bytes())['resources']
+                captured = {font.filename: font.content_ref for font in result.document.fonts}
+                workbench_fonts = all(captured.get(font['file']) == font['sha256'] for font in bundled)
+            return {'html': render_html(result.document, result.style, result.fonts, result.assets,
+                                        workbench_fonts=workbench_fonts).decode('utf-8'),
                 'total_units': result.total, 'start': result.start, 'shown_units': len(result.document.units),
                 'next_start': result.start + len(result.document.units) if result.start + len(result.document.units) < result.total else None,
                 'diagnostics': [d.model_dump() for d in result.document.diagnostics],
