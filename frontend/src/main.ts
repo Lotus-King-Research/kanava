@@ -24,7 +24,7 @@ import {QuickOpen, score, settled, type Entry, type Source} from './quick_open';
 import {FindBar, scopes, type Find} from './find_bar';
 import {SelectionBubble} from './selection_bubble';
 import {saveLabels, saveState, type SaveKind} from './save_state';
-import {describe, processingPanel, resumeProcessing, segmentationStatus, type TextStatus} from './processing_status';
+import {connectionMessage, describe, processingPanel, resumeProcessing, segmentationStatus, type ConnectionCheck, type TextStatus} from './processing_status';
 import {OutlineRail} from './outline_rail';
 import {currentReviews, openSuggestions, reviewFindings} from './reviews';
 import {PassageConversation, cap, counted, spell, type PassageSummary} from './passage_conversation';
@@ -1303,7 +1303,7 @@ class Workbench {
     processingPanel(panel.body, this.status?.processing ?? null, {projectId: project.project.project_id, pipeline: project.pipeline,
       history: async () => {await panel.set(false); await this.commands.run('processing.history');},
       settings: async () => {await panel.set(false); await this.openSettings('processing');},
-      check: async () => {const result = await api<{cli_version: string; authentication: string}>('/execution/preflight'); notify(`The AI is connected (${result.cli_version}).`);},
+      check: async () => {notify(connectionMessage(await api<ConnectionCheck>('/execution/preflight')));},
       changed: () => this.pollProcessing()});
   }
   private setPipeline(project: ProjectDetail, stage: PipelineStage) {

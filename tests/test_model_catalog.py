@@ -188,3 +188,19 @@ def test_policy_filters_old_settings_refresh_and_manual_choices(library, monkeyp
     for provider, name in [('codex', 'gpt-10.4-sol'), ('claude', 'claude-sonnet-6'),
                            ('gemini', 'gemini-5.1-carbon'), ('gemini', 'gemini-5-neon')]:
         assert model_catalog.model_allowed(provider, name)
+
+
+def test_preflight_names_the_provider_it_checked_and_the_reviewer(tmp_path, monkeypatch):
+    """#325: a passing check says it checked the translation provider, and which provider reviews use."""
+    app = create_app(tmp_path / 'library', enable_workers=False)
+    checked = []
+    monkeypatch.setattr(app.state.services.pipeline.cli, 'preflight',
+                        lambda profile: checked.append(profile) or {'schema_version': 1, 'cli_version': 'codex-cli 0.170.0'})
+    repo = app.state.services.workspace.repo
+    with repo.connection() as db:
+        catalog, _ = model_catalog.load(repo, db)
+    with TestClient(app, base_url='http://127.0.0.1') as client:
+        result = client.get('/api/execution/preflight').json()
+    assert result['role'] == 'translation' and result['cli_version'] == 'codex-cli 0.170.0'
+    assert result['provider'] == catalog.select('translation').provider and checked[0].model == catalog.select('translation').model
+    assert result['review_provider'] == catalog.select('review').provider
