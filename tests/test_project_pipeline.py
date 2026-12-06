@@ -84,6 +84,7 @@ def test_portable_restore_waits_for_resume_after_provider_recovery(app, tmp_path
         fail('AUTHENTICATION_REQUIRED', CODEX_SESSION_REJECTED)
 
     monkeypatch.setattr(pipeline.cli, 'preflight', expired)
+    monkeypatch.setattr(pipeline, '_codex_sign_in_at', lambda: None)
     assert pipeline.run_next()
     before = pipeline.detail(job)
     assert before['job']['state'] == before['run']['state'] == 'blocked'
