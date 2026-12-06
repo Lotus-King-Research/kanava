@@ -1624,7 +1624,8 @@ class Workbench {
     this.unresolvedFlight=true;
     try {
       await this.flush();
-      const result=await api<{segment_id:number|null;remaining:number}>(`/editions/${eid}/unresolved?after=${from}&direction=${direction}&query=${encodeURIComponent(query)}&scope=${scope}&status=${status}`);
+      const wrap = afterReady === undefined ? '' : '&wrap=true';
+      const result=await api<{segment_id:number|null;remaining:number}>(`/editions/${eid}/unresolved?after=${from}&direction=${direction}&query=${encodeURIComponent(query)}&scope=${scope}&status=${status}${wrap}`);
       if(!current())return;
       if(result.segment_id===null){if(afterReady===undefined)notify(result.remaining?`No ${direction>0?'later':'earlier'} unresolved passage in these results.`:'No unresolved passages in these results.');return;}
       if(!this.viewport?.contains(result.segment_id))await this.loadRows();
