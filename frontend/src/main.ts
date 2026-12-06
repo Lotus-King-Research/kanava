@@ -498,9 +498,11 @@ class Workbench {
     };
     const terms: Source = async (query, signal) => {
       if (!projectId || !edition || !query || /^\d+$/.test(query) || !await settled(signal)) return [];
-      const page = await api<{entries: {kind: string; collection_id: string; collection_name: string; entry_id: string; cells?: string[]}[]}>(`/projects/${projectId}/glossary/search?` + new URLSearchParams({edition_id: edition.translation_edition_id, query, collection: 'all', offset: '0', limit: '8'}));
+      const page = await api<{entries: {kind: string; collection_id: string; collection_name: string; entry_id: string; cells?: string[]; editable: boolean}[]}>(`/projects/${projectId}/glossary/search?` + new URLSearchParams({edition_id: edition.translation_edition_id, query, collection: 'all', offset: '0', limit: '8'}));
       if (signal.aborted) return [];
-      return page.entries.filter(entry => entry.kind === 'glossary').slice(0, 8).map(entry => ({id: 'term:' + entry.entry_id, title: entry.cells?.[0] || 'Unfinished term', titleLang: 'bo', detail: [entry.cells?.[1], entry.collection_name].filter(Boolean).join(' · '), section: 'Glossary terms', run: () => this.openGlossaryTable(entry.collection_id, entry.entry_id)}));
+      // A term Glossary offers only to browse and copy (another project's collection) opens there, never in the table.
+      return page.entries.filter(entry => entry.kind === 'glossary').slice(0, 8).map(entry => ({id: 'term:' + entry.entry_id, title: entry.cells?.[0] || 'Unfinished term', titleLang: 'bo', detail: [entry.cells?.[1], entry.collection_name].filter(Boolean).join(' · '), section: 'Glossary terms',
+        run: async () => {if (entry.editable) return this.openGlossaryTable(entry.collection_id, entry.entry_id); await this.openPanel('glossary'); await this.glossaryPane?.find(entry.cells?.[0] || query, entry.entry_id);}}));
     };
     // Projects, the same search as the Library's: titles, authors and text. ⌘P lists them before anything is typed.
     const projects: Source = async (query, signal) => {
@@ -2852,8 +2854,11 @@ class Workbench {
   private async processingPanel(container: HTMLElement): Promise<void> {
     if (!this.project || !this.edition) {container.replaceChildren(el('p', 'muted', 'Open a text to see its processing history.')); return;}
     const project = this.project, edition = this.edition, root = el('section', 'processing-workbench'); container.replaceChildren(root);
+    // Only the editions of the source's current version: after Finish advances a source, its earlier editions keep their
+    // translations as history and are never sent to a run with the current ones.
+    const current = project.source_editions.find(s => s.source_edition_id === edition.source_edition_id)?.active_text_version_id ?? edition.text_version_id;
     await processingHistory(root, project.project.project_id, edition.source_edition_id,
-      project.editions.filter(e => e.source_edition_id === edition.source_edition_id).map(e => e.translation_edition_id), () => this.processingPanel(container));
+      project.editions.filter(e => e.source_edition_id === edition.source_edition_id && e.text_version_id === current && !e.archived).map(e => e.translation_edition_id), () => this.processingPanel(container));
   }
 
   private glossaryTableKey(){return `kanava-glossary-table:${this.appearance.libraryId}:${clientId}:${this.project?.project.project_id}`;}
