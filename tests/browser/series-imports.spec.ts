@@ -60,8 +60,9 @@ for (const example of cases) test(`actual ${example.adapter}: prepared file impo
     expect(preview.html).not.toContain('![Native Sanskrit title');
     const publication=await openPublish(page);
     await publication.getByLabel('Editorial comments',{exact:true}).check();
-    await publication.getByRole('group',{name:'Files',exact:true}).getByLabel('Word',{exact:true}).uncheck();
-    await publication.getByRole('group',{name:'Files',exact:true}).getByLabel('PDF',{exact:true}).uncheck();
+    const files = publication.getByRole('group',{name:'Files',exact:true});
+    await files.getByLabel('HTML',{exact:true}).check();
+    await files.getByLabel('PDF',{exact:true}).uncheck();
     await publication.getByRole('button',{name:'Create publication',exact:true}).click();
     await expect(publication.getByRole('status')).toHaveText('Publication saved.',{timeout:90000});
     const frame=publication.frameLocator('iframe');await expect(frame.locator('.unit')).toHaveCount(117);

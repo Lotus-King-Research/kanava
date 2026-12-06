@@ -327,16 +327,17 @@ class Writer:
 
     def render(self):
         v, publication = self.v, self.source
-        title = self.paragraph(publication.title, "target", "h1", style="Title")
-        title.paragraph_format.space_after = Pt(v["heading-after"] * 0.75)
-        self.paragraph(
-            " · ".join(
-                value
-                for value in [publication.author, publication.edition_name, publication.source_name]
-                if value
-            ),
-            "note",
-        )
+        if publication.include_metadata:
+            title = self.paragraph(publication.title, "target", "h1", style="Title")
+            title.paragraph_format.space_after = Pt(v["heading-after"] * 0.75)
+            self.paragraph(
+                " · ".join(
+                    value
+                    for value in [publication.author, publication.edition_name, publication.source_name]
+                    if value
+                ),
+                "note",
+            )
         if publication.mode == "draft":
             self.paragraph(f"Draft publication · {len(publication.diagnostics)} unresolved checks.", "note")
         attached = notes_by_segment(publication)

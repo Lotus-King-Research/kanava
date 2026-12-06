@@ -1,0 +1,23 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "github_token": {
+      "format": "password",
+      "maxLength": 512,
+      "minLength": 1,
+      "title": "Github Token",
+      "type": "string",
+      "writeOnly": true
+    },
+    "restricted": {
+      "default": false,
+      "title": "Restricted",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "github_token"
+  ],
+  "title": "ReaderPublicationRequest",
+  "type": "object"
+}

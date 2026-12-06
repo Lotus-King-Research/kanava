@@ -61,8 +61,9 @@ for (const actual of [false, true]) {
       client_id:'browser-proof', operation_id:'stale-'+actual, expected_sequence:1, expected_parent_revision:0, text:'Stale overwrite'}});
     expect(conflict.status()).toBe(409);
     const modal = await openPublish(page);
-    await modal.getByRole('group', {name: 'Files', exact: true}).getByLabel('Word', {exact: true}).uncheck();
-    await modal.getByRole('group', {name: 'Files', exact: true}).getByLabel('PDF', {exact: true}).uncheck();
+    const files = modal.getByRole('group', {name: 'Files', exact: true});
+    await files.getByLabel('HTML', {exact: true}).check();
+    await files.getByLabel('PDF', {exact: true}).uncheck();
     await modal.getByRole('group', {name: 'Include notes', exact: true}).getByLabel('Editorial comments', {exact: true}).check();
     await modal.getByRole('button', {name: 'Create publication', exact: true}).click();
     await expect(modal.getByRole('status')).toHaveText('Publication saved.', {timeout: 60000});

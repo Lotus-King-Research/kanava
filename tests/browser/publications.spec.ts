@@ -101,8 +101,14 @@ test('publication GUI saves current text, keeps old previews, gates final, and e
   await editor.fill('The exact draft at publication time.');
   const view = await openPublish(page);
   const status = view.locator('.publish-actions').getByRole('status'), preview = view.frameLocator('iframe');
-  await view.getByRole('group', {name: 'Files', exact: true}).getByLabel('Word', {exact: true}).uncheck();
-  await view.getByRole('group', {name: 'Files', exact: true}).getByLabel('PDF', {exact: true}).uncheck();
+  const files = view.getByRole('group', {name: 'Files', exact: true});
+  await expect(files.getByRole('checkbox', {checked: true})).toHaveCount(1);
+  await expect(files.getByLabel('PDF', {exact: true})).toBeChecked();
+  await expect(view.getByLabel('Print-friendly PDF')).toBeChecked();
+  await expect(view.getByLabel('Include project title and edition details')).not.toBeChecked();
+  await expect(preview.locator('.title,.meta')).toHaveCount(0);
+  await files.getByLabel('Text', {exact: true}).check();
+  await files.getByLabel('PDF', {exact: true}).uncheck();
   // Publication typography is a section of Publish, on the publication layer alone, and the preview follows it.
   await expect(preview.locator('.unit .target').first()).toHaveText('The exact draft at publication time.');
   await view.getByText('Typography', {exact: true}).click();
@@ -117,6 +123,7 @@ test('publication GUI saves current text, keeps old previews, gates final, and e
   await expect(preview.locator('.unit .target').first()).toHaveText('The exact draft at publication time.');
   await expect(preview.locator('.unit .target').first()).toHaveCSS('font-size', '22px');
   await expect(preview.locator('.unit .source')).toHaveCount(4);
+  await expect(view.getByRole('link', {name: 'HTML', exact: true})).toHaveCount(0);
   const firstText = view.getByRole('link', {name: 'Text', exact: true}); const firstURL = await firstText.getAttribute('href');
   const downloadPromise = page.waitForEvent('download'); await firstText.click();
   const download = await downloadPromise; expect(download.suggestedFilename()).toMatch(/\.txt$/);
@@ -143,6 +150,11 @@ test('publication GUI saves current text, keeps old previews, gates final, and e
   await openPublish(page);
   await view.locator('.publication-history-item').filter({hasText: 'Draft'}).first().click();
   await expect(preview.locator('.unit .target').first()).toHaveText('The exact draft at publication time.');
+  const saved = view.locator('.publication-history-card').filter({has: page.locator('.publication-history-item.selected')});
+  await saved.getByRole('button', {name: 'Delete', exact: true}).click();
+  await page.getByRole('dialog', {name: 'Delete this saved publication?'}).getByRole('button', {name: 'Delete publication'}).click();
+  await expect(status).toHaveText('Publication deleted.');
+  expect((await page.request.get(firstURL!)).status()).toBe(404);
   // Restore the shared editing fixture and its typography; subsequent tests inspect its latest draft.
   await view.getByRole('button', {name: 'Inherit Translation Text size', exact: true}).click();
   await view.getByLabel('Layout', {exact: true}).selectOption('target_source'); await view.getByLabel('Publication status').selectOption('draft');
@@ -189,6 +201,9 @@ test('Publish is a mode: its URL, its place and its exports survive switching mo
   await openPublish(page);
   await expect(status).toHaveText('Publication saved.', {timeout: 45000});
   await expect(view.locator('.publication-history-item')).toHaveCount(before + 1);
+  const tasks = view.locator('.publish-export-tasks');
+  await expect(tasks).not.toHaveAttribute('open', '');
+  await tasks.getByText('Export tasks', {exact: true}).click();
   await expect(view.locator('.publication-tasks .completion-card').first()).toContainText('completed');
   await expect(view.getByLabel('Layout', {exact: true})).toHaveValue('target');
   // The mode is in the URL: a reload comes back to Publish over the text's own mode.

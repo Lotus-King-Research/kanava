@@ -451,10 +451,10 @@ def test_pdf_keeps_complete_pairs_on_one_page_without_default_running_headers(
         style['values'].update({'paper-width': paper_width, 'paper-height': paper_height,
                                 'target-size': target_size})
         fonts = {font.filename: services.workspace.repo.content(db, font.content_ref) for font in document.fonts}
-    pdf, _ = render(render_html(document, style, fonts))
+    pdf, _ = render(render_html(document, style, fonts, for_pdf=True))
     pages = [' '.join(page.extract_text().split()) for page in PdfReader(io.BytesIO(pdf)).pages]
     assert len(pages) >= 3
-    assert sum(page.count(document.title) for page in pages) == 1
+    assert not any(document.title in page for page in pages)
     for unit in units:
         markers = [f'Pair {unit.segment_id:03d} translation start.',
                    f'Pair {unit.segment_id:03d} translation end.',
@@ -467,7 +467,7 @@ def test_pdf_keeps_complete_pairs_on_one_page_without_default_running_headers(
         assert all(found == locations[0] for found in locations), (unit.segment_id, locations)
 
 
-def test_pdf_splits_an_oversized_unit_without_losing_text(published, tmp_path):
+def test_pdf_requires_a_full_page_for_bilingual_pairs(published, tmp_path):
     import io
 
     from pypdf import PdfReader
@@ -483,14 +483,19 @@ def test_pdf_splits_an_oversized_unit_without_losing_text(published, tmp_path):
         style = services.workspace.repo.document(db, doc.style_profile_ref)
         style['values'].update({'running-header': 'none', 'running-footer': 'edition', 'page-numbers': 'center'})
         fonts = {font.filename: services.workspace.repo.content(db, font.content_ref) for font in doc.fonts}
-    pdf, runtime = render(render_html(doc, style, fonts))
+    with pytest.raises(KanavaError) as error:
+        render(render_html(doc, style, fonts, for_pdf=True))
+    assert error.value.code == 'PUBLICATION_PAIR_TOO_TALL'
+    assert 'Passage 1' in str(error.value)
+    single_language = doc.model_copy(update={'layout': 'target_phonetics'})
+    pdf, runtime = render(render_html(single_language, style, fonts, for_pdf=True))
     reader = PdfReader(io.BytesIO(pdf))
     assert len(reader.pages) >= 3
     pages = [page.extract_text() for page in reader.pages]
     extracted = '\n'.join(pages)
     for i in range(60):
         assert extracted.count(f'Line {i:03d}:') == 1
-    assert 'བོད་ ཡིག།' in extracted and 'bö yik.' in extracted
+    assert 'bö yik.' in extracted
     # PDF text extraction can insert a space between adjacent glyphs.
     edition = ''.join(doc.edition_name.split())
     for number, page_text in enumerate(pages, 1):
@@ -516,7 +521,7 @@ def test_running_header_cannot_escape_the_standalone_style_element(published):
 
     from kanava.publication_render import render_html
     services, *_ = published
-    doc = capture(published).model_copy(update={'title': '</style><script>alert(1)</script>'})
+    doc = capture(published, include_metadata=True).model_copy(update={'title': '</style><script>alert(1)</script>'})
     with services.workspace.repo.connection() as db:
         style = services.workspace.repo.document(db, doc.style_profile_ref)
         style['values']['running-header'] = 'title'
@@ -547,3 +552,127 @@ def test_publication_history_and_preview_expose_only_retained_content(published)
         assert 'allow-scripts' not in preview.headers['content-security-policy']
         assert 'content-disposition' not in preview.headers
         assert "frame-ancestors 'none'" in client.get('/api/health').headers['content-security-policy']
+
+
+def test_saved_publication_preview_and_deletion_without_html_output(published):
+    from bs4 import BeautifulSoup
+
+    from kanava.contracts import PublicationRender
+
+    services, _, _ = published
+    document = capture(published)
+    snapshot = services.publications.render(document.project_id, PublicationRender(
+        document_id=document.document_id, formats=['text']), 'text-only')
+    url = f'/api/publications/{snapshot.publication_id}'
+    app = create_app(services.workspace.repo.directory, allowed_hosts={'testserver'}, enable_workers=False)
+    with TestClient(app) as client:
+        response = client.get(url + '/preview')
+        assert response.status_code == 200
+        soup = BeautifulSoup(response.content, 'html.parser')
+        assert not soup.select('.title,.meta')
+        assert [node.get_text() for node in soup.select('.unit .source')] == [u.source_text for u in document.units]
+        assert client.get(url + '/outputs/html').status_code == 404
+        for _ in range(2):
+            removed = client.delete(url, headers={'X-Kanava-Client': 'local', 'X-Operation-Id': 'delete-text'})
+            assert removed.status_code == 200 and removed.json()['deleted']
+        assert client.get(url + '/preview').status_code == 404
+        assert client.get(url + '/outputs/text').status_code == 404
+        assert client.get(f'/api/projects/{document.project_id}/publication-history').json() == []
+    assert Services(services.workspace.repo.directory).publications.list(document.project_id) == []
+
+
+def test_reader_publication_requires_final_and_resumes_a_github_branch(published, monkeypatch):
+    from types import SimpleNamespace
+
+    import httpx
+
+    from kanava import reader_publication
+    from kanava.contracts import PublicationRender
+
+    services, _, _ = published
+    draft = capture(published)
+    ready(published)
+    final = capture(published, 'capture-final', mode='final')
+
+    def save(document):
+        return services.publications.render(document.project_id, PublicationRender(
+            document_id=document.document_id, formats=['text']), f'render-{document.mode}')
+
+    draft_snapshot, snapshot = save(draft), save(final)
+    branch = f'kanava/publish-{snapshot.publication_id}'
+    plain_token = 'fixture-token-not-for-output'
+    remote = {'branch': False, 'attempts': 0}
+    uploads = {}
+
+    def github(request):
+        assert request.url.host == 'api.github.com'
+        assert request.headers['Authorization'] == 'Bearer ' + plain_token
+        path = request.url.path.removeprefix('/repos/Lotus-King-Research/Reader')
+        if request.method == 'GET':
+            if path == '/pulls':
+                assert request.url.params['head'] == 'Lotus-King-Research:' + branch
+                return httpx.Response(200, json=[])
+            if path == f'/git/ref/heads/{branch}':
+                return httpx.Response(200, json={'object': {'sha': 'branch-sha'}}) if remote['branch'] else httpx.Response(404)
+            if path == '/git/ref/heads/main':
+                return httpx.Response(200, json={'object': {'sha': 'main-sha'}})
+            if path == '/git/commits/main-sha':
+                return httpx.Response(200, json={'tree': {'sha': 'main-tree'}})
+            if path == '/git/commits/branch-sha':
+                return httpx.Response(200, json={'message': remote['message']})
+            assert request.url.params['ref'] == 'main-sha'
+            assert request.headers['Accept'] == 'application/vnd.github.raw+json'
+            if path == '/contents/public/reader-config.json':
+                return httpx.Response(200, content=b'{"works":[{"id":"existing"}]}')
+            assert path == '/contents/public/index.html'
+            return httpx.Response(200, content=b'<script id="reader-config" type="application/json">{}</script>')
+        data = json.loads(request.content)
+        if path == '/git/trees':
+            assert not uploads and data['base_tree'] == 'main-tree'
+            uploads.update({file['path']: file['content'] for file in data['tree']})
+            return httpx.Response(201, json={'sha': 'new-tree'})
+        if path == '/git/commits':
+            assert data['parents'] == ['main-sha'] and data['tree'] == 'new-tree'
+            remote['message'] = data['message']
+            return httpx.Response(201, json={'sha': 'branch-sha'})
+        if path == '/git/refs':
+            assert data == {'ref': f'refs/heads/{branch}', 'sha': 'branch-sha'} and not remote['branch']
+            remote['branch'] = True
+            return httpx.Response(201, json=data)
+        assert path == '/pulls' and data['head'] == branch and data['base'] == 'main' and not data['draft']
+        remote['attempts'] += 1
+        return httpx.Response(503) if remote['attempts'] == 1 else httpx.Response(201, json={'number': 42})
+
+    def client(**kwargs):
+        return httpx.Client(transport=httpx.MockTransport(github), **kwargs)
+
+    monkeypatch.setattr(reader_publication, 'httpx', SimpleNamespace(Client=client, RequestError=httpx.RequestError))
+    native = create_app(services.workspace.repo.directory, allowed_hosts={'testserver'}, enable_workers=False)
+    with TestClient(native) as app:
+        headers = {'X-Kanava-Client': 'local', 'X-Operation-Id': 'reader-publication'}
+        body = {'github_token': plain_token, 'restricted': True}
+        assert app.post(f'/api/publications/{draft_snapshot.publication_id}/reader', headers=headers, json=body).status_code == 409
+        path = f'/api/publications/{snapshot.publication_id}/reader'
+        assert app.post(path, headers=headers, json=body).status_code == 502
+        result = app.post(path, headers=headers, json=body)
+        assert result.status_code == 200
+        assert result.json()['pull_request_url'] == 'https://github.com/Lotus-King-Research/Reader/pull/42'
+        assert app.post(path, headers=headers, json=body).json() == result.json()
+        history = app.get(f'/api/projects/{final.project_id}/publication-history')
+        assert history.json()[0]['reader_publication'] == result.json()
+        assert plain_token not in result.text + history.text
+    assert remote['attempts'] == 2 and len(uploads) == 5
+    original, published_work = json.loads(uploads['public/reader-config.json'])['works']
+    assert original == {'id': 'existing'} and published_work['restricted']
+    assert uploads['public/reader-config.json'] in uploads['public/index.html']
+    assert '?work=existing' in uploads['public/sitemap.xml'] and published_work['id'] not in uploads['public/sitemap.xml']
+    for role, name in [('source', 'source.md'), ('english', 'translation.md')]:
+        path = published_work[role + 'Url'].split('/main/', 1)[1]
+        assert path.endswith('/' + name) and 'schema: paired-text/2' in uploads[path]
+    source, english = [text for path, text in uploads.items() if path.endswith('.md')]
+
+    def pair_ids(text):
+        return [line.split()[2] for line in text.splitlines() if line.startswith('<!-- pair:')]
+
+    assert pair_ids(source) == pair_ids(english) and len(pair_ids(source)) == len(final.units)
+    assert 'བོད་ ཡིག།' in source and r'Tibetan text\.' in english

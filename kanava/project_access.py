@@ -64,7 +64,7 @@ _ROUTES = {
     'phonetic-drafts': {'GET': ('',)},
     'publication-tasks': {'GET': ('',), 'POST': ('control',)},
     'publication-documents': {'GET': ('',)},
-    'publications': {'GET': ('preview', 'outputs/{format_}')},
+    'publications': {'GET': ('preview', 'outputs/{format_}'), 'DELETE': ('',), 'POST': ('reader',)},
     'policies': {'GET': ('table',), 'PATCH': ('table',)},
     'golden-editions': {'GET': ('', 'text', 'variant')},
     'review-runs': {'GET': ('status', 'terminology')},

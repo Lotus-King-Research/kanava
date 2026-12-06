@@ -71,6 +71,7 @@ from .contracts import (
     PublicationDocument,
     PublicationRender,
     PublicationRequest,
+    ReaderPublicationRequest,
     ReadingPositionSave,
     ReadingWindow,
     ReadyInput,
@@ -968,12 +969,20 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     def publication_history(project_id: str):
         return services.publications.history(project_id)
 
+    @app.delete('/api/publications/{publication_id}')
+    def delete_publication(publication_id: str, x_operation_id: str = Header()):
+        return services.publications.delete(publication_id, x_operation_id)
+
+    @app.post('/api/publications/{publication_id}/reader')
+    def publish_to_reader(publication_id: str, body: ReaderPublicationRequest, x_operation_id: str = Header()):
+        return services.publications.publish_to_reader(publication_id, body, x_operation_id)
+
     @app.get('/api/publications/{publication_id}/preview')
     def publication_preview(publication_id: str):
-        output, content = services.publications.output(publication_id, 'html')
-        return Response(content, media_type=output.media_type, headers={
+        content_ref, content = services.publications.saved_preview(publication_id)
+        return Response(content, media_type='text/html', headers={
             'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'; sandbox allow-same-origin",
-            'ETag': '"' + output.content_ref + '"',
+            'ETag': '"' + content_ref + '"',
         })
 
     @app.get('/api/publications/{publication_id}/outputs/{format_}')

@@ -1,15 +1,16 @@
-import {api, ApiError, button, el, field, notify, operation, report, select} from './client';
+import {api, ApiError, button, dialog, dialogActions, el, field, notify, operation, report, select} from './client';
 import {count} from './labels';
 import {stamped} from './dates';
 import type {Appearance} from './appearance';
 import type {Edition, ProjectDetail} from './types';
 
-type ExportTask = {task_id: string; state: string; entity_version: number; title: string; formats: string[]; publication_id: string | null; error: string | null; attempts: number};
+type ExportTask = {task_id: string; state: string; entity_version: number; title: string; formats: string[]; publication_id: string | null; publication_removed?: boolean; error: string | null; attempts: number};
 type Format = 'html' | 'pdf' | 'docx' | 'text' | 'markdown';
 type Layout = 'target' | 'target_phonetics' | 'target_phonetics_source' | 'source' | 'target_source';
 type Finding = {code: string; path: string; message: string};
 type Snapshot = {publication_id: string; created_at: string; outputs: {format: Format; byte_count: number; content_ref: string}[]};
-type History = {snapshot: Snapshot; document: {document_id: string; title: string; source_name: string; edition_name: string | null; layout: Layout; mode: 'draft' | 'final'; created_at: string}; unit_count: number; ready_count: number; annotation_count: number; diagnostics: Finding[]};
+type ReaderPublication = {pull_request_url: string; reader_url: string};
+type History = {snapshot: Snapshot; document: {document_id: string; title: string; source_name: string; edition_name: string | null; target_language: string | null; layout: Layout; mode: 'draft' | 'final'; created_at: string}; unit_count: number; ready_count: number; annotation_count: number; diagnostics: Finding[]; reader_publication: ReaderPublication | null};
 type Preview = {html: string; total_units: number; shown_units: number; next_start: number | null; diagnostics: Finding[]};
 const layouts: Record<Layout, string> = {target: 'Translation', target_phonetics: 'Translation + phonetics', target_phonetics_source: 'Translation + phonetics + Tibetan', source: 'Tibetan', target_source: 'Translation + Tibetan'};
 const formats: Record<Format, string> = {pdf: 'PDF', docx: 'Word', html: 'HTML', text: 'Text', markdown: 'Markdown'};
@@ -24,11 +25,13 @@ export class Publications {
   /** Whether Publish is the mode on screen. */
   shown = false;
   private disposed = false; private poll = 0; private previewTimer = 0; private pending = false;
-  private sought = new Set<string>(); private history = el('div', 'publication-history'); private taskList = el('div', 'publication-tasks'); private taskCursor = 0;
+  private sought = new Set<string>(); private history = el('div', 'publication-history'); private historyEpoch = 0;
+  private taskList = el('div', 'publication-tasks'); private taskCursor = 0;
   private result = el('div', 'publication-result'); private frame = el('iframe', 'publication-preview'); private previewLabel = el('p', 'muted publication-preview-label');
   private liveStatus = el('p', 'muted publication-live-status'); private pages = el('div', 'publication-pages');
   private status = el('p', 'publish-status'); private findings = el('div', 'publish-findings');
   private controls = el('fieldset', 'publication-controls'); private notes = el('fieldset', 'publication-checks'); private files = el('fieldset', 'publication-checks');
+  private includeMetadata = el('input'); private printFriendly = el('input');
   private typography = el('details', 'publish-typography'); private typographyBody = el('div', 'publish-typography-body');
   private source: HTMLSelectElement; private edition: HTMLSelectElement; private layout: HTMLSelectElement; private mode: HTMLSelectElement; private create: HTMLButtonElement;
   /** The preview shows the current text with the current setup (live), or a saved publication (selected). */
@@ -55,22 +58,29 @@ export class Publications {
       const check = el('input'); check.type = 'checkbox'; check.value = value; const row = el('label'); row.append(check, document.createTextNode(label)); this.notes.append(row);
     }
     this.files.append(el('legend', '', 'Files'));
-    for (const [value, label] of Object.entries(formats)) { const check = el('input'); check.type = 'checkbox'; check.value = value; check.checked = true; check.disabled = value === 'html'; const row = el('label'); row.append(check, document.createTextNode(label)); this.files.append(row); }
-    this.controls.append(field('Source edition', this.source), field('Translation edition', this.edition), field('Layout', this.layout), field('Publication status', this.mode), this.notes, this.files);
+    for (const [value, label] of Object.entries(formats)) {
+      const check = el('input'); check.type = 'checkbox'; check.value = value; check.checked = value === 'pdf';
+      const row = el('label'); row.append(check, document.createTextNode(label)); this.files.append(row);
+    }
+    this.includeMetadata.type = this.printFriendly.type = 'checkbox'; this.printFriendly.checked = true;
+    this.controls.append(field('Source edition', this.source), field('Translation edition', this.edition), field('Layout', this.layout),
+      field('Publication status', this.mode), field('Include project title and edition details', this.includeMetadata),
+      this.notes, this.files, field('Print-friendly PDF', this.printFriendly, 'White pages with dark text.'));
+    this.files.addEventListener('change', () => this.syncFiles()); this.syncFiles();
     // Every choice that changes the publication refreshes its preview; the files to make do not.
-    for (const control of [this.source, this.edition, this.layout, this.mode, this.notes]) control.addEventListener('change', () => this.schedulePreview());
+    for (const control of [this.source, this.edition, this.layout, this.mode, this.includeMetadata, this.notes]) control.addEventListener('change', () => this.schedulePreview());
     // Publication typography has one home, here beside its preview; Settings › Appearance points to it.
     this.typography.append(el('summary', '', 'Typography'), el('p', 'muted publish-typography-lead', 'The preview shows a change at once. Saved publications keep the typography they were made with.'), this.typographyBody);
     this.typography.addEventListener('toggle', () => {if (this.typography.open) void this.appearance.publicationPanel(this.typographyBody).catch(report);});
     const changed = (event: Event) => {if (event.type === 'click' ? (event.target as HTMLElement).closest('button') : (event.target as HTMLElement).matches('input, select')) this.schedulePreview(700, this.start, true);};
     for (const type of ['input', 'change', 'click']) this.typographyBody.addEventListener(type, changed);
-    const tasks = el('section', 'publish-section'), saved = el('section', 'publish-section');
-    tasks.append(el('h3', '', 'Export tasks'), this.taskList); saved.append(el('h3', '', 'Saved publications'), this.history);
+    const tasks = el('details', 'publish-section publish-export-tasks'), saved = el('section', 'publish-section');
+    tasks.append(el('summary', '', 'Export tasks'), this.taskList); saved.append(el('h3', '', 'Saved publications'), this.history);
     const heading = el('h2', 'pane-title publish-title', 'Publish');
     const setup = el('section', 'publish-setup'), body = el('div', 'publish-setup-body'), actions = el('footer', 'publish-actions');
     setup.setAttribute('aria-label', 'Publication setup');
     this.status.setAttribute('role', 'status'); this.findings.setAttribute('role', 'alert');
-    body.append(heading, this.controls, this.typography, tasks, saved); actions.append(this.status, this.findings, this.create); setup.append(body, actions);
+    body.append(heading, this.controls, this.typography, saved, tasks); actions.append(this.status, this.findings, this.create); setup.append(body, actions);
     const output = el('section', 'publish-preview'), header = el('header', 'publish-preview-header'), titles = el('div', 'publish-preview-titles'), tools = el('div', 'publish-preview-tools');
     output.setAttribute('aria-label', 'Preview');
     this.result.append(el('h3', '', 'Preview'));
@@ -123,9 +133,16 @@ export class Publications {
     this.syncEdition();
   }
   private syncEdition() { this.edition.disabled = this.layout.value === 'source'; }
+  private selectedFiles() { return [...this.files.querySelectorAll<HTMLInputElement>('input:checked')].map(input => input.value as Format); }
+  private syncFiles() {
+    const chosen = this.selectedFiles();
+    this.create.disabled = this.pending || !chosen.length;
+    this.printFriendly.disabled = !chosen.includes('pdf');
+  }
   private request() {
     return {source_edition_id: this.source.value, translation_edition_id: this.layout.value === 'source' ? null : this.edition.value, layout: this.layout.value as Layout, mode: this.mode.value as 'draft' | 'final',
-      annotation_types: [...this.notes.querySelectorAll<HTMLInputElement>('input:checked')].map(n => n.value)};
+      annotation_types: [...this.notes.querySelectorAll<HTMLInputElement>('input:checked')].map(n => n.value),
+      include_metadata: this.includeMetadata.checked, print_friendly_pdf: this.printFriendly.checked};
   }
 
   /** Create publication: the current text and typography, frozen, then the chosen files made from them. */
@@ -137,7 +154,7 @@ export class Publications {
     try {
       await this.flush(); this.status.textContent = 'Capturing the complete text…';
       const document = await api<{document_id: string}>(`/projects/${project}/publication-documents`, 'POST', request);
-      const chosen = [...this.files.querySelectorAll<HTMLInputElement>('input:checked')].map(n => n.value);
+      const chosen = this.selectedFiles();
       this.status.textContent = 'Preparing files… Completed files appear in Saved publications.';
       let task = await api<ExportTask>(`/projects/${project}/publication-tasks`, 'POST', {operation_id: operation(), render: {document_id: document.document_id, formats: chosen}});
       await this.loadTasks();
@@ -154,7 +171,7 @@ export class Publications {
       this.status.textContent = error instanceof Error ? error.message : 'Publication could not finish.';
       if (error instanceof ApiError) this.renderFindings(this.findings, error.diagnostics as Finding[]);
       if (!this.shown) notify(this.status.textContent, true);
-    } finally { this.pending = false; this.controls.disabled = this.create.disabled = false; this.syncEdition(); this.root.removeAttribute('aria-busy'); }
+    } finally { this.pending = false; this.controls.disabled = false; this.syncEdition(); this.syncFiles(); this.root.removeAttribute('aria-busy'); }
   }
 
   /** A change of what is published starts the preview at its first page; returning to Publish, Refresh or a typography
@@ -191,8 +208,10 @@ export class Publications {
     if (this.disposed) return;
     // A finished export appears in the saved publications on its own (C5).
     const known = new Set([...this.history.querySelectorAll<HTMLElement>('[data-publication]')].map(node => node.dataset.publication));
-    const finished = result.items.flatMap(task => task.publication_id && !known.has(task.publication_id) && !this.sought.has(task.publication_id) ? [task.publication_id] : []);
-    if (finished.length) { finished.forEach(id => this.sought.add(id)); void this.refresh().catch(() => {}); }
+    const finished = result.items.flatMap(task => task.publication_id && !task.publication_removed && !known.has(task.publication_id) && !this.sought.has(task.publication_id) ? [task.publication_id] : []);
+    if (finished.length || result.items.some(task => task.publication_removed && known.has(task.publication_id ?? undefined))) {
+      finished.forEach(id => this.sought.add(id)); void this.refresh().catch(() => {});
+    }
     this.taskList.replaceChildren();
     for (const task of result.items) {
       const card = el('section', 'completion-card'); card.append(el('p', '', `${task.state} · ${task.formats.join(', ')} · attempt ${task.attempts}`));
@@ -204,7 +223,7 @@ export class Publications {
       if (['failed', 'cancelled', 'paused'].includes(task.state)) actions.append(button('Retry export', async () => {
         await api(`/publication-tasks/${task.task_id}/control`, 'POST', {operation_id: operation(), expected_version: task.entity_version, action: 'retry'}); await this.loadTasks(before);
       }, 'quiet'));
-      if (task.publication_id) actions.append(button('Open saved export', async () => {this.live = false; this.selected = task.publication_id; await this.refresh();}, 'quiet'));
+      if (task.publication_id && !task.publication_removed) actions.append(button('Open saved export', async () => {this.live = false; this.selected = task.publication_id; await this.refresh();}, 'quiet'));
       if (actions.childElementCount) card.append(actions);
       this.taskList.append(card);
     }
@@ -226,19 +245,60 @@ export class Publications {
 
   /** Reads the saved publications again, and shows the selected one when the preview is showing a saved one. */
   private async refresh() {
-    const rows = await api<History[]>(`/projects/${this.projectId}/publication-history`); if (this.disposed) return;
+    const ticket = ++this.historyEpoch;
+    const rows = await api<History[]>(`/projects/${this.projectId}/publication-history`); if (this.disposed || ticket !== this.historyEpoch) return;
     this.history.replaceChildren();
     if (!rows.length) this.history.append(el('p', 'muted', 'No publications yet.'));
     for (const row of rows) {
       const item = button('', () => {this.live = false; this.showSaved(row);}, 'publication-history-item'); item.dataset.publication = row.snapshot.publication_id;
       item.append(el('strong', '', `${row.document.mode === 'final' ? 'Final' : 'Draft'} · ${row.document.edition_name || row.document.source_name}`), el('span', '', layouts[row.document.layout]), stamped(el('small', 'muted'), row.snapshot.created_at));
-      this.history.append(item);
+      const card = el('div', 'publication-history-card');
+      card.append(item, button('Delete', () => this.deleteSaved(row), 'quiet'));
+      this.history.append(card);
     }
     this.markSelected();
     const chosen = !this.live ? rows.find(r => r.snapshot.publication_id === this.selected) ?? rows[0] : undefined; if (chosen) this.showSaved(chosen);
+    else if (!this.live) {this.live = true; this.selected = null; this.schedulePreview(0);}
+  }
+  private deleteSaved(row: History) {
+    const id = row.snapshot.publication_id, confirmation = dialog('Delete this saved publication?');
+    const remove = button('Delete publication', async () => {
+      remove.disabled = true;
+      try {
+        await api(`/publications/${id}`, 'DELETE');
+        confirmation.close();
+        await this.refresh();
+        this.status.textContent = 'Publication deleted.';
+      } finally {remove.disabled = false;}
+    }, 'primary');
+    confirmation.append(el('p', '', row.document.title), dialogActions(button('Cancel', () => confirmation.close(), 'quiet'), remove));
   }
   private markSelected() {
-    for (const item of this.history.querySelectorAll<HTMLButtonElement>('button')) { const selected = item.dataset.publication === this.selected; item.classList.toggle('selected', selected); item.setAttribute('aria-pressed', String(selected)); }
+    for (const item of this.history.querySelectorAll<HTMLButtonElement>('[data-publication]')) { const selected = item.dataset.publication === this.selected; item.classList.toggle('selected', selected); item.setAttribute('aria-pressed', String(selected)); }
+  }
+  private publishToReader(row: History) {
+    const panel = dialog('Publish to Padma Reader'), token = el('input'), restricted = el('input');
+    token.type = 'password'; token.autocomplete = 'off'; token.maxLength = 512;
+    restricted.type = 'checkbox';
+    const status = el('p', 'publish-status'); status.setAttribute('role', 'status');
+    const create = button('Create Reader pull request', async () => {
+      const credential = token.value.trim(); if (!credential) return;
+      token.value = ''; token.disabled = restricted.disabled = create.disabled = true;
+      status.textContent = 'Opening the Reader pull request…';
+      try {
+        await api<ReaderPublication>(`/publications/${row.snapshot.publication_id}/reader`, 'POST', {github_token: credential, restricted: restricted.checked});
+        panel.close(); await this.refresh(); this.status.textContent = 'Reader pull request opened.';
+      } catch (error) {
+        status.textContent = error instanceof Error ? error.message : 'Reader publication failed.';
+        token.disabled = restricted.disabled = false;
+        token.focus();
+      }
+    }, 'primary');
+    create.disabled = true; token.addEventListener('input', () => {create.disabled = !token.value.trim();});
+    panel.append(el('p', '', 'A pull request puts the Tibetan and English files in the public Reader repository. The text appears in Padma Reader after merge and deployment.'),
+      field('GitHub token', token, 'Use a token with Contents and Pull requests write access to Lotus-King-Research/Reader.'),
+      field('Require reader acknowledgement', restricted, 'Reader asks about authorization before opening the text. The files are public.'),
+      status, dialogActions(button('Cancel', () => panel.close(), 'quiet'), create));
   }
 
   /** A saved publication: its fixed text in the frame, its files to download and its checks. */
@@ -251,9 +311,14 @@ export class Publications {
     const links = el('nav', 'publication-downloads'); links.setAttribute('aria-label', 'Download publication');
     for (const output of row.snapshot.outputs) { const link = el('a', 'publication-download', formats[output.format]); link.href = `/api/publications/${row.snapshot.publication_id}/outputs/${output.format}`; link.download = ''; link.title = `${formats[output.format]} · ${Math.ceil(output.byte_count / 1024)} KB`; links.append(link); }
     this.result.append(links); const details = el('div'); this.renderFindings(details, row.diagnostics); this.result.append(details);
-    const hasPreview = row.snapshot.outputs.some(o => o.format === 'html'); this.frame.hidden = !hasPreview;
+    if (row.reader_publication) {
+      const link = el('a', 'publication-download', 'Reader pull request');
+      link.href = row.reader_publication.pull_request_url; link.target = '_blank'; link.rel = 'noopener noreferrer'; links.append(link);
+    } else if (row.document.mode === 'final' && row.document.target_language === 'en' && this.project.project.source_language === 'bo') {
+      this.result.append(button('Publish to Padma Reader…', () => this.publishToReader(row), 'quiet'));
+    }
+    this.frame.hidden = false;
     const url = `/api/publications/${row.snapshot.publication_id}/preview`;
-    if (hasPreview && this.frame.getAttribute('src') !== url) this.frame.src = url;
-    if (!hasPreview) this.result.append(el('p', 'muted', 'No HTML preview for this publication.'));
+    if (this.frame.getAttribute('src') !== url) this.frame.src = url;
   }
 }

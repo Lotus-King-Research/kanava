@@ -156,6 +156,18 @@ Dictionary and corpus reads go through `api-get` with URL-encoded queries, for e
 
 Use `kanava agent api-get /api/artifacts/SHA256 --output FILE` to download an artifact with the selected connection. The CLI writes the file after its bytes match the SHA-256 in the path.
 
+## Publish a saved edition to Padma Reader
+
+In Publish, open a saved Final Tibetan–English publication and choose **Publish to Padma Reader**. This creates a pull request in `Lotus-King-Research/Reader` containing both paired-text/2 Markdown files and their catalogue entry. The files are public on GitHub as soon as the branch is created. Reader lists the work after the pull request merges and deploys. [Reader publication workflow](https://github.com/Lotus-King-Research/Reader#publish-a-text)
+
+The form uses a GitHub credential with Contents and Pull requests write access to Reader for that request only. The CLI uses the existing `gh` login for the same operation.
+
+```sh
+kanava agent publish-reader PUBLICATION_ID --operation-id READER_OPERATION_ID
+```
+
+Reuse the operation ID if the request times out. The same saved publication uses the same branch and pull request. `--restricted` enables Reader's authorization acknowledgement for the public files.
+
 ## Change work with guarded operations
 
 To act on a review finding:
