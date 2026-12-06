@@ -314,7 +314,8 @@ class Publications:
                         edition_name=edition.name if edition else None, target_language=edition.target_language if edition else None,
                         layout=request.layout, mode=request.mode, policy_snapshot_ref=policy_ref,
                         style_profile_ref=self.r.artifact(db, appearance), font_manifest_ref=font_manifest_ref, fonts=fonts,
-                        units=units, annotations=annotations, diagnostics=diagnostics, created_at=now())
+                        units=units, annotations=annotations, diagnostics=diagnostics, created_at=now(),
+                        include_metadata=request.include_metadata, print_friendly_pdf=request.print_friendly_pdf)
             if _preview is not None:
                 raise _UnsavedPreview(document, appearance, {font.filename: self.r.content(db, font.content_ref) for font in fonts},
                                       len(manifest.segments), _preview[0], self.assets(db, document), note_numbers)
@@ -389,7 +390,7 @@ class Publications:
                 extra_sources['docx_template'] = publication_docx.TEMPLATE_AT_IMPORT
             elif format_ == 'pdf':
                 from . import publication_pdf
-                pdf, pdf_runtime = publication_pdf.render(renderer.render_html(document, style, fonts, assets))
+                pdf, pdf_runtime = publication_pdf.render(renderer.render_html(document, style, fonts, assets, for_pdf=True))
                 runtime.update(pdf_runtime)
                 rendered[format_] = ('application/pdf', pdf)
                 extra_sources.update({'pdf_adapter': publication_pdf.SOURCE_AT_IMPORT, 'pdf_script': publication_pdf.SCRIPT_AT_IMPORT})
@@ -422,9 +423,11 @@ class Publications:
     def list(self, project_id):
         with self.r.connection() as db:
             self.r.entity(db, project_id, Project, 'project')
-            values = [self.r.load(db, row[0], PublicationSnapshot, 'publication')
-                      for row in db.execute("SELECT id FROM records WHERE kind='publication' ORDER BY created_at DESC,id")]
-            return [v for v in values if v.project_id == project_id]
+            rows = db.execute("""SELECT r.id FROM records r JOIN artifacts a ON a.hash=r.artifact_ref
+                WHERE r.kind='publication' AND json_extract(a.content,'$.project_id')=?
+                AND NOT EXISTS (SELECT 1 FROM settings s WHERE s.scope=r.id AND s.key='publication_removed')
+                ORDER BY r.created_at DESC,r.id""", (project_id,))
+            return [self.r.load(db, row[0], PublicationSnapshot, 'publication') for row in rows]
 
     def history(self, project_id):
         snapshots = self.list(project_id)
@@ -436,12 +439,86 @@ class Publications:
                     key: getattr(document, key) for key in ['document_id', 'title', 'source_name', 'edition_name', 'target_language',
                                                           'layout', 'mode', 'created_at', 'style_profile_ref']},
                     'unit_count': len(document.units), 'ready_count': sum(u.ready for u in document.units),
-                    'annotation_count': len(document.annotations), 'diagnostics': document.diagnostics})
+                    'annotation_count': len(document.annotations), 'diagnostics': document.diagnostics,
+                    'reader_publication': self.r.setting(db, snapshot.publication_id, 'reader_publication')[0]})
+            return result
+
+    def removed(self, db, publication_id):
+        return bool(self.r.setting(db, publication_id, 'publication_removed')[1])
+
+    def saved(self, db, publication_id):
+        snapshot = self.r.load(db, publication_id, PublicationSnapshot, 'publication')
+        if self.removed(db, publication_id):
+            fail('NOT_FOUND', 'This saved publication was deleted.', 404)
+        return snapshot
+
+    def delete(self, publication_id, operation_id):
+        payload = {'publication_id': publication_id, 'action': 'delete'}
+        with self.r.transaction() as db:
+            previous = self.r.operation(db, operation_id, payload)
+            if previous is not None:
+                return previous
+            snapshot = self.r.load(db, publication_id, PublicationSnapshot, 'publication')
+            if not self.removed(db, publication_id):
+                self.r.save_setting(db, publication_id, 'publication_removed', {'deleted_at': now()}, 0)
+                self.w.audit(db, snapshot.project_id, 'publication.deleted',
+                             {'publication_ref': self.r.reference(db, publication_id)})
+            result = {'publication_id': publication_id, 'deleted': True}
+            self.r.finish_operation(db, operation_id, payload, result)
+            return result
+
+    def saved_preview(self, publication_id):
+        from .publication_render import render_html
+        with self.r.connection() as db:
+            snapshot = self.saved(db, publication_id)
+            output = next((value for value in snapshot.outputs if value.format == 'html'), None)
+            if output:
+                return output.content_ref, self.r.content(db, output.content_ref)
+            document = PublicationDocument.model_validate(self.r.document(db, snapshot.document_ref))
+            style = self.r.document(db, document.style_profile_ref)
+            fonts = {font.filename: self.r.content(db, font.content_ref) for font in document.fonts}
+            assets = self.assets(db, document)
+        content = render_html(document, style, fonts, assets)
+        return digest(content), content
+
+    def publish_to_reader(self, publication_id, request, operation_id):
+        from .reader_publication import publish
+
+        payload = {'publication_id': publication_id, 'restricted': request.restricted}
+        with self.r.connection() as db:
+            snapshot = self.saved(db, publication_id)
+            previous = self.r.operation(db, operation_id, payload)
+            if previous is not None:
+                return previous
+            existing, _ = self.r.setting(db, publication_id, 'reader_publication')
+            if existing:
+                return existing
+            document = PublicationDocument.model_validate(self.r.document(db, snapshot.document_ref))
+            project = self.r.document(db, document.project_ref)
+            if document.mode != 'final' or document.diagnostics or not document.units or not all(unit.ready for unit in document.units):
+                fail('PUBLICATION_NOT_READY', 'Save a Final publication before publishing to Padma Reader.', 409)
+            if project['source_language'] != 'bo' or document.target_language != 'en':
+                fail('READER_LANGUAGE_UNSUPPORTED', 'Choose a Tibetan–English publication for Padma Reader.', 409)
+            assets = self.assets(db, document)
+
+        result = publish(document, publication_id, assets, request.restricted, request.github_token.get_secret_value())
+        with self.r.transaction() as db:
+            previous = self.r.operation(db, operation_id, payload)
+            if previous is not None:
+                return previous
+            existing, version = self.r.setting(db, publication_id, 'reader_publication')
+            if existing:
+                result = existing
+            else:
+                self.r.save_setting(db, publication_id, 'reader_publication', result, version)
+                self.w.audit(db, snapshot.project_id, 'publication.reader_requested',
+                             {'publication_ref': self.r.reference(db, publication_id), **result})
+            self.r.finish_operation(db, operation_id, payload, result)
             return result
 
     def output(self, publication_id, format_):
         with self.r.connection() as db:
-            snapshot = self.r.load(db, publication_id, PublicationSnapshot, 'publication')
+            snapshot = self.saved(db, publication_id)
             value = next((output for output in snapshot.outputs if output.format == format_), None)
             if value is None:
                 fail('ARTIFACT_MISSING', 'This publication does not include the requested format.', 404)

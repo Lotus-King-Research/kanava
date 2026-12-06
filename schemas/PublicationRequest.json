@@ -53,6 +53,16 @@
       },
       "title": "Annotation Types",
       "type": "array"
+    },
+    "include_metadata": {
+      "default": false,
+      "title": "Include Metadata",
+      "type": "boolean"
+    },
+    "print_friendly_pdf": {
+      "default": true,
+      "title": "Print Friendly Pdf",
+      "type": "boolean"
     }
   },
   "required": [

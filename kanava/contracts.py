@@ -1295,6 +1295,8 @@ class PublicationRequest(Model):
     layout: PublicationLayout = 'target_source'
     mode: Literal['draft', 'final'] = 'draft'
     annotation_types: list[Literal['research', 'editorial', 'pedurma']] = Field(default_factory=list)
+    include_metadata: bool = Field(default=False, exclude_if=lambda value: not value)
+    print_friendly_pdf: bool = Field(default=True, exclude_if=lambda value: value)
 
 
 class PublicationUnit(Model):
@@ -1360,6 +1362,9 @@ class PublicationDocument(ArtifactModel):
     annotations: list[PublicationAnnotation]
     diagnostics: list[Diagnostic]
     created_at: str
+    # Documents captured before these choices existed used the project heading and publication palette.
+    include_metadata: bool = Field(default=True, exclude_if=lambda value: value)
+    print_friendly_pdf: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
 class PublicationOutput(Model):
@@ -1381,6 +1386,11 @@ class PublicationSnapshot(ArtifactModel):
 class PublicationRender(Model):
     document_id: Identity
     formats: Annotated[list[Literal['html', 'text', 'markdown', 'docx', 'pdf']], Field(min_length=1, max_length=5)] = Field(default_factory=lambda: ['html', 'text', 'markdown'])
+
+
+class ReaderPublicationRequest(Model):
+    github_token: Annotated[SecretStr, Field(min_length=1, max_length=512)]
+    restricted: bool = False
 
 
 class ReadingWindow(Model):

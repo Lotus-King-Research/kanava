@@ -37,12 +37,12 @@ FONT_FAMILIES = {
 }
 
 
-def marked_html(text, marks):
+def marked_html(text, marks, *, escape=html.escape):
     # Sweep exact scalar boundaries. Overlapping marks produce valid nested fragments, never fuzzy matching.
     boundaries = sorted({0, len(text), *(n for m in marks for n in [m.start, m.end])})
     values = []
     for start, end in zip(boundaries, boundaries[1:], strict=False):
-        fragment = html.escape(text[start:end])
+        fragment = escape(text[start:end])
         active = sorted(
             (m for m in marks if m.start <= start and m.end >= end), key=lambda m: (m.kind, m.href or "")
         )
@@ -76,8 +76,10 @@ def static_font(content, weight):
     return result.getvalue()
 
 
-def stylesheet(style, fonts, document=None, *, workbench_fonts=False):
+def stylesheet(style, fonts, document=None, *, workbench_fonts=False, for_pdf=False):
     values = validate(style["values"], partial=False)
+    if for_pdf and document and document.print_friendly_pdf:
+        values.update(background="#ffffff", foreground="#000000")
     css = []
     roles = [
         ("bo-family", "bo-weight"),
@@ -137,7 +139,7 @@ article{max-width:var(--reader-measure);margin:0 auto;padding:var(--margin-top) 
 .note-calls{font-size:var(--note-size)}.notes{font-size:var(--note-size);line-height:var(--research-leading);margin-top:var(--heading-before)}
 .notes li{margin-bottom:var(--entry-spacing);white-space:pre-wrap;overflow-wrap:anywhere}
 .provenance{font-size:var(--note-size);margin-top:var(--heading-before);overflow-wrap:anywhere}.provenance pre{white-space:pre-wrap}
-@media print{article{max-width:none;padding:0}.provenance{display:none}a{text-decoration:none}}
+@media print{article{max-width:none;padding:0}.unit{display:flow-root;break-inside:avoid-page}.provenance{display:none}a{text-decoration:none}}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
 """)
     for rank in range(1, 6):
@@ -216,7 +218,8 @@ def image_html(ref, alt, assets):
     return '<figure class="source-facsimile"><img src="data:' + media + ';base64,' + base64.b64encode(raw).decode('ascii') + '" alt="' + html.escape(alt, quote=True) + '"></figure>'
 
 
-def render_html(document: PublicationDocument, style, fonts, assets=None, *, workbench_fonts=False, numbers=None):
+def render_html(document: PublicationDocument, style, fonts, assets=None, *, workbench_fonts=False,
+                numbers=None, for_pdf=False):
     escape = html.escape
     font_sources = "&#39;self&#39;" if workbench_fonts else "data:"
     parts = [
@@ -228,13 +231,16 @@ def render_html(document: PublicationDocument, style, fonts, assets=None, *, wor
         "<title>"
         + escape(document.title)
         + "</title><style>"
-        + stylesheet(style, fonts, document, workbench_fonts=workbench_fonts)
+        + stylesheet(style, fonts, document, workbench_fonts=workbench_fonts, for_pdf=for_pdf)
         + "</style></head><body><article>",
-        '<h1 class="title">' + escape(document.title) + "</h1>",
-        '<p class="meta">'
-        + escape(" · ".join(v for v in [document.author, document.edition_name, document.source_name] if v))
-        + "</p>",
     ]
+    if document.include_metadata:
+        parts.extend([
+            '<h1 class="title">' + escape(document.title) + "</h1>",
+            '<p class="meta">'
+            + escape(" · ".join(v for v in [document.author, document.edition_name, document.source_name] if v))
+            + "</p>",
+        ])
     if document.mode == "draft":
         parts.append(
             '<p class="draft-status">Draft publication · '
@@ -304,9 +310,11 @@ def markdown_text(text):
 
 def render_text(document, markdown=False):
     escape = markdown_text if markdown else lambda value: value
-    parts = [("# " if markdown else "") + escape(document.title)]
-    if document.author:
-        parts.append(escape(document.author))
+    parts = []
+    if document.include_metadata:
+        parts.append(("# " if markdown else "") + escape(document.title))
+        if document.author:
+            parts.append(escape(document.author))
     if document.mode == "draft":
         parts.append("DRAFT PUBLICATION — " + str(len(document.diagnostics)) + " unresolved checks.")
     attached = notes_by_segment(document)
@@ -321,7 +329,7 @@ def render_text(document, markdown=False):
                 group.extend(escape(f"Image: {a.alt} ({a.path}; SHA-256 {a.sha256})") for a in unit.source_content.assets)
         for index, (_, text) in enumerate(unit_components):
             prefix = (
-                "#" * (int(unit.formatting[1]) + 1) + " "
+                "#" * (int(unit.formatting[1]) + int(document.include_metadata)) + " "
                 if markdown and index == 0 and unit.formatting.startswith("h")
                 else ""
             )

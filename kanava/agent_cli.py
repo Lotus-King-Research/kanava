@@ -7,6 +7,7 @@ import json
 import math
 import os
 import re
+import subprocess
 import tempfile
 import time
 from pathlib import Path
@@ -186,8 +187,12 @@ def _parser():
     export.add_argument("--operation-id", required=True)
     export.add_argument("--output", type=Path, required=True)
     export.add_argument("--timeout", type=_timeout, default=120)
+    reader = commands.add_parser("publish-reader", help="Open a public Padma Reader pull request for a saved Final publication.")
+    reader.add_argument("publication_id")
+    reader.add_argument("--operation-id", required=True)
+    reader.add_argument("--restricted", action="store_true", help="Ask readers to acknowledge authorization before opening the public files.")
     for command in (translate, prepare, start, status, control, wait, passage, alignments, proposals, alignment,
-                    commit, save_draft, fix, phonetics, export, carry, carry_run, suggestion):
+                    commit, save_draft, fix, phonetics, export, reader, carry, carry_run, suggestion):
         command.add_argument("--base-url", default=argparse.SUPPRESS)
     return parser
 
@@ -529,6 +534,15 @@ def _execute(client, args):
         return _request(client, "POST", f"/api/source-editions/{_id(args.source_id)}/phonetics/{args.segment_id}/generate")
     if args.command == "export":
         return _export(client, args)
+    if args.command == "publish-reader":
+        try:
+            credential = subprocess.run(["gh", "auth", "token", "--hostname", "github.com"], capture_output=True,
+                                        text=True, timeout=10, check=True).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            raise AgentError("READER_GITHUB_ACCESS", "GitHub CLI authentication for the Reader repository is required.") from None
+        return _request(client, "POST", f"/api/publications/{_id(args.publication_id)}/reader",
+                        operation_id=args.operation_id, timeout=120,
+                        json={"github_token": credential, "restricted": args.restricted})
     if args.command == "passage":
         return _passage(client, args)
     if args.command == "carry-forward":
