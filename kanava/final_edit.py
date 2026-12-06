@@ -114,9 +114,27 @@ def guard_final_edit_proposal(db, workspace, policies, proposal):
 
 
 class FinalEdits:
+    RESTORE_HOLD = 'final_edit_restore_hold'
+
     def __init__(self, pipeline):
         self.p, self.s, self.w, self.r = pipeline, pipeline.s, pipeline.w, pipeline.r
         self.last_scan = -1
+
+    @classmethod
+    def hold_restored_cycles(cls, repo, db):
+        # A cycle can be enabled in the archive before it has any job to pause.
+        for project_id, cycle in db.execute("""SELECT id,json_extract(data,'$.final_edit_cycle') FROM entities
+                WHERE kind='project' AND json_extract(data,'$.final_edit_cycle') IS NOT NULL"""):
+            _, version = repo.setting(db, project_id, cls.RESTORE_HOLD)
+            repo.save_setting(db, project_id, cls.RESTORE_HOLD, {'cycle': cycle}, version)
+
+    def resume_restored_cycle(self, db, project_id, cycle):
+        hold, version = self.r.setting(db, project_id, self.RESTORE_HOLD, {})
+        if not cycle or hold.get('cycle') != cycle:
+            return False
+        self.r.save_setting(db, project_id, self.RESTORE_HOLD, {}, version)
+        self.w.audit(db, project_id, 'final_edit.resumed', {'cycle': cycle})
+        return True
 
     def _upstream_pending(self, db, project_id, source_id, version_id):
         # A switch-on backfill can still queue reviews or corrections anywhere in the project.
@@ -233,13 +251,16 @@ class FinalEdits:
         for row in db.execute("""SELECT p.id AS project_id,e.id AS edition_id FROM entities p JOIN entities e ON e.project_id=p.id
                 WHERE p.kind='project' AND json_extract(p.data,'$.final_edit_cycle') IS NOT NULL
                 AND json_extract(p.data,'$.archived')=0 AND e.kind='translation_edition'
+                AND NOT EXISTS (SELECT 1 FROM settings h WHERE h.scope=p.id AND h.key=?
+                    AND json_extract(h.data,'$.cycle')=json_extract(p.data,'$.final_edit_cycle'))
                 AND json_extract(e.data,'$.purpose')='readable' AND NOT EXISTS (
                     SELECT 1 FROM jobs j LEFT JOIN entities run ON run.id=j.run_id
                     WHERE j.project_id=p.id AND j.kind='final_edit'
                     AND json_extract(j.payload,'$.cycle')=json_extract(p.data,'$.final_edit_cycle')
                     AND json_extract(j.payload,'$.edition_ids[0]')=e.id
                     AND (j.state IN ('queued','running','paused','failed','blocked')
-                         OR json_extract(run.data,'$.current_stage') IN ('final_edit_ready','final_edit_unchanged','final_edit_held')))""").fetchall():
+                         OR json_extract(run.data,'$.current_stage') IN ('final_edit_ready','final_edit_unchanged','final_edit_held')))""",
+                (self.RESTORE_HOLD,)).fetchall():
             project, _ = self.r.entity(db, row['project_id'], Project, 'project')
             edition = self.w.edition(db, row['edition_id'])
             if self._upstream_pending(db, project.project_id, edition.source_edition_id, edition.text_version_id):

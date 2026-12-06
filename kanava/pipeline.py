@@ -357,7 +357,7 @@ class Pipeline:
         if action not in {'pause', 'cancel', 'resume', 'retry'}:
             fail('SCHEMA_INVALID', 'Unknown processing action.')
         with self.r.transaction() as db:
-            row = db.execute('SELECT id,state,run_id,kind,payload FROM jobs WHERE id=?', (job_id,)).fetchone()
+            row = db.execute('SELECT id,state,run_id,kind,payload,error FROM jobs WHERE id=?', (job_id,)).fetchone()
             if not row:
                 fail('NOT_FOUND', 'The processing run does not exist.', 404)
             if expected_state is not None and row['state'] != expected_state:
@@ -376,7 +376,8 @@ class Pipeline:
                 db.execute("UPDATE jobs SET payload=json_set(payload,'$.automatic',json('false')) WHERE id=?", (job_id,))
             self._move_job(db, row, target)
             self.w.audit(db, job_id, 'pipeline.controlled', {'action': action, 'state': target})
-            if action == 'retry' or (action == 'resume' and (format_wait or row['state'] in {'failed', 'blocked', 'cancelled'})):
+            stopped = row['state'] in {'failed', 'blocked', 'cancelled'} or (row['state'] == 'paused' and row['error'])
+            if action == 'retry' or (action == 'resume' and (format_wait or stopped)):
                 self.w.audit(db, job_id, 'pipeline.retry_budget_reset', {})
         self.wake.set()
         return {'job_id': job_id, 'state': target}
