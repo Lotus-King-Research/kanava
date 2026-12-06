@@ -479,8 +479,7 @@ class ExternalReviews:
             fail("REVIEW_REFERENCE", "Citations must uniquely identify evidence supplied in this exact context.")
         edition, _ = self._scope(db, run, segment_id)
         current, binding_ref = self._binding(db, edition, segment_id)
-        radius = self.r.document(db, context["context_ref"])["scope"]["neighbor_radius"]
-        if binding_ref != context["binding_ref"] or self.r.artifact(db, self.contexts.build_in(db, edition, segment_id, neighbor_radius=radius), share=True) != context["context_ref"]:
+        if binding_ref != context["binding_ref"] or not self.contexts.is_current_in(db, edition, segment_id, context["context_ref"]):
             fail("REVIEW_STALE", "Text, source, alignment, relevant evidence or policy changed after this context was captured.", 409)
         return context, self._session(db, run, context["session_id"]), edition, current
 
@@ -652,23 +651,19 @@ class ExternalReviews:
         try:
             edition, _ = self._scope(db, run, record["segment_id"])
             _, binding = self._binding(db, edition, record["segment_id"])
-            radius = self.r.document(db, context["context_ref"])["scope"]["neighbor_radius"]
-            current_context = self.r.artifact(db, self.contexts.build_in(db, edition, record["segment_id"], neighbor_radius=radius), share=True)
             correction = record["correction"]
             expected_binding = correction["output_binding_ref"] if correction else context["binding_ref"]
             expected_context = correction["output_context_ref"] if correction else context["context_ref"]
+            evidence_changed = not self.contexts.is_current_in(db, edition, record["segment_id"], expected_context)
             if binding != expected_binding:
                 reasons.append("source_text_alignment_or_policy_changed")
-            if current_context != expected_context:
+            if evidence_changed:
                 reasons.append("context_evidence_changed")
             for ident in record["shared_analysis_ids"]:
                 shared = self.r.load(db, ident, kind="review_shared_analysis")
                 shared_context, _ = self.r.entity(db, shared["context_id"], kind="external_review_context")
-                shared_scope = self.r.document(db, shared_context["context_ref"])["scope"]
                 expected_shared = correction["output_context_ref"] if correction and shared_context["context_id"] == record["context_id"] else shared_context["context_ref"]
-                current_shared = self.r.artifact(db, self.contexts.build_in(db, edition, shared_context["segment_id"],
-                    neighbor_radius=shared_scope["neighbor_radius"]), share=True)
-                if current_shared != expected_shared:
+                if not self.contexts.is_current_in(db, edition, shared_context["segment_id"], expected_shared):
                     reasons.append("shared_evidence_changed")
                 for entry in shared["bindings"]:
                     _, current = self._binding(db, edition, entry["segment_id"])
@@ -677,7 +672,11 @@ class ExternalReviews:
                     if current != expected:
                         reasons.append("shared_construction_changed")
                         break
-            return {"input_stale": binding != context["binding_ref"] or current_context != context["context_ref"],
+            input_stale = binding != context["binding_ref"]
+            if not input_stale:
+                input_stale = (not self.contexts.is_current_in(db, edition, record["segment_id"], context["context_ref"])
+                               if correction else evidence_changed)
+            return {"input_stale": input_stale,
                     "output_stale": bool(reasons), "reasons": sorted(set(reasons)), "current_binding": binding}
         except KanavaError as exc:
             if exc.code not in {"NOT_FOUND", "REVIEW_STALE", "ARTIFACT_MISSING"}:
@@ -692,10 +691,8 @@ class ExternalReviews:
             check = self.r.load(db, ident, kind="external_review_verification")
             stale = state["output_stale"] or check["subject_ref"] != self._subject(record)
             if not stale:
-                scope = self.r.document(db, check["context_ref"])["scope"]
                 edition = self.w.edition(db, record["translation_edition_id"])
-                stale = self.r.artifact(db, self.contexts.build_in(db, edition, record["segment_id"],
-                    neighbor_radius=scope["neighbor_radius"]), share=True) != check["context_ref"]
+                stale = not self.contexts.is_current_in(db, edition, record["segment_id"], check["context_ref"])
             checks.append({**check, "stale": stale})
         latest = {}
         for check in checks:
