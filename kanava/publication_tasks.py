@@ -66,7 +66,8 @@ class PublicationTasks:
             items = []
             for row in rows[:limit]:
                 task, version = self._get(db, row['id'])
-                items.append({**task, 'entity_version': version})
+                removed = bool(task['publication_id'] and self.s.publications.removed(db, task['publication_id']))
+                items.append({**task, 'entity_version': version, 'publication_removed': removed})
             return {'items': items, 'next_before': rows[limit - 1]['rowid'] if len(rows) > limit else None}
 
     def control(self, task_id, request):

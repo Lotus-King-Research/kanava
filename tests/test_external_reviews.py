@@ -1,4 +1,8 @@
 """External review protocol: deterministic software fixtures, not Tibetan review."""
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 from fastapi.testclient import TestClient
 from test_research_memory import library
@@ -10,6 +14,7 @@ from kanava.contracts import (
     AnnotationSave,
     DraftCommit,
     DraftSave,
+    FormattingInput,
     GlossaryEntry,
     PolicyInput,
     ProjectCreate,
@@ -17,6 +22,7 @@ from kanava.contracts import (
     SegmentProposal,
 )
 from kanava.errors import KanavaError
+from kanava.integrity import digest
 from kanava.review_contracts import (
     ReviewContextOpen,
     ReviewContextPage,
@@ -274,6 +280,43 @@ def test_policy_or_alignment_change_stales_decision_and_checker_without_changing
     assert error.value.code == "REVIEW_STALE"
 
 
+@pytest.mark.parametrize("legacy", [False, True])
+def test_source_first_review_pins_current_formatting(review_work, monkeypatch, legacy):
+    services, project, _, _, _ = review_work
+    version_id = project["source_edition"]["active_text_version_id"]
+    with monkeypatch.context() as capture:
+        if legacy:
+            builder = services.external_reviews.contexts
+            build = builder.build_in
+            capture.setattr(builder, "build_in",
+                            lambda *args, **kwargs: build(*args, **{**kwargs, "legacy_formatting": True}))
+        record = submit(review_work)
+        verify(review_work)
+        pending = context(review_work)
+    unchanged = services.external_reviews.detail(record["record_id"])
+    assert unchanged["independently_verified"] and not unchanged["currentness"]["output_stale"]
+    before = next(item["content"] for item in pending["revealed"] if item["reference_id"] == "source_1")
+    if legacy:
+        assert "formatting_revision" not in before
+    else:
+        assert before["formatting"] == "body" and before["formatting_revision"] == 0
+
+    services.editor.formatting(version_id, 1, FormattingInput(operation_id=key(),
+        expected_revision=0, old_formatting="body", new_formatting="h2", reason="Section heading"))
+
+    current = services.external_reviews.detail(record["record_id"])
+    assert current["currentness"]["output_stale"] and not current["independently_verified"]
+    assert current["verifications"][-1]["stale"]
+    with pytest.raises(KanavaError) as error:
+        submit(review_work, context_data=pending)
+    assert error.value.code == "REVIEW_STALE"
+
+    fresh = pages(review_work, open_only(review_work), "source")
+    segment = next(item["content"] for item in fresh if item["reference_id"] == "source_1")
+    assert segment["initial_formatting"] == "body"
+    assert segment["formatting"] == "h2" and segment["formatting_revision"] == 1
+
+
 def test_ambiguity_missing_evidence_and_cross_segment_dispositions(review_work):
     services, _, _, run, _ = review_work
     shared = {"analysis_id": "shared-fixture", "segment_ids": [1, 2], "analysis": "One synthetic construction spans both segments; each needs its own disposition."}
@@ -307,6 +350,100 @@ def test_review_only_authority_and_retry_new_assignment_and_restart(review_work)
     restarted = Services(services.workspace.repo.directory)
     assert restarted.external_reviews.start(project["project"]["project_id"], request) == started
     assert restarted.external_reviews.status(started["run_id"])["counts"]["reviewed"] == 1
+
+
+def test_large_assignment_returns_receipt_and_resumes_frozen_bindings_between_note_saves(tmp_path, monkeypatch):
+    app = create_app(tmp_path / "library", enable_workers=False, allowed_hosts=["testserver"])
+    services = app.state.services
+    count, source = 2667, "བོད་ ཡིག།"
+    project = services.projects.create(ProjectCreate(title="Large review assignment", text="\n\n".join([source] * count),
+        auto_process=False, word_matching=False), key())
+    pid = project["project"]["project_id"]
+    version = project["source_edition"]["active_text_version_id"]
+    eid = project["editions"][0]["translation_edition_id"]
+    repo = services.workspace.repo
+    with repo.transaction() as db:
+        provenance = repo.artifact(db, {"actor": "synthetic software fixture"})
+    services.projects.segment(version, [SegmentProposal(text=source, type="prose", formatting="body",
+        list_item_id=None, boundary_uncertain=False, boundary_reason=None)] * count, provenance)
+
+    draft_path = f"/api/editions/{eid}/segments/{count}/draft"
+    run_path = f"/api/projects/{pid}/review-runs"
+    request = {"operation_id": key(), "label": "Large review", "lead_reviewer_id": "fixture-lead",
+               "translation_edition_id": eid, "expected_text_version_id": version, "expected_segment_count": count}
+    draft = {"client_id": "editor", "expected_parent_revision": 0}
+    bound, binding_started, release_binding, saving_note = [], threading.Event(), threading.Event(), threading.Event()
+    hold_chunk = threading.Event()
+    bind, save_note = services.external_reviews._binding, services.annotations.save
+
+    def observe_binding(db, edition, segment_id, **kwargs):
+        if hold_chunk.is_set() and not bound:
+            binding_started.set()
+            assert release_binding.wait(10)
+        bound.append(segment_id)
+        return bind(db, edition, segment_id, **kwargs)
+
+    def observe_note(*args):
+        saving_note.set()
+        return save_note(*args)
+
+    monkeypatch.setattr(services.external_reviews, "_binding", observe_binding)
+    monkeypatch.setattr(services.annotations, "save", observe_note)
+    with TestClient(app, headers={"X-Kanava-Client": "agent-cli"}) as client:
+        assert client.put(draft_path, json={**draft, "operation_id": key(), "expected_sequence": 0,
+                                           "text": "English at assignment."}).status_code == 200
+        started = time.monotonic()
+        response = client.post(run_path, json=request)
+        assert response.status_code == 200, response.text
+        assert time.monotonic() - started < 30
+        assert not bound
+        receipt = response.json()
+        status_path = f"/api/review-runs/{receipt['run_id']}/status"
+        receipt_path = f"/api/operations/{request['operation_id']}"
+        assert client.get(receipt_path).json()["result"] == receipt
+        assert client.get(status_path).json()["bound"] == 0
+
+        hold_chunk.set()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            chunk = pool.submit(services.pipeline.backfills.run_next)
+            try:
+                assert binding_started.wait(10)
+                note = pool.submit(client.put, f"/api/projects/{pid}/annotations/note-during-assignment",
+                    headers={"X-Kanava-Client": "browser"}, json={"operation_id": key(), "expected_revision": 0,
+                        "annotation": {"type": "editorial", "body": "Saving while a review binds.",
+                            "text_version_id": version, "translation_edition_id": eid, "segment_id": 1}})
+                assert saving_note.wait(10)
+            finally:
+                release_binding.set()
+            assert chunk.result(10)
+            saved = note.result(10)
+            assert saved.status_code == 200, saved.text
+        progress = client.get(status_path).json()
+        assert 0 < progress["bound"] == len(bound) <= services.pipeline.backfills.CHUNK_HEADS
+        assert client.put(draft_path, json={**draft, "operation_id": key(), "expected_sequence": 1,
+                                           "text": "English after the receipt."}).status_code == 200
+
+    reopened = create_app(repo.directory, enable_workers=False, allowed_hosts=["testserver"])
+    worker = reopened.state.services.pipeline.backfills
+    with TestClient(reopened, headers={"X-Kanava-Client": "agent-cli"}) as client:
+        assert client.post(run_path, json=request).json() == receipt
+        assert client.post(run_path, json={**request, "expected_segment_count": count - 1}).json()["code"] == "IDEMPOTENCY_CONFLICT"
+        assert client.get(status_path).json()["bound"] == progress["bound"]
+        for _ in range(count):
+            if not worker.run_next():
+                break
+        status = client.get(status_path, params={"offset": count - 1, "limit": 1}).json()
+        assert status["counts"]["unreviewed"] == status["total"] == count
+        inventory_ref = status["run"]["inventory_ref"]
+        inventory = client.get(f"/api/artifacts/{inventory_ref}").json()
+        assert [item["segment_id"] for item in inventory["entries"]] == list(range(1, count + 1))
+        frozen_ref = inventory["entries"][-1]["binding_ref"]
+        frozen = client.get(f"/api/artifacts/{frozen_ref}").json()
+        assert frozen["text_sha256"] == digest("English at assignment.")
+        last, = status["items"]
+        assert last["binding"]["text_sha256"] == digest("English after the receipt.")
+        assert client.post(run_path, json=request).json() == receipt
+        assert client.get(status_path, params={"limit": 1}).json()["run"]["inventory_ref"] == inventory_ref
 
 
 def test_api_ui_coverage_and_frozen_draft_qc_inventory(review_work):

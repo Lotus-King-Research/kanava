@@ -1,8 +1,39 @@
 {
+  "$defs": {
+    "ReadyDraftAcceptance": {
+      "additionalProperties": false,
+      "properties": {
+        "sequence": {
+          "minimum": 1,
+          "title": "Sequence",
+          "type": "integer"
+        },
+        "alignment_request_id": {
+          "anyOf": [
+            {
+              "maxLength": 160,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Alignment Request Id"
+        }
+      },
+      "required": [
+        "sequence"
+      ],
+      "title": "ReadyDraftAcceptance",
+      "type": "object"
+    }
+  },
   "additionalProperties": false,
   "properties": {
     "revision": {
-      "minimum": 1,
+      "minimum": 0,
       "title": "Revision",
       "type": "integer"
     },
@@ -15,6 +46,17 @@
       "default": true,
       "title": "Ready",
       "type": "boolean"
+    },
+    "accept_draft": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ReadyDraftAcceptance"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     }
   },
   "required": [

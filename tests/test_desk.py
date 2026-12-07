@@ -12,6 +12,7 @@ from kanava.contracts import (
     Guidelines,
     PolicyInput,
     ReadingPositionSave,
+    ReadingWindow,
     ReadyInput,
 )
 from kanava.errors import KanavaError
@@ -27,6 +28,53 @@ def library(tmp_path):
 
 def edition(summary, purpose):
     return next(item for item in summary['editions'] if item['purpose'] == purpose)
+
+
+@pytest.mark.parametrize('view', ['editor', 'reader'])
+def test_opening_index_uses_the_same_position_and_passages(library, view):
+    s, project = library
+    pid = project['project']['project_id']
+    eid = edition(desk.status(s, pid), 'readable')['translation_edition_id']
+    source = project['source_edition']['active_text_version_id']
+    s.reading.save_position(eid, ReadingPositionSave(expected_version=0,
+        position={'text_version_id': source, 'segment_id': 3}), view)
+
+    for recovered, ids in ((None, [3, 4]), (2, [2, 3, 4])):
+        index, state, first = s.reading.opening(eid, '', 'all', 'all', view, recovered)
+        assert index == s.reading.index(eid)
+        assert state == s.reading.position(eid, view)
+        assert state['position']['segment_id'] == 3
+        assert first == s.reading.window(eid, ReadingWindow(segment_ids=ids), editable=view == 'editor')
+
+
+def test_reading_window_checks_current_policy_once_when_it_has_ready_marks(library, monkeypatch):
+    s, project = library
+    pid = project['project']['project_id']
+    eid = edition(desk.status(s, pid), 'readable')['translation_edition_id']
+    request = ReadingWindow(segment_ids=[1, 2])
+    effective = s.policies.effective
+    calls = []
+
+    def observe(*args, **kwargs):
+        calls.append(1)
+        return effective(*args, **kwargs)
+
+    monkeypatch.setattr(s.policies, 'effective', observe)
+    assert not any(unit.ready for unit in s.reading.window(eid, request)['units'])
+    assert not calls
+
+    for sid in request.segment_ids:
+        s.editor.ready(eid, sid, ReadyInput(revision=1, acknowledge_findings=True), f'window-ready-{sid}')
+    calls.clear()
+    assert all(unit.ready for unit in s.reading.window(eid, request)['units'])
+    assert calls == [1]
+
+    s.policies.save('policy_window', PolicyInput(name='Window policy', scope='project', scope_id=pid,
+                                                guidelines=Guidelines(style='Use short sentences.')), 'window-policy')
+    calls.clear()
+    units = s.reading.window(eid, request)['units']
+    assert all(not unit.ready and 'POLICY_OUTDATED' in {d.code for d in unit.diagnostics} for unit in units)
+    assert calls == [1]
 
 
 def test_status_reports_progress_per_edition_and_the_waiting_pipeline(library):
@@ -206,6 +254,35 @@ def test_a_passage_scan_never_crowds_out_the_ready_verdicts(tmp_path, monkeypatc
     for _ in range(2):
         assert edition(desk.status(s, pid), 'readable')['ready'] == 3
     assert (len(calls), len(verdicts)) == (1, 6)
+
+
+def test_a_cold_scan_compares_each_snapshot_once_however_many_interleave(tmp_path, monkeypatch):
+    """More retained snapshots than the shared cache holds, interleaved passage by passage: a cold poll still reads
+    and compares each snapshot's change once, not once per passage (#256)."""
+    from kanava import passages
+    s = Services(tmp_path / 'library')
+    project = rhythm(s)
+    pid = project['project']['project_id']
+    eid = edition(desk.status(s, pid), 'readable')['translation_edition_id']
+    with s.workspace.repo.connection() as db:
+        accepted = [sid for sid in range(1, 23) if s.workspace.head(db, eid, sid)]
+    terms = [GlossaryEntry(entry_id=f'term-{i}', headword=f'ཀཀ{i}', preferred=f'word {i}') for i in range(20)]
+    first, second = accepted[0::2][:2], accepted[1::2][:2]  # Ready under two snapshots, alternating by passage.
+    s.policies.save('policy_cold', PolicyInput(name='Cold', scope='project', scope_id=pid, expected_revision=0, entries=terms), 'cold-1')
+    for segment_id in first:
+        s.editor.ready(eid, segment_id, ReadyInput(revision=1, acknowledge_findings=True), f'cold-a-{segment_id}')
+    s.policies.save('policy_cold', PolicyInput(name='Cold', scope='project', scope_id=pid, expected_revision=1, entries=terms[:10]), 'cold-2')
+    for segment_id in second:
+        s.editor.ready(eid, segment_id, ReadyInput(revision=1, acknowledge_findings=True), f'cold-b-{segment_id}')
+    s.policies.save('policy_cold', PolicyInput(name='Cold', scope='project', scope_id=pid, expected_revision=2, entries=terms[:1]), 'cold-3')
+    passages.CURRENT_POLICY.clear()
+    monkeypatch.setattr(passages, 'DELTA_LIMIT', 1)
+    monkeypatch.setattr(passages, 'VERDICT_LIMIT', 0)
+    calls = []
+    original_delta = passages.policy_delta
+    monkeypatch.setattr(passages, 'policy_delta', lambda before, after: calls.append(1) or original_delta(before, after))
+    assert edition(desk.status(s, pid), 'readable')['ready'] == 4
+    assert len(calls) == 2
 
 
 def test_the_english_title_is_the_readable_editions_first_heading(tmp_path):
@@ -444,3 +521,25 @@ def test_the_library_shows_and_counts_what_waits_for_you_as_the_strip_does(tmp_p
     services.editor.ready(sorted(e['translation_edition_id'] for e in project['editions'])[0], 9,
                           ReadyInput(revision=1, acknowledge_findings=True), 'library-waiting-ready')
     assert desk.desk(services, [pid], overview=True)['projects'][pid]['overview']['waiting'] == 1
+
+
+def test_status_text_revision_follows_phonetics_and_passage_styles(library):
+    """#345: an idle Reader's poll sees another window's phonetic and style edits, which change no count."""
+    from kanava.contracts import FormattingInput, PhoneticEdit
+    s, p = library
+    pid = p['project']['project_id']
+    source_id, version = p['source_edition']['source_edition_id'], p['source_edition']['active_text_version_id']
+
+    def revision():
+        return desk.status(s, pid, version)['text_revision']
+
+    start = revision()
+    s.editor.formatting(version, 1, FormattingInput(operation_id='style', expected_revision=0, old_formatting='body', new_formatting='h1', reason='Title'))
+    styled = revision()
+    assert styled > start
+    initial = s.phonetics.generate(source_id, 1)
+    generated = revision()
+    s.phonetics.edit(source_id, 1, PhoneticEdit(operation_id='phonetic', expected_revision=initial.revision, text='Bö yik.', reason='Name.'),
+                     text_version_id=version)
+    assert revision() > generated >= styled
+    assert 'text_revision' not in desk.status(s, pid)

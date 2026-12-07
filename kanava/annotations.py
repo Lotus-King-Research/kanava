@@ -26,28 +26,34 @@ def attachment_fingerprint(payload, annotation):
     return payload
 
 
+# When each explicit clear entered the fingerprint: #224 named other passages, #252 named body marks (both merged
+# 4 December 2026; these times follow their deploys). An operation recorded since cannot have left its clear unnamed.
+NAMED_SINCE = {'additional_segments': '2026-12-04T13:00:00.000Z', 'body_marks': '2026-12-04T22:00:00.000Z'}
+
+
 def previous_operation(repo, db, operation_id, payload):
-    """The receipt of an operation already applied. One recorded before its explicit clears were named (before #224
-    and #228) has a fingerprint that cannot tell a clear from a keep, so its receipt decides: a retried clear gets it
-    when the list it clears is empty there, instead of IDEMPOTENCY_CONFLICT, and never the receipt of a keep."""
+    """The receipt of an operation already applied. One recorded before its explicit clears were named has a fingerprint
+    that cannot tell a clear from a keep, so its receipt decides: a retried clear gets it when the list it clears is
+    empty there, instead of IDEMPOTENCY_CONFLICT, and never the receipt of a keep. An operation recorded since is held
+    to its exact fingerprint, so a keep saved today never answers a clear that reuses its ID."""
     try:
         return repo.operation(db, operation_id, payload)
     except KanavaError as error:
         if error.code != 'IDEMPOTENCY_CONFLICT':
             raise
-        unnamed = {k: v for k, v in payload.items() if k != 'clear_body_marks'}
-        for earlier in (unnamed, {k: v for k, v in unnamed.items() if k != 'clear_additional_segments'}):
-            if earlier == payload:
-                continue
-            try:
-                receipt = repo.operation(db, operation_id, earlier)
-            except KanavaError as again:
-                if again.code != 'IDEMPOTENCY_CONFLICT':
-                    raise
-                continue
-            cleared = [field for field in CLEARABLE if payload.get(f'clear_{field}') and not earlier.get(f'clear_{field}')]
-            if isinstance(receipt, dict) and not any(receipt.get(field) for field in cleared):
-                return receipt
+        recorded = db.execute('SELECT created_at FROM operations WHERE idempotency_key=?', (operation_id,)).fetchone()[0]
+        unnamed = [field for field in CLEARABLE if payload.get(f'clear_{field}') and recorded < NAMED_SINCE[field]]
+        if not unnamed:
+            raise
+        earlier = {k: v for k, v in payload.items() if k not in {f'clear_{field}' for field in unnamed}}
+        try:
+            receipt = repo.operation(db, operation_id, earlier)
+        except KanavaError as again:
+            if again.code != 'IDEMPOTENCY_CONFLICT':
+                raise
+            raise error from None
+        if isinstance(receipt, dict) and not any(receipt.get(field) for field in unnamed):
+            return receipt
         raise error
 
 
@@ -247,25 +253,30 @@ class Annotations:
         """Select current notes in the exact source/edition scope, in stable ID order.
 
         Whole-project notes and secondary attachments apply. Replies inherit their
-        thread's attachments; their own body and the current thread disposition are
-        retained separately. Only current entity revisions are selected; immutable
-        annotation references keep the original statement and anchor auditable.
+        thread's attachments even after reattachment. Their own body and anchor
+        remain available with the current thread disposition.
         """
         pair = pair if isinstance(pair, dict) else pair.model_dump()
         cache = {} if cache is None else cache
         scope = ('evidence-notes-v1', pair['project_id'], pair['text_version_id'], pair['translation_edition_id'])
         if scope not in cache:
-            rows = db.execute("""SELECT record_id,version FROM entities WHERE project_id=? AND kind='annotation'
+            rows = db.execute("""WITH RECURSIVE selected(id) AS (
+                SELECT id FROM entities WHERE project_id=:project_id AND kind='annotation'
                 AND json_extract(data,'$.type') IN ('editorial','research','pedurma')
-                AND (json_extract(data,'$.text_version_id') IS NULL OR json_extract(data,'$.text_version_id')=?)
-                AND (json_extract(data,'$.translation_edition_id') IS NULL OR json_extract(data,'$.translation_edition_id')=?)
-                ORDER BY id""", scope[1:])
+                AND (json_extract(data,'$.text_version_id') IS NULL OR json_extract(data,'$.text_version_id')=:text_version_id)
+                AND (json_extract(data,'$.translation_edition_id') IS NULL OR json_extract(data,'$.translation_edition_id')=:translation_edition_id)
+                UNION
+                SELECT e.id FROM entities e JOIN selected p ON json_extract(e.data,'$.parent_annotation_id')=p.id
+                WHERE e.project_id=:project_id AND e.kind='annotation'
+            ) SELECT e.record_id,e.version FROM selected JOIN entities e USING(id) ORDER BY e.id""", pair)
             cache[scope] = []
             for row in rows:
                 ref = self.r.reference(db, row['record_id'])
                 cache[scope].append({**self.r.document(db, ref), 'annotation_ref': ref,
                                      'entity_version': row['version']})
         by_id = {note['annotation_id']: note for note in cache[scope]}
+        source_scope = (None, pair['text_version_id'])
+        edition_scope = (None, pair['translation_edition_id'])
         values = []
         for note in cache[scope]:
             chain, seen = [note], {note['annotation_id']}
@@ -274,8 +285,10 @@ class Annotations:
                 chain.append(by_id[parent])
                 seen.add(parent)
                 parent = by_id[parent].get('parent_annotation_id')
-            attachments = [item for item in chain if item.get('segment_id') in {None, pair['segment_id']}
-                           or pair['segment_id'] in item.get('additional_segments', [])]
+            attachments = [item for item in chain if item.get('text_version_id') in source_scope
+                           and item.get('translation_edition_id') in edition_scope
+                           and (item.get('segment_id') in {None, pair['segment_id']}
+                                or pair['segment_id'] in item.get('additional_segments', []))]
             if not attachments:
                 continue
             attachment = attachments[0]
@@ -283,7 +296,11 @@ class Annotations:
             reasons = []
             current_anchor = None
             anchor_ref = note.get('anchor_ref')
-            if primary is not None:
+            if note.get('text_version_id') not in source_scope:
+                reasons.append('source_version_changed')
+            if note.get('translation_edition_id') not in edition_scope:
+                reasons.append('translation_edition_changed')
+            if primary is not None and not reasons:
                 if not anchor_ref:
                     reasons.append('anchor_reference_unavailable')
                 elif not db.execute('SELECT 1 FROM artifacts WHERE hash=?', (anchor_ref,)).fetchone():

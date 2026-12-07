@@ -26,16 +26,31 @@ export class Appearance {
   private publishLink: (() => unknown) | undefined;
   get libraryId() { return this.context.library_id; }
   get pending() { return this.dirty || this.layerWrites.size > 0 || !!this.layerFlight; }
-  async load() {
-    const [registry, context] = await Promise.all([retryRead<{parameters: Parameter[]}>('/appearance/registry'), retryRead<Context>('/appearance/context')]);
+  static readInitial() {
+    return Promise.all([retryRead<{parameters: Parameter[]}>('/appearance/registry'), retryRead<Context>('/appearance/context')]);
+  }
+  load([registry, context]: Awaited<ReturnType<typeof Appearance.readInitial>>) {
     this.parameters = registry.parameters; this.install(context); this.recoverInherited(); this.apply();
     document.addEventListener('selectionchange', () => { const selection = getSelection(); const node = (selection?.anchorNode instanceof HTMLElement ? selection.anchorNode : selection?.anchorNode?.parentElement)?.closest('[data-side]'); if (node && selection?.rangeCount) { this.bookmark = selection.getRangeAt(0).cloneRange(); this.backward = !selection.isCollapsed && selection.anchorNode === this.bookmark.endContainer && selection.anchorOffset === this.bookmark.endOffset; } });
     for (const type of ['wheel', 'touchmove']) document.addEventListener(type, () => { this.scrollRevision++; }, {passive: true});
     document.addEventListener('keydown', event => { if (['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown'].includes(event.key)) this.scrollRevision++; });
   }
-  async setContext(projectId: string | null, view: View) {
-    const sequence = ++this.sequence; await this.save().catch(report);
-    const context = await retryRead<Context>('/appearance/context?' + new URLSearchParams({...(projectId ? {project_id: projectId} : {}), view}));
+  static readContext(projectId: string | null, view: View) {
+    return retryRead<Context>('/appearance/context?' + new URLSearchParams({...(projectId ? {project_id: projectId} : {}), view}));
+  }
+  prepareContext(projectId: string, view: View) {
+    if (this.pending || this.saveFlight) return;
+    const context = this.context, version = this.version;
+    const revisions = () => Object.values(context.layers).map(layer => layer.version).join(',');
+    const before = revisions(), read = Appearance.readContext(projectId, view);
+    void read.catch(() => {});
+    return () => this.context === context && this.version === version && revisions() === before ? read : undefined;
+  }
+  async setContext(projectId: string | null, view: View, prefetched?: Promise<Context>) {
+    const sequence = ++this.sequence;
+    const read = this.pending || this.saveFlight ? undefined : prefetched;
+    await this.save().catch(report);
+    const context = await (read ?? Appearance.readContext(projectId, view));
     if (sequence !== this.sequence) return;
     this.install(context); this.recoverInherited(); this.apply(); if (this.panelNode?.isConnected) this.panel(this.panelNode);
   }

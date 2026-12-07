@@ -65,6 +65,11 @@ def word(text: str) -> str:
     return _lkt_converter().get_api(text)
 
 
+def validate_correction(text: str, reason: str) -> None:
+    if not text.strip() or not reason.strip():
+        fail('SCHEMA_INVALID', 'An accepted phonetic correction needs nonblank text and an explanation.')
+
+
 class Phonetics:
     def __init__(self, workspace: Workspace):
         self.w, self.r = workspace, workspace.repo
@@ -107,12 +112,13 @@ class Phonetics:
         data, _ = self.r.setting(db, version_id, f'phonetic:{segment_id}', None)
         return self.r.load(db, data['record_id'], PhoneticRevision, 'phonetic_revision') if data else None
 
-    def generate(self, source_id: str, segment_id: int, *, guard=None) -> PhoneticRevision:
+    def generate(self, source_id: str, segment_id: int, *, text_version_id: str | None = None, guard=None) -> PhoneticRevision:
         with self.r.transaction() as db:
             if guard:
                 guard(db)
             source, _ = self.r.entity(db, source_id, SourceEdition, 'source_edition')
-            segment = self.w.segment(db, source.active_text_version_id, segment_id)
+            version_id = source.active_text_version_id if text_version_id is None else text_version_id
+            segment = self.w.segment(db, version_id, segment_id)
             snapshot = self.w.latest_source_snapshot(db, segment.text_version_id, segment_id)
             if snapshot is None:
                 fail('TOKEN_SNAPSHOT_INVALID', 'Phonetics need the Tibetan word boundaries first.')
@@ -209,18 +215,22 @@ class Phonetics:
         self.w.audit(db, revision.text_version_id, 'phonetics.generated' if promote else 'phonetics.proposed',
                      {'segment_id': revision.segment_id, 'phonetic_revision_id': revision.phonetic_revision_id})
 
-    def edit(self, source_id: str, segment_id: int, request: PhoneticEdit):
-        payload = {'source_id': source_id, 'segment_id': segment_id, 'request': request.model_dump()}
+    def edit(self, source_id: str, segment_id: int, request: PhoneticEdit, *, text_version_id: str):
+        payload = {'source_id': source_id, 'text_version_id': text_version_id, 'segment_id': segment_id,
+                   'request': request.model_dump()}
         with self.r.transaction() as db:
             previous = self.r.operation(db, request.operation_id, payload)
             if previous is not None:
                 return previous
             source, _ = self.r.entity(db, source_id, SourceEdition, 'source_edition')
-            segment = self.w.segment(db, source.active_text_version_id, segment_id)
+            if source.active_text_version_id != text_version_id:
+                fail('TARGET_MISMATCH', 'The phonetic edit belongs to a different source version.', 409)
+            segment = self.w.segment(db, text_version_id, segment_id)
             current = self.current(db, segment.text_version_id, segment_id)
             if not current or current.revision != request.expected_revision:
                 fail('REVISION_CONFLICT', 'The phonetic revision changed before this correction was saved.', 409)
             text = strict_text(request.text)
+            validate_correction(text, request.reason)
             snapshot = self.w.load_snapshot(db, current.source_token_snapshot_id, segment.text_version_id, segment_id, 'source')
             from .storage import editor_actor
             actor = editor_actor()

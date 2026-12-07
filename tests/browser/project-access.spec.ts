@@ -140,19 +140,43 @@ test("a shared project's glossary table names its project", async ({page}) => {
   expect(tables.every(entry => entry.endsWith(hint))).toBe(true);
 });
 
+/** Records whether the bar ever says Offline from now on. The next status poll would clear it at once, so a check
+ * made afterwards could miss it. */
+async function watchOffline(page: Page) {
+  await page.locator('.app-bar .bar-save').evaluate(bar => {(window as unknown as {offline: boolean}).offline = false;
+    new MutationObserver(() => {if (bar.textContent?.includes('Offline')) (window as unknown as {offline: boolean}).offline = true;}).observe(bar, {childList: true, characterData: true, subtree: true});});
+  return async () => page.evaluate(() => (window as unknown as {offline: boolean}).offline);
+}
+
 test('a superseded roster refresh that loses its connection never says the library is offline', async ({page}) => {
   const {access, roster, username, status} = await hostedAccess(page, [{id: 'account_x', username: 'xeditor', enabled: 1}]);
   await expect(access.getByText('xeditor · Editor', {exact: true})).toBeVisible();
+  // Watched from before the older refresh starts: its cancellation must not say Offline even for a moment.
+  const offline = await watchOffline(page);
   roster.dropRead = true;
   const removal = await removeWithHeldRefresh(access, roster, 'xeditor');
   roster.dropRead = false;
   await username.fill('yeditor'); await access.getByRole('button', {name: 'Add editor', exact: true}).click();
   await expect(status).toHaveText('Granted editor access to yeditor.');
-  // The newer refresh answered; the older one, cut off afterwards, says nothing about the library. The next status poll
-  // would clear Offline at once, so the test watches for it ever appearing.
-  await page.locator('.app-bar .bar-save').evaluate(bar => {(window as unknown as {offline: boolean}).offline = false;
-    new MutationObserver(() => {if (bar.textContent?.includes('Offline')) (window as unknown as {offline: boolean}).offline = true;}).observe(bar, {childList: true, characterData: true, subtree: true});});
+  // The newer refresh answered; the older one, cut off afterwards, says nothing about the library.
   removal.release(); await removal.finished();
-  expect(await page.evaluate(() => (window as unknown as {offline: boolean}).offline)).toBe(false);
+  expect(await offline()).toBe(false);
   await expect(status).toHaveText('Granted editor access to yeditor.');
+});
+
+test('a roster read still pending when its Access section is replaced never says the library is offline', async ({page}) => {
+  const {access, roster} = await hostedAccess(page, [{id: 'account_x', username: 'xeditor', enabled: 1}]);
+  await expect(access.getByText('xeditor · Editor', {exact: true})).toBeVisible();
+  const offline = await watchOffline(page);
+  roster.dropRead = true;
+  const removal = await removeWithHeldRefresh(access, roster, 'xeditor');
+  roster.dropRead = false;
+  // Settings is closed and opened again: a new Access section reads the roster while the old read is still held.
+  await page.keyboard.press('Escape');
+  const reopened = (await openProjectSettings(page, 'Access')).getByRole('region', {name: 'Access', exact: true});
+  await expect(reopened.getByText('first · Owner', {exact: true})).toBeVisible();
+  removal.release();
+  await expect.poll(() => roster.reads).toBeGreaterThanOrEqual(3);
+  await page.waitForTimeout(300);
+  expect(await offline()).toBe(false);
 });

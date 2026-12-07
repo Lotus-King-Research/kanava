@@ -28,8 +28,29 @@ export function join(before: Item | undefined, item: Item): Join {
 export type ViewUnit = {row?: Row; segment_id: number; source_text: string; source_content?: SourceContent; target_text: string | null; target_marks: Mark[]; phonetic_text: string | null; type: string; formatting: string; ready: boolean; draft_ref: string | null; diagnostics: {code: string; message: string}[]};
 type Note = {segment_id: number | null; anchor_status: string; data?: {additional_segments?: number[]}};
 export type ReadingPosition = {text_version_id: string; segment_id: number; side: Side; offset: number; inset: number; layout: Layout};
-type Index = {text_version_id: string; total: number; items: Item[]; counts?: Record<string, number>};
+type PositionState = {position: ReadingPosition | null; version: number};
+type ViewWindow = {text_version_id: string; units: ViewUnit[]; annotations: Note[]; rows?: Row[]};
+export type ReadingIndex = {text_version_id: string; total: number; items: Item[]; counts?: Record<string, number>; workspace_position?: PositionState; first_window?: ViewWindow | null};
 export const layouts: Record<Layout, string> = {target_source: 'Translation + Tibetan', target: 'Translation', target_phonetics: 'Translation + phonetics', target_phonetics_source: 'Translation + phonetics + Tibetan', source: 'Tibetan'};
+
+function positionKey(libraryId: string, mode: string, path: string) {return `kanava-${mode}:${libraryId}:${path}`;}
+function recoveredPosition(key: string): ReadingPosition | null {
+  let pending: ReadingPosition | null = null;
+  try {pending = JSON.parse(recoveryStorage.getItem(key) ?? 'null')?.position ?? null;} catch { /* Retain an unreadable recovery copy. */ }
+  return pending && Number.isSafeInteger(pending.segment_id) && Number.isSafeInteger(pending.offset) && pending.offset >= 0 && Number.isFinite(pending.inset) && Math.abs(pending.inset) <= 2000 && ['source', 'target', 'phonetic'].includes(pending.side) && Object.hasOwn(layouts, pending.layout) ? pending : null;
+}
+function readingIndexUrl(edition: Edition, view: 'editor' | 'reader', query: string, scope: string, status: string, pending: ReadingPosition | null) {
+  const params = new URLSearchParams({query, scope, status, view});
+  if (pending?.text_version_id === edition.text_version_id) params.set('recovered_segment', String(pending.segment_id));
+  return `/editions/${edition.translation_edition_id}/reading-index?${params}`;
+}
+export function readIndexForOpening(edition: Edition, libraryId: string, view: 'editor' | 'reader', query: string, scope: string, status: string) {
+  const pending = recoveredPosition(positionKey(libraryId, view === 'editor' ? 'editing' : 'reading', edition.translation_edition_id));
+  const url = readingIndexUrl(edition, view, query, scope, status, pending);
+  const read = api<ReadingIndex>(url);
+  void read.catch(() => {});
+  return {url, read};
+}
 
 // Prefix sums retain measured heights without scanning 20,000 rows for every scroll event.
 class Heights {
@@ -53,12 +74,13 @@ export interface EditorAdapter {
 export class TextViewport {
   private canvas = el('div', 'reading-canvas'); private toolbar = el('div', 'reading-toolbar'); private status = el('span', 'reader-position'); private notice = el('span', 'reader-recovery');
   private readonly segmentation = el('p', 'muted segmentation-status', 'Checking passage status…');
-  private index: Index = {text_version_id: '', total: 0, items: []}; private indices = new Map<number, number>(); private heights = new Heights([]); private joins: Join[] = [];
+  private index: ReadingIndex = {text_version_id: '', total: 0, items: []}; private indices = new Map<number, number>(); private heights = new Heights([]); private joins: Join[] = [];
   private mounted = new Map<number, HTMLElement>(); private cache = new Map<number, ViewUnit>(); private notes = new Map<number, Note[]>(); private loading = new Set<number>(); private failed = new Set<number>();
   private deferred = new Set<number>();
   get pendingRefresh() { return this.deferred.size > 0; }
   private layout: Layout = 'target_source'; private alive = true; private frame = 0; private saving: Promise<void> | null = null; private saveTimer = 0; private version = 0; private dirty = false;
   private position: ReadingPosition | null = null; private retained: ReadingPosition | null = null; private arranging = false; private expectedScroll = 0; private ready = false; private width = 0;
+  private opening = true;
   private observer = new ResizeObserver(() => this.measure()); private surfaceObserver = new ResizeObserver(() => { if (this.width !== this.canvas.clientWidth) { this.width = this.canvas.clientWidth; this.reflow(); } });
   private onScroll = () => { if (!this.arranging || Math.abs(this.scroll.scrollTop - this.expectedScroll) > 1) { this.position = this.capturePosition(); this.changed(); } this.expectedScroll = this.scroll.scrollTop; this.schedule(); };
   private onSelection = () => this.schedule();
@@ -101,24 +123,29 @@ export class TextViewport {
     if (this.segmentation.textContent !== text) this.segmentation.textContent = text;
   }
   private get mode() { return this.editor ? 'editing' : 'reading'; }
-  private get key() { return `kanava-${this.mode}:${this.libraryId}:${this.editor?.dataPath ?? this.edition.translation_edition_id}`; }
+  private get key() { return positionKey(this.libraryId, this.mode, this.editor?.dataPath ?? this.edition.translation_edition_id); }
   private endpoint(part: 'index' | 'window' | 'position') { return this.editor?.dataPath ? `${this.editor.dataPath}/${part}` : `/editions/${this.edition.translation_edition_id}/${part === 'index' ? 'reading' : this.mode}-${part}`; }
 
   contains(id:number) { return this.indices.has(id); }
-  async mount(query = '', scope = 'all', status = 'all') {
-    const [index, state] = await Promise.all([
-      api<Index>(`${this.endpoint('index')}?query=${encodeURIComponent(query)}&scope=${encodeURIComponent(scope)}&status=${encodeURIComponent(status)}`),
-      api<{position: ReadingPosition | null; version: number}>(this.endpoint('position')),
+  async mount(query = '', scope = 'all', status = 'all', opening?: ReturnType<typeof readIndexForOpening>) {
+    const pending = recoveredPosition(this.key);
+    const sourceEditor = !!this.editor?.dataPath;
+    const url = sourceEditor ? `${this.endpoint('index')}?${new URLSearchParams({query, scope, status})}`
+      : readingIndexUrl(this.edition, this.editor ? 'editor' : 'reader', query, scope, status, pending);
+    const [index, position] = await Promise.all([
+      opening?.url === url ? opening.read : api<ReadingIndex>(url),
+      sourceEditor ? api<PositionState>(this.endpoint('position')) : undefined,
     ]);
+    const state = position ?? index.workspace_position ?? await api<PositionState>(this.endpoint('position'));
     if (!this.alive) return; this.index = index; this.version = state.version;
-    let pending: ReadingPosition | null = null;
-    try { pending = JSON.parse(recoveryStorage.getItem(this.key) ?? 'null')?.position ?? null; } catch { /* Retain an unreadable recovery copy. */ }
-    const recovered = pending?.text_version_id === index.text_version_id && Number.isSafeInteger(pending.segment_id) && Number.isSafeInteger(pending.offset) && pending.offset >= 0 && Number.isFinite(pending.inset) && Math.abs(pending.inset) <= 2000 && ['source', 'target', 'phonetic'].includes(pending.side) && Object.hasOwn(layouts, pending.layout);
+    const recovered = pending?.text_version_id === index.text_version_id;
     this.position = recovered ? pending : state.position;
     if (this.position?.text_version_id !== index.text_version_id) this.position = null;
     if (this.editor && this.position?.side === 'phonetic') this.position = {...this.position, side: 'source', offset: 0};
     this.layout = this.position?.layout && this.position.layout in layouts ? this.position.layout : 'target_source'; this.canvas.dataset.parts = String(this.parts);
     this.indices = new Map(index.items.map((item, i) => [item.segment_id, i]));
+    const first = index.first_window;
+    if (first?.text_version_id === index.text_version_id) for (const data of first.units) this.cacheUnit(data, first);
     if(this.bare)this.scroll.replaceChildren(this.notice,this.canvas);else if(this.controls){this.controls.replaceChildren(this.toolbar);this.scroll.replaceChildren(this.notice,this.canvas);}else this.scroll.replaceChildren(this.toolbar,this.canvas); this.scroll.classList.toggle('reader-view', !this.editor); this.scroll.classList.add(this.editor ? 'continuous-editor' : 'continuous-reader'); this.scroll.dataset.virtualized = 'true';
     const layout = select(Object.entries(layouts).map(([value, label]) => ({value, label})), this.layout);
     layout.onchange = () => this.setLayout(layout.value as Layout);
@@ -140,7 +167,8 @@ export class TextViewport {
     document.addEventListener('kanava:retain-selection', this.keepSelection); document.addEventListener('kanava:before-appearance', this.beforeAppearance); document.addEventListener('kanava:after-appearance', this.afterAppearance);
     document.fonts.addEventListener('loadingdone', this.fontsLoaded); this.surfaceObserver.observe(this.canvas);
     if (!this.position || !this.indices.has(this.position.segment_id)) this.position = this.start(index.items[0].segment_id);
-    this.place(this.position); this.renderWindow(); await this.ensure(this.position.segment_id); if (recovered) this.changed();
+    this.place(this.position); this.renderWindow(); await this.ensure(this.position.segment_id);
+    this.opening = false; this.schedule(); if (recovered) this.changed();
   }
   // An editor passage starts below the text area's top padding, so the tools above its first line stay in view.
   private start(id: number): ReadingPosition { return {text_version_id: this.index.text_version_id, segment_id: id, side: this.editor || this.layout === 'source' ? 'source' : 'target', offset: 0, inset: this.editor ? parseFloat(getComputedStyle(this.scroll).paddingTop) || 0 : 0, layout: this.layout}; }
@@ -187,12 +215,12 @@ export class TextViewport {
   private schedule() { if (!this.frame && this.alive) this.frame = requestAnimationFrame(() => { this.frame = 0; this.renderWindow(); }); }
   private pinned(node: HTMLElement) { const selection = getSelection(); return !!this.editor?.retain(Number(node.dataset.segment)) || node.contains(document.activeElement) || !!this.savedSelection?.startContainer.isConnected && this.savedSelection.intersectsNode(node) || !!selection?.rangeCount && !selection.isCollapsed && selection.getRangeAt(0).intersectsNode(node); }
   private renderWindow() {
-    if (!this.alive || !this.ready) return;
+    if (!this.alive || !this.ready || !this.index.items.length) return;
     const top = this.scroll.scrollTop - this.contentTop() + this.visibleTop() - this.scroll.getBoundingClientRect().top; const first = Math.max(0, this.heights.at(Math.max(0, top - this.scroll.clientHeight)));
     const last = Math.min(this.index.items.length - 1, this.heights.at(top + this.scroll.clientHeight * 2)); const wanted = new Set<number>();
     for (let i = first; i <= last; i++) wanted.add(this.index.items[i].segment_id);
     if (this.position) wanted.add(this.position.segment_id);
-    for (const [id, node] of this.mounted) if (!wanted.has(id) && !this.pinned(node)) { this.observer.unobserve(node); node.remove(); this.mounted.delete(id); this.deferred.delete(id); this.editor?.release(id); if (this.editor) this.cache.delete(id); }
+    for (const [id, node] of this.mounted) if (!wanted.has(id) && !this.pinned(node)) this.unmount(id, node);
     const needed: number[] = [];
     for (const id of wanted) {
       if (!this.mounted.has(id)) {
@@ -203,11 +231,25 @@ export class TextViewport {
       if (!this.cache.has(id) && !this.loading.has(id) && !this.failed.has(id)) needed.push(id);
     }
     this.arrange();
-    if (needed.length) void this.load(needed.slice(0, 120));
+    const visibleFirst = Math.max(0, this.heights.at(Math.max(0, top)));
+    // Load the visible text before passages kept ahead of scrolling.
+    let load = needed;
+    if (this.opening && needed.length) {
+      const visibleLast = this.heights.at(Math.max(0, top + this.scroll.clientHeight));
+      load = needed.filter(id => {
+        const index = this.indices.get(id)!;
+        return id === this.position?.segment_id || index >= visibleFirst && index <= visibleLast;
+      });
+    }
+    if (load.length) void this.load(load.slice(0, 120));
     for (const id of this.cache.keys()) if (this.cache.size > 400 && !this.mounted.has(id)) { this.cache.delete(id); this.notes.delete(id); }
-    const visible = this.index.items[Math.max(0, this.heights.at(Math.max(0, top)))];
+    const visible = this.index.items[visibleFirst];
     this.status.textContent = `Passage ${visible?.segment_id ?? 1} of ${this.index.total}`;
     this.onRender?.();
+  }
+  private unmount(id: number, node: HTMLElement) {
+    this.observer.unobserve(node); node.remove(); this.mounted.delete(id); this.deferred.delete(id); this.editor?.release(id);
+    if (this.editor) this.cache.delete(id);
   }
   private arrange() {
     this.canvas.style.height = Math.ceil(this.heights.sum(this.index.items.length)) + 'px';
@@ -235,15 +277,36 @@ export class TextViewport {
   neighbour(id: number, direction: number) { return this.index.items[(this.indices.get(id) ?? -1) + direction]?.segment_id; }
   /** Whether a passage keeps its boundaries, as an original source object does: it can be neither split nor joined. */
   fixedBoundaries(id: number | undefined) { return id !== undefined && !!this.index.items[this.indices.get(id) ?? -1]?.fixed_boundaries; }
+  private cacheUnit(data: ViewUnit, response: ViewWindow) {
+    data.row = response.rows?.find(row => row.segment.segment_id === data.segment_id);
+    this.cache.set(data.segment_id, data);
+    this.notes.set(data.segment_id, response.annotations.filter(note => note.segment_id === data.segment_id || note.data?.additional_segments?.includes(data.segment_id)));
+  }
+  private readWindow(ids: number[]) {return api<ViewWindow>(this.endpoint('window'), 'POST', {segment_ids: ids});}
+  /** Fetch a destination before revealing it, leaving the current canvas in place. */
+  async prepare(id: number) {
+    if (this.cache.has(id)) return;
+    await this.flights.get(id);
+    if (!this.alive || this.cache.has(id)) return;
+    if (this.mounted.has(id)) {
+      await this.load([id]);
+      if (!this.alive || this.cache.has(id)) return;
+      throw new Error('The next passage could not be loaded.');
+    }
+    const response = await this.readWindow([id]);
+    if (!this.alive) return;
+    const unit = response.units.find(item => item.segment_id === id);
+    if (!unit || response.text_version_id !== this.index.text_version_id) throw new Error('The next passage could not be loaded.');
+    this.cacheUnit(unit, response);
+  }
   private async fetch(ids: number[]) {
     ids.forEach(id => { this.loading.add(id); this.failed.delete(id); });
     try {
-      const response = await api<{text_version_id: string; units: ViewUnit[]; annotations: Note[]; rows?: Row[]}>(this.endpoint('window'), 'POST', {segment_ids: ids});
+      const response = await this.readWindow(ids);
       if (!this.alive) return; if (response.text_version_id !== this.index.text_version_id) throw new Error('The source version changed. Reopen this reading view.');
       for (const data of response.units) {
         if (!this.mounted.has(data.segment_id)) continue;
-        data.row = response.rows?.find(row => row.segment.segment_id === data.segment_id);
-        this.cache.set(data.segment_id, data); this.notes.set(data.segment_id, response.annotations.filter(note => note.segment_id === data.segment_id || note.data?.additional_segments?.includes(data.segment_id)));
+        this.cacheUnit(data, response);
         const old = this.mounted.get(data.segment_id);
         if (old && !old.classList.contains('reading-placeholder')) {
           if (this.editor) { if (data.row) data.row = this.editor.update(data.row, data); }
@@ -354,11 +417,11 @@ export class TextViewport {
     if(this.alive&&this.position===requested)this.place(requested);
   }
   /** Focus mode: scrolls so a passage's top sits `inset` px below the top of the view, gliding unless motion is reduced. */
-  async hold(id: number, inset: number) {
+  async hold(id: number, inset: number, instant = false) {
     if (!this.mounted.has(id) || !this.cache.has(id)) await this.jump(id);
     const row = this.mounted.get(id); if (!row || !this.alive) return;
     const delta = row.getBoundingClientRect().top - (this.visibleTop() + inset);
-    if (Math.abs(delta) > 1) this.scroll.scrollTo({top: this.scroll.scrollTop + delta, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
+    if (Math.abs(delta) > 1) this.scroll.scrollTo({top: this.scroll.scrollTop + delta, behavior: instant || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
   }
   /** The mounted passage that spans a line `inset` px below the top of the view. */
   heldAt(inset: number) {
@@ -374,7 +437,7 @@ export class TextViewport {
     const shown = !!box && box.bottom > this.visibleTop() && box.top < this.scroll.getBoundingClientRect().bottom;
     this.retained = (shown ? this.capturePosition(hold!) : null) ?? this.capturePosition(undefined, true) ?? this.position; change(); this.reflow();
   }
-  async reveal(id: number, side: Side = 'target', atEnd = false) {
+  async reveal(id: number, side: Side = 'target', atEnd = false, instant = false) {
     if (!this.mounted.has(id) || !this.cache.has(id)) await this.jump(id);
     const node = this.mounted.get(id)?.querySelector<HTMLElement>(`[data-reader-part="${side}"]`);
     if (!node) return;
@@ -383,7 +446,7 @@ export class TextViewport {
     const top = this.visibleTop() + 12, bottom = this.scroll.getBoundingClientRect().bottom - 24;
     const delta = rect.top < top ? rect.top - top : rect.bottom > bottom ? rect.bottom - bottom : 0;
     if (Math.abs(delta) > 1) this.scroll.scrollTo({top: this.scroll.scrollTop + delta,
-      behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
+      behavior: instant || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
   }
   preserveLayout() {
     // A motion anchor belongs to this layout change, not a later window resize.
@@ -392,6 +455,31 @@ export class TextViewport {
     this.retained = null; this.expectedScroll = this.scroll.scrollTop;
   }
   location() { return this.position; }
+  /** Apply changed filter results while keeping the rows and scroll anchor that still belong to the view. */
+  replaceIndex(index: ReadingIndex, next?: number) {
+    if (!this.alive || !this.ready || index.text_version_id !== this.index.text_version_id) return false;
+    const previous = this.index.items;
+    const anchor = this.capturePosition();
+    this.index = index;
+    if (previous.length === index.items.length && index.items.every((item, i) => item.segment_id === previous[i].segment_id)) return true;
+    const oldIndices = this.indices, oldHeights = this.heights.values, oldJoins = this.joins;
+    this.indices = new Map(index.items.map((item, i) => [item.segment_id, i]));
+    for (const [id, node] of this.mounted) if (!this.indices.has(id)) this.unmount(id, node);
+    if (!index.items.length) {
+      this.position = null; this.canvas.style.height = '';
+      this.canvas.replaceChildren(this.emptyState?.(index.total, index.counts ?? {}) ?? el('p', 'muted', 'No matching passages.'));
+      this.onRender?.(); return true;
+    }
+    if (!previous.length) this.canvas.replaceChildren();
+    this.rhythm(); const estimate = this.estimator();
+    this.heights = new Heights(index.items.map((item, i) => {
+      const old = oldIndices.get(item.segment_id);
+      return old !== undefined && oldJoins[old] === this.joins[i] ? oldHeights[old] : estimate(item, i);
+    }));
+    this.position = anchor && this.indices.has(anchor.segment_id) ? anchor :
+      this.start(next != null && this.contains(next) ? next : (index.items.find(item => item.segment_id >= (anchor?.segment_id ?? 0)) ?? index.items[0]).segment_id);
+    this.place(this.position); this.renderWindow(); this.changed(); return true;
+  }
   refresh() {
     if(this.refreshView)return this.refreshView();
     if (this.editor) return this.refreshMounted();

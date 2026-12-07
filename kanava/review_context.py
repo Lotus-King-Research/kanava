@@ -25,7 +25,15 @@ class ReviewContext:
     def __init__(self, services):
         self.s, self.w, self.r = services, services.workspace, services.workspace.repo
 
-    def build_in(self, db, edition, segment_id, *, neighbor_radius=1):
+    def is_current_in(self, db, edition, segment_id, context_ref):
+        retained = self.r.document(db, context_ref)
+        legacy_formatting = not any(item['kind'] == 'source_segment' and 'formatting_revision' in item['content']
+                                    for item in retained['items'])
+        current = self.build_in(db, edition, segment_id, neighbor_radius=retained['scope']['neighbor_radius'],
+                                legacy_formatting=legacy_formatting)
+        return digest(json_bytes(current)) == context_ref
+
+    def build_in(self, db, edition, segment_id, *, neighbor_radius=1, legacy_formatting=False):
         """Return the complete item inventory for an explicitly bounded source window.
 
         Notes and resources are not silently capped: callers paginate the immutable
@@ -111,7 +119,13 @@ class ReviewContext:
         for segment in window:
             sid = segment.segment_id
             relation = 'selected' if sid == segment_id else 'neighbor'
-            add('source_'+str(sid), 'source_segment', segment.model_dump(), source_first=True,
+            formatting, formatting_revision = self.r.setting(db, edition.text_version_id, f'formatting:{sid}',
+                                                               {'formatting': segment.initial_formatting})
+            segment_data = segment.model_dump()
+            # Older evidence implicitly carries the manifest's formatting at revision zero.
+            if formatting_revision or not legacy_formatting:
+                segment_data.update(formatting=formatting['formatting'], formatting_revision=formatting_revision)
+            add('source_'+str(sid), 'source_segment', segment_data, source_first=True,
                 relation=relation, segment_id=sid, source_version_ref=self.r.reference(db, edition.text_version_id),
                 manifest_ref=manifest_ref)
             draft, head = self.w.draft(db, edition.translation_edition_id, sid), self.w.head(db, edition.translation_edition_id, sid)
@@ -285,6 +299,8 @@ class ReviewContext:
         outside_attachments = {}
         for annotation_id, selected_note in notes.items():
             note = selected_note['note']
+            if note['anchor_current'] is None:
+                continue
             for sid in [note.get('segment_id'), *note.get('additional_segments', [])]:
                 if sid is not None and sid not in window_ids:
                     outside_attachments.setdefault(sid, set()).add(annotation_id)

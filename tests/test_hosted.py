@@ -2,14 +2,36 @@ import hashlib
 import threading
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from kanava.accounts import Accounts
+from kanava.api import compressed_static
 from kanava.errors import KanavaError
 from kanava.hosted import COOKIE, create_hosted_app
 
 ORIGIN = 'https://translate.padma.io'
 PASSWORD = 'long-example-password'
+
+
+def test_restored_fonts_reuse_webfont_only_for_identical_face(tmp_path):
+    bundled, restored = tmp_path / 'bundled', tmp_path / 'restored'
+    bundled.mkdir()
+    restored.mkdir()
+    original, alternate = b'first font', b'other font'
+    (bundled / 'NotoSerifTibetan.ttf').write_bytes(original)
+    (bundled / 'NotoSerifTibetan.woff2').write_bytes(b'webfont')
+    retained = restored / 'NotoSerifTibetan.ttf'
+    retained.write_bytes(original)
+    app = FastAPI()
+    app.mount('/fonts', compressed_static(restored, bundled_fonts=bundled))
+
+    with TestClient(app) as client:
+        webfont = '/fonts/NotoSerifTibetan.woff2'
+        assert client.get(webfont).content == b'webfont'
+        retained.write_bytes(alternate)
+        assert client.get(webfont).status_code == 404
+        assert client.get('/fonts/NotoSerifTibetan.ttf').content == alternate
 
 
 @pytest.fixture

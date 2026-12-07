@@ -103,6 +103,7 @@ def test_setting_is_chosen_at_setup_switchable_and_absent_from_existing_projects
         settings = client.get(f"/api/projects/{off['project_id']}/pipeline").json()
         # Fully automatic turns on the automation stages, never word matching.
         assert settings == {'auto_translate': True, 'auto_review': True, 'auto_fix': True, 'final_edit': True,
+                            'prepare_signoff': False,
                             'word_matching': False}
         switched = client.patch(f"/api/projects/{off['project_id']}/pipeline",
                                 json={'operation_id': identity('switch_'), 'stage': 'word_matching', 'enabled': True}).json()

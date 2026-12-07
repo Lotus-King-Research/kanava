@@ -1,8 +1,9 @@
 """Draft phonetics preserve exact source ownership and human acceptance boundaries."""
 import pytest
+from fastapi.testclient import TestClient
 from test_backups import completed, upload
 
-from kanava.api import Services
+from kanava.api import Services, create_app
 from kanava.backups import audit_database
 from kanava.completion_contracts import (
     PhoneticCandidateAccept,
@@ -29,6 +30,26 @@ def phonetic_work(tmp_path):
 def save_request(version_id, revision, text='Corrected KVP text.', expected=0, op='draft', client='one'):
     return PhoneticDraftSave(operation_id=op, client_id=client, text_version_id=version_id,
         expected_version=expected, base_revision=revision, text=text, reason='Explicit phonetic correction.')
+
+
+@pytest.mark.parametrize('blank_field', ['text', 'reason'])
+def test_direct_phonetic_correction_rejects_whitespace_without_changing_revision(phonetic_work, blank_field):
+    s, _, source_id, version_id, initial = phonetic_work
+    app = create_app(s.workspace.repo.directory, enable_workers=False, allowed_hosts=['testserver'])
+    path = f'/api/source-editions/{source_id}/phonetics/1'
+    body = {'operation_id': 'direct-correction', 'expected_revision': initial.revision,
+            'text': ' Corrected phonetics.\n', 'reason': ' Corrected after reading. '}
+    with TestClient(app, headers={'X-Kanava-Client': 'test'}) as client:
+        params = {'text_version_id': version_id}
+        response = client.put(path, params=params, json={**body, blank_field: ' \t\r\n\u00a0'})
+        assert response.status_code == 422
+        assert response.json()['code'] == 'SCHEMA_INVALID'
+        assert client.get(path).json()['revision'] == initial.model_dump()
+
+        accepted = client.put(path, params=params, json=body).raise_for_status().json()
+        assert accepted['parent_revision'] == initial.revision
+        assert accepted['output_text'] == body['text'] and accepted['change_reason'] == body['reason']
+        assert client.put(path, params=params, json=body).raise_for_status().json() == accepted
 
 
 def test_phonetic_draft_saves_empty_or_incomplete_text_without_accepting_it(phonetic_work):
@@ -62,7 +83,8 @@ def test_acceptance_is_atomic_replay_safe_and_never_marks_translation_ready(phon
 def test_stale_draft_remains_editable_but_needs_explicit_recovery_comparison(phonetic_work):
     s, p, source_id, version_id, initial = phonetic_work
     s.phonetic_editing.save(source_id, 1, save_request(version_id, initial.revision))
-    current = s.phonetics.edit(source_id, 1, PhoneticEdit(expected_revision=initial.revision, text='Another saved correction.', reason='Other explicit edit.', operation_id='other'))
+    current = s.phonetics.edit(source_id, 1, PhoneticEdit(expected_revision=initial.revision,
+        text='Another saved correction.', reason='Other explicit edit.', operation_id='other'), text_version_id=version_id)
     newer = s.phonetic_editing.save(source_id, 1, save_request(version_id, initial.revision, text='Retained later typing.', expected=1, op='later'))
     with pytest.raises(KanavaError, match='Compare'):
         s.phonetic_editing.commit(source_id, 1, PhoneticDraftCommit(operation_id='stale-accept', client_id='one', text_version_id=version_id, expected_version=2))
@@ -78,7 +100,8 @@ def test_stale_draft_remains_editable_but_needs_explicit_recovery_comparison(pho
 
 def test_exceptions_require_unique_sources_and_engine_candidates_need_explicit_adoption(phonetic_work):
     s, p, source_id, version_id, initial = phonetic_work
-    current = s.phonetics.edit(source_id, 1, PhoneticEdit(expected_revision=initial.revision, text='Protected human rendering.', reason='Protected.', operation_id='human'))
+    current = s.phonetics.edit(source_id, 1, PhoneticEdit(expected_revision=initial.revision,
+        text='Protected human rendering.', reason='Protected.', operation_id='human'), text_version_id=version_id)
     save = PhoneticExceptionsSave(operation_id='exceptions', text_version_id=version_id, expected_version=0,
         entries=[PhoneticException(entry_id='name', source='བོད་', phonetic='special')])
     assert s.phonetic_editing.exceptions(source_id, version_id, save)['version'] == 1

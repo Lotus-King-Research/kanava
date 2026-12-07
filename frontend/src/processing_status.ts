@@ -16,7 +16,19 @@ export interface ProcessingSummary {
 export interface EditionProgress {translation_edition_id: string; name: string; target_language: string; purpose: string; total: number | null; accepted: number; ready: number; title: string | null; last_edited_at: string | null}
 /** A text at a glance: the bar's poll and each Library entry. */
 export interface SourceStatus {total: number | null; processing: ProcessingSummary | null}
-export interface TextStatus {project_id: string; title: string; author: string; english_title: string | null; last_edited_at: string | null; editions: EditionProgress[]; pipeline: PipelineState; processing: ProcessingSummary; source_status?: SourceStatus; project_ready?: ProjectReadyProgress}
+export interface TextStatus {project_id: string; title: string; author: string; english_title: string | null; last_edited_at: string | null; editions: EditionProgress[]; pipeline: PipelineState; processing: ProcessingSummary; source_status?: SourceStatus; text_revision?: number; project_ready?: ProjectReadyProgress}
+
+/** What /execution/preflight checked: the translation provider, named, and whether that also covers reviews (#325). */
+export interface ConnectionCheck {cli_version: string; provider?: string | null; review_provider?: string | null}
+const providerNames: Record<string, string> = {codex: 'Codex', claude: 'Claude', gemini: 'Gemini'};
+export function connectionMessage(result: ConnectionCheck) {
+  const name = (provider?: string | null) => provider ? providerNames[provider] ?? provider : 'the AI';
+  const checked = `The translation AI is connected: ${name(result.provider)} (${result.cli_version}).`;
+  // No review provider means the review slot is unknown or unavailable, never that reviews are covered (#386).
+  if (!result.review_provider) return checked + ' The review connection is unknown or unavailable, so this check does not cover reviews.';
+  if (result.review_provider === result.provider) return checked + ' Reviews use the same connection.';
+  return `${checked} Reviews use ${name(result.review_provider)}, which this check does not cover.`;
+}
 
 /** What each stage of a translation run is doing, in the translator's words. */
 const stages: Record<string, string> = {
@@ -24,7 +36,7 @@ const stages: Record<string, string> = {
   phonetics: 'Adding phonetics', policy_checks: 'Checking terms', ai_review: 'Reviewing',
 };
 /** Work that isn't a run over the whole text, by kind. */
-const kinds: Record<string, string> = {review: 'Reviewing', alignment: 'Aligning', research: 'Researching', annotation: 'Answering a note', pipeline: 'Translating', passage_fix: 'Fixing passage', final_edit: 'Editing Reader edition', backfill: 'Checking passages'};
+const kinds: Record<string, string> = {review: 'Reviewing', alignment: 'Aligning', research: 'Researching', annotation: 'Answering a note', pipeline: 'Translating', passage_fix: 'Fixing passage', final_edit: 'Editing Reader edition', signoff: 'Preparing sign-off', backfill: 'Checking passages'};
 /** Why work stopped, for the chip; the full message is in the popover. */
 const reasons: Record<string, string> = {
   RATE_LIMITED: 'rate limited', NETWORK_UNAVAILABLE: 'no network', AUTHENTICATION_REQUIRED: 'sign-in needed', MODEL_UNAVAILABLE: 'model unavailable',

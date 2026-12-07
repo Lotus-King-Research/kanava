@@ -233,6 +233,8 @@ def test_destination_work_is_protected_and_resume_never_duplicates(book):
     eid = later['translation_edition_id']
     s.editor.save(eid, 1, DraftSave(operation_id='destination-edit', client_id='test', expected_sequence=0,
                                     expected_parent_revision=0, text='My own wording.'))
+    with s.workspace.repo.connection() as db:  # The editor's own draft record, before any carry-forward run.
+        protected = db.execute('SELECT record_id FROM drafts WHERE edition_id=? AND segment_id=1', (eid,)).fetchone()[0]
     first = s.carry_forward.run(eid, MemoryCarryForward(operation_id='carry-later'))
     assert (first['carried'], first['kept']) == (1, 1)
     with s.workspace.repo.connection() as db:
@@ -242,20 +244,22 @@ def test_destination_work_is_protected_and_resume_never_duplicates(book):
     assert (memory['outcome'], memory['reason']) == ('kept', 'destination_edited')
     assert memory['suggestions'][0]['target_text'] == 'Close English 1.'
     before = counts(s)
-    with s.workspace.repo.connection() as db:
-        protected = db.execute('SELECT record_id FROM drafts WHERE edition_id=? AND segment_id=1', (eid,)).fetchone()[0]
     assert s.carry_forward.run(eid, MemoryCarryForward(operation_id='carry-later')) == first
     again = s.carry_forward.run(eid, MemoryCarryForward(operation_id='carry-later-again'))
     assert (again['carried'], again['revisions']) == (1, 1) and counts(s) == before
-    with s.workspace.repo.connection() as db:  # The same draft record, not a replacement in its row.
+    with s.workspace.repo.connection() as db:  # The editor's draft record from before the first run, never replaced.
         assert db.execute('SELECT record_id FROM drafts WHERE edition_id=? AND segment_id=1', (eid,)).fetchone()[0] == protected
-    # A corrected passage worked on in the new edition since needs no translation either.
+    # A corrected passage worked on in the new edition since is kept, not carried: carry-forward never writes over it.
+    # Native translation still serves it like any passage holding only a draft, offering its wording as a proposal.
     s.editor.save(eid, 3, DraftSave(operation_id='destination-edit-3', client_id='test', expected_sequence=0,
                                     expected_parent_revision=0, text='Corrected line, my wording.'))
     resumed = s.carry_forward.run(eid, MemoryCarryForward(operation_id='carry-after-edit'))
     assert (resumed['translate'], resumed['kept']) == (again['translate'] - 1, again['kept'] + 1)
     entry = next(e for e in s.carry_forward.report(eid)['entries'] if e['segment_id'] == 3)
     assert (entry['outcome'], entry['reason']) == ('kept', 'destination_edited')
+    with s.workspace.repo.connection() as db:
+        assert s.workspace.draft(db, eid, 3)['text'] == 'Corrected line, my wording.' and s.workspace.head(db, eid, 3) is None
+        assert s.pipeline._needs_translation(db, eid, 3) and s.pipeline._needs_translation(db, eid, 1)
     with pytest.raises(KanavaError) as error:
         s.carry_forward.run(editions['readable'], MemoryCarryForward(operation_id='no-parent'))
     assert error.value.code == 'CARRY_UNAVAILABLE'

@@ -211,6 +211,25 @@ def test_draft_publication_embeds_only_inert_images_and_original_metadata(client
         assert 'sandbox' in response.headers['content-security-policy']
 
 
+@pytest.mark.parametrize(('layout', 'includes_source'), [
+    ('target', False), ('target_phonetics', False), ('target_source', True),
+])
+def test_text_publication_lists_source_images_only_with_the_source(client, mapped, layout, includes_source):
+    package, _ = mapped
+    result = imported(client, package)
+    publications = client.app.state.services.publications
+    request = PublicationRequest(source_edition_id=result['source_edition_id'],
+                                 translation_edition_id=result['edition_id'], layout=layout)
+    document = publications.capture(result['project_id'], request, 'capture')
+    snapshot = publications.render(result['project_id'], PublicationRender(
+        document_id=document.document_id, formats=['text', 'markdown']), 'render')
+    for format_, path in [('text', 'image.png'), ('markdown', r'image\.png')]:
+        text = publications.output(snapshot.publication_id, format_)[1].decode()
+        assert 'Chapter One' in text
+        assert (path in text) == includes_source
+        assert (digest(PNG) in text) == includes_source
+
+
 def test_backup_rejects_changed_source_metadata(client, mapped):
     package, checked = mapped
     imported(client, package)

@@ -698,6 +698,16 @@
     "created_at": {
       "title": "Created At",
       "type": "string"
+    },
+    "include_metadata": {
+      "default": true,
+      "title": "Include Metadata",
+      "type": "boolean"
+    },
+    "print_friendly_pdf": {
+      "default": false,
+      "title": "Print Friendly Pdf",
+      "type": "boolean"
     }
   },
   "required": [

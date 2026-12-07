@@ -27,13 +27,14 @@
 @import './features/command-layer.css';
 @import './features/focus-mode.css';
 
-@font-face { font-family: 'Noto Serif Tibetan'; src: url('/fonts/NotoSerifTibetan.ttf') format('truetype'); font-weight: 100 900; font-display: swap; }
+/* The WOFF2 encodes the bundled TrueType face. Restored libraries can serve their own pinned TrueType file. */
+@font-face { font-family: 'Noto Serif Tibetan'; src: url('/fonts/NotoSerifTibetan.woff2') format('woff2'), url('/fonts/NotoSerifTibetan.ttf') format('truetype'); font-weight: 100 900; font-display: swap; }
 /* Tibetan inside the interface (stage 6): the same face with metrics drawn from its ink, so a line box centres its
    letters, and the same again at 1.3× for Tibetan letters met in any interface font. That one covers only the Tibetan
    block, leaving Latin to the interface's own family; its metrics reach as high and as deep as a stack goes, since a
    field with the normal line height sets its text's line box from them and cuts the text there. */
-@font-face { font-family: 'Kanava Tibetan'; src: url('/fonts/NotoSerifTibetan.ttf') format('truetype'); font-weight: 100 900; font-display: swap; ascent-override: 110%; descent-override: 70%; line-gap-override: 0%; }
-@font-face { font-family: 'Kanava Tibetan Inline'; src: url('/fonts/NotoSerifTibetan.ttf') format('truetype'); font-weight: 100 900; font-display: swap; unicode-range: U+0F00-0FFF; size-adjust: 130%; ascent-override: 118%; descent-override: 95%; line-gap-override: 0%; }
+@font-face { font-family: 'Kanava Tibetan'; src: url('/fonts/NotoSerifTibetan.woff2') format('woff2'), url('/fonts/NotoSerifTibetan.ttf') format('truetype'); font-weight: 100 900; font-display: swap; ascent-override: 110%; descent-override: 70%; line-gap-override: 0%; }
+@font-face { font-family: 'Kanava Tibetan Inline'; src: url('/fonts/NotoSerifTibetan.woff2') format('woff2'), url('/fonts/NotoSerifTibetan.ttf') format('truetype'); font-weight: 100 900; font-display: swap; unicode-range: U+0F00-0FFF; size-adjust: 130%; ascent-override: 118%; descent-override: 95%; line-gap-override: 0%; }
 @font-face { font-family: Lora; src: url('/fonts/Lora.ttf') format('truetype'); font-weight: 400 700; font-display: swap; }
 @font-face { font-family: Lora; src: url('/fonts/Lora-Italic.ttf') format('truetype'); font-style: italic; font-weight: 400 700; font-display: swap; }
 @font-face { font-family: 'EB Garamond'; src: url('/fonts/EBGaramond.ttf') format('truetype'); font-weight: 400 800; font-display: swap; }

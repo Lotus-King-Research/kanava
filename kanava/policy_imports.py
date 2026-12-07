@@ -62,15 +62,41 @@ class PolicyImports:
                     raise ValueError('The collection name must be text.')
             except (ValueError, TypeError, csv.Error) as exc:
                 fail('SCHEMA_INVALID', f'Import could not be read: {exc}')
-            source_id = identity('policy_source_')
-            source = {'schema_version': 1, 'source_id': source_id, 'filename': request.filename, 'format': request.format,
-                'original_text_ref': self.r.artifact(db, request.text.encode('utf-8'), 'text/plain; charset=utf-8'),
-                'rows_ref': self.r.artifact(db, rows), 'columns': columns, 'name': name, 'guidelines': guidelines,
-                'row_count': len(rows), 'created_at': now()}
-            self.r.record(db, source_id, 'policy_import_source', source)
-            result = {**source, 'sample': rows[:10], 'fields': FIELDS}
+            result = self._retain_source(db, request, name, guidelines, rows, columns)
             self.r.finish_operation(db, operation_id, payload, result)
             return result
+
+    def _retain_source(self, db, request, name, guidelines, rows, columns):
+        source_id = identity('policy_source_')
+        source = {'schema_version': 1, 'source_id': source_id, 'filename': request.filename, 'format': request.format,
+            'original_text_ref': self.r.artifact(db, request.text.encode('utf-8'), 'text/plain; charset=utf-8'),
+            'rows_ref': self.r.artifact(db, rows), 'columns': columns, 'name': name, 'guidelines': guidelines,
+            'row_count': len(rows), 'created_at': now()}
+        self.r.record(db, source_id, 'policy_import_source', source)
+        return {**source, 'sample': rows[:10], 'fields': FIELDS}
+
+    @staticmethod
+    def project_candidate(text):
+        try:
+            data = json.loads(text)
+        except ValueError:
+            fail('POLICY_INVALID', 'The policy file must contain a native PolicyInput JSON object.')
+        if not isinstance(data, dict):
+            fail('POLICY_INVALID', 'The policy file must contain a native PolicyInput JSON object.')
+        candidate = PolicyInput.model_validate({**data, 'scope': 'project', 'scope_id': None, 'expected_revision': 0})
+        if not candidate.active:
+            fail('GLOSSARY_SCOPE', 'Choose an active glossary for the project.')
+        return candidate, data.get('entries', [])
+
+    def retain_project_source(self, db, request, candidate, rows, operation_id):
+        payload = request.model_dump()
+        prior = self.r.operation(db, operation_id, payload)
+        if prior is not None:
+            return prior
+        columns = list(dict.fromkeys(key for row in rows for key in row))
+        source = self._retain_source(db, request, candidate.name, candidate.guidelines.model_dump(), rows, columns)
+        self.r.finish_operation(db, operation_id, payload, source)
+        return source
 
     def _context(self, db):
         return digest(json_bytes({'policies': self.r.entities(db, 'policy'),

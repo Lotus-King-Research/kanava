@@ -65,15 +65,69 @@ test('the inspector shows only the selected passage: header, tabs with counts, a
   await expect(row(page, 9).getByRole('button', {name: 'History', exact: true})).toHaveAttribute('aria-pressed', 'false');
 });
 
-test('Ready in the footer acknowledges the findings its label names', async ({page}) => {
-  await open(page); await jump(page, 9); await row(page, 9).locator('.passage-mark[data-mark=finding]').click();
+test('Ready in the footer acknowledges findings and selects the next passage still to mark', async ({page}) => {
+  await open(page);
+  const eid = await page.getByLabel('Translation edition', {exact: true}).inputValue();
+  const intervening = await page.request.post(`/api/editions/${eid}/segments/10/ready`, {
+    headers: {...headers, 'X-Operation-Id': crypto.randomUUID()}, data: {revision: 1, ready: true},
+  });
+  expect(intervening.ok(), await intervening.text()).toBe(true);
+  await jump(page, 9); await row(page, 9).locator('.passage-mark[data-mark=finding]').click();
   await inspector(page).getByRole('button', {name: 'Mark Ready', exact: true}).click();
   await expect(page.getByRole('dialog', {name: 'Review remaining findings'})).toHaveCount(0);
-  await expect(row(page, 9)).toHaveAttribute('data-ready', 'true'); await expect(inspector(page).locator('.inspector-footer')).toContainText('Reopen review');
+  await expect(row(page, 9)).toHaveAttribute('data-ready', 'true');
+  await expect(row(page, 11)).toHaveClass(/active/); await expect(row(page, 11)).toBeInViewport();
+  await expect(title(page)).toHaveText('Passage 11');
+  await expect(inspector(page).locator('.inspector-context')).toHaveText('Enlightened activity is present.');
+  await jump(page, 9);
   await inspector(page).getByRole('button', {name: 'Reopen review', exact: true}).click(); await expect(row(page, 9)).toHaveAttribute('data-ready', 'false');
+  await expect(inspector(page).getByRole('button', {name: 'Mark Ready', exact: true})).toBeEnabled();
+  await expect(title(page)).toHaveText('Passage 9');
   // An untranslated passage has nothing to mark.
   await jump(page, 22); await row(page, 22).locator('.segment-number').click(); await tab(page, 'Review').click();
   await expect(inspector(page).locator('.inspector-ready')).toBeDisabled();
+});
+
+test('Mark Ready wraps to the first matching passage still to mark', async ({page}) => {
+  await open(page);
+  await page.keyboard.press('ControlOrMeta+f');
+  const search = page.getByRole('searchbox', {name: 'Find in text', exact: true});
+  await search.fill('is present.'); await search.press('Enter');
+  await expect(page.locator('.pair-row')).toHaveCount(3);
+  await tool(page, 11, 'Review'); await expect(title(page)).toHaveText('Passage 11');
+  const eid = await page.getByLabel('Translation edition', {exact: true}).inputValue();
+  let release!: () => void, requested!: () => void;
+  const hold = new Promise<void>(resolve => {release = resolve;});
+  const loading = new Promise<void>(resolve => {requested = resolve;});
+  await page.route(`**/editions/${eid}/segments/7`, async route => {
+    requested(); await hold; await route.continue();
+  }, {times: 1});
+  const ready = inspector(page).getByRole('button', {name: 'Mark Ready', exact: true});
+  await ready.click();
+  await loading;
+  try {
+    await expect(row(page, 11)).toHaveClass(/active/);
+    await expect(title(page)).toHaveText('Passage 11');
+  } finally {release();}
+  await expect(row(page, 11)).toHaveAttribute('data-ready', 'true');
+  await expect(row(page, 7)).toBeFocused();
+  await expect(row(page, 7)).toHaveClass(/active/);
+  await expect(row(page, 7)).toBeInViewport();
+  await expect(title(page)).toHaveText('Passage 7');
+  await expect(inspector(page).locator('.inspector-context')).toHaveText('Clarity is present.');
+
+  await ready.click();
+  await expect(row(page, 7)).toHaveAttribute('data-ready', 'true');
+  await expect(title(page)).toHaveText('Passage 9');
+  await ready.click();
+  await expect(row(page, 9)).toHaveAttribute('data-ready', 'true');
+  await expect(inspector(page).getByRole('button', {name: 'Reopen review', exact: true})).toBeEnabled();
+  await expect(title(page)).toHaveText('Passage 9');
+  const finished = inspector(page).getByText('All passages in this view are Ready.', {exact: true});
+  await expect(finished).toBeVisible();
+  await inspector(page).getByRole('button', {name: 'Reopen review', exact: true}).click();
+  await expect(row(page, 9)).toHaveAttribute('data-ready', 'false');
+  await expect(finished).toBeHidden();
 });
 
 test('the header follows the translation as it is typed, and the counts and Ready stay', async ({page}) => {
@@ -221,6 +275,22 @@ test('one inspector width, resized by dragging or from the keyboard, and remembe
     await tab(page, 'Words').click(); expect(await width()).toBe(624);
     await page.reload(); await tool(page, 2, 'Review'); await settle(page); expect(await width()).toBe(624);
   } finally { await resetWidth(page); }
+});
+
+test('Words shows another window’s glossary change when the passage is activated again, keeping alignment open (#335)', async ({page}) => {
+  const p = await open(page), policy = `inspector-remote-${crypto.randomUUID()}`, entry = crypto.randomUUID();
+  const save = (revision: number, preferred: string) => page.request.put(`/api/policies/${policy}`, {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()}, data: {name: 'Remote words', scope: 'project', scope_id: p.project.project_id, expected_revision: revision,
+    entries: [{entry_id: entry, headword: 'ཡེ་ཤེས་', preferred}], guidelines: {}, active: true}});
+  expect((await save(0, 'primordial wisdom')).ok()).toBeTruthy();
+  await page.reload(); await jump(page, 9); await tool(page, 9, 'Alignment');
+  await expect(page.locator('.words-terms .words-term')).toContainText('primordial wisdom');
+  const alignment = page.locator('.words-alignment');
+  await expect(alignment).toHaveAttribute('open', ''); await alignment.evaluate(node => { (node as HTMLElement & {kept?: boolean}).kept = true; });
+  expect((await save(1, 'pristine awareness')).ok()).toBeTruthy();
+  await row(page, 9).locator('.source-text').click();
+  await expect(page.locator('.words-terms .words-term')).toContainText('pristine awareness');
+  await expect(page.locator('.words-terms')).not.toContainText('primordial wisdom');
+  expect(await alignment.evaluate(node => (node as HTMLElement & {kept?: boolean}).kept === true && (node as HTMLDetailsElement).open)).toBe(true);
 });
 
 test('selecting text answers in Words at once: counterpart, glossary term and dictionary entry', async ({page}) => {

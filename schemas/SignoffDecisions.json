@@ -1,0 +1,52 @@
+{
+  "$defs": {
+    "SignoffDecision": {
+      "additionalProperties": false,
+      "properties": {
+        "input_ref": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Input Ref",
+          "type": "string"
+        },
+        "outcome": {
+          "enum": [
+            "keep",
+            "needs_work"
+          ],
+          "title": "Outcome",
+          "type": "string"
+        },
+        "reason": {
+          "maxLength": 2000,
+          "minLength": 1,
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "input_ref",
+        "outcome",
+        "reason"
+      ],
+      "title": "SignoffDecision",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "decisions": {
+      "items": {
+        "$ref": "#/$defs/SignoffDecision"
+      },
+      "maxItems": 50,
+      "minItems": 1,
+      "title": "Decisions",
+      "type": "array"
+    }
+  },
+  "required": [
+    "decisions"
+  ],
+  "title": "SignoffDecisions",
+  "type": "object"
+}

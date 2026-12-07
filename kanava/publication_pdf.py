@@ -47,6 +47,10 @@ def render(html: bytes):
             raise KanavaError('RENDERER_FAILED', 'The local PDF renderer could not finish. No partial publication was saved.')
         try:
             metadata = json.loads(stdout)
+            if isinstance(metadata.get('oversized_pair'), int):
+                passage = metadata['oversized_pair']
+                fail('PUBLICATION_PAIR_TOO_TALL',
+                     f'Passage {passage} cannot fit on one PDF page. Increase the paper size or reduce the text size or spacing.')
             content = output.read_bytes()
         except (OSError, ValueError):
             fail('RENDERER_FAILED', 'The PDF renderer did not return a complete artifact and engine identity.')

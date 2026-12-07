@@ -27,6 +27,7 @@ from .completion_contracts import (
 )
 from .contracts import PublicationRequest
 from .glossary_tables import TableSave
+from .storage import SHARED_PROJECT
 
 
 def register_completion_routes(app, services):
@@ -121,17 +122,22 @@ def register_completion_routes(app, services):
 
     @app.get('/api/projects/{project_id}/search')
     def project_search(project_id: str, query: str, scope: str = 'all', after_key: str = '',
-                       after_start: int = 0, generation: int | None = None, limit: int = 30):
+                       after_start: int = 0, generation: int | None = None, limit: int = 30,
+                       text_version_id: str | None = None, translation_edition_id: str | None = None):
         return services.project_search.search(project_id, query, scope=scope, after_key=after_key,
-            after_start=after_start, generation=generation, limit=limit)
+            after_start=after_start, generation=generation, limit=limit,
+            text_version_id=text_version_id, translation_edition_id=translation_edition_id)
 
     @app.get('/api/projects/{project_id}/editorial/notes/{annotation_id}')
     def get_note(project_id: str, annotation_id: str):
         return editorial.note(project_id, annotation_id)
 
     @app.post('/api/projects/{project_id}/publication-preview')
-    def preview_publication(project_id: str, body: PublicationRequest, start: int = 0, limit: int = 30):
-        return services.publications.preview(project_id, body, start, limit)
+    def preview_publication(project_id: str, body: PublicationRequest, start: int = 0, limit: int = 30,
+                            workbench_fonts: bool = False):
+        # A shared project can retain different fonts from the viewing account's library.
+        return services.publications.preview(project_id, body, start, limit,
+                                             workbench_fonts=workbench_fonts and not SHARED_PROJECT.get())
 
     @app.post('/api/projects/{project_id}/publication-tasks')
     def enqueue_publication(project_id: str, body: PublicationTaskCreate):

@@ -117,3 +117,23 @@ test('a reader opened before segmentation shows arriving passages automatically'
   await page.request.post(`/__test/reader/segment/${fixture.project.project_id}/${fixture.source_edition.active_text_version_id}`, {headers: {'X-Kanava-Client': 'reader-fixture'}});
   await expect(page.locator('.reading-unit[data-segment="1"] .source-text')).toHaveText('བོད།');
 });
+
+test('an idle Reader shows another window’s phonetic and passage style edits where it is (#345)', async ({page}) => {
+  const headers = {'X-Kanava-Client': 'reader-remote'};
+  const p = await (await page.request.post('/__test/rhythm/project', {headers})).json();
+  const source = p.source_edition.source_edition_id, version = p.source_edition.active_text_version_id;
+  await page.goto('/'); await chooseProject(page, new RegExp(p.project.title));
+  await page.getByRole('button', {name: 'Read', exact: true}).click();
+  await readingCommand(page, 'Translation + phonetics + Tibetan');
+  const unit = page.locator('.reading-unit[data-segment="2"]');
+  await expect(unit).toHaveAttribute('data-format', 'body');
+  const generated = await (await page.request.post(`/api/source-editions/${source}/phonetics/2/generate`, {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()}})).json();
+  await page.waitForTimeout(2000);
+  const phonetic = 'Remote phonetic ' + crypto.randomUUID().slice(0, 6);
+  expect((await page.request.put(`/api/sources/${version}/segments/2/formatting`, {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()}, data: {operation_id: crypto.randomUUID(), expected_revision: 0, old_formatting: 'body', new_formatting: 'h2', reason: 'Another window'}})).ok()).toBeTruthy();
+  expect((await page.request.put(`/api/source-editions/${source}/phonetics/2?text_version_id=${version}`, {headers: {...headers, 'X-Operation-Id': crypto.randomUUID()}, data: {operation_id: crypto.randomUUID(), expected_revision: generated.revision, text: phonetic, reason: 'Another window'}})).ok()).toBeTruthy();
+  const top = await page.locator('.text-scroll').evaluate(node => node.scrollTop);
+  await expect(unit).toHaveAttribute('data-format', 'h2', {timeout: 8000});
+  await expect(unit.locator('[data-reader-part="phonetic"]')).toContainText(phonetic, {timeout: 8000});
+  expect(Math.abs(await page.locator('.text-scroll').evaluate(node => node.scrollTop) - top)).toBeLessThan(80);
+});

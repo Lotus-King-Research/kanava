@@ -15,7 +15,13 @@ These are different facts and are never merged.
 
 Agents and their reports say *Ready for review*; *Ready* always means the human decision. Agent work, carried English and imported English never become Ready on their own.
 
-**Mark project Ready** signs off in one click on every active translation edition of the selected source version. It requires accepted coverage, current policy checks and attributed AI reviews, finished processing and cleared editorial decisions. **Review blockers** links to work that still needs attention, including findings left by Auto-fix. Each new passage Ready mark links to the same project approval event. A later edit or applicable policy change reopens the passages it affects.
+In Readable's passage Review panel, **Accept and mark Ready** accepts the exact working draft and its current word links. Kanava asks you to acknowledge any findings before recording the approval. **Also apply to Word** previews an exact matching replacement in the Word edition. **Save Word draft** applies the preview as a separate draft.
+
+The passage state supplies `ready_draft`. Send its alignment request ID and the shown draft sequence in `accept_draft` with the current accepted revision (0 for a first draft) to `POST /api/editions/{id}/segments/{n}/ready`. Read the optional Word preview at `GET …/word-draft` and confirm it with `POST …/word-draft` using its `preview_ref`. The two editions must still match the preview at save time.
+
+Enable **Prepare for sign-off** in Settings › Project › Processing to hand all the current editions to one human approval. The editor runs after accepted coverage, current AI reviews, and the other enabled processing stages. It examines the remaining uncertainties, translator questions and glossary flags, and records why the text can stand or what work remains. An authorized agent can submit the same decisions with a source-based reason. Unresolved material review findings, conflicting glossary rules, unfinished drafts, open threads and pending wording decisions still require editorial work.
+
+Open **Project sign-off** in the Library to see edition progress, outstanding work and links to the relevant passages. The agent's decisions to keep wording are available together. When the current text is clear, **Mark project Ready** records approval of every active translation edition of the selected source version and acknowledges the retained findings in the same click. The approval binds those decisions and revisions. A later edit or applicable policy change reopens the passages it affects. With preparation off, use **Mark Ready** on individual passages.
 
 Read eligibility at `GET /api/projects/{id}/ready`. An authorized human client sends the returned `snapshot_ref` to `POST /api/projects/{id}/ready` with an `X-Operation-Id` header. The backend rechecks the exact snapshot and writes the approval and Ready marks together. Retrying the same operation returns its original receipt.
 
@@ -31,7 +37,7 @@ Read eligibility at `GET /api/projects/{id}/ready`. An authorized human client s
 
 An AI review is current only for the exact accepted revision, under the edition's current glossary and guidelines and the editorial notes attached to the passage. Changing any of them makes the review stale. With Auto-fix on, a passage whose correction rounds ended at the limit, or ended with the text unchanged, no longer blocks Ready for review; its findings stay visible for the person who marks it Ready. Uncertain readings and provisional uses stay explicit too.
 
-CLI commands return a nonzero exit status for errors, an expired `wait`, `blocked` and `revision_required`.
+CLI commands return a nonzero exit status for errors, an expired `wait`, `blocked` and `revision_required`. A `wait` watches the source edition and text version from its first poll. If a later poll reports a different edition or version, it exits with `WORKFLOW_BINDING_CHANGED`.
 
 ## Starting a translation
 
@@ -70,10 +76,13 @@ A revision accepted by hand or by an agent queues its own attributed review. Sav
 | Auto-review | on | Reviews accepted text automatically, including what was waiting when it was switched on. |
 | Auto-fix | off | Repeats correction and review for passages whose current review asks for changes or is uncertain, up to the round limit. |
 | Final edit | off | One whole-edition edit of each English Reader edition once everything else has settled. |
+| Prepare for sign-off | off | An editorial pass on flagged passages after the other enabled processing stages. Offers one human approval in the Library. |
 
-Read and set them in Settings › Project › Processing, at `GET/PATCH /api/projects/{id}/pipeline` (`{operation_id, stage, enabled}`), or with `kanava agent pipeline PROJECT [--set final_edit on --operation-id ID]`. The keys are `auto_translate`, `auto_review`, `auto_fix` and `final_edit`; the same endpoint also reports and sets [word matching](#word-matching), which is a setting rather than a stage. **Fully automatic** at setup (`--fully-automatic`, `"fully_automatic": true`) switches all four stages on.
+Read and set them in Settings › Project › Processing, at `GET/PATCH /api/projects/{id}/pipeline` (`{operation_id, stage, enabled}`), or with `kanava agent pipeline PROJECT [--set final_edit on --operation-id ID]`. The automation keys are `auto_translate`, `auto_review`, `auto_fix`, `final_edit` and `prepare_signoff`. The same endpoint also sets [word matching](#word-matching). **Fully automatic** in the project form enables all five stages. At CLI setup, use `--prepare-signoff` to opt in alongside the `--fully-automatic` translation preset.
 
 Switching Auto-review or Auto-fix on returns as soon as the switch is saved. Finding the passages it takes up runs afterwards as a `backfill` job (stage `auto_review` or `auto_fix`), a few passages per transaction, so saves never wait behind it. The job is listed with the project's jobs, holds the workflow report (for the editions it has not passed yet) and Final edit until it finishes, and continues after a restart. Switching off stops it; switching on again checks every passage again without queuing the same work twice.
+
+While the switch is on, restoring an edition adds its passages back to the check. If the check has finished, a new check covers the restored edition. Blocked and failed checks keep their diagnostics until Resume or Retry.
 
 ## AI review
 

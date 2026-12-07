@@ -6,6 +6,7 @@ baseline, reading, correction and check. No external execution is a worker run.
 from __future__ import annotations
 
 import json
+import time
 from contextlib import contextmanager
 
 from .contracts import Proposal, ProposalDecision, require_model
@@ -46,6 +47,7 @@ Structural validation, completed fields, prior imported reviews and synthetic fi
 """
 
 PAGE_BYTES = 128 * 1024
+INLINE_INVENTORY_LIMIT = 128  # Short assignments fit in one bounded transaction.
 
 
 class ExternalReviews:
@@ -86,32 +88,69 @@ class ExternalReviews:
             fail("REVIEW_STALE", "The edition now identifies a different source version.", 409)
         return edition, entry
 
-    def _binding(self, db, edition, segment_id):
-        segment = self.w.segment(db, edition.text_version_id, segment_id)
-        draft, head = self.w.draft(db, edition.translation_edition_id, segment_id), self.w.head(db, edition.translation_edition_id, segment_id)
-        row = db.execute("SELECT record_id FROM drafts WHERE edition_id=? AND segment_id=?", (edition.translation_edition_id, segment_id)).fetchone()
-        preferred = self.w.latest_source_snapshot(db, edition.text_version_id, segment_id)
+    def _binding_base(self, db, edition):
         source_edition, _ = self.r.entity(db, edition.source_edition_id, kind="source_edition")
-        snapshot_id = (draft or head or {}).get("source_token_snapshot_id")
-        _, preference = self.r.setting(db, edition.text_version_id, f"source_tokens:{segment_id}", None)
-        text = draft["text"] if draft else head["target_text"] if head else ""
-        value = {
+        return {
             "schema_version": 1, "project_id": edition.project_id,
             "source_edition_id": edition.source_edition_id, "translation_edition_id": edition.translation_edition_id,
-            "text_version_id": edition.text_version_id, "segment_id": segment_id,
-            "source_ref": self.r.reference(db, edition.text_version_id),
-            "segment_ref": self.r.artifact(db, segment), "source_sha256": segment.source_sha256,
+            "text_version_id": edition.text_version_id, "source_ref": self.r.reference(db, edition.text_version_id),
             "source_active_text_version_id": source_edition["active_text_version_id"],
+            "policy_ref": self.s.policies.pin(db, edition),
+        }
+
+    def _binding(self, db, edition, segment_id, *, base=None, frozen=None):
+        base = base if base is not None else self._binding_base(db, edition)
+        version_id, edition_id = base["text_version_id"], base["translation_edition_id"]
+        segment = self.w.segment(db, version_id, segment_id)
+        if frozen is None:
+            draft, head = self.w.draft(db, edition_id, segment_id), self.w.head(db, edition_id, segment_id)
+            row = db.execute("SELECT record_id FROM drafts WHERE edition_id=? AND segment_id=?", (edition_id, segment_id)).fetchone()
+            draft_id = row[0] if row else None
+            preferred = self.w.latest_source_snapshot(db, version_id, segment_id)
+            _, preference = self.r.setting(db, version_id, f"source_tokens:{segment_id}", None)
+        else:
+            draft_id, head_id = frozen["draft_id"], frozen["head_id"]
+            draft = self.r.load(db, draft_id, kind="draft") if draft_id else None
+            head = self.r.load(db, head_id, kind="pair_revision") if head_id else None
+            preferred_id = frozen["preferred_id"]
+            preferred = self.w.load_snapshot(db, preferred_id, version_id, segment_id, "source") if preferred_id else None
+            preference = frozen["preference"]
+        snapshot_id = (draft or head or {}).get("source_token_snapshot_id")
+        text = draft["text"] if draft else head["target_text"] if head else ""
+        value = {
+            **base, "segment_id": segment_id,
+            "segment_ref": self.r.artifact(db, segment), "source_sha256": segment.source_sha256,
             "source_snapshot_ref": self.r.reference(db, snapshot_id) if snapshot_id else None,
             "preferred_source_snapshot_ref": self.r.reference(db, preferred.token_snapshot_id) if preferred else None,
             "source_preference_version": preference,
-            "draft_ref": self.r.reference(db, row[0]) if row else None,
+            "draft_ref": self.r.reference(db, draft_id) if draft_id else None,
             "revision_ref": self.r.reference(db, head["pair_revision_id"]) if head else None,
             "draft_sequence": draft["sequence"] if draft else 0, "revision": head["revision"] if head else 0,
-            "text_sha256": digest(text), "policy_ref": self.s.policies.pin(db, edition),
+            "text_sha256": digest(text),
             "alignment_state": "present_unverified" if (draft or head or {}).get("alignment") else "missing",
         }
         return value, self.r.artifact(db, value)
+
+    def _inventory_entry(self, db, edition, segment_id, base, external_pair, *, frozen=None):
+        binding, ref = self._binding(db, edition, segment_id, base=base, frozen=frozen)
+        return {"segment_id": segment_id, "binding_ref": ref, "external_pair": external_pair,
+                "input_kind": "draft" if binding["draft_ref"] else "accepted_revision" if binding["revision_ref"] else "untranslated"}
+
+    @staticmethod
+    def _freeze_inputs(db, edition, scoped):
+        # Retain exact mutable pointers at assignment time. The chunk worker can read their immutable records later.
+        return [dict(row) for row in db.execute("""
+            SELECT s.value AS segment_id, d.record_id AS draft_id, h.record_id AS head_id,
+                coalesce(p.version,0) AS preference,
+                coalesce(json_extract(p.data,'$.snapshot_id'), (SELECT t.id FROM token_index t
+                    WHERE t.text_version_id=:version AND t.segment_id=s.value AND t.side='source'
+                    ORDER BY t.rowid DESC LIMIT 1)) AS preferred_id
+            FROM json_each(:scoped) s
+            LEFT JOIN drafts d ON d.edition_id=:edition AND d.segment_id=s.value
+            LEFT JOIN heads h ON h.edition_id=:edition AND h.segment_id=s.value
+            LEFT JOIN settings p ON p.scope=:version AND p.key='source_tokens:'||s.value
+            ORDER BY s.key""", {"edition": edition.translation_edition_id, "version": edition.text_version_id,
+                                    "scoped": json_bytes(scoped).decode()})]
 
     def _mapping(self, db, edition):
         values = {}
@@ -119,9 +158,10 @@ class ExternalReviews:
             package = self.r.load(db, row[0], kind="completed_package")
             result = package["result"]
             if result["edition_id"] == edition.translation_edition_id:
+                package_ref = self.r.reference(db, row[0])
                 for item in result["mappings"]:
                     values[item["segment_id"]] = {"package_id": row[0], "pair_id": item["pair_id"],
-                        "package_ref": self.r.reference(db, row[0]), "baseline_ref": item["baseline_ref"]}
+                        "package_ref": package_ref, "baseline_ref": item["baseline_ref"]}
         return values
 
     def start(self, project_id, request: ReviewRunStart):
@@ -140,23 +180,61 @@ class ExternalReviews:
                 fail("REVIEW_SCOPE", "Select a nonempty finite inventory from this source manifest.")
             if request.expected_segment_count is not None and len(scoped) != request.expected_segment_count:
                 fail("REVIEW_INVENTORY_CHANGED", "The live segment count differs from the declared assignment.", 409)
-            mappings, entries = self._mapping(db, edition), []
-            for sid in scoped:
-                binding, ref = self._binding(db, edition, sid)
-                entries.append({"segment_id": sid, "binding_ref": ref, "external_pair": mappings.get(sid),
-                                "input_kind": "draft" if binding["draft_ref"] else "accepted_revision" if binding["revision_ref"] else "untranslated"})
+            mappings, base = self._mapping(db, edition), self._binding_base(db, edition)
             run_id = identity("review_run_")
-            inventory_ref = self.r.artifact(db, {"schema_version": 1, "manifest_ref": manifest_ref, "entries": entries})
             run = {"schema_version": 1, "run_id": run_id, "project_id": project_id,
                 **request.model_dump(exclude={"operation_id", "expected_text_version_id", "expected_segment_count", "segment_ids"}),
                 "text_version_id": edition.text_version_id, "source_edition_id": edition.source_edition_id,
-                "inventory_ref": inventory_ref, "expected": len(entries), "whole_edition": scoped == available,
+                "expected": len(scoped), "whole_edition": scoped == available,
                 "instructions_ref": self.r.artifact(db, {"schema_version": 1, "profile": "segment-review-1", "instructions": REVIEW_INSTRUCTIONS}),
                 "identity_assurance": "external_session_declared", "created_at": now()}
-            self.r.put_entity(db, run_id, "review_run", run, 0, project_id)
-            result = {"run": run, "run_id": run_id, "expected": len(entries), "inventory_ref": inventory_ref}
+            if len(scoped) <= INLINE_INVENTORY_LIMIT:
+                entries = [self._inventory_entry(db, edition, sid, base, mappings.get(sid)) for sid in scoped]
+                result = self._finish_inventory(db, run, manifest_ref, entries)
+            else:
+                inputs_ref = self.r.artifact(db, {"base": base, "manifest_ref": manifest_ref, "mappings": mappings,
+                                                   "segments": self._freeze_inputs(db, edition, scoped)})
+                job_id = "inventory_" + run_id
+                job = {"run": run, "edition_ids": [edition.translation_edition_id],
+                       "inputs_ref": inputs_ref, "bound": 0, "chunks": []}
+                db.execute("INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?,?,?)", (job_id, project_id, None, "review_inventory",
+                           json_bytes(job).decode(), "queued", None, None, now(), now()))
+                self.w.audit(db, job_id, "review_inventory.queued", {"run_id": run_id, "expected": len(scoped)})
+                result = {"run_id": run_id, "job_id": job_id, "expected": len(scoped), "inventory_ref": None}
             self.r.finish_operation(db, request.operation_id, payload, result)
             return result
+
+    def _finish_inventory(self, db, run, manifest_ref, entries):
+        inventory_ref = self.r.artifact(db, {"schema_version": 1, "manifest_ref": manifest_ref, "entries": entries})
+        run = {**run, "inventory_ref": inventory_ref}
+        self.r.put_entity(db, run["run_id"], "review_run", run, 0, run["project_id"])
+        return {"run": run, "run_id": run["run_id"], "expected": run["expected"], "inventory_ref": inventory_ref}
+
+    def advance_inventory(self, db, row, limit, seconds):
+        """Materialize one chunk and save its cursor in the same transaction."""
+        began = time.monotonic()
+        job = json.loads(row["payload"])
+        run, start = job["run"], job["bound"]
+        inputs = self.r.document(db, job["inputs_ref"])
+        edition = self.w.edition(db, run["translation_edition_id"])
+        entries = []
+        for frozen in inputs["segments"][start:start + limit]:
+            sid = frozen["segment_id"]
+            entries.append(self._inventory_entry(db, edition, sid, inputs["base"], inputs["mappings"].get(str(sid)), frozen=frozen))
+            if time.monotonic() - began >= seconds:
+                break
+        job["chunks"].append(self.r.artifact(db, entries))
+        job["bound"] += len(entries)
+        done = job["bound"] == run["expected"]
+        result_ref = None
+        if done:
+            inventory = [item for ref in job["chunks"] for item in self.r.document(db, ref)]
+            result = self._finish_inventory(db, run, inputs["manifest_ref"], inventory)
+            result_ref = self.r.artifact(db, result)
+            self.w.audit(db, row["id"], "review_inventory.completed", {"inventory_ref": result["inventory_ref"]})
+        db.execute("UPDATE jobs SET state=?,payload=?,result_ref=?,updated_at=? WHERE id=?",
+                   ("completed" if done else "running", json_bytes(job).decode(), result_ref, now(), row["id"]))
+        return not done
 
     def session(self, run_id, request: ReviewSessionOpen):
         payload = {"run_id": run_id, "request": request.model_dump(), "operation": "review.session"}
@@ -401,8 +479,7 @@ class ExternalReviews:
             fail("REVIEW_REFERENCE", "Citations must uniquely identify evidence supplied in this exact context.")
         edition, _ = self._scope(db, run, segment_id)
         current, binding_ref = self._binding(db, edition, segment_id)
-        radius = self.r.document(db, context["context_ref"])["scope"]["neighbor_radius"]
-        if binding_ref != context["binding_ref"] or self.r.artifact(db, self.contexts.build_in(db, edition, segment_id, neighbor_radius=radius), share=True) != context["context_ref"]:
+        if binding_ref != context["binding_ref"] or not self.contexts.is_current_in(db, edition, segment_id, context["context_ref"]):
             fail("REVIEW_STALE", "Text, source, alignment, relevant evidence or policy changed after this context was captured.", 409)
         return context, self._session(db, run, context["session_id"]), edition, current
 
@@ -574,23 +651,19 @@ class ExternalReviews:
         try:
             edition, _ = self._scope(db, run, record["segment_id"])
             _, binding = self._binding(db, edition, record["segment_id"])
-            radius = self.r.document(db, context["context_ref"])["scope"]["neighbor_radius"]
-            current_context = self.r.artifact(db, self.contexts.build_in(db, edition, record["segment_id"], neighbor_radius=radius), share=True)
             correction = record["correction"]
             expected_binding = correction["output_binding_ref"] if correction else context["binding_ref"]
             expected_context = correction["output_context_ref"] if correction else context["context_ref"]
+            evidence_changed = not self.contexts.is_current_in(db, edition, record["segment_id"], expected_context)
             if binding != expected_binding:
                 reasons.append("source_text_alignment_or_policy_changed")
-            if current_context != expected_context:
+            if evidence_changed:
                 reasons.append("context_evidence_changed")
             for ident in record["shared_analysis_ids"]:
                 shared = self.r.load(db, ident, kind="review_shared_analysis")
                 shared_context, _ = self.r.entity(db, shared["context_id"], kind="external_review_context")
-                shared_scope = self.r.document(db, shared_context["context_ref"])["scope"]
                 expected_shared = correction["output_context_ref"] if correction and shared_context["context_id"] == record["context_id"] else shared_context["context_ref"]
-                current_shared = self.r.artifact(db, self.contexts.build_in(db, edition, shared_context["segment_id"],
-                    neighbor_radius=shared_scope["neighbor_radius"]), share=True)
-                if current_shared != expected_shared:
+                if not self.contexts.is_current_in(db, edition, shared_context["segment_id"], expected_shared):
                     reasons.append("shared_evidence_changed")
                 for entry in shared["bindings"]:
                     _, current = self._binding(db, edition, entry["segment_id"])
@@ -599,7 +672,11 @@ class ExternalReviews:
                     if current != expected:
                         reasons.append("shared_construction_changed")
                         break
-            return {"input_stale": binding != context["binding_ref"] or current_context != context["context_ref"],
+            input_stale = binding != context["binding_ref"]
+            if not input_stale:
+                input_stale = (not self.contexts.is_current_in(db, edition, record["segment_id"], context["context_ref"])
+                               if correction else evidence_changed)
+            return {"input_stale": input_stale,
                     "output_stale": bool(reasons), "reasons": sorted(set(reasons)), "current_binding": binding}
         except KanavaError as exc:
             if exc.code not in {"NOT_FOUND", "REVIEW_STALE", "ARTIFACT_MISSING"}:
@@ -614,10 +691,8 @@ class ExternalReviews:
             check = self.r.load(db, ident, kind="external_review_verification")
             stale = state["output_stale"] or check["subject_ref"] != self._subject(record)
             if not stale:
-                scope = self.r.document(db, check["context_ref"])["scope"]
                 edition = self.w.edition(db, record["translation_edition_id"])
-                stale = self.r.artifact(db, self.contexts.build_in(db, edition, record["segment_id"],
-                    neighbor_radius=scope["neighbor_radius"]), share=True) != check["context_ref"]
+                stale = not self.contexts.is_current_in(db, edition, record["segment_id"], check["context_ref"])
             checks.append({**check, "stale": stale})
         latest = {}
         for check in checks:
@@ -679,8 +754,15 @@ class ExternalReviews:
         if offset < 0 or not 1 <= limit <= 200:
             fail("SCHEMA_INVALID", "Inventory pages require offset >= 0 and limit 1–200.")
         with self.r.connection() as db:
+            row = db.execute("SELECT id,state,payload,error FROM jobs WHERE id=? AND kind='review_inventory'",
+                             ("inventory_" + run_id,)).fetchone()
+            if row and row["state"] != "completed":
+                job = json.loads(row["payload"])
+                return {"run_id": run_id, "job_id": row["id"], "state": row["state"], "bound": job["bound"],
+                        "expected": job["run"]["expected"], "error": json.loads(row["error"]) if row["error"] else None}
             run = self._run(db, run_id)
             entries = self.r.document(db, run["inventory_ref"])["entries"]
+            edition = self.w.edition(db, run["translation_edition_id"])
             counts = dict.fromkeys(["expected", "reviewed", "unreviewed", "changed", "independently_verified", "uncertain",
                 "source_limited", "supported_ambiguity", "needs_investigation", "correction_pending", "stale", "disagreements", "human_ready",
                 "verification_uncertain", "verification_source_limited"], 0)
@@ -708,14 +790,13 @@ class ExternalReviews:
                             linked, _ = self._existing(db, run_id, member)
                             if not linked or shared["analysis_id"] not in linked["shared_analysis_ids"]:
                                 shared_missing.add(member)
-                edition = self.w.edition(db, run["translation_edition_id"])
                 segment = self.w.segment(db, edition.text_version_id, sid)
                 head = self.w.head(db, edition.translation_edition_id, sid)
                 counts["human_ready"] += self.s.editor.ready_status_in(db, edition, segment, head)[0]
                 if offset <= index < offset + limit:
                     try:
-                        edition, _ = self._scope(db, run, sid)
-                        binding, current = self._binding(db, edition, sid)
+                        binding, current = (self._binding(db, edition, sid) if edition.text_version_id == run["text_version_id"]
+                                            else (None, None))
                     except KanavaError:
                         binding, current = None, None
                     items.append({**entry, "current_binding": current, "binding": binding,

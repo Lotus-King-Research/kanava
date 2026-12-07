@@ -12,7 +12,8 @@ async function open(page: Page) {
   });
   expect(selection.ok(), await selection.text()).toBeTruthy();
   await page.goto('/'); await chooseProject(page, new RegExp(p.project.title));
-  return {pid: p.project.project_id as string, eid: await page.getByLabel('Translation edition', {exact: true}).inputValue()};
+  return {pid: p.project.project_id as string, eid: await page.getByLabel('Translation edition', {exact: true}).inputValue(),
+    word: p.editions.find((edition: {purpose: string}) => edition.purpose === 'close').translation_edition_id as string};
 }
 const row = (page: Page, id = 1) => page.locator(`.pair-row[data-segment="${id}"]`);
 const conversation = (page: Page) => page.locator('#passage-inspector .conversation');
@@ -25,6 +26,35 @@ async function note(page: Page, pid: string, eid: string, body: string, assigned
     edition_id: eid, segment_id: 1, body, assigned_to}});
   expect(response.ok(), await response.text()).toBeTruthy(); return response.json();
 }
+
+test('Readable Notes can preview Word and approve a draft with current word links', async ({page}) => {
+  const {eid, word} = await open(page);
+  const path = `/api/editions/${eid}/segments/1`, wordPath = `/api/editions/${word}/segments/1`;
+  await page.getByRole('textbox', {name: 'Translation passage 1', exact: true}).fill('Tibetan writing.');
+  await expect(row(page).locator('.save-status')).toHaveAttribute('data-activity', 'saved');
+  await show(page);
+  const ready = foot(page).getByRole('button', {name: 'Accept and mark Ready', exact: true});
+  await expect(ready).toBeDisabled();
+  await conversation(page).getByText('Also apply to Word', {exact: true}).click();
+  const preview = conversation(page).locator('.conv-word-preview');
+  await expect(preview.locator('del')).toHaveText('text.');
+  await expect(preview.locator('ins')).toHaveText('writing.');
+  expect((await (await page.request.get(wordPath)).json()).draft).toBeNull();
+  await preview.getByRole('button', {name: 'Save Word draft', exact: true}).click();
+  await expect(conversation(page).getByText('Word draft saved', {exact: true})).toBeVisible();
+  const items = await (await page.request.get(`${path}/alignment-proposals`)).json();
+  expect((await page.request.post(`/__test/alignment/complete/${items[0].request_id}?uncertain=false`, {headers})).ok()).toBeTruthy();
+  await expect(ready).toBeEnabled();
+  await ready.click();
+  await expect.poll(async () => (await (await page.request.get(path)).json()).ready).toBe(true);
+  const state = await (await page.request.get(path)).json();
+  expect(state.head.target_text).toBe('Tibetan writing.');
+  expect(state.draft.alignment_valid).toBe(true);
+  const wordState = await (await page.request.get(wordPath)).json();
+  expect(wordState.draft.text).toBe('Tibetan writing.');
+  expect(wordState.head.target_text).toBe('Tibetan text.');
+  expect(wordState.ready).toBe(false);
+});
 
 test('a review round is told as one thread: the finding, the revision and the next review', async ({page}) => {
   const {eid} = await open(page);
@@ -212,7 +242,10 @@ test('the foot names what is open by whose turn it is, and Ready acknowledges it
   await expect(foot(page).locator('.inspector-sentence')).toHaveText('One point is yours to settle, one waits for the translator, and one is open. Ready acknowledges them.');
   await expect(page.getByRole('tab', {name: /^Review/})).toHaveText('Review3');
   await foot(page).getByRole('button', {name: 'Mark Ready', exact: true}).click();
-  await expect(row(page)).toHaveAttribute('data-ready', 'true'); await expect(foot(page).locator('.inspector-standing')).toHaveText('Ready');
+  await expect(row(page)).toHaveAttribute('data-ready', 'true');
+  await expect(row(page, 2)).toHaveClass(/active/);
+  await row(page).getByRole('button', {name: 'Select passage 1', exact: true}).click();
+  await expect(foot(page).locator('.inspector-standing')).toHaveText('Ready');
   await expect(conversation(page).locator('.conv-colophon')).toContainText('You marked it Ready.');
   await expect(conversation(page).locator('.conv-thread[data-state=open] .conv-state').first()).toHaveText('Acknowledged at Ready');
   // Withdraw the queued translator work, so no later test's fixture run picks it up.
@@ -239,6 +272,8 @@ test('what arrived since you last looked is marked, and your own words never are
   await show(page);
   const card = conversation(page).locator('.conv-thread[data-status=completed]'); await card.locator('.conv-thread-line').click();
   await expect(card.locator('.conv-new')).toHaveCount(1); await expect(card.locator('.conv-new + .conv-message')).toContainText('Translator');
+  await expect(card.getByText('Also apply to Word', {exact: true})).toBeVisible();
+  await expect(conversation(page).getByText('Also apply to Word', {exact: true})).toHaveCount(1);
 });
 
 test('a refresh of another thread does not discard replies loaded concurrently', async ({page}) => {
@@ -280,4 +315,76 @@ test('a refresh of another thread does not discard replies loaded concurrently',
     await expect(thread).toContainText('Reply 205');
     await expect(thread.getByRole('button', {name: 'Load more replies', exact: true})).toHaveCount(0);
   } finally {release();}
+});
+
+test('a later passing review settles superseded findings, and Ready covers only what was open when it was decided', async ({page}) => {
+  const {pid, eid} = await open(page);
+  expect((await page.request.post(`/__test/review/${eid}/1`, {headers})).ok()).toBeTruthy();
+  expect((await page.request.post(`/__test/review/${eid}/1?outcome=pass`, {headers})).ok()).toBeTruthy();
+  await show(page);
+  // #330: the earlier review's finding is history, not your turn. (Its suggestion stays decidable on its own.)
+  const earlier = conversation(page).locator('.conv-thread').filter({has: page.locator('.conv-state', {hasText: 'Superseded by a later review'})});
+  await expect(earlier).toHaveCount(1);
+  await expect(earlier).not.toHaveAttribute('data-state', 'open');
+  await expect(conversation(page).locator('.conv-thread[data-state=open]', {hasText: 'asks for a change'})).toHaveCount(0);
+  await foot(page).getByRole('button', {name: 'Mark Ready', exact: true}).click();
+  await expect(row(page)).toHaveAttribute('data-ready', 'true');
+  await row(page).getByRole('button', {name: 'Select passage 1', exact: true}).click();
+  const colophon = conversation(page).locator('.conv-colophon');
+  // The colophon counts the threads Ready acknowledged; its other words follow the history as it loads.
+  await expect(colophon).toContainText(/open threads? acknowledged\./);
+  const acknowledged = /\S+ open threads? acknowledged\./.exec((await colophon.textContent())!)![0];
+  // #332: an agent's question asked after Ready stays open, and Ready's acknowledged count leaves it out.
+  const asked = await page.request.post(`/api/projects/${pid}/threads`, {headers: {'X-Kanava-Client': 'agent-cli'}, data: {operation_id: crypto.randomUUID(),
+    note_id: crypto.randomUUID(), edition_id: eid, segment_id: 1, body: 'An agent question after Ready.', assigned_to: 'reviewer'}});
+  expect(asked.ok(), await asked.text()).toBeTruthy();
+  const question = conversation(page).locator('.conv-thread', {hasText: 'An agent question after Ready.'});
+  await expect(question.locator('.conv-state')).toHaveText('Your turn', {timeout: 10000});
+  await expect(question).toHaveAttribute('data-state', 'open');
+  await expect(colophon).toContainText(acknowledged);
+});
+
+test('a suggestion with no recorded taker is never yours, and one with no arrival time stays open after Ready (#373)', async ({page}) => {
+  const {eid} = await open(page);
+  expect((await page.request.post(`/__test/final-edit/${eid}/1`, {headers})).ok()).toBeTruthy();
+  const path = `/api/editions/${eid}/segments/1`;
+  await page.route(url => url.pathname === path, async route => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    const state = await (await route.fetch()).json(), [proposal] = state.proposals;
+    const {created_at: _, ...untimed} = proposal;
+    state.ready = true; state.ready_at = new Date().toISOString();
+    state.proposals = [{...proposal, state: 'accepted', decided_by: null}, {...untimed, proposal_id: 'untimed', state: 'pending'}];
+    await route.fulfill({json: state});
+  });
+  await show(page);
+  await conversation(page).getByRole('button', {name: 'The editor’s final pass Wording taken', exact: true}).click();
+  const taken = conversation(page).locator('.conv-proposal[data-state=accepted]');
+  await expect(taken.locator('.conv-proposal-label')).toHaveText('This wording was taken; who took it was not recorded.');
+  const untimed = conversation(page).locator('.conv-thread', {has: page.locator('.conv-proposal[data-proposal="untimed"]')});
+  await expect(untimed.locator('.conv-state')).toHaveText('Your turn');
+  await expect(untimed).toHaveAttribute('data-state', 'open');
+});
+
+test('Check word links asks about the draft the flush saved, not the one shown before it (#374)', async ({page}) => {
+  const {eid} = await open(page);
+  const path = `/api/editions/${eid}/segments/1`, box = page.getByRole('textbox', {name: 'Translation passage 1', exact: true});
+  await box.fill('Tibetan writing.');
+  await expect(row(page).locator('.save-status')).toHaveAttribute('data-activity', 'saved');
+  await page.route(url => url.pathname === path, async route => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    const state = await (await route.fetch()).json();
+    await route.fulfill({json: {...state, ready_draft: {status: 'needs_links', alignment_request_id: null}}});
+  });
+  await show(page);
+  const check = foot(page).getByRole('button', {name: 'Check word links', exact: true});
+  await expect(check).toBeEnabled();
+  // An edit still waiting to be saved when Check word links is pressed: the flush saves it first.
+  await box.press('End'); await box.pressSequentially(' Again');
+  const proposed = page.waitForResponse(response => response.url().endsWith(`${path}/alignment-proposals`) && response.request().method() === 'POST');
+  await check.click();
+  const response = await proposed;
+  expect(response.ok(), await response.text()).toBeTruthy();
+  const saved = (await (await page.request.get(path)).json()).draft;
+  expect(saved.text).toBe('Tibetan writing. Again');
+  expect(response.request().postDataJSON().expected_sequence).toBe(saved.sequence);
 });

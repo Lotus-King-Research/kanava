@@ -18,6 +18,8 @@ async function checkpoint(page:Page){await page.getByRole('button',{name:'Finish
 test('inline source drafts autosave, reload, split/join and checkpoint exact lineage with fresh editions',async({page})=>{
   const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));const p=await fixture(page),target=await edit(page);
   const text='བོད་ ཡིག་གསར།';await target.fill(text);await page.getByLabel('Editorial reason',{exact:true}).fill('Correct the transcription and group the reading.');await saved(page);
+  // Reload reopens Edit source from the saved workspace; one still saving would come back as workspace recovery instead.
+  await expect.poll(async()=>(await(await page.request.get(`/api/projects/${p.project.project_id}/workspace`)).json()).preferences.sourceDraftId).toBeTruthy();
   await page.reload();await expect(target).toHaveText(text);await expect(page.locator('[data-segment="1"] .source-edit-column').last()).toContainText('བོད་ ཡིག།');
   await target.evaluate(node=>{node.focus();const range=document.createRange();range.setStart(node.firstChild!,4);range.collapse(true);getSelection()!.removeAllRanges();getSelection()!.addRange(range);});
   await page.locator('[data-segment="1"]').getByRole('button',{name:'Split at caret',exact:true}).click();await expect(page.locator('[data-segment="1"] .source-split-preview > div')).toHaveCount(2);
@@ -84,15 +86,17 @@ test('source editing uses editor typography and preserves a Tibetan selection th
 
 test('an original source object offers neither a split nor a join',async({page})=>{
   // The library refuses to split or join an original object (#214); the editor reads which passages are objects from
-  // the draft's index (#222). Passage 1 is made one here.
+  // the draft's index (#222). Passage 2 is made one here, so a text passage precedes it.
   await page.route(url=>url.pathname.startsWith('/api/source-drafts/')&&url.pathname.endsWith('/index'),async route=>{
     const response=await route.fetch(),index=await response.json();
-    for(const item of index.items)if(item.segment_id===1)item.fixed_boundaries=true;
+    for(const item of index.items)if(item.segment_id===2)item.fixed_boundaries=true;
     await route.fulfill({response,json:index});
   });
   await fixture(page);await edit(page);
   const row=(id:number)=>page.locator(`[data-segment="${id}"]`);
-  await expect(row(1).getByRole('button',{name:'Split at caret',exact:true})).toBeDisabled();
+  await expect(row(2).getByRole('button',{name:'Split at caret',exact:true})).toBeDisabled();
+  await expect(row(2).getByRole('button',{name:'Join next passage',exact:true})).toBeDisabled();
+  // The text passage before the object may be split, but never joined to the object after it.
+  await expect(row(1).getByRole('button',{name:'Split at caret',exact:true})).toBeEnabled();
   await expect(row(1).getByRole('button',{name:'Join next passage',exact:true})).toBeDisabled();
-  await expect(row(2).getByRole('button',{name:'Split at caret',exact:true})).toBeEnabled();
 });

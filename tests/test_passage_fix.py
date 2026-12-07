@@ -305,13 +305,19 @@ def test_resumed_uncertainty_does_not_stop_at_an_older_unchanged_revision(librar
 
 
 @pytest.fixture
-def batched_corrections(tmp_path):
+def batched_corrections(tmp_path, monkeypatch):
     s = Services(tmp_path)
     project = s.projects.create(ProjectCreate(title='Auto-fix backlog', text='\n\n'.join(['བོད་ ཡིག།'] * 5),
         auto_fix={'enabled': True, 'rounds': 2}), 'auto-fix-backlog')
     fixture = FixtureCli(s)
     worker = Pipeline(s, fixture)
-    assert worker.run_next(repairs=False)
+    # Give the queued fixes the same timestamp and IDs that sort out of enqueue order.
+    job_ids = iter(f'fix_job_{suffix}' for suffix in (2, 3, 1, 4, 5))
+    with monkeypatch.context() as jobs:
+        jobs.setattr('kanava.passage_fix.now', lambda: '2026-01-01T00:00:00.000Z')
+        jobs.setattr('kanava.passage_fix.identity',
+                     lambda prefix: next(job_ids) if prefix == 'fix_job_' else identity(prefix))
+        assert worker.run_next(repairs=False)
     assert not worker.run_next(repairs=False)
     fixture.calls.clear()
     eid = project['editions'][0]['translation_edition_id']

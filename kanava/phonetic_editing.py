@@ -4,6 +4,7 @@ from __future__ import annotations
 from .contracts import PhoneticRevision, PhoneticUnit, SourceEdition
 from .errors import fail
 from .integrity import digest, strict_text
+from .phonetics import validate_correction
 from .storage import editor_actor, identity, now
 
 
@@ -131,8 +132,7 @@ class PhoneticEditing:
             current = self.s.phonetics.current(db, request.text_version_id, segment_id)
             if not current or current.revision != draft['base_revision'] or self.r.reference(db, current.phonetic_revision_id) != draft['base_ref']:
                 fail('REVISION_CONFLICT', 'Compare this draft with the changed phonetic revision before accepting it.', 409)
-            if not draft['text'].strip() or not draft['reason'].strip():
-                fail('SCHEMA_INVALID', 'An accepted phonetic correction needs nonblank text and an explanation.')
+            validate_correction(draft['text'], draft['reason'])
             segment = self.w.segment(db, request.text_version_id, segment_id)
             tokens = self.w.load_snapshot(db, current.source_token_snapshot_id, request.text_version_id, segment_id, 'source')
             actor = editor_actor()

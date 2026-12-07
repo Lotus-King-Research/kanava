@@ -29,7 +29,7 @@ Only drafts that still hold exactly the imported English and marks qualify. A dr
 
 ### Bounded requests
 
-An editor's per-passage alignment request sends the whole source. A whole book cannot: Dra Thal Gyur's source (468 KB) and shared policy (321 KB) together exceed the model's context. A bulk run therefore sends each passage's `source_window`, the exact source passages around it (two on each side), with the complete retained glossary and guidelines, and says so in the instructions. A split batch or a single-passage repair keeps each passage's own window. A batch whose exact prompt would not fit the alignment model's context, by the CLI's own budget rule (which can use the model's extended window), is split before it is sent.
+An editor's per-passage alignment request sends the whole source. A whole book cannot: Dra Thal Gyur's source (468 KB) and shared policy (321 KB) together exceed the model's context. A bulk run therefore sends each passage's `source_window`, the exact source passages around it (two on each side), with the complete retained glossary and guidelines, and says so in the instructions. A split batch or a single-passage repair keeps each passage's own window. A batch whose exact prompt would not fit the alignment model's context, by the CLI's own budget rule (which can use the model's extended window), is split before it is sent. A run resumed from requests retained before per-passage windows existed (before 4 December 2026) keeps the batch-wide window those requests were made with, so its calls can carry more than five passages of source.
 
 ## Provenance
 

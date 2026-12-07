@@ -10,10 +10,12 @@ from typing import Literal
 from urllib.parse import unquote
 
 from fastapi import Depends, FastAPI, Header, Query, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
+from starlette.middleware.gzip import GZipMiddleware
 
 from . import __version__, appearance, model_catalog
 from .annotations import Annotations
@@ -41,6 +43,7 @@ from .contracts import (
     ExecutionProfile,
     FormattingInput,
     GeminiKeyInput,
+    Identity,
     JobControl,
     MemoryCarryForward,
     MemoryReuse,
@@ -61,14 +64,16 @@ from .contracts import (
     Project,
     ProjectCreate,
     ProjectPipelineUpdate,
+    ProjectReadyInput,
+    ProjectSignoffDecisions,
     ProjectUpdate,
     ProposalDecision,
     PublicationDocument,
     PublicationRender,
     PublicationRequest,
+    ReaderPublicationRequest,
     ReadingPositionSave,
     ReadingWindow,
-    ProjectReadyInput,
     ReadyInput,
     ResearchInput,
     RestoreInput,
@@ -82,6 +87,7 @@ from .contracts import (
     SourceEditionRename,
     SourceTokenAdoption,
     SourceTokenCorrection,
+    WordDraftSave,
 )
 from .dictionaries import MAX_DOWNLOAD, Dictionaries
 from .domain import Workspace
@@ -93,6 +99,7 @@ from .pipeline import Pipeline
 from .policies import Policies
 from .policy_drafts import PolicyDrafts
 from .policy_imports import PolicyImports
+from .project_policy import ProjectPolicy, ProjectPolicyImport, ProjectPolicyStart
 from .projects import Projects
 from .publications import Publications
 from .reading import Reading
@@ -102,12 +109,14 @@ from .resource_worker import ResourceWorker
 from .source_editing import SourceEditing
 from .storage import AUDIT_ACCOUNT, AUDIT_ACTOR, AUDIT_CREDENTIAL, SHARED_PROJECT, Repository, identity, now
 from .translation import Translations
+from .word_drafts import WordDrafts
 
 
 class Services:
     def __init__(self, directory):
         self.workspace = Workspace(Repository(directory))
         self.projects = Projects(self.workspace)
+        self.project_policy = ProjectPolicy(self)
         self.source_editing = SourceEditing(self.projects)
         self.policies = Policies(self.workspace)
         self.policy_imports = PolicyImports(self)
@@ -127,6 +136,9 @@ class Services:
         from .imported_acceptance import ImportedAcceptance
         self.imported_acceptance = ImportedAcceptance(self)
         self.editor.on_saved = self.realignment.on_saved
+        self.editor.realignment = self.realignment
+        self.word_drafts = WordDrafts(self)
+        self.editor.word_draft_target = self.word_drafts.target
         self.projects.on_tokenized = self.realignment.on_tokenized
         self.editor.ensure_words = lambda db, version_id, segment_id: self.projects.ensure_words(version_id, segment_id, db=db)
         self.editor.on_committed = self.pipeline.queue_review
@@ -161,6 +173,33 @@ class Services:
         self.external_reviews = ExternalReviews(self)
         from .golden import GoldenEditions
         self.golden = GoldenEditions(self)
+
+
+class RestoredFonts(StaticFiles):
+    """Use a bundled webfont only when it represents the library's exact retained face."""
+
+    def __init__(self, directory, bundled):
+        super().__init__(directory=directory)
+        self.bundled = StaticFiles(directory=bundled, check_dir=False)
+
+    def lookup_path(self, path):
+        found = super().lookup_path(path)
+        if found[1] is not None or path != "NotoSerifTibetan.woff2":
+            return found
+        retained, retained_stat = super().lookup_path("NotoSerifTibetan.ttf")
+        original, original_stat = self.bundled.lookup_path("NotoSerifTibetan.ttf")
+        if retained_stat and original_stat and retained_stat.st_size == original_stat.st_size:
+            try:
+                if Path(retained).read_bytes() == Path(original).read_bytes():
+                    return self.bundled.lookup_path(path)
+            except OSError:
+                pass  # The browser can still try the library's TrueType route.
+        return found
+
+
+def compressed_static(directory, *, bundled_fonts=None):
+    files = RestoredFonts(directory, bundled_fonts) if bundled_fonts else StaticFiles(directory=directory)
+    return GZipMiddleware(files, compresslevel=4, exclude_content_types=("font/woff2",))
 
 
 def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=None, enable_workers=True) -> FastAPI:
@@ -278,6 +317,18 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     def create_project(body: ProjectCreate, x_operation_id: str = Header()):
         return services.projects.create(body, x_operation_id)
 
+    @app.post("/api/projects/policy-setup")
+    def create_project_with_policy(body: ProjectPolicyImport, x_operation_id: str = Header()):
+        return services.project_policy.create(body, x_operation_id)
+
+    @app.get("/api/projects/{project_id}/start-context")
+    def project_start_context(project_id: str):
+        return services.project_policy.context(project_id)
+
+    @app.post("/api/projects/{project_id}/start")
+    def start_project_with_policy(project_id: str, body: ProjectPolicyStart, x_operation_id: str = Header()):
+        return services.project_policy.start(project_id, body, x_operation_id)
+
     @app.get("/api/projects/{project_id}")
     def project(project_id: str, request: Request):
         with r.connection() as db:
@@ -309,6 +360,10 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     def approve_project(project_id: str, body: ProjectReadyInput, x_operation_id: str = Header()):
         from .project_ready import approve
         return approve(services, project_id, body, x_operation_id)
+
+    @app.put("/api/projects/{project_id}/ready-decisions")
+    def record_signoff_decisions(project_id: str, body: ProjectSignoffDecisions):
+        return services.pipeline.signoff.record(project_id, body)
 
     @app.get("/api/projects/{project_id}/pipeline")
     def project_pipeline(project_id: str):
@@ -425,14 +480,19 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
             return {"rows": result, "total": total, "next_after": rows[-1][0] if len(rows) == limit else None}
 
     @app.get('/api/editions/{edition_id}/reading-index')
-    def reading_index(edition_id: str, query: str = '', scope: str = 'all', status: str = 'all'):
+    def reading_index(edition_id: str, query: str = '', scope: str = 'all', status: str = 'all',
+                      view: Literal['editor', 'reader'] | None = None, recovered_segment: int | None = None):
         # The index already contains JSON values, even for its largest documents.
+        if view:
+            index, position, first_window = services.reading.opening(edition_id, query, scope, status, view, recovered_segment)
+            return JSONResponse({**index, 'workspace_position': position, 'first_window': jsonable_encoder(first_window)})
         return JSONResponse(services.reading.index(edition_id, query, scope, status))
 
     @app.get('/api/editions/{edition_id}/unresolved')
-    def unresolved_passage(edition_id: str, after: int = 0, direction: int = 1, query: str = '', scope: str = 'all', status: str = 'all'):
+    def unresolved_passage(edition_id: str, after: int = 0, direction: int = 1, query: str = '',
+                           scope: str = 'all', status: str = 'all', wrap: bool = False, include_index: bool = False):
         from .passages import Passages
-        return Passages(services).unresolved(edition_id, after, direction, query, scope, status)
+        return Passages(services).unresolved(edition_id, after, direction, query, scope, status, wrap=wrap, include_index=include_index)
 
     @app.post('/api/editions/{edition_id}/reading-window')
     def reading_window(edition_id: str, body: ReadingWindow):
@@ -489,6 +549,14 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     @app.post("/api/editions/{edition_id}/segments/{segment_id}/ready")
     def ready(edition_id: str, segment_id: int, body: ReadyInput, x_operation_id: str = Header()):
         return services.editor.ready(edition_id, segment_id, body, x_operation_id)
+
+    @app.get('/api/editions/{edition_id}/segments/{segment_id}/word-draft')
+    def preview_word_draft(edition_id: str, segment_id: int, note_id: str | None = None):
+        return services.word_drafts.preview(edition_id, segment_id, note_id)
+
+    @app.post('/api/editions/{edition_id}/segments/{segment_id}/word-draft')
+    def save_word_draft(edition_id: str, segment_id: int, body: WordDraftSave):
+        return services.word_drafts.save(edition_id, segment_id, body)
 
     @app.get("/api/editions/{edition_id}/segments/{segment_id}/history")
     def history(edition_id: str, segment_id: int):
@@ -781,39 +849,23 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
 
     @app.post("/api/projects/{project_id}/process")
     def process_project(project_id: str, body: ProcessInput, x_operation_id: str = Header()):
-        payload = {"project_id": project_id, "request": body.model_dump()}
-        with r.transaction() as db:
-            previous = r.operation(db, x_operation_id, payload)
-            if previous is not None:
-                return previous
-            source, _ = r.entity(db, body.source_edition_id, SourceEdition, "source_edition")
-            if source.project_id != project_id or len(set(body.edition_ids)) != len(body.edition_ids):
-                fail("TARGET_MISMATCH", "Choose distinct editions from this project's source edition.")
-            for eid in body.edition_ids:
-                edition = w.edition(db, eid)
-                if (edition.project_id, edition.source_edition_id, edition.text_version_id) != (project_id, source.source_edition_id, source.active_text_version_id):
-                    fail("TARGET_MISMATCH", "Requested editions do not share this exact source edition/version.")
-            # Imported English is never retranslated; it is aligned and accepted as it stands.
-            kept = services.imported_acceptance.imported(db, body.edition_ids)
-            editions = [eid for eid in body.edition_ids if eid not in kept]
-            if not editions:
-                fail("IMPORTED_ENGLISH", "Imported English is never retranslated. Use Align imported English in Processing to accept it unchanged.", 409)
-            result = {"job_id": services.projects._enqueue(db, project_id, body.source_edition_id, editions,
-                automatic=False, max_parallel_segments=body.max_parallel_segments, processing=body.processing)}
-            if kept:
-                result["imported_editions_kept"] = kept
-                w.audit(db, project_id, "pipeline.imported_english_kept", {"edition_ids": kept, "job_id": result["job_id"]})
-            if body.processing is not None and body.processing.mode == "batch":
-                result["requested_batch_size"] = body.processing.batch_size
-            r.finish_operation(db, x_operation_id, payload, result)
-        services.pipeline.wake.set()
-        return result
+        return services.pipeline.enqueue(project_id, body, x_operation_id)
 
     @app.get("/api/execution/preflight")
     def preflight():
+        # The check is of the translation provider; it names that provider and the reviewer's, so a passing
+        # check never reads as the reviewer being connected too (#325).
         with r.connection() as db:
-            profile = model_catalog.resolve(r, db, "translation")
-        return services.pipeline.cli.preflight(profile)
+            catalog, _ = model_catalog.load(r, db)
+            profile = model_catalog.resolve(r, db, "translation", catalog=catalog)
+            providers = {}
+            for role in ("translation", "review"):
+                try:
+                    providers[role] = catalog.select(role).provider
+                except KanavaError:
+                    providers[role] = None
+        result = services.pipeline.cli.preflight(profile)
+        return {**result, "role": "translation", "provider": providers["translation"], "review_provider": providers["review"]}
 
     @app.get("/api/source-editions/{source_id}/phonetics")
     def phonetic_rows(source_id: str, after: int = 0, limit: int = 50):
@@ -836,8 +888,8 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
         return services.phonetics.generate(source_id, segment_id).model_dump()
 
     @app.put("/api/source-editions/{source_id}/phonetics/{segment_id}")
-    def edit_phonetics(source_id: str, segment_id: int, body: PhoneticEdit):
-        return services.phonetics.edit(source_id, segment_id, body)
+    def edit_phonetics(source_id: str, segment_id: int, body: PhoneticEdit, text_version_id: Identity):
+        return services.phonetics.edit(source_id, segment_id, body, text_version_id=text_version_id)
 
     @app.get('/api/dictionaries')
     def dictionary_overview():
@@ -917,12 +969,20 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     def publication_history(project_id: str):
         return services.publications.history(project_id)
 
+    @app.delete('/api/publications/{publication_id}')
+    def delete_publication(publication_id: str, x_operation_id: str = Header()):
+        return services.publications.delete(publication_id, x_operation_id)
+
+    @app.post('/api/publications/{publication_id}/reader')
+    def publish_to_reader(publication_id: str, body: ReaderPublicationRequest, x_operation_id: str = Header()):
+        return services.publications.publish_to_reader(publication_id, body, x_operation_id)
+
     @app.get('/api/publications/{publication_id}/preview')
     def publication_preview(publication_id: str):
-        output, content = services.publications.output(publication_id, 'html')
-        return Response(content, media_type=output.media_type, headers={
+        content_ref, content = services.publications.saved_preview(publication_id)
+        return Response(content, media_type='text/html', headers={
             'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'; sandbox allow-same-origin",
-            'ETag': '"' + output.content_ref + '"',
+            'ETag': '"' + content_ref + '"',
         })
 
     @app.get('/api/publications/{publication_id}/outputs/{format_}')
@@ -986,8 +1046,10 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
         return services.backups.enqueue(x_operation_id, upload_id=body.upload_id, destination=body.destination)
 
     @app.get("/api/memory")
-    def memory(q: str, approximate: bool = False, language: str | None = None, edition_id: str | None = None, limit: int = 30, offset: int = 0):
-        return services.memory.search(q, approximate=approximate, language=language, edition_id=edition_id, limit=limit, offset=offset)
+    def memory(q: str, approximate: bool = False, language: str | None = None, edition_id: str | None = None, limit: int = 30, offset: int = 0,
+               per_passage: bool = False):
+        return services.memory.search(q, approximate=approximate, language=language, edition_id=edition_id, limit=limit, offset=offset,
+                                      per_passage=per_passage)
 
     @app.get("/api/concordance")
     def concordance_status():
@@ -1074,10 +1136,11 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
 
     dist = Path(__file__).resolve().parent.parent / "frontend" / "dist"
     if (dist / "assets").is_dir():
-        app.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
-    fonts = r.directory / "fonts" if (r.directory / "fonts" / "manifest.json").is_file() else dist / "fonts"
+        app.mount("/assets", compressed_static(dist / "assets"), name="assets")
+    bundled_fonts = dist / "fonts"
+    fonts = r.directory / "fonts" if (r.directory / "fonts" / "manifest.json").is_file() else bundled_fonts
     if fonts.is_dir():
-        app.mount("/fonts", StaticFiles(directory=fonts), name="fonts")
+        app.mount("/fonts", compressed_static(fonts, bundled_fonts=bundled_fonts if fonts != bundled_fonts else None), name="fonts")
     # The installable window (stage 6): its icons, its manifest, the service worker that explains a stopped
     # server, and the script that opens the page in its last theme. They live beside index.html.
     if (dist / "icons").is_dir():

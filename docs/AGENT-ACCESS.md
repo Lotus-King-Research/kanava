@@ -136,7 +136,7 @@ Native translation backups continue to exclude passwords, sessions, credential s
 | Group | Commands |
 | --- | --- |
 | Connection | `connection-add`, `connection-list`, `connection-use`, `connection-status`, `connection-remove` |
-| Read | `api-get PATH`, `schema [NAME]`, `status PROJECT`, `wait PROJECT --timeout S`, `passage EDITION SEGMENT`, `alignments EDITION SEGMENT`, `usage [PROJECT]` |
+| Read | `api-get PATH`, `api-get /api/artifacts/SHA256 --output FILE`, `schema [NAME]`, `status PROJECT`, `wait PROJECT --timeout S`, `passage EDITION SEGMENT`, `alignments EDITION SEGMENT`, `usage [PROJECT]` |
 | Start and steer work | `translate`, `prepare`, `start`, `pipeline PROJECT [--set STAGE on/off]` (stages `auto_translate`, `auto_review`, `auto_fix`, `final_edit`, and the `word_matching` setting), `control JOB pause/resume/retry/cancel`, `phonetics-generate SOURCE_EDITION SEGMENT` |
 | Change work | `fix-passage`, `accept-proposals`, `accept-alignment`, `save-draft`, `commit`, `carry-forward`, `carry-forward-run`, `use-memory-suggestion` |
 | Completed and imported work | `completed-inspect`, `completed-validate`, `completed-import`, `completed-export`, `imported-status`, `imported-accept` ([COMPLETED-WORK.md](COMPLETED-WORK.md)) |
@@ -148,10 +148,25 @@ Native translation backups continue to exclude passwords, sessions, credential s
 `kanava agent COMMAND --help` gives each command's arguments. The common setup options:
 
 - `translate --url URL --policy FILE --operation-id ID` imports a Lotsawa House page and starts processing. `prepare` takes `--url URL` or `--text FILE` and leaves processing paused until `control JOB resume`. `start PROJECT --policy FILE --operation-id ID` runs an existing project's selected source and active editions.
+- Replaying `translate` reports the existing job's current state. Use `control JOB resume` to resume a paused job. If another client changes the source's processing during `start` setup, the server returns a conflict. The installed policy revision's history links to the retained file.
 - `--word-translation` adds the Word translation; `--no-word-matching` creates the project with [word matching](TRANSLATION-WORKFLOW.md#word-matching) off; `--fully-automatic` switches every pipeline stage on; `--auto-fix [ROUNDS]` sets the correction limit (1–5, default 3).
 - `--parallel 1–16` (default 4) and `--batch-size 1–100` set concurrency and batching ([TRANSLATION-WORKFLOW.md](TRANSLATION-WORKFLOW.md#the-pipeline)).
 
 Dictionary and corpus reads go through `api-get` with URL-encoded queries, for example `kanava agent api-get '/api/dictionaries/lookup?project_id=PROJECT_ID&q=chos&mode=exact&limit=20'`.
+
+Use `kanava agent api-get /api/artifacts/SHA256 --output FILE` to download an artifact with the selected connection. The CLI writes the file after its bytes match the SHA-256 in the path.
+
+## Publish a saved edition to Padma Reader
+
+In Publish, open a saved Final Tibetan–English publication and choose **Publish to Padma Reader**. This creates a pull request in `Lotus-King-Research/Reader` containing both paired-text/2 Markdown files and their catalogue entry. The files are public on GitHub as soon as the branch is created. Reader lists the work after the pull request merges and deploys. [Reader publication workflow](https://github.com/Lotus-King-Research/Reader#publish-a-text)
+
+The form uses a GitHub credential with Contents and Pull requests write access to Reader for that request only. The CLI uses the existing `gh` login for the same operation.
+
+```sh
+kanava agent publish-reader PUBLICATION_ID --operation-id READER_OPERATION_ID
+```
+
+Reuse the operation ID if the request times out. The same saved publication uses the same branch and pull request. `--restricted` enables Reader's authorization acknowledgement for the public files.
 
 ## Change work with guarded operations
 
@@ -163,6 +178,10 @@ To act on a review finding:
 4. `commit EDITION SEGMENT --operation-id ID --expected-sequence N --expected-parent-revision N --reason TEXT` accepts the draft and queues a fresh AI review.
 
 Each step takes its own operation ID for a safe retry. None of them chooses suggestions or grants Ready. `fix-passage` asks the AI translator for one correction instead.
+
+## Prepare a project for one human sign-off
+
+Enable preparation with `kanava agent pipeline PROJECT --set prepare_signoff on --operation-id ID`. Read `/api/projects/PROJECT/ready` with `api-get` to see the remaining work and the exact `input_ref` for each finding. Agent decisions use `kanava agent signoff-decisions PROJECT --input decisions.json` (schema `ProjectSignoffDecisions`). A `keep` decision requires a reason grounded in the current text and review evidence. Use `needs_work` for a finding with an unresolved question or correction. Edits and changed reviews invalidate the affected decisions. The human signs off the eligible project from the Library.
 
 ## Reference dictionary permissions
 

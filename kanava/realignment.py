@@ -285,6 +285,49 @@ class Realignment:
                     'previous_alignment': context['previous_alignment'] if context else None})
             return result
 
+    def ready_option(self, db, edition, segment_id, policy):
+        base, _, _, _ = self._base(db, edition, segment_id)
+        policy_ref = digest(json_bytes(policy))
+        checking = False
+        for item, _ in self._items(db, edition.translation_edition_id, segment_id):
+            if item['base'] != base or item['policy_ref'] != policy_ref:
+                continue
+            if item['state'] == 'pending' and item['result_ref']:
+                return {'status': 'ready', 'alignment_request_id': item['request_id']}
+            if item['state'] == 'queued':
+                job = db.execute('SELECT state FROM jobs WHERE id=?', (item['job_id'],)).fetchone()
+                checking |= bool(job and job[0] in {'queued', 'running'})
+        return {'status': 'checking' if checking else 'needs_links', 'alignment_request_id': None}
+
+    def accept_for_ready(self, db, draft, request_id, operation_id):
+        item, version = self.r.entity(db, request_id, kind='alignment_request')
+        if (item['translation_edition_id'], item['segment_id'], item['text_version_id']) != (
+                draft.translation_edition_id, draft.segment_id, draft.text_version_id):
+            fail('TARGET_MISMATCH', 'The word links belong to another passage.')
+        if item['state'] != 'pending' or not item['result_ref'] or not self._matches(db, item):
+            fail('PROPOSAL_STALE', 'The word links changed. Check the current draft before marking Ready.', 409)
+        result = self.r.document(db, item['result_ref'])
+        response = AlignmentResponse.model_validate(result['response'])
+        # Preserve who wrote the wording. The alignment and Ready events record the human decision.
+        original = self.r.document(db, draft.provenance_ref) if draft.provenance_ref else {}
+        draft.provenance_ref = self.r.artifact(db, {**original, 'alignment_acceptance_ref': self.r.artifact(db, {
+            'schema_version': 1, 'kind': 'alignment_acceptance', 'actor': AUDIT_ACTOR.get(),
+            'request_id': request_id, 'result_ref': item['result_ref'], 'operation_id': operation_id,
+        })})
+        draft.source_token_snapshot_id = response.source_token_snapshot_id
+        draft.alignment = response.alignment
+        draft.alignment_valid = True
+        self._record_decision(db, item, version, 'accepted', operation_id, draft.sequence)
+        return response.uncertainty
+
+    def _record_decision(self, db, item, version, state, operation_id, sequence):
+        item['state'] = state
+        self.r.put_entity(db, item['request_id'], 'alignment_request', item, version, item['project_id'])
+        self.w.audit(db, item['translation_edition_id'], 'alignment.' + state, {
+            'request_id': item['request_id'], 'result_ref': item['result_ref'],
+            'operation_id': operation_id, 'draft_sequence': sequence,
+        })
+
     def decide(self, request_id, request):
         payload = {'request_id': request_id, 'request': request.model_dump()}
         with self.r.transaction() as db:
@@ -317,12 +360,9 @@ class Realignment:
                     origin=origin, provenance_ref=provenance))
                 if not draft.alignment_valid:
                     fail('ALIGNMENT_INCOMPLETE', 'The proposed mapping failed current validation.')
-            item['state'] = 'accepted' if request.decision == 'accept' else 'declined'
             # _save may supersede other queued requests, but never this completed proposal.
-            self.r.put_entity(db, request_id, 'alignment_request', item, version, item['project_id'])
-            self.w.audit(db, item['translation_edition_id'], 'alignment.'+item['state'],
-                {'request_id': request_id, 'result_ref': item['result_ref'], 'operation_id': request.operation_id,
-                 'draft_sequence': draft.sequence if draft else None})
-            output = {'state': item['state'], 'draft': draft.model_dump() if draft else None}
+            status = 'accepted' if request.decision == 'accept' else 'declined'
+            self._record_decision(db, item, version, status, request.operation_id, draft.sequence if draft else None)
+            output = {'state': status, 'draft': draft.model_dump() if draft else None}
             self.r.finish_operation(db, request.operation_id, payload, output)
             return output

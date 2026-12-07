@@ -135,19 +135,23 @@ def page(sources, query='', offset=0, limit=40, *, order='activity', show='activ
     _choice(order, show)
     with ExitStack() as stack:
         reads = [stack.enter_context(_matching(services, query, offset, limit, allowed)) for services, allowed in sources]
-        counts, notes, keys = {}, 0, []
+        counts, notes, keys, filters = {}, 0, [], []
         for index, (db, where, args) in enumerate(reads):
             shown, shown_args = _shown(sources[index][0], show, args)
+            filters.append((shown, shown_args))
             tally, shown_notes = _tally(db, where, args, shown, shown_args, show)
             counts = {key: counts.get(key, 0) + value for key, value in tally.items()}
             notes += shown_notes
+        total = counts[show]
+        result = {'total': total, 'counts': counts, 'open_notes': notes, 'order': order, 'show': show}
+        # Checked before any ranking, so an offset past the last match is never bound as a row count it cannot hold.
+        if offset >= total:
+            return {'entries': [], 'next_offset': None, **result}
+        for index, (db, where, _) in enumerate(reads):
+            shown, shown_args = filters[index]
             keys += [((row['activity'], row['notes'], row['title'], row['id']), index) for row in db.execute(
                 f'SELECT e.id,{ACTIVITY} AS activity,{OPEN_NOTES} AS notes,{TITLE} AS title FROM entities e '
                 f'WHERE {where} AND {shown} ORDER BY {ORDERS[order]} LIMIT ?', [*shown_args, offset + limit])]
-        total = counts[show]
-        result = {'total': total, 'counts': counts, 'open_notes': notes, 'order': order, 'show': show}
-        if offset >= total:
-            return {'entries': [], 'next_offset': None, **result}
         # The same order as ORDERS, across libraries: stable sorts from the last tie-break to the first.
         keys.sort(key=lambda item: item[0][3])
         if order == 'title':

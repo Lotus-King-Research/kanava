@@ -10,6 +10,7 @@ from .errors import KanavaError
 from .integrity import digest, json_bytes, validate_manifest
 from .passages import Passages
 from .phonetics import input_fingerprint
+from .signoff import passage_finding
 
 _JOB_KINDS = {'pipeline', 'review', 'alignment', 'research', 'annotation', 'passage_fix'}
 _UNFINISHED = {'queued', 'running', 'blocked', 'paused', 'failed'}
@@ -29,7 +30,8 @@ def status(services, project_id: str, *, db=None, for_approval=False) -> dict:
                     for item in r.entities(db, 'translation_edition', project_id)
                     if not item.get('archived') and item['source_edition_id'] == source.source_edition_id
                     and item['text_version_id'] == version_id]
-        blockers = []
+        blockers, signoff_findings = [], []
+        approval_checks = for_approval or bool(project.signoff_cycle)
 
         def block(code, message, *, edition_id=None, segment_ids=None, job_id=None):
             item = {'code': code, 'message': message}
@@ -54,7 +56,7 @@ def status(services, project_id: str, *, db=None, for_approval=False) -> dict:
             block(exc.code, str(exc))
 
         approval_editions = []
-        if for_approval and any(
+        if approval_checks and any(
             draft['state'] == 'editing' and draft['base_text_version_id'] == version_id
             and (draft.get('passages') or draft.get('join_after'))
             for draft in r.entities(db, 'source_draft', project_id)
@@ -93,10 +95,10 @@ def status(services, project_id: str, *, db=None, for_approval=False) -> dict:
             eid = edition.translation_edition_id
             policy = policies.effective(db, edition)
             current_policy_ref = digest(json_bytes(policy))
-            marks = Passages(services).ready_marks(db, edition) if for_approval else {}
+            marks = Passages(services).ready_marks(db, edition) if approval_checks else {}
             ready_events = dict(db.execute(
                 "SELECT segment_id,event_id FROM ready WHERE edition_id=?", (eid,))) if for_approval else {}
-            proposals = _open_proposals(r, db, eid) if for_approval else {}
+            proposals = _open_proposals(r, db, eid) if approval_checks else {}
             members = []
             counts = dict(total=len(segments), translated=0, reviewed=0, structurally_valid=0,
                           phonetics=phonetics, uncommitted_drafts=0, review_findings=0,
@@ -154,28 +156,38 @@ def status(services, project_id: str, *, db=None, for_approval=False) -> dict:
                 acknowledged_at = ready_mark['ready_at'] if ready_mark and json.loads(
                     ready_mark['ready_event']).get('acknowledge_findings') else ''
                 acknowledged = bool(retained and acknowledged_at > retained['created_at'])
+                open_thread = approval_checks and any(
+                    note['type'] in {'editorial', 'research'} and note['disposition']['thread_state'] == 'open'
+                    for note in editorial_notes)
+                open_wording = any(proposal['base_revision'] == head['revision'] and proposal['created_at'] >= acknowledged_at
+                    and proposal['base_draft_sequence'] == (draft['sequence'] if draft else 0)
+                    and proposal['base_text_sha256'] == digest(draft['text'] if draft else head['target_text'])
+                    for proposal in proposals.get(sid, ()))
+                finding = None
                 if not reviewed:
                     pending_segment('AI_REVIEW_MISSING_OR_STALE', 'Review the exact accepted revision under current instructions and attached editorial notes.', sid)
-                elif for_approval:
-                    if not acknowledged and (latest['outcome'] != 'pass' or latest['findings']):
-                        pending_segment('AI_FINDINGS_OPEN', 'Resolve or acknowledge the outstanding AI review findings.', sid)
                 elif latest['outcome'] == 'changes_requested':
                     fix = services.pipeline.fixes.status(db, edition, sid, head, draft, policy)
-                    if not (project.auto_fix and project.auto_fix.enabled and fix['state'] == 'completed'
-                            and fix['stage'] in {'fix_limit', 'fix_unchanged'}):
+                    capped = (project.auto_fix and project.auto_fix.enabled and fix['state'] == 'completed'
+                              and fix['stage'] in {'fix_limit', 'fix_unchanged'})
+                    if (approval_checks and not acknowledged) or (not approval_checks and not capped):
                         pending_segment('AI_REVISION_REQUIRED', 'Resolve the material defects identified by the current AI review, then review the revised translation.', sid)
+                elif (project.signoff_cycle and not acknowledged and valid and not dirty and not conflicts
+                      and not open_thread and not open_wording
+                      and (latest['outcome'] != 'pass' or latest['findings'] or head['translation_issues'] or terminology)):
+                    finding = passage_finding(r, db, head, retained, current_policy_ref, terminology)
+                    signoff_findings.append(finding)
+                    if finding['state'] == 'pending':
+                        pending_segment('SIGNOFF_PREPARATION_PENDING', 'The agent is preparing findings for project sign-off.', sid)
+                    elif finding['state'] == 'needs_work':
+                        pending_segment('SIGNOFF_NEEDS_WORK', 'These findings need further editorial work.', sid)
+                if open_thread:
+                    pending_segment('EDITORIAL_THREADS_OPEN', 'Resolve the open editorial or research threads.', sid)
+                if open_wording:
+                    pending_segment('WORDING_DECISIONS_OPEN', 'Decide on the outstanding wording suggestions.', sid)
                 if for_approval:
-                    if not acknowledged and (head['translation_issues'] or terminology):
-                        pending_segment('PASSAGE_FINDINGS_OPEN', 'Resolve the translation questions and terminology findings.', sid)
-                    if any(note['type'] in {'editorial', 'research'} and note['disposition']['thread_state'] == 'open'
-                           for note in editorial_notes):
-                        pending_segment('EDITORIAL_THREADS_OPEN', 'Resolve the open editorial or research threads.', sid)
-                    if any(proposal['base_revision'] == head['revision'] and proposal['created_at'] >= acknowledged_at
-                           and proposal['base_draft_sequence'] == (draft['sequence'] if draft else 0)
-                           and proposal['base_text_sha256'] == digest(draft['text'] if draft else head['target_text'])
-                           for proposal in proposals.get(sid, ())):
-                        pending_segment('WORDING_DECISIONS_OPEN', 'Decide on the outstanding wording suggestions.', sid)
                     members.append({'segment_id': sid, 'revision': head['revision'],
+                        **({'signoff_decision': finding['decision']} if finding and finding['state'] == 'keep' else {}),
                         'pair_revision_ref': r.reference(db, head['pair_revision_id']),
                         'review_event_id': retained['review_event_id'] if retained else None,
                         'ready_event_id': ready_events.get(sid), 'already_ready': ready_mark is not None})
@@ -190,7 +202,10 @@ def status(services, project_id: str, *, db=None, for_approval=False) -> dict:
                                           'passages': members})
 
         edition_ids = {e.translation_edition_id for e in editions}
-        job_kinds = _JOB_KINDS | {'final_edit'} if for_approval else _JOB_KINDS
+        # An enabled final edit is part of the work, for agents as for approval: pending or blocked, it is not done.
+        job_kinds = _JOB_KINDS | {'final_edit', 'signoff'}
+        signoff_refs = {finding['input_ref'] for finding in signoff_findings}
+        signoff_pending = {finding['input_ref'] for finding in signoff_findings if finding['state'] == 'pending'}
         final_edit_editions = set()
         jobs = []
         for row in db.execute("""SELECT j.*,e.data AS run_data FROM jobs j
@@ -198,12 +213,15 @@ def status(services, project_id: str, *, db=None, for_approval=False) -> dict:
                 WHERE j.project_id=? ORDER BY j.created_at,j.id""", (project_id,)):
             payload = json.loads(row['payload'])
             if row['kind'] == 'backfill':
-                # A backfill checks editions in key order, a switch's every edition and a policy check its own: one its
-                # cursor has passed is done, even when the job failed later; until it finishes, more work can follow
-                # for the rest.
-                after = payload.get('after')
-                targets = [entry['edition_id'] for entry in payload['editions']] if 'editions' in payload else edition_ids
-                payload = {**payload, 'edition_ids': sorted(e for e in targets if e in edition_ids and (not after or e >= after[0]))}
+                # Completed checks show their scope. Pending checks affect the editions their cursor has yet to finish.
+                after = payload.get('after') if row['state'] != 'completed' else None
+                targets = edition_ids
+                if 'editions' in payload:
+                    targets = [entry['edition_id'] for entry in payload['editions']]
+                elif 'edition_id' in payload:
+                    targets = [payload['edition_id']]
+                payload = {**payload, 'edition_ids': sorted(e for e in targets if e in edition_ids
+                    and (not after or e > after[0] or (e == after[0] and after[1] is not None)))}
                 if not payload['edition_ids']:
                     continue
             elif (row['kind'] not in job_kinds or payload.get('source_edition_id') != source.source_edition_id
@@ -211,6 +229,9 @@ def status(services, project_id: str, *, db=None, for_approval=False) -> dict:
                     or not edition_ids.intersection(payload.get('edition_ids', []))):
                 continue
             if row['kind'] == 'final_edit' and payload.get('cycle') != project.final_edit_cycle:
+                continue
+            if row['kind'] == 'signoff' and (payload['cycle'] != project.signoff_cycle
+                    or not signoff_refs.issuperset(payload['input_refs'])):
                 continue
             if row['kind'] == 'passage_fix' and payload.get('latest_pair_id', payload['initial_pair_id']) not in current_head_ids:
                 continue
@@ -225,19 +246,27 @@ def status(services, project_id: str, *, db=None, for_approval=False) -> dict:
                 'current_segment': run.get('current_segment'), 'completed_segments': run.get('completed_segments', 0),
                 'total_segments': run.get('total_segments', len(segments)),
                 'error': json.loads(row['error']) if row['error'] else None})
+            if row['kind'] == 'signoff' and row['state'] == 'cancelled' and not row['error'] and signoff_pending.intersection(payload['input_refs']):
+                block('JOB_CANCELLED', 'Sign-off preparation was cancelled.', job_id=row['id'])
             if row['state'] in _UNFINISHED:
                 block('JOB_' + row['state'].upper(), 'Translation work is ' + row['state'] + '.', job_id=row['id'])
                 for item in results:
                     if item['translation_edition_id'] in payload['edition_ids']:
                         item['ready_for_review'] = False
-        if for_approval and project.final_edit_cycle:
+        if project.final_edit_cycle:
             for edition in editions:
                 if (edition.purpose == 'readable' and edition.target_language.lower().split('-')[0] == 'en'
                         and edition.translation_edition_id not in final_edit_editions):
                     block('FINAL_EDIT_PENDING', 'Wait for the enabled final edit to finish.',
                           edition_id=edition.translation_edition_id)
+                    for item in results:
+                        if item['translation_edition_id'] == edition.translation_edition_id:
+                            item['ready_for_review'] = False
         blocked = any(j['state'] in {'blocked', 'paused', 'failed'} for j in jobs)
-        processing = any(j['state'] in {'queued', 'running'} for j in jobs)
+        # Everything else done and the enabled final edit still to come: it starts on its own, so the run is processing.
+        next_stage_pending = bool(blockers) and all(item['code'] in {'FINAL_EDIT_PENDING', 'SIGNOFF_PREPARATION_PENDING'}
+                                                    for item in blockers)
+        processing = any(j['state'] in {'queued', 'running'} for j in jobs) or next_stage_pending
         complete = bool(results and segments) and not blockers
         revision_required = any(item['code'] == 'AI_REVISION_REQUIRED' for item in blockers)
         state = ('ready_for_review' if complete else 'blocked' if blocked else 'processing' if processing
@@ -246,6 +275,9 @@ def status(services, project_id: str, *, db=None, for_approval=False) -> dict:
                 'text_version_id': version_id, 'manifest_ref': manifest_ref, 'state': state,
                 'ready_for_review': complete, 'total_segments': len(segments),
                 'editions': results, 'jobs': jobs, 'blockers': blockers}
+        if project.signoff_cycle:
+            report['signoff_findings'] = signoff_findings
+            report['signoff_cycle'] = project.signoff_cycle
         if for_approval:
             report['approval_editions'] = approval_editions
         return report

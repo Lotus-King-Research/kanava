@@ -19,7 +19,15 @@ from docx.oxml.ns import qn
 from docx.shared import Mm, Pt, RGBColor
 from lxml import etree
 
-from .publication_content import components, note_text, notes_by_segment, object_identity
+from .publication_content import (
+    component_language,
+    components,
+    note_label,
+    note_numbers,
+    note_text,
+    notes_by_segment,
+    object_identity,
+)
 
 SOURCE_AT_IMPORT = Path(__file__).read_bytes()
 TEMPLATE_AT_IMPORT = (Path(docx.__file__).parent / "templates/default.docx").read_bytes()
@@ -199,6 +207,7 @@ class Writer:
                 chunks[-1][1] += character
             else:
                 chunks.append([key, character])
+        language = component_language(self.source, role)
         for (tibetan, spacing), chunk in chunks:
             run = paragraph.add_run(chunk)
             family = "Noto Serif Tibetan" if tibetan else metrics["family"]
@@ -229,11 +238,7 @@ class Writer:
                     "w:vertAlign",
                     "w:lang",
                 )
-            rpr.append(
-                element(
-                    "lang", val="bo" if tibetan or role == "source" else self.source.target_language or "en"
-                )
-            )
+            rpr.append(element("lang", val="bo" if tibetan else language))
             if href and urlsplit(href).scheme.lower() in {"http", "https", "mailto"}:
                 link = OxmlElement("w:hyperlink")
                 link.set(qn("r:id"), paragraph.part.relate_to(href, RT.HYPERLINK, is_external=True))
@@ -322,16 +327,17 @@ class Writer:
 
     def render(self):
         v, publication = self.v, self.source
-        title = self.paragraph(publication.title, "target", "h1", style="Title")
-        title.paragraph_format.space_after = Pt(v["heading-after"] * 0.75)
-        self.paragraph(
-            " · ".join(
-                value
-                for value in [publication.author, publication.edition_name, publication.source_name]
-                if value
-            ),
-            "note",
-        )
+        if publication.include_metadata:
+            title = self.paragraph(publication.title, "target", "h1", style="Title")
+            title.paragraph_format.space_after = Pt(v["heading-after"] * 0.75)
+            self.paragraph(
+                " · ".join(
+                    value
+                    for value in [publication.author, publication.edition_name, publication.source_name]
+                    if value
+                ),
+                "note",
+            )
         if publication.mode == "draft":
             self.paragraph(f"Draft publication · {len(publication.diagnostics)} unresolved checks.", "note")
         attached = notes_by_segment(publication)
@@ -396,10 +402,11 @@ class Writer:
                 )
         if publication.annotations:
             self.paragraph("Notes", "target", "h2", style="Heading 2")
+            numbers = note_numbers(publication)
             for index, annotation in enumerate(publication.annotations, 1):
                 status = " · unresolved anchor" if annotation.anchor_status == "unresolved" else ""
                 p = self.paragraph(
-                    f"{index}. {annotation.data['type'].capitalize()}{status}\n" + note_text(annotation),
+                    f"{index}. {note_label(annotation, numbers)}{status}\n" + note_text(annotation),
                     "note",
                 )
                 p.paragraph_format.space_after = Pt(v["entry-spacing"] * 0.75)

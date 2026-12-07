@@ -9,7 +9,7 @@ interface StepPage extends RunDetail {next_before: number | null}
 
 /** Run history, one line per run (H1): what ran, how it ended, and when. A run's steps open on demand.
  * The bar's status shows what is happening now; this is the record. */
-const kinds: Record<string, string> = {pipeline: 'Translation run', review: 'Review', alignment: 'Alignment', research: 'Research', annotation: 'Note', passage_fix: 'Passage correction', final_edit: 'Final edit', backfill: 'Passage check'};
+const kinds: Record<string, string> = {pipeline: 'Translation run', review: 'Review', alignment: 'Alignment', research: 'Research', annotation: 'Note', passage_fix: 'Passage correction', final_edit: 'Final edit', signoff: 'Sign-off preparation', backfill: 'Passage check'};
 const states: Record<string, string> = {running: 'Running', queued: 'Waiting', paused: 'Paused', blocked: 'Blocked', failed: 'Failed', cancelled: 'Cancelled', completed: 'Done'};
 const stages: Record<string, string> = {
   preflight: 'starting', segmentation: 'dividing into passages', tokenization: 'preparing words', translation: 'translating', phonetics: 'adding phonetics',
@@ -24,6 +24,7 @@ const stages: Record<string, string> = {
   translation_complete: 'translated', imported_accepted: 'imported English accepted', imported_drafts_remain: 'some passages left as drafts',
   imported_english_kept: 'imported English kept, nothing to translate', final_edit: 'editing Reader edition', final_edit_ready: 'suggestions ready for review',
   final_edit_unchanged: 'no changes suggested', final_edit_held: 'complete · review notes retained', final_edit_superseded: 'reviewed text changed',
+  signoff_preparation: 'preparing sign-off', signoff_prepared: 'findings assessed', signoff_superseded: 'reviewed text changed',
 };
 const operations: Record<string, string> = {tokenization: 'Preparing words', translation: 'Translating', phonetics: 'Adding phonetics', policy_checks: 'Checking terms',
   review: 'Reviewing', ai_review: 'Reviewing', alignment: 'Aligning', research: 'Researching', annotation: 'Answering', segmentation: 'Dividing into passages', preflight: 'Starting', final_edit: 'Editing Reader edition'};
@@ -64,12 +65,14 @@ export async function processingHistory(root: HTMLElement, projectId: string, so
   for (const status of imported) root.append(importedPanel(status, refresh));
   const translatable = editionIds.filter(id => !imported.some(status => status.edition_id === id));
   // A run's progress also updates its Imported English section in place. Refreshes can overlap; only the
-  // newest may draw, so an answer read before the run finished never replaces a later one.
-  let importedTicket = 0;
+  // newest answer so far may draw, so one read before the run finished never replaces a later one. A newer
+  // refresh that fails draws nothing and does not discard an older answer still on its way.
+  let importedTicket = 0, importedDrawn = 0;
   if (imported.length) root.addEventListener('kanava:processing-updated', () => void (async () => {
     const ticket = ++importedTicket;
     const statuses = await importedEditions(imported.map(item => item.edition_id));
-    if (ticket !== importedTicket || !root.isConnected) return;
+    if (ticket < importedDrawn || !root.isConnected) return;
+    importedDrawn = ticket;
     for (const status of statuses) root.querySelector<HTMLElement>(`.imported-english[data-edition="${status.edition_id}"]`)?.replaceWith(importedPanel(status, refresh));
   })().catch(report));
   const rows = new Map<string, {updated: string; render: (detail: RunDetail) => void}>();

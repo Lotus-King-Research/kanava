@@ -18,6 +18,10 @@ from kanava.contracts import (
     ProjectPipelineUpdate,
     ReviewResponse,
     SegmentationResponse,
+    SourceDraftAction,
+    SourceDraftOpen,
+    SourceDraftSave,
+    SourcePassageEdit,
     TokenizationResponse,
     TranslationResponse,
 )
@@ -426,6 +430,48 @@ def test_pause_during_model_response_prevents_acceptance_and_resume_keeps_source
     pipeline.control(project['job_id'], 'resume')
     pipeline.run_next()
     assert pipeline.detail(project['job_id'])['job']['state'] == 'completed'
+
+
+def test_resumed_run_generates_phonetics_on_its_pinned_source_after_finish(queued):
+    s, pipeline, fixture, project = queued
+    pipeline.control(project['job_id'], 'pause')
+    branch = s.projects.derive_source(project['source_edition']['source_edition_id'], 'བོད་ ཡིག།',
+        'Working source', 'First correction', 1, 'derive-branch')
+    job_id = branch['job_id']
+    source = branch['source_edition']
+    source_id, pinned_version = source['source_edition_id'], source['active_text_version_id']
+
+    def pause(operation):
+        if operation == 'translation':
+            pipeline.control(job_id, 'pause')
+            fixture.during_call = None
+
+    fixture.during_call = pause
+    assert pipeline.run_next()
+    run = pipeline.detail(job_id)['run']
+    assert run['state'] == 'paused' and run['text_version_id'] == pinned_version
+
+    draft = s.source_editing.open(source_id, SourceDraftOpen(operation_id='open-source', base_text_version_id=pinned_version))
+    draft_id = draft['source_draft_id']
+    saved = s.source_editing.save(draft_id, SourceDraftSave(operation_id='edit-source',
+        expected_revision=draft['entity_version'], client_id='test', reason='Second correction',
+        passages=[SourcePassageEdit(segment_id=1, text='ཆོས་གསར།')]))
+    advanced = s.source_editing.finish(draft_id, SourceDraftAction(operation_id='finish-source',
+        expected_revision=saved['entity_version']))
+    new_version = advanced['source_edition']['active_text_version_id']
+    assert new_version != pinned_version and advanced['source_edition']['source_edition_id'] == source_id
+    s.projects.ensure_words(new_version, 1)
+    pipeline.control(advanced['job_id'], 'pause')
+
+    pipeline.control(job_id, 'resume', expected_state='paused')
+    assert pipeline.run_next()
+    assert pipeline.detail(job_id)['run']['state'] == 'completed'
+    with s.workspace.repo.connection() as db:
+        phonetics = s.phonetics.current(db, pinned_version, 1)
+        snapshot = s.workspace.latest_source_snapshot(db, pinned_version, 1)
+        assert phonetics is not None
+        assert phonetics.text_version_id == pinned_version and phonetics.source_token_snapshot_id == snapshot.token_snapshot_id
+        assert s.phonetics.current(db, new_version, 1) is None
 
 
 def test_crash_after_atomic_translation_commit_reconciles_without_regeneration(queued, monkeypatch):

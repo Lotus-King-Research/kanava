@@ -57,7 +57,7 @@ def test_shared_project_retains_one_working_copy_and_revokes_access(hosted):
     assert owner.get(access).json() == {'owner': 'first', 'editors': [{'id': second, 'username': 'second', 'enabled': 1}]}
     assert editor.put(access, headers=USER, json={'username': 'second'}).status_code == 404
     assert editor.get(path).json()['shared_by'] == 'first'
-    assert editor.get(path + '/ready').json()['state'] == 'blocked'
+    assert editor.get(path + '/ready').json()['state'] == 'manual'
     assert {item['project_id'] for item in editor.get('/api/projects').json()} == {project, own_project}
     assert {item['project_id'] for item in owner.get('/api/projects').json()} == {project, private}
     page = editor.get('/api/library?limit=1').json()
@@ -305,6 +305,10 @@ def test_a_library_page_reads_only_its_own_projects(hosted, monkeypatch):
         monkeypatch.setattr(search, 'sync', lambda sync=sync, key=key: syncs.append(key) or sync())
     past = editor.get('/api/library', params={'offset': 1000, 'limit': 40}).json()
     assert (past['entries'], past['total'], past['next_offset'], past['counts']) == ([], 7, None, {'active': 7, 'archived': 0, 'all': 7})
+    # The largest offset SQLite can hold is past every match too; it is never added to the page size in a query.
+    edge = editor.get('/api/library', params={'offset': 2**63 - 1, 'limit': 40})
+    assert edge.status_code == 200, edge.text
+    assert (edge.json()['entries'], edge.json()['next_offset']) == ([], None)
     assert reads == []
     page = editor.get('/api/library', params={'query': 'lotus', 'offset': 5, 'limit': 1}).json()
     assert (page['total'], page['next_offset'], len(page['entries'])) == (7, 6, 1)

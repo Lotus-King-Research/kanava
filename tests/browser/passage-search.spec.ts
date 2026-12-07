@@ -78,13 +78,45 @@ test('a delayed unresolved response cannot navigate a different edition', async 
 
 test('a Ready decision updates the current filter on its own', async ({page}) => {
   await open(page);await filter(page,'not_ready');await expect.poll(()=>rows(page)).toEqual([1,3]);
+  const next = page.locator('.pair-row[data-segment="3"]');
+  await next.evaluate(node => {node.dataset.kept = 'true';});
   await page.locator('[data-segment="1"]').hover();await page.locator('[data-segment="1"]').getByRole('button',{name:'Mark Ready',exact:true}).click();
   await expect(page.getByText('Passage marked Ready.',{exact:true})).toBeVisible();
   await expect.poll(()=>rows(page)).toEqual([3]);
+  await expect(next).toBeFocused();
+  await expect(next).toHaveAttribute('data-kept', 'true');
   await page.getByRole('button',{name:'Read',exact:true}).click();
   await expect(page.locator('.reading-unit')).toHaveCount(1);await expect(page.locator('.reading-unit')).toHaveAttribute('data-segment','3');
 });
 
+test('a saved Ready decision updates the filter even if advancing fails', async ({page}) => {
+  const {eid} = await open(page);
+  await filter(page, 'not_ready'); await expect.poll(() => rows(page)).toEqual([1, 3]);
+  await page.route(`**/editions/${eid}/unresolved?**`, route => route.fulfill({status: 503, json: {message: 'Service temporarily unavailable.'}}));
+  const first = page.locator('.pair-row[data-segment="1"]');
+  await first.hover(); await first.getByRole('button', {name: 'Mark Ready', exact: true}).click();
+  await expect(page.getByText('Passage marked Ready.', {exact: true})).toBeVisible();
+  // The Ready succeeded: the failed lookup is a plain notice, not an error (#362), and the filter still updates (#360).
+  await expect(page.getByText('Ready is saved. The next passage could not be opened.', {exact: true})).toBeVisible();
+  await expect(page.locator('.notice.error')).toHaveCount(0);
+  await expect.poll(() => rows(page)).toEqual([3]);
+  await expect(page.locator('.pair-row[data-segment="1"]')).toHaveCount(0);
+});
+
+test('a saved Ready change whose passage refresh fails still updates the filter and shows no error', async ({page}) => {
+  const {eid} = await open(page);
+  await filter(page, 'ready'); await expect.poll(() => rows(page)).toContain(2);
+  const second = page.locator('.pair-row[data-segment="2"]');
+  await second.hover();
+  let saved = false;
+  await page.route(`**/editions/${eid}/segments/2/ready`, async route => { const response = await route.fetch(); saved = true; await route.fulfill({response}); });
+  await page.route(`**/editions/${eid}/segments/2`, route => saved && route.request().method() === 'GET' ? route.fulfill({status: 503, json: {message: 'Service temporarily unavailable.'}}) : route.fallback());
+  await second.getByRole('button', {name: 'Reopen review', exact: true}).click();
+  await expect(page.getByText('Ready marking removed.', {exact: true})).toBeVisible();
+  await expect(page.getByText('Ready is removed. The passage could not be refreshed.', {exact: true})).toBeVisible();
+  await expect(page.locator('.notice.error')).toHaveCount(0);
+  await expect.poll(() => rows(page)).not.toContain(2);
+});
 
 test('initial translation uncertainty is visible in findings and the Ready acknowledgement',async({page})=>{
   const p=await(await page.request.post('/__test/search/uncertain',{headers})).json();await page.goto('/');

@@ -15,7 +15,15 @@ from fontTools.varLib.instancer import instantiateVariableFont
 
 from .appearance import REGISTRY, validate
 from .contracts import Mark, PublicationDocument
-from .publication_content import components, note_text, notes_by_segment, object_identity
+from .publication_content import (
+    component_language,
+    components,
+    note_label,
+    note_numbers,
+    note_text,
+    notes_by_segment,
+    object_identity,
+)
 from .source_content import image_media
 
 VERSION = "kanava-publication-2"
@@ -29,12 +37,12 @@ FONT_FAMILIES = {
 }
 
 
-def marked_html(text, marks):
+def marked_html(text, marks, *, escape=html.escape):
     # Sweep exact scalar boundaries. Overlapping marks produce valid nested fragments, never fuzzy matching.
     boundaries = sorted({0, len(text), *(n for m in marks for n in [m.start, m.end])})
     values = []
     for start, end in zip(boundaries, boundaries[1:], strict=False):
-        fragment = html.escape(text[start:end])
+        fragment = escape(text[start:end])
         active = sorted(
             (m for m in marks if m.start <= start and m.end >= end), key=lambda m: (m.kind, m.href or "")
         )
@@ -68,8 +76,10 @@ def static_font(content, weight):
     return result.getvalue()
 
 
-def stylesheet(style, fonts, document=None):
+def stylesheet(style, fonts, document=None, *, workbench_fonts=False, for_pdf=False):
     values = validate(style["values"], partial=False)
+    if for_pdf and document and document.print_friendly_pdf:
+        values.update(background="#ffffff", foreground="#000000")
     css = []
     roles = [
         ("bo-family", "bo-weight"),
@@ -85,9 +95,14 @@ def stylesheet(style, fonts, document=None):
         # and PDF. Retain the exact pinned font bytes instead of instantiating
         # every weight in Python on the latency-sensitive preview path.
         # Word still receives static, weight-aliased faces through docx_fonts.
-        encoded = base64.b64encode(fonts[name]).decode("ascii")
+        if workbench_fonts:
+            src = f'url("/fonts/{name}") format("truetype")'
+            if name == 'NotoSerifTibetan.ttf':
+                src = 'url("/fonts/NotoSerifTibetan.woff2") format("woff2"), ' + src
+        else:
+            src = f'url(data:font/ttf;base64,{base64.b64encode(fonts[name]).decode("ascii")}) format("truetype")'
         css.append(
-            f'@font-face{{font-family:"{family}";font-style:{italic};font-weight:{weight_range};src:url(data:font/ttf;base64,{encoded}) format("truetype");font-display:block}}'
+            f'@font-face{{font-family:"{family}";font-style:{italic};font-weight:{weight_range};src:{src};font-display:block}}'
         )
     bindings = []
     for parameter in REGISTRY:
@@ -124,7 +139,7 @@ article{max-width:var(--reader-measure);margin:0 auto;padding:var(--margin-top) 
 .note-calls{font-size:var(--note-size)}.notes{font-size:var(--note-size);line-height:var(--research-leading);margin-top:var(--heading-before)}
 .notes li{margin-bottom:var(--entry-spacing);white-space:pre-wrap;overflow-wrap:anywhere}
 .provenance{font-size:var(--note-size);margin-top:var(--heading-before);overflow-wrap:anywhere}.provenance pre{white-space:pre-wrap}
-@media print{article{max-width:none;padding:0}.provenance{display:none}a{text-decoration:none}}
+@media print{article{max-width:none;padding:0}.unit{display:flow-root;break-inside:avoid-page}.provenance{display:none}a{text-decoration:none}}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
 """)
     for rank in range(1, 6):
@@ -203,24 +218,29 @@ def image_html(ref, alt, assets):
     return '<figure class="source-facsimile"><img src="data:' + media + ';base64,' + base64.b64encode(raw).decode('ascii') + '" alt="' + html.escape(alt, quote=True) + '"></figure>'
 
 
-def render_html(document: PublicationDocument, style, fonts, assets=None):
+def render_html(document: PublicationDocument, style, fonts, assets=None, *, workbench_fonts=False,
+                numbers=None, for_pdf=False):
     escape = html.escape
+    font_sources = "&#39;self&#39;" if workbench_fonts else "data:"
     parts = [
         '<!doctype html><html lang="'
         + escape(document.target_language or "bo", quote=True)
         + '"><head><meta charset="utf-8">',
         '<meta name="viewport" content="width=device-width,initial-scale=1">',
-        '<meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; style-src &#39;unsafe-inline&#39;; font-src data:; img-src data:; base-uri &#39;none&#39;; form-action &#39;none&#39;">',
+        f'<meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; style-src &#39;unsafe-inline&#39;; font-src {font_sources}; img-src data:; base-uri &#39;none&#39;; form-action &#39;none&#39;">',
         "<title>"
         + escape(document.title)
         + "</title><style>"
-        + stylesheet(style, fonts, document)
+        + stylesheet(style, fonts, document, workbench_fonts=workbench_fonts, for_pdf=for_pdf)
         + "</style></head><body><article>",
-        '<h1 class="title">' + escape(document.title) + "</h1>",
-        '<p class="meta">'
-        + escape(" · ".join(v for v in [document.author, document.edition_name, document.source_name] if v))
-        + "</p>",
     ]
+    if document.include_metadata:
+        parts.extend([
+            '<h1 class="title">' + escape(document.title) + "</h1>",
+            '<p class="meta">'
+            + escape(" · ".join(v for v in [document.author, document.edition_name, document.source_name] if v))
+            + "</p>",
+        ])
     if document.mode == "draft":
         parts.append(
             '<p class="draft-status">Draft publication · '
@@ -228,8 +248,9 @@ def render_html(document: PublicationDocument, style, fonts, assets=None):
             + " unresolved checks."
             + "</p>"
         )
-    note_numbers = {a.annotation_id: i for i, a in enumerate(document.annotations, 1)}
-    attached = notes_by_segment(document)
+    if numbers is None:
+        numbers = note_numbers(document)
+    attached = notes_by_segment(document, numbers)
     for unit in document.units:
         if unit.source_content and unit.source_content.heading:
             parts.append('<h2 class="source-wrapper-heading">' + escape(unit.source_content.heading) + '</h2>')
@@ -240,7 +261,7 @@ def render_html(document: PublicationDocument, style, fonts, assets=None):
             parts.append('<p class="source-object-identity">' + escape(object_identity(unit.source_content)) + '</p>')
         for index, (role, text) in enumerate(components(document, unit)):
             tag = unit.formatting if unit.formatting.startswith("h") and index == 0 else "p"
-            language = "bo" if role == "source" else document.target_language or "en"
+            language = component_language(document, role)
             content = (
                 marked_html(text, unit.target_marks)
                 if role == "target" and unit.target_text
@@ -249,13 +270,12 @@ def render_html(document: PublicationDocument, style, fonts, assets=None):
             parts.append(f'<{tag} class="{role}" lang="{escape(language, quote=True)}">{content}</{tag}>')
             if role == 'source' and unit.source_content and unit.source_content.kind in {'image', 'graphic'}:
                 parts.extend(image_html(a.sha256, a.alt, assets) for a in unit.source_content.assets)
-        notes = [a for _, a in attached.get(unit.segment_id, [])]
+        notes = attached.get(unit.segment_id, [])
         if notes:
             parts.append(
                 '<p class="note-calls">Notes: '
                 + ", ".join(
-                    f'<a href="#note-{note_numbers[a.annotation_id]}">{note_numbers[a.annotation_id]}</a>'
-                    for a in notes
+                    f'<a href="#note-{number}">{number}</a>' for number, _ in notes
                 )
                 + "</p>"
             )
@@ -263,9 +283,10 @@ def render_html(document: PublicationDocument, style, fonts, assets=None):
     if document.annotations:
         parts.append('<section class="notes"><h2>Notes</h2><ol>')
         for annotation in document.annotations:
+            number = numbers[annotation.annotation_id]
             status = " · unresolved anchor" if annotation.anchor_status == "unresolved" else ""
             parts.append(
-                f'<li id="note-{note_numbers[annotation.annotation_id]}"><strong>{escape(annotation.data["type"].capitalize() + status)}</strong>\n'
+                f'<li id="note-{number}" value="{number}"><strong>{escape(note_label(annotation, numbers) + status)}</strong>\n'
                 + marked_html(note_text(annotation), [Mark.model_validate(m) for m in annotation.data.get("body_marks", [])])
                 + ''.join(image_html(a['bytes_ref'], a['path'], assets) for a in annotation.data.get('assets', []))
                 + "</li>"
@@ -289,23 +310,26 @@ def markdown_text(text):
 
 def render_text(document, markdown=False):
     escape = markdown_text if markdown else lambda value: value
-    parts = [("# " if markdown else "") + escape(document.title)]
-    if document.author:
-        parts.append(escape(document.author))
+    parts = []
+    if document.include_metadata:
+        parts.append(("# " if markdown else "") + escape(document.title))
+        if document.author:
+            parts.append(escape(document.author))
     if document.mode == "draft":
         parts.append("DRAFT PUBLICATION — " + str(len(document.diagnostics)) + " unresolved checks.")
     attached = notes_by_segment(document)
     for unit in document.units:
         group = []
+        unit_components = components(document, unit)
         if unit.source_content:
             if unit.source_content.heading:
                 group.append(('## ' if markdown else '') + escape(unit.source_content.heading))
             group.append(escape(object_identity(unit.source_content)))
-            if unit.source_content.kind in {'image', 'graphic'}:
+            if unit.source_content.kind in {'image', 'graphic'} and any(role == 'source' for role, _ in unit_components):
                 group.extend(escape(f"Image: {a.alt} ({a.path}; SHA-256 {a.sha256})") for a in unit.source_content.assets)
-        for index, (_, text) in enumerate(components(document, unit)):
+        for index, (_, text) in enumerate(unit_components):
             prefix = (
-                "#" * (int(unit.formatting[1]) + 1) + " "
+                "#" * (int(unit.formatting[1]) + int(document.include_metadata)) + " "
                 if markdown and index == 0 and unit.formatting.startswith("h")
                 else ""
             )
@@ -316,11 +340,12 @@ def render_text(document, markdown=False):
         parts.append(("  \n" if markdown else "\n").join(group))
     if document.annotations:
         parts.append("## Notes" if markdown else "Notes")
+        numbers = note_numbers(document)
         for index, annotation in enumerate(document.annotations, 1):
             status = " (unresolved anchor)" if annotation.anchor_status == "unresolved" else ""
             parts.append(
                 f"{index}. "
-                + escape(annotation.data["type"].capitalize() + status + "\n" + note_text(annotation))
+                + escape(note_label(annotation, numbers) + status + "\n" + note_text(annotation))
             )
     return ("\n\n".join(parts) + "\n").encode("utf-8")
 

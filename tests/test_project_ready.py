@@ -8,13 +8,26 @@ from kanava.contracts import ReviewResponse
 from tests.test_pipeline import FixtureCli
 
 EDITOR = {'X-Kanava-Client': 'test-editor'}
+AGENT = {'X-Kanava-Client': 'agent-cli'}
+
+
+class SignoffFixture(FixtureCli):
+    def value(self, request_id, operation, prompt, model):
+        context = prompt['context']
+        if context.get('stage') == 'signoff_preparation':
+            return model.model_validate({'decisions': [
+                {'input_ref': passage['input_ref'], 'outcome': 'keep',
+                 'reason': 'The current wording preserves the source reading in context.'}
+                for passage in context['passages']
+            ]})
+        return super().value(request_id, operation, prompt, model)
 
 
 @pytest.fixture
 def library(tmp_path):
     app = create_app(tmp_path, allowed_hosts=['testserver'], enable_workers=False)
     services = app.state.services
-    fixture = FixtureCli(services)
+    fixture = SignoffFixture(services)
     fixture.transform_result = lambda op, result: ReviewResponse(outcome='pass', findings=[]) if op == 'review' else result
     services.pipeline.cli = fixture
     with TestClient(app, headers=EDITOR) as client:
@@ -25,7 +38,7 @@ def project(library, **options):
     client, services, _ = library
     response = client.post('/api/projects', headers={'X-Operation-Id': 'import'}, json={
         'title': 'Project sign-off', 'text': 'བོད་ ཡིག།\n\nབོད་ ཡིག།',
-        'include_word_translation': True, **options,
+        'include_word_translation': True, 'prepare_signoff': True, **options,
     })
     assert response.status_code == 200, response.text
     assert services.pipeline.run_next()
@@ -135,16 +148,90 @@ def test_pending_work_and_changed_approval_snapshot_leave_no_partial_marks(libra
         assert db.execute("SELECT count(*) FROM events WHERE kind='project.ready'").fetchone()[0] == 0
 
 
-def test_ready_for_review_can_still_require_a_human_finding_decision(library):
-    client, _, fixture = library
-    fixture.transform_result = None
-    fixture.review_outcome = 'uncertain'
+def test_agent_preparation_makes_every_passage_eligible_with_zero_human_marks(library):
+    client, services, fixture = library
+    fixture.transform_result = lambda op, result: ReviewResponse(outcome='uncertain', findings=[]) if op == 'review' else result
+    pid = project(library, prepare_signoff=False)['project']['project_id']
+    root = f'/api/projects/{pid}'
+    path = root + '/ready'
+    assert client.get(root + '/translation-workflow').json()['ready_for_review']
+    assert client.get(path).json()['state'] == 'manual'
+    assert not services.pipeline.run_next()
+
+    mode = client.patch(root + '/pipeline', headers=AGENT, json={
+        'operation_id': 'prepare', 'stage': 'prepare_signoff', 'enabled': True})
+    assert mode.status_code == 200 and mode.json()['pipeline']['prepare_signoff']
+    waiting = client.get(path).json()
+    assert waiting['state'] == 'blocked' and waiting['snapshot_ref'] is None
+    assert {item['code'] for item in waiting['blockers']} == {'SIGNOFF_PREPARATION_PENDING'}
+
+    while services.pipeline.run_next():
+        pass
+    assert [op for op, _ in fixture.calls].count('final_edit') == 2
+    prepared = client.get(path).json()
+    assert (prepared['state'], prepared['ready'], prepared['total']) == ('eligible', 0, 4)
+    assert len(prepared['findings']) == 4
+    assert all(item['decision']['actor'] == 'agent' and item['decision']['execution_ref'] for item in prepared['findings'])
+    assert approval(client, path, prepared['snapshot_ref'], **AGENT).status_code == 403
+    receipt = approval(client, path, prepared['snapshot_ref']).json()
+    assert (receipt['state'], receipt['ready'], receipt['total']) == ('ready', 4, 4)
+    with services.workspace.repo.connection() as db:
+        event = db.execute("SELECT artifact_ref FROM events WHERE event_id=?", (receipt['approval_event_id'],)).fetchone()
+        signed = services.workspace.repo.document(db, event[0])
+        assert signed['actor'] == 'local-user'
+        assert all(p['signoff_decision']['outcome'] == 'keep' for e in signed['editions'] for p in e['passages'])
+        assert db.execute("SELECT count(*) FROM ready").fetchone()[0] == 4
+
+
+def test_signoff_decisions_can_be_resolved_by_an_agent_and_are_bound_to_approval(library):
+    client, services, fixture = library
+    fixture.transform_result = lambda op, result: ReviewResponse(outcome='uncertain', findings=[]) if op == 'review' else result
     pid = project(library)['project']['project_id']
     root = f'/api/projects/{pid}'
-    assert client.get(root + '/translation-workflow').json()['ready_for_review']
-    blocked = client.get(root + '/ready').json()
-    assert blocked['state'] == 'blocked' and blocked['snapshot_ref'] is None
-    assert any(item['code'] == 'AI_FINDINGS_OPEN' for item in blocked['blockers'])
+    path = root + '/ready'
+    findings = client.get(path).json()['findings']
+    decisions = [{'input_ref': f['input_ref'], 'outcome': 'keep', 'reason': 'Supported by the source wording.'}
+                 for f in findings]
+    decisions[0]['outcome'] = 'needs_work'
+    request = {'operation_id': 'initial-editorial-decisions', 'decisions': decisions}
+    written = client.put(root + '/ready-decisions', headers=AGENT, json=request)
+    assert written.status_code == 200, written.text
+    assert client.put(root + '/ready-decisions', headers=AGENT, json=request).json() == written.json()
+    blocked = client.get(path).json()
+    assert {b['code'] for b in blocked['blockers']} == {'SIGNOFF_NEEDS_WORK'}
+    assert not services.pipeline.run_next()
+
+    change = {'operation_id': 'new-editorial-decision', 'decisions': [
+        {**decisions[0], 'outcome': 'keep', 'reason': 'The passage is a heading and the source supports this reading.'}]}
+    assert client.put(root + '/ready-decisions', headers=AGENT, json=change).status_code == 200
+    before = client.get(path).json()
+    assert before['state'] == 'eligible' and before['ready'] == 0
+    change['operation_id'] = 'clarify-editorial-decision'
+    change['decisions'][0]['reason'] += ' This use is consistent with the invocation.'
+    assert client.put(root + '/ready-decisions', headers=AGENT, json=change).status_code == 200
+    assert approval(client, path, before['snapshot_ref']).json()['code'] == 'REVISION_CONFLICT'
+    assert client.get(path).json()['ready'] == 0
+
+
+def test_other_passages_can_be_prepared_while_a_review_requests_changes(library):
+    client, services, fixture = library
+
+    def review(op, result):
+        if op != 'review':
+            return result
+        segment = fixture.calls[-1][1]['context']['pair']['segment_id']
+        return ReviewResponse(outcome='changes_requested' if segment == 1 else 'uncertain', findings=[])
+
+    fixture.transform_result = review
+    pid = project(library)['project']['project_id']
+    path = f'/api/projects/{pid}/ready'
+    while services.pipeline.run_next():
+        pass
+    status = client.get(path).json()
+    assert status['state'] == 'blocked' and status['ready'] == 0
+    assert {b['code'] for b in status['blockers']} == {'AI_REVISION_REQUIRED'}
+    assert {(f['state'], f['segment_id']) for f in status['findings']} == {('keep', 2)}
+    assert len(status['findings']) == 2
 
 
 def test_enabled_final_edit_blocks_approval_before_it_has_started(library):
@@ -153,3 +240,30 @@ def test_enabled_final_edit_blocks_approval_before_it_has_started(library):
     readiness = client.get(f'/api/projects/{pid}/ready').json()
     assert readiness['state'] == 'blocked'
     assert any(item['code'] == 'FINAL_EDIT_PENDING' for item in readiness['blockers'])
+
+
+def test_enabled_final_edit_keeps_the_agent_run_pending_or_blocked_until_it_finishes(library):
+    client, services, _ = library
+    pid = project(library, final_edit=True)['project']['project_id']
+    workflow = f'/api/projects/{pid}/translation-workflow'
+    pending = client.get(workflow).json()
+    assert not pending['ready_for_review'] and pending['state'] == 'processing'
+    assert [item['code'] for item in pending['blockers']] == ['FINAL_EDIT_PENDING']
+    # Final edit applies to the readable English edition; the word-by-word edition is ready on its own.
+    assert {e['purpose']: e['ready_for_review'] for e in pending['editions']} == {'readable': False, 'close': True}
+    pipeline = services.pipeline
+    with pipeline.r.transaction() as db:
+        pipeline.final_edits.enqueue_ready(db)
+        job_id, = [row[0] for row in db.execute("SELECT id FROM jobs WHERE project_id=? AND kind='final_edit'", (pid,))]
+        db.execute("UPDATE jobs SET state='blocked' WHERE id=?", (job_id,))
+    blocked = client.get(workflow).json()
+    assert not blocked['ready_for_review'] and blocked['state'] == 'blocked'
+    assert any(job['kind'] == 'final_edit' and job['state'] == 'blocked' for job in blocked['jobs'])
+    # This fixture has no final editor, so the run fails: a failed final edit is reported as blocked, never done.
+    with pipeline.r.transaction() as db:
+        db.execute("UPDATE jobs SET state='queued' WHERE id=?", (job_id,))
+    while pipeline.run_next():
+        pass
+    failed = client.get(workflow).json()
+    assert not failed['ready_for_review'] and failed['state'] == 'blocked'
+    assert [item['code'] for item in failed['blockers']] == ['JOB_FAILED']

@@ -459,3 +459,36 @@ test('words imported into a collection are counted when a change of use drops th
   }finally{using.release();importRead.release();}
   await expect(menu).toHaveValue(second);await expect(state).toHaveText('In use for this project · 1 word');
 });
+
+test('Go to opens another project’s term to browse and copy, never in its table (#334)',async({page})=>{
+  await open(page);
+  const other=await(await page.request.post('/__test/alignment/project',{headers})).json(),marker='Elsewhere '+crypto.randomUUID().slice(0,8);
+  const created=await page.request.put(`/api/policies/glossary-${crypto.randomUUID()}`,{headers:{...headers,'X-Operation-Id':crypto.randomUUID()},data:{name:'Other project words',scope:'project',scope_id:other.project.project_id,
+    expected_revision:0,guidelines:{},active:true,entries:[{entry_id:'term-'+crypto.randomUUID(),headword:'གཞན་',preferred:marker}]}});
+  expect(created.ok()).toBeTruthy();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('ControlOrMeta+p');await page.keyboard.type(marker);
+  const go=page.getByRole('dialog',{name:'Search',exact:true}),found=go.getByRole('group',{name:'Glossary terms'}).getByRole('option');
+  await expect(found).toHaveCount(1);await page.keyboard.press('Enter');
+  // The Glossary finds it across collections: copy is offered, editing is not, and no table opens on it.
+  const card=pane(page).locator('.glossary-word');await expect(card).toHaveCount(1);await expect(card).toContainText(marker);await expect(card).toContainText('Other project words');
+  await expect(card.getByRole('button',{name:'Copy word to selected glossary',exact:true})).toBeVisible();
+  await expect(card.getByRole('button',{name:'Edit word in table',exact:true})).toHaveCount(0);
+  await expect(page.locator('.glossary-table-workspace')).toHaveCount(0);
+});
+
+test('a word added from a French edition is saved in French and applies to it (#327)',async({page})=>{
+  const {p,id}=await open(page);
+  const edition=p.editions[0],response=await page.request.post(`/api/projects/${p.project.project_id}/editions`,{headers:{...headers,'X-Operation-Id':crypto.randomUUID()},
+    data:{name:'French translation',language:'fr',purpose:'custom',source_edition_id:edition.source_edition_id,text_version_id:edition.text_version_id}});
+  expect(response.ok(),await response.text()).toBeTruthy();
+  const french=(await response.json()).edition.translation_edition_id;
+  await page.reload();await page.getByLabel('Translation edition',{exact:true}).selectOption(french);
+  await menuCommand(page,'Glossary');await expect(page.getByLabel('Glossary collection',{exact:true})).toHaveValue(id);
+  await expect(pane(page).getByLabel('English',{exact:true})).toHaveCount(0);
+  await pane(page).getByLabel('Tibetan',{exact:true}).fill('ཀ་དག་');await pane(page).getByLabel('French',{exact:true}).fill('pureté primordiale');
+  await pane(page).getByRole('button',{name:'Add word',exact:true}).click();await expect(pane(page).locator('.glossary-quick-status')).toHaveText('Word added · saved');
+  // Stored in French, and the French edition's effective policy carries it.
+  const context=await(await page.request.get(`/api/editions/${french}/policy-context`)).json();
+  expect(JSON.stringify(context)).toContain('pureté primordiale');
+});

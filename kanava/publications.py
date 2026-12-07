@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from functools import cache, lru_cache
 from pathlib import Path
 
 from .backups import FONTS
@@ -25,15 +26,17 @@ from .contracts import (
 from .errors import KanavaError, fail
 from .integrity import digest, json_bytes, validate_manifest, validate_tokens
 from .phonetics import input_fingerprint
+from .publication_content import note_order_fields, note_segment, order_note_ids
 from .storage import identity, now
 from .word_matching import validate_accepted_alignment
 
 
 class _UnsavedPreview(Exception):
-    def __init__(self, document, style, fonts, total, start, assets):
+    def __init__(self, document, style, fonts, total, start, assets, note_numbers):
         self.document, self.style, self.fonts = document, style, fonts
         self.total, self.start = total, start
         self.assets = assets
+        self.note_numbers = note_numbers
 
 
 class Publications:
@@ -71,9 +74,28 @@ class Publications:
             fonts.append(PublicationFont(filename=name, content_ref=self.r.artifact(db, content, media), media_type=media))
         return self.r.artifact(db, raw, 'application/json'), fonts
 
-    def target(self, db, edition, segment, policy):
-        head = self.w.head(db, edition.translation_edition_id, segment.segment_id)
-        draft = self.w.draft(db, edition.translation_edition_id, segment.segment_id)
+    def policy_checker(self, db, load_policy):
+        @cache
+        def current():
+            policy = load_policy()
+            return policy, digest(json_bytes(policy))
+
+        @lru_cache(maxsize=4)
+        def retained(ref):
+            return self.r.document(db, ref)
+
+        def changed(ref, source):
+            previous = retained(ref)
+            policy, current_ref = current()
+            return ref != current_ref and self.s.policies.fingerprint(previous, source) != self.s.policies.fingerprint(policy, source)
+
+        return changed
+
+    def target(self, db, edition, segment, policy_changed, *, revisions=None):
+        if revisions is None:
+            eid, sid = edition.translation_edition_id, segment.segment_id
+            revisions = self.w.head(db, eid, sid), self.w.draft(db, eid, sid)
+        head, draft = revisions
         pair_ref, draft_ref, policy_ref, ready_ref = None, None, None, None
         text, marks, ready, diagnostics = None, [], False, []
         if head:
@@ -104,8 +126,7 @@ class Publications:
                              and value.get('actor') == 'local-user' and value.get('ready') is True
                              and value.get('pair_revision_ref') == pair_ref and value.get('segment_id') == segment.segment_id
                              and value.get('policy_snapshot_ref') == state['policy_ref'])
-                retained = self.r.document(db, state['policy_ref'])
-                if self.s.policies.fingerprint(retained, segment.source_text) != self.s.policies.fingerprint(policy, segment.source_text):
+                if policy_changed(state['policy_ref'], segment.source_text):
                     ready = False
                     diagnostics.append(Diagnostic(code='POLICY_OUTDATED', path=f'segments.{segment.segment_id}',
                                                   message='The translation was reviewed under a different applicable policy.'))
@@ -163,25 +184,38 @@ class Publications:
         return self.r.reference(db, phonetic.phonetic_revision_id), phonetic.output_text, diagnostics
 
     def annotations(self, db, project_id, request, version_id, units):
-        by_segment = {unit.segment_id: unit for unit in units}
-        values = []
+        annotations, _ = self._annotations(db, project_id, request, version_id, units)
+        return annotations
+
+    def _annotations(self, db, project_id, request, version_id, units, *, source_segments=None):
         if not request.annotation_types:
-            return values
-        rows = db.execute("""SELECT data FROM entities WHERE kind='annotation' AND project_id=?
+            return [], {}
+        by_segment = {unit.segment_id: unit for unit in units}
+        source_ids = None if source_segments is None else {segment.segment_id for segment in source_segments}
+        ordering, visible = {}, {}
+        sql = """SELECT data FROM entities WHERE kind='annotation' AND project_id=?
             AND json_extract(data,'$.type') IN (SELECT value FROM json_each(?))
-            AND (json_extract(data,'$.segment_id') IS NULL
+            AND (json_extract(data,'$.text_version_id') IS NULL OR json_extract(data,'$.text_version_id')=?)
+            AND (json_extract(data,'$.translation_edition_id') IS NULL OR json_extract(data,'$.translation_edition_id')=?)"""
+        args = (project_id, json.dumps(request.annotation_types), version_id, request.translation_edition_id)
+        if source_ids is None:
+            sql += """ AND (json_extract(data,'$.segment_id') IS NULL
                 OR json_extract(data,'$.segment_id') IN (SELECT value FROM json_each(?))
-                OR EXISTS(SELECT 1 FROM json_each(data,'$.additional_segments') WHERE value IN (SELECT value FROM json_each(?))))""",
-            (project_id, json.dumps(request.annotation_types), json.dumps(list(by_segment)), json.dumps(list(by_segment))))
-        for row in rows:
+                OR EXISTS(SELECT 1 FROM json_each(data,'$.additional_segments') WHERE value IN (SELECT value FROM json_each(?))))"""
+            selected = json.dumps(list(by_segment))
+            args += (selected, selected)
+        else:
+            sql += ' ORDER BY rowid'
+        for row in db.execute(sql, args):
             annotation = json.loads(row['data'])
-            if (annotation['type'] not in request.annotation_types
-                    or annotation['text_version_id'] not in {None, version_id}
-                    or annotation['translation_edition_id'] not in {None, request.translation_edition_id}):
-                continue
-            unit = by_segment.get(annotation['segment_id'])
-            if unit is None:
-                unit = next((by_segment[sid] for sid in annotation.get('additional_segments', []) if sid in by_segment), None)
+            annotation_id = annotation['annotation_id']
+            if source_ids is not None:
+                # Number the whole edition while resolving only the notes displayed on this page.
+                segment_id = note_segment(annotation, source_ids)
+                if annotation['segment_id'] is not None and segment_id is None:
+                    continue
+                ordering[annotation_id] = note_order_fields(annotation, segment_id)
+            unit = by_segment.get(note_segment(annotation, by_segment))
             if annotation['segment_id'] is not None and unit is None:
                 continue
             status = 'project' if unit is None else 'attached'
@@ -198,10 +232,13 @@ class Publications:
                 if retained.get('project_id') != project_id or retained.get('reference_id') != reference_id:
                     fail('TARGET_MISMATCH', 'The included bibliography does not match its retained identity.')
                 bibliography.append(Reference.model_validate(retained['reference']))
-            values.append(PublicationAnnotation(bibliography=bibliography, annotation_id=annotation['annotation_id'],
-                          annotation_ref=self.entity_ref(db, annotation['annotation_id']), segment_id=unit.segment_id if unit else None,
-                          anchor_status=status, data={k: v for k, v in annotation.items() if k != 'entity_version'}))
-        return sorted(values, key=lambda a: (a.segment_id or 0, a.annotation_id))
+            visible[annotation_id] = PublicationAnnotation(bibliography=bibliography, annotation_id=annotation_id,
+                          annotation_ref=self.entity_ref(db, annotation_id), segment_id=unit.segment_id if unit else None,
+                          anchor_status=status, data={k: v for k, v in annotation.items() if k != 'entity_version'})
+        if source_ids is None:
+            return sorted(visible.values(), key=lambda note: (note.segment_id or 0, note.annotation_id)), {}
+        numbers = {note_id: number for number, note_id in enumerate(order_note_ids(ordering), 1)}
+        return [visible[note_id] for note_id in numbers if note_id in visible], numbers
 
     def assets(self, db, document):
         from .source_content import image_media
@@ -242,12 +279,13 @@ class Publications:
             validate_manifest(version, manifest)
             policy = self.s.policies.effective(db, edition) if edition else None
             policy_ref = self.r.artifact(db, policy) if policy else None
+            policy_changed = self.policy_checker(db, lambda: policy)
             units = []
             selected_segments = manifest.segments if _preview is None else manifest.segments[_preview[0]:_preview[0] + _preview[1]]
             if _preview is not None and not selected_segments:
                 fail("SCHEMA_INVALID", "The preview page is outside this source.")
             for segment in selected_segments:
-                target = self.target(db, edition, segment, policy) if edition else dict(target_text=None, target_marks=[], pair_revision_ref=None,
+                target = self.target(db, edition, segment, policy_changed) if edition else dict(target_text=None, target_marks=[], pair_revision_ref=None,
                          draft_ref=None, policy_snapshot_ref=None, ready_event_ref=None, ready=False, diagnostics=[])
                 phonetic_ref, phonetic_text, phonetic_diagnostics = self.phonetic(db, source, segment) if needs_phonetics else (None, None, [])
                 formatting, _ = self.r.setting(db, version_id, f'formatting:{segment.segment_id}', None)
@@ -258,7 +296,7 @@ class Publications:
                              formatting_ref=self.r.reference(db, formatting_row[0]) if formatting_row else None, list_item_id=segment.list_item_id,
                              phonetic_revision_ref=phonetic_ref, phonetic_text=phonetic_text,
                              **{**target, 'diagnostics': target['diagnostics'] + phonetic_diagnostics}))
-            annotations = self.annotations(db, project_id, request, version_id, units)
+            annotations, note_numbers = self._annotations(db, project_id, request, version_id, units, source_segments=manifest.segments)
             diagnostics = [d for unit in units for d in unit.diagnostics]
             diagnostics += [Diagnostic(code='ANNOTATION_ANCHOR_UNRESOLVED', path=f'annotations.{a.annotation_id}',
                                        message='Included note no longer matches the text it was attached to.') for a in annotations if a.anchor_status == 'unresolved']
@@ -277,14 +315,16 @@ class Publications:
                         edition_name=edition.name if edition else None, target_language=edition.target_language if edition else None,
                         layout=request.layout, mode=request.mode, policy_snapshot_ref=policy_ref,
                         style_profile_ref=self.r.artifact(db, appearance), font_manifest_ref=font_manifest_ref, fonts=fonts,
-                        units=units, annotations=annotations, diagnostics=diagnostics, created_at=now())
+                        units=units, annotations=annotations, diagnostics=diagnostics, created_at=now(),
+                        include_metadata=request.include_metadata, print_friendly_pdf=request.print_friendly_pdf)
             if _preview is not None:
-                raise _UnsavedPreview(document, appearance, {font.filename: self.r.content(db, font.content_ref) for font in fonts}, len(manifest.segments), _preview[0], self.assets(db, document))
+                raise _UnsavedPreview(document, appearance, {font.filename: self.r.content(db, font.content_ref) for font in fonts},
+                                      len(manifest.segments), _preview[0], self.assets(db, document), note_numbers)
             self.r.record(db, document.document_id, 'publication_document', document)
             self.r.finish_operation(db, operation_id, payload, document.model_dump())
             return document
 
-    def preview(self, project_id, request, start=0, limit=30):
+    def preview(self, project_id, request, start=0, limit=30, *, workbench_fonts=False):
         if start < 0 or not 1 <= limit <= 100:
             fail('SCHEMA_INVALID', 'Choose a valid bounded preview page.')
         from .publication_render import render_html
@@ -293,7 +333,13 @@ class Publications:
             # Even font/style artifacts and operation records are not committed.
             self.capture(project_id, request, identity('preview_'), _preview=(start, limit))
         except _UnsavedPreview as result:
-            return {'html': render_html(result.document, result.style, result.fonts, result.assets).decode('utf-8'),
+            if workbench_fonts and (self.r.directory / 'fonts').is_dir():
+                # The development server can serve bundled fonts while a restored library retains older ones.
+                bundled = json.loads((FONTS / 'manifest.json').read_bytes())['resources']
+                captured = {font.filename: font.content_ref for font in result.document.fonts}
+                workbench_fonts = all(captured.get(font['file']) == font['sha256'] for font in bundled)
+            return {'html': render_html(result.document, result.style, result.fonts, result.assets,
+                                        workbench_fonts=workbench_fonts, numbers=result.note_numbers).decode('utf-8'),
                 'total_units': result.total, 'start': result.start, 'shown_units': len(result.document.units),
                 'next_start': result.start + len(result.document.units) if result.start + len(result.document.units) < result.total else None,
                 'diagnostics': [d.model_dump() for d in result.document.diagnostics],
@@ -319,6 +365,10 @@ class Publications:
             style = self.r.document(db, document.style_profile_ref)
             fonts = {font.filename: self.r.content(db, font.content_ref) for font in document.fonts}
             assets = self.assets(db, document)
+        # Older captures retained notes in opaque-ID order.
+        notes = {note.annotation_id: note for note in document.annotations}
+        ordering = {note_id: note_order_fields(note.data, note.segment_id) for note_id, note in notes.items()}
+        document = document.model_copy(update={'annotations': [notes[note_id] for note_id in order_note_ids(ordering)]})
         # No write transaction is held during rendering. Only a complete set is published below.
         rendered = {}
         import fontTools
@@ -341,7 +391,7 @@ class Publications:
                 extra_sources['docx_template'] = publication_docx.TEMPLATE_AT_IMPORT
             elif format_ == 'pdf':
                 from . import publication_pdf
-                pdf, pdf_runtime = publication_pdf.render(renderer.render_html(document, style, fonts, assets))
+                pdf, pdf_runtime = publication_pdf.render(renderer.render_html(document, style, fonts, assets, for_pdf=True))
                 runtime.update(pdf_runtime)
                 rendered[format_] = ('application/pdf', pdf)
                 extra_sources.update({'pdf_adapter': publication_pdf.SOURCE_AT_IMPORT, 'pdf_script': publication_pdf.SCRIPT_AT_IMPORT})
@@ -374,9 +424,11 @@ class Publications:
     def list(self, project_id):
         with self.r.connection() as db:
             self.r.entity(db, project_id, Project, 'project')
-            values = [self.r.load(db, row[0], PublicationSnapshot, 'publication')
-                      for row in db.execute("SELECT id FROM records WHERE kind='publication' ORDER BY created_at DESC,id")]
-            return [v for v in values if v.project_id == project_id]
+            rows = db.execute("""SELECT r.id FROM records r JOIN artifacts a ON a.hash=r.artifact_ref
+                WHERE r.kind='publication' AND json_extract(a.content,'$.project_id')=?
+                AND NOT EXISTS (SELECT 1 FROM settings s WHERE s.scope=r.id AND s.key='publication_removed')
+                ORDER BY r.created_at DESC,r.id""", (project_id,))
+            return [self.r.load(db, row[0], PublicationSnapshot, 'publication') for row in rows]
 
     def history(self, project_id):
         snapshots = self.list(project_id)
@@ -388,12 +440,86 @@ class Publications:
                     key: getattr(document, key) for key in ['document_id', 'title', 'source_name', 'edition_name', 'target_language',
                                                           'layout', 'mode', 'created_at', 'style_profile_ref']},
                     'unit_count': len(document.units), 'ready_count': sum(u.ready for u in document.units),
-                    'annotation_count': len(document.annotations), 'diagnostics': document.diagnostics})
+                    'annotation_count': len(document.annotations), 'diagnostics': document.diagnostics,
+                    'reader_publication': self.r.setting(db, snapshot.publication_id, 'reader_publication')[0]})
+            return result
+
+    def removed(self, db, publication_id):
+        return bool(self.r.setting(db, publication_id, 'publication_removed')[1])
+
+    def saved(self, db, publication_id):
+        snapshot = self.r.load(db, publication_id, PublicationSnapshot, 'publication')
+        if self.removed(db, publication_id):
+            fail('NOT_FOUND', 'This saved publication was deleted.', 404)
+        return snapshot
+
+    def delete(self, publication_id, operation_id):
+        payload = {'publication_id': publication_id, 'action': 'delete'}
+        with self.r.transaction() as db:
+            previous = self.r.operation(db, operation_id, payload)
+            if previous is not None:
+                return previous
+            snapshot = self.r.load(db, publication_id, PublicationSnapshot, 'publication')
+            if not self.removed(db, publication_id):
+                self.r.save_setting(db, publication_id, 'publication_removed', {'deleted_at': now()}, 0)
+                self.w.audit(db, snapshot.project_id, 'publication.deleted',
+                             {'publication_ref': self.r.reference(db, publication_id)})
+            result = {'publication_id': publication_id, 'deleted': True}
+            self.r.finish_operation(db, operation_id, payload, result)
+            return result
+
+    def saved_preview(self, publication_id):
+        from .publication_render import render_html
+        with self.r.connection() as db:
+            snapshot = self.saved(db, publication_id)
+            output = next((value for value in snapshot.outputs if value.format == 'html'), None)
+            if output:
+                return output.content_ref, self.r.content(db, output.content_ref)
+            document = PublicationDocument.model_validate(self.r.document(db, snapshot.document_ref))
+            style = self.r.document(db, document.style_profile_ref)
+            fonts = {font.filename: self.r.content(db, font.content_ref) for font in document.fonts}
+            assets = self.assets(db, document)
+        content = render_html(document, style, fonts, assets)
+        return digest(content), content
+
+    def publish_to_reader(self, publication_id, request, operation_id):
+        from .reader_publication import publish
+
+        payload = {'publication_id': publication_id, 'restricted': request.restricted}
+        with self.r.connection() as db:
+            snapshot = self.saved(db, publication_id)
+            previous = self.r.operation(db, operation_id, payload)
+            if previous is not None:
+                return previous
+            existing, _ = self.r.setting(db, publication_id, 'reader_publication')
+            if existing:
+                return existing
+            document = PublicationDocument.model_validate(self.r.document(db, snapshot.document_ref))
+            project = self.r.document(db, document.project_ref)
+            if document.mode != 'final' or document.diagnostics or not document.units or not all(unit.ready for unit in document.units):
+                fail('PUBLICATION_NOT_READY', 'Save a Final publication before publishing to Padma Reader.', 409)
+            if project['source_language'] != 'bo' or document.target_language != 'en':
+                fail('READER_LANGUAGE_UNSUPPORTED', 'Choose a Tibetan–English publication for Padma Reader.', 409)
+            assets = self.assets(db, document)
+
+        result = publish(document, publication_id, assets, request.restricted, request.github_token.get_secret_value())
+        with self.r.transaction() as db:
+            previous = self.r.operation(db, operation_id, payload)
+            if previous is not None:
+                return previous
+            existing, version = self.r.setting(db, publication_id, 'reader_publication')
+            if existing:
+                result = existing
+            else:
+                self.r.save_setting(db, publication_id, 'reader_publication', result, version)
+                self.w.audit(db, snapshot.project_id, 'publication.reader_requested',
+                             {'publication_ref': self.r.reference(db, publication_id), **result})
+            self.r.finish_operation(db, operation_id, payload, result)
             return result
 
     def output(self, publication_id, format_):
         with self.r.connection() as db:
-            snapshot = self.r.load(db, publication_id, PublicationSnapshot, 'publication')
+            snapshot = self.saved(db, publication_id)
             value = next((output for output in snapshot.outputs if output.format == format_), None)
             if value is None:
                 fail('ARTIFACT_MISSING', 'This publication does not include the requested format.', 404)

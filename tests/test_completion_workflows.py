@@ -18,6 +18,7 @@ from kanava.completion_contracts import (
 )
 from kanava.contracts import AnnotationInput, AnnotationSave, DraftSave, Reference, Variant
 from kanava.errors import KanavaError
+from kanava.passages import Passages
 from scripts.serve_test import seed
 
 
@@ -48,6 +49,44 @@ def test_duplicate_is_independent_unready_and_replay_safe(project):
     assert s.editor.state(eid, 1)['head']['revision'] == 1
     assert result['edition']['parent_edition_id'] == eid
     audit_database(s.workspace.repo.path)
+
+
+def test_duplicated_draft_can_be_aligned_and_committed_with_its_source_record(project):
+    s, _, _, eid = project
+    app = create_app(s.workspace.repo.directory, enable_workers=False)
+    path = f'/api/editions/{eid}'
+    with TestClient(app, base_url='http://127.0.0.1:8743', headers={'X-Kanava-Client': 'test'}) as client:
+        parent = client.get(path + '/segments/1').raise_for_status().json()['head']
+        summary = client.get(path + '/summary').raise_for_status().json()
+        result = client.post(path + '/duplicate', json={
+            'operation_id': 'copy-for-commit', 'client_id': 'test', 'name': 'Working copy',
+            'expected_version': summary['edition']['entity_version'], 'expected_content_hash': summary['content_hash'],
+        }).raise_for_status().json()
+        copied_id = result['edition']['translation_edition_id']
+        passage = f'/api/editions/{copied_id}/segments/1'
+        draft = client.get(passage).raise_for_status().json()['draft']
+        saved = client.put(passage + '/draft', json={
+            'operation_id': 'align-copy', 'client_id': 'test', 'expected_sequence': draft['sequence'],
+            'expected_parent_revision': 0, 'text': draft['text'], 'alignment': parent['alignment'],
+            'origin': draft['origin'], 'provenance_ref': draft['provenance_ref'],
+        }).raise_for_status().json()
+        assert saved['alignment_valid']
+        commit = {'operation_id': 'commit-copy', 'expected_sequence': saved['sequence'],
+                  'expected_parent_revision': 0, 'reason': 'Reviewed copied translation and its alignment'}
+        response = client.post(passage + '/commit', json=commit)
+        assert response.status_code == 200, response.json()
+        assert client.post(passage + '/commit', json=commit).raise_for_status().json() == response.json()
+        pair = response.json()['revision']
+        assert pair['origin'] == 'memory_reuse' and pair['alignment'] == parent['alignment']
+
+    with s.workspace.repo.connection() as db:
+        change = s.workspace.repo.document(db, pair['change_record_ref'])
+        assert change['lineage_ref'] == saved['provenance_ref']
+        provenance = s.workspace.repo.document(db, change['lineage_ref'])
+        assert provenance['kind'] == 'edition_duplication' and provenance['parent_edition_id'] == eid
+        assert provenance['input_provenance_ref'] == draft['provenance_ref']
+        assert provenance['source_record_id'] == parent['pair_revision_id']
+        assert provenance['source_record_ref'] == s.workspace.repo.reference(db, parent['pair_revision_id'])
 
 
 def test_duplicate_rejects_intervening_text_and_blank_copy_is_blank(project):
@@ -280,3 +319,49 @@ def test_literal_sql_rank_matches_policy_aware_rank_and_backfills_legacy_index(p
     s.memory = Memory(s.workspace, s.policies, s.editor)
     restored = s.memory.search('Tibetan', edition_id=eid)
     assert [e['record_id'] for e in restored['entries']] == [e['record_id'] for e in fast['entries']]
+
+
+def test_project_search_finds_note_references_tags_and_variant_readings(project):
+    """#326: Whole project search reads the same note fields as the passage Notes filter."""
+    s, p, pid, eid = project
+    source = p['source_edition']
+    note = AnnotationInput(type='pedurma', body='Plain body', text_version_id=source['active_text_version_id'], segment_id=1,
+        start=0, end=4, anchor_text='བོད་', tags=['lineage-tag'], reference=Reference(title='Snowfield catalogue', locator='4b'),
+        variants=[Variant(witness='Peking', reading='ཟླ་བའི་')])
+    save_note(s, pid, 'searchable', note)
+    for query, field in (('Snowfield catalogue', 'reference'), ('lineage-tag', 'tags'), ('ཟླ་བའི་', 'variants')):
+        entries = s.project_search.search(pid, query, scope='annotations')['entries']
+        assert [(e['annotation_id'], e['field']) for e in entries] == [('searchable', field)], query
+        assert [i['segment_id'] for i in Passages(s).index(eid, query, 'annotations')['items']] == [1], query
+
+
+def test_project_search_notes_index_again_once_for_new_fields(project):
+    s, p, pid, eid = project
+    save_note(s, pid, 'older', AnnotationInput(type='research', body='Older body', tags=['retro-tag']))
+    s.project_search.sync()
+    with s.workspace.repo.transaction() as db:  # a library indexed before tags were searchable
+        db.execute("DELETE FROM memory_document_search WHERE rowid IN (SELECT rowid FROM memory_document_index WHERE doc_key LIKE 'annotation:older:tags')")
+        db.execute("DELETE FROM memory_document_index WHERE doc_key LIKE 'annotation:older:tags'")
+        db.execute("DELETE FROM metadata WHERE key='memory_project_note_fields'")
+    assert [e['field'] for e in s.project_search.search(pid, 'retro-tag', scope='annotations')['entries']] == ['tags']
+
+
+def test_project_search_limits_to_one_text_and_edition(project):
+    """#329: Go to asks for this text's passages, so other editions and notes never fill the page first."""
+    s, p, pid, eid = project
+    other = p['editions'][1]['translation_edition_id']
+    for index, edition in enumerate([eid, other]):
+        s.editor.save(edition, 1, DraftSave(client_id='test', operation_id='limit-' + str(index), expected_sequence=0,
+            expected_parent_revision=1, text='kept phrase'))
+    entries = s.project_search.search(pid, 'kept phrase', scope='target', translation_edition_id=eid)['entries']
+    assert [e['translation_edition_id'] for e in entries] == [eid]
+    source = p['source_edition']
+    version = source['active_text_version_id']
+    derived = s.projects.derive_source(source['source_edition_id'], 'བོད་ སྐད།', 'Alternate reading',
+        'Correct transcription', 1, 'source-search-scope')
+    other_version = derived['source_edition']['active_text_version_id']
+    assert other_version != version
+    unfiltered = s.project_search.search(pid, 'བོད་', scope='source')['entries']
+    assert {e['text_version_id'] for e in unfiltered} == {version, other_version}
+    entries = s.project_search.search(pid, 'བོད་', scope='source', text_version_id=version)['entries']
+    assert {e['text_version_id'] for e in entries} == {version}

@@ -997,14 +997,18 @@ class Backups:
             archive_sha = hash_file(task.archive_path)
             # New mutable projections, preserving every original immutable record.
             restored = Repository(stage)
+            from .final_edit import FinalEdits
+            from .signoff import SignoffPreparation
+
             with restored.transaction() as db:
                 db.execute("UPDATE metadata SET value=? WHERE key='library_id'", (identity("library_"),))
-                for row in db.execute("SELECT id FROM jobs WHERE state IN ('running','queued')").fetchall():
+                for row in db.execute("SELECT id FROM jobs WHERE state IN ('running','queued','blocked')").fetchall():
                     db.execute("UPDATE jobs SET state='paused',updated_at=? WHERE id=?", (now(), row[0]))
                     restored.event(db, row[0], "restore.paused", {"archive_id": manifest.archive_id})
                 for kind in ["pipeline_run", "dictionary_task", "backup_task", "publication_task"]:
+                    states = {"running", "queued", "blocked"} if kind == "pipeline_run" else {"running", "queued"}
                     for item in restored.entities(db, kind):
-                        if item.get("state") not in {"running", "queued"}:
+                        if item.get("state") not in states:
                             continue
                         record_id = item.get("pipeline_run_id") or item.get("task_id")
                         value, version = restored.entity(db, record_id, kind=kind)
@@ -1013,8 +1017,11 @@ class Backups:
                             value["attempt_id"] = None
                         value["updated_at"] = now()
                         restored.put_entity(db, record_id, kind, value, version, value.get("project_id"))
-                _, version = restored.setting(db, "global", "backup")
-                prefs = BackupPreferences(directory=str(destination.with_name(destination.name + "-backups")))
+                FinalEdits.hold_restored_cycles(restored, db)
+                SignoffPreparation.hold_restored_cycles(restored, db)
+                archived, version = restored.setting(db, "global", "backup", {})
+                archived["directory"] = str(destination.with_name(destination.name + "-backups"))
+                prefs = BackupPreferences.model_validate(archived)
                 restored.save_setting(db, "global", "backup", prefs.model_dump(), version)
                 restored.event(
                     db,

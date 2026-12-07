@@ -65,6 +65,47 @@ test('Processing aligns and accepts imported English unchanged, never offering t
   expect(errors).toEqual([]);
 });
 
+test('a newer Processing refresh that fails never keeps an older finished answer from drawing', async ({page}) => {
+  test.setTimeout(90000);
+  const input = JSON.parse(await readFile('tests/fixtures/completed-work.json', 'utf8'));
+  input.manifest.title = 'Imported refresh fixture';
+  input.manifest.source_revision = 'pinned-refresh-test';
+  const response = await page.request.post('/api/completed-packages/import', {headers, data: {operation_id: 'imported-refresh-browser', package: input}});
+  expect(response.ok(), await response.text()).toBeTruthy();
+  const imported = await response.json();
+  expect((await page.request.post(`/api/editions/${imported.edition_id}/imported-acceptance`, {headers, data: {operation_id: 'imported-refresh-first'}})).ok()).toBeTruthy();
+
+  await page.goto('/'); await chooseProject(page, 'Imported refresh fixture');
+  await menuCommand(page, 'Processing');
+  const panel = page.getByRole('region', {name: 'Processing', exact: true}).getByRole('region', {name: 'Imported English', exact: true});
+  await expect(panel).toContainText('Waiting');
+  // Status reads are answered here: failing by default, or slowly or failing in the order queued.
+  let failures = 0; const queued: string[] = [];
+  await page.route(`**/api/editions/${imported.edition_id}/imported-acceptance`, async route => {
+    if (route.request().method() !== 'GET') return route.continue();
+    const mode = queued.shift() ?? 'fail';
+    if (mode === 'slow') { await new Promise(resolve => setTimeout(resolve, 800)); return route.continue(); }
+    failures += 1;
+    return route.fulfill({status: 503, contentType: 'application/json', body: JSON.stringify({code: 'UNAVAILABLE', message: 'Refresh failed.'})});
+  });
+  expect((await (await page.request.post('/__test/imported-acceptance/run', {headers})).json()).processed).toBe(1);
+  // The status poll sees the run finish and refreshes Processing in place; that read fails.
+  await expect.poll(() => failures, {timeout: 10000}).toBeGreaterThan(0);
+  await expect(panel).toContainText('Waiting');
+
+  // Two refreshes overlap: the first reads the finished run slowly, the second fails at once.
+  const before = failures; queued.push('slow', 'fail');
+  await page.evaluate(() => {
+    const workbench = document.querySelector('.processing-workbench')!;
+    workbench.dispatchEvent(new CustomEvent('kanava:processing-updated'));
+    workbench.dispatchEvent(new CustomEvent('kanava:processing-updated'));
+  });
+  await expect.poll(() => queued.length).toBe(0);
+  expect(failures).toBe(before + 1);
+  await expect(panel).toContainText('2 of 2 passages accepted');
+  await expect(panel.getByRole('button')).toHaveCount(0);
+});
+
 test('a passage whose alignment cannot validate stays a draft with its reason, and the owner retries it', async ({page}) => {
   test.setTimeout(90000);
   const input = JSON.parse(await readFile('tests/fixtures/completed-work.json', 'utf8'));
@@ -76,7 +117,7 @@ test('a passage whose alignment cannot validate stays a draft with its reason, a
   const draft = (await (await page.request.get(`/api/editions/${imported.edition_id}/segments/2`)).json()).draft;
   expect((await page.request.post(`/api/editions/${imported.edition_id}/imported-acceptance`, {headers, data: {operation_id: 'imported-retry-first'}})).ok()).toBeTruthy();
   // The structural fixture leaves passage 2's alignment invalid on every attempt.
-  expect((await (await page.request.post('/__test/imported-acceptance/run?broken=2', {headers})).json()).processed).toBe(1);
+  expect((await (await page.request.post(`/__test/imported-acceptance/run?broken=2&edition=${imported.edition_id}`, {headers})).json()).processed).toBe(1);
 
   await page.goto('/'); await chooseProject(page, 'Imported retry fixture');
   await menuCommand(page, 'Processing');

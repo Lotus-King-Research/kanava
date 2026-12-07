@@ -394,7 +394,7 @@ class CarryForward:
             if prior.get(sid, {}).get('outcome') == 'carried':
                 entry = prior[sid]  # A retry or resumed run never carries the same passage twice.
             elif self.w.head(db, child_id, sid) or self._draft(db, child_id, sid)[0]:
-                # Never overwrite destination work; a passage translated since a first run needs no translation either.
+                # Never overwrite destination work. Native translation treats it like any passage holding a draft.
                 entry.update(outcome='kept', reason='destination_edited')
             elif plan['reason'] is None:
                 # Every check precedes the first write, so a passage is carried completely or not at all.

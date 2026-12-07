@@ -79,11 +79,17 @@ class Management:
                     project.auto_fix = (project.auto_fix or AutoFixSettings()).model_copy(update={'enabled': enabled})
                 elif stage == 'final_edit':
                     project.final_edit_cycle = identity('cycle_') if enabled else None
+                elif stage == 'prepare_signoff':
+                    project.signoff_cycle = identity('cycle_') if enabled else None
                 else:
                     setattr(project, stage, enabled)
                 project.updated_at = now()
                 version = self.r.put_entity(db, project_id, 'project', project, version, project_id)
                 backfill = self.s.pipeline.automation_changed(db, project, stage, enabled)
+            if stage == 'final_edit' and enabled:
+                self.s.pipeline.final_edits.resume_restored_cycle(db, project_id, project.final_edit_cycle)
+            if stage == 'prepare_signoff' and enabled:
+                self.s.pipeline.signoff.resume_restored_cycle(db, project_id, project.signoff_cycle)
             result = {'pipeline': self.s.projects.pipeline_settings(db, project),
                       'project': {**project.model_dump(), 'entity_version': version}}
             self.r.finish_operation(db, request.operation_id, payload, result)
@@ -183,7 +189,9 @@ class Management:
 
     def preferences(self, project_id, request=None):
         from .completion_contracts import WorkspacePreferences
-        with self.r.transaction() as db:
+        with (self.r.transaction() if request is not None else self.r.connection()) as db:
+            if request is None:
+                db.execute('BEGIN')
             self.r.entity(db, project_id, Project, 'project')
             key = self.r.personal_key('workspace')
             data, version = self.r.setting(db, project_id, key, {})

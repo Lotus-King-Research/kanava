@@ -268,6 +268,10 @@ class Passages:
             while len(CURRENT_POLICY) > CURRENT_POLICY_LIMIT:
                 CURRENT_POLICY.popitem(last=False)
 
+        # This scan's own changes, unbounded for its lifetime: however many snapshots interleave, each is read and
+        # compared once per scan, even when the shared cache has evicted it.
+        scanned = {}
+
         def outdated(ref, segment_id, source, ready=False):
             # A passage's source and a retained snapshot never change, so their verdict is kept for these inputs.
             # Ready marks keep theirs apart, so a scan of every passage's drafts and heads cannot crowd them out of
@@ -279,7 +283,7 @@ class Passages:
             verdicts = current['ready' if ready else 'verdicts']
             verdict = verdicts.get((ref, segment_id))
             if verdict is None:
-                delta = current['deltas'].get(ref)
+                delta = scanned.get(ref) or current['deltas'].get(ref)
                 if delta is None:
                     policy = policy or self.s.policies.effective(db, edition)
                     delta = policy_delta(self.r.document(db, ref), policy)
@@ -287,6 +291,7 @@ class Passages:
                         current['deltas'][ref] = delta
                         while len(current['deltas']) > DELTA_LIMIT:
                             current['deltas'].popitem(last=False)
+                scanned[ref] = delta
                 verdict = changed_for(delta, source)
                 if len(verdicts) < VERDICT_LIMIT:
                     verdicts[(ref, segment_id)] = verdict
@@ -308,11 +313,13 @@ class Passages:
         return {row['segment_id']: row for row in marked
                 if not outdated(row['ready_policy'], row['segment_id'], row['source_text'], ready=True)}
 
-    def unresolved(self, edition_id, after, direction, query='', scope='all', status='all'):
+    def unresolved(self, edition_id, after, direction, query='', scope='all', status='all', *, wrap=False, include_index=False):
         if direction not in {-1, 1} or after < 0:
             fail('SCHEMA_INVALID', 'Choose the previous or next unresolved passage.')
         result = self.index(edition_id, query, scope, status)
-        unresolved = [item for item in result['items'] if 'not_ready' in item['statuses']]
-        candidates = [item['segment_id'] for item in unresolved if (item['segment_id'] - after) * direction > 0]
+        unresolved = [item['segment_id'] for item in result['items'] if 'not_ready' in item['statuses']]
+        candidates = [segment_id for segment_id in unresolved if (segment_id - after) * direction > 0]
+        if wrap and not candidates:
+            candidates = unresolved
         return {'text_version_id': result['text_version_id'], 'segment_id': (min(candidates) if direction == 1 else max(candidates)) if candidates else None,
-                'remaining': len(unresolved), 'direction': direction}
+                'remaining': len(unresolved), 'direction': direction, **({'index': result} if include_index else {})}

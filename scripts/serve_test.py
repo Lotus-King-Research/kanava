@@ -3,6 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import uvicorn
+from fastapi import HTTPException
 
 from kanava.api import create_app
 from kanava.contracts import (
@@ -110,14 +111,17 @@ if __name__ == '__main__':
             return {'processed': Pipeline(app.state.services, NoteCli(app.state.services)).run_next()}
 
         @app.post('/__test/imported-acceptance/run')
-        def run_imported_fixture(broken: str = ''):
+        def run_imported_fixture(broken: str = '', edition: str = ''):
             # Structural word-alignment fixture, never live AI. Only queued imported-English runs are taken,
-            # whatever other specs left in this shared server's queue.
+            # whatever other specs left in this shared server's queue. Broken passages name their edition, so
+            # another spec's queued run never fails by sharing a passage number.
+            if broken and not edition:
+                raise HTTPException(400, 'broken passages need their edition')
             from kanava.contracts import ExecutionProfile
             from kanava.pipeline import Pipeline
             from scripts.imported_fixture import AlignCli
             s = app.state.services
-            pipeline = Pipeline(s, AlignCli(s, broken={int(sid) for sid in broken.split(',') if sid}))
+            pipeline = Pipeline(s, AlignCli(s, broken={int(sid) for sid in broken.split(',') if sid}, edition=edition or None))
             with s.workspace.repo.transaction() as db:
                 rows = db.execute("SELECT * FROM jobs WHERE state='queued' AND kind='alignment' "
                                   "AND json_extract(payload,'$.imported_acceptance') IS NOT NULL ORDER BY created_at").fetchall()
@@ -250,7 +254,7 @@ if __name__ == '__main__':
             return {'ran': app.state.services.resource_worker.run_next()}
 
         @app.post('/__test/alignment/complete/{request_id}')
-        def complete_alignment_fixture(request_id: str):
+        def complete_alignment_fixture(request_id: str, uncertain: bool = True):
             from kanava.contracts import AlignmentResponse
             services = app.state.services
             r = services.workspace.repo
@@ -262,7 +266,8 @@ if __name__ == '__main__':
                     text_version_id=item['text_version_id'], segment_id=item['segment_id'], source_token_snapshot_id=item['base']['source_snapshot_id'],
                     target_text_sha256=item['base']['text_sha256'], alignment=[{'source_token_ids':[t['token_id'] for t in context['source_tokens']['tokens'] if t['kind']!='whitespace'],
                     'target_token_ids':[t['token_id'] for t in context['target_tokens'] if t['kind']!='whitespace'], 'kind':'lexical',
-                    'reason':None, 'transliteration_tag':None, 'transliteration_profile_ref':None}], reason='Browser fixture mapping; not live AI.', uncertainty=['Human semantic review remains required.'])
+                    'reason':None, 'transliteration_tag':None, 'transliteration_profile_ref':None}], reason='Browser fixture mapping; not live AI.',
+                    uncertainty=['Human semantic review remains required.'] if uncertain else [])
                 response_ref = r.artifact(db, value)
                 execution = ExecutionRecord(attempt_id=identity('fixture_'), request_id=request_id, operation='alignment', transport='fixture',
                     execution_profile_ref=request.execution_profile_ref, prompt_ref=r.artifact(db,context), response_schema_ref=request.response_schema_ref,

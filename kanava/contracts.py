@@ -336,14 +336,47 @@ class ReviewEvent(ArtifactModel):
     created_at: str
 
 
+class ReadyDraftAcceptance(Model):
+    sequence: Positive
+    alignment_request_id: Identity | None = None
+
+
 class ReadyInput(Model):
-    revision: Positive
+    revision: Offset
     acknowledge_findings: bool = False
     ready: bool = True
+    accept_draft: ReadyDraftAcceptance | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @model_validator(mode="after")
+    def requires_revision_or_draft(self):
+        if self.accept_draft and not self.ready or not self.accept_draft and not self.revision:
+            raise ValueError("Ready requires an accepted revision or an exact draft to approve.")
+        return self
 
 
 class ProjectReadyInput(Model):
     snapshot_ref: Hash
+
+
+class SignoffDecision(Model):
+    input_ref: Hash
+    outcome: Literal["keep", "needs_work"]
+    reason: Annotated[str, Field(min_length=1, max_length=2000)]
+
+
+class SignoffDecisions(Model):
+    decisions: Annotated[list[SignoffDecision], Field(min_length=1, max_length=50)]
+
+
+class ProjectSignoffDecisions(SignoffDecisions):
+    operation_id: Identity
+
+
+class WordDraftSave(Model):
+    operation_id: Identity
+    client_id: Identity
+    preview_ref: Hash
+    note_id: Identity | None = None
 
 
 def validate_prose_marks(text: str, marks: list[Mark]) -> None:
@@ -459,6 +492,12 @@ class PolicyInput(Model):
     active: bool = True
     selected_only: bool = Field(default=False, exclude_if=lambda v: not v)
 
+    @model_validator(mode="after")
+    def unique_entry_ids(self):
+        if len({entry.entry_id for entry in self.entries}) != len(self.entries):
+            raise ValueError("Glossary entry IDs must be unique within a collection.")
+        return self
+
 
 class GlossaryDraftEntry(GlossaryEntry):
     headword: str = ""
@@ -560,7 +599,7 @@ class AutoFixSettings(Model):
     rounds: Annotated[int, Field(ge=1, le=5)] = 3
 
 
-PipelineStage = Literal["auto_translate", "auto_review", "auto_fix", "final_edit", "word_matching"]
+PipelineStage = Literal["auto_translate", "auto_review", "auto_fix", "final_edit", "prepare_signoff", "word_matching"]
 
 
 class ProjectPipelineUpdate(Model):
@@ -578,11 +617,12 @@ class PassageFixInput(Model):
 
 class ProjectCreate(Model):
     reference_dictionaries: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
-    fully_automatic: bool = Field(default=False, exclude=True, description="Enable all pipeline stages and preserve the Auto-fix round limit.")
+    fully_automatic: bool = Field(default=False, exclude=True, description="Enable translation through Final edit and preserve the Auto-fix round limit.")
     auto_fix: AutoFixSettings | None = Field(default=None, exclude_if=lambda value: value is None)
     auto_translate: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     auto_review: bool = Field(default=True, exclude_if=lambda value: value is True)
     final_edit: bool = Field(default=False, exclude_if=lambda value: value is False)
+    prepare_signoff: bool = Field(default=False, exclude_if=lambda value: value is False)
     processing: ProcessingSettings | None = Field(default=None, exclude_if=lambda value: value is None)
     title: str = ""
     text: str | None = None
@@ -687,6 +727,7 @@ class Project(ArtifactModel):
     auto_translate: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     auto_review: bool = Field(default=True, exclude_if=lambda value: value is True)
     final_edit_cycle: Identity | None = Field(default=None, exclude_if=lambda value: value is None)
+    signoff_cycle: Identity | None = Field(default=None, exclude_if=lambda value: value is None)
     processing: ProcessingSettings | None = Field(default=None, exclude_if=lambda value: value is None)
     # Older projects have no recorded setup choice and retain their existing edition options.
     include_word_translation: bool | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -1254,6 +1295,8 @@ class PublicationRequest(Model):
     layout: PublicationLayout = 'target_source'
     mode: Literal['draft', 'final'] = 'draft'
     annotation_types: list[Literal['research', 'editorial', 'pedurma']] = Field(default_factory=list)
+    include_metadata: bool = Field(default=False, exclude_if=lambda value: not value)
+    print_friendly_pdf: bool = Field(default=True, exclude_if=lambda value: value)
 
 
 class PublicationUnit(Model):
@@ -1319,6 +1362,9 @@ class PublicationDocument(ArtifactModel):
     annotations: list[PublicationAnnotation]
     diagnostics: list[Diagnostic]
     created_at: str
+    # Documents captured before these choices existed used the project heading and publication palette.
+    include_metadata: bool = Field(default=True, exclude_if=lambda value: value)
+    print_friendly_pdf: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
 class PublicationOutput(Model):
@@ -1340,6 +1386,11 @@ class PublicationSnapshot(ArtifactModel):
 class PublicationRender(Model):
     document_id: Identity
     formats: Annotated[list[Literal['html', 'text', 'markdown', 'docx', 'pdf']], Field(min_length=1, max_length=5)] = Field(default_factory=lambda: ['html', 'text', 'markdown'])
+
+
+class ReaderPublicationRequest(Model):
+    github_token: Annotated[SecretStr, Field(min_length=1, max_length=512)]
+    restricted: bool = False
 
 
 class ReadingWindow(Model):
