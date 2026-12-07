@@ -82,5 +82,10 @@
     .library-ledger :is(th, td) { padding-inline: var(--space-1); }
     .library-ledger :is(.num, .ledger-actions) { white-space: normal; }
     .ledger-plus { inline-size: auto; }
+    /* The show choice and Waiting for you close up too, and wrap rather than push the Library sideways. */
+    .library-show { flex-wrap: wrap; max-width: 100%; }
+    .library-show > .segment { padding-inline: var(--space-2); }
+    .library-waiting-toggle { flex-wrap: wrap; min-width: 0; text-align: start; }
+    .library-waiting-total { white-space: normal; }
   }
 }

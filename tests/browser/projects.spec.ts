@@ -170,11 +170,11 @@ test('refresh keeps expanded rows, exposes failures, and narrow windows fold col
   await view.getByRole('button', {name: 'Retry', exact: true}).click();
   await expect(view.locator('.library-error')).toBeEmpty();
   // Down to a phone, neither the page nor the Library's own body scrolls sideways (cohesion C25).
-  for (const width of [900, 740, 390]) {
+  // The layout settles once the bar and panes have measured the new width.
+  for (const width of [900, 740, 390, 360]) {
     await page.setViewportSize({width, height: 950});
-    const size = await page.evaluate(() => ({width: innerWidth, page: document.documentElement.scrollWidth}));
-    expect(size.page).toBeLessThanOrEqual(size.width);
-    expect(await view.locator('.fullscreen-body').evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+    await expect.poll(() => view.locator('.fullscreen-body').evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
     await expect(row(view, p.project.project_id).locator('.col-accepted')).toBeHidden();
     await expect(row(view, p.project.project_id).locator('.col-ready')).toContainText('8 accepted');
   }
