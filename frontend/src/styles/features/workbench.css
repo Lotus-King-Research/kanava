@@ -249,6 +249,11 @@
   /* Processing. */
   .processing-label { color: var(--muted); }
   .run-card { padding: var(--entry-spacing) 0; border-top: 1px solid var(--hairline); }
+  /* Processing › Tokens: the project's token accounting, one line that opens (weak spots E5). */
+  .processing-usage { margin-bottom: var(--space-4); font-size: var(--text-sm); }
+  .processing-usage > summary { cursor: pointer; font-variant-numeric: tabular-nums; }
+  .processing-usage > p, .processing-usage-operations { margin: var(--space-2) 0 0; font-variant-numeric: tabular-nums; }
+  .processing-usage-operations { padding-inline-start: var(--space-6); }
   progress { width: 100%; height: var(--space-1); margin-bottom: var(--space-2); accent-color: var(--accent-text); }
   .step-status { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) 0; }
   .step-status small { flex-basis: 100%; }

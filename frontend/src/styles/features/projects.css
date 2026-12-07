@@ -18,7 +18,8 @@
   .library-ledger .project-link { display: flex; flex-direction: column; align-items: flex-start; gap: 0; width: 100%; min-height: 0; margin-inline-start: calc(var(--space-2) * -1); padding: var(--space-1) var(--space-2); border: 0; border-radius: var(--radius-control); background: none; color: var(--ink); text-align: start; white-space: normal; }
   .library-ledger .project-link:hover { background: var(--control); }
   .library-ledger .project-title { font-size: var(--text-md); line-height: var(--leading-ui); }
-  .library-ledger .project-title[lang=bo] { font-size: var(--text-bo-sm); line-height: var(--leading-bo); }
+  .library-ledger .project-title[lang=bo] { font-size: var(--text-bo-sm); }
+  .library-ledger .project-link > [lang=bo] { line-height: var(--leading-bo-line); }
   .library-ledger .library-english { color: var(--muted); font-size: var(--text-sm); }
   .ledger-tags { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
   .ledger-archived { display: inline-flex; align-items: center; padding: 0 var(--space-2); border: 1px solid var(--muted); border-radius: var(--radius-container); color: var(--ink); font-size: var(--text-xs); }
@@ -54,15 +55,14 @@
   .project-signoff-items li p { margin: var(--space-1) 0; }
   .project-signoff-items li details a { display: inline-block; margin-inline-end: var(--space-3); }
   .project-signoff-decisions { margin-block-start: var(--space-4); padding-block-start: var(--space-3); border-block-start: 1px solid var(--border); }
-  .projects-details { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-6); padding: var(--space-4); }
+  .projects-details { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-6); padding: var(--space-4); }
   .projects-details section { min-width: 0; overflow-wrap: anywhere; }
   .projects-details h3 { margin: 0 0 var(--space-3); font-size: var(--text-md); }
   .projects-details h4 { margin: var(--space-3) 0 var(--space-1); font-size: var(--text-sm); }
   .projects-details p { margin: var(--space-2) 0; }
   .projects-details button { white-space: normal; text-align: start; }
   .projects-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-4); }
-  .ledger-caption { margin: var(--space-3) 0 0; font-size: var(--text-xs); }
-  /* Narrower: Text present, Accepted and Last activity fold into the Ready cell and the processing line. */
+  /* Narrower: Translated, Accepted and Last activity fold into the Ready cell and the processing line. */
   @container ledger (width < 84rem) {
     .library-ledger :is(.col-text, .col-accepted, .col-last) { display: none; }
     .library-ledger .col-ready .ledger-fold { display: contents; }

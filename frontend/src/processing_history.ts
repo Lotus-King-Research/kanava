@@ -6,6 +6,9 @@ import {reason} from './processing_status';
 import type {Job, ProcessingAttempt, RunDetail} from './types';
 interface JobPage {items: Job[]; total: number; next_before: number | null}
 interface StepPage extends RunDetail {next_before: number | null}
+/** What the project's model attempts used, as the providers reported it (GET /projects/{id}/token-usage). */
+interface UsageTotals {items: number; coverage: Record<'reported' | 'partial' | 'unknown' | 'not_started', number>; tokens: Record<string, {reported_tokens: number; unknown_items: number}>}
+interface Usage {totals: UsageTotals; by_operation: Record<string, UsageTotals>}
 
 /** Run history, one line per run (H1): what ran, how it ended, and when. A run's steps open on demand.
  * The bar's status shows what is happening now; this is the record. */
@@ -34,6 +37,31 @@ const transportFailures: Record<string, string> = {websocket_idle_timeout: 'WebS
   websocket_send_timeout: 'WebSocket send timed out', http_stream_idle_timeout: 'HTTP stream stopped sending events',
   stream_disconnected: 'provider stream disconnected'};
 
+const number = new Intl.NumberFormat();
+const tokens = (totals: UsageTotals) => (totals.tokens.input_tokens?.reported_tokens ?? 0) + (totals.tokens.output_tokens?.reported_tokens ?? 0);
+/** A total is a floor while some attempts did not report all they used. */
+const floor = (totals: UsageTotals) => totals.coverage.partial || totals.coverage.unknown ? 'at least ' : '';
+const attempts = (value: number) => `${number.format(value)} model ${value === 1 ? 'attempt' : 'attempts'}`;
+
+/** The tokens the project's work used, with the runs that used them (weak spots E5): one line, open for the input and
+ * output, how many attempts reported their use, and each operation's share. */
+export function usageSummary(usage: Usage) {
+  const totals = usage.totals, box = el('details', 'processing-usage');
+  box.append(el('summary', '', totals.items ? `Tokens · ${floor(totals)}${number.format(tokens(totals))}` : 'Tokens · none used yet'));
+  if (!totals.items) return box;
+  const {reported, partial, unknown, not_started: unstarted} = totals.coverage;
+  box.append(el('p', '', `${number.format(totals.tokens.input_tokens?.reported_tokens ?? 0)} input · ${number.format(totals.tokens.output_tokens?.reported_tokens ?? 0)} output`),
+    el('p', 'muted', `From ${attempts(totals.items)}: ${number.format(reported)} reported their tokens${partial ? `, ${number.format(partial)} only in part` : ''}`
+      + `${unknown ? `, ${number.format(unknown)} did not` : ''}${unstarted ? `, ${number.format(unstarted)} never started` : ''}.`));
+  const shares = Object.entries(usage.by_operation);
+  if (shares.length) {
+    const list = el('ul', 'processing-usage-operations');
+    for (const [operation, share] of shares) list.append(el('li', '', `${label(operation, operations)} · ${floor(share)}${number.format(tokens(share))} tokens · ${attempts(share.items)}`));
+    box.append(list);
+  }
+  return box;
+}
+
 function attemptDetail(attempt: ProcessingAttempt) {
   const provider = attempt.transport === 'cli' ? 'Codex' : attempt.transport === 'claude' ? 'Claude' : ['gemini', 'antigravity'].includes(attempt.transport ?? '') ? 'Gemini' : 'AI';
   const details = [`${provider} attempt ${attempt.status}`];
@@ -60,6 +88,10 @@ function attemptDetail(attempt: ProcessingAttempt) {
 
 export async function processingHistory(root: HTMLElement, projectId: string, sourceId: string, editionIds: string[], refresh: () => Promise<void>) {
   root.append(el('p', 'muted', 'Editing remains available during processing.'));
+  // Token accounting lives here, beside the runs, not in the Library (E5). A usage read that fails leaves the runs.
+  const usage = el('div', 'processing-usage-slot'); root.append(usage);
+  void api<Usage>(`/projects/${projectId}/token-usage?limit=1`).then(result => {if (root.isConnected) usage.replaceChildren(usageSummary(result));},
+    () => {if (root.isConnected) usage.replaceChildren(el('p', 'muted processing-usage', 'Tokens · could not be read'));});
   // Imported English is aligned and accepted as it stands; translation runs never take it.
   const imported = await importedEditions(editionIds);
   for (const status of imported) root.append(importedPanel(status, refresh));

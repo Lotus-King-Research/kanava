@@ -210,9 +210,11 @@ export class NoteTools {
         form.addEventListener('close', () => void load().catch(report));
       }
     };
+    // One action adds to the list: the header's New reference, or the empty list's own while there is nothing yet (E4).
+    const create = button(kind === 'bibliography' ? 'New reference' : 'New witness', () => edit(), 'primary references-new');
     const load = async (before = 0) => {
       const page = await api<Page<Resource>>(`/projects/${this.host.projectId}/editorial/resources/${kind}?before=${before}`);
-      list.replaceChildren(); nav.replaceChildren();
+      list.replaceChildren(); nav.replaceChildren(); create.hidden = !page.entries.length && !before;
       for (const item of page.entries) {
         const card = el('article', 'completion-card references-entry'); card.append(el('h3', '', item.siglum ?? item.reference!.title), el('p', 'completion-prose', item.description ?? item.reference!.passage), el('small', 'muted', `Revision ${item.entity_version} · ${item.active ? 'active' : 'retired'}`), button(kind === 'bibliography' ? 'Edit reference' : 'Edit witness', () => edit(item), 'quiet'));
         card.append(button(item.active ? (kind === 'bibliography' ? 'Retire reference' : 'Retire witness') : (kind === 'bibliography' ? 'Reactivate reference' : 'Reactivate witness'), async () => {
@@ -227,7 +229,7 @@ export class NoteTools {
       if (!page.entries.length) list.append(emptyState(kind === 'bibliography' ? 'No references yet. Add the works your notes cite.' : 'No witnesses yet. Add the witnesses your apparatus readings cite.',
         button(kind === 'bibliography' ? 'Add the first reference' : 'Add the first witness', () => edit())));
     };
-    root.replaceChildren(button(kind === 'bibliography' ? 'New reference' : 'New witness', () => edit(), 'primary references-new'), list, nav); await load();
+    root.replaceChildren(create, list, nav); await load();
   }
   /** Applies a variant reading to a source draft, after a review of the original and the variant. */
   async variant(note: Note, index: number) {

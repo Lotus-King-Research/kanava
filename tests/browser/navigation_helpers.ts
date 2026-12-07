@@ -69,8 +69,9 @@ export async function newProject(page:Page,way:'Tibetan text'|'Golden Edition'|'
 /** A new note's full details, for a research reference or Pedurma apparatus, from the composer in Notes. Returns the dialog. */
 export async function newNoteDetails(page:Page,kind:'Research reference'|'Pedurma apparatus'='Research reference') {
   await menuCommand(page,'Notes');const notes=page.getByRole('region',{name:'Notes',exact:true});await expect(notes).toBeVisible();
-  await notes.getByLabel('Kind of note',{exact:true}).selectOption({label:kind});
-  await notes.getByRole('button',{name:'Post note',exact:true}).click();
+  // The composer opens as you write in it; its + Reference and + Apparatus go on to the note's details (weak spots T11).
+  await notes.getByRole('textbox',{name:'New note',exact:true}).click();
+  await notes.getByRole('button',{name:kind==='Research reference'?'Add a research reference':'Add a Pedurma apparatus',exact:true}).click();
   const modal=page.getByRole('dialog',{name:'New note',exact:true});await expect(modal).toBeVisible();return modal;
 }
 /** Settings, open at one of its sections; returns the Settings place. Project sections (General, Access, Processing,

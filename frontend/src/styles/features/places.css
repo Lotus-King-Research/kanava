@@ -62,6 +62,12 @@
   .model-settings h4 { margin: var(--space-6) 0 var(--space-3); }
   .model-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: var(--space-3) var(--space-4); }
   .model-fields .field, .model-fields select { min-width: 0; width: 100%; }
+  /* Role assignments: one line each, the role, its slot and that slot's model (weak spots X3). */
+  .model-roles { display: flex; flex-direction: column; gap: var(--space-2); }
+  .model-roles .field { display: grid; grid-template-columns: minmax(0, 14rem) minmax(0, 10rem) minmax(0, 1fr); align-items: center; gap: var(--space-3); margin: 0; }
+  .model-roles .field > select { min-width: 0; width: 100%; }
+  .model-roles .field > small { min-width: 0; margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+  @media (width < 900px) { .model-roles .field { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); } }
   /* Models save on purpose: their actions stay in view at the foot of the long form, over the place's bottom padding. */
   .model-actions {
     position: sticky; bottom: calc(var(--space-6) * -1); z-index: var(--layer-raised);

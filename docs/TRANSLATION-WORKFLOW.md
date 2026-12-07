@@ -15,7 +15,7 @@ These are different facts and are never merged.
 
 Agents and their reports say *Ready for review*; *Ready* always means the human decision. Agent work, carried English and imported English never become Ready on their own.
 
-In Readable's passage Review panel, **Accept and mark Ready** accepts the exact working draft and its current word links. Kanava asks you to acknowledge any findings before recording the approval. **Also apply to Word** previews an exact matching replacement in the Word edition. **Save Word draft** applies the preview as a separate draft.
+In Readable's passage Review panel, **Accept and mark Ready** accepts the exact working draft and its current word links. Like Mark Ready, it keeps the wording on the points still open in the passage's Review and records each as kept by that decision, attributed to you; its notice offers Undo, which withdraws only those records, and nothing asks first. **Also apply to Word** previews an exact matching replacement in the Word edition. **Save Word draft** applies the preview as a separate draft.
 
 The passage state supplies `ready_draft`. Send its alignment request ID and the shown draft sequence in `accept_draft` with the current accepted revision (0 for a first draft) to `POST /api/editions/{id}/segments/{n}/ready`. Read the optional Word preview at `GET …/word-draft` and confirm it with `POST …/word-draft` using its `preview_ref`. The two editions must still match the preview at save time.
 
@@ -97,6 +97,8 @@ Batch reviews keep every valid, uniquely bound passage result. Missing, duplicat
 ### Policy changes
 
 Saving a glossary, guidelines, a shared-collection choice or Reference dictionary permissions commits with a `backfill` job (stage `policy_review`), and the reviews the change calls for are queued afterwards, a bounded chunk of passages per transaction. The project's queued policy reviews wait for the check to finish. If it fails, Retry continues from the last completed chunk while translation can proceed. A newer change takes over the passages the check had yet to reach. Metadata-only and unrelated-term changes queue nothing. Switching Auto-review off stops the check. Switching it back on checks waiting policy reviews against the current instructions before they run. Neither policy edits nor reviews change accepted English, drafts or Ready.
+
+A change that no save starts a check for, such as a new built-in default, still leaves reviews made under earlier instructions. The edition says so once, in the Contents rail ("N passages reviewed under earlier instructions"), rather than on every passage; a passage says it only when its own glossary terms changed. **Review again** (`POST /api/editions/{id}/review-again`, with an `X-Operation-Id`) starts the same `policy_review` check a save does, follows Auto-review (`AUTO_REVIEW_OFF` when it is off), and queues nothing twice for a retried operation. The rule for when a review is current is unchanged. `GET /api/editions/{id}/reading-index?items=false` returns the counts, `reviewed_before` and `policy_changes` without the passages.
 
 ## Corrections and Auto-fix
 

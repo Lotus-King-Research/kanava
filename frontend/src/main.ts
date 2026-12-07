@@ -190,7 +190,7 @@ class Workbench {
   private readonly scroll = el('section', 'text-scroll'); private readonly inspector = el('aside', 'inspector');
   private readonly inspectorMotion = new InspectorMotion(this.inspector, () => this.viewport?.preserveLayout(), () => this.scroll.querySelector<HTMLElement>('.reading-canvas'),
     // The frame follows the inspector: where it cannot dock beside the full block, the text makes room, keeping its place.
-    open => {const apply = () => {this.layout.open = open; this.layout.update();}; if (this.viewport) this.viewport.relayout(apply, this.active); else apply();});
+    open => {const apply = () => {this.layout.open = open; this.layout.update();}; if (this.viewport) this.viewport.relayout(apply, this.active); else apply(); this.keepInspector(open ? this.tab : null);});
   private readonly layout = new PaneLayout(this.body, this.scroll, () => `kanava-pane-pinned:${this.appearance.libraryId}`, () => `kanava-rail-collapsed:${this.appearance.libraryId}`);
   private versionsPane:TranslationVersionsPane|null=null; private answers: ReturnType<typeof selectionAnswers> | null = null;
   // The inspector: a header naming the passage, four tabs, and Ready in its footer.
@@ -360,7 +360,14 @@ class Workbench {
     if (!link && entry) opening = Workbench.readProject(entry);
     this.appearance.load(await initialAppearance);
     void Promise.all([document.fonts.load('24px \"Noto Serif Tibetan\"', 'བོད་'), document.fonts.load('19px Lora', 'Translation')]).then(fonts => { if (fonts.some(f => f.length === 0)) notify('A bundled font could not load. The current display is using a fallback.', true); }).catch(report);
-    try {if (link) {this.restoring = true; const prior = (history.state as Visit | null)?.kanava; await this.openBookmark(link, prior?.project === link.project && prior.edition === link.edition && prior.view === link.view, opening);}} catch (error) {report(error);} finally {this.restoring = false;}
+    try {
+      if (link) {
+        this.restoring = true; const prior = (history.state as Visit | null)?.kanava, kept = this.keptInspector();
+        await this.openBookmark(link, prior?.project === link.project && prior.edition === link.edition && prior.view === link.view, opening);
+        // A reload returns to the passage as it was: with its inspector open on the same tab, where it was open (X4).
+        if (kept && link.passage && this.active === link.passage && !this.fullscreen && !this.publishing && !this.focusMode) await this.openInspector(kept);
+      }
+    } catch (error) {report(error);} finally {this.restoring = false;}
     if (!this.project && !this.fullscreen) {
       const previous = recoveryStorage.getItem('kanava-project');
       if (previous) {
@@ -1004,6 +1011,14 @@ class Workbench {
     const browser = new LibraryBrowser(content, this.project?.project.project_id ?? null, this.libraryHost((id, reopen) => this.project ? this.openFromLibrary(id, reopen) : this.goToText(id))); this.libraryBrowser = browser;
     await browser.mount(); if (body.isConnected && !body.closest('[inert]') && this.libraryBrowser === browser) browser.focus();
   }
+  /** The bar marks the mode in use, unless a place covers the text: then the place's header says where you are, and a
+   * mode closes it (weak spots E4). */
+  private syncModes() {
+    for (const control of this.appbar.querySelectorAll<HTMLElement>('.bar-mode')) {
+      const mode = control.dataset.mode, current = !this.fullscreen && (mode === 'publish' ? this.publishing : !this.publishing && this.view === mode);
+      if (current) control.setAttribute('aria-current', 'page'); else control.removeAttribute('aria-current');
+    }
+  }
   private syncToolbar() {
     const eid=this.edition?.translation_edition_id;
     const selection=this.editingSelection,session=selection?this.sessions.get(selection.id):null;
@@ -1012,6 +1027,7 @@ class Workbench {
     // The menu marks the place that is open: the Library home counts as the Library, and Settings at a project section as Project settings.
     const top=this.fullscreen,here:string|null=top?.name==='settings'?(projectParts[top.section as SettingsSection]?'settings:project':'settings:other'):top?.name??(this.project?null:'library');
     for(const control of this.menu?.body.querySelectorAll<HTMLElement>('[data-panel]')??[])control.setAttribute('aria-current',String(here===control.dataset.panel));
+    this.syncModes();
   }
   private formatSelection(command:'bold'|'italic'|'link') {
     const selection=this.editingSelection;if(!selection||selection.eid!==this.edition?.translation_edition_id||this.view!=='editor')return;
@@ -1218,7 +1234,9 @@ class Workbench {
     title.append(name); place.append(title);
     if (project) {
       this.barSubtitle = el('span', 'bar-subtitle'); title.append(this.barSubtitle);
-      if (edition) {
+      // Publish chooses what it publishes in its setup, editions and layout together: the bar shows no second edition
+      // picker there (weak spots E6).
+      if (edition && !this.publishing) {
         const editionMenu = select(project.editions.filter(e => !e.archived).map(e => ({label: editionLabel(e), value: e.translation_edition_id})), edition.translation_edition_id);
         editionMenu.className = 'edition-menu'; editionMenu.setAttribute('aria-label', 'Translation edition'); editionMenu.dataset.tooltip = `${edition.name} · ${edition.target_language}`;
         editionMenu.onchange = () => {
@@ -1239,8 +1257,8 @@ class Workbench {
     // The modes work from anywhere: over a place, a mode closes it and shows the text in that mode.
     const modes = el('nav', 'bar-modes'); modes.setAttribute('aria-label', 'Mode');
     if (project && edition) {
-      for (const [label, id, current] of [['Translate', 'view.editor', this.view === 'editor' && !this.publishing], ['Read', 'view.reader', this.view === 'reader' && !this.publishing], ['Publish', 'publish', this.publishing]] as const) {
-        const control = bind(el('button', 'bar-mode', label), id); control.type = 'button'; if (current) control.setAttribute('aria-current', 'page');
+      for (const [label, id, mode] of [['Translate', 'view.editor', 'editor'], ['Read', 'view.reader', 'reader'], ['Publish', 'publish', 'publish']] as const) {
+        const control = bind(el('button', 'bar-mode', label), id); control.type = 'button'; control.dataset.mode = mode;
         control.addEventListener('click', () => void this.commands.run(id, control.matches(':focus-visible')).catch(report)); modes.append(control);
       }
     }
@@ -1879,8 +1897,16 @@ class Workbench {
     await flushPolicies(); if (ticket !== this.panelIntent) return;
     if (!this.inspector.contains(document.activeElement)) this.returnFocus = document.activeElement as HTMLElement;
     this.tab = tab; this.wordsFocus = tab === 'words' ? focus : '';
-    const moving = this.inspectorMotion.set(true); this.syncPairControls(); this.syncToolbar();
+    const moving = this.inspectorMotion.set(true); this.keepInspector(tab); this.syncPairControls(); this.syncToolbar();
     await this.renderPanel(); await moving;
+  }
+  /** Whether this window's inspector is open, and on which tab, kept across a reload (weak spots X4): a reload that
+   * returns to a passage opens it again as it was. */
+  private keepInspector(tab: InspectorTab | null) {
+    try {const key = `kanava-inspector:${this.appearance.libraryId}`; if (tab) sessionStorage.setItem(key, tab); else sessionStorage.removeItem(key);} catch { /* It lasts for this page. */ }
+  }
+  private keptInspector(): InspectorTab | null {
+    try {const tab = sessionStorage.getItem(`kanava-inspector:${this.appearance.libraryId}`); return inspectorTabs.find(([value]) => value === tab)?.[0] ?? null;} catch {return null;}
   }
   private async closePanel(restoreFocus = true) {
     await flushThreadInput();
@@ -2141,14 +2167,15 @@ class Workbench {
       addTerm: (tibetan, english) => this.addTerm(tibetan, english), catalogue: () => this.openSettings('dictionaries').then(() => {}), open: entry => this.openOrigin(entry)});
     this.answersKey = selection ? `${selection.side}:${selection.start}:${selection.end}:${selection.text}` : ''; return answers;
   }
-  /** Words answers the selection first; the AI commands, the alignment editor and Phonetics follow. */
+  /** Words leads with what applies to the passage (weak spots E3): the selection, the glossary terms, earlier
+   * translations and the word links; the dictionaries, research and phonetics follow. A section with nothing to show is
+   * hidden, and every section is named the same way: a noun, with its count. */
   private wordsTab() {
     const state = this.activeState!, answers = this.words(state); this.answers = answers; this.renderedTerms = termsKey(state);
     const groups = state.draft ? state.draft.alignment ?? [] : state.head?.alignment ?? [];
-    this.inspectorBody.append(answers.node, passageTerms(state.terms ?? [], answers.tibetan, answers.english),
-      this.wordsSection('research', 'Ask AI', body => this.researchPanel(body)),
+    this.inspectorBody.append(answers.selection, passageTerms(state.terms ?? [], answers.tibetan, answers.english), answers.memory,
       this.wordsSection('alignment', `Alignment · ${count(groups.length, 'link')}`, body => {const editor = el('div', 'alignment-editor'); body.append(editor); this.alignmentPanel(editor);}),
-      this.phoneticsSection());
+      answers.lookup, this.wordsSection('research', 'Research', body => this.researchPanel(body)), this.phoneticsSection());
     const focus = this.wordsFocus ? this.inspectorBody.querySelector<HTMLElement>(`.words-${this.wordsFocus}`) : null;
     if (focus) requestAnimationFrame(() => {if (focus.isConnected) focus.scrollIntoView({block: this.wordsFocus === 'research' ? 'nearest' : 'start'});});
   }
@@ -2163,11 +2190,11 @@ class Workbench {
   private phoneticsSection() {
     const edition = this.edition!, segment = this.active!, section = el('section', 'pane-section words-phonetics'), heading = el('div', 'pane-section-header'), root = el('div', 'phonetic-workbench');
     heading.append(el('h3', 'pane-section-label', 'Phonetics')); section.append(heading, root); section.setAttribute('aria-label', 'Phonetics');
-    const mount = async () => {edit.hidden = true; root.replaceChildren(); await phoneticEditor(root, this.appearance.libraryId, edition.source_edition_id, edition.text_version_id, segment, async () => {
+    const mount = async () => {edit.hidden = true; root.hidden = false; root.replaceChildren(); await phoneticEditor(root, this.appearance.libraryId, edition.source_edition_id, edition.text_version_id, segment, async () => {
       if (this.edition?.translation_edition_id !== edition.translation_edition_id || this.active !== segment) return; await this.viewport?.refresh();});};
     const edit = button('Edit phonetics', async () => {this.wordsFocus = 'phonetics'; await mount();}, 'quiet'); heading.append(edit);
-    root.append(el('p', 'muted', 'Generated phonetics and saved corrections for this passage.'));
-    if (this.wordsFocus === 'phonetics') void mount().catch(report);
+    // The section is its heading and Edit phonetics until the editor opens (E3).
+    root.hidden = true; if (this.wordsFocus === 'phonetics') void mount().catch(report);
     return section;
   }
   private mappingStep(direction: number) {
@@ -2180,12 +2207,15 @@ class Workbench {
   /** A new selection in the active passage replaces the answers, without rebuilding the rest of Words. */
   private refreshWords(termsChanged = false) {
     const state = this.activeState;
-    if (!this.inspectorMotion.open || this.tab !== 'words' || !this.answers?.node.isConnected || !state || state.segment.segment_id !== this.active || !termsChanged && this.selectionSegment !== this.active) return;
-    const selection = this.wordsSelection(state), key = selection ? `${selection.side}:${selection.start}:${selection.end}:${selection.text}` : '';
-    if (key === this.answersKey && !termsChanged) return;
+    if (!this.inspectorMotion.open || this.tab !== 'words' || !this.answers?.selection.isConnected || !state || state.segment.segment_id !== this.active || !termsChanged && this.selectionSegment !== this.active) return;
+    const selection = this.wordsSelection(state), key = selection ? `${selection.side}:${selection.start}:${selection.end}:${selection.text}` : '', moved = key !== this.answersKey;
+    if (!moved && !termsChanged) return;
     this.renderedTerms = termsKey(state);
-    const previous = this.answers, answers = this.words(state); this.answers = answers; previous.node.replaceWith(answers.node); previous.dispose();
+    const previous = this.answers, answers = this.words(state); this.answers = answers;
+    previous.selection.replaceWith(answers.selection); previous.memory.replaceWith(answers.memory); previous.lookup.replaceWith(answers.lookup); previous.dispose();
     this.inspectorBody.querySelector('.words-terms')?.replaceWith(passageTerms(state.terms ?? [], answers.tibetan, answers.english));
+    // Words for a link are chosen on the passage text itself: an open alignment editor takes the new selection (E3).
+    if (selection && moved) this.inspectorBody.querySelector('.alignment-editor')?.dispatchEvent(new Event('kanava-text-selection'));
   }
   private async refreshMapping(id: number) {
     await this.sessions.get(id)?.flush(); await this.activate(id, false);
@@ -2578,7 +2608,7 @@ class Workbench {
     // A child goes at once; the place under it closes as a first place does.
     if (view.parent) {const parent = view.parent; await this.disposePlace(view); parent.root.hidden = false; this.fullscreen = view = parent;}
     view.dispose?.(); view.dispose = undefined;
-    this.fullscreen = null; this.glossaryPane = null; view.root.inert = true;
+    this.fullscreen = null; this.glossaryPane = null; view.root.inert = true; this.syncModes();
     if (view.name === 'golden' && !this.jumping && !this.restoring) this.remember();
     // Closed by anything but Close (a project opened from it, a mode chosen), it leaves no entry that would open it again.
     else if (!switching && !this.closingPlace && !this.jumping && !this.restoring && (history.state as Visit | null)?.kanava?.surface) this.remember();
@@ -2680,11 +2710,20 @@ class Workbench {
       if(this.edition?.translation_edition_id===eid&&this.sessions.get(id)===session){session.replace(result.draft);if(this.active===id)await this.activate(id);}
       notify('Word grouping adopted. Review the proposed alignment before saving a revision.');
     });if(adoption)container.append(adoption);
-    container.append(el('p', 'muted', 'Select Tibetan and translation words, then link them. Every word needs one link.'));
+    container.append(el('p', 'muted', 'Select Tibetan and translation words, in the passage or below, then link them. Every word needs one link.'));
     const banks = el('div', 'token-banks'); const relationships = el('div', 'relationships');
     const renderTokens = (tokens: Token[], chosen: Set<number>, label: string, tibetan: boolean) => { const section = el('section'); section.append(el('h3', 'eyebrow', label)); const bank = el('div', 'token-bank' + (tibetan ? ' tibetan' : ''));
       for (const token of tokens.filter(t => t.kind !== 'whitespace')) { const b = button(token.text, () => { if (chosen.has(token.token_id)) chosen.delete(token.token_id); else chosen.add(token.token_id); b.classList.toggle('selected', chosen.has(token.token_id)); b.setAttribute('aria-pressed', String(chosen.has(token.token_id))); }, 'token'); b.dataset.tokenId=String(token.token_id);b.classList.toggle('selected',chosen.has(token.token_id));b.setAttribute('aria-pressed',String(chosen.has(token.token_id)));bank.append(b); } section.append(bank); return section; };
     banks.append(renderTokens(state.source_tokens?.tokens ?? [], sourceIds, 'Source', true), renderTokens(state.target_tokens, targetIds, 'Translation', false));
+    // Weak spots E3: words are chosen on the passage text as well as here. A selection in the passage takes the place of
+    // the words chosen on its side and leaves the other side's, so: select the Tibetan, then the English, then link.
+    container.addEventListener('kanava-text-selection', () => {
+      const source = this.selectedSide === 'source', selected = this.selected, base = source ? state.segment.source_text : state.draft?.text ?? state.head?.target_text ?? '';
+      if (!selected || this.selectionSegment !== id || this.selectionEdition !== eid || this.selectionBase !== base) return;
+      const chosen = source ? sourceIds : targetIds; chosen.clear();
+      for (const token of source ? state.source_tokens?.tokens ?? [] : state.target_tokens) if (token.kind !== 'whitespace' && token.start < selected.end && token.end > selected.start) chosen.add(token.token_id);
+      for (const chip of banks.querySelectorAll<HTMLElement>('.token')) {const on = (chip.closest('.token-bank.tibetan') ? sourceIds : targetIds).has(Number(chip.dataset.tokenId)); chip.classList.toggle('selected', on); chip.setAttribute('aria-pressed', String(on));}
+    });
     const kind = select(['lexical', 'punctuation', 'target_grammar', 'source_implicit','transliteration'].map(x => ({label: x.replaceAll('_', ' '), value: x})), 'lexical'); const reason = input('', 'Reason for grammar or implicit meaning');const tag=select(['name','mantra','unknown','untranslatable'].map(value=>({label:value,value})),'name');const tagField=field('Transliteration use',tag);tagField.hidden=true;kind.onchange=()=>tagField.hidden=kind.value!=='transliteration';const selectGroup=(group:Alignment)=>{sourceIds.clear();targetIds.clear();group.source_token_ids.forEach(id=>sourceIds.add(id));group.target_token_ids.forEach(id=>targetIds.add(id));kind.value=group.kind;reason.value=group.reason??'';tag.value=group.transliteration_tag??'name';tagField.hidden=group.kind!=='transliteration';banks.replaceChildren(renderTokens(state.source_tokens?.tokens??[],sourceIds,'Source',true),renderTokens(state.target_tokens,targetIds,'Translation',false));};
     const renderGroups = () => { relationships.replaceChildren(); groups.forEach((group, index) => { const left = (state.source_tokens?.tokens ?? []).filter(t => group.source_token_ids.includes(t.token_id)).map(t => t.text).join(' '); const right = state.target_tokens.filter(t => group.target_token_ids.includes(t.token_id)).map(t => t.text).join(' '); const item = el('div', 'relationship'); item.append(el('span', 'tibetan', left || '∅'), el('span', 'mapping-arrow', '↔'), el('span', '', right || '∅'), button('Edit link',()=>navigation.show(index),'quiet'),button('Remove', async () => { groups.splice(index, 1);await saveDraft();renderGroups(); }, 'quiet')); if (group.reason) item.title = group.reason; relationships.append(item); }); navigation.refresh(); };
     const navigation = mappingNavigation(state, () => groups, () => {

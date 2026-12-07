@@ -49,7 +49,7 @@ Not done as planned: the Stylelint rule for heading fonts. The A2 check (at most
 | V4 | Counts print their unit (`count`): "1 passage with findings", "1 finding to review", "3 notes, 1 open", the Library's "across 2 editions". | V4 |
 | V5 | One idea of a finding, the one Ready asks about: translator questions, AI review findings, validation diagnostics and retained glossary checks (`passages.finding_count`). The gutter, the Contents rail, the filter, the Library and Mark Ready count the same thing. Mark Ready names a passage translated under an earlier glossary or guideline revision. | V4, `tests/test_passage_search.py`, `tests/test_desk.py` |
 
-Kept: Publish's diagnostics still say "unresolved checks" in the publication documents themselves, where the count is of checks, not passages.
+Kept: Publish's diagnostics still say "unresolved checks" in the publication documents themselves, where the count is of checks, not passages. (The weak-spots work of 7 December 2026 replaced these with "problems", counted for the whole text: E2 in [WEAK-SPOTS-20261207.md](WEAK-SPOTS-20261207.md).)
 
 ## Stage 3 · the working loop
 

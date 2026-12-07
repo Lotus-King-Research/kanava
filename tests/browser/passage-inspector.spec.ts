@@ -313,7 +313,8 @@ test('selecting text answers in Words at once: counterpart, glossary term and di
   await row(page, 9).locator('.source-text').evaluate(node => { const range = document.createRange(); range.setStart(node.firstChild!, 0); range.setEnd(node.firstChild!, 7); getSelection()!.removeAllRanges(); getSelection()!.addRange(range); document.dispatchEvent(new Event('selectionchange')); });
   await expect(page.locator('.words-selection .selection-preview')).toHaveText('ཡེ་ཤེས་');
   await expect(page.locator('.words-counterpart-text')).toHaveText('Primordial wisdom is present.');
-  await expect(page.locator('.words-glossary .words-term')).toContainText('primordial wisdom');
+  // The glossary term the selection meets is marked, first, in the passage's terms (weak spots E3).
+  await expect(page.locator('.words-terms .words-term[data-match=true]')).toContainText('primordial wisdom');
   await expect(page.getByLabel('Dictionary query', {exact: true})).toHaveValue('ཡེ་ཤེས་');
   await expect(page.locator('.words-dictionary .dictionary-entry')).toContainText('Primordial wisdom; gnosis.');
   await expect(page.locator('.words-terms .words-term[data-match=true]')).toHaveCount(1);
@@ -328,6 +329,43 @@ test('selecting text answers in Words at once: counterpart, glossary term and di
   await expect(page.locator('.fullscreen-view[data-view=glossary]')).toBeVisible();
   await expect(page.locator('.glossary-quick-fields').getByLabel('Tibetan', {exact: true})).toHaveValue('ཡེ་ཤེས་');
   await expect(page.locator('.glossary-quick-fields').getByLabel('English', {exact: true})).toHaveValue('Primordial wisdom is present.');
+});
+
+test('Words leads with what applies and hides what is empty; a selection on the text chooses words to link (weak spots E3)', async ({page}) => {
+  await open(page); await tool(page, 4, 'Alignment');
+  // No selection: one line says what selecting does; memory has nothing to search; terms show only when some apply.
+  await expect(page.locator('.words-selection')).toHaveText(/^Select words in this passage/);
+  await expect(page.locator('.words-selection .pane-section-header')).toHaveCount(0);
+  await expect(page.locator('.words-memory')).toBeHidden();
+  expect(await page.locator('.words-terms').evaluate(node => (node as HTMLElement).hidden === !node.querySelector('.words-term'))).toBe(true);
+  const order = await inspector(page).locator('.pane-section:not([hidden])').evaluateAll(nodes => nodes.map(node => [...node.classList].find(name => name.startsWith('words-') && name !== 'words-section')));
+  expect(order.filter(name => name !== 'words-terms')).toEqual(['words-selection', 'words-alignment', 'words-dictionary', 'words-research', 'words-phonetics']);
+  // One heading voice: every section is named by a pane-section label.
+  await expect(inspector(page).locator('.words-answer-label, h4')).toHaveCount(0);
+  // With the alignment open, words selected on the passage text are the words chosen to link, one side at a time.
+  await expect(page.locator('.words-alignment')).toHaveAttribute('open', '');
+  const choose = (side: string, end: number) => row(page, 4).locator(side === 'source' ? '.source-text' : '[data-side=target]').evaluate((node, end) => {
+    const text = document.createTreeWalker(node, NodeFilter.SHOW_TEXT).nextNode()!, range = document.createRange();
+    range.setStart(text, 0); range.setEnd(text, end); getSelection()!.removeAllRanges(); getSelection()!.addRange(range); document.dispatchEvent(new Event('selectionchange'));
+  }, end);
+  const tibetan = page.locator('.token-bank.tibetan .token.selected'), english = page.locator('.token-bank:not(.tibetan) .token.selected');
+  await expect(tibetan).toHaveCount(0); await expect(english).toHaveCount(0);
+  await choose('source', 2); await expect(tibetan).not.toHaveCount(0);
+  const chosen = await tibetan.allTextContents();
+  await choose('target', 3); await expect(english).not.toHaveCount(0);
+  expect(await tibetan.allTextContents()).toEqual(chosen);
+});
+
+test('a reload keeps the inspector open at its tab, and a closed one closed (weak spots X4)', async ({page}) => {
+  await open(page); await tool(page, 4, 'History');
+  await expect(tab(page, 'History')).toHaveAttribute('aria-selected', 'true');
+  // The window's address follows the passage you are on, so a reload returns to it.
+  await expect(page).toHaveURL(/[?&]passage=4(&|$)/);
+  await page.reload();
+  await expect(title(page)).toHaveText('Passage 4'); await expect(tab(page, 'History')).toHaveAttribute('aria-selected', 'true');
+  await inspector(page).getByRole('button', {name: 'Close inspector', exact: true}).click(); await expect(inspector(page)).toBeHidden();
+  await page.reload(); await expect(row(page, 4)).toBeVisible();
+  await expect(inspector(page)).toBeHidden();
 });
 
 test('one dictionary lookup, in Words, and one catalogue, in a dialog', async ({page}) => {
@@ -382,8 +420,9 @@ test('the inspector and the full-screen views are built from the pane kit', asyn
     // Review is the passage's conversation: its one labelled section, External review, shows only when there is one
     // (coherence review A5).
     if (name === 'Review') continue;
-    await expect(inspector(page).locator('.inspector-body .pane-section-label').first()).toBeVisible();
-    await expect(inspector(page).locator('.inspector-body .pane-section-label').first()).toHaveCSS('text-transform', 'uppercase');
+    // Words hides a section with nothing in it, such as Glossary terms where the passage meets none (weak spots E3).
+    await expect(inspector(page).locator('.inspector-body .pane-section-label:visible').first()).toBeVisible();
+    await expect(inspector(page).locator('.inspector-body .pane-section-label:visible').first()).toHaveCSS('text-transform', 'uppercase');
   }
   for (const [name, view] of [['Glossary', 'glossary'], ['Guidelines', 'guidelines']]) {
     await menuCommand(page, name); const full = page.locator(`.fullscreen-view[data-view=${view}]`);
