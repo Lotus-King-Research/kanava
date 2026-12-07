@@ -271,7 +271,8 @@
   .policy-comparison section { min-width: 0; padding: var(--space-2); border: 1px solid var(--border); }
   .policy-prose { font-family: var(--font-prose); font-size: var(--note-size); line-height: var(--research-leading); white-space: pre-wrap; overflow-wrap: anywhere; }
   .policy-editor .guideline-editor { font-family: var(--font-prose); overflow-wrap: anywhere; }
-  .policy-undo-status { flex-basis: 100%; }
+  /* What Undo would undo, beside it once there is something (cohesion C10): its first change moves nothing. */
+  .policy-undo-status { align-self: center; }
   .export-choice, .policy-recovery-history { padding: var(--space-3) 0; border-top: 1px solid var(--hairline); }
   .export-choice h3 { margin: 0 0 var(--space-1); font-size: var(--text-md); }
   .export-choice p, .policy-recovery-history p { margin: 0 0 var(--space-2); }

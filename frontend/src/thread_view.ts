@@ -282,7 +282,7 @@ export class ThreadView {
         this.dropComposer(); this.composerFor = key;
         this.composer = new ThreadComposer({projectId: this.owner.host.projectId, editionId: this.owner.host.editionId, libraryId: this.owner.host.libraryId,
           segmentId: point.segmentId, prepare: this.owner.host.prepare, posted: () => point.posted(),
-          point: {id: point.id, anchor: point.anchor, question: point.question}, placeholder: 'Reply, or say why you keep the wording…'});
+          point: {id: point.id, anchor: point.anchor, question: point.question}, placeholder: 'Reply, or why you keep it…'});
       }
       this.placeReply([this.composer.root]);
     } else {this.dropComposer(); this.placeReply([]);}
@@ -309,7 +309,7 @@ export class ThreadView {
         this.dropComposer(); this.composerFor = parent.annotation_id;
         this.composer = new ThreadComposer({projectId: this.owner.host.projectId, editionId: note.translation_edition_id ?? this.owner.host.editionId,
           libraryId: this.owner.host.libraryId, segmentId: note.segment_id, prepare: this.owner.host.prepare, sourceAnchor: this.owner.sourceAnchor,
-          placeholder: point ? 'Reply, or say why you keep the wording…' : undefined,
+          placeholder: point ? 'Reply, or why you keep it…' : undefined,
           posted: async () => {if (this.replyParent) {this.replyParent = null; this.update(this.thread, true);} await this.owner.refreshNotes();}}, parent);
       }
       if (parent !== note) {

@@ -59,6 +59,9 @@ export class ThreadPane implements ThreadOwner {
     filter.setAttribute('aria-controls', this.filters.node.id); filter.setAttribute('aria-expanded', 'false');
     const info = iconButton('info', 'About notes', () => {info.setAttribute('aria-expanded', String(!this.help.open)); return this.help.set(!this.help.open);});
     info.setAttribute('aria-controls', this.help.node.id); info.setAttribute('aria-expanded', 'false');
+    // The sources notes cite, the project's bibliography and witnesses, are in References: beside the notes' own tools
+    // (cohesion C12), as the Review tab has it beside its own.
+    if (this.host.segmentId === null) actions.append(button('References', () => this.host.references(), 'quiet thread-references'));
     actions.append(filter, info); top.append(context, actions);
     this.search.type = 'search'; this.search.setAttribute('aria-label', 'Search notes'); this.status.setAttribute('aria-label', 'Note status filter'); this.scope.setAttribute('aria-label', 'Show notes for'); this.kind.setAttribute('aria-label', 'Note kind filter');
     this.filters.content.append(this.search, this.status, this.kind); if (this.host.segmentId === null) this.filters.content.append(this.scope);
@@ -66,8 +69,6 @@ export class ThreadPane implements ThreadOwner {
       el('p', '', 'A new note is for no one until you send it to the translator, which replies in the thread and saves any change as a draft.'),
       el('p', '', 'Resolve a note when it is settled, or close it with a reason. Reopen it to take it up again.'));
     this.summary.role = 'status'; this.root.replaceChildren(top, this.help.node, this.filters.node, this.composer.root, this.summary, this.list, this.paging);
-    // The sources notes cite, the project's bibliography and witnesses, are in References.
-    if (this.host.segmentId === null) this.root.append(button('References', () => this.host.references(), 'quiet thread-references'));
     this.pressed = () => filter.setAttribute('aria-pressed', String(this.filtered()));
     const changed = () => {this.pressed(); this.ticket++; clearTimeout(this.debounce); this.list.inert = true; this.debounce = window.setTimeout(() => void this.refresh().catch(report), 180);};
     this.search.oninput = event => {if (!(event as InputEvent).isComposing) changed();}; this.search.addEventListener('compositionend', changed); this.status.onchange = this.scope.onchange = this.kind.onchange = changed;
@@ -140,8 +141,11 @@ export class ThreadPane implements ThreadOwner {
         }
       }
       this.list.querySelector('.thread-empty')?.remove();
-      if (!page.total && !this.views.size) {const empty = emptyState(this.host.segmentId === null ? 'No notes match this view.' : 'No notes on this passage yet.', button('Write a note', () => this.composer.focus())); empty.classList.add('thread-empty'); this.list.append(empty);}
-      this.summary.textContent = `${page.total} ${page.total === 1 ? 'note' : 'notes'}`;
+      // An empty list says why it is empty, once (cohesion C12): with a filter on, that nothing matches it; else that there
+      // are none yet, with the composer's action.
+      const none = !page.total && !this.views.size;
+      if (none) {const empty = this.filtered() ? emptyState('No notes match this view.') : emptyState(this.host.segmentId === null ? 'No notes on this project yet.' : 'No notes on this passage yet.', button('Write a note', () => this.composer.focus())); empty.classList.add('thread-empty'); this.list.append(empty);}
+      this.summary.textContent = none ? '' : `${page.total} ${page.total === 1 ? 'note' : 'notes'}`;
       this.paging.replaceChildren(); this.next = page.next_before; if (page.next_before !== null) this.paging.append(button('More notes', () => this.load(page.next_before!, false), 'quiet'));
       document.dispatchEvent(new Event('kanava:note-counts-refresh'));
     } finally {if (ticket === this.ticket) {this.loading = false; this.list.inert = false;}}

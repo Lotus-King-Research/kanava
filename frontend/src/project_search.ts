@@ -6,23 +6,36 @@ export interface ProjectMatch {
   text_version_id: string | null; source_edition_id?: string; translation_edition_id: string | null;
   segment_id: number | null; revision?: number; draft_sequence?: number | null;
   annotation_id?: string; annotation_revision?: number; field?: string;
-  start: number; end: number; matched_text: string; preview: string; preview_start: number;
+  start: number; end: number; matched_text: string; preview: string; preview_start: number; text_length?: number;
   edition_name?: string; source_name?: string;
 }
 interface Results {entries: ProjectMatch[]; matching_documents: number; generation: number; next: {after_key: string; after_start: number} | null}
 export interface ProjectQuery {query: string; scope: string}
 
-/** Where a match is: its kind, then its edition, source or note field, then its passage. */
+/** Where a match is: its kind, then its edition, source or note field, then its Passage (a note's own text is the note). */
 export function matchPlace(match: ProjectMatch) {
   const kind = ({source: 'Tibetan', target: 'Translation', annotations: 'Note'} as Record<string, string>)[match.kind] ?? match.kind;
-  const field = match.field && ({body: 'Note', raw_apparatus: 'Apparatus', anchor_text: 'Anchor', lemma: 'Lemma', original_marker: 'Marker', tags: 'Tags', variants: 'Variant readings', reference: 'Reference'} as Record<string, string>)[match.field];
-  return `${kind} · ${match.edition_name ?? match.source_name ?? field ?? match.field ?? 'Project note'}${match.segment_id ? ' · passage ' + match.segment_id : ''}`;
+  const field = match.field && match.field !== 'body' ? ({raw_apparatus: 'Apparatus', anchor_text: 'Anchor', lemma: 'Lemma', original_marker: 'Marker', tags: 'Tags', variants: 'Variant readings', reference: 'Reference'} as Record<string, string>)[match.field] ?? match.field : '';
+  const owner = match.edition_name ?? match.source_name ?? field;
+  if (match.kind === 'annotations' && !match.segment_id && !owner) return 'Project note';
+  return [kind, owner, match.segment_id ? 'Passage ' + match.segment_id : ''].filter(Boolean).join(' · ');
 }
+const gap = /[\s་།]/u;
+/** A match's excerpt in three parts, cut at a word or syllable; an ellipsis says the text goes on (cohesion C20). */
+export function excerptParts(match: ProjectMatch) {
+  const chars = Array.from(match.preview), start = Math.max(0, match.start - match.preview_start), end = Math.max(start, match.end - match.preview_start);
+  const cutStart = match.preview_start > 0, cutEnd = match.text_length !== undefined && match.preview_start + chars.length < match.text_length;
+  let from = 0, to = chars.length;
+  if (cutStart) {const at = chars.slice(0, start).findIndex(c => gap.test(c)); from = at >= 0 ? at + 1 : start;}
+  if (cutEnd) {let at = -1; for (let i = chars.length - 1; i >= end && at < 0; i--) if (gap.test(chars[i])) at = i; to = at < 0 ? end : /\s/u.test(chars[at]) ? at : at + 1;}
+  return {before: (cutStart ? '…' : '') + chars.slice(from, start).join('').trimStart(), matched: chars.slice(start, end).join(''), after: chars.slice(end, to).join('').trimEnd() + (cutEnd ? '…' : '')};
+}
+/** A match's excerpt as one line, as ⌘K lists it. */
+export function excerptLine(match: ProjectMatch) {const {before, matched, after} = excerptParts(match); return before + matched + after;}
 /** A match's excerpt with the matched words marked. */
 export function matchExcerpt(match: ProjectMatch, className: string) {
-  const excerpt = el('div', className + (match.kind === 'source' ? ' tibetan' : ''));
-  const chars = Array.from(match.preview), start = match.start - match.preview_start, end = match.end - match.preview_start;
-  excerpt.append(document.createTextNode(chars.slice(0, start).join('')), el('mark', '', chars.slice(start, end).join('')), document.createTextNode(chars.slice(end).join('')));
+  const excerpt = el('div', className + (match.kind === 'source' ? ' tibetan' : '')), {before, matched, after} = excerptParts(match);
+  excerpt.append(document.createTextNode(before), el('mark', '', matched), document.createTextNode(after));
   if (match.kind === 'source') excerpt.lang = 'bo';
   return excerpt;
 }
@@ -82,12 +95,18 @@ export class ProjectSearch {
       const page = await api<Results>(`/projects/${this.projectId}/search?${params}`);
       if (ticket !== this.flight || !this.alive) return;
       this.results.replaceChildren(); this.navigation.replaceChildren();
-      this.status.textContent = `${page.matching_documents} matching text ${page.matching_documents === 1 ? 'record' : 'records'}`;
+      // In the app's words (cohesion C20): each matching text is a passage's Tibetan or translation, or a note.
+      const texts = page.matching_documents;
+      this.status.textContent = texts ? `${texts} ${texts === 1 ? 'passage or note matches' : 'passages and notes match'}` : '';
+      const repeated = new Map<string, number>(); for (const match of page.entries) repeated.set(match.doc_key, (repeated.get(match.doc_key) ?? 0) + 1);
+      const nth = new Map<string, number>();
       for (const match of page.entries) {
-        // Each result is a list item holding its button.
+        // Each result is a list item holding its button, named by where it is and what it says; a text matching more than
+        // once on the page says which match.
         const item = el('div', 'project-search-result'), card = button('', () => this.navigate(match), 'completion-search-hit'); item.setAttribute('role', 'listitem');
         card.append(el('small', 'muted', matchPlace(match)), matchExcerpt(match, 'completion-prose'));
-        card.setAttribute('aria-label', `${match.kind} match at ${match.start}${match.segment_id ? ' in passage ' + match.segment_id : ''}`); item.append(card); this.results.append(item);
+        const which = (nth.get(match.doc_key) ?? 0) + 1; nth.set(match.doc_key, which);
+        card.setAttribute('aria-label', `${matchPlace(match)}${repeated.get(match.doc_key)! > 1 ? ` · match ${which}` : ''}: ${excerptLine(match)}`); item.append(card); this.results.append(item);
       }
       if (!page.entries.length) this.results.append(el('p', 'muted project-search-empty', `No matches for “${query}”. Check spelling and tsheg.`));
       if (cursor) this.navigation.append(button('First search page', () => this.search(), 'quiet'));

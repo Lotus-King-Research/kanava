@@ -68,11 +68,18 @@ export class PolicyDraftSession {
   static existing(journal: PolicyJournal) {return sessions.get(journal.key);}
   get policy() {return this.journal.policy;}
   get pending() {return !this.closed && (!!this.journal.pendingSave || this.journal.generation !== this.journal.savedGeneration);}
+  /** A save sent before a reload, whose answer this window never had. */
+  private get unconfirmed() {return !this.closed && !this.flight && !!this.journal.pendingSave;}
+  /** The draft changed elsewhere since this window last saved or applied it. */
+  get conflicted() {return this.error instanceof ApiError && this.error.code === 'REVISION_CONFLICT';}
+  /** A save worth trying again: one that failed, or one a reload left unconfirmed; a conflict is compared instead. */
+  get retryable() {return this.pending && !this.conflicted && (!!this.error || this.unconfirmed);}
   get status() {
     if (this.journal.legacyApply) return 'An earlier apply is unconfirmed · apply again to finish it.';
     if (this.error instanceof ApiError && this.error.code === 'REVISION_CONFLICT') return 'Changed elsewhere. Compare the local draft with the saved version.';
     if (this.error instanceof ApiError && this.error.code === 'SCHEMA_INVALID' && this.journal.sequence) return 'Draft saved · complete required fields before applying.';
     if (this.error) return 'Draft save failed · retry before leaving this browser.';
+    if (this.unconfirmed) return 'Draft save not confirmed · retry before leaving this browser.';
     if (this.pending) return 'Saving…';
     return this.journal.sequence ? 'Changes saved · apply them to use them in translation.' : 'Changes not saved yet.';
   }

@@ -15,7 +15,7 @@ for (const actual of [false, true]) {
       await page.goto('/');
       await newProject(page, 'Completed work');
       const importer = page.getByRole('dialog', {name: 'New project', exact: true});
-      await importer.getByLabel('Completed package JSON', {exact: true}).setInputFiles(process.env.KANAVA_BLAZING_PACKAGE!);
+      await importer.getByLabel('Completed-work file', {exact: true}).setInputFiles(process.env.KANAVA_BLAZING_PACKAGE!);
       await importer.getByRole('button', {name: 'Inspect file', exact: true}).click();
       const importButton = importer.getByRole('button', {name: 'Import', exact: true});
       await expect(importButton).toBeEnabled();

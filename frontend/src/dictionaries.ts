@@ -67,12 +67,13 @@ export class DictionaryPane {
       void saves.catch(report);
     };
     const sourceRows = new Map<string, HTMLInputElement>(); let install: HTMLButtonElement | null = null;
-    const updateSummary = () => { sourceSummary.textContent = `Sources · ${selected.size} selected · ${overview.sources.filter(s => s.state === 'installed').length} installed`; if (install) install.textContent = installLabel(missingBytes(overview, selected)); };
+    // One line for the list (cohesion C18): Sources is the project's Tibetan; these are dictionaries.
+    const updateSummary = () => { sourceSummary.textContent = `Dictionaries · ${overview.sources.length} available · ${selected.size} selected · ${overview.sources.filter(s => s.state === 'installed').length} installed`; if (install) install.textContent = installLabel(missingBytes(overview, selected)); };
     const renderSources = () => {
       const openRows = new Set(Array.from(resourceBody.querySelectorAll<HTMLDetailsElement>('details[data-resource-label][open]')).map(node => node.dataset.resourceLabel));
       const versionChoices = new Map(Array.from(resourceBody.querySelectorAll<HTMLSelectElement>('select[data-resource-label]')).map(node => [node.dataset.resourceLabel, node.value]));
       resourceBody.replaceChildren(); sourceRows.clear(); updateSummary();
-      resourceBody.append(el('p', 'muted', `${overview.sources.length} dictionary sources`), details([`Catalog ${overview.catalog.commit}`]));
+      resourceBody.append(details([`Catalog ${overview.catalog.commit}`]));
       // The list's actions, above the 21 rows they act on (no scrolling to the end to install): choosing, then installing.
       const bulk = actionBar(button('Select all', () => { selected = new Set(overview.sources.map(s => s.label)); for (const checkbox of sourceRows.values()) checkbox.checked = true; updateSummary(); savePreferences(); }, 'quiet'),
         button('Select none', () => { selected.clear(); for (const checkbox of sourceRows.values()) checkbox.checked = false; updateSummary(); savePreferences(); }, 'quiet'),
@@ -94,7 +95,7 @@ export class DictionaryPane {
         const label = el('label', 'dictionary-source-name'); label.append(check, el('span', '', source.title));
         const only = button('Only', () => { selected = new Set([source.label]); for (const [name, checkbox] of sourceRows) checkbox.checked = name === source.label; updateSummary(); savePreferences(); }, 'quiet'); only.setAttribute('aria-label', 'Only '+source.title);
         const heading = el('div', 'panel-actions'); heading.append(label, el('span', 'spacer'), only); row.append(heading,
-          el('small', 'muted', `${source.state} · ${source.resource ? source.resource.entry_count.toLocaleString()+' entries' : bytes(source.download_bytes)}`));
+          el('small', 'muted', `${source.state === 'missing' ? 'not installed' : source.state} · ${source.resource ? source.resource.entry_count.toLocaleString()+' entries' : bytes(source.download_bytes)}`));
         if (source.error) row.append(el('p', 'finding', source.error.message));
         if (source.identical_catalog_sources.length) row.append(el('p', 'finding', 'Upstream file is identical to '+source.identical_catalog_sources.join(', ')+'.'));
         const details = el('details'); details.dataset.resourceLabel = source.label; details.open = openRows.has(source.label); details.append(el('summary', '', 'Versions and import'));

@@ -116,7 +116,11 @@ export function details(lines: (string | Node)[], label = 'Details') {
   return box;
 }
 export function field(label: string, control: HTMLElement, hint?: string) {
-  const wrap = el('label', 'field'); const name = el('span', 'field-label', label); name.id = 'label-' + crypto.randomUUID(); control.setAttribute('aria-labelledby', name.id); wrap.append(name, control); if (control instanceof HTMLInputElement && control.type === 'checkbox') wrap.classList.add('field-switch'); if (hint) { const help = el('small', '', hint); help.id = 'hint-' + crypto.randomUUID(); control.setAttribute('aria-describedby', help.id); wrap.append(help); } return wrap;
+  // Editable prose is no labelable control: a label round it would pass every click in it to the first button inside, its
+  // formatting toolbar's Bold. Its name labels it all the same, and a click on the name starts writing in it.
+  const prose = control.contentEditable === 'true' || control.contentEditable === 'plaintext-only';
+  const wrap = el(prose ? 'div' : 'label', 'field'); const name = el('span', 'field-label', label); name.id = 'label-' + crypto.randomUUID(); control.setAttribute('aria-labelledby', name.id);
+  if (prose) name.addEventListener('click', () => control.focus()); wrap.append(name, control); if (control instanceof HTMLInputElement && control.type === 'checkbox') wrap.classList.add('field-switch'); if (hint) { const help = el('small', '', hint); help.id = 'hint-' + crypto.randomUUID(); control.setAttribute('aria-describedby', help.id); wrap.append(help); } return wrap;
 }
 /** A dialog's actions: they stay in view at the foot of a long form. */
 export function dialogActions(...actions: HTMLElement[]) { const node = el('div', 'dialog-actions'); node.append(...actions); return node; }

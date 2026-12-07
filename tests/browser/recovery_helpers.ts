@@ -28,7 +28,7 @@ export async function caret(node: Locator, offset: number) {
 export async function phoneticText(page: Page) {
   await page.getByRole('button', {name: 'Select passage 1', exact: true}).click();
   await page.locator('.segment-row[data-segment="1"]').hover(); await page.locator('.segment-row[data-segment="1"]').getByRole('button', {name: 'Alignment', exact: true}).click();
-  await page.getByRole('button', {name: 'Edit phonetics', exact: true}).click();
+  await page.locator('.words-phonetics > summary').click();
   const text = page.getByRole('textbox', {name: 'Phonetic text', exact: true}); await expect(text).toBeVisible(); return text;
 }
 export async function inspectorWidth(page: Page, width: number) {

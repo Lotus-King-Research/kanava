@@ -101,7 +101,7 @@ test('project search opens the exact repeated Unicode occurrence and project-lev
   const search = page.getByRole('region', {name: 'Project search', exact: true}), query = search.getByRole('searchbox', {name: 'Search the whole project', exact: true});
   await query.fill('[.*]');
   await search.getByRole('radiogroup', {name: 'Search in'}).getByRole('radio', {name: 'Translation', exact: true}).click();
-  await search.getByRole('button', {name: 'target match at 23 in passage 1', exact: true}).click();
+  await search.getByRole('button', {name: /^Translation · .+ · Passage 1 · match 2: /}).click();
   await expect(search).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => getSelection()?.toString())).toBe('[.*]');
   expect(await target.evaluate(node => {const selection = getSelection(); if (!selection?.rangeCount) return -1; const range = document.createRange(); range.selectNodeContents(node); range.setEnd(selection.anchorNode!, selection.anchorOffset); return Array.from(range.toString()).length;})).toBe(23);
@@ -112,7 +112,7 @@ test('project search opens the exact repeated Unicode occurrence and project-lev
   await expect(query).toHaveValue('[.*]'); await expect(search.getByRole('radio', {name: 'Translation', exact: true})).toHaveAttribute('aria-checked', 'true');
   await search.getByRole('radio', {name: 'All', exact: true}).click();
   await query.fill('unique marker');
-  await search.getByRole('button', {name: 'annotations match at 14', exact: true}).click();
+  await search.getByRole('button', {name: 'Project note: Project-level unique marker', exact: true}).click();
   // A project-level note opens in the Notes dialog.
   await expect(page.getByRole('region', {name: 'Notes', exact: true}).locator('mark')).toHaveText('unique marker');
 });
@@ -199,13 +199,13 @@ test('phonetic editing autosaves exact drafts, retains undo after reload, and ac
   const target = page.getByRole('textbox', {name: 'Translation passage 1', exact: true});
   await page.getByRole('button', {name: 'Select passage 1', exact: true}).click();
   await page.locator('.segment-row[data-segment="1"]').hover();await page.locator('.segment-row[data-segment="1"]').getByRole('button', {name: 'Alignment', exact: true}).click();
-  await page.getByRole('button', {name: 'Edit phonetics', exact: true}).click();
+  await page.locator('.words-phonetics > summary').click();
   await page.getByRole('button', {name: 'Generate LKT phonetics', exact: true}).click();
   const text = page.getByRole('textbox', {name: 'Phonetic text', exact: true});
   await expect(text).toBeVisible(); const original = await text.innerText();
   await text.fill('Exact é KVP correction.');
   await expect(page.locator('.phonetic-save-status')).toHaveText('Phonetic draft saved');
-  await page.reload(); await page.getByRole('button', {name: 'Select passage 1', exact: true}).click(); await page.locator('.segment-row[data-segment="1"]').hover();await page.locator('.segment-row[data-segment="1"]').getByRole('button', {name: 'Alignment', exact: true}).click(); await page.getByRole('button', {name: 'Edit phonetics', exact: true}).click();
+  await page.reload(); await page.getByRole('button', {name: 'Select passage 1', exact: true}).click(); await page.locator('.segment-row[data-segment="1"]').hover();await page.locator('.segment-row[data-segment="1"]').getByRole('button', {name: 'Alignment', exact: true}).click(); await page.locator('.words-phonetics > summary').click();
   await expect(text).toHaveText('Exact é KVP correction.');
   await page.getByRole('button', {name: 'Undo phonetic edit', exact: true}).click();
   await expect(text).toHaveText(original);

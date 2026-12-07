@@ -70,9 +70,9 @@ test('the gutter shows state by shape: findings are marked, and each stage has i
   const finding = row(page, 9).getByRole('button', {name: '1 finding to review', exact: true});
   await expect(finding).toHaveAttribute('data-mark', 'finding'); await expect(finding).toContainText('1');
   await expect(page.locator('.pair-row [data-mark=finding]')).toHaveCount(1);
-  await expect(row(page, 2).getByRole('img', {name: 'Translated · awaiting review', exact: true})).toHaveAttribute('data-shape', 'translated');
+  await expect(row(page, 2).getByRole('img', {name: 'Translated', exact: true})).toHaveAttribute('data-shape', 'translated');
   // The glyph names itself on hover, like the icon tools.
-  await row(page, 2).locator('.passage-state').hover(); await expect(page.getByRole('tooltip')).toHaveText('Translated · awaiting review', {timeout: 3000}); await rest(page);
+  await row(page, 2).locator('.passage-state').hover(); await expect(page.getByRole('tooltip')).toHaveText('Translated', {timeout: 3000}); await rest(page);
   await jump(page, 22);
   await expect(row(page, 22).getByRole('img', {name: 'Awaiting translation', exact: true})).toHaveAttribute('data-shape', 'untranslated');
   await row(page, 20).locator('.target-text').click(); await page.keyboard.press('End'); await page.keyboard.type(' Again.');
@@ -202,9 +202,9 @@ test('word boundaries are edited on the Tibetan line itself, and saved when you 
 
 test('the Reader names passage states as the editor does', async ({page}) => {
   await open(page);
-  await expect(row(page, 2).locator('.passage-state')).toHaveAttribute('aria-label', 'Translated · awaiting review');
+  await expect(row(page, 2).locator('.passage-state')).toHaveAttribute('aria-label', 'Translated');
   await selectView(page, 'reader');
-  await expect(page.locator('.reading-unit[data-segment="2"] .reading-review')).toHaveText('2 · Translated · awaiting review');
+  await expect(page.locator('.reading-unit[data-segment="2"] .reading-review')).toHaveText('2 · Translated');
   await goToPassage(page, 22);
   await expect(page.locator('.reading-unit[data-segment="22"] .reading-review')).toHaveText('22 · Awaiting translation');
 });

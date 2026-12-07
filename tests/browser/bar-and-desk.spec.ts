@@ -205,7 +205,7 @@ test('the Reader shows text only, with review state on demand, stanzas grouped, 
   await expect(footer).toHaveCSS('opacity', '0'); await expect(footer).toHaveCSS('position', 'absolute');
   await unit(3).locator('.target-text').hover(); await expect(footer).toHaveCSS('opacity', '1');
   // One state vocabulary with the editor (#2).
-  await expect(footer.getByRole('button').first()).toHaveText('3 · Translated · awaiting review');
+  await expect(footer.getByRole('button').first()).toHaveText('3 · Translated');
   // A passage's parts sit close; the lines of a stanza group; passages stand apart.
   const gap = (before: [number, string], after: [number, string]) => page.evaluate(([before, after]) => {
     const part = ([id, side]: [number, string]) => document.querySelector(`.reading-unit[data-segment="${id}"] [data-reader-part="${side}"]`)!.getBoundingClientRect();

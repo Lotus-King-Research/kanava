@@ -107,7 +107,7 @@ test('QC lost answers to project, edition and source saves do not strand later e
   await twice(settings.locator(`.settings-item[data-edition="${eid}"]`).getByLabel('Edition name', {exact: true}), `**/api/editions/${eid}`, 'PATCH', ['Edition once', 'Edition twice']);
   expect((await detail()).editions.find((e: {translation_edition_id: string}) => e.translation_edition_id === eid).name).toBe('Edition twice');
   await settingsSection(settings, 'Sources');
-  await twice(settings.getByLabel('Original source', {exact: true}), `**/api/source-editions/${p.source_edition.source_edition_id}`, 'PATCH', ['Source once', 'Source twice']);
+  await twice(settings.getByLabel('Source name', {exact: true}), `**/api/source-editions/${p.source_edition.source_edition_id}`, 'PATCH', ['Source once', 'Source twice']);
   expect((await detail()).source_editions[0].name).toBe('Source twice');
 });
 
@@ -227,14 +227,14 @@ test('QC #221 a required field cleared while a save is retried is not sent', asy
 
 test('QC #221 a name the library trimmed does not hide a newer unsaved name', async ({page, context}) => {
   const p = await project(page, 'source'), sid = p.source_edition.source_edition_id, settings = await openProjectSettings(page, 'Sources');
-  const name = settings.getByLabel('Original source', {exact: true});
+  const name = settings.getByLabel('Source name', {exact: true});
   await name.fill('  Spaced source name  '); await name.blur(); await expect(save(page)).toHaveText('Saved');
   // The library keeps the name trimmed, so the saved name differs from the one this window sent.
   expect((await (await page.request.get(`/api/projects/${p.project.project_id}`)).json()).source_editions[0].name).toBe('Spaced source name');
   await page.route(`**/api/source-editions/${sid}`, route => route.request().method() === 'PATCH' ? route.abort() : route.continue());
   await name.fill('Newer source name'); await name.blur(); await expect(save(page)).toHaveText('Not saved');
   const fresh = await restart(context); await openText(fresh, p); const reopened = await openProjectSettings(fresh, 'Sources');
-  await expect(reopened.getByLabel('Original source', {exact: true})).toHaveValue('Newer source name'); await expect(save(fresh)).toHaveText('Saved');
+  await expect(reopened.getByLabel('Source name', {exact: true})).toHaveValue('Newer source name'); await expect(save(fresh)).toHaveText('Saved');
   expect((await (await fresh.request.get(`/api/projects/${p.project.project_id}`)).json()).source_editions[0].name).toBe('Newer source name');
 });
 
@@ -326,7 +326,7 @@ test('QC #230 a copy kept before versions were recorded recovers a newer name ov
   expect((await page.request.patch(`/api/source-editions/${sid}`, {headers, data: {operation_id: operation, ...request}})).ok()).toBeTruthy();
   await page.evaluate(([key, value]) => localStorage.setItem(key, value), [`kanava-settings:source:${sid}`, JSON.stringify({base: {name: source.name}, values: {name: 'Newer source name'}, attempt: {values: {name: '  Spaced source name  '}, request, operation}})]);
   const settings = await openProjectSettings(page, 'Sources');
-  await expect(settings.getByLabel('Original source', {exact: true})).toHaveValue('Newer source name'); await expect(save(page)).toHaveText('Saved');
+  await expect(settings.getByLabel('Source name', {exact: true})).toHaveValue('Newer source name'); await expect(save(page)).toHaveText('Saved');
   await expect.poll(async () => (await (await page.request.get(`/api/projects/${p.project.project_id}`)).json()).source_editions[0].name).toBe('Newer source name');
 });
 

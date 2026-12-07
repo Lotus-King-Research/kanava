@@ -59,7 +59,7 @@ class Research:
             target = draft['text'] if draft else head['target_text'] if head else ''
             selected_base = segment.source_text if request.side == 'source' else target
             if digest(selected_base) != request.base_text_sha256 or not 0 <= request.start < request.end <= len(selected_base) or selected_base[request.start:request.end] != request.selected_text:
-                fail('SELECTION_STALE', 'Select the passage again; its exact research range no longer matches.', 409)
+                fail('SELECTION_STALE', 'Select the words again; their exact research range no longer matches.', 409)
             selected_tokens = self.w.latest_source_snapshot(db, edition.text_version_id, request.segment_id)
             source_snapshot_id = draft['source_token_snapshot_id'] if draft else head['source_token_snapshot_id'] if head else None
             if source_snapshot_id:

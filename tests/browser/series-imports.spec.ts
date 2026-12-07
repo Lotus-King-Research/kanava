@@ -21,7 +21,7 @@ for (const example of cases) test(`actual ${example.adapter}: prepared file impo
   await page.goto('/');
   await newProject(page,'Completed work');
   const dialog = page.getByRole('dialog',{name:'New project',exact:true});
-  await dialog.getByLabel('Completed package JSON',{exact:true}).setInputFiles(file);
+  await dialog.getByLabel('Completed-work file',{exact:true}).setInputFiles(file);
   await dialog.getByRole('button',{name:'Inspect file',exact:true}).click();
   await expect(dialog.getByRole('button',{name:'Import',exact:true})).toBeEnabled({timeout:60000});
   await expect(dialog).toContainText(`${example.pairs} pairs`);

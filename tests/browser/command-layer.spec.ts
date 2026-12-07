@@ -456,7 +456,7 @@ test('⌘F finds in the text with scopes and counts; empty filters confirm the g
   await expect(search.getByRole('radiogroup', {name: 'Search in'}).getByRole('radio', {name: 'All', exact: true})).toHaveAttribute('aria-checked', 'true');
   // Both editions of the fixture translate passage 21 as "Virtue!".
   await expect(search.getByRole('listitem')).toHaveCount(2);
-  await expect(search.getByRole('listitem').first().getByRole('button')).toHaveAccessibleName(/in passage 21$/);
+  await expect(search.getByRole('listitem').first().getByRole('button')).toHaveAccessibleName(/ · Passage 21: Virtue!$/);
 });
 
 test('formatting is offered over a selection, and the toolbar no longer carries it', async ({page}) => {

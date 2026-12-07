@@ -187,7 +187,8 @@ export class LibraryBrowser {
   private status(query = this.search.value) {
     const page = this.page; if (!page) return;
     this.count.textContent = `${n(page.total)} ${page.total === 1 ? 'project' : 'projects'}${query ? ' found' : ''}`;
-    this.totals.replaceChildren(` · ${n(page.open_notes)} open ${page.open_notes === 1 ? 'note' : 'notes'}`);
+    // Only what is there (cohesion C2): no open notes, no count of them.
+    this.totals.replaceChildren(page.open_notes ? ` · ${n(page.open_notes)} open ${page.open_notes === 1 ? 'note' : 'notes'}` : '');
     if (this.asOf) this.totals.append(' · Updated ', timestamp(this.asOf));
   }
 
@@ -218,7 +219,7 @@ export class LibraryBrowser {
     for (const control of [chevron, settings]) control.setAttribute('aria-describedby', title.id);
     const approval = new ProjectReady(id, project.title, () => this.summarise([row], this.ticket, false));
     parts[9].className = 'ledger-actions'; parts[9].append(approval.root, chevron, settings);
-    const row: Row = {project, node, editions: [], detail, details: new LibraryDetails(cell, id, {open: () => this.open(open, id), settings: () => this.host.settings(id)}),
+    const row: Row = {project, node, editions: [], detail, details: new LibraryDetails(cell, id),
       plus, chevron, open, approval, summary: null, signature: ''};
     if (this.openDetails.has(id)) this.details(row, true);
     return row;

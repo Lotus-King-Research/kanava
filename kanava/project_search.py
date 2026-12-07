@@ -187,7 +187,8 @@ class ProjectSearch:
                     match = {**binding, 'project_id': project_id, 'kind': row['kind'], 'doc_key': row['doc_key'],
                         'record_id': row['record_id'], 'record_ref': self.r.reference(db, row['record_id']),
                         'text_sha256': row['text_hash'], 'start': start, 'end': end, 'matched_text': query,
-                        'preview': row['text'][preview_start:end + 80], 'preview_start': preview_start}
+                        'preview': row['text'][preview_start:end + 80], 'preview_start': preview_start,
+                        'text_length': len(row['text'])}
                     if binding.get('translation_edition_id'):
                         match['edition_name'] = self.w.edition(db, binding['translation_edition_id']).name
                     if row['kind'] == 'source':

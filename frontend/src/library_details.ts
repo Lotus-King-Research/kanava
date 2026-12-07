@@ -12,13 +12,17 @@ export interface Overview extends Counts {
 }
 /** One project in the Library: the desk summary with its overview (GET /api/library/desk?overview=true). */
 export interface Summary extends TextStatus {overview: Overview; editions: (EditionProgress & {counts: Counts; waiting?: {count: number; first: number | null}})[]}
-interface Host {open(id: string): unknown; settings(id: string): unknown}
 const format = new Intl.NumberFormat();
 export const n = (value: number) => format.format(value);
 export const pair = (value: number, total: number | null) => total === null ? '—' : `${n(value)} / ${n(total)}`;
-/** An edition's review counts, each with its unit, as Ready counts them. */
-export const editionCounts = (counts: Counts) => [count(counts.draft, 'draft'), count(counts.alignment, 'passage needs alignment', 'passages need alignment'),
-  count(counts.ai_findings, 'passage with findings', 'passages with findings'), count(counts.policy_updates, 'passage whose instructions changed', 'passages whose instructions changed')].join(' · ');
+/** An edition's review counts, each with its unit, as Ready counts them: only those there are, so an edition with
+ * nothing pending says nothing (cohesion C2). */
+export const editionCounts = (counts: Counts) => ([[counts.draft, 'draft', 'drafts'], [counts.alignment, 'passage needs alignment', 'passages need alignment'],
+  [counts.ai_findings, 'passage with findings', 'passages with findings'], [counts.policy_updates, 'passage whose instructions changed', 'passages whose instructions changed']] as const)
+  .filter(([value]) => value > 0).map(([value, one, many]) => count(value, one, many)).join(' · ');
+/** The open notes and whose turn they are, each part only when there are some; nothing when no note is open. */
+export const openNotes = (open: number, assignments: Record<string, number>) => open ? [count(open, 'open note'),
+  ...Object.entries(assignments).filter(([, value]) => value > 0).map(([who, value]) => `${n(value)} ${assignmentLabel(who)}`)].join(' · ') : '';
 
 /** Whether the reader's selection reaches into a node. */
 export function selected(node: Node) {
@@ -30,36 +34,40 @@ export function selected(node: Node) {
 /** Focus or a selection inside: background refreshes leave it alone. */
 export const interacting = (node: HTMLElement) => node.contains(document.activeElement) || selected(node);
 
-/** A Library row's details, behind its chevron: editions and review, and the project's settings. Runs and the tokens
- * they used are Processing's, inside the text (weak spots E5). The details are read when they open and again when the
- * row's numbers change; every count comes from the backend. */
+/** A Library row's details, behind its chevron: the project's settings and the collections each edition uses, with its
+ * open notes. Each edition's numbers are the + rows' alone, and the row's own title and settings icon open the project
+ * and its settings, so the details repeat neither (cohesion C1, C3). Runs and the tokens they used are Processing's,
+ * inside the text (weak spots E5). The details are read when they open and again when the row's numbers change; every
+ * count comes from the backend. */
 export class LibraryDetails {
   private ticket = 0;
   private loading = false;
   private key = '';
-  constructor(readonly cell: HTMLElement, private project: string, private host: Host) {}
+  constructor(readonly cell: HTMLElement, private project: string) {}
   /** Whether the details have been read once; failed or unread details retry on the next refresh. */
   get loaded() {return !!this.key;}
 
-  /** Editions & review, from the row's summary. */
-  static editions(container: HTMLElement, summary: Summary) {
-    const content = JSON.stringify([summary.editions, summary.overview.open_threads, summary.overview.assignments]);
+  /** The open notes and what each edition still has pending, from the row's summary; each part only when there is
+   * some. The editions' part shows only where the ledger has folded its open notes and processing columns away
+   * (projects.css), so the details never repeat a column on screen. */
+  static review(container: HTMLElement, summary: Summary) {
+    const content = JSON.stringify([summary.editions.map(e => [e.name, e.target_language, e.counts]), summary.overview.open_threads, summary.overview.assignments]);
     if (container.dataset.content === content) return;
     container.dataset.content = content;
-    container.replaceChildren(el('h3', '', 'Editions & review'));
-    for (const e of summary.editions) {
-      container.append(el('h4', '', `${e.name} · ${e.target_language}`), el('p', '', e.total === null ? 'Not divided into passages yet' :
-        `${pair(e.total - e.counts.untranslated, e.total)} with text · ${n(e.accepted)} accepted · ${n(e.ready)} Ready`),
-      el('p', 'muted', editionCounts(e.counts)));
+    const notes = openNotes(summary.overview.open_threads, summary.overview.assignments);
+    const pending = summary.editions.map(e => [e, editionCounts(e.counts)] as const).filter(([, counts]) => counts);
+    container.replaceChildren(...notes ? [el('p', 'projects-notes', notes)] : []);
+    if (pending.length) {
+      const folded = el('div', 'projects-folded');
+      for (const [e, counts] of pending) folded.append(el('h4', '', `${e.name} · ${e.target_language}`), el('p', 'muted', counts));
+      container.append(folded);
     }
-    const o = summary.overview;
-    container.append(el('p', '', `${n(o.open_threads)} open notes · ` + Object.entries(o.assignments).map(([who, count]) => `${n(count)} ${assignmentLabel(who)}`).join(' · ')));
   }
 
   /** The row's numbers changed: shown details follow, unless someone is reading or using them. */
   summarised(summary: Summary) {
-    const editions = this.cell.querySelector<HTMLElement>('.projects-editions');
-    if (editions && !interacting(this.cell)) LibraryDetails.editions(editions, summary);
+    const review = this.cell.querySelector<HTMLElement>('.projects-review');
+    if (review && !interacting(this.cell)) LibraryDetails.review(review, summary);
   }
 
   async load(summary: Summary, refresh = false, background = false) {
@@ -81,7 +89,7 @@ export class LibraryDetails {
       cell.querySelector('.projects-detail-error')?.remove();
       const key = JSON.stringify([detail, contexts]);
       if (refresh && key === this.key) return;
-      const columns = el('div', 'projects-details'), editions = el('section', 'projects-editions'); LibraryDetails.editions(editions, summary);
+      const columns = el('div', 'projects-details');
       const project = detail.project, settings = el('section'); settings.append(el('h3', '', 'Project settings'));
       const source = detail.source_editions.find(s => s.source_edition_id === project.selected_source_edition_id);
       settings.append(el('p', '', `Source: ${source?.name ?? 'Unavailable'}`));
@@ -91,15 +99,13 @@ export class LibraryDetails {
       settings.append(el('p', '', `Processing: ${mode === 'batch' ? 'Batch · ' + project.processing!.batch_size + ' passages' : mode === 'whole' ? 'Whole text' : 'Passage by passage'}`));
       settings.append(el('p', '', pipelineStages.map(([key, title]) => `${title}: ${detail.pipeline[key] ? 'on' : 'off'}`).join(' · ')));
       if (project.auto_fix?.enabled) settings.append(el('p', '', `Auto-fix: up to ${project.auto_fix.rounds} rounds`));
+      const editions = el('section', 'projects-editions'); editions.append(el('h3', '', 'Glossary & guidelines'));
       contexts.forEach((context, index) => {
-        settings.append(el('h4', '', `Glossary & guidelines · ${policyEditions[index].name}`),
-          el('p', 'muted', context.effective.collections.map(p => `${p.name} · revision ${p.revision}`).join(' · ') || 'No glossary or guideline collections selected'));
+        editions.append(el('h4', '', policyEditions[index].name),
+          el('p', 'muted', context.effective.collections.map(p => `${p.name} · revision ${p.revision}`).join(' · ') || 'None in use'));
       });
-      const actions = el('div', 'projects-actions');
-      if (!project.archived) actions.append(button('Open project', () => {void this.host.open(id);}, 'primary'));
-      actions.append(button('Project settings', () => {void this.host.settings(id);}, 'quiet'));
-      settings.append(actions);
-      columns.append(editions, settings); cell.replaceChildren(columns); this.key = key;
+      const review = el('div', 'projects-review'); LibraryDetails.review(review, summary); editions.append(review);
+      columns.append(settings, editions); cell.replaceChildren(columns); this.key = key;
     } catch (error) {
       if (!cell.isConnected || ticket !== this.ticket) return;
       if (background && interacting(cell)) return;

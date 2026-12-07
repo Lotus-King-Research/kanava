@@ -97,9 +97,12 @@ test('the foot follows the passage after a manual save, and its correction contr
 
 test('A new project can opt into a bounded automatically repeated correction', async ({page}) => {
   await page.goto('/');
-  const form = await newProject(page);
+  const dialog = await newProject(page);
+  // Word matching keeps its own switch after the pipeline's; Fully automatic never touches it.
+  const form = dialog.getByRole('region', {name: 'Pipeline', exact: true});
   const names = ['Auto-translate', 'Auto-review', 'Auto-fix', 'Final edit', 'Prepare for sign-off'];
   await expect(form.getByRole('switch')).toHaveText(names);
+  await expect(dialog.getByRole('switch', {name: 'Word matching', exact: true})).toHaveAttribute('aria-checked', 'true');
   const automatic = form.getByRole('checkbox', {name: 'Fully automatic', exact: true});
   const limit = form.getByLabel('Auto-fix rounds', {exact: true});
   await expect(automatic).not.toBeChecked();
@@ -119,9 +122,10 @@ test('A new project can opt into a bounded automatically repeated correction', a
   await finalEdit.click();
   await expect(limit).toHaveValue('3');
   await limit.selectOption('5');
-  await form.getByRole('textbox', {name: 'Tibetan source', exact: true}).fill('བོད་ཡིག།');
+  await expect(dialog.getByRole('switch', {name: 'Word matching', exact: true})).toHaveAttribute('aria-checked', 'true');
+  await dialog.getByRole('textbox', {name: 'Tibetan source', exact: true}).fill('བོད་ཡིག།');
   const created = page.waitForResponse(response => response.url().endsWith('/api/projects') && response.request().method() === 'POST');
-  await form.getByRole('button', {name: 'Create project', exact: true}).click();
+  await dialog.getByRole('button', {name: 'Create project', exact: true}).click();
   const {project} = await (await created).json();
   expect(project.auto_fix).toEqual({enabled: true, rounds: 5});
   expect(project.final_edit_cycle).toBeUndefined();

@@ -18,7 +18,7 @@ export function processingControls(settings?: ProcessingSettings) {
   sizeField.append(value);
   const sync = () => {
     sizeField.hidden = mode.value !== 'batch';
-    value.textContent = size.value + ' segments';
+    value.textContent = size.value + (size.value === '1' ? ' passage' : ' passages');
   };
   mode.addEventListener('change', sync);
   size.addEventListener('input', sync);

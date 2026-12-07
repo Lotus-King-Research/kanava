@@ -12,8 +12,8 @@ import {flushThreadInput,threadComposing,type NoteAnchor} from './thread_compose
 import type {AnchorSpan} from './thread_view';
 import {ProjectSettings, type ProjectSection} from './management';
 import {processingControls} from './processing_controls';
-import {pipelineControls, pipelineDefaults, pipelineStages, type PipelineStage, wordMatchingHint} from './project_pipeline';
-import {matchPlace, ProjectSearch, type ProjectMatch, type ProjectQuery} from './project_search';
+import {pipelineControls, pipelineDefaults, pipelineStages, type PipelineStage, wordMatchingControl, wordMatchingHint} from './project_pipeline';
+import {excerptLine, matchPlace, ProjectSearch, type ProjectMatch, type ProjectQuery} from './project_search';
 import {phoneticEditor, flushPhonetics, pendingPhonetics, phoneticComposing} from './phonetic_editing';
 import {loadWorkspace, readWorkspace, updateWorkspace, flushWorkspace, workspacePending, workspacePanel} from './workspace_preferences';
 import {flushPolicies, pendingPolicies, policyComposing} from './policy_drafts';
@@ -527,7 +527,7 @@ class Workbench {
       for (const match of pages.flatMap(page => page.entries).sort((a, b) => (a.segment_id ?? 0) - (b.segment_id ?? 0))) {
         const here = match.segment_id !== null && (match.kind === 'source' ? match.text_version_id === edition.text_version_id : match.kind === 'target' && match.translation_edition_id === edition.translation_edition_id);
         if (!here || seen.has(match.segment_id!)) continue; seen.add(match.segment_id!);
-        found.push({id: 'passage:' + match.segment_id, title: `Passage ${match.segment_id}`, section: 'Passages', detail: (match.preview_start > 0 ? '…' : '') + match.preview.trimStart(), detailLang: match.kind === 'source' ? 'bo' : undefined, run: () => this.goToPassage(match.segment_id!)});
+        found.push({id: 'passage:' + match.segment_id, title: `Passage ${match.segment_id}`, section: 'Passages', detail: excerptLine(match), detailLang: match.kind === 'source' ? 'bo' : undefined, run: () => this.goToPassage(match.segment_id!)});
         if (found.length === 8) break;
       }
       return found;
@@ -537,7 +537,7 @@ class Workbench {
       if (!words(query) || !await settled(signal)) return [];
       const page = await api<{entries: ProjectMatch[]}>(`/projects/${projectId}/search?` + new URLSearchParams({query, scope: 'annotations', limit: '5'}));
       if (signal.aborted) return [];
-      return page.entries.map((match, index) => ({id: `note:${match.annotation_id ?? index}:${match.field ?? ''}:${match.start}`, title: (match.preview_start > 0 ? '…' : '') + match.preview.trim(), detail: matchPlace(match), section: 'Notes', run: () => this.navigateProjectMatch(match)}));
+      return page.entries.map((match, index) => ({id: `note:${match.annotation_id ?? index}:${match.field ?? ''}:${match.start}`, title: excerptLine(match), detail: matchPlace(match), section: 'Notes', run: () => this.navigateProjectMatch(match)}));
     };
     const terms: Source = async (query, signal) => {
       if (!projectId || !edition || !query || /^\d+$/.test(query) || !await settled(signal)) return [];
@@ -1107,7 +1107,8 @@ class Workbench {
     const url = input('', 'https://www.lotsawahouse.org/bo/…'); url.type = 'url'; url.hidden = true; mode.onchange = () => { text.hidden = lineBreaks.hidden = mode.value !== 'paste'; url.hidden = mode.value !== 'url'; };
     const processing = processingControls(), pipeline = pipelineDefaults(), controls = pipelineControls(pipeline);
     const includeWord = el('input'); includeWord.type = 'checkbox';
-    const wordMatching = el('input'); wordMatching.type = 'checkbox'; wordMatching.checked = true;
+    // Word matching as Settings has it (cohesion C22): its own switch, after the pipeline's.
+    const wordMatching = wordMatchingControl(true, enabled => enabled, false, wordMatchingHint + ' You can change this later in Settings.');
     const create = button('Create project', async () => {
       create.disabled = true;
       try {
@@ -1117,7 +1118,7 @@ class Workbench {
         const result = await api<{project: Project}>('/projects', 'POST', {
           title: title.value, author: author.value, text: mode.value === 'paste' ? readText(text) : null,
           url: mode.value === 'url' ? url.value : null, preserve_source_lines: mode.value === 'paste' && keepLines.checked,
-          target_language: 'en', include_word_translation: includeWord.checked, ...(wordMatching.checked ? {} : {word_matching: false}),
+          target_language: 'en', include_word_translation: includeWord.checked, ...(wordMatching.enabled ? {} : {word_matching: false}),
           processing: processing.value(),
           ...stages, prepare_signoff: pipeline.prepare_signoff, auto_fix: {enabled: pipeline.auto_fix, rounds: Number(controls.rounds.value)},
           reference_dictionaries: dictionaries.value(),
@@ -1127,7 +1128,7 @@ class Workbench {
     }, 'primary');
     const textPart = el('div', 'new-project-part'); textPart.dataset.way = 'text';
     textPart.append(field('Source', mode), text, url, lineBreaks, field('Include Word translation', includeWord, 'This choice is available only during project setup.'),
-      field('Word matching', wordMatching, wordMatchingHint + ' You can change this later in Settings.'), processing.container, controls.section, dictionaries.root);
+      processing.container, controls.section, wordMatching.section, dictionaries.root);
     // A Golden Edition: its place takes the witnesses and lists the preparations already started.
     const goldenPart = el('div', 'new-project-part'); goldenPart.dataset.way = 'golden';
     goldenPart.append(el('p', '', 'Golden Edition opens with this title and author. Add the witnesses there, then prepare the edition. Preparations already started are listed there to resume.'));
@@ -2180,22 +2181,21 @@ class Workbench {
     if (focus) requestAnimationFrame(() => {if (focus.isConnected) focus.scrollIntoView({block: this.wordsFocus === 'research' ? 'nearest' : 'start'});});
   }
   /** A Words section that builds its contents the first time it opens. */
-  private wordsSection(kind: 'research' | 'alignment', label: string, mount: (body: HTMLElement) => void) {
+  private wordsSection(kind: 'research' | 'alignment' | 'phonetics', label: string, mount: (body: HTMLElement) => void) {
     const details = el('details', `pane-section words-section words-${kind}`), body = el('div', 'words-section-body'); let mounted = false;
     details.append(el('summary', 'pane-section-label', label), body);
     const build = () => {if (details.open && !mounted) {mounted = true; mount(body);}};
     details.addEventListener('toggle', () => {build(); if (details.open) this.wordsFocus = kind; else if (this.wordsFocus === kind) this.wordsFocus = this.inspectorBody.querySelector('.words-alignment[open]') ? 'alignment' : ''; this.syncPairControls();});
     details.open = this.wordsFocus === kind; build(); return details;
   }
+  /** Phonetics opens as Alignment and Research do: a section that builds its editor the first time it opens (cohesion C7). */
   private phoneticsSection() {
-    const edition = this.edition!, segment = this.active!, section = el('section', 'pane-section words-phonetics'), heading = el('div', 'pane-section-header'), root = el('div', 'phonetic-workbench');
-    heading.append(el('h3', 'pane-section-label', 'Phonetics')); section.append(heading, root); section.setAttribute('aria-label', 'Phonetics');
-    const mount = async () => {edit.hidden = true; root.hidden = false; root.replaceChildren(); await phoneticEditor(root, this.appearance.libraryId, edition.source_edition_id, edition.text_version_id, segment, async () => {
-      if (this.edition?.translation_edition_id !== edition.translation_edition_id || this.active !== segment) return; await this.viewport?.refresh();});};
-    const edit = button('Edit phonetics', async () => {this.wordsFocus = 'phonetics'; await mount();}, 'quiet'); heading.append(edit);
-    // The section is its heading and Edit phonetics until the editor opens (E3).
-    root.hidden = true; if (this.wordsFocus === 'phonetics') void mount().catch(report);
-    return section;
+    const edition = this.edition!, segment = this.active!;
+    return this.wordsSection('phonetics', 'Phonetics', body => {
+      const root = el('div', 'phonetic-workbench'); body.append(root);
+      void phoneticEditor(root, this.appearance.libraryId, edition.source_edition_id, edition.text_version_id, segment, async () => {
+        if (this.edition?.translation_edition_id !== edition.translation_edition_id || this.active !== segment) return; await this.viewport?.refresh();}).catch(report);
+    });
   }
   private mappingStep(direction: number) {
     if (this.tab !== 'words' || !this.inspectorMotion.open) return;
@@ -2802,11 +2802,11 @@ class Workbench {
       selectedText: bound && selected ? selected.text : '', side, textVersionId: edition.text_version_id,
       sourceFocusStart: bound && side === 'source' ? selected?.start : undefined,
       prepare: async action => {
-        if (!bound || !selected) throw new Error('Select a passage to research.');
+        if (!bound || !selected) throw new Error('Select words in this passage to research them.');
         await session?.flush(); if (session?.conflicted) throw new Error('Resolve the draft conflict before researching this passage.');
         const state = await api<SegmentState>(`/editions/${edition.translation_edition_id}/segments/${segmentId}`);
         const text = side === 'source' ? state.segment.source_text : state.draft?.text ?? state.head?.target_text ?? '';
-        if (text !== selectionBase) throw new Error('The selected text changed. Select the passage again.');
+        if (text !== selectionBase) throw new Error('The selected text changed. Select the words again.');
         const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
         const hash = Array.from(new Uint8Array(bytes), value => value.toString(16).padStart(2, '0')).join('');
         await api(`/projects/${projectId}/research`, 'POST', {operation_id: operation(), action, translation_edition_id: edition.translation_edition_id,

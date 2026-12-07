@@ -86,6 +86,9 @@ test('review rounds are told in History among the saved versions, and Review kee
   // The versions name the revision the events speak of, and an earlier accepted one can come back as a draft.
   const revision = page.locator('#translation-versions .version-entry').filter({hasText: 'Accepted revision 2'});
   await expect(revision.getByRole('button', {name: 'Restore as a new draft', exact: true})).toBeVisible();
+  // The current version is not offered back to itself (cohesion C6).
+  const current = page.locator('#translation-versions .version-entry').filter({has: page.locator('.version-current:visible')});
+  await expect(current).toHaveCount(1); await expect(current.getByRole('button', {name: 'Restore as a new draft', exact: true})).toHaveCount(0);
   await page.getByRole('tab', {name: /^Review/}).click();
   await expect(foot(page).locator('.inspector-standing')).toHaveText('Reviewed · nothing open');
   await expect(foot(page).locator('.inspector-sentence')).toHaveText('Nothing is open.');
@@ -386,9 +389,10 @@ test('a later passing review settles superseded findings, and Ready covers only 
   await expect(row(page)).toHaveAttribute('data-ready', 'true');
   await row(page).getByRole('button', {name: 'Select passage 1', exact: true}).click();
   const colophon = conversation(page).locator('.conv-colophon');
-  // The colophon counts the threads Ready acknowledged; its other words follow the history as it loads.
-  await expect(colophon).toContainText(/open threads? acknowledged\./);
-  const acknowledged = /\S+ open threads? acknowledged\./.exec((await colophon.textContent())!)![0];
+  // The colophon counts the points and notes Ready acknowledged; its other words follow the history as it loads.
+  const said = /\S+ open (?:points?|notes?)(?: and \S+ open notes?)? acknowledged\./;
+  await expect(colophon).toContainText(said);
+  const acknowledged = said.exec((await colophon.textContent())!)![0];
   // #332: an agent's question asked after Ready stays open, and Ready's acknowledged count leaves it out.
   const asked = await page.request.post(`/api/projects/${pid}/threads`, {headers: {'X-Kanava-Client': 'agent-cli'}, data: {operation_id: crypto.randomUUID(),
     note_id: crypto.randomUUID(), edition_id: eid, segment_id: 1, body: 'An agent question after Ready.', assigned_to: 'reviewer'}});

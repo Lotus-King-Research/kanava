@@ -7,17 +7,19 @@ const headers = {'X-Kanava-Client': 'kanava-local-v1'};
 test('Word matching is chosen at project setup and switched in Settings', async ({page}) => {
   await page.goto('/');
   const form = await newProject(page);
-  const words = form.getByRole('checkbox', {name: 'Word matching', exact: true});
-  await expect(words).toBeChecked();
+  // Word matching is its own switch after the pipeline's, as Settings has it.
+  const words = form.getByRole('switch', {name: 'Word matching', exact: true});
+  await expect(form.getByRole('switch')).toHaveText(['Auto-translate', 'Auto-review', 'Auto-fix', 'Final edit', 'Prepare for sign-off', 'Word matching']);
+  await expect(words).toHaveAttribute('aria-checked', 'true');
   await expect(form.getByText(/^Links each English word to its Tibetan words\./)).toBeVisible();
   // Fully automatic switches the automation stages, never word matching.
   const automatic = form.getByRole('checkbox', {name: 'Fully automatic', exact: true});
-  await automatic.check(); await expect(words).toBeChecked();
-  await automatic.uncheck(); await expect(words).toBeChecked();
-  await words.uncheck();
+  await automatic.check(); await expect(words).toHaveAttribute('aria-checked', 'true');
+  await automatic.uncheck(); await expect(words).toHaveAttribute('aria-checked', 'true');
+  await words.click(); await expect(words).toHaveAttribute('aria-checked', 'false');
   // Nor switches it back on.
-  await automatic.check(); await expect(words).not.toBeChecked();
-  await automatic.uncheck(); await expect(words).not.toBeChecked();
+  await automatic.check(); await expect(words).toHaveAttribute('aria-checked', 'false');
+  await automatic.uncheck(); await expect(words).toHaveAttribute('aria-checked', 'false');
   await form.getByRole('textbox', {name: 'Title', exact: true}).fill('Word matching setup');
   await form.getByRole('textbox', {name: 'Tibetan source', exact: true}).fill('བོད་ཡིག།');
   const creation = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/api/projects'));

@@ -86,9 +86,9 @@ export class GlossaryPane {
     for(const [kind,label] of [['glossary','Glossary collections'],['padma','Padma reference collections']] as const){
       const group=el('optgroup');group.label=label;
       // A retired collection this project edits stays choosable, for its terms and settings; it is never put in use.
-      for(const c of this.data.collections.filter(c=>c.kind===kind)){const option=el('option','',c.name+(c.active?'':' · retired')+(c.kind==='padma'?' · reference'+(c.installed?'':' · not downloaded'):''));option.value=c.id;option.disabled=!c.active&&!c.editable;group.append(option);}menu.append(group);
+      for(const c of this.data.collections.filter(c=>c.kind===kind)){const option=el('option','',c.name+(c.active?'':' · retired')+(c.kind==='padma'?' · reference'+(c.installed?'':' · not installed'):''));option.value=c.id;option.disabled=!c.active&&!c.editable;group.append(option);}menu.append(group);
     }
-    if(!this.collection){const placeholder=el('option','','Choose a glossary');placeholder.value='';menu.prepend(placeholder);}menu.value=this.collection;
+    if(!this.collection){const placeholder=el('option','','Choose a collection');placeholder.value='';menu.prepend(placeholder);}menu.value=this.collection;
     menu.onchange=()=>void(async()=>{
       const chosen=this.data.collections.find(c=>c.id===menu.value);if(!chosen)return;menu.disabled=true;this.changingCollection=true;
       const controls=[...this.content.querySelectorAll<HTMLButtonElement|HTMLInputElement|HTMLTextAreaElement|HTMLSelectElement>('button,input,textarea,select')].filter(control=>control!==menu&&!control.closest('.glossary-search-row')),disabled=controls.map(control=>control.disabled);controls.forEach(control=>control.disabled=true);
@@ -110,8 +110,9 @@ export class GlossaryPane {
     manage.append(menu);
     const current=this.current;
     // With no collection shown, the state line becomes the empty state, with the one action that starts it.
+    // One New collection in view (cohesion C11): the empty state's, while it shows.
     if(current)manage.append(this.stateLine());
-    else manage.append(emptyState(this.data.collections.length?'Choose a collection above, or create a new one.':'No glossary collection yet. Create one to start adding terms.',button('Create a collection',()=>this.create())));
+    else{create.hidden=true;manage.append(emptyState(this.data.collections.length?'Choose a collection above, or create a new one.':'No glossary collection yet. Create one to start adding terms.',button('New collection',()=>this.create())));}
     if(current?.kind==='glossary'&&current.editable){
       const table=iconButton('table','Edit collection',()=>this.openTable(current.id));table.classList.add('glossary-edit-collection');table.setAttribute('aria-pressed','false');
       table.append(el('span','','Edit collection'));const open=el('div','glossary-table-launch');open.append(table,el('small','muted','All eight columns · autosaved'));manage.append(open);
@@ -119,11 +120,11 @@ export class GlossaryPane {
     }else if(current?.kind==='padma'){
       const references=el('div','glossary-tools');references.role='group';references.setAttribute('aria-label','Reference collection actions');
       if(!current.installed){
-        const download=iconButton('download','Download '+current.name,async()=>{
+        const download=iconButton('download','Install '+current.name,async()=>{
           download.disabled=true;
           try{await api('/dictionaries/install','POST',{catalog_id:current.catalog_id,labels:[current.id.slice(6)]});await this.actions.dictionaries();}
           finally{download.disabled=false;}
-        });references.append(download,el('span','muted','Download for lookup'));
+        });references.append(download,el('span','muted','Install for lookup'));
       }
       references.append(iconButton('research','Manage Padma reference collections',this.actions.dictionaries));
       manage.append(references,el('p','muted glossary-reference-note',`Active glossary · ${this.data.collections.find(c=>c.id===this.data.selected_id)?.name??'None'}. Copy terms to the glossary to use them in translation.`));
@@ -145,7 +146,7 @@ export class GlossaryPane {
   }
   private stateText(){
     const current=this.current;if(!current)return 'Create a collection to start.';
-    if(current.kind==='padma')return 'Padma reference · read-only'+(current.installed?'':' · not downloaded');
+    if(current.kind==='padma')return 'Padma reference · read-only'+(current.installed?'':' · not installed');
     if(!current.editable)return this.actions.shared?'Shared collection · read-only':'From another project · browse or copy';
     const words=(current.count??0)+(current.count===1?' word':' words');
     if(!current.active)return 'Retired · '+words+' · not used in translation. Collection settings can reactivate it.';
