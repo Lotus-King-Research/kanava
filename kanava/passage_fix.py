@@ -363,7 +363,7 @@ class PassageFixes:
                 AND coalesce(json_extract(j.payload,'$.review_retry_at'),0)<=?
                 AND coalesce(json_extract(r.data,'$.execution_profile_ref'),
                              json_extract(j.payload,'$.execution_profile_ref'),?)=?
-                ORDER BY j.created_at,j.id LIMIT ?""", (run.project_id, run.edition_ids[0], run.text_version_id,
+                ORDER BY j.created_at,j.rowid LIMIT ?""", (run.project_id, run.edition_ids[0], run.text_version_id,
                     time.time(), current_profile, run.execution_profile_ref, size - 1)).fetchall()
             return [self.p._start_job(db, row)[1:] for row in rows]
 

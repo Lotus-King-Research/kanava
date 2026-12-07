@@ -529,6 +529,7 @@ class Pipeline:
     def _claim_next(self, repairs):
         # Only corrections with a retained run have occupied a slot. Use their
         # last activity to give waiting projects a turn before continuing a backlog.
+        # Use enqueue order for corrections with tied timestamps, including batch companions.
         next_job = f"""WITH repair_history AS (
                 SELECT previous.project_id, max(previous.updated_at) AS last_served
                 FROM jobs previous JOIN entities run ON run.id=previous.run_id
@@ -545,7 +546,8 @@ class Pipeline:
             AND (j.kind!='passage_fix' OR j.project_id NOT IN (SELECT value FROM json_each(:active_projects)))
             ORDER BY CASE j.kind WHEN 'annotation' THEN 0 WHEN 'research' THEN 0 WHEN 'alignment' THEN 1
                                  WHEN 'review' THEN 2 WHEN 'passage_fix' THEN 2 ELSE 3 END,
-                     max(j.created_at, coalesce(h.last_served,j.created_at)),j.created_at,j.id LIMIT 1"""
+                     max(j.created_at, coalesce(h.last_served,j.created_at)),j.created_at,
+                     CASE WHEN j.kind!='passage_fix' THEN j.id END,j.rowid LIMIT 1"""
         active_projects = sorted(self._repair_projects) if repairs is not False else []
         with self.r.transaction() as db:
             row = db.execute(next_job, {'now': now(), 'epoch': time.time(), 'repairs': repairs,
