@@ -924,7 +924,7 @@ class Editor:
                 revision = {**self.r.load(db, row[0], kind="pair_revision"), "reviews": self._reviews(db, row[0])}
                 revision["by"] = self._revision_by(db, revision)
                 if imported := imported_revision(self.r, db, revision):
-                    revision["imported"] = imported  # Who supplied the wording, for the conversation.
+                    revision["imported"] = imported  # Who supplied the wording, for the History timeline.
                 history.append(revision)
             return history
 

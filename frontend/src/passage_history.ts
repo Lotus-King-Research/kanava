@@ -105,6 +105,14 @@ export function passageEvents(revisions: Revision[], state: SegmentState): Histo
     events.push({key: `review:${review.review_event_id ?? revision.revision}:you`, time: review.created_at ?? revision.created_at, who: 'you', what: outcomeOf(review),
       meta: [`revision ${revision.revision}`], body: () => review.findings.map(finding => prose(finding.note))});
   }
+  // Imported English is accepted exactly as delivered; only its word links are the model's.
+  for (const revision of revisions) {
+    const imported = revision.imported;
+    if (!imported) continue;
+    events.push({key: `import:${revision.pair_revision_id}`, time: revision.created_at, who: 'import',
+      what: `supplied this English unchanged (${imported.source_pair_id}); ${imported.alignment_model ? `word links by ${imported.alignment_model}` : 'accepted without word links'}`,
+      meta: [`revision ${revision.revision}`], body: () => []});
+  }
   // Translation memory: where the wording came from across a source correction.
   for (const kind of ['revision', 'draft'] as const) {
     const carried = state.memory?.carried[kind];

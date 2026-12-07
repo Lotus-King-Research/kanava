@@ -58,6 +58,8 @@ test('Processing aligns and accepts imported English unchanged, never offering t
   await row.hover();
   await row.getByRole('button', {name: 'Review', exact: true}).click();
   const inspector = page.locator('#passage-inspector');
+  // Where the wording came from is part of the passage's story, in History (weak spots Q16).
+  await page.getByRole('tab', {name: /^History/}).click();
   await expect(inspector).toContainText('supplied this English unchanged (WORK-1); word links by fixture-aligner');
   const jobs = await (await page.request.get(`/api/projects/${imported.project_id}/jobs`)).json();
   expect(jobs.map((item: {kind: string}) => item.kind)).toEqual(['alignment']);  // No AI review was started.

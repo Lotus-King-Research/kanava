@@ -58,4 +58,16 @@ Not done, by the review's own advice: **U3** (the open Review tab polls every 2 
 
 ## Verification
 
-See the pull request for the regression run.
+The regression run on the branch, 7 December 2026:
+
+- `pytest -q`: 1376 passed, 15 skipped.
+- `ruff check kanava tests scripts`: only the B007 in `kanava/translation.py`, which main already has.
+- `npm run build` (TypeScript, stylelint, Vite) and `tsc --noEmit`: clean.
+- The full browser suite (`npx playwright test`, 510 tests): 504 passed, 4 skipped and 2 failed. The last commit fixes both, and their specs pass again alongside `translation-versions`, `carry-forward`, `completed-packages` and `passage-inspector` (59 passed):
+  - Imported English had lost the line that says where it came from ("supplied this English unchanged … word links by …") when stage A moved revisions out of Review. It is now a History event.
+  - One test pressed the Review tool again after a reload that had already reopened the inspector (X4), which closes it.
+- Earlier focused runs found three things, now fixed. The first two were in stage D, the third in a test helper left behind by stage A:
+  - Guidelines opened a shared collection by default.
+  - A toolbar hidden with `visibility` could not take focus from Link.
+  - `qc.spec`'s note helper still used the composer's former kind picker.
+- The owner's reference library was untouched: its `kanava.sqlite3` SHA-256 is unchanged (`34b77e4e…`). Visual checks ran on a copy with workers off.

@@ -53,7 +53,10 @@ test('a lost original-post edit response is replayed once after reload',async({p
   let first=true;const identities:string[]=[];
   await page.route(`**/api/projects/${pid}/threads/${note.annotation_id}`,async route=>{if(route.request().method()!=='PATCH')return route.continue();identities.push(route.request().postDataJSON().operation_id);const response=await route.fetch();if(first){first=false;await route.abort();}else await route.fulfill({response});});
   await text.fill('Changed once.');await card.getByRole('button',{name:'Update note',exact:true}).click();await expect(card.locator('.thread-compose-status').first()).toContainText('unconfirmed');
-  await page.reload();await showPair(page);await edit();await expect(text).toHaveValue('Changed once.');
+  // A reload reopens the inspector where it was (weak spots X4), so its Review tool is not pressed again: that closes it.
+  await expect(page).toHaveURL(/[?&]passage=1(&|$)/);await page.reload();
+  await expect(page.locator('#passage-inspector .inspector-header .pane-title')).toHaveText('Passage 1');await expect(pane(page)).toBeVisible();
+  await edit();await expect(text).toHaveValue('Changed once.');
   await card.getByRole('button',{name:'Update note',exact:true}).click();await expect(text).toHaveCount(0);expect(identities).toHaveLength(2);expect(identities[1]).toBe(identities[0]);
   const history=await(await page.request.get(`/api/projects/${pid}/editorial/${note.annotation_id}/history`)).json();expect(history.entries).toHaveLength(2);
 });
