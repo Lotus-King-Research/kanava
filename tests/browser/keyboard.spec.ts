@@ -97,5 +97,9 @@ test('suggestion decision shortcuts require the exact focused card and retain th
   await page.reload();
   await page.getByRole('textbox', {name: 'Translation passage 1', exact: true}).click();
   await page.keyboard.press('ControlOrMeta+Alt+m'); await page.getByRole('tab', {name: /^Review/}).click();
-  await expect(page.locator('#passage-inspector .conv-proposal')).toContainText('You kept the current wording instead.');
+  // Declining a suggestion inside a point keeps the wording on the point: it folds to a line, and opens to show the decision.
+  const kept = page.locator('#passage-inspector .conv-thread[data-point][data-state=done]');
+  await expect(kept.locator('.conv-state')).toHaveText('Kept');
+  await kept.locator('.conv-thread-line').click();
+  await expect(kept.locator('.conv-proposal')).toContainText('You kept the current wording instead.');
 });

@@ -171,11 +171,20 @@ class NoteThreads:
                 anchor = request.anchor
                 value.update(anchor_side=anchor.side, start=anchor.start, end=anchor.end, anchor_text=anchor.text, revision=anchor.revision,
                              draft_sequence=anchor.draft_sequence if anchor.side == 'target' else None)
+            if request.point_id:
+                # A note about one of the passage's points joins that point's conversation (passage_points.py).
+                if request.segment_id is None or request.parent_id or request.source_anchor:
+                    fail('TARGET_MISMATCH', 'A note about a point belongs to its passage, on a new note.')
+                value['tags'] = [*value.get('tags', []), f'point:{request.point_id}']
             if not request.parent_id:
                 self.r.save_setting(db, request.note_id, 'annotation_edition', request.edition_id, 0)
             result = self.s.annotations.save_in(db, project_id, request.note_id, AnnotationSave(
                 operation_id='post_' + request.note_id, expected_revision=0, annotation=AnnotationInput.model_validate(value)),
                 actor=AUDIT_ACTOR.get())
+            if request.point_id:
+                # Asking the translator is the point's answer until it replies; a reply to no one decides nothing.
+                self.s.editor.answer_point(db, edition, request.segment_id, request.point_id, note_id=request.note_id,
+                                           ask=request.assigned_to == 'translator')
             self.r.finish_operation(db, request.operation_id, payload, result)
         self.s.pipeline.wake.set()
         return result
@@ -217,9 +226,34 @@ class NoteThreads:
             result = self.s.annotations.save_in(db, project_id, note_id, AnnotationSave(
                 operation_id='update_' + request.operation_id, expected_revision=request.expected_revision,
                 annotation=AnnotationInput.model_validate(value)), actor=AUDIT_ACTOR.get())
+            point = next((tag[6:] for tag in note.get('tags', []) if tag.startswith('point:')), None)
+            if point and request.assigned_to == 'translator' and note.get('segment_id') and note.get('translation_edition_id'):
+                # A note about a point, sent to the translator: the point is asked about, while it is current.
+                self.s.editor.answer_point(db, self.w.edition(db, note['translation_edition_id']), note['segment_id'], point,
+                                           note_id=note_id, ask=True, strict=False)
             self.r.finish_operation(db, request.operation_id, payload, result)
         self.s.pipeline.wake.set()
         return result
+
+    def settle_point_in(self, db, project_id, point_id, state, note_ids=None):
+        """The notes about a point, in the caller's transaction: keeping the point's wording resolves the open ones, and
+        reopening the point opens again those it resolved (note_ids). Returns the notes it changed."""
+        if note_ids is None:
+            note_ids = [row[0] for row in db.execute(
+                "SELECT id FROM entities WHERE kind='annotation' AND project_id=? AND json_extract(data,'$.parent_annotation_id') IS NULL "
+                "AND EXISTS (SELECT 1 FROM json_each(entities.data,'$.tags') WHERE value=?) ORDER BY rowid",
+                (project_id, f'point:{point_id}'))]
+        changed = []
+        for note_id in note_ids:
+            note, version = self.r.entity(db, note_id, kind='annotation')
+            if thread_state(note) != ('open' if state == 'completed' else 'completed'):
+                continue
+            value = {**note_input(note), 'state': state, 'closure_reason': ''}
+            self.s.annotations.save_in(db, project_id, note_id, AnnotationSave(
+                operation_id=f'point_{state}_{note_id}_{version}', expected_revision=version,
+                annotation=AnnotationInput.model_validate(value)), actor=AUDIT_ACTOR.get())
+            changed.append(note_id)
+        return changed
 
     def counts(self, edition_id):
         with self.r.connection() as db:

@@ -1,7 +1,7 @@
 import {api, button, dialog, el} from './client';
 import {timestamp} from './dates';
 import {renderNoteBody} from './note_body';
-import {ThreadComposer, type SourceNoteAnchor} from './thread_composer';
+import {ThreadComposer, type NoteAnchor, type SourceNoteAnchor} from './thread_composer';
 import {noteTypes, type Note, type NoteTools} from './editorial';
 
 /** One thread, wherever it shows: a passage's Review tab (passage_conversation.ts) and the project's Notes
@@ -98,6 +98,24 @@ export interface Thread {
   spans?: AnchorSpan[];
   /** Where it lives, in a list that holds more than one passage. */
   places?: Place[];
+  /** A passage point (passage_points.py): answered from the foot. */
+  point?: PointHandle;
+}
+
+/** A passage point's answers, in its thread's foot: keep the wording (what is written is the reason), ask the
+ * translator, or reply. While a note about it is open, the foot is that note's, with Keep the wording for Resolve. */
+export interface PointHandle {
+  id: string; segmentId: number;
+  /** Kept, by you, an agent or Ready: the foot offers Reopen. */
+  kept: boolean;
+  /** The words it is about, which a note about it is anchored to. */
+  anchor: NoteAnchor | null;
+  /** What the translator is asked when nothing is written. */
+  question: () => string;
+  keep: (reason: string) => Promise<boolean>;
+  reopen: () => Promise<boolean>;
+  /** A note about the point was posted. */
+  posted: () => Promise<void>;
 }
 
 /** What a thread view needs from the list that shows it. */
@@ -158,6 +176,8 @@ export class ThreadView {
     this.thread = thread; this.signature = signature;
     this.root.dataset.state = thread.open ? 'open' : 'done'; this.root.dataset.turn = thread.turn ?? '';
     if (thread.note) {this.root.dataset.status = noteState(thread.note); this.root.dataset.assigned = thread.note.assigned_to ?? 'reviewer';}
+    else {delete this.root.dataset.status; delete this.root.dataset.assigned;}
+    this.root.toggleAttribute('data-point', !!thread.point);
     const anchor = anchorNode(thread.anchor, thread.open), state = el('span', 'conv-state', thread.state.text);
     if (thread.state.tone) state.dataset.tone = thread.state.tone;
     const places = (thread.places ?? []).map(place => {
@@ -229,11 +249,56 @@ export class ThreadView {
     if (!this.thread.note) return;
     this.replyParent = note.annotation_id; this.update(this.thread, true); this.composer?.focus();
   }
+  /** One control in the foot: it holds the thread still while it works, then draws the thread again. */
+  private act(actions: HTMLElement, label: string, run: () => Promise<unknown>, className = 'conv-link') {
+    const control = button(label, async () => {
+      if (this.busy) return; this.busy = true; actions.querySelectorAll('button').forEach(b => b.disabled = true);
+      try {await run();} finally {this.busy = false; this.update(this.thread, true);}
+    }, className);
+    control.disabled = this.busy; return control;
+  }
+  private focusedAction() {
+    return this.actionsBox.contains(document.activeElement) ? document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent : null;
+  }
+  private refocus(focused: string | null | undefined) {
+    if (focused) [...this.actionsBox.querySelectorAll<HTMLElement>('button')].find(b => (b.getAttribute('aria-label') ?? b.textContent) === focused)?.focus({preventScroll: true});
+  }
+  private placeReply(reply: Node[]) {
+    if (reply.length !== this.replyBox.childNodes.length || reply.some((node, index) => this.replyBox.childNodes[index] !== node)) this.replyBox.replaceChildren(...reply);
+  }
+  /** Keeping the wording takes what is written as the reason, and the field empties once it is kept. */
+  private async keep(point: PointHandle) {
+    const composer = this.composer, reason = composer?.written ?? '';
+    if (await point.keep(reason)) composer?.clear();
+  }
+  /** A point nobody has written about yet: one field, and the three answers. */
+  private renderPoint(thread: Thread, point: PointHandle) {
+    const focused = this.focusedAction();
+    if (this.editBox.firstChild) {this.editing = null; this.editBox.replaceChildren();}
+    if (thread.open) {
+      const key = `point:${point.id}`;
+      if (!this.composer || this.composerFor !== key) {
+        this.dropComposer(); this.composerFor = key;
+        this.composer = new ThreadComposer({projectId: this.owner.host.projectId, editionId: this.owner.host.editionId, libraryId: this.owner.host.libraryId,
+          segmentId: point.segmentId, prepare: this.owner.host.prepare, posted: () => point.posted(),
+          point: {id: point.id, anchor: point.anchor, question: point.question}, placeholder: 'Reply, or say why you keep the wording…'});
+      }
+      this.placeReply([this.composer.root]);
+    } else {this.dropComposer(); this.placeReply([]);}
+    const actions = el('div', 'conv-actions');
+    if (thread.open) actions.append(this.act(actions, 'Keep the wording', () => this.keep(point)),
+      this.act(actions, 'Ask the translator', () => this.composer!.submitTo('translator')),
+      this.act(actions, 'Reply', () => this.composer!.submitTo('reviewer')));
+    else if (point.kept) actions.append(this.act(actions, 'Reopen', () => point.reopen()));
+    this.actionsBox.replaceChildren(actions);
+    this.refocus(focused);
+  }
   private renderFoot(thread: Thread) {
-    const note = thread.note;
-    this.foot.hidden = !note;
-    if (!note) {this.dropComposer(); this.editBox.replaceChildren(); this.replyBox.replaceChildren(); this.actionsBox.replaceChildren(); return;}
-    const focused = this.actionsBox.contains(document.activeElement) ? document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent : null;
+    const note = thread.note, point = thread.point;
+    this.foot.hidden = !note && !point;
+    if (!note && !point) {this.dropComposer(); this.editBox.replaceChildren(); this.replyBox.replaceChildren(); this.actionsBox.replaceChildren(); return;}
+    if (!note) {this.renderPoint(thread, point!); return;}
+    const focused = this.focusedAction();
     // The edit and reply fields keep their place, so an update never takes the caret from someone writing.
     if (!this.editing && this.editBox.firstChild) this.editBox.replaceChildren();
     const reply: Node[] = [];
@@ -243,6 +308,7 @@ export class ThreadView {
         this.dropComposer(); this.composerFor = parent.annotation_id;
         this.composer = new ThreadComposer({projectId: this.owner.host.projectId, editionId: note.translation_edition_id ?? this.owner.host.editionId,
           libraryId: this.owner.host.libraryId, segmentId: note.segment_id, prepare: this.owner.host.prepare, sourceAnchor: this.owner.sourceAnchor,
+          placeholder: point ? 'Reply, or say why you keep the wording…' : undefined,
           posted: async () => {if (this.replyParent) {this.replyParent = null; this.update(this.thread, true);} await this.owner.refreshNotes();}}, parent);
       }
       if (parent !== note) {
@@ -251,15 +317,9 @@ export class ThreadView {
       }
       reply.push(this.composer.root);
     } else if (!thread.open) {this.replyParent = null; this.dropComposer();}
-    if (reply.length !== this.replyBox.childNodes.length || reply.some((node, index) => this.replyBox.childNodes[index] !== node)) this.replyBox.replaceChildren(...reply);
+    this.placeReply(reply);
     const actions = el('div', 'conv-actions'), assigned = note.assigned_to ?? 'reviewer', task = note.task, rows: Node[] = [];
-    const act = (label: string, run: () => Promise<unknown>, className = 'conv-link') => {
-      const control = button(label, async () => {
-        if (this.busy) return; this.busy = true; actions.querySelectorAll('button').forEach(b => b.disabled = true);
-        try {await run();} finally {this.busy = false; this.update(this.thread, true);}
-      }, className);
-      control.disabled = this.busy; return control;
-    };
+    const act = (label: string, run: () => Promise<unknown>, className = 'conv-link') => this.act(actions, label, run, className);
     const tools = this.owner.host.notes, golden = !!this.owner.sourceAnchor || !!note.tags?.includes('golden-edition');
     if (thread.open) {
       if (!golden) {
@@ -267,7 +327,8 @@ export class ThreadView {
         ask.setAttribute('aria-pressed', String(assigned === 'translator'));
         actions.append(ask);
       }
-      actions.append(act('Resolve', () => this.owner.changeNote(note, {state: 'completed'})));
+      // A note about a point ends with the point: keeping the wording resolves it.
+      actions.append(point ? act('Keep the wording', () => this.keep(point)) : act('Resolve', () => this.owner.changeNote(note, {state: 'completed'})));
       if (!golden) {
         if (task && ['queued', 'running'].includes(task.state)) actions.append(act('Pause the translator', () => this.owner.pauseTask(task.id)));
         else if (task && assigned === 'translator' && ['paused', 'failed', 'blocked', 'cancelled'].includes(task.state)) actions.append(act('Try again', () => this.owner.retryNote(note)));
@@ -293,7 +354,7 @@ export class ThreadView {
       rows.push(extra);
     }
     this.actionsBox.replaceChildren(...rows);
-    if (focused) [...this.actionsBox.querySelectorAll<HTMLElement>('button')].find(b => (b.getAttribute('aria-label') ?? b.textContent) === focused)?.focus({preventScroll: true});
+    this.refocus(focused);
   }
   /** One editor: the note's words, here; its kind, references and apparatus behind Details. */
   private edit(note: ThreadNote) {

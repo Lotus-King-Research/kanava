@@ -896,6 +896,14 @@ class ProposalDecision(Model):
     client_id: Identity
 
 
+class PointDecision(Model):
+    """An answer to one of a passage's points (passage_points.py): keep the accepted wording as it is, with an optional
+    reason, or withdraw that answer. Asking the translator is a note about the point (ThreadPost.point_id)."""
+    operation_id: Identity
+    outcome: Literal["keep", "reopen"]
+    reason: Annotated[str, Field(max_length=2000)] = ""
+
+
 class AnnotationSave(Model):
     operation_id: Identity
     expected_revision: Offset

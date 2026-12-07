@@ -51,6 +51,7 @@ from .contracts import (
     PassageFixInput,
     PhoneticEdit,
     PhoneticException,
+    PointDecision,
     PolicyDraftAction,
     PolicyDraftMerge,
     PolicyDraftRecover,
@@ -167,6 +168,7 @@ class Services:
         from .note_tasks import NoteTasks
         from .note_threads import NoteThreads
         self.note_threads = NoteThreads(self)
+        self.editor.settle_notes = self.note_threads.settle_point_in
         self.note_tasks = NoteTasks(self)
         self.annotations.on_saved = self.note_tasks.changed
         from .external_reviews import ExternalReviews
@@ -549,6 +551,10 @@ def create_app(directory: str | Path, *, allowed_hosts=None, allowed_origins=Non
     @app.post("/api/editions/{edition_id}/segments/{segment_id}/ready")
     def ready(edition_id: str, segment_id: int, body: ReadyInput, x_operation_id: str = Header()):
         return services.editor.ready(edition_id, segment_id, body, x_operation_id)
+
+    @app.post("/api/editions/{edition_id}/segments/{segment_id}/points/{point_id}")
+    def decide_point(edition_id: str, segment_id: int, point_id: str, body: PointDecision):
+        return services.editor.decide_point(edition_id, segment_id, point_id, body)
 
     @app.get('/api/editions/{edition_id}/segments/{segment_id}/word-draft')
     def preview_word_draft(edition_id: str, segment_id: int, note_id: str | None = None):

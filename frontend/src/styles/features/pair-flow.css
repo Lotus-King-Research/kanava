@@ -103,8 +103,8 @@
   .pair-tools .icon-control svg { inline-size: var(--icon-sm); block-size: var(--icon-sm); }
   .pair-tool { position: relative; margin: 0; }
   .pair-tool .icon-detail { transition: opacity var(--motion-fast) var(--motion-curve); }
-  .pair-tool[data-tool=ready][aria-pressed=false] .icon-detail { opacity: .38; }
-  .pair-tool[data-tool=ready][aria-pressed=true] .icon-detail { opacity: 1; }
+  .pair-tool[data-tool=ready][data-ready=false] .icon-detail { opacity: .38; }
+  .pair-tool[data-tool=ready][data-ready=true] .icon-detail { opacity: 1; }
   .pair-tool[aria-busy=true] { opacity: .55; }
   .style-menu { inline-size: max-content; min-inline-size: 11rem; }
 

@@ -44,9 +44,9 @@ test('the inspector shows only the selected passage: header, tabs with counts, a
   await expect(title(page)).toHaveText('Passage 9'); await expect(inspector(page).locator('.inspector-context')).toHaveText('Primordial wisdom is present.');
   await expect(tab(page, 'Review')).toHaveAttribute('aria-selected', 'true'); await expect(tab(page, 'Review')).toHaveText('Review1');
   await expect(tab(page, 'Words')).toHaveText('Words'); await expect(tab(page, 'History')).toHaveText('History1');
-  // The foot says where the passage stands and what Ready acknowledges.
+  // The foot says where the passage stands and what Ready keeps.
   await expect(inspector(page).locator('.inspector-standing')).toHaveText('Waiting for you');
-  await expect(inspector(page).locator('.inspector-sentence')).toHaveText('One point is yours to settle. Ready acknowledges it.');
+  await expect(inspector(page).locator('.inspector-sentence')).toHaveText('One point is yours. Mark Ready keeps the wording and records it as kept.');
   // The footer shows Ready's chord as the platform writes it, from the command registry.
   await expect(inspector(page).locator('.inspector-footer .shortcut')).toHaveText(/^(⌘⌥↵|Ctrl\+Alt\+↵)$/);
   // The arrows move the inspector, and the active passage, to the next passage.
@@ -65,7 +65,7 @@ test('the inspector shows only the selected passage: header, tabs with counts, a
   await expect(row(page, 9).getByRole('button', {name: 'History', exact: true})).toHaveAttribute('aria-pressed', 'false');
 });
 
-test('Ready in the footer acknowledges findings and selects the next passage still to mark', async ({page}) => {
+test('Ready in the footer keeps the wording on its points, offers Undo and selects the next passage still to mark', async ({page}) => {
   await open(page);
   const eid = await page.getByLabel('Translation edition', {exact: true}).inputValue();
   const intervening = await page.request.post(`/api/editions/${eid}/segments/10/ready`, {
@@ -74,7 +74,9 @@ test('Ready in the footer acknowledges findings and selects the next passage sti
   expect(intervening.ok(), await intervening.text()).toBe(true);
   await jump(page, 9); await row(page, 9).locator('.passage-mark[data-mark=finding]').click();
   await inspector(page).getByRole('button', {name: 'Mark Ready', exact: true}).click();
-  await expect(page.getByRole('dialog', {name: 'Review remaining findings'})).toHaveCount(0);
+  // Nothing asks first: the notice says what Ready kept.
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByText('Passage 9 marked Ready. One point recorded as kept.', {exact: true})).toBeVisible();
   await expect(row(page, 9)).toHaveAttribute('data-ready', 'true');
   await expect(row(page, 11)).toHaveClass(/active/); await expect(row(page, 11)).toBeInViewport();
   await expect(title(page)).toHaveText('Passage 11');

@@ -8,6 +8,8 @@ from contextlib import nullcontext
 
 from .errors import fail
 from .integrity import digest, json_bytes
+from .passage_points import answered as answered_points
+from .passage_points import to_review
 
 FILTERS = ('untranslated', 'draft', 'alignment', 'ai_findings', 'policy_updates', 'not_ready', 'ready')
 # Each edition's current policy reference by policy inputs, with each retained snapshot's verdict per passage.
@@ -79,15 +81,20 @@ def finding_count(issues, review, checks=0):
     return issues + checks + len(review['findings']) + int(review['outcome'] != 'pass' and not review['findings'])
 
 
-def ai_findings(db, head):
+def ai_findings(db, head, answered=None):
     """The finding count for one head revision, as the passage filter, the gutter and Contents count it: everything
-    Ready asks to acknowledge as a finding."""
+    Ready asks to acknowledge as a finding, and once someone answered the passage's points, those still open."""
     if not head:
         return 0
     review = db.execute(AI_REVIEW.format(revision='?'), (head['pair_revision_id'],)).fetchone()
+    review = json.loads(review[0]) if review else None
     validation = db.execute('SELECT ' + VALIDATION_FINDINGS.format(validation='?'), (head.get('validation_record_id'),)).fetchone()[0] or 0
     terms = db.execute('SELECT ' + TERM_FINDINGS.format(revision='?'), (head['pair_revision_id'],)).fetchone()[0] or 0
-    return finding_count(len(head.get('translation_issues') or []), json.loads(review[0]) if review else None, validation + terms)
+    counted = finding_count(len(head.get('translation_issues') or []), review, validation + terms)
+    if not answered or head['segment_id'] not in answered:
+        return counted
+    head_ref = db.execute('SELECT artifact_ref FROM records WHERE id=?', (head['pair_revision_id'],)).fetchone()[0]
+    return to_review(answered, head['segment_id'], head_ref, review, counted)
 
 
 def human_ready(row, edition_id):
@@ -136,6 +143,7 @@ class Passages:
                 db.execute('BEGIN')
             edition = self.w.edition(db, edition_id)
             outdated = self._outdated(db, edition)
+            answered = answered_points(db, edition_id)
 
             note_matches = set()
             if scope == 'annotations' or query and scope == 'all':
@@ -198,7 +206,8 @@ class Passages:
                 review = json.loads(row['ai_review']) if row['ai_review'] else None
                 flags = dict(untranslated=not bool(target.strip()), draft=bool(row['dirty']),
                     alignment=bool(target.strip()) and not bool(row['aligned']),
-                    ai_findings=bool(finding_count(row['translation_findings'], review, row['check_findings'] or 0)),
+                    ai_findings=bool(to_review(answered, row['segment_id'], row['head_ref'], review,
+                                               finding_count(row['translation_findings'], review, row['check_findings'] or 0))),
                     policy_updates=policy_changed, not_ready=not ready, ready=ready)
                 for key, value in flags.items():
                     counts[key] += int(value)
@@ -243,10 +252,11 @@ class Passages:
             LEFT JOIN events re ON re.event_id=rd.event_id
             LEFT JOIN artifacts ra ON ra.hash=re.artifact_ref
             WHERE h.edition_id=? ORDER BY h.segment_id""", (edition_id,))
-        count, first = 0, None
+        count, first, answered = 0, None, answered_points(db, edition_id)
         for row in rows:
             review = json.loads(row['ai_review']) if row['ai_review'] else None
-            if not finding_count(row['translation_findings'], review, row['check_findings'] or 0):
+            if not to_review(answered, row['segment_id'], row['head_ref'], review,
+                             finding_count(row['translation_findings'], review, row['check_findings'] or 0)):
                 continue
             if human_ready(row, edition_id) and not row['dirty']:
                 continue

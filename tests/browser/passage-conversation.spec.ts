@@ -122,7 +122,10 @@ test('changed check messages replace cached text without a new revision', async 
   const {eid} = await open(page); let message = 'Original check message';
   await page.route(`**/editions/${eid}/segments/1`, async route => {
     const response = await route.fetch(), state = await response.json();
+    // A check reaches the Review tab as a point's voice, as passage_points.py composes it.
     state.validation_findings = [{code: 'fixture', message}];
+    state.points = [{point_id: 'fixture-check', source_token_ids: [], target_spans: [], decision: null,
+      voices: [{kind: 'check', who: 'checks', index: 0, code: 'fixture', note: message, source_token_ids: [], target_spans: []}]}];
     await route.fulfill({response, json: state});
   });
   await show(page); await expect(conversation(page)).toContainText(message);
@@ -138,6 +141,7 @@ test('a refresh deferred by focused controls renders when focus leaves', async (
   await page.route(`**/editions/${eid}/segments/1`, async route => {
     const response = await route.fetch(), state = await response.json();
     if (state.reviews.length) state.reviews[0].findings[0].note = message;
+    for (const point of state.points ?? []) for (const voice of point.voices) if (voice.kind === 'finding') voice.note = message;
     await route.fulfill({response, json: state});
   });
   await show(page); const thread = conversation(page).locator('.conv-thread').filter({hasText: message});
@@ -241,13 +245,14 @@ test('the editor’s final pass arrives as a question and a wording, each its ow
   await query.getByRole('button', {name: 'Resolve', exact: true}).click(); await expect(query).toHaveAttribute('data-status', 'completed');
 });
 
-test('the foot names what is open by whose turn it is, and Ready acknowledges it', async ({page}) => {
+test('the foot names the points Ready keeps, and Ready records them as kept', async ({page}) => {
   const {pid, eid} = await open(page);
   expect((await page.request.post(`/__test/review/${eid}/1`, {headers})).ok()).toBeTruthy();
   const asked = await note(page, pid, eid, 'Ask about the verb.', 'translator'); await note(page, pid, eid, 'A note to come back to.');
   await show(page);
   await expect(foot(page).locator('.inspector-standing')).toHaveText('The translator is writing a reply');
-  await expect(foot(page).locator('.inspector-sentence')).toHaveText('One point is yours to settle, one waits for the translator, and one is open. Ready acknowledges them.');
+  // The chips count the open threads by whose turn they are; the foot says what Ready does with the open point.
+  await expect(foot(page).locator('.inspector-sentence')).toHaveText('One point is yours. Mark Ready keeps the wording and records it as kept.');
   await expect(page.getByRole('tab', {name: /^Review/})).toHaveText('Review3');
   await foot(page).getByRole('button', {name: 'Mark Ready', exact: true}).click();
   await expect(row(page)).toHaveAttribute('data-ready', 'true');
@@ -255,6 +260,7 @@ test('the foot names what is open by whose turn it is, and Ready acknowledges it
   await row(page).getByRole('button', {name: 'Select passage 1', exact: true}).click();
   await expect(foot(page).locator('.inspector-standing')).toHaveText('Ready');
   await expect(conversation(page).locator('.conv-colophon')).toContainText('You marked it Ready.');
+  await expect(conversation(page).locator('.conv-colophon')).toContainText('Ready kept the wording on one point.');
   await expect(conversation(page).locator('.conv-thread[data-state=open] .conv-state').first()).toHaveText('Acknowledged at Ready');
   // Withdraw the queued translator work, so no later test's fixture run picks it up.
   const current = (await (await page.request.get(`/api/projects/${pid}/threads?edition_id=${eid}`)).json()).entries.find((n: any) => n.annotation_id === asked.annotation_id);
@@ -323,6 +329,46 @@ test('a refresh of another thread does not discard replies loaded concurrently',
     await expect(thread).toContainText('Reply 205');
     await expect(thread.getByRole('button', {name: 'Load more replies', exact: true})).toHaveCount(0);
   } finally {release();}
+});
+
+test('a point is answered on its own thread: keep the wording with a reason, reopen it, or ask the translator', async ({page}) => {
+  const {pid, eid} = await open(page);
+  expect((await page.request.post(`/__test/review/${eid}/1`, {headers})).ok()).toBeTruthy();
+  // The rows read the review on load; the fixture wrote it after.
+  await page.reload(); await expect(row(page)).not.toHaveAttribute('data-findings', '0');
+  await show(page);
+  const point = conversation(page).locator('.conv-thread', {hasText: 'Review the proposed wording in this retained fixture.'});
+  await expect(point.locator('.conv-state')).toHaveText('Your turn');
+  // Inside a point the suggestion offers only its wording: keeping the current one is the point's own answer.
+  await expect(point.getByRole('button', {name: 'Use this wording', exact: true})).toBeVisible();
+  await expect(point.getByRole('button', {name: 'Keep the current one', exact: true})).toHaveCount(0);
+  // Keep the wording, with what is written as the reason: the point closes, attributed to you, and its suggestion is declined.
+  await point.getByRole('textbox').fill('The established rendering.');
+  await point.getByRole('button', {name: 'Keep the wording', exact: true}).click();
+  await expect(point.locator('.conv-state')).toHaveText('Kept');
+  // A kept point folds to its line among the resolved threads, like any other; opened, it tells who kept it and why.
+  await point.locator('.conv-thread-line').click();
+  const told = point.locator('.conv-thread-body'); await expect(told).toBeVisible();
+  await expect(told).toContainText('kept the wording'); await expect(told).toContainText('The established rendering.');
+  await expect(told).toContainText('You kept the current wording instead.');
+  // Nothing is open on the passage now: the gutter and the foot follow.
+  await expect(row(page)).toHaveAttribute('data-findings', '0');
+  await expect(foot(page).locator('.inspector-sentence')).toHaveText('Nothing is open.');
+  // Reopen withdraws the answer, and the suggestion is undecided again.
+  await point.getByRole('button', {name: 'Reopen', exact: true}).click();
+  await expect(point.locator('.conv-state')).toHaveText('Your turn');
+  await expect(point.getByRole('button', {name: 'Use this wording', exact: true})).toBeVisible();
+  await expect(row(page)).not.toHaveAttribute('data-findings', '0');
+  // Ask the translator with nothing written sends the point itself as the question; the point then waits for the translator.
+  await point.getByRole('button', {name: 'Ask the translator', exact: true}).click();
+  await expect(point).toContainText('Please look at this point again.');
+  await expect(conversation(page).locator('.conv-chip[data-turn=translator]')).toHaveText('1 with the translator');
+  await expect(foot(page).locator('.inspector-sentence')).toHaveText('One point waits for the translator. Mark Ready keeps the wording and records it as kept.');
+  // Withdraw the queued translator work, so no later test's fixture run picks it up.
+  const entries = (await (await page.request.get(`/api/projects/${pid}/threads?edition_id=${eid}`)).json()).entries;
+  const asked = entries.find((n: any) => n.tags?.some((tag: string) => tag.startsWith('point:')));
+  expect((await page.request.patch(`/api/projects/${pid}/threads/${asked.annotation_id}`, {headers, data: {operation_id: crypto.randomUUID(), edition_id: eid,
+    expected_revision: asked.entity_version, assigned_to: 'reviewer'}})).ok()).toBeTruthy();
 });
 
 test('a later passing review settles superseded findings, and Ready covers only what was open when it was decided', async ({page}) => {

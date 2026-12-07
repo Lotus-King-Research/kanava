@@ -6,6 +6,7 @@ from contextlib import nullcontext
 
 from .contracts import PublicationRequest, PublicationUnit, ReadingPositionSave, ReadingWindow, SourceEdition
 from .errors import KanavaError, fail
+from .passage_points import answered as answered_points
 from .passages import Passages, ai_findings
 
 
@@ -42,7 +43,7 @@ class Reading:
             edition = self.w.edition(db, edition_id)
             source, _ = self.r.entity(db, edition.source_edition_id, SourceEdition, 'source_edition')
             policy_changed = self.s.publications.policy_checker(db, lambda: self.s.policies.effective(db, edition))
-            units, rows = [], []
+            units, rows, answered = [], [], answered_points(db, edition_id) if editable else {}
             for segment_id in request.segment_ids:
                 segment = self.w.segment(db, edition.text_version_id, segment_id)
                 head, draft = self.w.head(db, edition_id, segment_id), self.w.draft(db, edition_id, segment_id)
@@ -51,7 +52,7 @@ class Reading:
                 if editable:
                     rows.append({'segment': segment, 'head': head, 'draft': draft, 'marks': target['target_marks'],
                                  'formatting': formatting['formatting'], 'formatting_revision': revision,
-                                 'findings': ai_findings(db, head)})
+                                 'findings': ai_findings(db, head, answered)})
                 phonetic_ref, phonetic_text, diagnostics = self.s.publications.phonetic(db, source, segment)
                 units.append(PublicationUnit(segment_id=segment_id, source_start=segment.source_start, source_end=segment.source_end,
                     source_text=segment.source_text, source_content=segment.source_content, type=segment.type, formatting=formatting['formatting'], formatting_ref=None,

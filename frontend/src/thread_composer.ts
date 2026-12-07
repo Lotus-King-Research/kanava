@@ -11,6 +11,11 @@ export interface ComposeHost {
   prepare?: () => Promise<void>; posted: () => Promise<void>;
   /** A research reference or Pedurma apparatus continues in the note's details, which hold its citation or readings. */
   details?: (type: NoteInput['type'], body: string) => Promise<void>;
+  /** A note about one of the passage's points (passage_points.py). Its thread's verbs say whom it is for, so the field
+   * has no recipient of its own; the translator, asked with nothing written, is asked the point itself. */
+  point?: {id: string; anchor: NoteAnchor | null; question: () => string};
+  /** The field's words, where it does more than one thing. */
+  placeholder?: string;
 }
 const composingInputs = new Set<HTMLElement>();
 export function threadComposing() {return composingInputs.size > 0;}
@@ -40,13 +45,13 @@ export class ThreadComposer {
   readonly key: string;
   constructor(private host: ComposeHost, private parent?: Note, private edit?: Note) {
     const root = !parent && !edit;
-    this.send = button(edit ? 'Update note' : parent ? 'Reply' : 'Add note', () => this.submit(), 'conversation-send');
-    this.key = `kanava-thread:${host.libraryId}:${clientId}:${host.projectId}:${host.editionId}:${host.segmentId ?? 'project'}:${edit?.annotation_id ?? ('new:' + (parent?.annotation_id ?? 'root'))}`;
+    this.send = button(edit ? 'Update note' : parent ? 'Reply' : 'Add note', async () => {await this.submit();}, 'conversation-send');
+    this.key = `kanava-thread:${host.libraryId}:${clientId}:${host.projectId}:${host.editionId}:${host.segmentId ?? 'project'}:${edit?.annotation_id ?? ('new:' + (parent?.annotation_id ?? (host.point ? 'point:' + host.point.id : 'root')))}`;
     if (host.sourceAnchor) this.key += ':' + host.sourceAnchor.start + ':' + host.sourceAnchor.end;
     this.root.dataset.variant = 'conversation';
     this.text.rows = 1;
-    this.text.setAttribute('aria-label', edit ? 'Edit note' : parent ? 'Reply to this note' : 'New note');
-    this.text.placeholder = edit ? '' : parent ? 'Reply…' : host.segmentId === null && !host.sourceAnchor ? 'New note on the whole project…' : 'New note…';
+    this.text.setAttribute('aria-label', edit ? 'Edit note' : parent ? 'Reply to this note' : host.point ? 'Answer this point' : 'New note');
+    this.text.placeholder = host.placeholder ?? (edit ? '' : parent ? 'Reply…' : host.segmentId === null && !host.sourceAnchor ? 'New note on the whole project…' : 'New note…');
     // Every new note asks no one until you choose the translator; replies and edits keep the note's own.
     this.initial = edit ? (edit.assigned_to ?? 'reviewer') : 'reviewer';
     this.text.value = edit?.body ?? ''; this.assigned = this.initial; this.editBase = edit?.entity_version ?? 0; this.editOriginal = edit?.body ?? '';
@@ -57,19 +62,21 @@ export class ThreadComposer {
     } catch {this.status.textContent = 'The local recovery copy could not be read.';}
     const rail = el('div', 'thread-compose-rail');
     // Whom a new note is for. Source commentary in a Golden Edition is editorial only.
-    if (root && !host.sourceAnchor) {
+    if (root && !host.sourceAnchor && !host.point) {
       const to = el('label', 'conversation-to'); to.append('To ', this.to);
       this.to.setAttribute('aria-label', 'Send to'); this.to.onchange = () => {this.assigned = this.to.value as Role; this.retain(); this.sync();};
       rail.append(to);
     }
     // A research reference or a Pedurma apparatus goes on to its details, with what was typed so far.
-    if (root && !host.sourceAnchor && host.details) {
+    if (root && !host.sourceAnchor && !host.point && host.details) {
       for (const [type, label, name] of [['research', '+ Reference', 'Add a research reference'], ['pedurma', '+ Apparatus', 'Add a Pedurma apparatus']] as const) {
         const kind = button(label, () => this.details(type), 'conv-link thread-kind'); kind.setAttribute('aria-label', name); rail.append(kind);
       }
     }
     this.conflict.hidden = true;
     rail.append(this.conflict, this.keys, this.send);
+    // A point's field is sent by its thread's verbs (Reply is also ⌘↵).
+    if (host.point) this.keys.hidden = this.send.hidden = true;
     this.status.role = 'status';
     this.anchorLine.hidden = true;
     this.root.append(this.anchorLine, this.text, rail, this.status, this.hint);
@@ -135,11 +142,24 @@ export class ThreadComposer {
   }
   setAvailable(value: boolean) {this.available = value; this.text.disabled = !value; this.sync();}
   focus() {this.text.focus({preventScroll: true});}
-  async submit() {
-    if (!this.available || this.busy || this.composing) return;
-    if (!this.text.value.trim() && !this.attempt) return;
+  /** What is written, unsent: the reason when a point's wording is kept. */
+  get written() {return this.attempt ? '' : this.text.value.trim();}
+  /** Empties the field after its words were used another way (a kept point's reason). */
+  clear() {if (this.attempt || this.busy) return; this.text.value = ''; recoveryStorage.removeItem(this.key); this.status.textContent = ''; this.sync();}
+  /** A point's verbs: Ask the translator sends to the translator, Reply to no one. Reply with nothing written goes to
+   * the field instead. */
+  async submitTo(role: 'reviewer' | 'translator') {
+    if (!this.host.point || this.busy) return false;
+    if (!this.attempt) this.assigned = role;
+    if (!this.text.value.trim() && !this.attempt && role !== 'translator') {this.focus(); return false;}
+    return this.submit(role === 'translator' ? this.host.point.question() : undefined);
+  }
+  async submit(fallback?: string) {
+    if (!this.available || this.busy || this.composing) return false;
+    if (!this.text.value.trim() && !this.attempt && !fallback) return false;
     const root = !this.parent && !this.edit;
-    this.attempt ??= {op: operation(), id: this.edit?.annotation_id ?? operation(), body: this.text.value, assigned: this.assigned, revision: this.editBase, anchor: root ? this.anchor : null};
+    this.attempt ??= {op: operation(), id: this.edit?.annotation_id ?? operation(), body: this.text.value.trim() ? this.text.value : fallback!, assigned: this.assigned, revision: this.editBase,
+      anchor: root ? this.anchor ?? this.host.point?.anchor ?? null : null};
     const sent = this.attempt; this.busy = true; this.retain(); this.status.textContent = 'Posting…'; this.sync();
     try {
       await this.host.prepare?.();
@@ -149,7 +169,8 @@ export class ThreadComposer {
       else saved = await api<Note>(path, 'POST', {operation_id: sent.op, note_id: sent.id, edition_id: this.host.editionId,
         segment_id: this.host.segmentId, parent_id: this.parent?.annotation_id ?? null, body: sent.body, assigned_to: sent.assigned,
         ...(root && this.host.sourceAnchor ? {source_anchor: this.host.sourceAnchor} : {}),
-        ...(root && sent.anchor && this.host.segmentId !== null ? {anchor: sent.anchor} : {})});
+        ...(root && sent.anchor && this.host.segmentId !== null ? {anchor: sent.anchor} : {}),
+        ...(root && this.host.point ? {point_id: this.host.point.id} : {})});
       settleFormRecovery<Journal>(this.key, j => j.attempt?.op === sent.op, j => {
         const next = structuredClone(j); delete next.attempt;
         if (this.edit) {next.baseRevision = saved.entity_version; next.baseBody = saved.body;}
@@ -160,14 +181,16 @@ export class ThreadComposer {
       document.dispatchEvent(new Event('kanava:notes-changed'));
       await this.host.posted();
       if (!this.text.value && !this.edit && this.root.isConnected) this.focus();
+      return true;
     } catch (error) {
       this.conflict.hidden = !(this.edit && error instanceof ApiError && error.status === 409);
       const anchorLost = error instanceof ApiError && ['ANNOTATION_ANCHOR_UNRESOLVED', 'DRAFT_CONFLICT'].includes(error.code ?? '') && !!sent.anchor;
       const message = anchorLost ? 'The selected words changed. Select them again, or write about the whole passage.'
-        : error instanceof ApiError && error.status === 409 ? 'Note changed elsewhere. Reopen to compare with the local draft.'
+        : error instanceof ApiError && error.status === 409 && error.code !== 'POINT_SUPERSEDED' ? 'Note changed elsewhere. Reopen to compare with the local draft.'
         : error instanceof ApiError ? error.message : 'Note unconfirmed · local draft retained. Send again to retry.';
       if (error instanceof ApiError && error.status >= 400 && error.status < 500 && ![408, 429].includes(error.status)) settleFormRecovery<Journal>(this.key, j => j.attempt?.op === sent.op, j => {const next = structuredClone(j); delete next.attempt; return next;}, message);
       this.status.textContent = message;
+      return false;
     } finally {this.busy = false; this.sync();}
   }
   private async compare() {

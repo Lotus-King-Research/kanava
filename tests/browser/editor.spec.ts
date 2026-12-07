@@ -119,7 +119,7 @@ test('undoing accepted alignment retains its immutable revision and clears Ready
   for(const token of await page.locator('.token-bank .token').all())await token.click();
   await page.getByRole('button',{name:'Link selected words',exact:true}).click();await page.getByRole('button',{name:'Accept revision',exact:true}).click();
   await expect(page.getByText('Revision accepted.',{exact:true})).toBeVisible();
-  await row.hover();await row.getByRole('button',{name:'Mark Ready',exact:true}).click();await expect(row.locator('.save-status')).toHaveAttribute('data-stage','ready');
+  await target.press('ControlOrMeta+Alt+Enter');await expect(row.locator('.save-status')).toHaveAttribute('data-stage','ready');
   const edition=await page.getByLabel('Translation edition',{exact:true}).inputValue();const accepted=await(await page.request.get(`/api/editions/${edition}/segments/3`)).json();expect(accepted.ready).toBe(true);
   await target.press(`${ctrl}+z`);await expect(row.locator('.save-status')).toHaveAttribute('data-activity','saved');
   const undone=await(await page.request.get(`/api/editions/${edition}/segments/3`)).json();expect(undone.head).toEqual(accepted.head);expect(undone.draft.alignment).toBeNull();expect(undone.ready).toBe(false);
