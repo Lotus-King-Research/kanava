@@ -28,7 +28,8 @@ export async function modelsPanel(panel: HTMLElement) {
   const slots = el('div', 'model-fields'), roles = el('div', 'model-roles');
   const message = el('p', 'muted'), count = el('p', 'muted');
   message.setAttribute('role', 'status');
-  const custom = el('div'), addForm = el('details', 'details');
+  // A form, not exact details: its summary reads as the other disclosures that open a form do (cohesion C17).
+  const custom = el('div'), addForm = el('details', 'model-add');
   const provider = select(Object.keys(saved.model_patterns).map(value => ({label: title(value), value})), 'codex');
   const model = input('', 'Provider model name');
   const choices = () => new Map([...draft.available, ...draft.custom].map(c => [key(c), c]));

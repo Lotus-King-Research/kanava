@@ -24,7 +24,7 @@
   .thread-empty { padding: var(--space-3) 0 var(--space-4); line-height: var(--leading-prose); }
   .thread-paging { display: flex; justify-content: center; padding-top: var(--space-4); }
   .thread-kind { min-height: var(--control-sm); font-size: var(--text-sm); }
-  .thread-references { align-self: flex-start; margin-top: var(--space-4); }
+  .thread-references { margin-inline-end: var(--space-2); }
 
   .annotation-action { position: relative; }
   .annotation-action[data-has-notes=true]::before { content: ''; position: absolute; top: var(--space-1); right: var(--space-1); inline-size: var(--dot); block-size: var(--dot); border-radius: 50%; background: var(--muted); }

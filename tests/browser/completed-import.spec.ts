@@ -15,7 +15,7 @@ const packageData = (title = 'Completed fixture') => ({manifest: {schema: 'kanav
   files: [{path: 'source.md', sha256: '0'.repeat(64), data: 'Zml4dHVyZQ=='}]});
 const upload = (title?: string) => ({name: 'completed.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(packageData(title)))});
 const modal = (page: Page) => page.getByRole('dialog', {name: 'New project', exact: true});
-const file = (page: Page) => modal(page).getByLabel('Completed package JSON', {exact: true});
+const file = (page: Page) => modal(page).getByLabel('Completed-work file', {exact: true});
 const inspect = (page: Page) => modal(page).getByRole('button', {name: 'Inspect file', exact: true});
 const submit = (page: Page) => modal(page).getByRole('button', {name: 'Import', exact: true});
 async function open(page: Page) {await page.goto('/'); await newProject(page, 'Completed work'); await file(page).setInputFiles(upload());}

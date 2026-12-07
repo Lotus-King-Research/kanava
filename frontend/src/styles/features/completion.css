@@ -7,7 +7,14 @@
   .completion-search-hit { display: block; width: 100%; margin-block: var(--space-2); padding: var(--space-4); text-align: left; white-space: normal; }
   .completion-search-hit mark { background: var(--selection); color: var(--ink); }
   ::highlight(kanava-group) { background: var(--selection); text-decoration: underline; }
-  .policy-formatting { flex-wrap: wrap; margin-block: var(--space-2); }
+  .policy-formatting { flex-wrap: wrap; justify-content: flex-end; max-width: 100%; }
+  /* The toolbar shares its field's label line (cohesion C9), so the toolbars not in view leave no gaps between the
+   * fields; where that line is too narrow it wraps under the label, above the prose. */
+  .field:has(> .policy-formatting) { flex-flow: row wrap; align-items: center; column-gap: var(--space-4); }
+  .field:has(> .policy-formatting) > .field-label { flex: 1 1 auto; }
+  .field:has(> .policy-formatting) > .policy-formatting { order: 1; margin: 0; }
+  .field > .policy-formatting > button.quiet:last-of-type { margin-inline-end: calc(var(--button-inset) * -1); }
+  .field:has(> .policy-formatting) > :not(.field-label, .policy-formatting) { flex: 1 0 100%; order: 2; }
   /* One formatting toolbar in view: the one under the prose you are writing (weak spots E4). ⌘B, ⌘I and ⌘K format too.
    * The others keep their place, so leaving a field never moves what you are about to press. Only opacity changes:
    * a hidden toolbar could not take focus while focus passes from the prose into it, as Link does. */

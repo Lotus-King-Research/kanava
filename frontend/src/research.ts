@@ -34,7 +34,7 @@ const commands: {value: ResearchAction; label: string}[] = [
 export class ResearchPane {
   private positions = new Map<string, string>();
   mount(container: HTMLElement, origin: Origin) {
-    const preview = el('blockquote', origin.side === 'source' && origin.selectedText ? 'selection-preview tibetan' : 'selection-preview', origin.selectedText || 'Select a passage in the text to research it.');
+    const preview = el('blockquote', origin.side === 'source' && origin.selectedText ? 'selection-preview tibetan' : 'selection-preview', origin.selectedText || 'Select words in this passage to research them.');
     const actions = el('div', 'research-commands');
     const history = el('section', 'research-history');
     const modes = select([{label: 'AI research', value: 'research'}, {label: 'Translation memory', value: 'memory'}, {label: 'Source corpus', value: 'corpus'}, {label: 'Tibetan concordance', value: 'concordance'}], 'research');

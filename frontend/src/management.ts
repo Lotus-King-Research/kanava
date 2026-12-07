@@ -92,7 +92,7 @@ export class ProjectSettings {
     about.append(field('Title', title), field('Author', author), field('Description', description));
     if (hostedAccount) this.mountAccess();
 
-    const run = this.section('processing', project.archived ? 'Restore the project to switch its pipeline stages.' : 'Mode, batch size and Auto-fix rounds apply to new runs. Pipeline switches take effect at once.');
+    const run = this.section('processing', project.archived ? 'Restore the project to switch its pipeline stages.' : 'Processing settings apply to new runs. Pipeline switches take effect at once.');
     run.append(processing.container, pipeline.section, words.section);
     await mountDictionaryAccess(run, project.project_id);
 
@@ -227,15 +227,18 @@ export class ProjectSettings {
         send: (request, operation_id) => api<SourceEdition>(`/source-editions/${source.source_edition_id}`, 'PATCH', {operation_id, ...request}),
         saved: saved => {if (saved.entity_version < source.entity_version) return; source.name = saved.name; source.entity_version = saved.entity_version; heading.textContent = saved.name + (source.source_edition_id === project.selected_source_edition_id ? ' · in use' : '');},
         stored: values => ({name: libraryName(values.name)}),
-        labels: {name: source.is_original ? 'Original source' : 'Source edition'}, valid: () => !!name.value.trim(),
+        labels: {name: 'Source name'}, valid: () => !!name.value.trim(),
       });
       const recovered = project.archived ? null : await renaming.restore(); if (recovered) name.value = recovered.name;
       const saver = this.save(autosave([name], async () => {await renaming.save(); await this.host.renamed(project.project_id);},
         {valid: () => !!name.value.trim(), invalid: 'a source edition needs a name.', within: this.root, edited: renaming.keep}));
       if (recovered) saver.changed(true);
-      item.append(heading, field(source.is_original ? 'Original source' : 'Source edition', name));
-      // The source's actions in one bar: comparing and choosing first, quiet, then editing it, the main action, last.
-      const actions = actionBar(button('Compare with ancestor', () => compareSource(project.project_id, source.active_text_version_id), 'quiet')); actions.classList.add('settings-actions');
+      // Named as Editions name theirs (cohesion C14): the heading says which source is in use.
+      item.append(heading, field('Source name', name));
+      // The source's actions in one bar: comparing and choosing first, quiet, then editing it, the main action, last. The
+      // original source has no ancestor to compare with or correspond to (cohesion C15).
+      const actions = actionBar(); actions.classList.add('settings-actions');
+      if (!source.is_original) actions.append(button('Compare with ancestor', () => compareSource(project.project_id, source.active_text_version_id), 'quiet'));
       if (!project.archived) {
         const pending = drafts.find(d => d.state === 'editing' && [d.parent_source_edition_id, d.working_source_edition_id].includes(source.source_edition_id));
         // Only versions an unarchived edition translates can be shown; an archived edition is restored under Editions first (#146).
@@ -249,7 +252,7 @@ export class ProjectSettings {
           await this.host.editSource(project.project_id, draft, !pending);
         }, 'primary'));
       }
-      item.append(actions, this.lineage(source.active_text_version_id));
+      if (actions.childElementCount) item.append(actions); if (!source.is_original) item.append(this.lineage(source.active_text_version_id));
       container.append(item);
     }
     mountConcordanceSources(container, project.project_id, project.archived);
@@ -294,7 +297,7 @@ export class ProjectSettings {
         {valid: () => !!name.value.trim(), invalid: 'an edition needs a name.', within: this.root, edited: renaming.keep}));
       if (recovered) saver.changed(true);
       const meta = [edition.target_language, purposes[edition.purpose] ?? edition.purpose, sourceName(edition.source_edition_id), edition.archived ? 'archived' : ''].filter(Boolean).join(' · ');
-      const context = contexts[index], collections = context ? context.effective.collections.map(p => `${p.name} · revision ${p.revision}`).join(' · ') || 'No selected collections' : 'Unavailable';
+      const context = contexts[index], collections = context ? context.effective.collections.map(p => `${p.name} · revision ${p.revision}`).join(' · ') || 'None in use' : 'Unavailable';
       const policies = el('p', 'settings-policies'); policies.append(el('span', 'field-label', 'Glossary & guidelines'), el('span', 'muted', collections));
       const actions = el('div', 'settings-actions');
       if (!project.archived && !edition.archived) actions.append(

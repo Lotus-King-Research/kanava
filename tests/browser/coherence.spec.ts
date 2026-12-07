@@ -111,7 +111,7 @@ test.describe('Stage 1 · one page kit', () => {
 
   test('A5: an empty list says what will appear and offers the action that starts it', async ({page}) => {
     await rhythm(page);
-    for (const [name, action] of [['References', 'Add the first reference'], ['Notes', 'Write a note'], ['Glossary', 'Create a collection']]) {
+    for (const [name, action] of [['References', 'Add the first reference'], ['Notes', 'Write a note'], ['Glossary', 'New collection']]) {
       const region = await place(page, name);
       await expect(region.locator('.empty-state').getByRole('button', {name: action, exact: true})).toBeVisible();
       await page.keyboard.press('Escape');
@@ -434,7 +434,7 @@ test.describe('Stage 0 · defects', () => {
   test('A8: the file picker draws its button as the interface does', async ({page}) => {
     await page.goto('/');
     const modal = await newProject(page, 'Completed work');
-    const file = modal.getByLabel('Completed package JSON', {exact: true});
+    const file = modal.getByLabel('Completed-work file', {exact: true});
     const picker = await file.evaluate(node => {const s = getComputedStyle(node, '::file-selector-button'); return {background: s.backgroundColor, radius: s.borderTopLeftRadius};});
     const inspect = await modal.getByRole('button', {name: 'Inspect file', exact: true}).evaluate(node => {const s = getComputedStyle(node); return {background: s.backgroundColor, radius: s.borderTopLeftRadius};});
     expect(picker).toEqual(inspect);

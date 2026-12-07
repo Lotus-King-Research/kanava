@@ -155,7 +155,7 @@ export class PolicyPane {
     // The Glossary shows its own link to the same recovery.
     if (this.host) return;
     const [retained, journals] = await Promise.all([api<{items: PolicyDraftSummary[]; next_before: number | null}>(`/editions/${this.edition.translation_edition_id}/policy-drafts`), policyJournals(this.library)]);
-    if (this.root.isConnected) {const ids = new Set(retained.items.map(d => d.id));for (const j of journals) if (j.policy.scope === 'global' || j.project_id === this.projectId && (j.policy.scope === 'project' || j.policy.scope_id === this.edition.translation_edition_id)) ids.add(j.draft_id);if (ids.size) this.root.prepend(button(`${ids.size}${retained.next_before ? '+' : ''} unfinished drafts · Review and recover`, () => this.recoveries(), 'quiet glossary-recovery-link'));}
+    if (this.root.isConnected) {const ids = new Set(retained.items.map(d => d.id));for (const j of journals) if (j.policy.scope === 'global' || j.project_id === this.projectId && (j.policy.scope === 'project' || j.policy.scope_id === this.edition.translation_edition_id)) ids.add(j.draft_id);const more = retained.next_before ? '+' : '';if (ids.size) this.root.prepend(button(`${ids.size}${more} unfinished ${ids.size === 1 && !more ? 'draft' : 'drafts'} · Review and recover`, () => this.recoveries(), 'quiet glossary-recovery-link'));}
   }
   async openRecovery() {await this.recoveries();}
   /** Where the draft stands goes to the place's save line: the status takes the slot's place in the header. */
@@ -192,7 +192,8 @@ export class PolicyPane {
       })().catch(report), 'quiet');
       // A collection not saved yet is new already.
       create.hidden = !this.relevant().some(p => p.policy_id === this.choice);
-      const collection = paneSection('Collection', [create], 'policy-collection');collection.append(field('Collection', menu));
+      // The section names the menu, as the Glossary's header does; the menu keeps the name for assistive technology (cohesion C10).
+      const collection = paneSection('Collection', [create], 'policy-collection');menu.setAttribute('aria-label', 'Collection');collection.append(menu);
       this.root.append(collection);
     }
     if (!this.statusPlaced) this.root.append(this.status);
@@ -234,7 +235,9 @@ export class PolicyPane {
     const prepared = !editing && value.entries.length > 2000 ? new PolicyDraftSession(this.library, this.projectId, this.edition.translation_edition_id, value, undefined, true) : null;
     const undo = button('Undo change', () => travel('undo'), 'quiet'), redo = button('Redo change', () => travel('redo'), 'quiet');
     const historyStatus = el('span', 'muted policy-undo-status');
-    const status = () => {if (this.root.isConnected && this.current === value) {undo.disabled = !history.undo.length || this.historyBusy;redo.disabled = !history.redo.length || this.historyBusy;undo.title = history.undo.at(-1)?.label ?? 'No changes to undo';redo.title = history.redo.at(-1)?.label ?? 'No changes to redo';historyStatus.textContent = history.undo.length ? `Undo: ${history.undo.at(-1)!.label}` : 'No changes to undo';this.status.textContent = this.draft?.status ?? (old ? `Saved revision ${old.revision}` : 'Not saved yet');if (this.draft && this.paired) {try {recoveryStorage.setItem(this.contextKey + ':draft', this.draft.journal.draft_id);} catch { /* Library recovery remains available. */ }}if (this.draft?.error instanceof ApiError) for (const item of this.draft.error.diagnostics as {path: string; message: string}[]) this.status.append(el('span', 'finding', ` ${item.path}: ${item.message}`));}};
+    // The draft's actions show only where they apply (cohesion C8); they are made below, after the fields.
+    let actions = () => {};
+    const status = () => {if (this.root.isConnected && this.current === value) {undo.disabled = !history.undo.length || this.historyBusy;redo.disabled = !history.redo.length || this.historyBusy;undo.title = history.undo.at(-1)?.label ?? 'No changes to undo';redo.title = history.redo.at(-1)?.label ?? 'No changes to redo';historyStatus.textContent = history.undo.length ? `Undo: ${history.undo.at(-1)!.label}` : '';actions();this.status.textContent = this.draft?.status ?? (old ? `Saved revision ${old.revision}` : 'Not saved yet');if (this.draft && this.paired) {try {recoveryStorage.setItem(this.contextKey + ':draft', this.draft.journal.draft_id);} catch { /* Library recovery remains available. */ }}if (this.draft?.error instanceof ApiError) for (const item of this.draft.error.diagnostics as {path: string; message: string}[]) this.status.append(el('span', 'finding', ` ${item.path}: ${item.message}`));}};
     this.updateHistoryStatus = status;
     const remember = () => {
       this.dirty = true;
@@ -310,8 +313,15 @@ export class PolicyPane {
     }, 'primary'), discard = button('Discard changes', async () => {
       const editing = this.draft;await editing?.discard();if (this.current !== value || !this.root.isConnected) return;this.draft = null;this.policies = await api<Policy[]>('/policies?summary=true');if (this.paired) recoveryStorage.setItem(this.contextKey + ':draft', '');this.choice = old?.policy_id ?? '';await this.edit();
     }, 'quiet'), compare = button('Compare with saved version', () => this.compare(), 'quiet'), retry = button('Retry draft save', async () => {await this.draft?.flush();}, 'quiet'), separate = button('Keep as a separate draft', async () => {const current = this.draft;if (!current) return;const separate = new PolicyDraftSession(this.library, this.projectId, this.edition.translation_edition_id, current.policy);separate.journal.history = structuredClone(current.journal.history ?? emptyPolicyHistory());separate.changed();await separate.flush();current.suspend();await this.edit(undefined, separate);}, 'quiet');
+    // Discard and Compare with a draft (Compare against a saved revision), Retry when a save failed or a reload left it
+    // unconfirmed, Keep as a separate draft when the draft changed elsewhere; Apply waits for a change.
+    actions = () => {
+      const draft = this.draft;discard.hidden = !draft;compare.hidden = !draft || !old;retry.hidden = !draft?.retryable;separate.hidden = !draft?.conflicted;
+      apply.disabled = !this.dirty && !draft;
+    };
+    actions();
     if (this.host) {
-      const actions = el('div', 'panel-actions');actions.append(apply, discard, compare, retry, separate);this.content.append(actions);
+      const row = el('div', 'panel-actions');row.append(apply, discard, compare, retry, separate);this.content.append(row);
     } else {
       // Guidelines' own collection actions, in Advanced as the Glossary has them: managing the collection, then its
       // history and recovery. Its main actions end the guidelines, with the draft's own recovery, as the Glossary's do:

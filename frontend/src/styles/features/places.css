@@ -128,5 +128,7 @@
     .fullscreen-view[data-view=settings] .fullscreen-body { grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
     .settings-nav { position: static; }
     .settings-group { flex-flow: row wrap; }
+    /* Each group's label over its items, as Project's is over its picker (cohesion C26). */
+    .settings-group-title { flex-basis: 100%; }
   }
 }

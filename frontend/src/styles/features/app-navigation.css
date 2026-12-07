@@ -96,7 +96,8 @@
   .processing-popover > .panel-actions { flex-direction: column; align-items: flex-start; gap: 0; margin: 0; padding-top: var(--space-2); border-top: 1px solid var(--hairline); }
   .processing-popover > .panel-actions > button.quiet { margin-inline-start: calc(var(--button-inset) * -1); }
   .processing-popover > .processing-pipeline { display: flex; flex-direction: column; gap: var(--space-1); margin: 0; padding-top: var(--space-3); border-top: 1px solid var(--hairline); font-size: var(--text-sm); }
-  .pipeline-controls { display: flex; flex-direction: column; }
+  /* The rows' labels and switches line up with the fields beside them; their hover reaches past (cohesion C22). */
+  .pipeline-controls { display: flex; flex-direction: column; margin-inline: calc(var(--space-2) * -1); }
   .pipeline-heading { margin: 0 var(--space-2) var(--space-1); color: var(--muted); }
   .pipeline-controls > .pipeline-row, .quick-open-option.pipeline-row { display: flex; justify-content: space-between; align-items: center; min-height: var(--control-lg); padding: 0 var(--space-2); color: var(--ink); font-size: var(--text-sm); text-align: left; }
   .pipeline-controls > :is(.pipeline-preset, .pipeline-rounds) { margin: var(--space-1) var(--space-2) var(--space-2); }
@@ -157,7 +158,8 @@
   .rail-legend { display: flex; flex: 1; flex-direction: column; align-items: flex-start; gap: var(--space-1); min-width: 0; color: var(--muted); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
   .rail-legend > p { margin: 0; }
   .rail-position { color: var(--ink); font-size: var(--text-sm); }
-  .rail-findings { min-height: var(--control-sm); margin-inline-start: calc(var(--space-1) * -1); padding-inline: var(--space-1); font-size: inherit; }
+  /* It wraps inside the rail, as the line under it does (cohesion C24). */
+  .rail-findings { min-height: var(--control-sm); max-width: calc(100% + var(--space-1)); margin-inline-start: calc(var(--space-1) * -1); padding-inline: var(--space-1); font-size: inherit; white-space: normal; text-align: start; }
   /* Passages reviewed under earlier instructions: said once for the edition, with the way to review them again (T6). */
   .rail-earlier { display: flex; flex-direction: column; align-items: flex-start; gap: 0; }
   .rail-earlier-text { margin: 0; }

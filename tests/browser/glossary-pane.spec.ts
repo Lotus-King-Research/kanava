@@ -42,7 +42,7 @@ test('Padma collections are visible without pretending unavailable files are ins
   const {id,p}=await open(page);const menu=page.getByLabel('Glossary collection',{exact:true});
   expect(await menu.locator('option[value^="padma:"]').count()).toBe(21);
   await menu.selectOption('padma:mahavyutpatti');await expect(pane(page).locator('.glossary-collection-state')).toContainText('read-only');
-  await expect(pane(page).locator('.glossary-collection-state')).toContainText('not downloaded');
+  await expect(pane(page).locator('.glossary-collection-state')).toContainText('not installed');
   await expect(pane(page).getByRole('button',{name:'Add word',exact:true})).toHaveCount(0);
   const eid=await page.getByLabel('Translation edition',{exact:true}).inputValue();
   expect((await(await page.request.get(`/api/projects/${p.project.project_id}/glossary?edition_id=${eid}`)).json()).selected_id).toBe(id);

@@ -75,7 +75,7 @@ test('QC #247 an inherited change that a direct save completed does not come bac
 
 test('QC #247 a name the library trimmed keeps the newer unsaved name when reopening sends its request without an answer', async ({page, context}) => {
   const p = await project(page, 'source'), sid = p.source_edition.source_edition_id, settings = await openProjectSettings(page, 'Sources');
-  const name = settings.getByLabel('Original source', {exact: true});
+  const name = settings.getByLabel('Source name', {exact: true});
   // The rename applies, trimmed, but its answer is lost; then the library cannot be reached for the newer name.
   const lost = await loseAnswer(page, `**/api/source-editions/${sid}`, 'PATCH');
   await name.fill('  Spaced source name  '); await name.blur(); await expect(save(page)).toHaveText('Not saved'); expect(lost()).toBe(200);
@@ -85,7 +85,7 @@ test('QC #247 a name the library trimmed keeps the newer unsaved name when reope
   const fresh = await restart(context); let calls = 0;
   await fresh.route(`**/api/source-editions/${sid}`, route => route.request().method() === 'PATCH' && ++calls === 1 ? route.abort() : route.continue());
   await openText(fresh, p); const reopened = await openProjectSettings(fresh, 'Sources');
-  await expect(reopened.getByLabel('Original source', {exact: true})).toHaveValue('Newer source name');
+  await expect(reopened.getByLabel('Source name', {exact: true})).toHaveValue('Newer source name');
   await expect.poll(async () => (await (await fresh.request.get(`/api/projects/${p.project.project_id}`)).json()).source_editions[0].name).toBe('Newer source name');
   await expect(save(fresh)).toHaveText('Saved');
 });
@@ -233,7 +233,7 @@ test('QC #285 an edit made while a request sent again goes unanswered is sent on
 
 test('QC #285 a rename the library kept with a byte order mark is not mistaken for another window\'s rename without it', async ({page, context}) => {
   const p = await project(page, 'source'), pid = p.project.project_id, sid = p.source_edition.source_edition_id, settings = await openProjectSettings(page, 'Sources');
-  const name = settings.getByLabel('Original source', {exact: true}), source = async () => (await (await page.request.get(`/api/projects/${pid}`)).json()).source_editions[0];
+  const name = settings.getByLabel('Source name', {exact: true}), source = async () => (await (await page.request.get(`/api/projects/${pid}`)).json()).source_editions[0];
   // The rename applies, the library keeping its leading U+FEFF, but the answer is lost.
   const lost = await loseAnswer(page, `**/api/source-editions/${sid}`, 'PATCH');
   await name.fill('\uFEFFFirst source name'); await name.blur(); await expect(save(page)).toHaveText('Not saved'); expect(lost()).toBe(200);
@@ -246,7 +246,7 @@ test('QC #285 a rename the library kept with a byte order mark is not mistaken f
   const fresh = await restart(context); let calls = 0;
   await fresh.route(`**/api/source-editions/${sid}`, route => route.request().method() === 'PATCH' && ++calls === 1 ? route.abort() : route.continue());
   await openText(fresh, p); const reopened = await openProjectSettings(fresh, 'Sources');
-  await expect(reopened.getByLabel('Original source', {exact: true})).toHaveValue('First source name');
-  await expect(fresh.locator('#notifications')).toContainText('Changed in another window, so unsaved changes here were not recovered: Original source.');
+  await expect(reopened.getByLabel('Source name', {exact: true})).toHaveValue('First source name');
+  await expect(fresh.locator('#notifications')).toContainText('Changed in another window, so unsaved changes here were not recovered: Source name.');
   await expect(save(fresh)).toHaveText('Saved'); expect((await source()).name).toBe('First source name');
 });

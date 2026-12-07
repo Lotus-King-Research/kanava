@@ -54,7 +54,7 @@ test('Processing aligns and accepts imported English unchanged, never offering t
   await page.reload(); await goToPassage(page, 1);
   const row = page.locator('.pair-row[data-segment="1"]');
   // Accepted, not Ready: the row no longer reads as a draft.
-  await expect(row.locator('.passage-state')).toHaveAttribute('aria-label', 'Translated · awaiting review');
+  await expect(row.locator('.passage-state')).toHaveAttribute('aria-label', 'Translated');
   await row.hover();
   await row.getByRole('button', {name: 'Review', exact: true}).click();
   const inspector = page.locator('#passage-inspector');

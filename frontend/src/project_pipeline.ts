@@ -84,8 +84,8 @@ export function pipelineControls(state: PipelineState, toggle?: (stage: Pipeline
   return {section, rounds, get fullyAutomatic() {return allEnabled();}};
 }
 
-/** The project's Word matching switch, saved through `toggle` like a pipeline switch. */
-export function wordMatchingControl(enabled: boolean, toggle: (enabled: boolean) => boolean | Promise<boolean>, disabled = false) {
+/** The project's Word matching switch, saved through `toggle` like a pipeline switch; New project keeps it in the form. */
+export function wordMatchingControl(enabled: boolean, toggle: (enabled: boolean) => boolean | Promise<boolean>, disabled = false, hint = wordMatchingHint) {
   const section = el('section', 'pipeline-controls word-matching');
   section.setAttribute('aria-label', 'Word matching');
   let on = enabled;
@@ -97,8 +97,8 @@ export function wordMatchingControl(enabled: boolean, toggle: (enabled: boolean)
   row.setAttribute('role', 'switch');
   row.disabled = disabled;
   row.append(el('span', '', 'Word matching'), track);
-  section.append(row, el('p', 'muted pipeline-hint', wordMatchingHint));
+  section.append(row, el('p', 'muted pipeline-hint', hint));
   function sync() { row.setAttribute('aria-checked', String(on)); track.dataset.on = String(on); }
   sync();
-  return {section};
+  return {section, get enabled() {return on;}};
 }

@@ -61,7 +61,9 @@
   .projects-details h4 { margin: var(--space-3) 0 var(--space-1); font-size: var(--text-sm); }
   .projects-details p { margin: var(--space-2) 0; }
   .projects-details button { white-space: normal; text-align: start; }
-  .projects-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-4); }
+  /* What each edition still has pending is the + rows' processing column; the details carry it only once that column
+     has folded away (below), so it is never on screen twice (cohesion C1). */
+  .projects-folded { display: none; }
   /* Narrower: Translated, Accepted and Last activity fold into the Ready cell and the processing line. */
   @container ledger (width < 84rem) {
     .library-ledger :is(.col-text, .col-accepted, .col-last) { display: none; }
@@ -73,5 +75,12 @@
   /* Narrowest: open notes and processing leave the row; the details still hold them. */
   @container ledger (width < 49rem) {
     .library-ledger :is(.col-notes, .col-status) { display: none; }
+    .projects-folded { display: block; }
+  }
+  /* A phone: the cells close up and their numbers and actions may wrap, so the ledger never scrolls sideways (cohesion C25). */
+  @container ledger (width < 30rem) {
+    .library-ledger :is(th, td) { padding-inline: var(--space-1); }
+    .library-ledger :is(.num, .ledger-actions) { white-space: normal; }
+    .ledger-plus { inline-size: auto; }
   }
 }

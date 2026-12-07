@@ -68,8 +68,10 @@ test('the Library sums a project, opens its details, and returns to the exact wo
   await expect(detail).not.toContainText('tokens'); await expect(view.locator('.ledger-caption')).toHaveCount(0);
   await expect(view.locator('th.col-text')).toHaveAttribute('data-tooltip', /^Passages with a translation/);
   await page.screenshot({path: 'test-results/projects-wide.png'});
-  // Settings opened from the Library is its child: Close returns to the Library, and the Library's Close to the text.
-  await detail.getByRole('button', {name: 'Project settings', exact: true}).click();
+  // Settings opened from the Library is its child: Close returns to the Library, and the Library's Close to the text. The
+  // row's settings icon opens them; the details do not repeat it (cohesion C3).
+  await expect(detail.getByRole('button', {name: 'Project settings', exact: true})).toHaveCount(0);
+  await line.getByRole('button', {name: 'Project settings', exact: true}).click();
   const settings = page.getByRole('region', {name: 'Settings', exact: true});
   await expect(settings).toBeVisible(); await expect(view).toHaveCount(0);
   await expect(settings.getByRole('button', {name: 'Back to Library', exact: true})).toBeVisible();
@@ -94,8 +96,10 @@ test('the Library is one view at home and over an open project, and forgets the 
   const view = page.getByRole('region', {name: 'Library', exact: true}); await expect(view.getByRole('table', {name: 'Projects', exact: true})).toBeVisible();
   await page.keyboard.press('Escape'); await expect(view).toHaveCount(0);
   await page.locator('.bar-title').click(); await loaded(view);
+  // The row's title opens the project; the details do not repeat it (cohesion C3).
   const detail = await expand(view, p.project.project_id, p.project.title);
-  await detail.getByRole('button', {name: 'Open project', exact: true}).click();
+  await expect(detail.getByRole('button', {name: 'Open project', exact: true})).toHaveCount(0);
+  await row(view, p.project.project_id).locator('.project-link').click();
   await expect(view).toHaveCount(0); await expect(page.locator('#app')).toHaveAttribute('data-project', p.project.project_id);
 });
 
@@ -165,10 +169,12 @@ test('refresh keeps expanded rows, exposes failures, and narrow windows fold col
   await page.unroute('**/api/library/desk?*overview=true*');
   await view.getByRole('button', {name: 'Retry', exact: true}).click();
   await expect(view.locator('.library-error')).toBeEmpty();
-  for (const width of [900, 740]) {
+  // Down to a phone, neither the page nor the Library's own body scrolls sideways (cohesion C25).
+  for (const width of [900, 740, 390]) {
     await page.setViewportSize({width, height: 950});
     const size = await page.evaluate(() => ({width: innerWidth, page: document.documentElement.scrollWidth}));
     expect(size.page).toBeLessThanOrEqual(size.width);
+    expect(await view.locator('.fullscreen-body').evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
     await expect(row(view, p.project.project_id).locator('.col-accepted')).toBeHidden();
     await expect(row(view, p.project.project_id).locator('.col-ready')).toContainText('8 accepted');
   }

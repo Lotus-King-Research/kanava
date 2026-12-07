@@ -87,16 +87,18 @@ export class TranslationVersionsPane {
       }await moving;
     });compare.disabled=value.version===1;compare.setAttribute('aria-expanded','false');compare.setAttribute('aria-controls',comparison.node.id);
     actions.append(compare,iconButton('copy','Copy version text',()=>this.copy(value.text,'Translation')));
-    // An accepted revision can come back as a new draft; nothing it replaced is lost.
+    // An earlier accepted revision can come back as a new draft; nothing it replaced is lost. The current version is
+    // already the text, so it offers no restore (cohesion C6).
     const restore=this.host.restore,revision=value.accepted_revision;
-    if(value.kind==='accepted'&&restore&&revision)actions.append(button('Restore as a new draft',async()=>{await restore(revision);},'quiet version-restore'));
+    if(value.kind==='accepted'&&restore&&revision){const back=button('Restore as a new draft',async()=>{await restore(revision);},'quiet version-restore');back.hidden=!!value.current;actions.append(back);}
     node.append(heading,time,attribution,activity,text,hash,actions,comparison.node);
     return {value,node,comparison};
   }
   private insert(page:Page){
     for(const value of page.items)if(!this.items.has(value.record_id)){const item=this.card(value);this.items.set(value.record_id,item);}
     const ordered=[...this.items.values()].sort((a,b)=>b.value.cursor-a.value.cursor);
-    for(const item of ordered)item.node.querySelector<HTMLElement>('.version-current')!.hidden=item.value.record_id!==page.current_id;
+    for(const item of ordered){const current=item.value.record_id===page.current_id;item.node.querySelector<HTMLElement>('.version-current')!.hidden=!current;
+      const back=item.node.querySelector<HTMLElement>('.version-restore');if(back)back.hidden=current;}
     this.total=page.total;this.latest=ordered[0]?.value.cursor??0;this.context.textContent=page.edition_name;
     this.status.textContent=`${page.total} saved ${page.total===1?'version':'versions'} · autosaves included`;
   }

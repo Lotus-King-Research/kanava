@@ -1,6 +1,8 @@
 /** One vocabulary for a passage's state. The editor's gutter and status line and the
  * Reader name the same four stages, and the gutter tells states apart by shape, not by
- * hue alone (spec §20.1). Status text appears only for exceptions. */
+ * hue alone (spec §20.1). Status text appears only for exceptions. A translated passage is
+ * Translated whether or not the AI has reviewed it: the Review tab says how often it was
+ * reviewed, and only the person's Ready ends it (cohesion C4). */
 export type Stage = 'untranslated' | 'draft' | 'translated' | 'ready';
 export type Activity = '' | 'saving' | 'saved' | 'failed' | 'conflict' | 'incoming';
 type Shape = Stage | 'alignment' | 'finding' | 'note';
@@ -8,7 +10,7 @@ type Shape = Stage | 'alignment' | 'finding' | 'note';
 export const passageStyles = [['body', 'Paragraph'], ['h1', 'Heading 1'], ['h2', 'Heading 2'], ['h3', 'Heading 3'], ['h4', 'Heading 4'], ['h5', 'Heading 5'], ['citation', 'Citation'], ['colophon', 'Colophon']] as const;
 // Paragraph is the default style, so only other styles are tagged in the gutter.
 export const styleTags: Partial<Record<string, string>> = {h1: 'H1', h2: 'H2', h3: 'H3', h4: 'H4', h5: 'H5', citation: 'Cit', colophon: 'Col'};
-export const stageLabels: Record<Stage, string> = {untranslated: 'Awaiting translation', draft: 'Draft', translated: 'Translated · awaiting review', ready: 'Ready'};
+export const stageLabels: Record<Stage, string> = {untranslated: 'Awaiting translation', draft: 'Draft', translated: 'Translated', ready: 'Ready'};
 export const stageOf = (ready: boolean, draft: boolean, translated: boolean): Stage => ready ? 'ready' : draft ? 'draft' : translated ? 'translated' : 'untranslated';
 // The passage filter uses the same names: a stage, or a flag that cuts across stages.
 export const passageFilters = [['all', 'All passages'], ['untranslated', stageLabels.untranslated], ['draft', 'Drafts'], ['alignment', 'Alignment needs attention'], ['ai_findings', 'Findings'], ['policy_updates', 'Instructions changed'], ['not_ready', 'Not Ready'], ['ready', stageLabels.ready]] as const;

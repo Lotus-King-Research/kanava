@@ -573,10 +573,13 @@ export class PassageConversation implements ThreadOwner {
     if (this.state?.proposals.some(p => finalEdit(p) && p.state === 'accepted')) parts.push('given a final edit');
     if (this.notes.some(note => noteWho(note) === 'you')) parts.push('settled with you');
     const threads = [...this.views.values()].map(view => view.thread);
-    const kept = threads.filter(thread => thread.state.text === 'Kept at Ready').length, open = threads.filter(thread => thread.open && thread.state.text === ACKNOWLEDGED).length;
+    const kept = threads.filter(thread => thread.state.text === 'Kept at Ready').length, acknowledged = threads.filter(thread => thread.open && thread.state.text === ACKNOWLEDGED);
+    // What Ready acknowledged, in the place's own words (cohesion C19): open points and open notes, never threads.
+    const points = acknowledged.filter(thread => thread.point).length, notes = acknowledged.length - points;
+    const open = [points ? counted(points, 'open point', 'open points') : '', notes ? counted(notes, 'open note', 'open notes') : ''].filter(Boolean);
     return [el('span', 'conv-mark'), el('p', 'conv-colophon-head', 'You marked it Ready.'),
       el('p', '', cap(list(parts)) + '.' + (kept ? ` Ready kept the wording on ${counted(kept, 'point', 'points')}.` : '')
-        + (open ? ` ${cap(counted(open, 'open thread', 'open threads'))} acknowledged.` : ''))];
+        + (open.length ? ` ${cap(list(open))} acknowledged.` : ''))];
   }
   /** The chips: whose turn the open threads are, each filtering the list to its own. */
   private renderChips(counts: Record<Turn, number>) {

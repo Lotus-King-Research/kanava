@@ -61,8 +61,9 @@ export function completedImportForm(modal: HTMLDialogElement, root: HTMLElement,
     summary.replaceChildren(); errors.replaceChildren(); status.textContent = file.files?.length ? 'Choose Inspect file before importing.' : ''; sync();
   };
   modal.addEventListener('close', () => {generation++;});
-  root.append(el('p', 'muted', 'Select a completed-work JSON file.'),
+  // One name for the file (cohesion C23): the completed-work file, as New project calls it.
+  root.append(el('p', 'muted', 'Select a Kanava completed-work file (JSON).'),
     // Like the dialog's other two ways, its actions are in the footer: Inspect file, then Import, last.
-    field('Completed package JSON', file), summary, status, errors, dialogActions(inspect, submit));
+    field('Completed-work file', file), summary, status, errors, dialogActions(inspect, submit));
   sync(); return root;
 }
