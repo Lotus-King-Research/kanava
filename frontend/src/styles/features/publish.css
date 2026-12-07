@@ -22,9 +22,10 @@
   .publication-tasks .completion-card > p { margin: 0 0 var(--space-1); }
   .publication-tasks .completion-card > .panel-actions { margin: 0; }
   .publication-history { display: flex; flex-direction: column; gap: var(--space-2); }
-  .publication-history-card { display: flex; align-items: flex-start; gap: var(--space-1); }
-  .publication-history-item { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1); width: 100%; min-height: 0; padding: var(--space-2) var(--space-3); text-align: start; white-space: normal; }
+  .publication-history-card { position: relative; }
+  .publication-history-item { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1); width: 100%; min-height: 0; padding: var(--space-2) var(--space-3); padding-inline-end: calc(var(--control-lg) + var(--space-2)); text-align: start; white-space: normal; overflow-wrap: anywhere; }
   .publication-history-item.selected { border-color: var(--accent-text); }
+  .publication-history-delete { position: absolute; inset-block-start: var(--space-1); inset-inline-end: var(--space-1); }
 
   .publish-actions { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3) var(--space-6) var(--space-4); border-top: 1px solid var(--hairline); background: var(--ground); }
   .publish-actions > button.primary { align-self: stretch; }

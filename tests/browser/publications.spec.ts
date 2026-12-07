@@ -151,7 +151,15 @@ test('publication GUI saves current text, keeps old previews, gates final, and e
   await view.locator('.publication-history-item').filter({hasText: 'Draft'}).first().click();
   await expect(preview.locator('.unit .target').first()).toHaveText('The exact draft at publication time.');
   const saved = view.locator('.publication-history-card').filter({has: page.locator('.publication-history-item.selected')});
-  await saved.getByRole('button', {name: 'Delete', exact: true}).click();
+  const remove = saved.getByRole('button', {name: 'Delete saved publication', exact: true});
+  await expect(remove.locator('svg')).toBeVisible();
+  const card = (await saved.locator('.publication-history-item').boundingBox())!;
+  const icon = (await remove.boundingBox())!;
+  expect(icon.x).toBeGreaterThan(card.x + card.width / 2);
+  expect(icon.x + icon.width).toBeLessThan(card.x + card.width);
+  expect(icon.y).toBeGreaterThan(card.y);
+  expect(icon.y + icon.height).toBeLessThan(card.y + card.height);
+  await remove.click();
   await page.getByRole('dialog', {name: 'Delete this saved publication?'}).getByRole('button', {name: 'Delete publication'}).click();
   await expect(status).toHaveText('Publication deleted.');
   expect((await page.request.get(firstURL!)).status()).toBe(404);
