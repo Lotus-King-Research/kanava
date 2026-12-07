@@ -176,7 +176,7 @@ const homes: [string, (page: Page) => Promise<void>, (page: Page) => Promise<voi
   ['the Review tool opens the conversation', page => tool(page, 4, 'Review'),
     async page => {await expect(tab(page, 'Review')).toHaveAttribute('aria-selected', 'true'); await expect(title(page)).toHaveText('Passage 4'); await expect(inspector(page).locator('.conversation')).toBeVisible();}],
   ['the History tool opens History', page => tool(page, 4, 'History'),
-    async page => {await expect(tab(page, 'History')).toHaveAttribute('aria-selected', 'true'); await expect(page.getByRole('region', {name: 'Translation versions'}).locator('.version-entry')).toHaveCount(1); await expect(page.locator('.translation-history')).toContainText('Revision 1');}],
+    async page => {await expect(tab(page, 'History')).toHaveAttribute('aria-selected', 'true'); await expect(page.getByRole('region', {name: 'Translation versions'}).locator('.version-entry')).toHaveCount(1); await expect(page.getByRole('region', {name: 'Translation versions'})).toContainText('Version 1');}],
   ['the findings mark opens Review', async page => {await jump(page, 9); await row(page, 9).locator('.passage-mark[data-mark=finding]').click();},
     async page => {await expect(tab(page, 'Review')).toHaveAttribute('aria-selected', 'true'); await expect(inspector(page).locator('.conversation')).toContainText('gnosis');}],
   ['Edit phonetics opens its editor in Words', async page => {await tool(page, 4, 'Alignment'); await page.getByRole('button', {name: 'Edit phonetics', exact: true}).click();},

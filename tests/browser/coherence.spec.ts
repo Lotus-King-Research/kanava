@@ -185,7 +185,7 @@ test.describe('Stage 2 · one language', () => {
     await page.locator('article[aria-label="Passage 9"]').getByRole('button', {name: /finding/}).click();
     await expect(page.locator('.inspector-header .pane-title')).toHaveText('Passage 9');
     await page.getByRole('tab', {name: /^History/}).first().click();
-    await expect(page.locator('.history-entry small').first()).toContainText('Translator · AI');
+    await expect(page.locator('.version-entry .version-author').first()).toContainText('Translator · AI');
   });
 
   test('V4: a count says what it counts', async ({page}) => {

@@ -49,7 +49,7 @@ test('QC selecting read-only version text cannot format an earlier live translat
   await selectText('.pair-row[data-segment="1"] .target-text');await expect(page.getByRole('button',{name:'Bold',exact:true})).toBeVisible();
   await row(page).hover();await row(page).getByRole('button',{name:'History',exact:true}).click();await selectText('.version-entry:first-child .version-text');
   // Formatting is offered only over a live translation selection.
-  await expect(page.getByRole('toolbar',{name:'Formatting',exact:true})).toBeHidden();
+  await expect(page.getByRole('toolbar',{name:'Selection',exact:true})).toBeHidden();
   await page.keyboard.press('ControlOrMeta+k');await page.keyboard.type('Bold');await expect(page.locator('[role=option][data-entry="edit.bold"]')).toHaveCount(0);await page.keyboard.press('Escape');
   await expect(text).toHaveText('Tibetan text.');
 });

@@ -465,7 +465,7 @@ test('formatting is offered over a selection, and the toolbar no longer carries 
   await rhythm(page);
   const toolbar = page.getByRole('group', {name: 'Editor controls', exact: true});
   for (const name of ['Bold', 'Italic', 'Link']) await expect(toolbar.getByRole('button', {name, exact: true})).toHaveCount(0);
-  const bubble = page.getByRole('toolbar', {name: 'Formatting', exact: true});
+  const bubble = page.getByRole('toolbar', {name: 'Selection', exact: true});
   await expect(bubble).toBeHidden();
   // Double-click the first word ("Celestial").
   await text(page, 13).dblclick({position: {x: 24, y: 12}});
