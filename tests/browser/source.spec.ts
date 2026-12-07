@@ -18,6 +18,8 @@ async function checkpoint(page:Page){await page.getByRole('button',{name:'Finish
 test('inline source drafts autosave, reload, split/join and checkpoint exact lineage with fresh editions',async({page})=>{
   const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));const p=await fixture(page),target=await edit(page);
   const text='བོད་ ཡིག་གསར།';await target.fill(text);await page.getByLabel('Editorial reason',{exact:true}).fill('Correct the transcription and group the reading.');await saved(page);
+  // Reload reopens Edit source from the saved workspace; one still saving would come back as workspace recovery instead.
+  await expect.poll(async()=>(await(await page.request.get(`/api/projects/${p.project.project_id}/workspace`)).json()).preferences.sourceDraftId).toBeTruthy();
   await page.reload();await expect(target).toHaveText(text);await expect(page.locator('[data-segment="1"] .source-edit-column').last()).toContainText('བོད་ ཡིག།');
   await target.evaluate(node=>{node.focus();const range=document.createRange();range.setStart(node.firstChild!,4);range.collapse(true);getSelection()!.removeAllRanges();getSelection()!.addRange(range);});
   await page.locator('[data-segment="1"]').getByRole('button',{name:'Split at caret',exact:true}).click();await expect(page.locator('[data-segment="1"] .source-split-preview > div')).toHaveCount(2);

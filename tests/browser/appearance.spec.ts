@@ -54,7 +54,10 @@ test('appearance conflict merges only changed controls and preserves concurrent 
   const response = await change(page,'bo-size','31'); expect(response.status()).toBe(409);
   await page.getByRole('button',{name:'Compare local and saved settings',exact:true}).click();
   await expect(page.locator('.appearance-comparison')).toContainText('33');
+  // Keeping local changes saves them again; the saved values are read once that save has answered.
+  const kept = page.waitForResponse(r => r.url().endsWith('/api/appearance/preferences') && r.request().method() === 'PUT');
   await page.getByRole('button',{name:'Keep local changes',exact:true}).click();
+  expect((await kept).ok()).toBeTruthy();
   await expect(page.locator('.source-text').first()).toHaveCSS('font-size','31px');
   await expect(page.locator('.target-text').first()).toHaveCSS('font-size','23px');
   const saved = await (await page.request.get('/api/appearance/context?project_id='+project)).json();expect(saved.layers.project.data.values).toEqual({'bo-size':31,'target-size':23});

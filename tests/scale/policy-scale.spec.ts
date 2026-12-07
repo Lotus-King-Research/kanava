@@ -3,15 +3,18 @@ import {chooseProject, glossaryTerms, menuCommand} from '../browser/navigation_h
 import {writeFile} from 'node:fs/promises';
 import {cpus, totalmem, platform} from 'node:os';
 
+/** Loading the project, the collection list and the 100,001 terms is excluded from the interaction budgets below. It
+ * gets one budget: the collection list alone takes about 2.5 s on an M1 Max, past the 5 s default on CI runners (#385). */
+const LOAD = 60000;
 async function openPolicy(page: Page) {
   await page.goto('/');
-  await chooseProject(page,/Large policy acceptance fixture/,60000);
+  await chooseProject(page,/Large policy acceptance fixture/,LOAD);
   await menuCommand(page, 'Glossary');
   const menu = page.getByLabel('Glossary collection', {exact: true});
-  await expect(menu.locator('option[value="scale-policy"]')).toHaveCount(1);
+  await expect(menu.locator('option[value="scale-policy"]')).toHaveCount(1, {timeout: LOAD});
   await menu.selectOption('scale-policy');
-  await glossaryTerms(page,60000);
-  await expect(page.getByLabel('Collection name', {exact: true})).toHaveValue('100,001-entry glossary fixture', {timeout: 60000});
+  await glossaryTerms(page,LOAD);
+  await expect(page.getByLabel('Collection name', {exact: true})).toHaveValue('100,001-entry glossary fixture', {timeout: LOAD});
 }
 async function findLateTerm(page: Page) {
   return page.getByLabel('Filter terms', {exact: true}).evaluate(async node => {
